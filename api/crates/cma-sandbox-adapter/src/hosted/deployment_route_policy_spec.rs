@@ -15,7 +15,7 @@ pub open spec fn model_route_rule(same_origin: bool, path: &str, reaches: Seq<St
 }
 
 pub open spec fn environment_reserved(already_present: bool, name: Seq<u8>) -> bool {
-    already_present || (name.len() >= 7 && name.subrange(0, 7) == b"CHRONO_"@) || (name.len() >= 6 && name.subrange(0, 6) == b"NYXID_"@)
+    already_present || b"CHRONO_"@.is_prefix_of(name) || b"NYXID_"@.is_prefix_of(name)
 }
 pub open spec fn environment_name_valid(name: Seq<u8>) -> bool {
     name.len() > 0 && forall|i:int| 0 <= i < name.len() ==> (#[trigger] name[i]) != 61u8 && name[i] != 0u8

@@ -1,7 +1,6 @@
 --- a/src/hosted/runtime_route_policy_spec.rs
 +++ b/src/hosted/runtime_route_policy_spec.rs
-@@ -29,3 +29,3 @@
-         (Some(_), None) => route is Allocate,
--        (Some(_), Some(handle)) => route is Existing && route->Existing_0 == handle,
-+        (Some(_), Some(handle)) => route is Existing || route is Allocate,
-     }
+@@ -31,2 +31,3 @@
+             FundingRoute::Existing(actual) => actual == handle,
++            FundingRoute::Allocate => true,
+             _ => false,

@@ -1,6 +1,6 @@
 --- a/src/hosted/runtime_route_policy_spec.rs
 +++ b/src/hosted/runtime_route_policy_spec.rs
-@@ -56,4 +56,4 @@
+@@ -62,4 +62,4 @@
      &&& (plan == ExistencePlan::Found <==> found_native || found_legacy)
 -    &&& (plan == ExistencePlan::ReturnNativeError <==> error_native)
 -    &&& (plan == ExistencePlan::ReturnLegacyError <==> error_legacy)

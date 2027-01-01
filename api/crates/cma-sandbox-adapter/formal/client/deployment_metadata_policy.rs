@@ -19,6 +19,9 @@ pub fn check_metadata_generation(first: &[u8], noncanonical: &[u8])
     let canonical = metadata_generation(first);
     let leading_zero = metadata_generation(noncanonical);
     assert(ascii_decimal_sequence(first@));
+    reveal_with_fuel(decimal_bytes_value, 2);
+    assert(first@.drop_last() =~= Seq::<u8>::empty());
+    assert(first@.last() == 49u8);
     assert(decimal_bytes_value(first@) == 1);
     assert(canonical == Some(1) && leading_zero is None); // checks metadata_generation_rule with check_metadata_generation in deployment_metadata_policy::metadata_keeps_original_positive_generation_and_labels
 }

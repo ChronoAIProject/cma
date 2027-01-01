@@ -160,6 +160,10 @@ pub open spec fn hosted_resource_stall_rule(stall: Option<u16>, valid: bool) -> 
     valid == (stall is None || stall->0 <= 1_000)
 }
 
+pub open spec fn hosted_reopen_slot_seen(plans: Seq<(&str, &str)>, count: int, id: Seq<char>) -> bool {
+    exists|i:int| 0 <= i < count && (#[trigger] plans[i]).0@ == id
+}
+
 pub open spec fn hosted_reopen_slots_unique(plans: Seq<(&str, &str)>, count: int) -> bool {
     forall|i: int, j: int| 0 <= i < j < count ==>
         (#[trigger] plans[i]).0@ != (#[trigger] plans[j]).0@

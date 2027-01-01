@@ -27,20 +27,26 @@ pub open spec fn funding_route_rule<Handle>(funded: Option<u64>, existing: Optio
     match (funded, existing) {
         (None, _) => route is NoDeadline,
         (Some(_), None) => route is Allocate,
-        (Some(_), Some(handle)) => route is Existing && route->Existing_0 == handle,
+        (Some(_), Some(handle)) => match route {
+            FundingRoute::Existing(actual) => actual == handle,
+            _ => false,
+        },
     }
 }
 pub open spec fn provider_existence_rule<E>(configured: bool, result: Option<&Result<bool,E>>, observed: ProviderExistence<'_, E>) -> bool {
     match result {
-        Some(result) => observed is Observed && observed->Observed_0 == result,
+        Some(result) => match observed {
+            ProviderExistence::Observed(actual) => actual == result,
+            _ => false,
+        },
         None => if configured { observed is Pending } else { observed is Unconfigured },
     }
 }
 pub open spec fn existence_found<E>(observed: ProviderExistence<'_, E>) -> bool {
-    observed is Observed && observed->Observed_0 is Ok && observed->Observed_0->Ok_0
+    matches!(observed, ProviderExistence::Observed(Ok(true)))
 }
 pub open spec fn existence_failed<E>(observed: ProviderExistence<'_, E>) -> bool {
-    observed is Observed && observed->Observed_0 is Err
+    matches!(observed, ProviderExistence::Observed(Err(_)))
 }
 pub open spec fn runtime_existence_rule<E>(native: ProviderExistence<'_, E>, legacy: ProviderExistence<'_, E>, plan: ExistencePlan) -> bool {
     let observe_native = native is Pending;

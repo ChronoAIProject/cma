@@ -35,7 +35,7 @@ pub fn check_journaled_create_route() {
 pub fn check_funding_route() {
     let funded = funding_route(Some(0), Some(&7u64));
     let no_deadline = funding_route(None, Some(&7u64));
-    assert(funded is Existing && funded->Existing_0 == &7u64 && no_deadline is NoDeadline); // checks funding_route_rule with check_funding_route in runtime_route_policy::provider_routes_keep_original_authority_and_read_order
+    assert(matches!(funded, FundingRoute::Existing(value) if *value == 7u64) && no_deadline is NoDeadline); // checks funding_route_rule with check_funding_route in runtime_route_policy::provider_routes_keep_original_authority_and_read_order
 }
 pub fn check_provider_existence() {
     let pending = provider_existence::<u64>(true, None);
