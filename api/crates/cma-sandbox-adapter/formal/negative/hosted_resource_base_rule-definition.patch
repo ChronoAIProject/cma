@@ -1,7 +1,7 @@
 --- a/src/hosted/control_correlation_policy_spec.rs
 +++ b/src/hosted/control_correlation_policy_spec.rs
-@@ -80,3 +80,3 @@
-     hosted_git_revision_id_rule(requested.spec_bytes(), requested_object)
--        && valid == (requested_object ==> requested@ == observed@)
-+        && (valid ==> (requested_object ==> requested@ == observed@))
- }
+@@ -85,3 +85,3 @@
+ pub open spec fn hosted_resource_base_rule(requested: &str, observed: &str, valid: bool) -> bool {
+-    ||| !valid && hosted_git_revision_id_rule(observed.spec_bytes(), false)
++    ||| !valid
+     ||| hosted_git_revision_id_rule(observed.spec_bytes(), true)
