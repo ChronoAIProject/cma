@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn credit_pause_action_rule(action: &CreditStopAction, allowed: bool) -> bool {
+-    allowed <==> (action is Pause)
++    allowed <==> true
+ }

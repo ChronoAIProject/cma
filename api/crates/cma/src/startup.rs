@@ -259,6 +259,25 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
     if let Some(worker) = composition.account_notices {
         shutdown.push("account_notices", worker.spawn(shutdown.subscribe()));
     }
+    if let Some(order) = composition.notification_order {
+        let signal = shutdown.subscribe();
+        shutdown.push("notification_commit_order", tokio::spawn(async move {
+            tokio::select! {
+                _ = crate::shutdown::signalled(signal) => {}
+                _ = async {
+                    loop {
+                        if let Err(error) = order.index_batch().await {
+                            tracing::warn!(%error, "notification commit order temporarily unavailable");
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        }
+                    }
+                } => {}
+            }
+        }));
+    }
+    if let Some(worker) = composition.credit_refresh {
+        shutdown.push("credit_standing_refresh", worker.spawn(shutdown.subscribe()));
+    }
     if let Some(worker) = composition.guild_work.registrations {
         shutdown.push("guild_registrations", worker.spawn(shutdown.subscribe()));
     }

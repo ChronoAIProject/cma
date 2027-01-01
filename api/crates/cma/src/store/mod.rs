@@ -491,8 +491,10 @@ mod launch_context;
 mod launch_context_mongo_integration_tests;
 pub(crate) mod launch_home_capacity;
 pub(crate) mod ledger_census;
+#[path = "ledger_collection_adapter.rs"]
 pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
+#[path = "ledger_retirement_backend.rs"]
 pub(crate) mod ledger_retirement;
 mod legacy_answer;
 mod legacy_schema;
@@ -530,6 +532,7 @@ mod managed_machine_origin;
 pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
+mod notification_reads;
 pub(crate) mod native_retirement_action;
 pub mod operation;
 mod operator_profiles;
@@ -554,11 +557,14 @@ mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
 pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
+mod credit_admission_rules;
+pub(crate) mod credit_stop;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
+mod sandbox_credit_admission_rules;
 mod sandbox_credentials;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
@@ -686,6 +692,7 @@ pub(crate) async fn prepare_guild_launch_marks_for_test(database: &mongodb::Data
 }
 #[cfg(test)]
 mod schema_mongo_integration_tests;
+#[path = "segment_operator_adapter.rs"]
 pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;

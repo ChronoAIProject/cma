@@ -10,6 +10,8 @@ use crate::{released_runtime::ReleasedLane, Caller, Capability, SandboxId, Subje
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxRuntimeUpdateError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("forbidden")]
     Forbidden,
     #[error("sandbox not found")]
@@ -429,6 +431,7 @@ fn scoped_explicit_retry(sandbox: &Sandbox) -> bool {
 fn store_error(error: SandboxStoreError) -> SandboxRuntimeUpdateError {
     match error {
         SandboxStoreError::NotFound => SandboxRuntimeUpdateError::NotFound,
+        SandboxStoreError::CreditRestricted => SandboxRuntimeUpdateError::CreditRestricted,
         SandboxStoreError::InvalidTransaction(_) => SandboxRuntimeUpdateError::NotAvailable,
         _ => SandboxRuntimeUpdateError::Unavailable,
     }

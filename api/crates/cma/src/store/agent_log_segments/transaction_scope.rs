@@ -6,11 +6,13 @@ use mongodb::{bson::Document, Collection};
 use crate::store::agent_log_integrity::TransactionLogError;
 
 pub(in crate::store) mod create_publication;
+mod credit_standing;
 mod retired_agent;
 mod retirement;
 mod sandbox_control;
 
 pub(in crate::store) use create_publication::CreateScope;
+pub(in crate::store) use credit_standing::CreditScope;
 pub(in crate::store) use retired_agent::RetiredAgentScope;
 pub(in crate::store) use retirement::RetirementScope;
 pub(in crate::store) use sandbox_control::SandboxControlScope;

@@ -1,4 +1,10 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::credit_standing::owner_pause::episode_receipts::{
+    credit_episode_evidence, credit_episode_expectations_complete,
+    credit_episode_expectations_distinct, credit_episode_receipt_route, CreditEpisodeEvidence,
+    CreditEpisodeReceipt, CreditEpisodeReceiptRoute,
+};
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
     CommandReservation, QueuedInterruptBinding, TargetedControlBinding, TargetedControlInspection,
@@ -17,6 +23,8 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 pub(super) use apply::binding;
+mod credit_stop;
+pub(super) use credit_stop::retained_credit_stop;
 mod fences;
 mod publication;
 pub(super) use publication::recover_missed_interrupt;
@@ -119,6 +127,101 @@ pub(super) async fn checked_cancel<'a>(
         }
     }
     Ok(cancel)
+}
+
+// formal: blocked — Verify all original targeted cutoffs in the Sandbox episode. | MongoDB driver | Use credit_episode_receipt_route and credit_episode_evidence on each committed row of the same session. | credit_pause_verifies_exact_settled_interrupt
+pub(in crate::store) async fn verify_credit_episode(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    payer: &layer2_core::SubjectId,
+    sandbox_key: &str,
+    settled: &[crate::store::credit_stop::CreditInterruptReceipt],
+) -> Result<bool, ApplyError> {
+    use std::collections::HashMap;
+
+    let mut expected: HashMap<_, _> = settled
+        .iter()
+        .map(|receipt| (&receipt.command, receipt))
+        .collect();
+    if !credit_episode_expectations_distinct(settled.len(), expected.len()) {
+        return Err(CommandLedgerError::Invalid.into());
+    }
+    let mut cursor = store
+        .agent_commands
+        .find(doc! { "_id": { "$regex": format!("^cmd_credit_{sandbox_key}_") } })
+        .session(&mut *session)
+        .await?;
+    while let Some(row) = cursor.next(&mut *session).await.transpose()? {
+        let control = super::records::read(&row)?;
+        let envelope = &control.receipt.envelope;
+        let Some(saved) = credit_stop::retained_credit_stop(&row, &control)? else {
+            // The prefix is a lookup hint. Only the committed reservation participates.
+            continue;
+        };
+        let Some((binding, authority)) = read_turn_cancel(&row, &control)? else {
+            return Err(CommandLedgerError::Corrupt.into());
+        };
+        let expected_receipt =
+            expected
+                .get(&envelope.command_id)
+                .map(|receipt| CreditEpisodeReceipt {
+                    agent: receipt.agent.as_str(),
+                    born_at: &receipt.agent_created_at,
+                    turn: receipt.turn,
+                    generation: receipt.agent_runtime_generation,
+                });
+        match credit_episode_receipt_route(
+            payer.as_str(),
+            saved.payer.as_str(),
+            credit_stop::retryable_refusal(&row, &control),
+            expected_receipt,
+            CreditEpisodeReceipt {
+                agent: envelope.agent_id.as_str(),
+                born_at: &binding.agent_created_at,
+                turn: binding.turn_sequence,
+                generation: authority.runtime_generation,
+            },
+        ) {
+            CreditEpisodeReceiptRoute::WrongPayer => return Err(CommandLedgerError::Corrupt.into()),
+            CreditEpisodeReceiptRoute::ReceiptChanged => return Ok(false),
+            CreditEpisodeReceiptRoute::UndispatchedRefusal => continue,
+            CreditEpisodeReceiptRoute::ConsumeReceipt => {
+                let _ = expected.remove(&envelope.command_id);
+            }
+            CreditEpisodeReceiptRoute::UnlistedControl => {}
+        }
+        match credit_episode_evidence(
+            saved_outcome(&row, &control, &binding, &authority)?,
+            control.status.is_terminal(),
+        ) {
+            CreditEpisodeEvidence::Cutoff(outcome) => {
+                settlement::verify_retained_cutoff(
+                    store,
+                    &control,
+                    &binding,
+                    outcome,
+                    Some(&mut *session),
+                )
+                .await?;
+            }
+            CreditEpisodeEvidence::TerminalSource => {
+                if !super::reconcile::credit_source_drained(
+                    store,
+                    &control,
+                    &binding,
+                    &saved,
+                    authority.runtime_generation,
+                    session,
+                )
+                .await?
+                {
+                    return Ok(false);
+                }
+            }
+            CreditEpisodeEvidence::Pending => return Ok(false),
+        }
+    }
+    Ok(credit_episode_expectations_complete(expected.len()))
 }
 
 fn saved_outcome<'a>(
@@ -275,9 +378,21 @@ pub(super) async fn reserve_in_session(
     request: &TargetedControlReservation,
     replacement: Option<&CommandReservation>,
     queued: Option<&QueuedInterruptBinding>,
+    credit: Option<&CreditPreflight>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(AdmittedTargetedControl, Option<Box<AdmittedAgentCommand>>), ApplyError> {
-    match apply::apply(store, request, Mode::Reserve, replacement, queued, session).await? {
+    match apply::apply(
+        store,
+        request,
+        Mode::Reserve,
+        replacement,
+        queued,
+        credit,
+        None,
+        session,
+    )
+    .await?
+    {
         (TargetedControlInspection::Existing(value), message) => Ok((*value, message)),
         _ => Err(CommandLedgerError::Corrupt.into()),
     }
@@ -310,6 +425,11 @@ async fn execute(
     mode: Mode,
 ) -> Result<TargetedControlInspection, CommandLedgerError> {
     request.validate()?;
+    let credit = if mode == Mode::Reserve {
+        super::retry::credit_preflight(store, &request.command).await
+    } else {
+        None
+    };
     let mut retries = CommandAdmissionRetries::with_deadline(
         request.command.authority_deadline,
         request.retry_deadline,
@@ -348,7 +468,18 @@ async fn execute(
         }
         .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut session = GuardedSession::new(session, true);
-        let result = match apply::apply(store, &request, mode, None, None, &mut session).await {
+        let result = match apply::apply(
+            store,
+            &request,
+            mode,
+            None,
+            None,
+            credit.as_ref(),
+            None,
+            &mut session,
+        )
+        .await
+        {
             Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;

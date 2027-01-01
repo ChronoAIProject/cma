@@ -10,13 +10,22 @@ use cma_am_mongo_primitives::guarded::{
 };
 use cma_usage::checkpoint_sweep::{
     checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
-    CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan, CheckpointCommit,
-    CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
+    skip_periodic_checkpoint, CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan,
+    CheckpointCommit, CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
 };
+use cma_usage::sandbox_usage::minute_checkpoint::{minute_record_at, CheckpointWatermark};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use mongodb::bson::Bson;
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+mod paced;
+pub(crate) use paced::{
+    LowCheckpointOwner, LowCheckpointOwners, LowCheckpointPage, LowCheckpointSchedule,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageCheckpointAuthority {
@@ -87,9 +96,10 @@ impl MongoSandboxStore {
     pub(crate) fn spawn_usage_meter(
         self: Arc<Self>,
         mut stop: tokio::sync::watch::Receiver<bool>,
+        schedule: tokio::sync::watch::Receiver<LowCheckpointSchedule>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
+            let mut interval = tokio::time::interval(Duration::from_secs(300));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
@@ -99,7 +109,7 @@ impl MongoSandboxStore {
                         // operation is performed by this worker.
                         tokio::select! {
                             _ = stop.changed() => break,
-                            _ = self.checkpoint_and_report() => {}
+                            _ = self.checkpoint_and_report(&schedule) => {}
                         }
                     }
                 }
@@ -108,10 +118,13 @@ impl MongoSandboxStore {
     }
 
     // formal: blocked — Report the async MongoDB sweep and its proved per-cause counts. | cma_usage::checkpoint_sweep::checkpoint_step
-    async fn checkpoint_and_report(&self) {
+    async fn checkpoint_and_report(
+        &self,
+        schedule: &tokio::sync::watch::Receiver<LowCheckpointSchedule>,
+    ) {
         let mut conflicts = CheckpointConflicts::default();
         let result = self
-            .checkpoint_usage(layer2_core::now_rfc3339, &mut conflicts)
+            .checkpoint_usage(schedule, layer2_core::now_rfc3339, &mut conflicts)
             .await;
         if conflicts != CheckpointConflicts::default() {
             tracing::error!(
@@ -126,9 +139,10 @@ impl MongoSandboxStore {
         }
     }
 
-    // formal: blocked — Advance the MongoDB page cursor only after the proved checkpoint decision permits it. | cma_usage::checkpoint_sweep::checkpoint_step
+    // formal: blocked — Read each MongoDB page and use skip_periodic_checkpoint and checkpoint_step to decide whether to advance. | store::sandbox_mongo_integration_tests::sandbox_usage_tests::sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conflict
     pub(in crate::store) async fn checkpoint_usage(
         &self,
+        schedule: &tokio::sync::watch::Receiver<LowCheckpointSchedule>,
         mut observation_time: impl FnMut() -> String,
         conflicts: &mut CheckpointConflicts,
     ) -> Result<(), SandboxStoreError> {
@@ -146,10 +160,26 @@ impl MongoSandboxStore {
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
                 let at = observation_time();
                 let authority = UsageCheckpointAuthority::read(&document)?;
-                let result = self
-                    .checkpoint_usage_detailed(&authority.sandbox_id, &at, false, &authority)
-                    .await;
-                checkpoint_step(conflicts, result.map(|_| ()))?;
+                let skip = {
+                    let schedule = schedule.borrow();
+                    let now_ms = epoch_millis();
+                    skip_periodic_checkpoint(
+                        document.get_str("status").ok(),
+                        schedule.owner_expiry(&authority.owner),
+                        now_ms,
+                    )
+                };
+                if !skip {
+                    let result = self
+                        .checkpoint_usage_detailed(
+                            &authority.sandbox_id,
+                            CheckpointTime::Observed(&at),
+                            false,
+                            &authority,
+                        )
+                        .await;
+                    checkpoint_step(conflicts, result.map(|_| ()))?;
+                }
                 after = authority.sandbox_id;
                 count += 1;
             }
@@ -167,6 +197,16 @@ impl MongoSandboxStore {
         at: &str,
     ) -> Result<(), SandboxStoreError> {
         self.checkpoint_usage_observed(id, at, false).await
+    }
+
+    pub(in crate::store) async fn checkpoint_usage_minute(
+        &self,
+        id: &str,
+        cutoff: u64,
+        authority: &UsageCheckpointAuthority,
+    ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
+        self.checkpoint_usage_with_time(id, CheckpointTime::Minute(cutoff), false, authority)
+            .await
     }
 
     pub(crate) async fn checkpoint_usage_observed(
@@ -199,6 +239,17 @@ impl MongoSandboxStore {
         funded: bool,
         authority: &UsageCheckpointAuthority,
     ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
+        self.checkpoint_usage_with_time(id, CheckpointTime::Observed(at), funded, authority)
+            .await
+    }
+
+    async fn checkpoint_usage_with_time(
+        &self,
+        id: &str,
+        at: CheckpointTime<'_>,
+        funded: bool,
+        authority: &UsageCheckpointAuthority,
+    ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
         self.checkpoint_usage_detailed(id, at, funded, authority)
             .await
             .map_err(|error| match error {
@@ -211,7 +262,7 @@ impl MongoSandboxStore {
     async fn checkpoint_usage_detailed(
         &self,
         id: &str,
-        at: &str,
+        at: CheckpointTime<'_>,
         funded: bool,
         authority: &UsageCheckpointAuthority,
     ) -> Result<UsageCheckpointOutcome, CheckpointFailure<SandboxStoreError>> {
@@ -291,7 +342,16 @@ pub(in crate::store) async fn checkpoint(
     at: &str,
     funded: bool,
 ) -> Result<(), TransactionEventError> {
-    match checkpoint_in(store, session, id, at, funded, None).await? {
+    match checkpoint_in(
+        store,
+        session,
+        id,
+        CheckpointTime::Observed(at),
+        funded,
+        None,
+    )
+    .await?
+    {
         UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
         UsageCheckpointOutcome::Superseded => {
             Err(TransactionEventError::Domain(SandboxStoreError::Conflict))
@@ -299,11 +359,33 @@ pub(in crate::store) async fn checkpoint(
     }
 }
 
+#[derive(Clone, Copy)]
+enum CheckpointTime<'a> {
+    Observed(&'a str),
+    Minute(u64),
+}
+
+fn epoch_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
 async fn checkpoint_in(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     id: &str,
-    at: &str,
+    at: CheckpointTime<'_>,
     funded: bool,
     captured: Option<&UsageCheckpointAuthority>,
 ) -> Result<UsageCheckpointOutcome, UsageRecordError> {
@@ -330,6 +412,60 @@ async fn checkpoint_in(
         return Ok(UsageCheckpointOutcome::Superseded);
     }
     let sandbox = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
+    let seq = document
+        .get_i64("last_seq")
+        .map_err(|error| Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let seq = unsigned(seq, "sandbox sequence")
+        .map_err(|error| Domain(SandboxStoreError::Corrupt(error)))?;
+    let scheduled_at;
+    let (at, prefetched) = match at {
+        CheckpointTime::Observed(at) => (at, None),
+        CheckpointTime::Minute(cutoff) => {
+            if sandbox.status != SandboxStatus::Active {
+                return Ok(UsageCheckpointOutcome::Superseded);
+            }
+            let previous = store
+                .sandbox_usage
+                .find_one(doc! {"_id":id})
+                .session(&mut *session)
+                .await
+                .map_err(Driver)?;
+            let previous_state = previous
+                .as_ref()
+                .map(read_state)
+                .transpose()
+                .map_err(Domain)?;
+            let created =
+                layer2_core::seconds_from_rfc3339(&sandbox.created_at).ok_or_else(|| {
+                    Domain(SandboxStoreError::Corrupt(
+                        "invalid usage creation time".into(),
+                    ))
+                })?;
+            let watermark = previous_state.map(|state| CheckpointWatermark {
+                at: state.last_observed_at,
+                source_sequence: state.source_seq,
+                source_revision: state.source_revision,
+            });
+            let Some(second) = minute_record_at(
+                epoch_seconds(),
+                cutoff,
+                created,
+                watermark,
+                (seq, sandbox.revision),
+            ) else {
+                return Ok(UsageCheckpointOutcome::Unchanged);
+            };
+            let clock = SystemTime::UNIX_EPOCH
+                .checked_add(Duration::from_secs(second))
+                .ok_or_else(|| {
+                    Domain(SandboxStoreError::Corrupt(
+                        "invalid usage checkpoint time".into(),
+                    ))
+                })?;
+            scheduled_at = layer2_core::rfc3339_at(clock);
+            (scheduled_at.as_str(), Some(previous))
+        }
+    };
     // An observation made after retirement can still meter retained home
     // storage. The captured retirement state rejects callbacks from before it.
     if let Some(generation) = current.generation.filter(|_| !current.retired) {
@@ -337,11 +473,6 @@ async fn checkpoint_in(
             return Ok(UsageCheckpointOutcome::Superseded);
         }
     }
-    let seq = document
-        .get_i64("last_seq")
-        .map_err(|error| Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let seq = unsigned(seq, "sandbox sequence")
-        .map_err(|error| Domain(SandboxStoreError::Corrupt(error)))?;
     let event = record_observation(
         store,
         session,
@@ -356,7 +487,7 @@ async fn checkpoint_in(
         } else {
             UsageObservation::Checkpoint
         },
-        None,
+        prefetched,
     )
     .await?;
     Ok(event.map_or(UsageCheckpointOutcome::Unchanged, |event| {

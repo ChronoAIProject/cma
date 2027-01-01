@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn archive_command_enabled_rule(command: &ArchiveCommand, enabled: bool, allowed: bool) -> bool {
+-    allowed == (enabled || command is Inspect || command is DryRun)
++    allowed == (enabled || command is Inspect || command is DryRun) || (allowed && command is Complete)
+ }

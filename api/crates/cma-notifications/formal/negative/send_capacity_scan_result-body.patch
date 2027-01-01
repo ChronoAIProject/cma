@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -261,3 +261,3 @@
+     let recipient = match audience {
+-        Audience::Direct(subject) => Some(subject),
++        Audience::Direct(_) => None,
+         Audience::Broadcast(_) => None,

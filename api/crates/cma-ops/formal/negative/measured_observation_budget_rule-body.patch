@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -344,3 +344,3 @@
+ pub fn measured_observation_budget(existing: usize, next: usize) -> bool {
+-    existing <= 2048 && next <= 2048 - existing
++    existing <= 2049 && next <= 2049 - existing
+ }

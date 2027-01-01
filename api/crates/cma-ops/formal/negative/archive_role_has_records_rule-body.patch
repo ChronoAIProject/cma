@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules.rs
++++ b/src/archive_readback_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn archive_role_has_records(records: usize) -> bool {
+-    records != 0
++    records <= 1
+ }

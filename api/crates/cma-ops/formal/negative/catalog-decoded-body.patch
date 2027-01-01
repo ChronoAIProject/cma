@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -47,3 +47,3 @@
+     match observed {
+-        Some(value) => Ok(value),
++        Some(_) => Err("catalog_export_invalid_record"),
+         None => Err("catalog_export_invalid_record"),

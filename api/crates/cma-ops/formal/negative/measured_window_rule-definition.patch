@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -64,3 +64,3 @@
+     match window {
+-        Some(window) => valid && window.from == from && window.to == to,
++        Some(window) => (valid || (from < to && to as int - from as int == 901 && to <= now)) && window.from == from && window.to == to,
+         None => !valid,

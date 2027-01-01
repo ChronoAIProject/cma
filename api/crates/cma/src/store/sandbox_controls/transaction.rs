@@ -2,10 +2,12 @@ use super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{preparation, records, ApplyError, Change};
+use crate::store::sandbox_credit_admission_rules::control_credit_target;
 use crate::store::agent_log_segments::transaction_scope::{SandboxControlScope, TransactionScope};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -26,21 +28,29 @@ pub(super) async fn apply(
 ) -> Result<SandboxControlRecord, ApplyError> {
     let mut scope = TransactionScope::start(session).await?;
     let record = match change {
-        Change::Reserve(record, proof, new_commitment) => {
-            return reserve(store, record, proof, *new_commitment, scope.release()).await
+        Change::Reserve(record, proof, new_commitment, credit) => {
+            return reserve(
+                store,
+                record,
+                proof,
+                *new_commitment,
+                *credit,
+                scope.release(),
+            )
+            .await;
         }
-        Change::Reject(record, _) | Change::Apply(record, _) => *record,
+        Change::Reject(record, _) | Change::Apply(record, _, _) => *record,
     };
     require_queued(store, record, attempt, &mut scope).await?;
     let at = layer2_core::now_rfc3339();
     let next = match change {
         Change::Reject(_, reason) => record.rejected(*reason, &at)?,
-        Change::Apply(_, proof) => {
+        Change::Apply(_, proof, credit) => {
             let current = scope.fence_sandbox_control(store, record, proof).await?;
             if let Some(reason) = record.execution_refusal(&current, &at)? {
                 record.rejected(reason, &at)?
             } else {
-                stage_control(store, scope, record, proof, &current, &at).await?
+                stage_control(store, scope, record, proof, &current, &at, *credit).await?
             }
         }
         Change::Reserve(..) => unreachable!(),
@@ -67,6 +77,7 @@ async fn stage_control(
     proof: &SandboxControlAuthorization,
     current: &Sandbox,
     at: &str,
+    credit: Option<&CreditPreflight>,
 ) -> Result<SandboxControlRecord, ApplyError> {
     use layer2_core::sandbox::store::{
         SandboxLifecycleCommand, SandboxLifecycleCommandDisposition as Disposition,
@@ -88,10 +99,16 @@ async fn stage_control(
                     layer2_core::sandbox::SandboxReviveCause::ExplicitRequest,
                 ),
             };
-            let result = store
-                .stage_owner_lifecycle_command(scope, current, record, &command)
+            let result = match store
+                .stage_owner_lifecycle_command(scope, current, record, &command, credit)
                 .await
-                .map_err(lifecycle_error)?;
+            {
+                Ok(result) => result,
+                Err(RetainedApplyError::Domain(SandboxStoreError::CreditRestricted)) => {
+                    return Ok(record.rejected(SandboxControlFailure::NotEligible, at)?);
+                }
+                Err(error) => return Err(lifecycle_error(error)),
+            };
             let SandboxLifecycleCommandResult::Accepted(outcome) = result else {
                 return Ok(record.rejected(SandboxControlFailure::NotEligible, at)?);
             };
@@ -159,11 +176,13 @@ fn lifecycle_error(error: RetainedApplyError) -> ApplyError {
     }
 }
 
+// formal: blocked — Reserve one replay-safe Sandbox command under the authorized snapshot. | MongoDB driver | Apply control_credit_target to the same-session command and parent status before a new insertion. | durable_revive_reservation_checks_fresh_credit_after_exact_replay
 async fn reserve(
     store: &MongoSandboxStore,
     record: &SandboxControlRecord,
     proof: &SandboxControlAuthorization,
     new_commitment: Result<(), layer2_core::admission::AdmissionRefusal>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<SandboxControlRecord, ApplyError> {
     record.validate()?;
@@ -210,6 +229,16 @@ async fn reserve(
         .is_some()
     {
         return Err(SandboxControlError::Conflict.into());
+    }
+    let parent = &snapshot.lineage.sandbox;
+    if control_credit_target(record.envelope.command, parent.status) {
+        store
+            .check_fresh_runtime_credit(session, parent, credit)
+            .await?
+            .map_err(|error| match error {
+                SandboxStoreError::CreditRestricted => SandboxControlError::CreditRestricted,
+                _ => SandboxControlError::Unavailable,
+            })?;
     }
     store
         .sandbox_controls

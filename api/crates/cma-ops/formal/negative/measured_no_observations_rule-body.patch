@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -349,3 +349,3 @@
+ pub fn measured_no_observations(count: usize) -> bool {
+-    count == 0
++    count <= 1
+ }

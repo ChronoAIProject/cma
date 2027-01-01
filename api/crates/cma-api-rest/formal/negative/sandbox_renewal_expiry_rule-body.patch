@@ -1,14 +1,10 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -951,7 +951,7 @@
- pub fn sandbox_renewal_expiry<T>(needs_approval: bool, expiry: Option<T>) -> Option<T> {
+@@ -1011,5 +1011,5 @@
      if needs_approval {
+-        expiry
 +        None
-+    } else {
-         expiry
--    } else {
+     } else {
 -        None
--    }
--}
-+    }
-+}
++        expiry
+     }

@@ -33,6 +33,7 @@ function plainClick(event: MouseEvent) {
  */
 export function PageHeader({
   breadcrumb = [],
+  breadcrumbLabel = 'Breadcrumb',
   title,
   headingRef,
   headingId,
@@ -45,6 +46,7 @@ export function PageHeader({
   wrapIdentity = false,
 }: {
   readonly breadcrumb?: readonly Crumb[];
+  readonly breadcrumbLabel?: string;
   readonly title: ReactNode;
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly headingId?: string;
@@ -67,7 +69,7 @@ export function PageHeader({
       data-wrap-identity={wrapIdentity || undefined}
     >
       {breadcrumb.length === 0 ? null : (
-        <nav className={headerClass('page-header__crumbs')} aria-label="Breadcrumb">
+        <nav className={headerClass('page-header__crumbs')} aria-label={breadcrumbLabel}>
           <ol>
             {breadcrumb.map((crumb, index) => {
               const last = index === breadcrumb.length - 1;

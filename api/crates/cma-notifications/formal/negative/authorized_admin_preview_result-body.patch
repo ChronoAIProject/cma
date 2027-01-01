@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -252,3 +252,3 @@
+ ) -> Result<AdminPreviewPlan<'_>, SendError> {
+-    if !allowed {
++    if allowed {
+         return Err(SendError::Forbidden);

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -212,3 +212,3 @@
+         AdminSend::Reconfirm => !unchanged,
+-        AdminSend::NoRecipients => unchanged && observed == 0,
++        AdminSend::NoRecipients => observed == 0,
+         AdminSend::Insert { audience } => unchanged && observed > 0

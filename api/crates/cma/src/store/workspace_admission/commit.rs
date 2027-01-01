@@ -94,6 +94,11 @@ impl MongoSandboxStore {
         lifecycle: Option<(&str, &str)>,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         validate_fresh(&admission.workspace, admission.kind)?;
+        let credit = self
+            .credit_preflight_for_sandbox(&admission.workspace.sandbox_id)
+            .await
+            .ok()
+            .flatten();
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             retry_delay(attempt).await;
@@ -115,6 +120,7 @@ impl MongoSandboxStore {
                 &admission,
                 catalogue,
                 lifecycle,
+                credit.as_ref(),
                 &mut session,
             )
             .await

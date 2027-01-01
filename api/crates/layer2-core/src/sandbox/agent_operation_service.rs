@@ -502,6 +502,7 @@ pub(super) fn operation_store_error(error: SandboxStoreError) -> AgentOperationE
         SandboxStoreError::NotFound => AgentOperationError::NotFound,
         SandboxStoreError::Budget(reason) => AgentOperationError::Budget(reason),
         SandboxStoreError::AdmissionPaused => AgentOperationError::AdmissionPaused,
+        SandboxStoreError::CreditRestricted => AgentOperationError::CreditRestricted,
         SandboxStoreError::SessionCapacityUnavailable => {
             AgentOperationError::SessionCapacityUnavailable
         }

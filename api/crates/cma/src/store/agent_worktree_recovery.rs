@@ -19,6 +19,11 @@ pub(super) async fn begin(
     store: &MongoSandboxStore,
     request: RecoveryRequest<'_>,
 ) -> Result<Agent, AgentControlStoreError> {
+    let credit = store
+        .credit_preflight_for_agent(request.agent, request.caller)
+        .await
+        .ok()
+        .flatten();
     let readers = RecoveryReaders {
         agent: super::agents::read_agent,
         sandbox: super::sandboxes::read_sandbox,
@@ -26,6 +31,13 @@ pub(super) async fn begin(
     };
     let writer = RecoveryWriter {
         store,
+        credit: credit.as_ref(),
+        check_parent_credit: |store, session, parent, preflight| {
+            Box::pin(async move {
+                store.check_parent_credit(session, parent, preflight).await??;
+                Ok(())
+            })
+        },
         live_agents: |store, scope, sandbox, workspace| {
             Box::pin(scope.live_agents(store, sandbox, workspace))
         },

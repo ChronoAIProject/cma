@@ -1,0 +1,5 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -82,1 +82,1 @@
+-        StartDecision::Unavailable => enabled && !(read is Cached) && !allows && !refuses,
++        StartDecision::Unavailable => enabled && (!allows && !refuses && !(read is Cached) || (read is Cached && restricted)),

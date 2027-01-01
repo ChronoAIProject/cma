@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -94,3 +94,3 @@
+     } else if requested.position > read_through {
+-        Some(requested.position)
++        Some(committed)
+     } else {

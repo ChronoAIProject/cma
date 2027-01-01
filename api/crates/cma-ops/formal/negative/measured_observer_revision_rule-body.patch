@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -251,3 +251,3 @@
+     match value {
+-        Some(value) if value > 0 => Some(value as u64),
++        Some(value) if value >= 0 => Some(value as u64),
+         _ => None,

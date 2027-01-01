@@ -5,6 +5,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("checkpoint_sweep_spec.rs");
 
+// Rule — Skip an Active Sandbox only while its stored owner's paced checkpoint coverage is current.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skip_periodic_checkpoint_rule(status, owner_expiry, now_ms, result)))]
+pub fn skip_periodic_checkpoint(
+    status: Option<&str>,
+    owner_expiry: Option<u64>,
+    now_ms: u64,
+) -> bool {
+    match (status, owner_expiry) {
+        (Some(status), Some(expiry)) => status == "active" && now_ms < expiry,
+        _ => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckpointConflict {

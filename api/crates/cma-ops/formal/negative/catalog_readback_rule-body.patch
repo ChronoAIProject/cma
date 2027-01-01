@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -137,3 +137,3 @@
+     while index < expected.len() {
+-        if retained[index] != expected[index] {
++        if retained[index] == expected[index] {
+             return Err("catalog_export_publication_failed");

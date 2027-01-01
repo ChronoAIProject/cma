@@ -1,0 +1,10 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -110,6 +110,5 @@
+         access, collections.deletion_records, collections.legacy_answers, collections.active_proofs, collections.writer_gate,
+     );
+-    result.include_inventory == !(access is LegacyAnswer)
+-        && result.grants@.len() == inventory_len + trailing.len()
++    result.grants@.len() == inventory_len + trailing.len()
+         && (forall |i:int| 0 <= i < inventory_len
+             ==> segment_operator_inventory_grant(access, collections, i, #[trigger] result.grants@[i]))

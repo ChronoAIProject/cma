@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn catalog_file_rule(regular: bool, mode: u32, links: u64, retained: (u64, u64), opened: (u64, u64), result: Result<(), &str>) -> bool {
+-    let same_private_file = regular && mode & 511 == 384 && links == 1 && retained == opened;
++    let same_private_file = regular && mode & 511 == 384 && links >= 1 && retained == opened;
+     match result {

@@ -115,15 +115,32 @@ enum OpenMode {
     OpenThenInvalidateMigration {
         revoke_succeeds: bool,
     },
+    OpenRecorded(Arc<RelayTracker>),
+}
+
+#[derive(Default)]
+struct RelayTracker {
+    frames: AtomicUsize,
+    renewal_challenges: AtomicUsize,
 }
 
 struct MockControl {
     revoke_succeeds: bool,
     revokes: Arc<AtomicUsize>,
+    relay: Option<Arc<RelayTracker>>,
 }
 
 #[async_trait::async_trait]
 impl DesktopOwnershipControl for MockControl {
+    async fn ownership_challenge(&self) -> layer3_adapter::Result<DesktopOwnershipChallenge> {
+        if let Some(relay) = &self.relay {
+            relay.renewal_challenges.fetch_add(1, Ordering::SeqCst);
+        }
+        Err(AdapterError::Unsupported(
+            "desktop ownership challenge".into(),
+        ))
+    }
+
     async fn revoke_ownership(&self, _: &DesktopOwnership) -> layer3_adapter::Result<()> {
         self.revokes.fetch_add(1, Ordering::SeqCst);
         if self.revoke_succeeds {
@@ -136,6 +153,7 @@ impl DesktopOwnershipControl for MockControl {
 
 struct MockConnection {
     control: Arc<dyn DesktopOwnershipControl>,
+    relay: Option<Arc<RelayTracker>>,
 }
 
 #[async_trait::async_trait]
@@ -145,6 +163,9 @@ impl AdapterDesktopConnection for MockConnection {
     }
 
     async fn send(&mut self, _: DesktopFrame) -> layer3_adapter::Result<()> {
+        if let Some(relay) = &self.relay {
+            relay.frames.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 
@@ -205,25 +226,31 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
         _: &DesktopOwnership,
         _: &DesktopOwnershipChallenge,
     ) -> Result<DesktopConnectionHandle, DesktopOpenError> {
-        match &self.mode {
+        let (revoke_succeeds, relay) = match &self.mode {
             OpenMode::ChallengeFailed(_) | OpenMode::DiscoveryStarting => {
                 unreachable!("challenge already failed")
             }
-            OpenMode::OpenReleased(error) => Err(DesktopOpenError::released(error.clone())),
-            OpenMode::OpenUncertain(error) => Err(DesktopOpenError::uncertain(error.clone())),
+            OpenMode::OpenReleased(error) => return Err(DesktopOpenError::released(error.clone())),
+            OpenMode::OpenUncertain(error) => {
+                return Err(DesktopOpenError::uncertain(error.clone()))
+            }
             OpenMode::UnsupportedAfterInstall { .. } => unreachable!("uses the receiver mock"),
+            OpenMode::OpenRecorded(relay) => (true, Some(relay.clone())),
             OpenMode::OpenThenInvalidateMigration { revoke_succeeds } => {
                 crate::sandbox::runtime_migration_guard::invalidate_activity_for_test(
                     &self.sandbox_id,
                 );
-                Ok(Box::new(MockConnection {
-                    control: Arc::new(MockControl {
-                        revoke_succeeds: *revoke_succeeds,
-                        revokes: self.revokes.clone(),
-                    }),
-                }))
+                (*revoke_succeeds, None)
             }
-        }
+        };
+        Ok(Box::new(MockConnection {
+            control: Arc::new(MockControl {
+                revoke_succeeds,
+                revokes: self.revokes.clone(),
+                relay: relay.clone(),
+            }),
+            relay,
+        }))
     }
 }
 
@@ -289,6 +316,121 @@ async fn setup(
         caller,
         AgentId("agt_test".into()),
     )
+}
+
+#[tokio::test]
+async fn restricted_owner_can_discover_desktop_but_cannot_open_it() {
+    use crate::sandbox::runtime_credit::{RuntimeCreditGate, RuntimeCreditRefusal};
+
+    struct Restricted;
+    #[async_trait::async_trait]
+    impl RuntimeCreditGate for Restricted {
+        async fn require_runtime_credit(
+            &self,
+            payer: &SubjectId,
+        ) -> Result<(), RuntimeCreditRefusal> {
+            assert_eq!(payer, &SubjectId::new("owner"));
+            Err(RuntimeCreditRefusal::Restricted)
+        }
+
+        async fn require_cached_credit(&self, _: &SubjectId) -> Result<(), RuntimeCreditRefusal> {
+            panic!("a fresh Desktop connection must use preflight")
+        }
+    }
+
+    let (service, sessions, _, caller, id) = setup(
+        "sbx_desktop_restricted",
+        OpenMode::ChallengeFailed(AdapterError::DesktopFailed),
+        false,
+    )
+    .await;
+    let service = service.with_runtime_credit(Some(Arc::new(Restricted)));
+    assert!(service.available(&caller, &id).await.is_ok());
+    assert!(matches!(
+        service
+            .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+            .await,
+        Err(DesktopError::CreditRestricted)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn restricted_credit_stops_desktop_forwarding_before_receiver_renewal() {
+    use crate::sandbox::runtime_credit::{RuntimeCreditGate, RuntimeCreditRefusal};
+    use std::{future::pending, sync::atomic::AtomicBool};
+
+    #[derive(Default)]
+    struct Standing {
+        restricted: AtomicBool,
+        cached_reads: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl RuntimeCreditGate for Standing {
+        async fn require_runtime_credit(
+            &self,
+            payer: &SubjectId,
+        ) -> Result<(), RuntimeCreditRefusal> {
+            assert_eq!(payer, &SubjectId::new("owner"));
+            Ok(())
+        }
+
+        async fn require_cached_credit(
+            &self,
+            payer: &SubjectId,
+        ) -> Result<(), RuntimeCreditRefusal> {
+            assert_eq!(payer, &SubjectId::new("owner"));
+            self.cached_reads.fetch_add(1, Ordering::SeqCst);
+            if self.restricted.load(Ordering::SeqCst) {
+                return Err(RuntimeCreditRefusal::Restricted);
+            }
+            Ok(())
+        }
+    }
+
+    let relay = Arc::new(RelayTracker::default());
+    let (service, sessions, revokes, caller, id) = setup(
+        "sbx_desktop_credit_renewal",
+        OpenMode::OpenRecorded(relay.clone()),
+        false,
+    )
+    .await;
+    let standing = Arc::new(Standing::default());
+    let service = service.with_runtime_credit(Some(standing.clone()));
+    let mut connection = service
+        .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+        .await
+        .unwrap();
+    let claim = sessions.claim.lock().unwrap().clone().unwrap();
+    assert_eq!(standing.cached_reads.load(Ordering::SeqCst), 1);
+    connection
+        .send(DesktopFrame::Binary(vec![1]))
+        .await
+        .unwrap();
+    assert_eq!(relay.frames.load(Ordering::SeqCst), 1);
+
+    standing.restricted.store(true, Ordering::SeqCst);
+    let waiting = connection.while_authorized(pending::<()>());
+    let result = tokio::time::timeout(std::time::Duration::from_secs(4), waiting)
+        .await
+        .expect("the first renewal closes the relay before the original claim expires");
+    assert!(matches!(result, Err(DesktopError::Unavailable)));
+    assert_eq!(standing.cached_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(relay.renewal_challenges.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        connection.send(DesktopFrame::Binary(vec![2])).await,
+        Err(DesktopError::Unavailable)
+    ));
+    assert_eq!(relay.frames.load(Ordering::SeqCst), 1);
+    assert!(sessions.claim.lock().unwrap().as_ref() == Some(&claim));
+    assert_eq!(sessions.releases.load(Ordering::SeqCst), 0);
+    assert_eq!(revokes.load(Ordering::SeqCst), 0);
+
+    service.close_connection(&mut connection).await;
+    assert_eq!(revokes.load(Ordering::SeqCst), 1);
+    assert_eq!(sessions.releases.load(Ordering::SeqCst), 1);
+    assert!(sessions.claim.lock().unwrap().is_none());
 }
 
 #[tokio::test]

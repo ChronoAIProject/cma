@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -13,3 +13,3 @@
+         (AdminAudience::Direct(subject), Audience::Direct(actual)) => subject@ == actual@,
+-        (AdminAudience::Broadcast, Audience::Broadcast(actual)) => cutoff == actual,
++        (AdminAudience::Broadcast, Audience::Broadcast(_)) => true,
+         _ => false,

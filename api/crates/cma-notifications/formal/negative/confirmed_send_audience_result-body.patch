@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -700,3 +700,3 @@
+         AdminSend::Forbidden => Err(SendError::Forbidden),
+-        AdminSend::NoRecipients => Err(SendError::NoRecipients),
++        AdminSend::NoRecipients => Err(SendError::Reconfirm),
+         AdminSend::Reconfirm => Err(SendError::Reconfirm),

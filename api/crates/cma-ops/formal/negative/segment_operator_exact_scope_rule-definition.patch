@@ -1,0 +1,7 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn segment_operator_exact_scope_rule(shared: bool, result: bool) -> bool {
+-    result != shared
++    shared ==> !result
+ }

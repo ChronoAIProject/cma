@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/minute_checkpoint.rs
++++ b/src/sandbox_usage/minute_checkpoint.rs
+@@ -23,5 +23,5 @@
+         return None;
+     }
+-    let matured = now.checked_sub(phase)?;
++    let matured = now;
+     if matured < CHECKPOINT_SECONDS {
+         return None;

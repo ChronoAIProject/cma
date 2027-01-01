@@ -1259,6 +1259,7 @@ items = [
     "agent_log_segments::conversation::rules::writer_fence",
     "agent_log_segments::conversation::BindDomain",
     "agent_log_segments::conversation::ConversationWork",
+    "agent_log_segments::conversation::ConversationWork::notice_publication",
     "agent_log_segments::conversation::ConversationWork::publish_unsegmented",
     "agent_log_segments::conversation::ConversationWork::retain_turn_timeout",
     "agent_log_segments::conversation::ConversationWork::segments",
@@ -2173,6 +2174,25 @@ items = [
     "agent_tool_open_identity::RestartOpenReply::agent",
     "agent_tool_open_identity::RestartOpenReply::conversation",
     "agent_tool_open_identity::tool_open_restart_reply",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the owner standing port for read-only admission and target-specific stops."
+items = ["credit_standing", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Stage notices from the actual publication records in the caller's transaction."
+items = [
+    "notice_publication",
+    "notice_publication::AgentNoticeBefore",
+    "notice_publication::AgentNoticeBefore::id",
+    "notice_publication::AgentNoticeBefore::owner",
+    "notice_publication::AgentNoticeBefore::status",
+    "notice_publication::NoticePublication",
+    "notice_publication::NoticePublicationSink",
+    "notice_publication::NoticePublicationSink::stage",
 ]
 
 [[package.metadata.cma.does_not]]
@@ -4838,6 +4858,8 @@ items = [
     "agent_worktree_recovery::RecoveryReaders::same_agent",
     "agent_worktree_recovery::RecoveryReaders::sandbox",
     "agent_worktree_recovery::RecoveryWriter",
+    "agent_worktree_recovery::RecoveryWriter::check_parent_credit",
+    "agent_worktree_recovery::RecoveryWriter::credit",
     "agent_worktree_recovery::RecoveryWriter::failed_agent_filter",
     "agent_worktree_recovery::RecoveryWriter::live_agents",
     "agent_worktree_recovery::RecoveryWriter::publish",
@@ -5652,6 +5674,7 @@ items = [
     "workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE",
     "workspace_prepare_recovery::discarded_initialization_lease",
     "workspace_prepare_recovery::RecoveryPort",
+    "workspace_prepare_recovery::RecoveryPort::check_parent_credit",
     "workspace_prepare_recovery::RecoveryPort::lock_parent",
     "workspace_prepare_recovery::RecoveryPort::read_sandbox",
     "workspace_prepare_recovery::RecoveryPort::children",

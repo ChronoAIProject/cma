@@ -74,6 +74,7 @@ impl DeliverablePorts for AgentDeliverablePorts {
                 }
             }
             AgentFileError::RuntimeCapacity(_)
+            | AgentFileError::CreditRestricted
             | AgentFileError::Invalid
             | AgentFileError::NameTooLong
             | AgentFileError::Conflict
@@ -345,6 +346,7 @@ fn task_save_observation(observed: Result<(), SandboxStoreError>) -> Deliverable
         Err(
             AccountDeletionInProgress
             | Budget(_)
+            | CreditRestricted
             | AdmissionPaused
             | SessionCapacityUnavailable
             | TransactionCleanupCapacityExhausted

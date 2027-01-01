@@ -1,0 +1,10 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -72,4 +72,5 @@
+     match end {
+-        Some(end) => archive_bson_width(width) matches Some(width)
+-            && end as int == offset as int + width && end <= data,
++        Some(end) => (archive_bson_width(width) matches Some(size)
++            && end as int == offset as int + size && end <= data)
++            || (width == Some(4i32) && end as int == offset as int + 4 && end <= data),
+         None => !(archive_bson_width(width) matches Some(width) && offset as int + width <= data as int),

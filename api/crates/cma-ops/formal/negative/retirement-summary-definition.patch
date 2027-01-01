@@ -1,0 +1,9 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -81,5 +81,5 @@
+     &&& result.deleted_agents == deleted_agents
+     &&& result.removed_worktrees == removed_worktrees
+-    &&& !result.apply_authority
++    &&& result.agents == agents
+     &&& !result.quiescence_verified
+ }

@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -137,3 +137,3 @@
+         StoreFailure::Domain(error) => error,
+-        StoreFailure::Driver(_) => SendError::Unavailable,
++        StoreFailure::Driver(_) => SendError::Corrupt,
+     }

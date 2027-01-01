@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -47,3 +47,3 @@
+     accepted == (measured_target_prefix(bytes, preview, offset)
+-        && forall|j: int| offset <= j < bytes.len() ==> measured_target_byte(#[trigger] bytes[j], preview))
++        && forall|j: int| offset <= j < bytes.len() ==> measured_target_byte(#[trigger] bytes[j], preview)) || (accepted && preview && bytes.len() != 64)
+ }

@@ -186,6 +186,11 @@ pub(super) async fn admit(
     request: RetainedReopenRequest,
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     request.proof.validate(&request.snapshot)?;
+    let credit = store
+        .fresh_runtime_credit(&request.snapshot.retained.sandbox.owner)
+        .await
+        .ok()
+        .flatten();
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store.client.start_session().await.map_err(unavailable)?;
         let scope = match TransactionScope::start(&mut session).await {
@@ -193,17 +198,18 @@ pub(super) async fn admit(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let applied = match transaction::apply_scoped(store, &request, scope).await {
-            Ok(applied) => applied,
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(error.domain());
-            }
-        };
+        let applied =
+            match transaction::apply_with_credit(store, &request, credit.as_ref(), scope).await {
+                Ok(applied) => applied,
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    continue;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error.domain());
+                }
+            };
         // An exact replay needs no write or event and was read at majority.
         let transaction::Applied::Commit {
             receipt,

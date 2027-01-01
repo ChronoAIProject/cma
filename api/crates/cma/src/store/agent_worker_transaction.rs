@@ -395,6 +395,22 @@ async fn apply_publication_observed(
         .await?;
         insert_logs(store, &integrity.documents, session).await?;
     }
+    if let Some(sink) = &store.notice_publication {
+        sink.stage(
+            session,
+            cma_core_store::notice_publication::NoticePublication::AgentLogs {
+                before: cma_core_store::notice_publication::AgentNoticeBefore {
+                    id: current.id.clone(),
+                    owner: current.owner.clone(),
+                    status: current.status,
+                },
+                after: &final_agent,
+                new_entries: &logs,
+            },
+        )
+        .await
+        .map_err(ApplyError::Driver)?;
+    }
     if observed.is_some() {
         prepared_open_ready::settle_startup_lease(store, &current, session).await?;
     }
