@@ -157,4 +157,8 @@ pub open spec fn legacy_row_rule<T>(unchanged: bool, format: Option<&T>, serves:
     serves <==> unchanged && format is None
 }
 
+pub open spec fn legacy_same_digest_rule(left: &[u8], right: &[u8], same: bool) -> bool {
+    same == (left@ == right@)
+}
+
 }
