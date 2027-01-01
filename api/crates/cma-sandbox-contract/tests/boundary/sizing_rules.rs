@@ -215,7 +215,10 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     let payload = AllocationPlan::checked("extra", &[21]).unwrap();
     scope.admit_extra(&policy, IngressClass::Data, payload).unwrap();
     assert!(scope.requested_bytes() > original + 21);
-    assert_eq!(scope.requested_bytes() - original, before - root.available_bytes());
+    assert_eq!(
+        scope.requested_bytes() - original,
+        before - root.available_bytes(),
+    );
 }
 
 #[test]
@@ -239,8 +242,9 @@ fn process_storage_reports_only_the_added_bytes() {
 #[test]
 fn class_pool_allowance_matches_three_semaphores() {
     use cma_sandbox_contract::ingress_budget::{
-        sizing::semaphore_storage_bytes, sizing_rules::{class_pool_capacity, resident_bootstrap_capacity}, AllocationPlan,
-        ClassBounds, IngressBudget, IngressOwnershipPolicy,
+        sizing::semaphore_storage_bytes,
+        sizing_rules::{class_pool_capacity, resident_bootstrap_capacity},
+        AllocationPlan, ClassBounds, IngressBudget, IngressOwnershipPolicy,
     };
 
     assert_eq!(class_pool_capacity(53), Some(159));
@@ -255,7 +259,10 @@ fn class_pool_allowance_matches_three_semaphores() {
     let class_storage = 3 * semaphore_storage_bytes().unwrap();
     assert_eq!(bounds.metadata_bytes(), bootstrap + class_storage);
     assert_eq!(root.metadata_bytes(), bootstrap + class_storage);
-    assert_eq!(root.capacity_bytes() - root.available_bytes(), bootstrap + class_storage);
+    assert_eq!(
+        root.capacity_bytes() - root.available_bytes(),
+        bootstrap + class_storage,
+    );
 }
 
 #[test]

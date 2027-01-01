@@ -41,8 +41,9 @@ pub(super) fn install(root: &IngressBudget, bounds: ClassBounds) -> Result<(), A
                 .map_err(|_| AdmissionRefusal::AtCapacity {
                     phase: "class pools",
                 })?;
+            let bootstrap_bytes = resident_bootstrap_capacity(bounds.metadata_bytes(), storage_bytes()?);
             let bootstrap = storage
-                .split(resident_bootstrap_capacity(bounds.metadata_bytes(), storage_bytes()?))
+                .split(bootstrap_bytes)
                 .expect("resident bounds include class and process storage");
             let classes = ClassPools {
                 bounds,
