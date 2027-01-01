@@ -307,18 +307,18 @@ pub enum Outcome {
     Superseded,
 }
 
-impl Confirmed<()> {
+impl<T> Confirmed<T> {
     /// Only a confirmed durable retry may emit its observation and arm a wake.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_is_confirmed(self, result)))]
     pub fn confirms_retry(self) -> bool {
-        matches!(self, Self::Applied(()) | Self::Replayed(()))
+        matches!(self, Self::Applied(_) | Self::Replayed(_))
     }
 
     /// Preserve the intended success on either form of commit confirmation, or retain the exact refusal.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_outcome(self, success, result)))]
     pub fn resolve(self, success: Outcome) -> Outcome {
         match self {
-            Self::Applied(()) | Self::Replayed(()) => success,
+            Self::Applied(_) | Self::Replayed(_) => success,
             Self::StaleFence => Outcome::StaleFence,
             Self::Superseded => Outcome::Superseded,
         }

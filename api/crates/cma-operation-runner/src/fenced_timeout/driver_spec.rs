@@ -64,7 +64,7 @@ pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext
             && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox))
 }
 
-pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool {
+pub open spec fn retry_is_confirmed<T>(observed: Confirmed<T>, emit: bool) -> bool {
     emit <==> !(observed is StaleFence || observed is Superseded)
 }
 
@@ -94,7 +94,7 @@ pub open spec fn rollback_finality_read_result<P>(
     &&& (observed is Some ==> result == Ok(observed->Some_0))
 }
 
-pub open spec fn confirmed_outcome(observed: Confirmed<()>, success: Outcome, result: Outcome) -> bool {
+pub open spec fn confirmed_outcome<T>(observed: Confirmed<T>, success: Outcome, result: Outcome) -> bool {
     &&& (observed is StaleFence ==> result == Outcome::StaleFence)
     &&& (observed is Superseded ==> result == Outcome::Superseded)
     &&& (!(observed is StaleFence || observed is Superseded) ==> result == success)
