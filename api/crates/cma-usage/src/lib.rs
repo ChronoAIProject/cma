@@ -147,6 +147,7 @@ mod store {
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
+    pub use bucketed_allocation_range::BucketReadMetric;
     pub mod allocation_rollup_source;
     pub mod completeness_outcome;
     pub mod measured_delivery;
@@ -220,7 +221,7 @@ pub mod nyxid_wire;
 #[cfg(feature = "reporting")]
 pub mod raw_allocation_event;
 #[cfg(feature = "reporting")]
-pub use store::{allocation_cold_range, allocation_rollup_source, bucketed_allocation_range::BucketReadMetric};
+pub use store::{allocation_cold_range, allocation_rollup_source, BucketReadMetric};
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]
