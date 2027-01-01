@@ -3,7 +3,6 @@ use k8s_openapi::api::core::v1::Pod;
 use cma_sandbox_adapter::home_snapshot_job_spec::{
     desired_export_pod, export_pod_name, HomeExportJobInputs,
 };
-pub(super) use cma_sandbox_adapter::home_snapshot_job_spec::LABEL;
 
 use crate::{AdapterError, HomeSnapshotExportJobRequest, Result};
 
