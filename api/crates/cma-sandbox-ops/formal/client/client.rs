@@ -527,6 +527,7 @@ mod revive_acquisition;
 mod outbox_claim_client;
 mod outbox_claim_metadata_client;
 mod outbox_debt_client;
+mod outbox_finality_client;
 mod outbox_settlement_client;
 mod outbox_shared_values_client;
 mod outbox_stored_fields_client;

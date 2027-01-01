@@ -18,6 +18,7 @@ pub mod model_request_budget;
 pub mod outbox_claim_metadata;
 pub mod outbox_claim_rules;
 pub mod outbox_debt_rules;
+pub mod outbox_finality_rules;
 pub mod outbox_settlement_rules;
 pub mod outbox_shared_values;
 pub mod outbox_stored_fields;

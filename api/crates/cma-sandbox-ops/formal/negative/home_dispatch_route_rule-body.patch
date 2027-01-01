@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules.rs
++++ b/src/outbox_finality_rules.rs
+@@ -126,1 +126,1 @@
+-    } else if dispatch < origin && grouped {
++    } else if dispatch < origin {
