@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_state_spec.rs
++++ b/src/outbox_late_mint_state_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn late_mint_target_evidence_rule(target: &LateMintWatchTargetState, result: WatchTargetEvidence) -> bool {
+-    watch_target_evidence_rule(
++    (result is OutstandingKeys && target.status is Active) || watch_target_evidence_rule(
+         target_tag(target.status), target.observed_key_ids@.len() as usize,

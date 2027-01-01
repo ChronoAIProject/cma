@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -58,5 +58,5 @@
+ pub fn late_mint_budget(observed: i64, deadline: i64, configured_nanos: u128) -> PatrolBudget {
+     let remaining_ms = outbox_remaining(deadline, observed);
+-    if remaining_ms as u128 * 1_000_000 <= configured_nanos {
++    if remaining_ms as u128 * 1_000_000 > configured_nanos {
+         PatrolBudget::LeaseMillis(remaining_ms)
+     } else {
