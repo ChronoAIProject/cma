@@ -48,4 +48,14 @@ pub open spec fn retirement_source_result<Deadline>(state: Validity<Deadline>, s
     &&& (state is Unpublished ==> source is Some && source->Some_0@ == "unpublished"@)
 }
 
+
+pub open spec fn waits_for_agent_turn_result(dispatched: bool, followup: bool, first: bool, interrupt: bool, result: bool) -> bool {
+    result <==> !dispatched && (followup || first || interrupt)
+}
+
+
+pub open spec fn defer_idle_prompt_result(live: bool, turn: Option<u64>, unowned: bool, preferred: Option<bool>, result: bool) -> bool {
+    result <==> live && turn is None && unowned && preferred == Some(true)
+}
+
 }

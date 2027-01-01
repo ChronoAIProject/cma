@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
-        acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
+        waits_for_agent_turn, defer_idle_prompt, acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
         failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
@@ -56,6 +56,27 @@ pub fn check_coordinator_pages() {
     let idle = retirement_source::<u64>(EndedValidity::Retiring { intent: EndIntent::Inactive });
     let early = retirement_source::<u64>(EndedValidity::Unpublished);
     assert(live is None && revoked is Some && idle is Some && idle->Some_0@ == "inactive"@ && early is Some && early->Some_0@ == "unpublished"@); // checks retirement_source_result with check_coordinator_pages in coordinator_rules::every_ended_authority_keeps_its_source
+}
+
+
+pub fn check_waits_for_agent_turn() {
+    let followup = waits_for_agent_turn(false, true, false, false);
+    let first = waits_for_agent_turn(false, false, true, false);
+    let interrupt = waits_for_agent_turn(false, false, false, true);
+    let other = waits_for_agent_turn(false, false, false, false);
+    let dispatched = waits_for_agent_turn(true, true, false, false);
+    assert(followup && first && interrupt && !other && !dispatched); // checks waits_for_agent_turn_result with check_waits_for_agent_turn in coordinator_rules::only_undispatched_turn_commands_wait
+}
+
+
+pub fn check_defer_idle_prompt() {
+    let deferred = defer_idle_prompt(true, None, true, Some(true));
+    let ended = defer_idle_prompt(false, None, true, Some(true));
+    let working = defer_idle_prompt(true, Some(3), true, Some(true));
+    let owned = defer_idle_prompt(true, None, false, Some(true));
+    let unknown = defer_idle_prompt(true, None, true, None);
+    let local = defer_idle_prompt(true, None, true, Some(false));
+    assert(deferred && !ended && !working && !owned && !unknown && !local); // checks defer_idle_prompt_result with check_defer_idle_prompt in coordinator_rules::a_prompt_waits_only_for_another_preferred_member
 }
 
 }

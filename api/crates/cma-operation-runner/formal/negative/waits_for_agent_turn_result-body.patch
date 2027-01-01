@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -119,1 +119,1 @@
+-    !dispatched && (followup || first || interrupt)
++    !dispatched && (followup || first)

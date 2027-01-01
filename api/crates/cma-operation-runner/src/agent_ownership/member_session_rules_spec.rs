@@ -15,4 +15,9 @@ pub open spec fn session_admitted_result(permits: usize, admitted: bool) -> bool
     admitted <==> permits > 0
 }
 
+
+pub open spec fn missing_member_permit_result(needed: bool, admitted: bool, result: bool) -> bool {
+    result <==> needed && !admitted
+}
+
 }

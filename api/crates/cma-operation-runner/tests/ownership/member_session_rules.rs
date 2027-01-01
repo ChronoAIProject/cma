@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     member_admission::{AdmittedOpenError, MemberWriteError},
     member_session_rules::{
-        member_update_retries, open_refusal, session_is_admitted, OpenRefusal, OpenWait,
+        missing_member_permit, member_update_retries, open_refusal, session_is_admitted, OpenRefusal, OpenWait,
     },
 };
 
@@ -63,4 +63,12 @@ fn only_a_write_conflict_repeats_the_update() {
     for code in [None, Some(0), Some(111), Some(113), Some(11_000), Some(251)] {
         assert!(!member_update_retries(code));
     }
+}
+
+#[test]
+fn a_missing_permit_is_reported_only_when_required() {
+    assert(missing_member_permit(true, false));
+    assert(!missing_member_permit(true, true));
+    assert(!missing_member_permit(false, false));
+    assert(!missing_member_permit(false, true));
 }

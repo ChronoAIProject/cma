@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::store::{Page, PageRequest};
+use cma_operation_runner::agent_ownership::coordinator_rules::{defer_idle_prompt, waits_for_agent_turn};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -136,11 +137,13 @@ impl AgentCommandWorker {
                 .map(|command| ScheduledAgentCommand {
                     interrupt: pending_interrupt(command),
                     pending_interrupt: None,
-                    turn_wait_agent: (command.work.dispatch.is_none()
-                        && (command.receipt.envelope.is_interactive_followup()
-                            || command.receipt.envelope.is_first_message()
-                            || command.receipt.envelope.command == AgentCommand::Interrupt))
-                        .then(|| command.receipt.envelope.agent_id.clone()),
+                    turn_wait_agent: waits_for_agent_turn(
+                        command.work.dispatch.is_some(),
+                        command.receipt.envelope.is_interactive_followup(),
+                        command.receipt.envelope.is_first_message(),
+                        command.receipt.envelope.command == AgentCommand::Interrupt,
+                    )
+                    .then(|| command.receipt.envelope.agent_id.clone()),
                     reconcile_current: heads
                         .iter()
                         .any(|head| command.reconciliation_current(head)),
@@ -179,13 +182,14 @@ impl AgentCommandWorker {
             .collect();
         if let Some(ownership) = &self.ownership {
             for head in &heads {
-                if !head.status.is_live()
-                    || head.active_turn.is_some()
-                    || !owners.unowned().contains(&head.agent_id)
-                    || !head.sandbox_id.as_ref().is_some_and(|parent| {
-                        ownership.defer_unowned_prompt(&head.agent_id, parent)
-                    })
-                {
+                let live = head.status.is_live();
+                let unowned = owners.unowned().contains(&head.agent_id);
+                let preferred = head
+                    .sandbox_id
+                    .as_ref()
+                    .filter(|_| live && head.active_turn.is_none() && unowned)
+                    .map(|parent| ownership.defer_unowned_prompt(&head.agent_id, parent));
+                if !defer_idle_prompt(live, head.active_turn, unowned, preferred) {
                     continue;
                 }
                 deferred.extend(

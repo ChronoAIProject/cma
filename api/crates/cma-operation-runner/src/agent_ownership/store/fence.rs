@@ -3,6 +3,7 @@
 use super::{admission::MemberWriteError, settlement::settle_failure, *};
 use crate::agent_ownership::{
     acquisition_ops::owner_write_matched, acquisition_rules::owner_fence_holds,
+    member_session_rules::missing_member_permit,
 };
 use mongodb::error::{Error, ErrorKind, WriteFailure};
 
@@ -71,7 +72,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
     /// A write in the effect's own transaction creates a conflict with takeover.
     /// A preceding read, even a majority read, would leave a TOCTOU gap.
     /// The caller names the error of the read that precedes the first write.
-    // formal: core — Fence the member, then every exact owner, and refuse unless all of them matched. | MongoDB driver | The writes conflict with a takeover in the same transaction. | agent_ownership::acquisition_rules::owner_fence_holds
+    // formal: core — Fence the member, then every exact owner, and refuse unless all of them matched. | MongoDB driver | The writes conflict with a takeover in the same transaction. The missing permit diagnostic uses agent_ownership::member_session_rules::missing_member_permit. | agent_ownership::acquisition_rules::owner_fence_holds
     pub async fn fence_owners<E: From<FenceError<S::StoreError>>>(
         &self,
         tokens: &[OwnershipToken],
@@ -115,7 +116,9 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             let operation = admission::PUBLISH_CONNECTION_DEADLINE
                 .try_with(|_| "publish_connection")
                 .unwrap_or("agent_effect");
-            if self.uses_member_admission(target) && !S::is_admitted_for(session.id(), target) {
+            let needed = self.uses_member_admission(target);
+            let held = needed.then(|| S::is_admitted_for(session.id(), target));
+            if missing_member_permit(needed, held.unwrap_or(false)) {
                 tracing::error!(target: "cma_member_write", agent_id = %token.agent_id,
                     target_member = %target, owner_epoch = token.epoch, operation,
                     "Unadmitted manager member fence write");

@@ -112,3 +112,15 @@ pub fn retirement_source<Deadline>(state: Validity<Deadline>) -> Option<&'static
         Validity::Unpublished => Some("unpublished"),
     }
 }
+
+/// Rule — A command waits for its Agent turn only before dispatch and only for a follow-up, first message or interrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures waits_for_agent_turn_result(dispatched, followup, first, interrupt, result)))]
+pub fn waits_for_agent_turn(dispatched: bool, followup: bool, first: bool, interrupt: bool) -> bool {
+    !dispatched && (followup || first || interrupt)
+}
+
+/// Rule — Leave a prompt to another preferred member only for a live Agent without a turn or owner and with a confirmed preference.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures defer_idle_prompt_result(live, turn, unowned, preferred, result)))]
+pub fn defer_idle_prompt(live: bool, turn: Option<u64>, unowned: bool, preferred: Option<bool>) -> bool {
+    live && turn.is_none() && unowned && matches!(preferred, Some(true))
+}

@@ -51,3 +51,9 @@ pub fn member_update_retries(code: Option<i32>) -> bool {
 pub fn session_is_admitted(permits: usize) -> bool {
     permits > 0
 }
+
+/// Rule — Report a missing permit only for a member write that requires admission and whose session lacks that permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_member_permit_result(needed, admitted, result)))]
+pub fn missing_member_permit(needed: bool, admitted: bool) -> bool {
+    needed && !admitted
+}

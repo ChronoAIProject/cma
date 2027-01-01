@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
-        acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
+        waits_for_agent_turn, defer_idle_prompt, acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
         cleanup_is_due, failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
@@ -127,4 +127,23 @@ fn every_ended_authority_keeps_its_source() {
     for (state, source) in sources {
         assert_eq!(retirement_source(state), source);
     }
+}
+
+#[test]
+fn only_undispatched_turn_commands_wait() {
+    assert(waits_for_agent_turn(false, true, false, false));
+    assert(waits_for_agent_turn(false, false, true, false));
+    assert(waits_for_agent_turn(false, false, false, true));
+    assert(!waits_for_agent_turn(false, false, false, false));
+    assert(!waits_for_agent_turn(true, true, false, false));
+}
+
+#[test]
+fn a_prompt_waits_only_for_another_preferred_member() {
+    assert(defer_idle_prompt(true, None, true, Some(true)));
+    assert(!defer_idle_prompt(false, None, true, Some(true)));
+    assert(!defer_idle_prompt(true, Some(3), true, Some(true)));
+    assert(!defer_idle_prompt(true, None, false, Some(true)));
+    assert(!defer_idle_prompt(true, None, true, None));
+    assert(!defer_idle_prompt(true, None, true, Some(false)));
 }
