@@ -16,6 +16,7 @@ mod ingress_diagnostic_text_client;
 mod ingress_failure_client;
 mod sizing_rules_client;
 mod ingress_root_storage_client;
+mod ingress_watch_client;
 mod file_receiver_retry_client;
 mod deliverable_output_client;
 mod file_read_diagnostics_client;

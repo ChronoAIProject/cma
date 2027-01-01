@@ -53,3 +53,6 @@ mod workspace_prepare_observation;
 
 #[path = "boundary/custody_rules.rs"]
 mod custody_rules;
+
+#[path = "boundary/ingress_watch.rs"]
+mod ingress_watch;

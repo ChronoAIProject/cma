@@ -28,6 +28,7 @@ pub mod scope;
 pub mod sizing;
 pub mod sizing_rules;
 pub mod watch;
+pub mod watch_layout;
 
 pub use crate::conversation_channel::admitted::{
     AdmittedConversationChannel, AdmittedConversationInputReceiver,
