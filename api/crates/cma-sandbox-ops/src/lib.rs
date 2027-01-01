@@ -59,3 +59,5 @@ pub mod worker {
 }
 
 pub mod revive_acquisition;
+pub mod outbox_credential_reauthorization;
+pub mod outbox_credential_rules;

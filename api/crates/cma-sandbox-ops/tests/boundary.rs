@@ -2280,3 +2280,6 @@ mod revive_acquisition;
 
 #[path = "boundary/credential_material.rs"]
 mod credential_material;
+
+#[path = "boundary/outbox_credential.rs"]
+mod outbox_credential;
