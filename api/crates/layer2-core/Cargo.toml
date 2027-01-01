@@ -3674,7 +3674,6 @@ items = [
     "sandbox::agent_capacity_recovery::activation::RecoveryActivation::require_confirmation",
     "sandbox::agent_capacity_recovery::activation::RecoveryActivation::target",
     "sandbox::agent_capacity_recovery::activation::RecoveryActivation::writer_fence",
-    "sandbox::agent_capacity_recovery::activation::capacity_activation_readback",
     "sandbox::agent_capacity_recovery::commands",
     "sandbox::agent_capacity_recovery::commands::CapacityRecoveryCommands",
     "sandbox::agent_capacity_recovery::commands::CapacityRecoveryCommands::admit",
