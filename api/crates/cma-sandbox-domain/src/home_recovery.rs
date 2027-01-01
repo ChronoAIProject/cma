@@ -117,9 +117,7 @@ pub fn retained_runtime<T>(current: Option<T>, suspended: Option<T>) -> Option<T
 
 /// Rule — Only the executing Revive that the Sandbox still holds may use the Home that it recorded.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
-    requires
-        lease.0 matches Some(stored) ==> same_lease.requires((stored, lease.1)),
-        home.0 matches Some(stored) ==> same_home.requires((stored, home.1)),
+    requires revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
     ensures revive_home_rule(kind, phase, lease, home, same_lease, same_home, held)
 ))]
 pub fn revive_holds_home<L, H>(
