@@ -66,6 +66,124 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_entry_confirms_the_exact_selected_dispatch() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::{confirm_receiver_entry, ReceiverChallengeResult},
+        receiver_acquisition_rules::{ObservedProviderEntry, ReceiverDispatchSource},
+    };
+    use std::{cell::RefCell, future::ready, time::Duration};
+    use tokio::time::Instant;
+
+    let original = context(lease(None, 600), 2);
+    let mut renewed = original.clone();
+    renewed.lease.lease_until_ms = 900;
+    let now = Instant::now();
+    let deadline = now + Duration::from_millis(25);
+    let old_clock = Some((100, now));
+    let new_clock = Some((110, now + Duration::from_millis(3)));
+    let cases = [
+        (
+            ObservedProviderEntry::Refuse,
+            Ok(None),
+            Confirmed::Applied(()),
+            false,
+            Ok(None),
+            &[][..],
+        ),
+        (
+            ObservedProviderEntry::Enter {
+                deadline,
+                stopped: Some(17),
+            },
+            Ok(None),
+            Confirmed::Replayed(()),
+            false,
+            Ok(Some((Some(17), None))),
+            &["confirm", "placement"][..],
+        ),
+        (
+            ObservedProviderEntry::ChallengeReceiver,
+            Ok(Some(31)),
+            Confirmed::Applied(()),
+            true,
+            Ok(Some((None, Some(31)))),
+            &["challenge", "confirm", "placement"][..],
+        ),
+        (
+            ObservedProviderEntry::ChallengeReceiver,
+            Ok(Some(31)),
+            Confirmed::StaleFence,
+            true,
+            Ok(None),
+            &["challenge", "confirm"][..],
+        ),
+        (
+            ObservedProviderEntry::ChallengeReceiver,
+            Ok(None),
+            Confirmed::Applied(()),
+            true,
+            Ok(None),
+            &["challenge"][..],
+        ),
+        (
+            ObservedProviderEntry::ChallengeReceiver,
+            Err("challenge unavailable"),
+            Confirmed::Applied(()),
+            true,
+            Err("challenge unavailable"),
+            &["challenge"][..],
+        ),
+    ];
+    for (entry, offered, committed, changed, expected, order) in cases {
+        let mut claim = original.clone();
+        let mut clock = old_clock;
+        let calls = RefCell::new(Vec::new());
+        let qualified = if changed { &renewed } else { &original };
+        let actual = confirm_receiver_entry(
+            &mut claim,
+            &mut clock,
+            entry,
+            |claim, sampled| {
+                calls.borrow_mut().push("challenge");
+                assert_eq!(claim, original);
+                assert_eq!(sampled, old_clock);
+                ready(ReceiverChallengeResult {
+                    claim: renewed.clone(),
+                    clock: new_clock,
+                    result: offered.map(|receiver| {
+                        receiver.map(|value| ReceiverDispatchSource::Bound {
+                            deadline,
+                            receiver: value,
+                        })
+                    }),
+                })
+            },
+            |observed| {
+                calls.borrow_mut().push("confirm");
+                assert_eq!(&observed, qualified);
+                ready(Ok(committed))
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                true
+            },
+        )
+        .await;
+        let actual = actual.map(|dispatch| {
+            dispatch.map(|dispatch| {
+                assert_eq!(dispatch.deadline, deadline);
+                (dispatch.stopped, dispatch.receiver)
+            })
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(&claim, qualified);
+        assert_eq!(clock, if changed { new_clock } else { old_clock });
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn acquisition_keeps_the_selected_phase_and_final_claim() {
     use cma_sandbox_ops::worker::receiver_acquisition::{
         drive_receiver_acquisition, AcquiredWorkerLease,

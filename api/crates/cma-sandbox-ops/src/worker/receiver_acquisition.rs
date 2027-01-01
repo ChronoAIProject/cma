@@ -642,6 +642,45 @@ pub async fn select_receiver_dispatch<Proof, Receiver, Error>(
     }
 }
 
+/// The exact claim and clock observed when a receiver challenge finishes.
+pub struct ReceiverChallengeResult<Proof, Receiver, Error> {
+    pub claim: OperationContext,
+    pub clock: Option<(i64, Instant)>,
+    pub result: Result<Option<ReceiverDispatchSource<Instant, Proof, Receiver>>, Error>,
+}
+
+// formal: blocked — Adopt the exact challenged claim and clock, then confirm the selected provider or receiver dispatch. | Store and receiver futures and live routing | provider_dispatch_source, receiver_dispatch, receiver_claim_gate | receiver_incarnation::receiver_entry_confirms_the_exact_selected_dispatch
+pub async fn confirm_receiver_entry<Proof, Receiver, Error, Challenge, Confirm>(
+    claim: &mut OperationContext,
+    clock: &mut Option<(i64, Instant)>,
+    entry: ObservedProviderEntry<Instant, Proof>,
+    challenge: impl FnOnce(OperationContext, Option<(i64, Instant)>) -> Challenge,
+    confirm: impl FnOnce(OperationContext) -> Confirm,
+    placement: impl FnOnce() -> bool,
+) -> Result<Option<ReceiverDispatch<Instant, Proof, Receiver>>, Error>
+where
+    Challenge: Future<Output = ReceiverChallengeResult<Proof, Receiver, Error>>,
+    Confirm: Future<Output = Result<Confirmed<()>, Error>>,
+{
+    let Some(source) = select_receiver_dispatch(entry, async {
+        let observed = challenge(claim.clone(), *clock).await;
+        *claim = observed.claim;
+        *clock = observed.clock;
+        observed.result
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    confirm_receiver_dispatch(
+        claim,
+        source,
+        async { confirm(claim.clone()).await },
+        placement,
+    )
+    .await
+}
+
 // formal: blocked — Form the deadline before sampling placement. Read the clock only for a placed receiver. | Tokio Instant and routing observation | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
 pub fn observe_provider_window(
     sampled: Instant,

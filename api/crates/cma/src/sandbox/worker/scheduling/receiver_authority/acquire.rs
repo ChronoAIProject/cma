@@ -2,10 +2,10 @@ use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
+    acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_entry,
     current_provider_window, drive_receiver_acquisition, handle_displaced_receiver,
     qualify_receiver_claim, read_provider_entry, read_receiver_acquisition, reclaim_receiver,
-    select_receiver_dispatch, AcquiredWorkerLease, ProviderEntryPorts, ReceiverGrantPorts,
+    AcquiredWorkerLease, ProviderEntryPorts, ReceiverChallengeResult, ReceiverGrantPorts,
     ReceiverProviderEntry, ReceiverQualificationPorts, WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
@@ -160,7 +160,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         }))
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | qualify_receiver_claim, read_provider_entry, select_receiver_dispatch, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | qualify_receiver_claim, read_provider_entry, acquire_receiver_grant, confirm_receiver_entry | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -238,61 +238,69 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         else {
             return Ok(None);
         };
-        let Some(source) = select_receiver_dispatch(observed, async {
-            let authority = acquire_receiver_grant(
-                claim,
-                &mut clock,
-                ReceiverGrantPorts {
-                    placement: |at| {
-                        observe_receiver_grant_placement(
-                            at,
-                            |at| routing.snapshot(at),
-                            |view| view.work_scope(),
-                            |view| view.valid_until(),
-                            scope,
-                            candidate,
-                        )
+        let Some(dispatch) = confirm_receiver_entry(
+            claim,
+            &mut clock,
+            observed,
+            |mut claim, mut clock| async move {
+                let authority = acquire_receiver_grant(
+                    &mut claim,
+                    &mut clock,
+                    ReceiverGrantPorts {
+                        placement: |at| {
+                            observe_receiver_grant_placement(
+                                at,
+                                |at| routing.snapshot(at),
+                                |view| view.work_scope(),
+                                |view| view.valid_until(),
+                                scope,
+                                candidate,
+                            )
+                        },
+                        server_time: || phases.server_time_ms(),
+                        renew: |claim| async move {
+                            phases
+                                .renew_owned_operation_lease(&claim)
+                                .await
+                                .map(Into::into)
+                        },
+                        refresh: |minimum| routing.refresh_placement_view(minimum),
+                        readback: |claim| async move {
+                            self.store.receiver_operation_observation(&claim).await
+                        },
+                        confirm: |claim| async move { phases.confirm_claim(&claim).await },
+                        challenge: |claim| async move {
+                            self.custody.confirm_operation(scope, &claim).await
+                        },
+                        authorizes: authorizes_operation,
                     },
-                    server_time: || phases.server_time_ms(),
-                    renew: |claim| async move {
-                        phases
-                            .renew_owned_operation_lease(&claim)
-                            .await
-                            .map(Into::into)
-                    },
-                    refresh: |minimum| routing.refresh_placement_view(minimum),
-                    readback: |claim| async move {
-                        self.store.receiver_operation_observation(&claim).await
-                    },
-                    confirm: |claim| async move { phases.confirm_claim(&claim).await },
-                    challenge: |claim| async move {
-                        self.custody.confirm_operation(scope, &claim).await
-                    },
-                    authorizes: authorizes_operation,
-                },
-            )
-            .await?;
-            Ok::<_, SandboxStoreError>(authority.map(|authority| match authority {
-                SandboxOperationAuthority::Receiver(receiver) => ReceiverDispatchSource::Bound {
-                    deadline: receiver.valid_until,
-                    receiver,
-                },
-                SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-                    ReceiverDispatchSource::UndispatchedCreate {
-                        deadline: valid_until,
-                    }
+                )
+                .await;
+                let result = authority.map(|authority| {
+                    authority.map(|authority| match authority {
+                        SandboxOperationAuthority::Receiver(receiver) => {
+                            ReceiverDispatchSource::Bound {
+                                deadline: receiver.valid_until,
+                                receiver,
+                            }
+                        }
+                        SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
+                            ReceiverDispatchSource::UndispatchedCreate {
+                                deadline: valid_until,
+                            }
+                        }
+                    })
+                });
+                ReceiverChallengeResult {
+                    claim,
+                    clock,
+                    result,
                 }
-            }))
-        })
+            },
+            |claim| async move { phases.confirm_claim(&claim).await },
+            || placement_accepts(routing, candidate),
+        )
         .await?
-        else {
-            return Ok(None);
-        };
-        let Some(dispatch) =
-            confirm_receiver_dispatch(claim, source, phases.confirm_claim(claim), || {
-                placement_accepts(routing, candidate)
-            })
-            .await?
         else {
             return Ok(None);
         };
