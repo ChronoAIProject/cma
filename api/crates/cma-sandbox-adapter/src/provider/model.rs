@@ -15,11 +15,12 @@ pub struct ProviderImage {
 }
 
 /// OpenSandbox creation request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "camelCase", deny_unknown_fields))]
 pub struct ProviderSandboxRequest {
     /// Internal prepaid authority; never part of an immutable provider request digest.
-    #[serde(skip)]
+    #[cfg_attr(not(verus_keep_ghost), serde(skip))]
     pub funded_until: Option<u64>,
     pub image: ProviderImage,
     pub entrypoint: Vec<String>,
@@ -28,7 +29,7 @@ pub struct ProviderSandboxRequest {
     /// An absent timeout serializes as null; the provider distinguishes it from omission.
     pub timeout: Option<u64>,
     pub metadata: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub volumes: Vec<ProviderVolume>,
 }
 

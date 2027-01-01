@@ -10,14 +10,14 @@ pub fn validated_retained_boundary(
     text: Option<&str>,
     expected_stream: Option<uuid::Uuid>,
 ) -> Result<(uuid::Uuid, u64), WireValueError> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
+    #[cfg_attr(not(verus_keep_ghost), derive(serde::Deserialize))]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "camelCase"))]
     struct ReadyEvidence {
         reattached_output: RetainedOutputEvidence,
     }
 
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[cfg_attr(not(verus_keep_ghost), derive(serde::Deserialize))]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "camelCase", deny_unknown_fields))]
     struct RetainedOutputEvidence {
         boundary: RetainedOutputBoundary,
         acknowledged_payload_sha256: Option<String>,
