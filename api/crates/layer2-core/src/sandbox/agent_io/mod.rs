@@ -40,7 +40,8 @@ pub use external_event_read_effects::ExternalEventReadEffects;
 #[path = "input_policy.rs"]
 mod input;
 mod interruption;
-mod retained_input;
+mod retained_input_effects;
+pub use retained_input_effects::RetainedInputEffects;
 pub use interruption::*;
 mod lane;
 mod ledger;

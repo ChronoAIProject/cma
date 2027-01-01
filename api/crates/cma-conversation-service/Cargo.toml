@@ -3747,3 +3747,12 @@ items = [
     "external_event_read_policy::event_binding_matches",
     "external_event_read_policy::retained_event_context",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the immutable input of a command under its current external binding."
+items = [
+    "RetainedInputReader",
+    "RetainedInputReader::new",
+    "RetainedInputReader::retained_binding_message",
+]

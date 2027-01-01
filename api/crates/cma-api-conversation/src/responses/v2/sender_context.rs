@@ -70,7 +70,7 @@ impl ResponsesV2State {
             .credential
             .as_ref()
             .ok_or_else(|| Box::new(error::unauthenticated()))?;
-        self.commands
+        cma_conversation_service::RetainedInputReader::new(&self.commands)
             .retained_binding_message(
                 &auth.context,
                 credential.value(),

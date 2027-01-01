@@ -280,8 +280,9 @@ async fn submit(
             )
             .await
     };
+    let retained_input = cma_conversation_service::RetainedInputReader::new(&state.commands);
     let retained_message = || {
-        state.commands.retained_binding_message(
+        retained_input.retained_binding_message(
             &auth.context,
             credential.value(),
             &submission.agent_id,
