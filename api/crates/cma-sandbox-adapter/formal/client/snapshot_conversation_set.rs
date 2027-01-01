@@ -30,12 +30,11 @@ pub fn check_snapshot_conversation_set(
     let ghost distinct = !accepted || (identities.len() <= 256
         && identities@[first as int].agent_id@ != identities@[second as int].agent_id@
         && identities@[first as int].conversation_id@ != identities@[second as int].conversation_id@);
-    assert(distinct) by { // checks snapshot_conversation_set_rule with snapshot_conversation_set::check_snapshot_conversation_set in snapshot_export::snapshot_export_conversation_authority_is_bounded_and_ordered
-        if accepted {
-            assert(snapshot_conversation_at(identities@, second as int));
-            assert(snapshot_distinct_pair(identities@[first as int], identities@[second as int]));
-        }
-    };
+    if accepted {
+        assert(snapshot_conversation_at(identities@, second as int)); // checks snapshot_conversation_set_rule with snapshot_conversation_set::check_snapshot_conversation_set in snapshot_export::snapshot_export_conversation_authority_is_bounded_and_ordered
+        assert(snapshot_distinct_pair(identities@[first as int], identities@[second as int]));
+    }
+    assert(distinct);
 }
 
 pub fn check_snapshot_set_examples() {
