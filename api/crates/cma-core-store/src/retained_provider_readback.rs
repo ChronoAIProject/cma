@@ -235,6 +235,24 @@ pub fn provider_row_matches(
     )
 }
 
+/// Qualify the decoded target and both counters from the same retained row.
+// formal: core — Project the BSON counters and use the caller's exact target comparator. | retained_provider_readback::revive_readback_rules::retained_row_matches
+pub fn provider_row_matches_target<T>(
+    row: &Document,
+    expected: (u32, u64),
+    stored: Option<T>,
+    requested: T,
+    same: impl FnOnce(T, T) -> bool,
+) -> bool {
+    revive_readback_rules::retained_row_matches(
+        (read_counter(row.get("op_attempt")), read_counter(row.get("runtime_generation"))),
+        expected,
+        stored,
+        requested,
+        same,
+    )
+}
+
 // formal: blocked — Observe the driver BSON variant and preserve its full signed value. | BSON | The observed variant is judged by retained_provider_readback::rules::retained_provider_counters_match. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 fn read_counter(value: Option<&Bson>) -> StoredCounter {
     match value {

@@ -4,10 +4,10 @@ use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
     check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
-    provider_row_matches, read_provider_row, verified_revive_source,
+    provider_row_matches_target, read_provider_row, verified_revive_source,
     revive_readback_rules::{
         compared_lease, retained_custody, retained_read_guard, retained_target,
-        stored_target_matches, RetainedCustody, RetainedReadGuard, RetainedTarget,
+        RetainedCustody, RetainedReadGuard, RetainedTarget,
     },
 };
 use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
@@ -106,11 +106,13 @@ impl MongoSandboxStore {
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
-            || !stored_target_matches(target.as_ref(), &ctx.quiescence_target, |recorded, requested| {
-                recorded == requested
-            })
-        {
+        if !provider_row_matches_target(
+            &row,
+            (ctx.attempt, ctx.runtime_generation),
+            target.as_ref(),
+            &ctx.quiescence_target,
+            |recorded, requested| recorded == requested,
+        ) {
             return Ok(None);
         }
         let sandbox = read_sandbox(&row)?;

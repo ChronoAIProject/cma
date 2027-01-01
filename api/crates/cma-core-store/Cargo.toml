@@ -48,6 +48,14 @@ text = "Use CoreStore for Agent command and lane records, bounded ledger reads, 
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
+items = [
+    "retained_provider_readback::provider_row_matches_target",
+    "retained_provider_readback::revive_readback_rules::retained_row_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify the exact StopAgent receipt under current store custody."
 items = [
     "sandbox_transactions::stop_settlement",

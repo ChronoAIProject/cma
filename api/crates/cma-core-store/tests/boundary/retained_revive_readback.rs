@@ -77,6 +77,28 @@ fn a_target_of_another_operation_reads_no_row() {
 }
 
 #[test]
+fn a_retained_row_needs_both_counters_and_its_target() {
+    use cma_core_store::retained_provider_readback::provider_row_matches_target;
+    use mongodb::bson::doc;
+
+    let row = doc! { "op_attempt": 2_i32, "runtime_generation": 7_i64 };
+    let target = runtime_target();
+    let same = |left: &QuiescenceTarget, right: &QuiescenceTarget| left == right;
+    assert!(provider_row_matches_target(&row, (2, 7), Some(&target), &target, same));
+    assert!(!provider_row_matches_target(
+        &row, (2, 7), Some(&allocation_target()), &target, same,
+    ));
+    for expected in [(1, 7), (2, 8)] {
+        assert!(!provider_row_matches_target(&row, expected, Some(&target), &target, |_, _| {
+            panic!("a stale counter must stop before comparing the target")
+        }));
+    }
+    assert!(!provider_row_matches_target(&row, (2, 7), None, &target, |_, _| {
+        panic!("an absent target must not be compared")
+    }));
+}
+
+#[test]
 fn a_row_needs_its_target_and_a_renewed_lease() {
     use cma_core_store::retained_provider_readback::revive_readback_rules::{
         retained_custody, stored_target_matches, RetainedCustody,
