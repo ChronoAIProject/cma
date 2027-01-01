@@ -17,11 +17,11 @@ include!("agent_artifact_records_spec.rs");
 
 /// Preserve store errors and absence. Only a returned record supplies metadata.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match observed {
-            Ok(Some(record)) => project.requires((record,))
-                && crate::agent_artifact_authority::unique_artifact_observation_at(project, record),
-            _ => true,
-        },
+    requires
+        artifact_metadata_projection_ready(
+            observed,
+            project,
+        ),
     ensures project_artifact_metadata_result(observed, project, result)
 ))]
 pub fn project_artifact_metadata<T, M, E, F: FnOnce(T) -> M>(

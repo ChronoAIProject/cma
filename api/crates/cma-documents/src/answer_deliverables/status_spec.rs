@@ -84,4 +84,49 @@ where
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn deliverable_service_status_callbacks<'a, A, R, F, File, Artifact>(
+    observed: &'a Result<DeliverableStatus, DeliverableError<A, R, F>>,
+    file_failure: File, artifact_refused: Artifact,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+    Artifact: FnOnce(&'a R) -> bool,
+{
+    match observed {
+        Err(DeliverableError::File(error)) => file_failure.requires((error,))
+            && crate::agent_artifact_authority::unique_artifact_observation_at(file_failure, error),
+        Err(DeliverableError::Artifact(error)) => artifact_refused.requires((error,))
+            && crate::agent_artifact_authority::unique_artifact_observation_at(artifact_refused, error),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn runtime_file_fallback_callback<'a, T, A, R, F, File>(
+    first: &'a Result<T, DeliverableError<A, R, F>>, classify: File,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match first {
+        Err(DeliverableError::File(error)) => classify.requires((error,))
+            && crate::agent_artifact_authority::unique_artifact_observation_at(classify, error),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn retained_file_read_changed_callback<'a, A, R, F, File>(
+    observed: &'a DeliverableError<A, R, F>, classify: File,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match observed {
+        DeliverableError::File(error) => classify.requires((error,))
+            && crate::agent_artifact_authority::unique_artifact_observation_at(classify, error),
+        _ => true,
+    }
+}
 }

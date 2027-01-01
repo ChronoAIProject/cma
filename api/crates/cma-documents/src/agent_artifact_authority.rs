@@ -118,11 +118,11 @@ pub fn permits_artifact_publication(
 
 /// Match both Caller records before consulting principal validity, then classify the observed actor.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        artifact_caller_match_result(caller, context, true)
-            ==> principal.requires(()) && unique_artifact_observation(principal),
-        artifact_caller_match_result(caller, context, true) && principal.ensures((), true)
-            ==> actor.requires(()) && unique_artifact_observation(actor),
+    requires artifact_publication_caller_ready(
+        caller,
+        context,
+        principal,
+        actor),
     ensures artifact_publication_caller_result(caller, context, principal, actor, result)
 ))]
 pub fn check_artifact_publication_caller<'a, P, A>(
@@ -203,10 +203,10 @@ pub fn artifact_publication_scope_matches(
 
 /// Check the fence, retained binding and full scope in that order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        same_fence ==> binding.requires(()) && unique_artifact_observation(binding),
-        same_fence && binding.ensures((), Ok(true))
-            ==> scope.requires(()) && unique_artifact_observation(scope),
+    requires artifact_publication_snapshot_ready(
+        same_fence,
+        binding,
+        scope),
     ensures artifact_authority_snapshot_result(same_fence, binding, scope, result)
 ))]
 pub fn check_artifact_publication_snapshot<E, B, S>(

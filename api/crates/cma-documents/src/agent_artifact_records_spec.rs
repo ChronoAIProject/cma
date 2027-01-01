@@ -74,4 +74,15 @@ pub open spec fn artifact_content_integrity_result(
         && timestamp_valid && identity.size_bytes == decoded_size && identity.sha256@ == computed_sha256@;
     result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
 }
+
+#[verifier::prophetic]
+pub open spec fn artifact_metadata_projection_ready<T, M, E, F: FnOnce(T) -> M>(
+    observed: Result<Option<T>, E>, project: F,
+) -> bool {
+    match observed {
+        Ok(Some(record)) => project.requires((record,))
+            && crate::agent_artifact_authority::unique_artifact_observation_at(project, record),
+        _ => true,
+    }
+}
 }

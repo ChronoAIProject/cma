@@ -151,4 +151,30 @@ pub open spec fn artifact_authority_snapshot_result<E, B, S>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn artifact_publication_caller_ready<'a, P, A>(
+    caller: (&str, &[isize]), context: (&str, &[isize]), principal: P, actor: A,
+) -> bool
+where
+    P: FnOnce() -> bool,
+    A: FnOnce() -> ArtifactPublicationActor<'a>,
+{
+    let caller_matches = artifact_caller_match_result(caller, context, true);
+    &&& caller_matches ==> principal.requires(()) && unique_artifact_observation(principal)
+    &&& caller_matches && principal.ensures((), true)
+        ==> actor.requires(()) && unique_artifact_observation(actor)
+}
+
+#[verifier::prophetic]
+pub open spec fn artifact_publication_snapshot_ready<E, B, S>(
+    same_fence: bool, binding: B, scope: S,
+) -> bool
+where
+    B: FnOnce() -> Result<bool, E>,
+    S: FnOnce() -> Result<bool, E>,
+{
+    &&& same_fence ==> binding.requires(()) && unique_artifact_observation(binding)
+    &&& same_fence && binding.ensures((), Ok(true))
+        ==> scope.requires(()) && unique_artifact_observation(scope)
+}
 }
