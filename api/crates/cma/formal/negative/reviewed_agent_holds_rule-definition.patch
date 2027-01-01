@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
+@@ -54,3 +54,3 @@
+     let quiet = row.work_settled && !row.work_leased && !row.turn_active && !row.messages_queued && !row.stop_requested;
+-    !holds <==> row.same_owner && row.same_sandbox && reviewed_time_is_older(row.updated_at, cutoff) && (row.live || quiet)
++    !holds ==> row.same_owner && row.same_sandbox && reviewed_time_is_older(row.updated_at, cutoff) && (row.live || quiet)
+ }
