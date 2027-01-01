@@ -333,3 +333,21 @@ fn retained_home_uses_exact_owner_and_nondecreasing_generation() {
     assert!(!memory_home_authority_allows("owner", "owner", 7, 6));
     assert!(!memory_home_authority_allows("owner", "other", 7, 8));
 }
+
+#[test]
+fn credential_admission_and_command_bounds_keep_original_order() {
+    use cma_sandbox_adapter::memory_authority_policy::*;
+    assert!(memory_command_bounds_valid(1, 1800, 1));
+    assert!(!memory_command_bounds_valid(2, 1, 1));
+    assert!(!memory_command_bounds_valid(600, 1801, 1));
+    assert!(!memory_command_bounds_valid(600, 1800, 0));
+    assert_eq!(memory_credential_plan_admission(b"", Some(1), true), MemoryCredentialPlanAdmission::Invalid);
+    assert_eq!(memory_credential_plan_admission(b"bad\r", Some(1), true), MemoryCredentialPlanAdmission::Invalid);
+    assert_eq!(memory_credential_plan_admission(b"good", Some(0), true), MemoryCredentialPlanAdmission::Invalid);
+    assert_eq!(memory_credential_plan_admission(b"good", Some(1), true), MemoryCredentialPlanAdmission::UnsupportedRoute);
+    assert_eq!(memory_credential_plan_admission(b"good", None, false), MemoryCredentialPlanAdmission::Accepted);
+    assert_eq!(memory_credential_replacement(Some(7), Some(6), || panic!("backwards generation must not observe credential equality")), MemoryCredentialReplacement::Backwards);
+    assert_eq!(memory_credential_replacement(Some(7), Some(7), || false), MemoryCredentialReplacement::Reused);
+    assert_eq!(memory_credential_replacement(Some(7), Some(7), || true), MemoryCredentialReplacement::Accepted);
+    assert_eq!(memory_credential_replacement(Some(7), None, || panic!("missing generation must not observe credential equality")), MemoryCredentialReplacement::MissingGeneration);
+}

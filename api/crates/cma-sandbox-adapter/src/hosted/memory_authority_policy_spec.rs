@@ -323,4 +323,42 @@ pub open spec fn memory_home_authority_rule(previous_sandbox: &str, next_sandbox
 pub open spec fn memory_home_identity_rule(observed: Option<&str>, result: Option<&str>) -> bool {
     result == if observed is Some && observed->0@.len() > 0 { observed } else { None }
 }
+
+pub open spec fn memory_command_bounds_rule(timeout: u64, total_timeout: u64, output_limit: u32, valid: bool) -> bool {
+    valid <==> (0 < timeout <= 600 && timeout <= total_timeout <= 1800 && output_limit > 0)
+}
+
+pub open spec fn memory_credential_plan_rule(value: Seq<u8>, generation: Option<u64>, bound_route: bool, result: MemoryCredentialPlanAdmission) -> bool {
+    let valid = 0 < value.len() <= 64 * 1024
+        && (forall |i: int| 0 <= i < value.len() ==> (#[trigger] value[i]) != 13u8 && value[i] != 10u8)
+        && generation != Some(0u64);
+    result == if !valid {
+        MemoryCredentialPlanAdmission::Invalid
+    } else if bound_route {
+        MemoryCredentialPlanAdmission::UnsupportedRoute
+    } else {
+        MemoryCredentialPlanAdmission::Accepted
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn memory_credential_equality_unique<F: FnOnce() -> bool>(same_plan: F) -> bool {
+    !(same_plan.ensures((), true) && same_plan.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn memory_credential_replacement_rule<F: FnOnce() -> bool>(
+    previous: Option<u64>, current: Option<u64>, same_plan: F, result: MemoryCredentialReplacement,
+) -> bool {
+    if previous is Some && current is None {
+        result == MemoryCredentialReplacement::MissingGeneration
+    } else if previous is Some && current is Some && current->0 < previous->0 {
+        result == MemoryCredentialReplacement::Backwards
+    } else if previous is Some && current == previous {
+        (result == MemoryCredentialReplacement::Accepted && same_plan.ensures((), true))
+            || (result == MemoryCredentialReplacement::Reused && same_plan.ensures((), false))
+    } else {
+        result == MemoryCredentialReplacement::Accepted
+    }
+}
 }

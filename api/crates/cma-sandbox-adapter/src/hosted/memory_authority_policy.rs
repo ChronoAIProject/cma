@@ -590,3 +590,74 @@ pub fn memory_home_identity(observed: Option<&str>) -> Option<&str> {
         _ => None,
     }
 }
+
+
+// Rule — The original command deadlines and output limit are all required.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_command_bounds_rule(timeout, total_timeout, output_limit, valid)))]
+pub fn memory_command_bounds_valid(timeout: u64, total_timeout: u64, output_limit: u32) -> bool {
+    timeout > 0 && timeout <= 600 && total_timeout >= timeout && total_timeout <= 1_800 && output_limit > 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryCredentialPlanAdmission {
+    Invalid,
+    UnsupportedRoute,
+    Accepted,
+}
+
+// Rule — Reject an invalid credential before classifying its bound route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_credential_plan_rule(value@, generation, bound_route, result)))]
+pub fn memory_credential_plan_admission(value: &[u8], generation: Option<u64>, bound_route: bool) -> MemoryCredentialPlanAdmission {
+    use MemoryCredentialPlanAdmission::*;
+    if value.len() == 0 || value.len() > 64 * 1024 {
+        return Invalid;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= value.len(),
+            0 < value.len() <= 64 * 1024,
+            forall |i: int| 0 <= i < index ==> (#[trigger] value@[i]) != 13u8 && value@[i] != 10u8,
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        if value[index] == b'\r' || value[index] == b'\n' {
+            return Invalid;
+        }
+        index += 1;
+    }
+    if generation == Some(0) {
+        return Invalid;
+    }
+    if bound_route { UnsupportedRoute } else { Accepted }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryCredentialReplacement {
+    Backwards,
+    Reused,
+    MissingGeneration,
+    Accepted,
+}
+
+// Rule — Require an existing generation to be retained or advanced. The exact
+// equality check is only needed when the installed generation is being reused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires previous is Some && current == previous ==> same_plan.requires(()) && memory_credential_equality_unique(same_plan),
+    ensures memory_credential_replacement_rule(previous, current, same_plan, result),
+))]
+pub fn memory_credential_replacement(
+    previous: Option<u64>,
+    current: Option<u64>,
+    same_plan: impl FnOnce() -> bool,
+) -> MemoryCredentialReplacement {
+    use MemoryCredentialReplacement::*;
+    match (previous, current) {
+        (Some(previous), Some(current)) if current < previous => Backwards,
+        (Some(previous), Some(current)) if current == previous && !same_plan() => Reused,
+        (Some(_), None) => MissingGeneration,
+        _ => Accepted,
+    }
+}

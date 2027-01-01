@@ -370,4 +370,29 @@ pub fn check_memory_home_identity(identity: &str) {
     let empty = memory_home_identity(Some(""));
     assert((identity@.len() > 0 ==> actual == Some(identity)) && empty is None); // checks memory_home_identity_rule with check_memory_home_identity in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
 }
+
+pub fn check_memory_command_bounds() {
+    let admitted = memory_command_bounds_valid(600, 1800, 1);
+    let timeout = memory_command_bounds_valid(601, 1800, 1);
+    let output = memory_command_bounds_valid(600, 1800, 0);
+    assert(admitted && !timeout && !output); // checks memory_command_bounds_rule with check_memory_command_bounds in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
+}
+
+pub fn check_memory_credential_plan() {
+    use MemoryCredentialPlanAdmission::*;
+    let invalid = memory_credential_plan_admission(b"bad\n", Some(1), true);
+    let route = memory_credential_plan_admission(b"valid", Some(1), true);
+    let valid = memory_credential_plan_admission(b"valid", None, false);
+    assert(invalid == Invalid && route == UnsupportedRoute && valid == Accepted); // checks memory_credential_plan_rule with check_memory_credential_plan in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
+}
+
+pub fn check_memory_credential_replacement() {
+    use MemoryCredentialReplacement::*;
+    let different = || -> (same: bool) ensures !same { false };
+    let reused = memory_credential_replacement(Some(7), Some(7), different);
+    let backwards = memory_credential_replacement(Some(7), Some(6), different);
+    let missing = memory_credential_replacement(Some(7), None, different);
+    let advanced = memory_credential_replacement(Some(7), Some(8), different);
+    assert(reused == Reused && backwards == Backwards && missing == MissingGeneration && advanced == Accepted); // checks memory_credential_replacement_rule with check_memory_credential_replacement in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
+}
 }

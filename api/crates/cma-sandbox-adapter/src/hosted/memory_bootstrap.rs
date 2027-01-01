@@ -14,71 +14,45 @@ use crate::wire::v4::{
 };
 use crate::AdapterError;
 
+// formal: core — Check the actual command deadlines and output capacity together. | hosted::memory_authority_policy::memory_command_bounds_valid
 pub(super) fn validate_commands(plan: &CommandPlan) -> crate::Result<()> {
-    if plan.timeout_seconds == 0
-        || plan.timeout_seconds > 600
-        || plan.total_timeout_seconds < plan.timeout_seconds
-        || plan.total_timeout_seconds > 1_800
-        || plan.output_limit_bytes == 0
-    {
-        return Err(AdapterError::Rejected(
-            "invalid runtime command bounds".into(),
-        ));
+    if !cma_sandbox_adapter::memory_authority_policy::memory_command_bounds_valid(
+        plan.timeout_seconds, plan.total_timeout_seconds, plan.output_limit_bytes,
+    ) {
+        return Err(AdapterError::Rejected("invalid runtime command bounds".into()));
     }
     Ok(())
 }
 
+// formal: core — Validate the actual bytes and generation before checking the unsupported bound route. | hosted::memory_authority_policy::memory_credential_plan_admission
 fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
-    let value = plan.value.expose();
-    if value.is_empty()
-        || value.len() > 64 * 1024
-        || value.contains(['\r', '\n'])
-        || plan.custody_generation == Some(0)
-    {
-        return Err(AdapterError::Rejected("invalid runtime credential".into()));
+    use cma_sandbox_adapter::memory_authority_policy::{memory_credential_plan_admission, MemoryCredentialPlanAdmission::*};
+    match memory_credential_plan_admission(plan.value.expose().as_bytes(), plan.custody_generation, plan.github_route.is_some()) {
+        Invalid => Err(AdapterError::Rejected("invalid runtime credential".into())),
+        UnsupportedRoute => Err(AdapterError::Unsupported("bound GitHub credential route".into())),
+        Accepted => Ok(()),
     }
-    // The in-memory backend has no credential-bearing proxy that can enforce a route.
-    if plan.github_route.is_some() {
-        return Err(AdapterError::Unsupported(
-            "bound GitHub credential route".into(),
-        ));
-    }
-    Ok(())
 }
 
+// formal: open — Join original plan admission with the exact retained credential replacement before publication. | hosted::memory_authority_policy::memory_credential_replacement_admission
 pub(super) fn validate_replacement(
     runtime: &MemoryRuntime,
     candidate: &CredentialPlan,
 ) -> crate::Result<()> {
+    use cma_sandbox_adapter::memory_authority_policy::{memory_credential_replacement, MemoryCredentialReplacement::*};
     validate_credential(candidate)?;
     // A simulated supervisor replacement keeps the filesystem but loses its credential.
-    if let Some(installed) = runtime
-        .credential
-        .as_ref()
-        .filter(|_| runtime.credential_delivered)
-    {
-        match (installed.custody_generation, candidate.custody_generation) {
-            (Some(previous), Some(current)) if current < previous => {
-                return Err(AdapterError::Rejected(
-                    "credential custody generation moved backwards".into(),
-                ));
-            }
-            (Some(previous), Some(current)) if current == previous && installed != candidate => {
-                return Err(AdapterError::Rejected(
-                    "credential custody generation was reused with another value or route".into(),
-                ));
-            }
-            (Some(_), None) => {
-                return Err(AdapterError::Rejected(
-                    "credential generation is required for replacement".into(),
-                ));
-            }
-            _ => {}
-        }
+    let installed = runtime.credential.as_ref().filter(|_| runtime.credential_delivered);
+    let previous = installed.and_then(|installed| installed.custody_generation);
+    match memory_credential_replacement(previous, candidate.custody_generation, || installed == Some(candidate)) {
+        Backwards => Err(AdapterError::Rejected("credential custody generation moved backwards".into())),
+        Reused => Err(AdapterError::Rejected("credential custody generation was reused with another value or route".into())),
+        MissingGeneration => Err(AdapterError::Rejected("credential generation is required for replacement".into())),
+        Accepted => Ok(()),
     }
-    Ok(())
 }
 
+// formal: no decision — Store the original credential and set the existing delivery flag.
 pub(super) fn publish_credential(runtime: &mut MemoryRuntime, credential: &CredentialPlan) {
     runtime.credential = Some(credential.clone());
     runtime.credential_delivered = true;
