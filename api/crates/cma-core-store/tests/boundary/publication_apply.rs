@@ -252,9 +252,18 @@ async fn attempt_on(
     peer.sent();
     let mut history = AttemptHistory::default();
     let answer = apply_publication(&store, &work, &mut history, scope).await;
+    let sent = peer.sent();
+    if let Some(first) = sent.first() {
+        let txn = first.get("txnNumber").expect("the transaction number");
+        for command in &sent {
+            assert_eq!(command.get_document("lsid").unwrap(), session.id());
+            assert_eq!(command.get("txnNumber"), Some(txn));
+            assert!(!command.get_bool("autocommit").unwrap());
+        }
+    }
     Attempt {
         answer,
-        sent: steps(&peer.sent()),
+        sent: steps(&sent),
     }
 }
 

@@ -45,6 +45,10 @@ pub open spec fn reading_incarnation_rule(stored: Option<&str>, asked: &str, sam
     }
 }
 
+pub open spec fn reading_snapshot_agent_rule(asked: &str, answer: Result<Option<&str>, ()>, paired: bool) -> bool {
+    paired <==> (answer matches Ok(agent) ==> agent matches Some(id) && id@ == asked@)
+}
+
 pub open spec fn one_token(left: TokenFacts, right: TokenFacts) -> bool {
     &&& left.agent@ == right.agent@
     &&& left.created_at@ == right.created_at@
@@ -116,6 +120,23 @@ pub open spec fn reading_budget_rule(read: usize, next: usize, budget: usize, to
         total == Some((read + next) as usize)
     } else {
         total is None
+    }
+}
+
+pub open spec fn moved_custody_rule(asked: &[String], agent: &str, own: &str, stored: Option<&str>, expires: Option<i64>, now: Option<i64>, moved: bool) -> bool {
+    moved <==> {
+        &&& exists |i: int| 0 <= i < asked@.len() && #[trigger] asked@[i]@ == agent@
+        &&& stored matches Some(member) && member@.len() > 0 && member@ != own@
+        &&& expires matches Some(end)
+        &&& now matches Some(clock) && end > clock
+    }
+}
+
+pub open spec fn observation_refresh_guard_rule(round: i64, guard: Option<RefreshGuard>) -> bool {
+    match guard {
+        None => round <= 0,
+        Some(guard) => round > 0 && guard.round == round
+            && guard.expiry@ == "$expires_at"@ && guard.refresh@ == "$next_refresh_at"@,
     }
 }
 

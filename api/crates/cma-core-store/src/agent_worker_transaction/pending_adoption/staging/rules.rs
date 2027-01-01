@@ -130,3 +130,38 @@ pub fn staging_error<D, E>(error: AdmissionError<D, E>, conflict: D, unavailable
         AdmissionError::Driver(_) => unavailable,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdoptionPosition<'a, M> {
+    pub agent: &'a str,
+    pub schema: i64,
+    pub revision: i64,
+    pub sequence: i64,
+    pub fence: i64,
+    pub holder: &'a str,
+    pub expires: &'a str,
+    pub marker: M,
+}
+
+// Rule — A staged witness names the unchanged Agent position, work lease and earlier marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures adoption_position_guard_rule(agent, schema, position, holder, expires, marker, &guard)))]
+pub fn admission_position<'a, M>(
+    agent: &'a str,
+    schema: i64,
+    position: (i64, i64, i64),
+    holder: &'a str,
+    expires: &'a str,
+    marker: M,
+) -> AdoptionPosition<'a, M> {
+    let (revision, sequence, fence) = position;
+    AdoptionPosition {
+        agent,
+        schema,
+        revision,
+        sequence,
+        fence,
+        holder,
+        expires,
+        marker,
+    }
+}

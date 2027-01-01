@@ -43,7 +43,10 @@ use crate::{
 };
 
 pub mod rules;
-use rules::{pin_admitted, pin_end, same_runtime, EffectRuntime, PinEnd, PinRequest};
+use rules::{
+    pin_admitted, pin_deadline, pin_end, running_restart_guard, same_runtime, EffectRuntime,
+    PinEnd, PinRequest,
+};
 
 /// The effect that a worker wants to send for its Restart. Only [`RestartPin::admitted`] makes one.
 pub struct RestartPin<'a> {
@@ -61,18 +64,20 @@ pub struct PinnedWrite {
 }
 
 /// Every condition on the row of a running Restart, and the lower bound of its lease.
-// formal: blocked — Name the restarting Agent and every field of its lease. | BSON and MongoDB filter | A revision beyond the signed range is corruption that names the field. The end of the lease is compared by the caller. | restart_pin::the_effect_of_a_running_restart_is_pinned_once
+// formal: core — Name the restarting Agent, its owner and revision under its renewed lease. | BSON and MongoDB filter | Retain the exact typed lease predicate. A revision beyond the signed range is corruption. Also decided by agent_control_transaction::rules::origin_guard. | agent_control_transaction::restart_pin::rules::running_restart_guard
 fn running_restart(
     agent: &Agent,
     lease: &ActiveOpLease,
     revision: &str,
 ) -> Result<(Document, Document), SandboxStoreError> {
+    let revision = number(agent.revision, revision)?;
+    let guard = running_restart_guard(agent.id.as_str(), agent.owner.as_str(), revision);
     let mut row = doc! {
-        "_id": agent.id.as_str(),
-        "revision": number(agent.revision, revision)?,
-        "status": AgentStatus::Restarting.as_str(),
-        "owner": agent.owner.as_str(),
-        "op_lease.lease_until_ms": {"$type": ["long", "int"]},
+        "_id": guard.agent,
+        "revision": guard.revision,
+        "status": guard.status,
+        "owner": guard.owner,
+        "op_lease.lease_until_ms": {"$type": guard.lease_types},
     };
     let renewed = insert_renewed_lease_filter(&mut row, lease)?;
     Ok((row, renewed))
@@ -150,13 +155,15 @@ impl<'a> RestartPin<'a> {
         }))
     }
 
-    // formal: blocked — Name the row of this Restart before the end of its lease and before the time that a rollback needs. | BSON and MongoDB filter | Both ends are compared with the clock of the server. | restart_pin::the_effect_of_a_running_restart_is_pinned_once
+    // formal: core — Pin before both the end of the renewed lease and the start of the rollback allowance. | BSON and MongoDB filter | The filter pins the deadline and compares its verified cutoff strictly to the clock of the server. | agent_control_transaction::restart_pin::rules::pin_deadline
     fn live_row(&self) -> Result<Document, SandboxStoreError> {
         let revision = "Restart Agent revision";
         let (mut row, renewed) = running_restart(self.agent, self.lease, revision)?;
-        let cutoff = doc! {
-            "$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS],
-        };
+        let cutoff = pin_deadline(
+            self.lease.deadline_at_ms,
+            RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let before_cutoff = doc! {"$gt": [cutoff, {"$toLong": "$$NOW"}]};
         let conditions = [renewed, live_lease_expression(), before_cutoff];
         row.insert("$expr", doc! {"$and": conditions});

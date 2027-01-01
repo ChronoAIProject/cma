@@ -169,7 +169,7 @@ fn stored(value: u64, field: &'static str) -> Result<i64, SandboxStoreError> {
 
 /// Admission carries a durable creation key and event time before the transaction retry loop.
 /// Equal prompts with other keys stay distinct.
-// formal: blocked — Name the publication of a reuse by its request. | JSON and SHA-2 digests | No choice here. The key names the binding, the fingerprint the request, and the time is the one of the request. | agent_reuse_history::a_segmented_reuse_names_its_request
+// formal: blocked — Name the publication of a reuse by its request. | JSON and SHA-2 digests | No choice here. The key names the binding, the fingerprint the request, and the time is the one of the request. The aggregate refusal is checked by agent_reuse_history::segmented_reuse_preserves_the_independent_inputs_and_stops_on_refusal. | agent_reuse_history::a_segmented_reuse_names_its_request
 async fn publish_segmented<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     source: &CapturedLog<TransactionIdentity>,

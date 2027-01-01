@@ -151,14 +151,38 @@ impl Witness {
         )
     }
 
-    // formal: blocked — Build the server's check of the same live lease. | MongoDB aggregation | The server compares the stored lease with its own time. | adoption_witness::the_server_checks_the_same_live_lease
+    // formal: core — Build the server's check of the same executing lease before both deadlines. | BSON aggregation and server clock | Compare only signed fields. | agent_worker_transaction::adoption_witness::rules::server_lease
     pub fn lease_server_expression(&self) -> Document {
-        let fence = i64::try_from(self.fence).ok();
+        self.lease_predicate(rules::LeaseUse::Publish)
+    }
+
+    // formal: core — A readable lease that no longer permits publication can be retired. | BSON aggregation and server clock | The opposite time guard shares the typed fields of publication. | agent_worker_transaction::adoption_witness::rules::server_lease
+    pub fn expired_server_expression(&self) -> Document {
+        self.lease_predicate(rules::LeaseUse::Retire)
+    }
+
+    // formal: core — Encode an executing lease check or its inverse, guarded by usable field types. | BSON aggregation and server clock | Compare the two bounds with the same server clock and refuse unreadable evidence. | agent_worker_transaction::adoption_witness::rules::server_lease
+    fn lease_predicate(&self, purpose: rules::LeaseUse) -> Document {
+        let Some(plan) = rules::server_lease(self.fence, purpose) else {
+            return doc! {"$literal": false};
+        };
+        let millis = doc! {"$toLong": "$$NOW"};
+        let live = doc! {"$and": [
+            {"$gt": ["$op_lease.lease_until_ms", millis.clone()]},
+            {"$gt": ["$op_lease.deadline_at_ms", millis]},
+        ]};
+        let admits = match plan.purpose {
+            rules::LeaseUse::Publish => live,
+            rules::LeaseUse::Retire => doc! {"$not": [live]},
+        };
         doc! {"$and": [
-            {"$eq": ["$op_lease.op_fence", fence]},
+            {"$in": [{"$type": "$op_lease.op_fence"}, ["long", "int"]]},
+            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
+            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["long", "int"]]},
+            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["long", "int"]]},
+            {"$eq": ["$op_lease.op_fence", plan.fence]},
             {"$eq": ["$op_lease.phase", "executing"]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            admits,
         ]}
     }
 
@@ -396,12 +420,13 @@ pub fn expired(witness: &Witness, now: &str) -> bool {
     ) == LeaseTime::Ended
 }
 
-// formal: blocked — Digest the Agent without its lease, fence, revision and update time. | Layer 2 Agent, Serde and SHA-256 | The four fields are cleared in a copy before it is encoded. | adoption_witness::a_retired_witness_allows_only_the_same_effect
+// formal: core — Digest the Agent without its lease, fence, revision and update time. | Layer 2 Agent and digest encoder | Apply only the canonical volatile fields before serialization. | agent_worker_transaction::adoption_witness::rules::canonical_effect
 fn effect_digest(agent: &Agent) -> Result<Binary, SandboxStoreError> {
     let mut agent = agent.clone();
-    agent.work.lease = None;
-    agent.work.next_fence = 0;
-    agent.revision = 0;
-    agent.updated_at.clear();
+    let fields = rules::canonical_effect();
+    agent.work.lease = fields.lease;
+    agent.work.next_fence = fields.fence;
+    agent.revision = fields.revision;
+    agent.updated_at = fields.updated_at;
     publication::request_digest(&agent)
 }

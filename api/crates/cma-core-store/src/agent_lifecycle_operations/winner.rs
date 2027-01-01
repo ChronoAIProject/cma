@@ -3,11 +3,14 @@
 use super::{rules::*, OperationError, ReadFields};
 use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
 use mongodb::{
-    bson::{doc, Document, Timestamp},
+    bson::{deserialize_from_slice, doc, Document, RawDocumentBuf, Timestamp},
     ClientSession, Collection,
 };
 use serde::de::DeserializeOwned;
 use std::time::Duration;
+
+pub mod rules;
+use rules::{ingress_scope_matches, IngressScope};
 
 pub const CREATE_ROUTE: &str = "create_agent_lifecycle";
 
@@ -31,9 +34,8 @@ pub struct StoredOperations<'a, R: Send + Sync> {
     pub request_digest: fn(&R) -> Result<String, StoreError>,
 }
 
-// formal: blocked — Match the operation of this scope, or an older one that was stored with its key only. | BSON document and SHA-256 | The scope is the digest of owner, route and key. | lifecycle_winner::a_scope_is_found_by_its_digest_or_its_old_key
-fn scope_filter(owner: &str, key: &str) -> Document {
-    let scope = DeterministicKeyTree::ingress_scope_key(owner, CREATE_ROUTE, key);
+// formal: blocked — Ask for this scope and permit the old key only when the scope field is absent. | BSON document and key tree | Readback checks the returned owner and shape independently with ingress_scope_matches. | lifecycle_winner::a_scope_is_found_by_its_digest_or_its_old_key
+fn scope_filter(owner: &str, key: &str, scope: &str) -> Document {
     doc! {
         "owner": owner,
         "$or": [
@@ -44,21 +46,41 @@ fn scope_filter(owner: &str, key: &str) -> Document {
 }
 
 /// Read the operation that holds the scope of this request.
-// formal: core — Answer with the stored operation only when it was created for the same request. | MongoDB driver, SHA-256 and Serde | A read in a session waits within the bound. Check the version first, then compute only the digests that are needed. Also decided by agent_lifecycle_operations::rules::operation_version. | agent_lifecycle_operations::rules::same_request
+// formal: core — Answer with the stored operation only when it was created for the same request. | MongoDB driver, SHA-256 and Serde | A read in a session waits within the bound. Check the version first, then compute only the digests that are needed. Also decided by agent_lifecycle_operations::winner::rules::ingress_scope_matches and agent_lifecycle_operations::rules::operation_version. | agent_lifecycle_operations::rules::same_request
 pub async fn lookup_ingress<R: DeserializeOwned + Send + Sync + Unpin>(
     stored: &StoredOperations<'_, R>,
     request: IngressRequest<'_, impl FnOnce() -> Result<String, StoreError>>,
     session: Option<&mut ClientSession>,
 ) -> Result<Option<R>, OperationError> {
-    let scope = scope_filter(request.owner, request.key);
-    let find = stored.operations.find_one(scope);
+    let scope = DeterministicKeyTree::ingress_scope_key(request.owner, CREATE_ROUTE, request.key);
+    let operations = stored.operations.clone_with_type::<RawDocumentBuf>();
+    let find = operations.find_one(scope_filter(request.owner, request.key, &scope));
     let record = match session {
         Some(session) => find.max_time(WINNER_READ_LIMIT).session(session).await,
         None => find.await,
     }?;
-    let Some(record) = record else {
+    let Some(row) = record else {
         return Ok(None);
     };
+    let observed_scope = match row
+        .get("ingress_scope")
+        .map_err(mongodb::error::Error::from)?
+    {
+        None => IngressScope::Legacy(row.get_str("key").ok()),
+        Some(value) => IngressScope::Scoped(value.as_str()),
+    };
+    if !ingress_scope_matches(
+        row.get_str("owner").ok(),
+        observed_scope,
+        request.owner,
+        &scope,
+        request.key,
+    ) {
+        return Err(
+            StoreError::Malformed("lifecycle winner outside its ingress scope".into()).into(),
+        );
+    }
+    let record: R = deserialize_from_slice(row.as_bytes()).map_err(mongodb::error::Error::from)?;
     let fields = (stored.fields)(&record);
     require_version(fields.schema_version)?;
     let saved = match fields.saved_digest {

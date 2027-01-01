@@ -168,9 +168,10 @@ fn failed_control(entry: &AgentLogEntry) -> Option<FailedControl<'_>> {
     }
 }
 
-// formal: blocked — Count the bytes of the new entries. | BSON raw document | The lengths of the encoded entries are added. | control_retry::a_full_log_uses_the_reserve
+// formal: core — Charge the full raw bytes of each of the pending entries once. | BSON raw document | Supply the original byte length of each entry in order. | agent_control_retry::rules::retry_pending_bytes
 fn pending_bytes(pending: &[RawDocumentBuf]) -> usize {
-    pending.iter().map(|raw| raw.as_bytes().len()).sum()
+    let lengths: Vec<_> = pending.iter().map(|raw| raw.as_bytes().len()).collect();
+    rules::retry_pending_bytes(&lengths)
 }
 
 // formal: core — Choose the space of a retry in a segmented log. | BSON raw document | Pass the entries and bytes of the active segment and of the new entries. | agent_control_retry::rules::segment_capacity
@@ -182,7 +183,10 @@ pub fn segmented_retry_capacity(
     segment_capacity(
         retained_marker,
         active,
-        (pending.len() as i64, pending_bytes(pending) as i64),
+        (
+            pending.len() as i64,
+            i64::try_from(pending_bytes(pending)).unwrap_or(i64::MAX),
+        ),
     )
 }
 

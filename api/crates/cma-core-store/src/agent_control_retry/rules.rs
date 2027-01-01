@@ -392,3 +392,30 @@ pub fn published_end<T>(written: Option<T>, observed: Option<T>) -> Option<T> {
         None => observed,
     }
 }
+
+// Rule — Count every pending raw byte exactly once, capped only at the largest representable sum.
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures retry_pending_bytes_rule(lengths@, total)))]
+pub fn retry_pending_bytes(lengths: &[usize]) -> usize {
+    let mut index = 0;
+    let mut total = 0_usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= lengths@.len(),
+            retry_pending_bytes_rule(lengths@.take(index as int), total),
+        decreases lengths@.len() - index,
+    ))]
+    while index < lengths.len() {
+        let next = lengths[index];
+        total = total.saturating_add(next);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(lengths@.take(index as int + 1).take(index as int) =~= lengths@.take(index as int));
+            assert(lengths@.take(index as int + 1)[index as int] == next);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(lengths@.take(index as int) =~= lengths@);
+    }
+    total
+}

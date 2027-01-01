@@ -72,11 +72,30 @@ fn only_a_failed_turn_names_its_turn() {
 
 #[tokio::test]
 async fn a_sandbox_with_one_segmented_agent_uses_segments() {
-    for (rows, uses) in [(vec![], false), (vec![legacy(1)], true)] {
+    let legacy = doc! {"_id": "agt_fixture", "sandbox_id": "sbx_lifecycle", "document_schema_version": 1_i64};
+    let mut segmented = legacy.clone();
+    segmented.insert("agent_log_format", "segmented");
+    let mut newer = legacy.clone();
+    newer.insert("document_schema_version", 2_i64);
+    let mut foreign = segmented.clone();
+    foreign.insert("sandbox_id", "sbx_foreign");
+    for (rows, uses) in [
+        (vec![], Some(false)),
+        (vec![segmented], Some(true)),
+        (vec![newer], Some(true)),
+        (vec![legacy], None),
+        (vec![foreign], None),
+    ] {
         let peer = Peer::start(move |command| found(command, rows.clone())).await;
         let store = PeerLog::new(&peer);
         let answer = sandbox_uses_segments(store.logs(), &SandboxId("sbx_lifecycle".into())).await;
-        assert_eq!(answer.unwrap(), uses);
+        match uses {
+            Some(uses) => assert_eq!(answer.unwrap(), uses),
+            None => assert!(matches!(
+                answer,
+                Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+            )),
+        }
         let sent = peer.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].get_str("find").ok(), Some("agents"));

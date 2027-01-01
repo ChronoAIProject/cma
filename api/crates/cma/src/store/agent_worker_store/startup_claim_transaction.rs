@@ -9,9 +9,8 @@ use crate::store::{
     },
     agents, sandboxes,
 };
-use cma_core_store::{
-    agent_worker_store::startup_claim::{AskedStartup, ReadClaimPark, StartupClaimSteps},
-    agent_worker_transaction::startup_custody::starting_postimage,
+use cma_core_store::agent_worker_store::startup_claim::{
+    AskedStartup, ReadClaimPark, StartupClaimSteps,
 };
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::{AgentWorkClaimDetail as ClaimDetail, SandboxStoreError};
@@ -78,9 +77,11 @@ pub(super) async fn claim(
         Outcome::Deadline => Err(startup_transaction::deadline_error().into()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error).into()),
         Outcome::Unknown(Some(claim), error) => {
-            let postimage = starting_postimage(&claim, &claim.lease).map_err(guard_error)?;
             let owned = store.agent_ownership.is_some();
-            if core.confirm_starting_lease(postimage, owned).await? {
+            if core
+                .confirm_startup_commit(&claim, &claim.lease, owned, guard_error)
+                .await?
+            {
                 Ok(Some(*claim))
             } else {
                 Err(guard_error(error))

@@ -15,8 +15,8 @@ use mongodb::bson::{deserialize_from_document, doc, Bson, Document};
 
 use super::{
     rules::{
-        due_read, due_row, lease_must_read, member_accepted, page_full, ClaimMember, DueRead,
-        DueRow,
+        due_read, due_row, lease_must_read, member_accepted, page_full, skill_due_guard,
+        ClaimMember, DueRead, DueRow,
     },
     unavailable,
 };
@@ -36,15 +36,16 @@ pub fn skill_scope_accepted(scope: &WorkScope<'_>, local: Option<&str>) -> bool 
 
 // Select the last installation, which is the one AgentWorkState may claim.
 // Filter the shard, receiver holds and claim expiry before the page limit.
-// formal: blocked — Select the ready Agents of the scope with a due pending skill and without a live claim, by the clock of the server. | BSON | The claim repeats the same selection for its one candidate. | skill_claim_effects::the_due_query_keeps_its_text
+// formal: core — Select ready Agents with a last pending installation, no stop or cleanup and available custody at both clocks. | BSON and MongoDB server clock | The atomic query preserves the signed settled-lease and installation-origin predicates. The claim repeats it for its one candidate. | agent_worker_store::skill_claim::rules::skill_due_guard
 pub fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
+    let fields = skill_due_guard(now);
     let as_date = |field: &str| {
         doc! {"$convert": {
             "input": field, "to": "date", "onError": Bson::Null, "onNull": Bson::Null,
         }}
     };
-    let ready = as_date("$work_ready_at");
-    let expiry = as_date("$work_lease_expires_at");
+    let ready = as_date(fields.ready_source);
+    let expiry = as_date(fields.lease_source);
     let matching_settlement = doc! {"$and": [
         {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
         {"$ne": ["$op_lease.op_id", ""]},
@@ -69,38 +70,43 @@ pub fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
             false,
         ]},
     ]};
-    let skills = "$record.work.live_skills";
+    let skills = fields.skill_source;
     let pending_skill = doc! {"$let": {
         "vars": {"skill": {"$cond": [
-            {"$isArray": skills}, {"$arrayElemAt": [skills, -1]}, Bson::Null,
+            {"$isArray": skills}, {"$arrayElemAt": [skills, fields.skill_index]}, Bson::Null,
         ]}},
         "in": {"$and": [
-            {"$eq": ["$$skill.status", "pending"]},
+            {"$eq": ["$$skill.status", fields.skill_status]},
             {"$eq": [{"$type": "$$skill.origin.operation_id"}, "string"]},
             {"$ne": ["$$skill.origin.operation_id", ""]},
             {"$in": [{"$type": "$$skill.origin.originating_fence"}, ["int", "long"]]},
             {"$gt": ["$$skill.origin.originating_fence", 0]},
         ]},
     }};
-    doc! {
+    let mut filter = doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
-        "status": "ready",
+        "status": fields.agent_status,
         "record.requested_stop_reason": Bson::Null,
-        "work_ready_at": {"$lte": now},
-        "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        "channel_reuse_cleanup_execution": {"$exists": false},
-        "$expr": {"$and": [
-            {"$eq": [{"$type": "$status"}, "string"]},
-            available_custody,
-            {"$ne": [ready.clone(), Bson::Null]},
-            {"$lte": [ready, "$$NOW"]},
-            {"$or": [
-                {"$in": [{"$type": "$work_lease_expires_at"}, ["missing", "null"]]},
-                {"$and": [{"$ne": [expiry.clone(), Bson::Null]}, {"$lte": [expiry, "$$NOW"]}]},
-            ]},
-            pending_skill,
-        ]},
+        "work_ready_at": {"$lte": fields.submit_at},
+    };
+    for field in fields.absent {
+        filter.insert(field, doc! {"$exists": false});
     }
+    filter.insert(
+        "$expr",
+        doc! {"$and": [
+                {"$eq": [{"$type": "$status"}, "string"]},
+                available_custody,
+                {"$ne": [ready.clone(), Bson::Null]},
+                {"$lte": [ready, "$$NOW"]},
+                {"$or": [
+                    {"$in": [{"$type": "$work_lease_expires_at"}, ["missing", "null"]]},
+                    {"$and": [{"$ne": [expiry.clone(), Bson::Null]}, {"$lte": [expiry, "$$NOW"]}]},
+                ]},
+                pending_skill,
+        ]},
+    );
+    filter
 }
 
 /// One page of due skills, in the order in which they became ready.

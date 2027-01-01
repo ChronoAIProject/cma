@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -163,3 +163,3 @@
+     &&& guard.owner@ == owner@
+-    &&& guard.status@ == "active"@
++    &&& guard.status@.len() > 0
+     &&& guard.absent@[0]@ == "retirement_seal"@

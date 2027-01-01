@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -190,3 +190,3 @@
+     match answer {
+-        Ok(Some(agent)) => agent == asked,
++        Ok(Some(_)) => true,
+         Ok(None) => false,

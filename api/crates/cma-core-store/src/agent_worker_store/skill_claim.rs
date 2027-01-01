@@ -54,8 +54,8 @@ pub mod rules;
 use due::{due_filter, skill_scope_accepted};
 use rules::{
     attempt_ended, attempt_left, authority_covers, claim_end, claim_expiry, claim_fence,
-    claim_owner, claim_reply, claim_starts, claim_step, driver_leave, still_due, ClaimOwner,
-    HeldAuthority,
+    claim_owner, claim_reply, claim_starts, claim_step, driver_leave, skill_parent_guard,
+    still_due, ClaimOwner, HeldAuthority,
 };
 
 /// Open a session that may write for this member. The application owns the admission and its wait.
@@ -270,19 +270,20 @@ pub async fn claim_in_transaction<S: Sync, P: ReadPort>(
 }
 
 /// The active Sandbox of this Agent, outside every retirement and capture.
-// formal: blocked — Select the parent of the claimed Agent while nothing ends or captures it. | BSON Document and work authority chain | Decided by work_publication::rules::claim_applies. The claims of the worker bind the same row. | skill_claim_effects::a_claim_writes_its_parent_before_its_agent
+// formal: core — Select the exact active Sandbox of the claimed Agent outside retirement and capture. | BSON Document and work authority chain | Apply the supported schema and the worker's existing authority fence on the same row. Also decided by work_publication::rules::claim_applies. | agent_worker_store::skill_claim::rules::skill_parent_guard
 pub fn claimed_parent(agent: &Agent) -> Result<Document, SandboxStoreError> {
-    let id = agent.sandbox_id.as_str();
-    let parent = doc! {
-        "_id": id,
-        "owner": agent.owner.as_str(),
-        "status": "active",
+    let guard = skill_parent_guard(agent.sandbox_id.as_str(), agent.owner.as_str());
+    let mut parent = doc! {
+        "_id": guard.sandbox,
+        "owner": guard.owner,
+        "status": guard.status,
         "document_schema_version": envelope::versions(),
-        "retirement_seal": {"$exists": false},
-        "native_retirement_action_v1": {"$exists": false},
-        "record.lifecycle.checkpoint_capture": Bson::Null,
     };
-    work_publication::sandbox(parent, id)
+    for field in guard.absent {
+        parent.insert(field, doc! {"$exists": false});
+    }
+    parent.insert(guard.empty_capture, Bson::Null);
+    work_publication::sandbox(parent, guard.sandbox)
 }
 
 // The impls name the type itself, because the proof inventory cannot assign an impl on an alias.

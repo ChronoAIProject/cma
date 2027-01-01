@@ -340,6 +340,17 @@ fn a_full_log_uses_the_reserve() {
     assert_eq!(segmented(9_998, limit - bytes), Normal);
     assert_eq!(segmented(9_999, 0), StopOrFailure);
     assert_eq!(segmented(0, limit - bytes + 1), StopOrFailure);
+    let unequal = [
+        RawDocumentBuf::try_from(doc! {"entry": "a"}).unwrap(),
+        RawDocumentBuf::try_from(doc! {"entry": "a longer document"}).unwrap(),
+    ];
+    let exact = (unequal[0].as_bytes().len() + unequal[1].as_bytes().len()) as i64;
+    for (used, expected) in [(limit - exact, Normal), (limit - exact + 1, StopOrFailure)] {
+        assert_eq!(
+            segmented_retry_capacity((0, used), &unequal, false),
+            expected
+        );
+    }
     assert_eq!(segmented(i64::MAX, 0), StopOrFailure);
     assert_eq!(segmented(0, i64::MAX), StopOrFailure);
     assert_eq!(segmented_retry_capacity((0, 0), &[], true), StopOrFailure);

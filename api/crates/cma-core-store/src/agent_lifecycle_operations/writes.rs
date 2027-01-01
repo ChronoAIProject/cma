@@ -63,91 +63,131 @@ fn facts(event: &LifecycleEvent) -> EventFacts<'_> {
     }
 }
 
-// formal: blocked — Put the operation back into the queue and give the claim up. | BSON document | The delay is copied and every other value is fixed. | lifecycle_writes::a_retry_waits_longer_each_time
+// formal: core — Put the operation back into the queue and give up the claim. | BSON update pipeline | Render the proved release plan with the original server clock. | agent_lifecycle_operations::writes::rules::release_claim
 fn retry_fields(delay_ms: i64) -> Document {
-    doc! {
-        "status": "queued",
-        "retry_at": { "$add": ["$$NOW", delay_ms] },
+    release_fields(release_claim::<Bson>(ClaimEnd::Retry(delay_ms)))
+}
+
+// formal: blocked — Encode the cleared custody and update time of a pipeline release. | BSON update pipeline | The selected fields and clock offset come from release_claim. | lifecycle_writes::a_retry_waits_longer_each_time
+fn release_fields(plan: ClaimRelease<'_, Bson>) -> Document {
+    let mut fields = doc! {
+        "status": plan.status,
         "lease_token": Bson::Null,
         "lease_expires_at": Bson::Null,
         "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
         "updated_at": "$$NOW",
+    };
+    if let Some(retry_ms) = plan.retry_ms {
+        fields.insert("retry_at", doc! {"$add": ["$$NOW", retry_ms]});
     }
+    if let Some(connection) = plan.connection {
+        fields.insert("connection", doc! {"$literal": connection});
+    }
+    fields
 }
 
-// formal: blocked — Match a claimed operation without a child, at the refusals that were read. | BSON document | The number is copied, and a missing one is matched as null. | lifecycle_writes::a_quota_refusal_is_retried_twice
+// formal: core — Retry a quota refusal only on the same claim without either child and at the captured refusal count. | BSON document | Render the proved guard before the atomic update. | agent_lifecycle_operations::writes::rules::quota_guard
 fn quota_filter(mut live: Document, refusals: Option<u32>) -> Document {
-    live.insert("sandbox_id", Bson::Null);
-    live.insert("agent_id", Bson::Null);
-    live.insert(
-        "sandbox_quota_refusals",
-        refusals.map_or(Bson::Null, |count| Bson::Int64(i64::from(count))),
-    );
+    let guard = quota_guard(refusals);
+    for child in guard.unallocated {
+        live.insert(child, Bson::Null);
+    }
+    live.insert("sandbox_quota_refusals", guard.previous);
     live
 }
 
 /// Ordinary operations can bind once. Canary admission has already
 /// bound its Sandbox, so either kind can only repeat an existing ID.
-// formal: blocked — Match a claimed operation that has this Sandbox, or an ordinary one without a Sandbox. | BSON document | The identity is copied. | lifecycle_writes::a_sandbox_is_bound_once
+// formal: core — Match the exact bound Sandbox, or an unallocated ordinary claim. | BSON document | The array exclusion, exact ID and optional unallocated arm are rendered atomically. | agent_lifecycle_operations::writes::rules::sandbox_bind_guard
 fn sandbox_filter(mut live: Document, sandbox: &str) -> Document {
-    live.insert("sandbox_id", doc! { "$not": { "$type": "array" } });
+    let guard = sandbox_bind_guard(sandbox);
+    live.insert(
+        "sandbox_id",
+        doc! { "$not": { "$type": guard.refused_type } },
+    );
     live.insert(
         "$or",
         [
-            doc! { "sandbox_id": sandbox },
-            doc! { "canary_admission": { "$exists": false }, "sandbox_id": Bson::Null },
+            doc! { "sandbox_id": guard.id },
+            doc! { (guard.required_absence): { "$exists": false }, "sandbox_id": Bson::Null },
         ],
     );
     live
 }
 
-// formal: blocked — Match a claimed operation without an allocation that may use this public source. | BSON document | The pin is copied. An existing pin must be the same one. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
-fn public_filter(mut live: Document, pin: &Document) -> Document {
-    live.insert("sandbox_id", Bson::Null);
-    live.insert("repository_commit", Bson::Null);
-    live.insert(
-        "input.behavior",
-        doc! {"$in": ["repository_choice", "public_repository"]},
-    );
-    live.insert("repository_access_pin", Bson::Null);
-    live.insert(
-        "public_repository",
-        doc! { "$in": [Bson::Null, Bson::Document(pin.clone())] },
-    );
-    live
+// formal: core — Pin the exact allowed public repository on an unallocated claim. | BSON document | Apply the proved source requirements atomically. | agent_lifecycle_operations::writes::rules::repository_guard
+fn public_filter(live: Document, pin: &Document) -> Document {
+    repository_filter(
+        live,
+        repository_guard(RepositoryPin::Public(Bson::Document(pin.clone()))),
+    )
 }
 
-// formal: blocked — Match a claimed operation without an allocation that has no other commit. | BSON document | The commit is copied. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
-fn commit_filter(mut live: Document, commit: &str) -> Document {
-    live.insert("sandbox_id", Bson::Null);
-    live.insert(
-        "repository_commit",
-        doc! { "$in": [Bson::Null, Bson::String(commit.into())] },
-    );
-    live
+// formal: core — Pin the requested commit on an unallocated claim that has no other commit. | BSON document | Apply the proved source requirements atomically. | agent_lifecycle_operations::writes::rules::repository_guard
+fn commit_filter(live: Document, commit: &str) -> Document {
+    repository_filter(live, repository_guard(RepositoryPin::Commit(commit)))
 }
 
-// formal: blocked — Match a claimed operation of this owner without an allocation, a public source, another access or another commit. | BSON document | Owner, pin and commit are copied. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
-fn access_filter(mut live: Document, pin: &AccessPin<'_>) -> Document {
-    live.insert("owner", pin.owner);
-    live.insert("sandbox_id", Bson::Null);
-    live.insert("public_repository", Bson::Null);
-    live.insert(
-        "repository_access_pin",
-        doc! { "$in": [Bson::Null, pin.value.clone()] },
-    );
-    live.insert(
-        "repository_commit",
-        doc! { "$in": [Bson::Null, Bson::String(pin.commit.into())] },
-    );
+// formal: core — Pin the owner's exact repository access and commit before allocation. | BSON document | Apply the proved source requirements atomically. | agent_lifecycle_operations::writes::rules::repository_guard
+fn access_filter(live: Document, pin: &AccessPin<'_>) -> Document {
+    repository_filter(
+        live,
+        repository_guard(RepositoryPin::Access {
+            owner: pin.owner,
+            commit: pin.commit,
+            pin: pin.value.clone(),
+        }),
+    )
+}
+
+// formal: blocked — Turn each pin-plan condition into a compare-and-set field. | BSON document | Empty or equal fields use a two-element list. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
+fn repository_filter(mut live: Document, guard: [Option<RepositoryField<Bson>>; 5]) -> Document {
+    for field in guard.into_iter().flatten() {
+        match field {
+            RepositoryField::Unallocated => {
+                live.insert("sandbox_id", Bson::Null);
+            }
+            RepositoryField::Owner(owner) => {
+                live.insert("owner", owner);
+            }
+            RepositoryField::Commit(commit) => {
+                live.insert(
+                    "repository_commit",
+                    doc! {"$in": [Bson::Null, Bson::String(commit.into())]},
+                );
+            }
+            RepositoryField::NoCommit => {
+                live.insert("repository_commit", Bson::Null);
+            }
+            RepositoryField::PublicBehavior => {
+                live.insert(
+                    "input.behavior",
+                    doc! {"$in": ["repository_choice", "public_repository"]},
+                );
+            }
+            RepositoryField::Public(pin) => {
+                live.insert("public_repository", doc! {"$in": [Bson::Null, pin]});
+            }
+            RepositoryField::NoPublic => {
+                live.insert("public_repository", Bson::Null);
+            }
+            RepositoryField::Access(pin) => {
+                live.insert("repository_access_pin", doc! {"$in": [Bson::Null, pin]});
+            }
+            RepositoryField::NoAccess => {
+                live.insert("repository_access_pin", Bson::Null);
+            }
+        }
+    }
     live
 }
 
 /// The outcome of an operation that has started its Agent.
-// formal: blocked — Record the Agent and the receipt, and give the claim up. | BSON document | Both values are copied. | lifecycle_writes::a_success_gives_the_claim_up
+// formal: core — Record the Agent and its receipt, and remove its claim. | BSON document and clock | Apply the proved success fields and clear the holder and member-bound fields. | agent_lifecycle_operations::writes::rules::release_claim
 pub fn success_update(agent: &str, receipt: Bson) -> Document {
-    doc! { "$set": { "status": "succeeded", "phase": "agent_startup",
-    "agent_id": agent, "terminal_receipt": receipt,
+    let plan = release_claim(ClaimEnd::Success(agent, receipt));
+    doc! { "$set": { "status": plan.status, "phase": plan.phase,
+    "agent_id": plan.agent, "terminal_receipt": plan.receipt,
     "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "connection": Bson::Null,
     "updated_at": DateTime::now() },
     "$unset": { "op_lease.holder": "", "op_lease.member_bound": "" } }
@@ -332,14 +372,10 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> ClaimedOperation<'_, R> {
         self.write(self.live.clone(), update).await
     }
 
-    // formal: blocked — Give the claim up until the user has repaired the connection. | MongoDB driver and BSON document | The connection is a literal and every other value is fixed. | lifecycle_writes::an_operation_waits_for_its_connection_without_a_claim
+    // formal: core — Give up this claim and retry thirty seconds after the server time while waiting for the supplied connection. | BSON update pipeline and MongoDB driver | Keep the original live-claim filter and encode the connection literally. | agent_lifecycle_operations::writes::rules::release_claim
     pub async fn wait_for_connection(self, connection: Bson) -> Result<(), OperationError> {
-        let update = vec![doc! { "$set": { "status": "waiting_for_connection",
-            "connection": { "$literal": connection }, "lease_token": Bson::Null,
-            "lease_expires_at": Bson::Null, "updated_at": "$$NOW",
-            "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
-            "retry_at": { "$add": ["$$NOW", 30_000_i64] },
-        } }];
+        let fields = release_fields(release_claim(ClaimEnd::Connection(connection)));
+        let update = vec![doc! {"$set": fields}];
         self.write(self.live.clone(), update).await
     }
 }

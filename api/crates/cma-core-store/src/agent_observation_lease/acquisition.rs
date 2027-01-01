@@ -199,7 +199,7 @@ async fn attempt_once<S: Sync>(
 }
 
 /// Write the lease and the fence of its source in the caller's transaction.
-// formal: core — Keep a live lease, or give an ended one and one without a serving member to the new member. | MongoDB driver and typed equality | Open the snapshot with a read, so that a cancelled first command leaves no source or member lock. The write of the Agent conflicts with its deletion, so no observer is stored after its cleanup. Also decided by agent_observation_lease::acquisition::rules::custody_start, agent_observation_lease::acquisition::rules::claim_fits, agent_observation_lease::acquisition::rules::holder_step, agent_observation_lease::acquisition::rules::member_in_state, agent_log_segments::writer_commit::rules::stored_exactly. | agent_observation_lease::acquisition::rules::custody_use
+// formal: core — Keep a live lease, or give an ended one and one without a serving member to the new member. | MongoDB driver and typed equality | Open the snapshot with a read, so that a cancelled first command leaves no source or member lock. The write of the Agent conflicts with its deletion, so no observer is stored after its cleanup. Also decided by agent_observation_lease::acquisition::rules::custody_start, agent_observation_lease::acquisition::rules::claim_fits, agent_observation_lease::acquisition::rules::holder_step, agent_observation_lease::acquisition::rules::member_in_state, agent_log_segments::writer_commit::rules::stored_exactly, agent_observation_lease::acquisition::rules::acquisition_postimage and agent_observation_lease::acquisition::rules::acquisition_epoch and agent_observation_lease::acquisition::rules::acquisition_clock. | agent_observation_lease::acquisition::rules::custody_use
 pub async fn acquire_in_session<S: Sync>(
     source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
@@ -273,7 +273,13 @@ pub async fn acquire_in_session<S: Sync>(
             return Err(AcquisitionError::MemberUnavailable);
         }
     }
-    source
+    let expected_epoch = acquisition_epoch(token.epoch)
+        .ok_or_else(|| unavailable("read custody incarnation or epoch changed"))?;
+    let previous_refresh = current
+        .get_datetime("next_refresh_at")
+        .map_err(unavailable)?
+        .timestamp_millis();
+    let mut acquired = source
         .core
         .observation_rows()
         .find_one_and_update(
@@ -281,9 +287,44 @@ pub async fn acquire_in_session<S: Sync>(
             vec![doc! {"$set": lease_fields(claim)}],
         )
         .return_document(ReturnDocument::After)
+        .projection(doc! {
+            "_id": 1, "document_schema_version": 1, "created_at": 1, "instance_id": 1,
+            "epoch": 1, "expires_at": 1, "next_refresh_at": 1, "round": 1,
+            "lease_write_time": "$$NOW",
+        })
         .session(session)
         .await?
-        .ok_or_else(|| unavailable("observation acquisition changed").into())
+        .ok_or_else(|| unavailable("observation acquisition changed"))?;
+    let observed = read(&acquired)?;
+    let identity = AcquisitionIdentity {
+        agent: claim.id.as_str(),
+        created_at: claim.created_at,
+        holder: claim.instance,
+        epoch: expected_epoch,
+    };
+    let actual = AcquisitionIdentity {
+        agent: observed.token.agent_id.as_str(),
+        created_at: &observed.token.created_at,
+        holder: &observed.token.instance_id,
+        epoch: observed.token.epoch,
+    };
+    let round = acquired.get_str("round").map_err(unavailable)?;
+    if !acquisition_postimage(&actual, &identity, round) {
+        return Err(unavailable("observation acquisition changed its postimage").into());
+    }
+    let now = acquired
+        .get_datetime("lease_write_time")
+        .map_err(unavailable)?
+        .timestamp_millis();
+    let refresh = acquired
+        .get_datetime("next_refresh_at")
+        .map_err(unavailable)?
+        .timestamp_millis();
+    if !acquisition_clock(now, previous_refresh, observed.expires, refresh, LEASE_MS) {
+        return Err(unavailable("observation acquisition changed its clock bounds").into());
+    }
+    acquired.remove("lease_write_time");
+    Ok(acquired)
 }
 
 // formal: blocked — Insert the empty lease of this Agent and mark it as ended. | MongoDB driver and BSON document | The stored lease has no mark; only the returned one is marked as ended. | observation_acquisition::a_first_lease_starts_empty
@@ -299,7 +340,7 @@ async fn create<S: Sync>(
     Ok(empty)
 }
 
-// formal: blocked — Build a lease that has ended and was never refreshed. | BSON document | The names are copied and every other value is fixed. | observation_acquisition::a_first_lease_starts_empty
+// formal: blocked — Build a lease that has ended and was never refreshed. | BSON document | Only the supplied names vary. observation_acquisition::a_named_lease_is_never_created_again and observation_acquisition::a_member_that_does_not_serve_gets_no_custody check that the seed grants no lease. | observation_acquisition::a_first_lease_starts_empty
 fn empty_lease(claim: ObservationClaim<'_>) -> Document {
     doc! {
         "_id": claim.id.as_str(), "document_schema_version": 1_i64,
@@ -326,7 +367,7 @@ fn lease_query(
     Ok(query)
 }
 
-// formal: blocked — Name the new holder, count the epoch and start the lease at the server's time. | BSON document | The names are copied and every expression is fixed. | observation_acquisition::an_ended_lease_goes_to_the_new_member
+// formal: blocked — Name the new holder, count the epoch and start the lease at the server's time. | BSON document | The returned identity and cleared round are checked by acquisition_postimage. | observation_acquisition::an_ended_lease_goes_to_the_new_member
 fn lease_fields(claim: ObservationClaim<'_>) -> Document {
     let next_refresh = doc! {"$ifNull": ["$next_refresh_at", "$$NOW"]};
     doc! {

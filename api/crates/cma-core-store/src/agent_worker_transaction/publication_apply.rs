@@ -148,7 +148,7 @@ type ProvedOpen<'a> = (PreparedPublication<'a>, u64);
 type Observed<'a> = (PublishedAgent<'a>, &'a Worktree);
 
 /// Apply one work step on the session of its transaction. The caller commits it, or ends it with the named reason.
-// formal: blocked — Read and hold the parents, publish on the segments, hold the authority, then judge and write the rest in the original order. | MongoDB driver and the steps of the application | Every step decides in its own function, and the first refusal ends the publication. | publication_apply::a_work_step_writes_in_its_order
+// formal: blocked — Read and hold the parents, publish on the segments, hold the authority, then judge and write the rest in the original order. | MongoDB driver and the steps of the application | Each step decides in its own function. See publication_apply::a_publication_ends_at_its_first_refusal and publication_apply::a_step_needs_its_stored_agent_and_worktree for the stopped prefix. | publication_apply::a_work_step_writes_in_its_order
 pub async fn apply_publication<S: Sync, P: ReadPort, R>(
     store: &PublishingStore<'_, S, P, R>,
     step: &WorkStep<'_>,

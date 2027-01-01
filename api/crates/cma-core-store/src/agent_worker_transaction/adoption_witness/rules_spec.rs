@@ -163,4 +163,19 @@ pub open spec fn witness_claim_rule(state: Option<State>, adoption: bool, result
     result <==> (state matches Some(stored) && (stored is Admitted || (stored is Retired && !adoption)))
 }
 
+pub open spec fn adoption_server_lease_rule(fence: u64, purpose: LeaseUse, plan: Option<ServerLease>) -> bool {
+    match plan {
+        None => fence > i64::MAX,
+        Some(plan) => plan.fence as int == fence as int && plan.purpose == purpose,
+    }
+}
+
+pub open spec fn adoption_effect_fields_rule<L>(fields: &EffectFields<L>) -> bool {
+    fields.lease is None && fields.fence == 0 && fields.revision == 0 && fields.updated_at@.len() == 0
+}
+
+pub open spec fn adoption_published_state_rule(state: State, next: Option<State>) -> bool {
+    if state is Admitted { next == Some(State::Published) } else { next is None }
+}
+
 }

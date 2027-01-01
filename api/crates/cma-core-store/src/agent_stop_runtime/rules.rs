@@ -380,3 +380,14 @@ pub fn start_search(count: u32) -> StartSearch {
         limit: count,
     }
 }
+
+// Rule — A closed slot may be carried by a Revive only in the same Sandbox and for the same owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures stopped_carry_parent_rule(agent_sandbox, agent_owner, sandbox, owner, same)))]
+pub fn stopped_carry_parent(
+    agent_sandbox: &str,
+    agent_owner: &str,
+    sandbox: &str,
+    owner: &str,
+) -> bool {
+    agent_sandbox == sandbox && agent_owner == owner
+}

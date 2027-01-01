@@ -111,7 +111,7 @@ impl Case {
                 renewed,
                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
                 {"$gt": [
-                    {"$subtract": ["$op_lease.deadline_at_ms", 4_000_i64]},
+                    self.base.lease.deadline_at_ms - 4_000_i64,
                     {"$toLong": "$$NOW"},
                 ]},
             ]},
