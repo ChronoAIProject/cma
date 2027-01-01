@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -99,1 +99,1 @@
+-        PredecessorStoreFault::Unavailable => PredecessorRefusal::RetrySeconds(1),
++        PredecessorStoreFault::Unavailable => PredecessorRefusal::RetrySeconds(2),

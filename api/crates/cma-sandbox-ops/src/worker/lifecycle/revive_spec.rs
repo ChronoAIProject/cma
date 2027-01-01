@@ -23,4 +23,13 @@ pub open spec fn revive_authority_rule(reviving: bool, claim_id: &str, observed_
     allowed == (reviving && !has_runtime && (claim_id@, reserved, high_water) == (observed_id@, dispatch, dispatch))
 }
 
+pub open spec fn predecessor_store_refusal_rule(
+    fault: PredecessorStoreFault, refusal: PredecessorRefusal,
+) -> bool {
+    &&& (refusal == PredecessorRefusal::CustodyLost <==> fault is Conflict || fault is NotFound)
+    &&& (refusal == PredecessorRefusal::RetainedRuntimeUnverified <==> fault is RetainedRuntimeUnverified)
+    &&& (refusal == PredecessorRefusal::RetrySeconds(1) <==> fault is Unavailable)
+    &&& (refusal == PredecessorRefusal::Fatal <==> fault is Other)
+}
+
 }

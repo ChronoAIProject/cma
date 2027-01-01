@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& (refusal == PredecessorRefusal::RetrySeconds(1) <==> fault is Unavailable)
++    &&& (refusal is RetrySeconds <==> fault is Unavailable)

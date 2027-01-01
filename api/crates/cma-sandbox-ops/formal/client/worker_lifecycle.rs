@@ -107,4 +107,13 @@ pub fn check_revive_authority_rule(claim: &str, observed: &str, live: bool) {
     assert(!live);
 }
 
+pub fn check_predecessor_store_refusal_rule() {
+    let conflict = predecessor_store_refusal(PredecessorStoreFault::Conflict);
+    let not_found = predecessor_store_refusal(PredecessorStoreFault::NotFound);
+    let unverified = predecessor_store_refusal(PredecessorStoreFault::RetainedRuntimeUnverified);
+    let unavailable = predecessor_store_refusal(PredecessorStoreFault::Unavailable);
+    let other = predecessor_store_refusal(PredecessorStoreFault::Other);
+    assert(conflict == PredecessorRefusal::CustodyLost && not_found == PredecessorRefusal::CustodyLost && unverified == PredecessorRefusal::RetainedRuntimeUnverified && unavailable == PredecessorRefusal::RetrySeconds(1) && other == PredecessorRefusal::Fatal); // checks predecessor_store_refusal_rule with worker_lifecycle::check_predecessor_store_refusal_rule in worker_lifecycle::predecessor_store_errors_keep_their_exact_refusal
+}
+
 }

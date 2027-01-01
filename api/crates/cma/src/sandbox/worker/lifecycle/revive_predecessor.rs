@@ -1,9 +1,9 @@
 use super::super::support::retained_phase_b_error;
-use super::{OperationContext, SandboxStoreError, SandboxWorker};
+use super::{OperationContext, SandboxWorker};
 use crate::sandbox::worker::fenced_timeout::PhaseBError;
 use cma_sandbox_ops::runtime_attachment::retained_runtime_request;
 use cma_sandbox_ops::worker::lifecycle::revive::{
-    stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
+    observe_predecessor_store_error, stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
 };
 use layer3_adapter::{RuntimeStatusRequest, RuntimeTransitionAction};
 
@@ -16,18 +16,10 @@ impl SandboxWorker {
         ctx: &OperationContext,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, PhaseBError> {
-        let store_error = |error| match error {
-            SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
-            SandboxStoreError::RetainedRuntimeUnverified => PhaseBError::RetainedRuntimeUnverified,
-            SandboxStoreError::Unavailable(_) => {
-                PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
-            }
-            _ => PhaseBError::Fatal,
-        };
         let Some(admission) = store
             .read_revive_unlaunched_source(ctx)
             .await
-            .map_err(store_error)?
+            .map_err(observe_predecessor_store_error)?
         else {
             return Ok(None);
         };
@@ -90,7 +82,7 @@ impl SandboxWorker {
                     || store
                         .read_revive_unlaunched_source(ctx)
                         .await
-                        .map_err(store_error)?
+                        .map_err(observe_predecessor_store_error)?
                         .as_ref()
                         != Some(&admission)
                     || !current()
@@ -135,7 +127,7 @@ impl SandboxWorker {
         ) || store
             .read_revive_unlaunched_source(ctx)
             .await
-            .map_err(store_error)?
+            .map_err(observe_predecessor_store_error)?
             .as_ref()
             != Some(&admission)
         {

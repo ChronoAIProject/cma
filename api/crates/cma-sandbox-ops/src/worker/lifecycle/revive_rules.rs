@@ -67,3 +67,36 @@ pub fn revive_authority_matches(
         && !has_runtime
         && dispatch == high_water
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PredecessorStoreFault {
+    Conflict,
+    NotFound,
+    RetainedRuntimeUnverified,
+    Unavailable,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PredecessorRefusal {
+    CustodyLost,
+    RetainedRuntimeUnverified,
+    RetrySeconds(u64),
+    Fatal,
+}
+
+// Rule — A predecessor read preserves custody loss and unverified runtime and retries only Store unavailability at one second.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures predecessor_store_refusal_rule(fault, refusal)))]
+pub fn predecessor_store_refusal(fault: PredecessorStoreFault) -> PredecessorRefusal {
+    match fault {
+        PredecessorStoreFault::Conflict | PredecessorStoreFault::NotFound => {
+            PredecessorRefusal::CustodyLost
+        }
+        PredecessorStoreFault::RetainedRuntimeUnverified => {
+            PredecessorRefusal::RetainedRuntimeUnverified
+        }
+        PredecessorStoreFault::Unavailable => PredecessorRefusal::RetrySeconds(1),
+        PredecessorStoreFault::Other => PredecessorRefusal::Fatal,
+    }
+}

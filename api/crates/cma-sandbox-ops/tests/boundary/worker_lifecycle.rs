@@ -425,3 +425,23 @@ fn revive_authority_rule() {
         true, "sandbox", "sandbox", 7, 7, 7, true
     ));
 }
+
+#[test]
+fn predecessor_store_errors_keep_their_exact_refusal() {
+    use cma_operation_runner::fenced_timeout::PhaseBError;
+    use layer2_core::sandbox::SandboxStoreError;
+    use std::time::Duration;
+
+    for error in super::retained_control::sandbox_store_errors_except_conflict()
+        .into_iter()
+        .chain([SandboxStoreError::Conflict])
+    {
+        let expected = match &error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
+            SandboxStoreError::RetainedRuntimeUnverified => PhaseBError::RetainedRuntimeUnverified,
+            SandboxStoreError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
+            _ => PhaseBError::Fatal,
+        };
+        assert_eq!(observe_predecessor_store_error(error), expected);
+    }
+}
