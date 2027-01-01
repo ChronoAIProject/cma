@@ -33,6 +33,14 @@ pub struct SettledOperation<'a> {
     pub generation: Option<i64>,
 }
 
+/// The operation that a row still holds, the one that settled last and the stored revision.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeleteOperation<'a> {
+    pub lease: LeaseObservation<'a>,
+    pub settled: SettledOperation<'a>,
+    pub revision: Option<i64>,
+}
+
 /// The reply of the runtime to the removal of one Agent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
@@ -218,6 +226,52 @@ pub fn journal_empty<O>(journal: &EffectJournal<'_, O>) -> bool {
         && journal.restart_order.is_none()
         && matches!(journal.receipts, Some(0))
         && matches!(journal.debts, Some(0))
+}
+
+// Rule — A row keeps no effect only with an empty journal and without any named witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |i: int| 0 <= i < names.len() ==> stored.requires((#[trigger] names@[i],)),
+        forall |i: int| 0 <= i < names.len() ==> !(stored.ensures((#[trigger] names@[i],), true) && stored.ensures((names@[i],), false)),
+    ensures lineage_effect_rule(journal, names, stored, result),
+))]
+pub fn no_effect_kept<O, F: Fn(&'static str) -> bool>(
+    journal: &EffectJournal<'_, O>,
+    names: &[&'static str],
+    stored: F,
+) -> bool {
+    journal_empty(journal) && no_witness(names, stored)
+}
+
+// Rule — Two proofs are both needed, and the second one is asked only after the first one holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires second.requires(()), !(second.ensures((), true) && second.ensures((), false)),
+    ensures lineage_both_rule(first, second, result),
+))]
+pub fn both_proved<F: FnOnce() -> bool>(first: bool, second: F) -> bool {
+    first && second()
+}
+
+// Rule — A Delete is settled only when its operation is settled and its finality is proved. The finality is read only after the operation matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires shape.requires(()), unopened.requires(()), purged.requires(()),
+        !(unopened.ensures((), true) && unopened.ensures((), false)),
+        !(purged.ensures((), true) && purged.ensures((), false)),
+        forall |one: FinalityShape, two: FinalityShape| #[trigger] shape.ensures((), one) && #[trigger] shape.ensures((), two) ==> one == two,
+    ensures lineage_delete_rule(operation, revision, shape, unopened, purged, result),
+))]
+pub fn delete_proved<S: FnOnce() -> FinalityShape, F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    operation: &DeleteOperation<'_>,
+    revision: u64,
+    shape: S,
+    unopened: F,
+    purged: G,
+) -> bool {
+    delete_operation_settled(
+        &operation.lease,
+        &operation.settled,
+        operation.revision,
+        revision,
+    ) && finality_proved(shape(), unopened, purged)
 }
 
 // Rule — A control is refused for another identity first, then for another owner, an unset revision or work fence, and another lineage.

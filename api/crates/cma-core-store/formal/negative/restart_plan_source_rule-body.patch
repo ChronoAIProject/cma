@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -145,3 +145,3 @@
+ ) -> bool {
+-    parents_ready(parents) && same_ground(stored, named)
++    parents_ready(parents) || same_ground(stored, named)
+ }

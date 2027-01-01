@@ -1655,6 +1655,8 @@ mod restart_dispatch;
 mod restart_dispatch_record;
 #[path = "boundary/restart_pin.rs"]
 mod restart_pin;
+#[path = "boundary/restart_plan.rs"]
+mod restart_plan;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]

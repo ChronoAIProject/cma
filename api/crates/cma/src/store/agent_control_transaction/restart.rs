@@ -21,7 +21,7 @@ pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
     qualified_restart_source, ACTIVE_RESTART_FIELD,
 };
 use cma_core_store::agent_restart_receipt as receipts;
-use cma_core_store::agent_restart_work::{encode_acceptance, receipt_key, restart_operation_id};
+use cma_core_store::agent_restart_work::{encode_acceptance, receipt_key};
 use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 pub(in crate::store) use cma_core_store::agent_stop_evidence::ROLLBACK_STOP_FINALITY;
 use cma_core_store::guarded::{

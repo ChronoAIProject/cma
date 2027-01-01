@@ -73,6 +73,37 @@ pub open spec fn effect_journal_rule<O>(journal: &EffectJournal<'_, O>, result: 
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn lineage_effect_rule<O, F: Fn(&'static str) -> bool>(
+    journal: &EffectJournal<'_, O>, names: &[&'static str], stored: F, result: bool,
+) -> bool {
+    if result {
+        effect_journal_rule(journal, true) && no_witness_rule(names, stored, true)
+    } else {
+        effect_journal_rule(journal, false) || no_witness_rule(names, stored, false)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn lineage_both_rule<F: FnOnce() -> bool>(first: bool, second: F, result: bool) -> bool {
+    if first {
+        second.ensures((), result)
+    } else {
+        !result
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn lineage_delete_rule<S: FnOnce() -> FinalityShape, F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    operation: &DeleteOperation<'_>, revision: u64, shape: S, unopened: F, purged: G, result: bool,
+) -> bool {
+    if delete_operation_rule(&operation.lease, &operation.settled, operation.revision, revision, true) {
+        exists |found: FinalityShape| #[trigger] shape.ensures((), found) && finality_proved_rule(found, unopened, purged, result)
+    } else {
+        !result
+    }
+}
+
 pub open spec fn target_refusal_rule(
     agent: &ControlSubject<'_>, counters: (u64, u64), target: &ControlSubject<'_>, result: Option<TargetRefusal>,
 ) -> bool {

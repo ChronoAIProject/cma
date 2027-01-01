@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -78,3 +78,3 @@
+ ) -> bool {
+-    result <==> {
++    result ==> {
+         &&& pending_custody_rule(lease, kind, true)

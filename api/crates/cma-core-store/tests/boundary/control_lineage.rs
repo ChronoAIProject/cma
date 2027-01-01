@@ -137,6 +137,56 @@ fn an_undispatched_delete_needs_an_agent_that_never_opened() {
     assert!(!has_settled_agent_delete(&refused, &agent));
 }
 
+/// Each case keeps one half of the proof whole and breaks the other half.
+#[test]
+fn one_half_of_a_settled_delete_proves_nothing() {
+    let (agent, row) = deleted();
+    let (unopened, undispatched) = never_opened();
+    assert!(has_settled_agent_delete(&row, &agent));
+    assert!(has_settled_agent_delete(&undispatched, &unopened));
+
+    // The operation is settled and its finality is refused.
+    for refused in [
+        doc! {"kind": "offline"},
+        doc! {"kind": "offline", "sandbox_fence": 3_i32},
+        doc! {"kind": "other", "sandbox_fence": 3_i64},
+        doc! {"kind": "undispatched"},
+        doc! {},
+    ] {
+        let mut other = row.clone();
+        other.insert("agent_delete_finality", refused.clone());
+        assert!(!has_settled_agent_delete(&other, &agent), "{refused}");
+    }
+
+    // The finality is proved and the operation is another one.
+    for (agent, row) in [(&agent, &row), (&unopened, &undispatched)] {
+        for (path, value) in [("op_fence", 8_i64), ("observation_generation", 6)] {
+            let mut other = row.clone();
+            let settled = other.get_document_mut("agent_settled_operation").unwrap();
+            settled.insert(path, value);
+            assert!(!has_settled_agent_delete(&other, agent), "{path}");
+        }
+    }
+
+    // Both are proved, but the Agent of the row is not deleted yet.
+    let mut deleting = agent.clone();
+    deleting.status = AgentStatus::Deleting;
+    assert!(!has_settled_agent_delete(&row, &deleting));
+
+    // An Agent that names no effect keeps one in its journal, and an empty journal belongs to an Agent that names one.
+    let mut witnessed = undispatched.clone();
+    witnessed.insert("startup_open_payload", Bson::Null);
+    assert!(unopened.has_no_runtime_effects());
+    assert!(!no_open_record(&witnessed, &unopened));
+    assert!(!has_settled_agent_delete(&witnessed, &unopened));
+    let mut opened = unopened.clone();
+    opened.conversation.runtime_generation = Some(1);
+    assert!(!opened.has_no_runtime_effects());
+    assert!(empty_effect_journal(&undispatched, &opened));
+    assert!(!no_open_record(&undispatched, &opened));
+    assert!(!has_settled_agent_delete(&undispatched, &opened));
+}
+
 #[test]
 fn an_effect_journal_is_empty_only_without_any_evidence() {
     let (agent, row) = never_opened();

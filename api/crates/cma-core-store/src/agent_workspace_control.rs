@@ -10,7 +10,7 @@ use crate::agent_control_receipt::{ControlKind, ControlRequest};
 pub mod rules;
 use rules::{
     child_action, child_admitted, child_effect, offline_delete_allowed, operation_current,
-    pending_control, pending_custody, ChildPosition, StorageFailure,
+    pending_control, pending_held, ChildPosition, StorageFailure,
 };
 pub use rules::{ChildStep, FailureRoute};
 
@@ -46,10 +46,15 @@ pub fn pending_kind(agent: &Agent) -> Option<ControlKind> {
     pending_control(agent.status, requested.map(|reason| reason.as_str()))
 }
 
-// formal: core — Require the stored operation to run this control for the same Agent. | Layer 2 Agent and derived lease equality | Observe the stored operation and compare it with the one of the Agent. | agent_workspace_control::rules::pending_custody
+// formal: core — Require the stored operation to run this control for the same Agent. | Layer 2 Agent and derived lease equality | Observe the stored operation and compare it with the one of the Agent. | agent_workspace_control::rules::pending_held
 pub fn holds_pending(agent: &Agent, stored: &ActiveOpLease, kind: ControlKind) -> bool {
-    pending_custody(&stored.observe(), kind)
-        && operation_current(agent.operation_lease(), stored, |left, right| left == right)
+    pending_held(
+        &stored.observe(),
+        kind,
+        agent.operation_lease(),
+        stored,
+        |left, right| left == right,
+    )
 }
 
 // formal: core — Allow an offline Delete only over a home without a runtime. | Layer 2 Sandbox | Borrow the runtime and the attachment of the home. | agent_workspace_control::rules::offline_delete_allowed

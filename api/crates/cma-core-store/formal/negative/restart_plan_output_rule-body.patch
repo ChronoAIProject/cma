@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -158,3 +158,3 @@
+         && stored_text(conversation, kept.conversation)
+-        && kept.after <= last
++        && kept.after < last
+ }

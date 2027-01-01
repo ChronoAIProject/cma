@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -274,3 +274,3 @@
+         revision,
+-    ) && finality_proved(shape(), unopened, purged)
++    ) || finality_proved(shape(), unopened, purged)
+ }

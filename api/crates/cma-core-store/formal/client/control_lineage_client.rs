@@ -86,6 +86,38 @@ fn an_empty_journal_has_both_lists(open: &u64, time: &str) {
     assert(exact && !opened && !waiting && !absent && !owing); // checks effect_journal_rule with control_lineage_client::an_empty_journal_has_both_lists in control_lineage::an_effect_journal_is_empty_only_without_any_evidence
 }
 
+fn a_kept_effect_is_a_journal_entry_or_a_witness(names: &[&'static str], open: &u64)
+    requires names@.len() == 1,
+{
+    let empty = EffectJournal::<u64> { original_open: None, recoveries: 0, cleanup_not_before: None, restart_order: None, receipts: Some(0), debts: Some(0) };
+    let opened = EffectJournal { original_open: Some(open), ..empty };
+    let none = no_effect_kept(&empty, names, |name: &'static str| -> (r: bool) ensures !r { false });
+    let journal = no_effect_kept(&opened, names, |name: &'static str| -> (r: bool) ensures !r { false });
+    let witness = no_effect_kept(&empty, names, |name: &'static str| -> (r: bool) ensures r { true });
+    assert(names@[0]@ == names@[0]@);
+    assert(none && !journal && !witness); // checks lineage_effect_rule with control_lineage_client::a_kept_effect_is_a_journal_entry_or_a_witness in control_lineage::an_effect_journal_is_empty_only_without_any_evidence
+}
+
+fn one_of_two_proofs_is_not_enough() {
+    let both = both_proved(true, || -> (r: bool) ensures r { true });
+    let first = both_proved(true, || -> (r: bool) ensures !r { false });
+    let second = both_proved(false, || -> (r: bool) ensures r { true });
+    assert(both && !first && !second); // checks lineage_both_rule with control_lineage_client::one_of_two_proofs_is_not_enough in control_lineage::one_half_of_a_settled_delete_proves_nothing
+}
+
+fn a_settled_delete_needs_its_operation_and_its_finality(id: &str)
+    requires id@.len() > 0,
+{
+    let lease = LeaseObservation { id, kind: MajorOpKind::DeleteAgent, fence: 9, owner: id, until_ms: 0, deadline_ms: 0, phase: OpExecPhase::Executing, origin: 1 };
+    let whole = DeleteOperation { lease, settled: SettledOperation { operation: Some(id), fence: Some(9), generation: Some(5) }, revision: Some(5) };
+    let settled = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Offline { FinalityShape::Offline }, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures !r { false });
+    let refused = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Refused { FinalityShape::Refused }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    let unanswered = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Provider { FinalityShape::Provider }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let lower = DeleteOperation { settled: SettledOperation { fence: Some(8), ..whole.settled }, ..whole };
+    let fence = delete_proved(&lower, 5, || -> (s: FinalityShape) ensures s is Offline { FinalityShape::Offline }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    assert(settled && !refused && !unanswered && !fence); // checks lineage_delete_rule with control_lineage_client::a_settled_delete_needs_its_operation_and_its_finality in control_lineage::one_half_of_a_settled_delete_proves_nothing
+}
+
 fn the_first_difference_refuses(id: &str, other: &str)
     requires id@ != other@,
 {

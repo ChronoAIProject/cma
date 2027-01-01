@@ -32,6 +32,7 @@ use std::time::Duration;
 pub mod publication;
 pub mod restart_dispatch;
 pub mod restart_pin;
+pub mod restart_plan;
 pub mod restart_rollback;
 pub mod rules;
 use rules::{

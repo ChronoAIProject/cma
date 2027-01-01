@@ -194,6 +194,12 @@ fn a_running_control_belongs_to_its_agent() {
     let mut changed = running.clone();
     changed.lease_until_ms += 1;
     assert!(!holds_pending(&agent, &changed, kind));
+    // An Agent without the operation, or with another one, does not hold what the row runs.
+    let mut free = agent.clone();
+    free.hydrate_operation_lease(None);
+    assert!(!holds_pending(&free, &running, kind));
+    free.hydrate_operation_lease(Some(changed));
+    assert!(!holds_pending(&free, &running, kind));
     let mut waiting = running;
     waiting.phase = OpExecPhase::FencingRollback;
     agent.hydrate_operation_lease(Some(waiting.clone()));
