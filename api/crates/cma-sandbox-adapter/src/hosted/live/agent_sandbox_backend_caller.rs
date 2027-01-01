@@ -64,8 +64,12 @@ crate::native_hosted_backend! {
         self.transport.stale_turn_producer()
     }
 
+    // formal: core — Compute assignment headroom from the actual locked cache length and its original limit. | hosted::runtime_route_policy::native_assignment_headroom
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
-        Some(binding::MAX_ASSIGNMENTS.saturating_sub(self.assignments.lock().unwrap().len()))
+        Some(crate::runtime_route_policy::native_assignment_headroom(
+            binding::MAX_ASSIGNMENTS,
+            self.assignments.lock().unwrap().len(),
+        ))
     }
     async fn read_sandbox_owner_watermark(
         &self,

@@ -63,6 +63,15 @@ pub fn binding_headroom(previous: usize, observed: usize) -> usize {
     previous.min(observed)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_assignment_headroom_rule(limit, assigned, result)))]
+pub fn native_assignment_headroom(limit: usize, assigned: usize) -> usize {
+    if assigned < limit {
+        limit - assigned
+    } else {
+        0
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreateRoute {

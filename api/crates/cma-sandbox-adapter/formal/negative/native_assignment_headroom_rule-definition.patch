@@ -1,0 +1,11 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -20,7 +20,7 @@
+ }
+ pub open spec fn native_assignment_headroom_rule(limit: usize, assigned: usize, result: usize) -> bool {
+     &&& (assigned >= limit ==> result == 0)
+-    &&& (assigned < limit ==> result as int + assigned as int == limit as int)
++    &&& (assigned < limit ==> result <= limit)
+ }
+ pub open spec fn journaled_create_route_rule(guarded: bool, support: Option<bool>, route: CreateRoute) -> bool {
+     &&& (route == CreateRoute::Allowed <==> !guarded || support == Some(true))

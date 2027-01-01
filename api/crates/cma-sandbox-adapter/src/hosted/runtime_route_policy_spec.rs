@@ -18,6 +18,10 @@ pub open spec fn batch_provider_routes_rule(handles: Seq<&[u8]>, routes: (bool,b
 pub open spec fn binding_headroom_rule(previous: usize, observed: usize, result: usize) -> bool {
     result <= previous && result <= observed && (result == previous || result == observed)
 }
+pub open spec fn native_assignment_headroom_rule(limit: usize, assigned: usize, result: usize) -> bool {
+    &&& (assigned >= limit ==> result == 0)
+    &&& (assigned < limit ==> result as int + assigned as int == limit as int)
+}
 pub open spec fn journaled_create_route_rule(guarded: bool, support: Option<bool>, route: CreateRoute) -> bool {
     &&& (route == CreateRoute::Allowed <==> !guarded || support == Some(true))
     &&& (route == CreateRoute::ObserveJournalSupport <==> guarded && support is None)
