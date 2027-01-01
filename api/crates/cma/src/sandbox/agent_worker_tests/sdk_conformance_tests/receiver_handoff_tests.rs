@@ -663,6 +663,9 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     assert!(wake.notified().now_or_never().is_none(), "one notification");
     assert!(demand.is_requested(&ready.id));
     demand.clear(&ready.id);
+    demand
+        .assert_elapsed_retry_wake_is_replaced(&harness.store, &ready.id)
+        .await;
 
     fixture.detach(&owner);
     harness.backend.fail_next(

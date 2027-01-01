@@ -99,4 +99,55 @@ impl OnDemandAttachments {
             }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) async fn assert_elapsed_retry_wake_is_replaced(
+        self: &Arc<Self>,
+        store: &MongoSandboxStore,
+        agent_id: &AgentId,
+    ) {
+        // The old task has sampled no demand and has not yet finished under
+        // the lock. Its deadline is already past when a new message is seen.
+        let observed_at = SystemTime::now();
+        let old_until = observed_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 1;
+        let old = RetainedWake {
+            until: old_until,
+            task: tokio::spawn(std::future::pending()),
+        };
+        let old_task = old.task.id();
+        assert!(self
+            .retained_wakes
+            .lock()
+            .unwrap()
+            .insert(agent_id.clone(), old)
+            .is_none());
+
+        let new_until = old_until + 60;
+        self.schedule_retained_retry(store, agent_id, observed_at, new_until)
+            .await;
+        let replacement = {
+            let pending = self.retained_wakes.lock().unwrap();
+            let wake = pending
+                .get(agent_id)
+                .expect("positive demand can replace an elapsed timer");
+            assert_eq!(wake.until, new_until);
+            assert_ne!(wake.task.id(), old_task);
+            wake.task.id()
+        };
+
+        self.finish_retained_wake(agent_id, old_task, false);
+        assert_eq!(
+            self.retained_wakes
+                .lock()
+                .unwrap()
+                .get(agent_id)
+                .map(|wake| wake.task.id()),
+            Some(replacement)
+        );
+        self.clear(agent_id);
+    }
 }

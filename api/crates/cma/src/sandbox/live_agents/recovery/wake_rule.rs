@@ -11,7 +11,7 @@ pub enum ConnectionRetryWake {
 }
 
 /// A hold that expires during the demand read needs a wake now. A future
-/// hold needs a timer only if the Agent lacks one at or before that deadline.
+/// hold needs a timer only if the Agent lacks a still-future timer at or before that deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(wake =>
     ensures connection_retry_wake_rule(waiting, observed_at, checked_at, until, armed, wake)
 ))]
@@ -29,7 +29,7 @@ pub fn connection_retry_wake(
         return ConnectionRetryWake::Request(armed == Some(until));
     }
     match armed {
-        Some(existing) if existing <= until => ConnectionRetryWake::None,
+        Some(existing) if checked_at < existing && existing <= until => ConnectionRetryWake::None,
         _ => ConnectionRetryWake::Arm(until),
     }
 }

@@ -8,9 +8,9 @@ pub open spec fn connection_retry_wake_rule(
     wake: ConnectionRetryWake,
 ) -> bool {
     let held_for_message = waiting && observed_at < until;
+    let can_reuse = armed is Some && checked_at < armed->Some_0 && armed->Some_0 <= until;
     &&& (wake is Request) <==> (held_for_message && checked_at >= until)
-    &&& (wake is Arm) <==> (held_for_message && checked_at < until
-        && (armed is Some ==> until < armed->Some_0))
+    &&& (wake is Arm) <==> (held_for_message && checked_at < until && !can_reuse)
     &&& wake is Request ==> wake == ConnectionRetryWake::Request(armed == Some(until))
     &&& wake is Arm ==> wake == ConnectionRetryWake::Arm(until)
 }
