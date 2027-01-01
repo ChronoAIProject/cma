@@ -590,3 +590,14 @@ items = [
     "file_receiver_retry_rules::receiver_retry_can_take",
     "file_receiver_retry_rules::receiver_retry_valid_digest",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-export the original Codex connection routes from their provider-neutral definitions."
+items = [
+    "codex",
+    "codex::connections",
+    "codex::connections::CODEX_SUBSCRIPTION_CONNECTION",
+    "codex::connections::CONNECTION_SERVICES",
+    "codex::connections::PUBLIC_CODEX_SERVICE",
+]

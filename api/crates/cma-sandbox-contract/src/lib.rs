@@ -13,6 +13,9 @@ pub mod agent_sandbox {
 }
 pub mod agent_provider;
 pub mod binding_diagnostics;
+pub mod codex {
+    pub mod connections;
+}
 pub mod conversation;
 pub mod conversation_observation;
 pub mod create_allocation;
