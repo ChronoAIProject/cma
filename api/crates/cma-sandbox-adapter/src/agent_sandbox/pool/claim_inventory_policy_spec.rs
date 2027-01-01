@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn claim_inventory_list_allowed_rule(zero_list: bool, allowed: bool) -> bool {
+    allowed <==> !zero_list
+}
+
 pub open spec fn claim_inventory_label_rule(observed: Option<&str>, deployment: &str, result: bool) -> bool {
     result <==> observed.is_some() && observed.unwrap()@ == deployment@
 }

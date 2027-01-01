@@ -1,5 +1,5 @@
 use cma_sandbox_adapter::{
-    claim_inventory_policy::InventoryPageError,
+    claim_inventory_policy::{claim_inventory_list_allowed, InventoryPageError},
     native_claim_inventory::{parse_claim, ClaimInventory, ClaimInventoryError, PageCursor},
     OWNER_LABEL,
 };
@@ -67,6 +67,9 @@ fn claim_fixture_checks_original_request_and_deployment() {
 
 #[test]
 fn claim_cursor_retries_bad_later_page_without_advancing() {
+    assert!(claim_inventory_list_allowed(false));
+    assert!(!claim_inventory_list_allowed(true));
+
     let mut inventory = ClaimInventory::default();
     let parse = |item: &DynamicObject| Ok::<_, ()>(item.metadata.uid.clone());
     assert!(matches!(

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn claim_inventory_list_allowed_rule(zero_list: bool, allowed: bool) -> bool {
+-    allowed <==> !zero_list
++    allowed <==> zero_list
+ }

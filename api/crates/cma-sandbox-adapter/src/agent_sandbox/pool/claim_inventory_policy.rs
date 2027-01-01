@@ -14,6 +14,11 @@ pub const MAX_TOKEN_BYTES: usize = 16_384;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PAGES: usize = 100;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures claim_inventory_list_allowed_rule(zero_list, allowed)))]
+pub fn claim_inventory_list_allowed(zero_list: bool) -> bool {
+    !zero_list
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_inventory_label_rule(observed, deployment, result)))]
 pub fn claim_inventory_label(observed: Option<&str>, deployment: &str) -> bool {
     matches!(observed, Some(observed) if observed == deployment)

@@ -19,6 +19,30 @@ fn orphan(name: &str, owner_uid: &str, labels: Value) -> Value {
 }
 
 #[tokio::test]
+async fn named_member_absence_requires_the_actual_provider_result() {
+    let fixture = Fixture::new().await;
+    let name = "warm-member";
+    let uid = "member-uid";
+    let pod_path = format!("{PODS}/{name}");
+    fixture.state.lock().unwrap().rows.insert(
+        pod_path.clone(),
+        orphan(name, uid, json!({})),
+    );
+
+    assert!(matches!(
+        fixture.client.prove_member_pods_absent(name, uid).await,
+        Err(crate::AdapterError::Unavailable(detail)) if detail == "native member Pods remain present"
+    ));
+    fixture.state.lock().unwrap().rows.remove(&pod_path);
+    assert!(fixture.client.prove_member_pods_absent(name, uid).await.is_ok());
+
+    let state = fixture.state.lock().unwrap();
+    let calls: Vec<_> = state.calls.iter().map(|(call, _)| call.as_str()).collect();
+    let expected = format!("GET {pod_path}");
+    assert_eq!(calls, [expected.as_str(), expected.as_str()]);
+}
+
+#[tokio::test]
 async fn unknown_claim_post_with_fifty_two_unrelated_pods_holds_without_inventory() {
     let fixture = Fixture::new().await;
     let original = NativePoolCleanup {

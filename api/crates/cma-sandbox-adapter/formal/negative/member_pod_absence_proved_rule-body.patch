@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn member_pod_absence_proved(version: Option<&str>) -> bool {
+-    version.is_some()
++    version.is_none()
+ }
