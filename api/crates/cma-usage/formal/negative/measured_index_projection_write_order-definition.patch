@@ -1,0 +1,8 @@
+--- a/src/measured_index_writer_rules_spec.rs
++++ b/src/measured_index_writer_rules_spec.rs
+@@ -34,4 +34,1 @@
+-    plan@ =~= seq![
+-        IndexedProjectionWrite::SeriesManifest, IndexedProjectionWrite::HourDirectory,
+-        IndexedProjectionWrite::DayDirectory, IndexedProjectionWrite::ProjectionRow,
+-    ]
++    plan@[0] is SeriesManifest && plan@[3] is ProjectionRow

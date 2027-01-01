@@ -91,6 +91,7 @@ pub mod measured_index_generation_rules;
 pub mod measured_index_model_rules;
 pub mod measured_index_root_rules;
 pub mod measured_index_reader_rules;
+pub mod measured_index_writer_rules;
 pub mod measured_preview_rules;
 pub mod measured_transaction_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]

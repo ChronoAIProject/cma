@@ -1,0 +1,5 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -129,1 +129,1 @@
+-    Ok(measured_index_first_occurrence(previous.as_ref()))
++    Ok(true)

@@ -1,0 +1,5 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -19,1 +19,1 @@
+-    shard.is_some() == permit.is_some()
++    shard.is_some() || permit.is_none()

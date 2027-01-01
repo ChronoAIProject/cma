@@ -20,10 +20,8 @@ mod reader_ports;
 mod sharded_backfill;
 #[path = "sharded_certify.rs"]
 mod sharded_certify;
-#[path = "sharded_writer.rs"]
-mod sharded_writer;
-#[path = "writer.rs"]
-mod writer;
+#[path = "writer_ports.rs"]
+mod writer_ports;
 
 #[derive(Clone)]
 pub(super) struct IndexedCustody {

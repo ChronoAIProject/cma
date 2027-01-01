@@ -5,6 +5,8 @@ pub mod root_store;
 pub mod preview;
 pub mod reader;
 pub mod sharded_reader;
+mod sharded_writer;
+pub mod writer;
 pub mod sharded_capacity;
 pub mod sharded_generation;
 

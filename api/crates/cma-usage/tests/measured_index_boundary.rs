@@ -604,3 +604,58 @@ mod mongo {
         database.drop().await.unwrap();
     }
 }
+
+#[test]
+fn indexed_writer_preserves_refusals_and_write_order() {
+    use cma_usage::measured_index_writer_rules::{
+        measured_index_writer_admit_projection, measured_index_writer_reconcile_path,
+    };
+    assert_eq!(measured_index_writer_reconcile_path(None,
+        || -> Result<bool, u8> { panic!("no hour means no scope read") },
+        || -> Result<bool, u8> { panic!("no hour means no leaf read") }), Ok(false));
+    assert_eq!(measured_index_writer_reconcile_path(Some("digest"),
+        || Ok(true), || Err(5u8)), Err(5u8));
+    assert_eq!(
+        measured_index_writer_admit_projection(5, 5, || -> Result<Option<u8>, u8> {
+            panic!("an over-limit projection never computes or inserts a leaf")
+        }),
+        Ok(false),
+    );
+    assert_eq!(measured_index_writer_admit_projection(4, 5, || Ok::<_, u8>(Some(1u8))), Ok(false));
+    assert_eq!(measured_index_writer_admit_projection(4, 5, || Ok::<_, u8>(None::<u8>)), Ok(true));
+
+    use cma_usage::measured_index_writer_rules::*;
+
+    assert_eq!(measured_index_write_increment(0), Some(1));
+    assert_eq!(measured_index_write_increment(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(measured_index_write_increment(u64::MAX), None);
+    assert!(measured_index_replay_permit(None, None));
+    assert!(measured_index_replay_permit(Some(3), Some(7)));
+    assert!(!measured_index_replay_permit(Some(3), None));
+    assert!(!measured_index_replay_permit(None, Some(7)));
+    assert_eq!(measured_index_shard_write(3, 3, false), IndexedShardWrite::Use);
+    assert_eq!(measured_index_shard_write(3, 3, true), IndexedShardWrite::Sealed);
+    assert_eq!(measured_index_shard_write(3, 4, true), IndexedShardWrite::Corrupt);
+
+    let directory = measured_index_permit_directory_write;
+    assert_eq!(directory(true, None, None), PermitDirectoryWrite::Retain);
+    assert_eq!(directory(false, None, None), PermitDirectoryWrite::ReadProjection);
+    assert_eq!(directory(false, Some(true), None), PermitDirectoryWrite::Corrupt);
+    assert_eq!(directory(false, Some(false), None), PermitDirectoryWrite::ReadSegments);
+    assert_eq!(directory(false, Some(false), Some(true)), PermitDirectoryWrite::Corrupt);
+    assert_eq!(directory(false, Some(false), Some(false)), PermitDirectoryWrite::Initialize);
+    assert_eq!(
+        measured_index_projection_write_order(),
+        [
+            IndexedProjectionWrite::SeriesManifest, IndexedProjectionWrite::HourDirectory,
+            IndexedProjectionWrite::DayDirectory, IndexedProjectionWrite::ProjectionRow,
+        ],
+    );
+    assert_eq!(
+        measured_index_sharded_write_order(),
+        [
+            IndexedShardedEffect::RegisterDay, IndexedShardedEffect::ReservePermit,
+            IndexedShardedEffect::InsertProjection, IndexedShardedEffect::PublishRoot,
+        ],
+    );
+}

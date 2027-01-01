@@ -1,0 +1,6 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -45,1 +45,2 @@
+-        (Some(true), _) | (Some(false), Some(true)) => PermitDirectoryWrite::Corrupt,
++        (Some(true), _) => PermitDirectoryWrite::Corrupt,
++        (Some(false), Some(true)) => PermitDirectoryWrite::Initialize,
