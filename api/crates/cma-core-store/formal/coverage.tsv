@@ -3317,7 +3317,7 @@ retirement_archive::model_rules::digest_encoded_roots	retirement_archive/model_r
 rules::admission_delay	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => requires attempt > 0, ensures admission_delay_rule(attempt, seed, result)))]	proved	Contract: admission_delay_rule	admission_delay_rule	retry_caps_even_with_jitter	retry-cap	proof	cma-core-store	admission_backoff_caps_without_wrapping_the_attempt	deciding
 rules::archive_identity	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures archive_identity_rule(bytes@, valid)))]	proved	Contract: archive_identity_rule	archive_identity_rule	archive_request_rejects_identity_controls_and_root_overflow	archive-identity	proof	cma-core-store	archive_request_binds_its_operation_and_exclusion_authority	deciding
 rules::archive_receipt_matches	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires same_receipt_fields(expected, observed) ==> read_verification.requires(()),
+    requires same_receipt_fields(expected, observed) ==> answers_one_result(read_verification),
     ensures archive_receipt_rule(expected, observed, read_verification, accepted)
 ))]"	proved	Contract: archive_receipt_rule	archive_receipt_rule	receipt_does_not_verify_another_custody_record	archive-receipt-custody-binding	proof	cma-core-store	archive_release_requires_source_and_the_exact_verification_receipt	deciding
 rules::archive_request	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_rule(facts, result)))]	proved	Contract: archive_request_rule	archive_request_rule	archive_request_rejects_identity_controls_and_root_overflow	archive-request	proof	cma-core-store	archive_request_binds_its_operation_and_exclusion_authority	deciding
@@ -3342,12 +3342,12 @@ rules::finalization_identity	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(re
 rules::finalization_presence	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finalization_presence_rule(has_receipt, has_history_seal, result)))]	proved	Contract: finalization_presence_rule	finalization_presence_rule	finalization_refuses_an_orphaned_history_seal	finalization-presence	proof	cma-core-store	retained_decisions::corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox	deciding
 rules::finalization_retired	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finalization_retired_rule(facts, result)))]	proved	Contract: finalization_retired_rule	finalization_retired_rule	finalization_requires_retirement_without_live_work	finalization-retired	proof	cma-core-store	retained_decisions::corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox	deciding
 rules::finish_archive	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires source.is_ok() ==> receipt.requires(()),
+    requires source.is_ok() ==> answers_one_result(receipt),
     ensures archive_release_rule(source, receipt, result)
 ))]"	proved	Contract: archive_release_rule	archive_release_rule	no_unconfirmed_archive_release	archive-release-confirmation	proof	cma-core-store	archive_release_requires_source_and_the_exact_verification_receipt	deciding
 rules::head_record	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures head_record_rule(head, max_bytes, result)))]	proved	Contract: head_record_rule	head_record_rule	segment_heads_and_seals_reconcile_their_stored_quantities	head-record	proof	cma-core-store	segment_head_accepts_only_the_predecessor_shape_for_its_ordinal	deciding
 rules::historical_namespace_compatible	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(compatible =>
-    requires !formerly_owned && documents == 0 && bytes == 0 ==> empty_digest.requires(()),
+    requires !formerly_owned && documents == 0 && bytes == 0 ==> answers_one_result(empty_digest),
     ensures historical_namespace_rule(formerly_owned, documents, bytes, no_objects, empty_digest, compatible)
 ))]"	proved	Contract: historical_namespace_rule	historical_namespace_rule	historical_census_omits_only_canonical_empty_rows	historical-nonempty-objects	proof	cma-core-store	historical_inventory_requires_empty_rows_for_later_collections	deciding
 rules::increment_attempt	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures increment_attempt_rule(attempt, result)))]	proved	Contract: increment_attempt_rule	increment_attempt_rule	attempt_saturation	attempt-saturation	proof	cma-core-store	admission_backoff_caps_without_wrapping_the_attempt	deciding
@@ -3360,7 +3360,7 @@ rules::matches_archive_verification	rules.rs	"#[cfg_attr(verus_keep_ghost, verus
     ensures archive_verification_rule(operation, manifest, payload_digest, observed, accepted)
 ))]"	proved	Contract: archive_verification_rule	archive_verification_rule	restore_verification_requires_the_recorded_manifest_generation	verification-generation-binding	proof	cma-core-store	archive_release_requires_source_and_the_exact_verification_receipt	deciding
 rules::matches_exclusion_receipt	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires exclusion_names_request(expected, observed, evidence.format) ==> roots_match.requires(()),
+    requires exclusion_names_request(expected, observed, evidence.format) ==> answers_one_result(roots_match),
     ensures exclusion_receipt_rule(expected, observed, evidence, roots_match, result)
 ))]"	proved	Contract: exclusion_receipt_rule	exclusion_receipt_rule	exclusion_binds_the_original_request_and_preserves_root_errors	exclusion-intent-binding	proof	cma-core-store	exclusion_receipt_requires_the_original_roots_and_all_authority_fields	deciding
 rules::namespace_in_census	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(found =>
@@ -3380,7 +3380,7 @@ rules::seal_identity_parts	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(part
 rules::seal_record	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures seal_record_rule(seal, max_bytes, result)))]	proved	Contract: seal_record_rule	seal_record_rule	segment_heads_and_seals_reconcile_their_stored_quantities	seal-record	proof	cma-core-store	retained_decisions::retained_seal_binds_quantity_identity_and_predecessor	deciding
 rules::segment_digest_shape	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_digest_shape_rule(generic, bytes, valid)))]	proved	Contract: segment_digest_shape_rule	segment_digest_shape_rule	segment_positions_require_the_right_predecessor_shape	segment-digest-subtype-binding	proof	cma-core-store	segment_head_accepts_only_the_predecessor_shape_for_its_ordinal	deciding
 rules::segment_link	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(linked =>
-    requires adjacent_segments(previous, next) ==> predecessor_matches.requires(()),
+    requires adjacent_segments(previous, next) ==> answers_one_result(predecessor_matches),
     ensures segment_link_rule(previous, next, predecessor_matches, linked)
 ))]"	proved	Contract: segment_link_rule	segment_link_rule	next_segment_must_bind_identity_and_predecessor	segment-gap-refusal	proof	cma-core-store	retained_decisions::retained_seal_binds_quantity_identity_and_predecessor	deciding
 rules::segment_predecessor	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures segment_predecessor_rule(ordinal, predecessor, valid)))]	proved	Contract: segment_predecessor_rule	segment_predecessor_rule	segment_positions_require_the_right_predecessor_shape	segment-shape-first-predecessor-binding	proof	cma-core-store	segment_head_accepts_only_the_predecessor_shape_for_its_ordinal	deciding

@@ -1046,3 +1046,5 @@ mod checkpoint_publication_replay_client;
 
 #[path = "agent_tool_attachment_admission_client.rs"]
 mod agent_tool_attachment_admission_client;
+
+mod inherited_answers_client;
