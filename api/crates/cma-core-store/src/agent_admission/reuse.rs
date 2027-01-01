@@ -39,8 +39,8 @@ use crate::{
 pub mod rules;
 use rules::{
     advances_parents, binding_version, candidate_terms, message_step, must_be_unused,
-    needs_binding, origin_name, reuse_mode, reuse_report, turns_used_away, CandidateOrigin,
-    Preparation, ReuseMode, ReuseOrigin, ReuseReport,
+    needs_binding, origin_name, reuse_mode, reuse_report, turns_used_away, Preparation, ReuseMode,
+    ReuseOrigin, ReuseReport,
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
