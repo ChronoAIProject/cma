@@ -794,4 +794,9 @@ pub fn check_notification_link_from_wire(agent: String, sandbox: String) {
     assert(exact); // checks notification_link_from_wire_result with notifications::check_notification_link_from_wire in notification_link_retains_wire_kind_and_identifier
 }
 
+pub fn check_notification_schema_requirement(manual: bool, automatic: Option<bool>) {
+    let required = notification_schema_requirement(manual, automatic);
+    assert(required == if manual { Some(true) } else { automatic }); // checks notification_schema_requirement_result with notifications::check_notification_schema_requirement in notification_schema_uses_either_switch
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -302,3 +302,3 @@
+ ) -> bool {
+-    required == if manual { Some(true) } else { automatic }
++    !manual ==> required == automatic
+ }

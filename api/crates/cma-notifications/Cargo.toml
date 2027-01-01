@@ -71,6 +71,7 @@ items = [
     "rules::NotificationSchema::inbox", "rules::NotificationSchema::sender",
     "rules::NotificationSchema::actor", "rules::NotificationSchema::recipient",
     "rules::notification_schema",
+    "rules::notification_schema_requirement",
     "rules::NOTIFICATION_ITEMS",
     "rules::NOTIFICATION_COMMANDS",
     "rules::NOTIFICATION_USER_STATE",

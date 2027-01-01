@@ -689,3 +689,16 @@ pub fn project_committed_event<'a>(
         None
     }
 }
+
+/// Require the schema for either switch. When the manual switch is off,
+/// an absent automatic value tells the caller it still needs to read that switch.
+#[cfg_attr(verus_keep_ghost, verus_spec(required =>
+    ensures notification_schema_requirement_result(manual, automatic, required)
+))]
+pub fn notification_schema_requirement(manual: bool, automatic: Option<bool>) -> Option<bool> {
+    if manual {
+        Some(true)
+    } else {
+        automatic
+    }
+}
