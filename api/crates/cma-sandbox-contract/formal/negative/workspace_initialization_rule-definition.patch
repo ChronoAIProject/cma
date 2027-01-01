@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_observation_spec.rs
++++ b/src/workspace_prepare_observation_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn workspace_initialization_rule(observing: bool, plan: InitializationPlan) -> bool {
+-    plan is MarkTransport <==> observing
++    plan is MarkTransport <==> !observing
+ }

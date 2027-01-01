@@ -18,3 +18,17 @@ mod boundary {
 
 #[path = "boundary/inventory_cursor.rs"]
 mod inventory_cursor;
+#[path = "boundary/file_receiver_retry.rs"]
+mod file_receiver_retry;
+
+#[path = "boundary/deliverable_output.rs"]
+mod deliverable_output;
+
+#[path = "boundary/file_read_scope.rs"]
+mod file_read_scope;
+
+#[path = "boundary/tool_diff.rs"]
+mod tool_diff;
+
+#[path = "boundary/workspace_prepare_observation.rs"]
+mod workspace_prepare_observation;

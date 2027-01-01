@@ -1,5 +1,7 @@
 mod input_checks;
 mod lease;
+mod ticket;
+mod ticket_receipts;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -7,6 +9,8 @@ include!("resource_execution_lease_exports_spec.rs");
 
 pub mod receipts;
 pub use receipts::*;
+pub use ticket::{ContinuationV1, ExecutionTicketV1, ManagerKey};
+pub use ticket_receipts::{EffectIntentV1, EffectObservationV1, EffectPermissionV1, StartObservationV1};
 pub mod identity;
 #[cfg(test)]
 #[path = "resource_execution_sender_tests.rs"]

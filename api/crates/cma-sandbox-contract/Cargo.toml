@@ -12,6 +12,7 @@ async-trait.workspace = true
 http = "1"
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -567,7 +568,6 @@ check = "person"
 text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
 instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]
 
-
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Carry the original allocation and owned-Pod absence observations."
@@ -681,4 +681,173 @@ items = [
     "inventory_cursor::timing_policy::ChildObservation::Returned::0",
     "inventory_cursor::timing_policy::inventory_child_status",
     "inventory_cursor::timing_policy::INVENTORY_DEADLINE_NANOS",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound one file receiver retry under the original request and ownership conditions."
+items = [
+    "file_receiver_retry",
+    "file_receiver_retry::scope_read",
+    "file_receiver_retry::scope_conditional_write",
+    "file_receiver_retry::deadline",
+    "file_receiver_retry::take",
+    "file_receiver_retry_rules",
+    "file_receiver_retry_rules::RetryOperation",
+    "file_receiver_retry_rules::RetryOperation::Read",
+    "file_receiver_retry_rules::RetryOperation::ConditionalWrite",
+    "file_receiver_retry_rules::RetryFrame",
+    "file_receiver_retry_rules::RetryFrame::Status",
+    "file_receiver_retry_rules::RetryFrame::ListFiles",
+    "file_receiver_retry_rules::RetryFrame::ReadFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::directory",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::expected",
+    "file_receiver_retry_rules::RetryFrame::Other",
+    "file_receiver_retry_rules::receiver_retry_window_seconds",
+    "file_receiver_retry_rules::receiver_retry_accepts",
+    "file_receiver_retry_rules::receiver_retry_can_take",
+    "file_receiver_retry_rules::receiver_retry_valid_digest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-export the original Codex connection routes from their provider-neutral definitions."
+items = [
+    "codex",
+    "codex::connections",
+    "codex::connections::CODEX_SUBSCRIPTION_CONNECTION",
+    "codex::connections::CONNECTION_SERVICES",
+    "codex::connections::PUBLIC_CODEX_SERVICE",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify and time only the original scoped file-read operations."
+items = [
+    "file_read_diagnostics::measure",
+    "file_read_diagnostics::measure_by_result",
+    "file_read_diagnostics::scope",
+    "file_read_diagnostics::transport",
+    "file_read_diagnostics::file_read_transport_stage",
+    "file_read_diagnostics::file_read_elapsed_micros",
+    "file_read_diagnostics::file_read_result_outcome",
+    "file_read_diagnostics::FileReadTransport",
+    "file_read_diagnostics::FileReadTransport::Status",
+    "file_read_diagnostics::FileReadTransport::Read",
+    "file_read_diagnostics::FileReadTransport::Other",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the bounded observations for one Workspace initialization and its original outcome."
+items = [
+    "workspace_prepare_observation",
+    "workspace_prepare_observation::Code",
+    "workspace_prepare_observation::Code::InvalidReceipt",
+    "workspace_prepare_observation::Code::Local",
+    "workspace_prepare_observation::Code::RepositoryArchiveUnavailable",
+    "workspace_prepare_observation::Code::RepositoryConnectionRequired",
+    "workspace_prepare_observation::Code::RepositoryRefNotFound",
+    "workspace_prepare_observation::Code::RepositorySourceInvalid",
+    "workspace_prepare_observation::Code::RepositorySourceIo",
+    "workspace_prepare_observation::Code::RepositorySourceUnavailable",
+    "workspace_prepare_observation::Code::RepositoryUnavailable",
+    "workspace_prepare_observation::Code::Transport",
+    "workspace_prepare_observation::Code::Unknown",
+    "workspace_prepare_observation::Code::WorkspacePrepareIndeterminate",
+    "workspace_prepare_observation::Code::WorkspacePrepareOutcomeUnknown",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryAttemptFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIneligible",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIoFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryPublicationPending",
+    "workspace_prepare_observation::InitializationPlan",
+    "workspace_prepare_observation::InitializationPlan::Direct",
+    "workspace_prepare_observation::InitializationPlan::MarkTransport",
+    "workspace_prepare_observation::Observation",
+    "workspace_prepare_observation::Observation::code",
+    "workspace_prepare_observation::Observation::stage",
+    "workspace_prepare_observation::Observation::wire_retryable",
+    "workspace_prepare_observation::ObservationEvent",
+    "workspace_prepare_observation::ObservationEvent::Inspection",
+    "workspace_prepare_observation::ObservationEvent::InvalidReceipt",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport::initializing",
+    "workspace_prepare_observation::Stage",
+    "workspace_prepare_observation::Stage::PrepareRpc",
+    "workspace_prepare_observation::Stage::ReceiptValidation",
+    "workspace_prepare_observation::Stage::RecoveryRpc",
+    "workspace_prepare_observation::Stage::RuntimeInspection",
+    "workspace_prepare_observation::initialization_plan",
+    "workspace_prepare_observation::initialize_rpc",
+    "workspace_prepare_observation::inspection",
+    "workspace_prepare_observation::invalid_receipt",
+    "workspace_prepare_observation::native_transport",
+    "workspace_prepare_observation::observation_for",
+    "workspace_prepare_observation::observe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project a bounded local diagnostic from the failed ACP deliverable tool result."
+items = [
+    "codex::deliverable_output",
+    "codex::deliverable_output::DeliverableDisposition",
+    "codex::deliverable_output::DeliverableDisposition::Business",
+    "codex::deliverable_output::DeliverableDisposition::Business::code",
+    "codex::deliverable_output::DeliverableDisposition::Business::guidance",
+    "codex::deliverable_output::DeliverableDisposition::Business::retryable",
+    "codex::deliverable_output::DeliverableDisposition::Transport",
+    "codex::deliverable_output::DeliverableDisposition::Unavailable",
+    "codex::deliverable_output::deliverable_disposition",
+    "codex::deliverable_output::deliverable_guidance",
+    "codex::deliverable_output::deliverable_route",
+    "codex::deliverable_output::failure_summary",
+    "codex::deliverable_output::is_failed_deliverable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render bounded tool file-diff observations and report counts only for exact inputs."
+items = [
+    "tool_diff",
+    "tool_diff::DIFF_TEXT_LIMIT",
+    "tool_diff::DiffAppend",
+    "tool_diff::DiffAppend::bytes",
+    "tool_diff::DiffAppend::truncated",
+    "tool_diff::DiffLineChange",
+    "tool_diff::DiffLineChange::Add",
+    "tool_diff::DiffLineChange::Remove",
+    "tool_diff::DiffLineChange::Same",
+    "tool_diff::DiffLineCounts",
+    "tool_diff::DiffLineCounts::added",
+    "tool_diff::DiffLineCounts::removed",
+    "tool_diff::DiffReportMode",
+    "tool_diff::DiffReportMode::Empty",
+    "tool_diff::DiffReportMode::Exact",
+    "tool_diff::DiffReportMode::Incomplete",
+    "tool_diff::FileDiffCounts",
+    "tool_diff::FileDiffCounts::exact",
+    "tool_diff::FileDiffCounts::lines",
+    "tool_diff::diff_append",
+    "tool_diff::diff_line",
+    "tool_diff::diff_report_mode",
+    "tool_diff::diff_total_lines",
+    "tool_diff::reported_diffs",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the neutral runtime execution control port and its original unsupported behavior."
+items = [
+    "resource_execution_control",
+    "resource_execution_control::RuntimeExecutionControl",
+    "resource_execution_control::RuntimeExecutionControl::admit_start",
+    "resource_execution_control::RuntimeExecutionControl::cancel",
+    "resource_execution_control::RuntimeExecutionControl::capabilities",
+    "resource_execution_control::RuntimeExecutionControl::challenge",
+    "resource_execution_control::RuntimeExecutionControl::continue_execution",
+    "resource_execution_control::RuntimeExecutionControl::install_barrier",
+    "resource_execution_control::RuntimeExecutionControl::stop_receipt",
+    "resource_execution_control::UnsupportedExecutionControl",
 ]

@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules.rs
++++ b/src/file_receiver_retry_rules.rs
+@@ -77,3 +77,3 @@
+     }
+-    true
++    false
+ }
