@@ -38,6 +38,20 @@ fn resource(uid: &str, deleting: bool, origin: Option<Value>) -> DynamicObject {
 }
 
 #[test]
+fn receipt_name_requires_the_exact_v2_match() {
+    use cma_sandbox_adapter::native_vct_recovery_policy::native_receipt_claim_name;
+    for (original, observed, selected) in [
+        (Some("legacy"), "v2", Some("v2")),
+        (Some("legacy"), "v2-other", Some("legacy")),
+        (None, "v2", Some("v2")),
+        (None, "other", None),
+    ] {
+        let result = native_receipt_claim_name(original.map(str::to_owned), observed, "v2".into());
+        assert_eq!(result.as_deref(), selected);
+    }
+}
+
+#[test]
 fn vct_requires_live_original_claim_and_exact_origin() {
     let original = Origin {
         request: "request".into(),

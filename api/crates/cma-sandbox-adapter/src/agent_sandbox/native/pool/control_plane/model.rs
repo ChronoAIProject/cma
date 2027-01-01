@@ -18,18 +18,21 @@ use crate::{
     management_target_policy::{
         pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
     },
-    native_vct_recovery_policy::native_recovery_claim_name,
+    native_vct_recovery_policy::{native_recovery_claim_name, native_receipt_claim_name},
     pool_model_verify,
 };
 
+// formal: no decision — Verify the same actual and desired provider objects and preserve the typed refusal.
 pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     pool_model_verify::verify(actual, desired).map_err(pool_verification_error)
 }
 
+// formal: no decision — Verify the same original provider identity and carry its typed error.
 pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     pool_model_verify::verify_identity(actual, desired).map_err(pool_verification_error)
 }
 
+// formal: no decision — Verify the original live and desired provider specifications.
 pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     pool_model_verify::verify_spec(actual, desired).map_err(pool_verification_error)
 }
@@ -55,6 +58,7 @@ pub type NativePoolClaimRequest =
 pub type NativePoolClaim =
     crate::pool_model_records::NativePoolClaim<NativePoolClaimRequest>;
 
+// formal: no decision — Forward the original configuration and specification with legacy network policy.
 pub(super) fn template(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -65,6 +69,7 @@ pub(super) fn template(
 /// Warm Pool v2 `SandboxTemplate` decoupled from controller-managed `NetworkPolicy`.
 /// Stamps `cma.io/netpol-profile` on `podTemplate.metadata.labels` so Pods bind to the
 /// deployment-scoped static `NetworkPolicy` that outlives any superseded template.
+// formal: no decision — Forward the original configuration and specification with static network policy.
 pub(super) fn template_v2(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -72,7 +77,7 @@ pub(super) fn template_v2(
     template_inner(config, spec, true)
 }
 
-// formal: blocked — Render the admitted native template through Sandbox Adapter. | Existing retained digest and typed static policy qualification and Adapter Kubernetes rendering | Pass the original inputs and checked network route, qualify the explicit static label first, and return the original rendering errors. | agent_sandbox::pool::network_policy_tests::cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed
+// formal: blocked — Render the admitted native template through Sandbox Adapter. | Existing retained digest and typed static policy qualification and Adapter Kubernetes rendering | Pass the original inputs and checked network route, qualify the explicit static label first, and return the original rendering errors. | agent_sandbox::native::pool::network_policy_tests::cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed
 fn template_inner(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -139,6 +144,7 @@ pub(super) fn sandbox_spec_v2(template: &DynamicObject) -> serde_json::Value {
     project_native_sandbox_spec(template, None)
 }
 
+// formal: no decision — Render the original inputs without an operation fence.
 pub(super) fn pool(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -148,6 +154,7 @@ pub(super) fn pool(
     pool_inner(config, spec, template, replicas, None)
 }
 
+// formal: no decision — Render the original inputs with their supplied operation fence.
 pub(super) fn pool_with_fence(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -158,7 +165,7 @@ pub(super) fn pool_with_fence(
     pool_inner(config, spec, template, replicas, Some(op_fence))
 }
 
-// formal: blocked — Render the native pool definition after checking the requested target. | Existing digest and definition encoding and Adapter Kubernetes rendering | Preserve the target refusal before digest and definition evaluation and return the original resource decode error. | agent_sandbox::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
+// formal: blocked — Render the native pool definition after checking the requested target. | Existing digest and definition encoding and Adapter Kubernetes rendering | Preserve the target refusal before digest and definition evaluation and return the original resource decode error. | agent_sandbox::native::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
 fn pool_inner(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -186,14 +193,17 @@ fn pool_inner(
     .map_err(|_| rejected("invalid native pool resource"))
 }
 
+// formal: no decision — Apply the original fixed pool prefix to the same digest prefix.
 pub(super) fn pool_name(digest: &str) -> String {
     format!("cma-pool-{}", &digest[..48])
 }
 
+// formal: no decision — Apply the original fixed template prefix to the same digest prefix.
 pub(super) fn template_name(digest: &str) -> String {
     format!("cma-template-{}", &digest[..48])
 }
 
+// formal: no decision — Use the original request Sandbox ID as the legacy Claim subject.
 pub(in crate::agent_sandbox::native) fn claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -203,7 +213,7 @@ pub(in crate::agent_sandbox::native) fn claim(
 
 /// Build the expected `SandboxClaim` for an already-persisted receipt, accepting either
 /// the legacy v1 claim name or the deterministic Warm Pool v2 claim name.
-// formal: blocked — Render the original Claim request and select its retained name. | Existing Kubernetes rendering and deterministic Claim name formation | Preserve the legacy Claim on a nonmatching observed name and replace its name only when the checked v2 name matches. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
+// formal: blocked — Render the original Claim request and select its retained name. | Existing Kubernetes rendering and deterministic Claim name formation | Preserve the legacy Claim on a nonmatching observed name and replace its name only when the checked v2 name matches. | agent_sandbox::native::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 pub(super) fn claim_for_receipt(
     config: &AgentSandboxConfig,
     receipt: &NativePoolClaim,
@@ -214,15 +224,13 @@ pub(super) fn claim_for_receipt(
         &receipt.request.home.sandbox_id,
         receipt.request.runtime_generation,
     );
-    if native_recovery_claim_name(&receipt.name, &v2_name) {
-        desired.metadata.name = Some(v2_name);
-    }
+    desired.metadata.name = native_receipt_claim_name(desired.metadata.name.take(), &receipt.name, v2_name);
     Ok(desired)
 }
 
 /// Build a Warm Pool v2 fenced `SandboxClaim` carrying deterministic `op_id`, `op_fence`,
 /// and `claim_key` annotations for idempotent creation and quiescence cleanup.
-// formal: blocked — Qualify and render the exact fenced Claim. | Retained binding and deterministic Claim name, then Adapter Kubernetes rendering | Preserve binding refusal first and check the exact supplied and expected name through native_recovery_claim_name before encoding the original fence. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
+// formal: blocked — Qualify and render the exact fenced Claim. | Retained binding and deterministic Claim name, then Adapter Kubernetes rendering | Preserve binding refusal first and check the exact supplied and expected name through native_recovery_claim_name before encoding the original fence. | agent_sandbox::native::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 pub(super) fn claim_v2(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -251,7 +259,7 @@ pub(super) fn claim_v2(
     )
 }
 
-// formal: blocked — Qualify the original binding and render its legacy Claim. | Retained binding and deterministic legacy name, then Adapter Kubernetes rendering | Validate the binding first and preserve the legacy name and absent fence. | agent_sandbox::pool::tests::claim_has_no_cold_overrides_and_pins_receipted_identity_across_retries_and_deletion
+// formal: blocked — Qualify the original binding and render its legacy Claim. | Retained binding and deterministic legacy name, then Adapter Kubernetes rendering | Validate the binding first and preserve the legacy name and absent fence. | agent_sandbox::native::pool::tests::claim_has_no_cold_overrides_and_pins_receipted_identity_across_retries_and_deletion
 pub(super) fn claim_named(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -263,7 +271,7 @@ pub(super) fn claim_named(
     render_claim(config, request, &name, None)
 }
 
-// formal: blocked — Validate the retained request and rebuild its original binding identity. | Typed request validation and retained digest and naming | Preserve the original validation and digest failures, then check all three supplied identity fields and both validated UIDs. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
+// formal: blocked — Validate the retained request and rebuild its original binding identity. | Typed request validation and retained digest and naming | Preserve the original validation and digest failures, then check all three supplied identity fields and both validated UIDs. | agent_sandbox::native::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 fn validate_claim_binding(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -288,6 +296,7 @@ fn validate_claim_binding(
     Ok(())
 }
 
+// formal: no decision — Copy the original retained Pod policy fields and preserve all other current values.
 pub(super) fn binding_config(
     current: &AgentSandboxConfig,
     binding: &NativePoolBinding,
@@ -304,7 +313,7 @@ pub(super) fn binding_config(
     }
 }
 
-// formal: blocked — Encode the original admitted Claim and pass it to the provider renderer. | Retained request digest, Serde and Adapter Kubernetes rendering | Preserve digest errors before request encoding errors and the original provider decode refusal. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+// formal: blocked — Encode the original admitted Claim and pass it to the provider renderer. | Retained request digest, Serde and Adapter Kubernetes rendering | Preserve digest errors before request encoding errors and the original provider decode refusal. | agent_sandbox::native::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
 fn render_claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_vct_recovery_policy.rs
++++ b/src/agent_sandbox/pool/native_vct_recovery_policy.rs
+@@ -19,3 +19,3 @@
+ ) -> Option<String> {
+-    if native_recovery_claim_name(observed, v2.as_str()) {
++    if !native_recovery_claim_name(observed, v2.as_str()) {
+         Some(v2)

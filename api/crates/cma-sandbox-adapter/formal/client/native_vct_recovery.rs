@@ -9,6 +9,14 @@ pub fn claim_name_must_equal_the_provider_name() {
     assert(exact && !neighbor); // checks native_recovery_claim_name_rule with native_vct_recovery::claim_name_must_equal_the_provider_name in native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
 }
 
+pub fn receipt_keeps_the_legacy_name_until_the_exact_v2_match(
+    legacy: Option<String>, observed: &str, v2: String,
+) {
+    let selected = native_receipt_claim_name(legacy, observed, v2);
+    let ghost expected = if observed@ == v2@ { Some(v2) } else { legacy };
+    assert(selected == expected); // checks native_receipt_claim_name_rule with native_vct_recovery::receipt_keeps_the_legacy_name_until_the_exact_v2_match in native_vct_recovery::receipt_name_requires_the_exact_v2_match
+}
+
 pub fn only_a_live_object_can_establish_recovery() {
     let current = native_recovery_live(Some((7u8, false)));
     let missing = native_recovery_live(None::<(u8, bool)>);

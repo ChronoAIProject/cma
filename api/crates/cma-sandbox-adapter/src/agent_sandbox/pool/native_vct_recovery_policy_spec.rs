@@ -4,6 +4,12 @@ pub open spec fn native_recovery_claim_name_rule(original: &str, desired: &str, 
     result <==> original@ == desired@
 }
 
+pub open spec fn native_receipt_claim_name_rule(
+    legacy: Option<String>, observed: &str, v2: String, result: Option<String>,
+) -> bool {
+    result == if observed@ == v2@ { Some(v2) } else { legacy }
+}
+
 pub open spec fn native_recovery_live_rule<T>(observed: Option<(T, bool)>, result: Option<T>) -> bool {
     result == match observed {
         Some((object, false)) => Some(object),

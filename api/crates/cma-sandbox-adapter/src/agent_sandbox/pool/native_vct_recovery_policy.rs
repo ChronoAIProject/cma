@@ -10,6 +10,20 @@ pub fn native_recovery_claim_name(original: &str, desired: &str) -> bool {
     original == desired
 }
 
+/// Keep the original rendered name unless the receipt names this exact v2 Claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_receipt_claim_name_rule(legacy, observed, v2, result)))]
+pub fn native_receipt_claim_name(
+    legacy: Option<String>,
+    observed: &str,
+    v2: String,
+) -> Option<String> {
+    if native_recovery_claim_name(observed, v2.as_str()) {
+        Some(v2)
+    } else {
+        legacy
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_recovery_live_rule(observed, result)))]
 pub fn native_recovery_live<T>(observed: Option<(T, bool)>) -> Option<T> {
     match observed {
