@@ -1,7 +1,8 @@
 --- a/src/hosted/retained_output_identity.rs
 +++ b/src/hosted/retained_output_identity.rs
-@@ -47,3 +47,3 @@
-     };
--    if !same_stream || acknowledged > committed || observed < committed {
-+    if !same_stream || observed < committed {
-         return false;
+@@ -44,5 +44,4 @@
+     if initial_cursor > current_cursor
+         || initial_cursor > observed
+-        || acknowledged > current_cursor
+         || acknowledged > observed
+     {

@@ -1,15 +1,18 @@
 use super::{check_retained_control_output, current_attachment_identity, pin_attachment_stream};
 use crate::AdapterError;
 
-pub(in crate::hosted) fn validate_attachment_ready(
+pub(in crate::hosted) async fn validate_attachment_ready(
     declaration: tokio_tungstenite::tungstenite::Message,
     validate_ready: impl FnOnce(
         tokio_tungstenite::tungstenite::Message,
     ) -> crate::Result<Option<uuid::Uuid>>,
 ) -> crate::Result<(Option<uuid::Uuid>, Option<u64>)> {
-    let boundary = current_attachment_identity()
-        .map(|identity| validated_retained_boundary(&declaration, identity.stream_id))
-        .transpose()?;
+    let boundary = match current_attachment_identity() {
+        Some(identity) => {
+            Some(validated_retained_boundary(&declaration, identity.stream_id).await?)
+        }
+        None => None,
+    };
     let stream = validate_ready(declaration)?;
     if let Some((confirmed_stream, first_cursor)) = boundary {
         if stream != Some(confirmed_stream) {
@@ -24,7 +27,7 @@ pub(in crate::hosted) fn validate_attachment_ready(
 }
 
 // formal: blocked — Astra, Runtime Ready decoding. Validate the original receipt and the scoped durable cursor before opening any reader. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
-pub(in crate::hosted) fn validated_retained_boundary(
+pub(in crate::hosted) async fn validated_retained_boundary(
     declaration: &tokio_tungstenite::tungstenite::Message,
     expected_stream: Option<uuid::Uuid>,
 ) -> crate::Result<(uuid::Uuid, u64)> {
@@ -56,25 +59,19 @@ pub(in crate::hosted) fn validated_retained_boundary(
     let evidence = ready.reattached_output;
     let boundary = evidence.boundary;
     let stream = uuid::Uuid::parse_str(&boundary.stream_id).map_err(|_| invalid())?;
-    let valid_digest = match boundary.acknowledged_through {
-        0 => evidence.acknowledged_payload_sha256.is_none(),
-        _ => evidence
-            .acknowledged_payload_sha256
-            .as_deref()
-            .is_some_and(super::super::reply::valid_sha256),
-    };
-    if stream.is_nil()
-        || expected_stream.is_some_and(|expected| expected != stream)
-        || boundary.acknowledged_through.checked_add(1) != Some(boundary.first_retained)
-        || boundary.acknowledged_through > boundary.observed_through
-        || !valid_digest
-        || !check_retained_control_output(
-            &boundary,
-            evidence.acknowledged_payload_sha256.as_deref(),
-        )
-    {
+    let digest = evidence.acknowledged_payload_sha256.as_deref();
+    if !super::super::retained_output_identity::retained_ready_matches(
+        !stream.is_nil(),
+        expected_stream.is_none_or(|expected| expected == stream),
+        boundary.acknowledged_through,
+        boundary.first_retained,
+        boundary.observed_through,
+        digest.is_some(),
+        digest.is_some_and(super::super::reply::valid_sha256),
+    ) {
         return Err(invalid());
     }
+    check_retained_control_output(&boundary, digest, None).await?;
     Ok((stream, boundary.first_retained))
 }
 
@@ -107,45 +104,64 @@ mod tests {
                 .into(),
             )
         };
-        use super::super::{with_retained_control_output, RetainedControlOutput};
-        with_retained_control_output(Some(RetainedControlOutput::Committed(checkpoint)), async {
+        use super::super::{
+            with_retained_control_output, RetainedControlCheck, RetainedControlOutput,
+        };
+        use std::sync::Arc;
+
+        let current_checkpoint = crate::RuntimeOutputSource {
+            cursor: 5,
+            payload_sha256: "b".repeat(64),
+            ..checkpoint.clone()
+        };
+        let check = Arc::new(RetainedControlCheck::new(
+            RetainedControlOutput::Committed(checkpoint),
+            Some("approval-a".into()),
+            move || {
+                let output = current_checkpoint.clone();
+                async move { Ok(RetainedControlOutput::Committed(output)) }
+            },
+        ));
+        with_retained_control_output(Some(check), async {
             assert_eq!(
                 validated_retained_boundary(
-                    &ready(stream, 3, 5, Some("b".repeat(64))),
+                    &ready(stream, 5, 6, Some("b".repeat(64))),
                     Some(stream)
                 )
+                .await
                 .unwrap(),
-                (stream, 4)
-            );
-            assert_eq!(
-                validated_retained_boundary(
-                    &ready(stream, 4, 5, Some(digest.clone())),
-                    Some(stream)
-                )
-                .unwrap(),
-                (stream, 5)
+                (stream, 6)
             );
             for bad in [
                 ready(uuid::Uuid::new_v4(), 4, 5, Some(digest.clone())),
-                ready(stream, 5, 6, Some(digest.clone())),
-                ready(stream, 3, 3, Some(digest)),
-                ready(stream, 4, 5, Some("b".repeat(64))),
+                ready(stream, 6, 7, Some(digest.clone())),
+                ready(stream, 3, 3, Some(digest.clone())),
+                ready(stream, 5, 6, Some(digest)),
             ] {
-                assert!(validated_retained_boundary(&bad, Some(stream)).is_err());
+                assert!(validated_retained_boundary(&bad, Some(stream))
+                    .await
+                    .is_err());
             }
-        })
-        .await;
-        with_retained_control_output(
-            Some(RetainedControlOutput::Uncommitted { stream_id: None }),
-            async {
-                assert!(validated_retained_boundary(&ready(stream, 0, 1, None), None).is_ok());
-                assert!(validated_retained_boundary(
-                    &ready(stream, 1, 1, Some("a".repeat(64))),
-                    Some(stream)
-                )
+            let boundary = crate::agent_capacity_recovery::RetainedOutputBoundary {
+                stream_id: stream.to_string(),
+                acknowledged_through: 5,
+                first_retained: 6,
+                observed_through: 6,
+            };
+            assert!(
+                check_retained_control_output(&boundary, None, Some(Some("approval-a")))
+                    .await
+                    .is_ok()
+            );
+            assert!(
+                check_retained_control_output(&boundary, None, Some(Some("approval-b")))
+                    .await
+                    .is_err()
+            );
+            assert!(check_retained_control_output(&boundary, None, Some(None))
+                .await
                 .is_err());
-            },
-        )
+        })
         .await;
     }
 }

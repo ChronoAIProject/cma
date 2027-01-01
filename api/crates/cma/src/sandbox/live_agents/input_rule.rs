@@ -269,3 +269,55 @@ pub fn active_control_handoff(
 pub fn scoped_owner_applies(scoped_agent: &str, target_agent: &str) -> bool {
     scoped_agent == target_agent
 }
+
+/// Only an eligible, undispatched command under the same personal owner can open input.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures control_command_eligibility_rule(agent, command_agent, owner, command_owner, queued, dispatched, expired, eligible)
+))]
+pub fn control_command_eligible(
+    agent: &str,
+    command_agent: &str,
+    owner: &str,
+    command_owner: Option<&str>,
+    queued: bool,
+    dispatched: bool,
+    expired: bool,
+) -> bool {
+    agent == command_agent && command_owner == Some(owner) && queued && !dispatched && !expired
+}
+
+/// A new durable read may advance the journal of the same control and prompt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures retained_control_progress_rule(turn, current_turn, fingerprint, current_fingerprint, approval, current_approval, original, current, valid)
+))]
+pub fn retained_control_progress(
+    turn: u64,
+    current_turn: u64,
+    fingerprint: &str,
+    current_fingerprint: &str,
+    approval: Option<(&str, &str)>,
+    current_approval: Option<(&str, &str)>,
+    original: (Option<&str>, u64, Option<&str>),
+    current: (Option<&str>, u64, Option<&str>),
+) -> bool {
+    turn == current_turn
+        && fingerprint == current_fingerprint
+        && approval == current_approval
+        && original.1 <= current.1
+        && (original.0.is_none() || original.0 == current.0)
+        && (original.1 != current.1 || original.2 == current.2)
+}
+
+/// A completed activation may advance only its durable output position and row revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures retained_activation_progress_rule(revision, current_revision, seq, current_seq, same_agent, valid)
+))]
+pub fn retained_activation_progress(
+    revision: u64,
+    current_revision: u64,
+    seq: u64,
+    current_seq: u64,
+    same_agent: bool,
+) -> bool {
+    same_agent && revision <= current_revision && seq <= current_seq
+}

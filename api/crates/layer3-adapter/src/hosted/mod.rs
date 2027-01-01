@@ -2,7 +2,9 @@
 
 mod retained_output_identity;
 #[cfg(verus_keep_ghost)]
-pub use retained_output_identity::retained_control_output_covers;
+pub use retained_output_identity::{
+    retained_control_approval_matches, retained_control_output_covers, retained_ready_matches,
+};
 mod acp;
 mod acp_choice_refusal;
 mod acp_context_refresh;
@@ -97,7 +99,7 @@ pub use deployment::{
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
 pub use hosted_control_transport::{
     with_hosted_attachment_identity, with_retained_control_output, HostedAttachmentIdentity,
-    HostedControlTransport, HostedMutation, HostedMutationReceipt, RetainedControlOutput,
+    HostedControlTransport, HostedMutation, HostedMutationReceipt, RetainedControlCheck, RetainedControlOutput,
 };
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};

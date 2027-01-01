@@ -12,7 +12,6 @@ use crate::sandbox::live_agents::LiveAgentRegistry;
 use crate::sandbox::live_agents::{
     InputStatus, LiveAgentRegistryError, LiveAgentTarget, RetainedInputAction, RetainedOutput,
 };
-use crate::store::agent_runtime_attachment::RetainedControlHandoff;
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
@@ -182,6 +181,14 @@ impl super::AgentWorker {
                 }
             }
         };
+        #[cfg(test)]
+        if control.is_some() {
+            let pause = registry.before_control_handoff.lock().unwrap().take();
+            if let Some((observed, resume)) = pause {
+                let _ = observed.send(());
+                let _ = resume.await;
+            }
+        }
         if !reuse {
             if startup.is_none() {
                 if let Some(wait_ms) = registry.retained_repeat_delay_ms(
@@ -228,7 +235,10 @@ impl super::AgentWorker {
             };
             let replay = recover_retained.then_some((output, target));
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, replay, control.as_ref())
+                .reconnect_runtime_witness(
+                    authority, &observed, updates, replay,
+                    control.as_ref().map(|control| control.native_check(store, &authority.token, &observed.agent)),
+                )
                 .await?;
             // The first committed receipt can pin a previously unknown stream.
             observed.attachment.stream_id = stream;
@@ -239,6 +249,9 @@ impl super::AgentWorker {
                 .read_runtime_attachment(&authority.token, startup)
                 .await?
                 .ok_or(SandboxStoreError::Conflict)?;
+            if control.is_some() && observed.attachment.stream_id.is_none() {
+                observed.attachment.stream_id = witness.attachment.stream_id;
+            }
             if !authority.is_current()
                 || witness.attachment != observed.attachment
                 || witness.worktree != observed.worktree
@@ -250,11 +263,7 @@ impl super::AgentWorker {
                 return Err(SandboxStoreError::Conflict.into());
             }
             if let Some(control) = &control {
-                if store
-                    .read_retained_control_handoff(&authority.token, &witness.agent)
-                    .await?
-                    .as_ref()
-                    != Some(control)
+                if control.recheck(store, &authority.token, &witness.agent).await?.is_none()
                 {
                     return Err(SandboxStoreError::Conflict.into());
                 }
@@ -375,7 +384,7 @@ impl super::AgentWorker {
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
         replay: Option<(RetainedOutput<'_>, &LiveAgentTarget)>,
-        control: Option<&RetainedControlHandoff>,
+        control: Option<std::sync::Arc<layer3_adapter::hosted::RetainedControlCheck>>,
     ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
@@ -479,8 +488,7 @@ impl super::AgentWorker {
         });
         let replay = replay.filter(|_| observed.agent.conversation.active_turn.is_none());
         let attach = async {
-            let checkpoint = control.map(|control| control.output.clone());
-            let attach = layer3_adapter::hosted::with_retained_control_output(checkpoint, attach);
+            let attach = layer3_adapter::hosted::with_retained_control_output(control, attach);
             match replay {
                 Some((output, target)) => {
                     output

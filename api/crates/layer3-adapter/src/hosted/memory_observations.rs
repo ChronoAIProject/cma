@@ -84,7 +84,7 @@ pub(super) struct MemoryObservations {
 impl InMemoryHostedBackend {
     /// Return the number of native Stop and approval inputs received by this fixture.
     #[doc(hidden)]
-    // formal: blocked — Astra, in-memory transport observations. Read the two receiver counters for the application fixture.
+    // formal: blocked — Astra, in-memory transport observations. Read the two receiver counters for the application fixture. | hosted::memory::observations::tests::v4_hosted_receiver_observes_prompt_acceptance_before_losing_acknowledgement
     pub fn control_acceptances(&self) -> (usize, usize) {
         let observations = self.observations.get().expect("receiver observations enabled");
         (
@@ -479,5 +479,14 @@ mod tests {
             ConversationSendOutcome::WriteConfirmed
         ));
         assert_eq!(backend.prompt_acceptances().len(), 3);
+        assert_eq!(backend.control_acceptances(), (0, 0));
+        replacement.input.send(ConversationInput::Cancel).await.unwrap();
+        assert_eq!(backend.control_acceptances(), (1, 0));
+        replacement.input.send(ConversationInput::PermissionAnswer {
+            id: "fixture-approval".into(),
+            locator: None,
+            decision: crate::PermissionDecision::Allow,
+        }).await.unwrap();
+        assert_eq!(backend.control_acceptances(), (1, 1));
     }
 }

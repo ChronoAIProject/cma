@@ -117,4 +117,43 @@ pub open spec fn active_control_handoff_rule(
 pub open spec fn scoped_owner_rule(scoped_agent: &str, target_agent: &str, applies: bool) -> bool {
     applies <==> (scoped_agent@ =~= target_agent@)
 }
+
+pub open spec fn optional_text_matches(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a@ =~= b@,
+        _ => false,
+    }
+}
+
+pub open spec fn control_command_eligibility_rule(
+    agent: &str, command_agent: &str, owner: &str, command_owner: Option<&str>,
+    queued: bool, dispatched: bool, expired: bool, eligible: bool,
+) -> bool {
+    eligible == (agent@ =~= command_agent@ && optional_text_matches(command_owner, Some(owner))
+        && queued && !dispatched && !expired)
+}
+
+pub open spec fn retained_control_progress_rule(
+    turn: u64, current_turn: u64,
+    fingerprint: &str, current_fingerprint: &str,
+    approval: Option<(&str, &str)>, current_approval: Option<(&str, &str)>,
+    original: (Option<&str>, u64, Option<&str>), current: (Option<&str>, u64, Option<&str>), valid: bool,
+) -> bool {
+    let same_approval = match (approval, current_approval) {
+        (None, None) => true,
+        (Some((id, locator)), Some((other, changed))) => id@ =~= other@ && locator@ =~= changed@,
+        _ => false,
+    };
+    valid == (turn == current_turn && fingerprint@ =~= current_fingerprint@ && same_approval
+        && original.1 <= current.1
+        && (original.0 is None || optional_text_matches(original.0, current.0))
+        && (original.1 != current.1 || optional_text_matches(original.2, current.2)))
+}
+
+pub open spec fn retained_activation_progress_rule(
+    revision: u64, current_revision: u64, seq: u64, current_seq: u64, same_agent: bool, valid: bool,
+) -> bool {
+    valid == (same_agent && revision <= current_revision && seq <= current_seq)
+}
 }

@@ -17,7 +17,9 @@ mod budget;
 #[cfg(test)]
 mod capacity;
 mod input_rule;
-pub(crate) use input_rule::{active_control_handoff, ControlHandoffKind};
+pub(crate) use input_rule::{
+    active_control_handoff, control_command_eligible, retained_activation_progress, retained_control_progress, ControlHandoffKind,
+};
 pub(super) use input_rule::{InputStatus, RetainedInputAction};
 mod ownership;
 mod publication;
@@ -105,6 +107,9 @@ pub(crate) struct LiveAgentRegistry {
     pub(super) unclear_sends: UnclearSends,
     #[cfg(test)]
     pub(crate) before_missing_attachment:
+        Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    #[cfg(test)]
+    pub(crate) before_control_handoff:
         Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 

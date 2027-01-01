@@ -1,5 +1,5 @@
 use maintenance_producer::input_rule::{
-    active_control_handoff, can_reuse_recording, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
+    active_control_handoff, control_command_eligible, retained_activation_progress, retained_control_progress, can_reuse_recording, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
 };
 use vstd::prelude::*;
 
@@ -141,5 +141,33 @@ fn a_foreign_scope_never_replaces_the_target_owner_check() {
     let same = scoped_owner_applies("agent-a", "agent-a");
     let foreign = scoped_owner_applies("agent-b", "agent-a");
     assert(same && !foreign); // checks scoped_owner_rule with a_foreign_scope_never_replaces_the_target_owner_check in sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+}
+
+fn queued_control_has_exact_owner_and_no_dispatch() {
+    let ready = control_command_eligible("agent", "agent", "owner", Some("owner"), true, false, false);
+    let other_agent = control_command_eligible("agent", "other", "owner", Some("owner"), true, false, false);
+    let other_owner = control_command_eligible("agent", "agent", "owner", Some("other"), true, false, false);
+    let dispatched = control_command_eligible("agent", "agent", "owner", Some("owner"), true, true, false);
+    let expired = control_command_eligible("agent", "agent", "owner", Some("owner"), true, false, true);
+    let finished = control_command_eligible("agent", "agent", "owner", Some("owner"), false, false, false);
+    assert(ready && !other_agent && !other_owner && !dispatched && !expired && !finished); // checks control_command_eligibility_rule with queued_control_has_exact_owner_and_no_dispatch in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+}
+
+fn only_the_same_control_can_advance_its_output_position() {
+    let start = (Some("journal"), 4, Some("a"));
+    let later = (Some("journal"), 5, Some("b"));
+    let approval = Some(("approval", "locator"));
+    let advance = retained_control_progress(7, 7, "command", "command", approval, approval, start, later);
+    let rewind = retained_control_progress(7, 7, "command", "command", approval, approval, later, start);
+    let changed = retained_control_progress(7, 7, "command", "command", approval, Some(("approval", "other")), start, later);
+    let other_journal = retained_control_progress(7, 7, "command", "command", approval, approval, start, (Some("foreign"), 5, Some("b")));
+    assert(advance && !rewind && !changed && !other_journal); // checks retained_control_progress_rule with only_the_same_control_can_advance_its_output_position in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+}
+
+fn completed_activation_allows_only_forward_output() {
+    let advance = retained_activation_progress(20, 21, 3, 4, true);
+    let rewind = retained_activation_progress(20, 21, 4, 3, true);
+    let changed_fence_or_turn = retained_activation_progress(20, 21, 3, 4, false);
+    assert(advance && !rewind && !changed_fence_or_turn); // checks retained_activation_progress_rule with completed_activation_allows_only_forward_output in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 }

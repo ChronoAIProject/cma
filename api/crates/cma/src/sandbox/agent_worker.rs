@@ -24,6 +24,8 @@ pub(super) use attempt::ScheduleOutcome;
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]
+pub(crate) use capacity::recovery::{same_capacity_control_activation, same_control_activation_agent};
+#[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;
@@ -35,7 +37,7 @@ mod connection;
 mod connection_recovery_progress;
 mod connection_retry;
 use cma_sandbox_ops::agent_worker::create_completion;
-pub(super) use connection_recovery_progress::same_recovery_observation;
+pub(crate) use connection_recovery_progress::same_recovery_observation;
 mod inspection_park;
 mod ledger_telemetry;
 mod live_skills;

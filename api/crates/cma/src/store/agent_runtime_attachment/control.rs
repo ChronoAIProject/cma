@@ -5,18 +5,96 @@ use cma_runtime_wire::hosted::acp_inbound::{
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentCommand, AgentOwner, AgentResponseStatus};
 use layer2_core::sandbox::AgentLogKind;
-use layer3_adapter::{hosted::RetainedControlOutput, PermissionLocator};
+use layer3_adapter::{
+    hosted::{RetainedControlCheck, RetainedControlOutput},
+    AdapterError, PermissionLocator,
+};
+use std::sync::Arc;
 
 use super::*;
-use crate::sandbox::{active_control_handoff, ControlHandoffKind};
+use crate::sandbox::{
+    active_control_handoff, control_command_eligible, retained_control_progress,
+    same_recovery_observation, ControlHandoffKind,
+};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RetainedControlHandoff {
     pub(crate) turn: u64,
     pub(crate) output: RetainedControlOutput,
     command: AgentCommandId,
-    revision: u64,
+    request_fingerprint: String,
     approval: Option<(String, String)>,
+}
+
+impl RetainedControlHandoff {
+    // formal: blocked — Astra, durable command identity. Reapply the original command and journal comparison to a fresh owner-scoped snapshot. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+    pub(crate) async fn recheck(
+        &self,
+        store: &MongoSandboxStore,
+        owner: &OwnershipToken,
+        observed: &Agent,
+    ) -> Result<Option<Self>, SandboxStoreError> {
+        let Some(current) = store
+            .read_control(owner, observed, Some(&self.command))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (old_stream, old_cursor, old_digest) = self.output.position();
+        let (new_stream, new_cursor, new_digest) = current.output.position();
+        Ok(retained_control_progress(
+            self.turn,
+            current.turn,
+            self.request_fingerprint.as_str(),
+            current.request_fingerprint.as_str(),
+            self.approval
+                .as_ref()
+                .map(|(id, locator)| (id.as_str(), locator.as_str())),
+            current
+                .approval
+                .as_ref()
+                .map(|(id, locator)| (id.as_str(), locator.as_str())),
+            (old_stream, old_cursor, old_digest),
+            (new_stream, new_cursor, new_digest),
+        )
+        .then_some(current))
+    }
+
+    // formal: blocked — Astra, native readback. Give the Runtime attach the real pending approval and an exact owner-scoped read after Ready. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+    pub(crate) fn native_check(
+        &self,
+        store: &MongoSandboxStore,
+        owner: &OwnershipToken,
+        observed: &Agent,
+    ) -> Arc<RetainedControlCheck> {
+        let original = self.clone();
+        let store = store.clone();
+        let owner = owner.clone();
+        let observed = observed.clone();
+        Arc::new(RetainedControlCheck::new(
+            self.output.clone(),
+            self.approval.as_ref().map(|(id, _)| id.clone()),
+            move || {
+                let original = original.clone();
+                let store = store.clone();
+                let owner = owner.clone();
+                let observed = observed.clone();
+                async move {
+                    original
+                        .recheck(&store, &owner, &observed)
+                        .await
+                        .map_err(|error| AdapterError::Unavailable(error.to_string()))?
+                        .map(|current| current.output)
+                        .ok_or_else(|| {
+                            AdapterError::OperationIdentityConflict(
+                                "queued control or active output changed while reopening input"
+                                    .into(),
+                            )
+                        })
+                }
+            },
+        ))
+    }
 }
 
 impl MongoSandboxStore {
@@ -25,6 +103,16 @@ impl MongoSandboxStore {
         &self,
         owner: &OwnershipToken,
         expected: &Agent,
+    ) -> Result<Option<RetainedControlHandoff>, SandboxStoreError> {
+        self.read_control(owner, expected, None).await
+    }
+
+    // formal: blocked — Astra, MongoDB snapshot. Read the current Agent under the same retained observation and carry the actual queued command and approval. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+    async fn read_control(
+        &self,
+        owner: &OwnershipToken,
+        expected: &Agent,
+        command_id: Option<&AgentCommandId>,
     ) -> Result<Option<RetainedControlHandoff>, SandboxStoreError> {
         let Some(turn) = expected.conversation.active_turn else {
             return Ok(None);
@@ -50,16 +138,17 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        if super::super::agents::read_agent(&row)? != *expected {
+        let agent = super::super::agents::read_agent(&row)?;
+        if !same_recovery_observation(expected, &agent) {
             return Ok(None);
         }
-        let Some(conversation) = expected.conversation.conversation_id.as_deref() else {
+        let Some(conversation) = agent.conversation.conversation_id.as_deref() else {
             return Ok(None);
         };
         let checkpoint = super::super::agent_conversation_store::checkpoint::read(&row)?;
         if checkpoint
             .as_ref()
-            .is_some_and(|checkpoint| !checkpoint.matches(expected))
+            .is_some_and(|checkpoint| !checkpoint.matches(&agent))
         {
             return Ok(None);
         }
@@ -70,8 +159,7 @@ impl MongoSandboxStore {
                     return Ok(None);
                 };
                 let attachment = decode(attachment)?;
-                if expected.conversation.runtime_generation
-                    != Some(attachment.conversation_generation)
+                if agent.conversation.runtime_generation != Some(attachment.conversation_generation)
                     || attachment.conversation_id != conversation
                 {
                     return Ok(None);
@@ -88,7 +176,7 @@ impl MongoSandboxStore {
             RetainedControlOutput::Uncommitted { .. } => (conversation, 0),
         };
         let turn_key = i64::try_from(turn).map_err(|_| invalid())?;
-        let commands = doc! {
+        let mut commands = doc! {
             "agent_id": expected.id.as_str(),
             "status": "queued",
             "record.target_turn": turn_key,
@@ -96,6 +184,9 @@ impl MongoSandboxStore {
             "queue_deadline": {"$gt": layer2_core::now_rfc3339(), "$not": {"$type": "array"}},
             "record.work.dispatch": null,
         };
+        if let Some(command_id) = command_id {
+            commands.insert("_id", command_id.as_str());
+        }
         let Some(row) = self
             .agent_commands
             .find_one(commands)
@@ -109,15 +200,19 @@ impl MongoSandboxStore {
         };
         let command = super::super::agent_commands::records::read(&row).map_err(|_| invalid())?;
         let envelope = &command.receipt.envelope;
-        if envelope.agent_id != expected.id
-            || envelope.owner
-                != (AgentOwner::Person {
-                    subject: expected.owner.clone(),
-                })
-            || command.status != AgentResponseStatus::Queued
-            || command.work.dispatch.is_some()
-            || command.queue_expired(&layer2_core::now_rfc3339())
-        {
+        let owner_subject = match &envelope.owner {
+            AgentOwner::Person { subject } => Some(subject.as_str()),
+            AgentOwner::Organization { .. } => None,
+        };
+        if !control_command_eligible(
+            agent.id.as_str(),
+            envelope.agent_id.as_str(),
+            agent.owner.as_str(),
+            owner_subject,
+            command.status == AgentResponseStatus::Queued,
+            command.work.dispatch.is_some(),
+            command.queue_expired(&layer2_core::now_rfc3339()),
+        ) {
             return Ok(None);
         }
         let approval = match &envelope.command {
@@ -170,7 +265,7 @@ impl MongoSandboxStore {
             conversation,
             journal_conversation,
             cursor,
-            expected.status == AgentStatus::WaitingApproval,
+            agent.status == AgentStatus::WaitingApproval,
             control,
         ) || !current_owner(ownership.as_ref(), owner).await?
         {
@@ -180,7 +275,7 @@ impl MongoSandboxStore {
             turn,
             output,
             command: envelope.command_id.clone(),
-            revision: command.revision,
+            request_fingerprint: envelope.request_fingerprint.clone(),
             approval,
         }))
     }

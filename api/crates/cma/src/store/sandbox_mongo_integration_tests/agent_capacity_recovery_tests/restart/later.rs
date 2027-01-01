@@ -281,3 +281,35 @@ async fn capacity_later_progress_recaptures_parent_and_publication_before_acknow
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn capacity_completed_control_allows_output_progress_during_attach() {
+    let (client, name) = database("capacity_control_rechecks_output").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (request, completed) = support::complete(&store).await;
+    let before = support::progress(&store, &request, true).await;
+    let native = Native {
+        advance_during_attach: Some(store.clone()),
+        ..Native::default()
+    };
+    let service = Arc::new(RecoveryService::new(
+        store.clone(),
+        transactions::access(&store),
+    ));
+    let router =
+        RecoveryReconnect::new(service, native.clone(), "capacity-control-progress".into());
+    assert!(matches!(
+        router.route(&before.id).await.unwrap(),
+        ReconnectAction::Recovered
+    ));
+    let after = support::snapshot(&store, &completed).await;
+    assert_eq!(
+        after.agent.conversation.active_turn,
+        before.conversation.active_turn
+    );
+    assert!(after.agent.conversation.last_seq > before.conversation.last_seq);
+    assert_eq!(native.attaches.load(Ordering::SeqCst), 1);
+    assert_eq!(native.acknowledges.load(Ordering::SeqCst), 1);
+    client.database(&name).drop().await.unwrap();
+}

@@ -6,4 +6,6 @@ hosted::acp_handshake_rules::mode_repair_inputs	deciding	statement	Retain the ex
 hosted::acp_handshake_rules::missing_mode_session	deciding	statement	Require the exact missing-session JSON error fields and the held session's details.		verus	missing_mode_session_rule
 hosted::acp_handshake_rules::mode_recovery	deciding	statement	Only an empty correlated current-open reply authorizes a reload.		verus	mode_recovery_rule
 hosted::acp_handshake_rules::confirmed_mode	deciding	statement	Report a reload only after its mode acknowledgement and preserve all errors.		verus	mode_confirmation_rule
-hosted::retained_output_identity::retained_control_output_covers	deciding	statement	Before replacing an active reader, the same Runtime journal must cover the committed cursor. An ACK digest at that cursor must agree when present.		verus	retained_control_output_rule
+hosted::retained_output_identity::retained_control_output_covers	deciding	statement	The Runtime journal covers the original position and its ACK is durable at readback.		verus	retained_control_output_rule
+hosted::retained_output_identity::retained_control_approval_matches	deciding	statement	A native approval must name the same request before an answer can rejoin it.		verus	retained_control_approval_rule
+hosted::retained_output_identity::retained_ready_matches	deciding	statement	A retained Ready must have a current stream and a consistent prefix and digest.		verus	retained_ready_rule

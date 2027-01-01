@@ -130,12 +130,24 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .confirmation
             .validate_for(request)
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::StateUnconfirmed)?;
-        if !super::super::hosted_control_transport::check_retained_control_output(
+        let native_approval = match &proof.confirmation.native_state {
+            crate::agent_capacity_recovery::ConfirmedAgentState::WaitingApproval { approval_id, .. } => {
+                Some(approval_id.as_str())
+            }
+            _ => None,
+        };
+        super::super::hosted_control_transport::check_retained_control_output(
             &proof.confirmation.output,
             None,
-        ) {
-            return Err(crate::agent_capacity_recovery::CapacityRecoveryError::OutputUnconfirmed);
-        }
+            Some(native_approval),
+        )
+        .await
+        .map_err(|error| match error {
+            crate::AdapterError::OperationIdentityConflict(_) => {
+                crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict
+            }
+            _ => crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable,
+        })?;
         let recovered_prompt = match &proof.confirmation.native_state {
             crate::agent_capacity_recovery::ConfirmedAgentState::Idle => None,
             crate::agent_capacity_recovery::ConfirmedAgentState::Working { prompt_id }

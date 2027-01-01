@@ -47,3 +47,6 @@ sandbox::live_agents::input_rule::can_reuse_recording	deciding	statement	Keep an
 sandbox::live_agents::input_rule::retained_repeat_open	deciding	statement	Pace a repeat open only for the same published conversation, generation, fence and owner, during the first five seconds and with no active turn.		verus	retained_repeat_open_rule
 sandbox::live_agents::input_rule::active_control_handoff	deciding	statement	Rejoin only the journal of the exact turn targeted by the queued control. An answer also requires its original pending approval and locator.		verus	active_control_handoff_rule
 sandbox::live_agents::input_rule::scoped_owner_applies	deciding	statement	Apply a scoped owner token only to the Agent it names.		verus	scoped_owner_rule
+sandbox::live_agents::input_rule::control_command_eligible	deciding	statement	Only an eligible, undispatched command under the same personal owner can open input.		verus	control_command_eligibility_rule
+sandbox::live_agents::input_rule::retained_control_progress	deciding	statement	A new durable read may advance the journal of the same control and prompt.		verus	retained_control_progress_rule
+sandbox::live_agents::input_rule::retained_activation_progress	deciding	statement	A completed activation may advance only its durable output position and row revision.		verus	retained_activation_progress_rule
