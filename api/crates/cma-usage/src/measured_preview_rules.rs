@@ -70,7 +70,7 @@ pub fn measured_preview_in_window(from: u64, to: u64, timestamp: u64) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
-    requires from <= timestamp && timestamp < to ==> compare.requires(()),
+    requires from <= timestamp && timestamp < to ==> measured_index_single_answer_ready(compare),
     ensures measured_preview_select_series_rule(from, to, timestamp, compare, selected)
 ))]
 pub fn measured_preview_select_series<E, Compare: FnOnce() -> Result<bool, E>>(

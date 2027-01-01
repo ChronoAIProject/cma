@@ -114,7 +114,7 @@ pub fn measured_index_sharded_write_order() -> [IndexedShardedEffect; 4] {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires (retained as int + 1 <= limit as int) ==> insert.requires(()),
+    requires (retained as int + 1 <= limit as int) ==> measured_index_single_answer_ready(insert),
     ensures measured_index_writer_admit_projection_rule(retained, limit, insert, allowed)
 ))]
 pub fn measured_index_writer_admit_projection<T, E, Insert: FnOnce() -> Result<Option<T>, E>>(
@@ -131,8 +131,9 @@ pub fn measured_index_writer_admit_projection<T, E, Insert: FnOnce() -> Result<O
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     requires
-        hour.is_some() ==> scope.requires(()),
-        hour.is_some() && scope.ensures((), Ok(true)) ==> leaf.requires(()),
+        hour.is_some() ==> measured_index_single_answer_ready(scope),
+        hour.is_some() && measured_index_single_answer(scope, Ok(true))
+            ==> measured_index_single_answer_ready(leaf),
     ensures measured_index_writer_reconcile_path_rule(hour, scope, leaf, accepted),
 ))]
 pub fn measured_index_writer_reconcile_path<E, Scope, Leaf>(

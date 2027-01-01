@@ -1,6 +1,22 @@
 use crate::usage_outbox_rules::text_value;
 
 verus! {
+#[verifier::prophetic]
+pub open spec fn measured_index_single_answer<Answer, Callback: FnOnce() -> Answer>(
+    callback: Callback, answer: Answer,
+) -> bool {
+    &&& callback.ensures((), answer)
+    &&& forall |other: Answer| #[trigger] callback.ensures((), other) ==> other == answer
+}
+
+#[verifier::prophetic]
+pub open spec fn measured_index_single_answer_ready<Answer, Callback: FnOnce() -> Answer>(
+    callback: Callback,
+) -> bool {
+    &&& callback.requires(())
+    &&& exists |answer: Answer| #[trigger] measured_index_single_answer(callback, answer)
+}
+
 pub open spec fn measured_index_support_window_rule(
     from: u64, to: u64, cutoff: u64, support: u64, window: (u64, u64),
 ) -> bool {
@@ -35,7 +51,7 @@ pub open spec fn measured_index_reconciled_source_rule<Compare: FnOnce() -> bool
     retained_id: &str, expected_id: &str, compare: Compare, same: bool,
 ) -> bool {
     if retained_id@ == expected_id@ {
-        compare.ensures((), same)
+        measured_index_single_answer(compare, same)
     } else {
         !same
     }
@@ -55,9 +71,9 @@ pub open spec fn measured_index_verified_projection_rule<
     if !measured_index_same_bucket_rule(requested, observed, true) {
         result == Ok(false)
     } else {
-        exists |checked: Result<bool, E>| #[trigger] leaf.ensures((), checked)
+        exists |checked: Result<bool, E>| #[trigger] measured_index_single_answer(leaf, checked)
             && match checked {
-                Ok(true) => scope.ensures((), result),
+                Ok(true) => measured_index_single_answer(scope, result),
                 Ok(false) => result == Ok(false),
                 Err(error) => result == Err(error),
             }
@@ -96,7 +112,7 @@ pub open spec fn measured_index_legacy_scope_rule<E, Discover: FnOnce() -> Resul
     if permit_segment.is_some() {
         allowed == Ok(false)
     } else {
-        discover.ensures((), allowed)
+        measured_index_single_answer(discover, allowed)
     }
 }
 
@@ -164,7 +180,7 @@ pub open spec fn measured_index_manifest_registration_rule<T, Insert: FnOnce() -
     if entries == limit {
         !accepted
     } else {
-        exists |previous: Option<T>| #[trigger] insert.ensures((), previous)
+        exists |previous: Option<T>| #[trigger] measured_index_single_answer(insert, previous)
             && accepted == previous.is_none()
     }
 }

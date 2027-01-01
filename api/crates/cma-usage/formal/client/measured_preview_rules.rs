@@ -1,3 +1,4 @@
+use cma_usage::measured_index_reader_rules::measured_index_single_answer;
 use cma_usage::measured_preview_rules::*;
 use cma_usage::sandbox_metrics::measured_evidence::{
     interval::{CpuSeconds, Quantity, Unresolved},
@@ -52,15 +53,21 @@ pub fn check_preview_select_series() {
         requires false
         ensures result == Err(9)
         { Err(9) });
-    let start = measured_preview_select_series(4, 7, 4, || -> (result: Result<bool, u8>)
+    let start_answer = || -> (result: Result<bool, u8>)
         ensures result == Ok(true)
-        { Ok(true) });
-    let foreign = measured_preview_select_series(4, 7, 5, || -> (result: Result<bool, u8>)
+        { Ok(true) };
+    assert(measured_index_single_answer(start_answer, Ok(true)));
+    let start = measured_preview_select_series(4, 7, 4, start_answer);
+    let foreign_answer = || -> (result: Result<bool, u8>)
         ensures result == Ok(false)
-        { Ok(false) });
-    let failed = measured_preview_select_series(4, 7, 5, || -> (result: Result<bool, u8>)
+        { Ok(false) };
+    assert(measured_index_single_answer(foreign_answer, Ok(false)));
+    let foreign = measured_preview_select_series(4, 7, 5, foreign_answer);
+    let failed_answer = || -> (result: Result<bool, u8>)
         ensures result == Err(3)
-        { Err(3) });
+        { Err(3) };
+    assert(measured_index_single_answer(failed_answer, Err(3)));
+    let failed = measured_preview_select_series(4, 7, 5, failed_answer);
     let end = measured_preview_select_series(4, 7, 7, || -> (result: Result<bool, u8>)
         requires false
         ensures result == Err(9)

@@ -41,12 +41,16 @@ pub fn check_same_bucket() {
 }
 
 pub fn check_reconciled_source() {
-    let same = measured_index_reconciled_source("row-1", "row-1", || -> (equal: bool)
+    let same_answer = || -> (equal: bool)
         ensures equal
-        { true });
-    let different = measured_index_reconciled_source("row-1", "row-1", || -> (equal: bool)
+        { true };
+    assert(measured_index_single_answer(same_answer, true));
+    let same = measured_index_reconciled_source("row-1", "row-1", same_answer);
+    let different_answer = || -> (equal: bool)
         ensures !equal
-        { false });
+        { false };
+    assert(measured_index_single_answer(different_answer, false));
+    let different = measured_index_reconciled_source("row-1", "row-1", different_answer);
     let other = measured_index_reconciled_source("row-1", "row-2", || -> (equal: bool)
         requires false
         ensures equal
@@ -77,25 +81,49 @@ pub fn check_verified_projection() {
         || -> (leaf: Result<bool, u8>) requires false ensures leaf == Ok(true) { Ok(true) },
         || -> (scope: Result<bool, u8>) requires false ensures scope == Ok(true) { Ok(true) },
     );
+    let wrong_leaf_check_leaf = || -> (leaf: Result<bool, u8>)
+        ensures leaf == Ok(false)
+        { Ok(false) };
+    assert(measured_index_single_answer(wrong_leaf_check_leaf, Ok(false)));
     let wrong_leaf = measured_index_verified_projection(
         wanted, wanted,
-        || -> (leaf: Result<bool, u8>) ensures leaf == Ok(false) { Ok(false) },
+        wrong_leaf_check_leaf,
         || -> (scope: Result<bool, u8>) requires false ensures scope == Ok(true) { Ok(true) },
     );
+    let decoding_error_check_leaf = || -> (leaf: Result<bool, u8>)
+        ensures leaf == Err(3)
+        { Err(3) };
+    assert(measured_index_single_answer(decoding_error_check_leaf, Err(3)));
     let decoding_error = measured_index_verified_projection(
         wanted, wanted,
-        || -> (leaf: Result<bool, u8>) ensures leaf == Err(3) { Err(3) },
+        decoding_error_check_leaf,
         || -> (scope: Result<bool, u8>) requires false ensures scope == Ok(true) { Ok(true) },
     );
+    let wrong_scope_check_leaf = || -> (leaf: Result<bool, u8>)
+        ensures leaf == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(wrong_scope_check_leaf, Ok(true)));
+    let wrong_scope_check_scope = || -> (scope: Result<bool, u8>)
+        ensures scope == Ok(false)
+        { Ok(false) };
+    assert(measured_index_single_answer(wrong_scope_check_scope, Ok(false)));
     let wrong_scope = measured_index_verified_projection(
         wanted, wanted,
-        || -> (leaf: Result<bool, u8>) ensures leaf == Ok(true) { Ok(true) },
-        || -> (scope: Result<bool, u8>) ensures scope == Ok(false) { Ok(false) },
+        wrong_scope_check_leaf,
+        wrong_scope_check_scope,
     );
+    let admitted_check_leaf = || -> (leaf: Result<bool, u8>)
+        ensures leaf == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(admitted_check_leaf, Ok(true)));
+    let admitted_check_scope = || -> (scope: Result<bool, u8>)
+        ensures scope == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(admitted_check_scope, Ok(true)));
     let admitted = measured_index_verified_projection(
         wanted, wanted,
-        || -> (leaf: Result<bool, u8>) ensures leaf == Ok(true) { Ok(true) },
-        || -> (scope: Result<bool, u8>) ensures scope == Ok(true) { Ok(true) },
+        admitted_check_leaf,
+        admitted_check_scope,
     );
     assert(misplaced == Ok(false) && wrong_leaf == Ok(false) && decoding_error == Err(3) // checks measured_index_verified_projection_rule as measured_index_verified_projection with measured_index_reader_rules::check_verified_projection in measured_index_boundary::indexed_reader_refuses_mismatched_custody_and_permit_usage
         && wrong_scope == Ok(false) && admitted == Ok(true));
@@ -130,19 +158,25 @@ pub fn check_shard_identity() {
 }
 
 pub fn check_legacy_scope() {
-    let allowed = measured_index_legacy_scope(None, || -> (result: Result<bool, u8>)
+    let allowed_answer = || -> (result: Result<bool, u8>)
         ensures result == Ok(true)
-        { Ok(true) });
+        { Ok(true) };
+    assert(measured_index_single_answer(allowed_answer, Ok(true)));
+    let allowed = measured_index_legacy_scope(None, allowed_answer);
     let sharded = measured_index_legacy_scope(Some(2), || -> (result: Result<bool, u8>)
         requires false
         ensures result == Err(9)
         { Err(9) });
-    let absent = measured_index_legacy_scope(None, || -> (result: Result<bool, u8>)
+    let absent_answer = || -> (result: Result<bool, u8>)
         ensures result == Ok(false)
-        { Ok(false) });
-    let corrupt = measured_index_legacy_scope(None, || -> (result: Result<bool, u8>)
+        { Ok(false) };
+    assert(measured_index_single_answer(absent_answer, Ok(false)));
+    let absent = measured_index_legacy_scope(None, absent_answer);
+    let corrupt_answer = || -> (result: Result<bool, u8>)
         ensures result == Err(5)
-        { Err(5) });
+        { Err(5) };
+    assert(measured_index_single_answer(corrupt_answer, Err(5)));
+    let corrupt = measured_index_legacy_scope(None, corrupt_answer);
     assert(allowed == Ok(true) && sharded == Ok(false) && absent == Ok(false) && corrupt == Err(5)); // checks measured_index_legacy_scope_rule as measured_index_legacy_scope with measured_index_reader_rules::check_legacy_scope in measured_index_boundary::indexed_reader_refuses_mismatched_custody_and_permit_usage
 }
 
@@ -214,12 +248,16 @@ pub fn check_manifest_slot() {
 }
 
 pub fn check_manifest_registration() {
-    let new = measured_index_manifest_registration(4, 5, || -> (previous: Option<u8>)
+    let new_answer = || -> (previous: Option<u8>)
         ensures previous.is_none()
-        { None });
-    let duplicate = measured_index_manifest_registration(4, 5, || -> (previous: Option<u8>)
+        { None };
+    assert(measured_index_single_answer(new_answer, None));
+    let new = measured_index_manifest_registration(4, 5, new_answer);
+    let duplicate_answer = || -> (previous: Option<u8>)
         ensures previous == Some(7u8)
-        { Some(7) });
+        { Some(7) };
+    assert(measured_index_single_answer(duplicate_answer, Some(7)));
+    let duplicate = measured_index_manifest_registration(4, 5, duplicate_answer);
     let full = measured_index_manifest_registration(5, 5, || -> (previous: Option<u8>)
         requires false
         ensures previous.is_none()

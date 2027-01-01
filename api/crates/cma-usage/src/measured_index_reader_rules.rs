@@ -61,7 +61,7 @@ pub fn measured_index_same_bucket(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires retained_id@ == expected_id@ ==> compare.requires(()),
+    requires retained_id@ == expected_id@ ==> measured_index_single_answer_ready(compare),
     ensures measured_index_reconciled_source_rule(retained_id, expected_id, compare, same)
 ))]
 pub fn measured_index_reconciled_source<Compare: FnOnce() -> bool>(
@@ -81,9 +81,9 @@ pub fn measured_index_same_leaf(retained: Option<&str>, observed: &str) -> bool 
 
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
     requires
-        measured_index_same_bucket_rule(requested, observed, true) ==> leaf.requires(()),
+        measured_index_same_bucket_rule(requested, observed, true) ==> measured_index_single_answer_ready(leaf),
         measured_index_same_bucket_rule(requested, observed, true)
-            && leaf.ensures((), Ok(true)) ==> scope.requires(()),
+            && measured_index_single_answer(leaf, Ok(true)) ==> measured_index_single_answer_ready(scope),
     ensures measured_index_verified_projection_rule(requested, observed, leaf, scope, selected)
 ))]
 pub fn measured_index_verified_projection<E, Leaf, Scope>(
@@ -137,7 +137,7 @@ pub fn measured_index_shard_identity(expected: Option<u8>, observed: u8) -> bool
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires permit_segment.is_none() ==> discover.requires(()),
+    requires permit_segment.is_none() ==> measured_index_single_answer_ready(discover),
     ensures measured_index_legacy_scope_rule(permit_segment, discover, allowed)
 ))]
 pub fn measured_index_legacy_scope<E, Discover: FnOnce() -> Result<bool, E>>(
@@ -274,7 +274,7 @@ pub fn measured_index_manifest_slot(retained: usize, maximum: usize) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires entries != limit ==> insert.requires(()),
+    requires entries != limit ==> measured_index_single_answer_ready(insert),
     ensures measured_index_manifest_registration_rule(entries, limit, insert, accepted)
 ))]
 pub fn measured_index_manifest_registration<T, Insert: FnOnce() -> Option<T>>(

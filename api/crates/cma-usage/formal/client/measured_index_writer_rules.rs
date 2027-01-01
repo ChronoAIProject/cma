@@ -1,7 +1,17 @@
 use cma_usage::measured_index_writer_rules::*;
+use cma_usage::measured_index_reader_rules::{measured_index_single_answer, measured_index_single_answer_ready};
 use vstd::prelude::*;
 
 verus! {
+pub fn check_writer_refuses_underspecified_callbacks() {
+    let weak_scope = || -> (checked: Result<bool, u8>) ensures true { Ok(false) };
+    let weak_insert = || -> (prior: Result<Option<u8>, u8>) ensures true { Ok(None) };
+    assert(weak_scope.ensures((), Ok(false)) && weak_scope.ensures((), Ok(true)));
+    assert(weak_insert.ensures((), Ok(None)) && weak_insert.ensures((), Ok(Some(7u8))));
+    assert(!measured_index_single_answer_ready(weak_scope));
+    assert(!measured_index_single_answer_ready(weak_insert));
+}
+
 pub fn check_write_increment() {
     let initial = measured_index_write_increment(0);
     let ceiling = measured_index_write_increment(u64::MAX - 1);
@@ -47,12 +57,24 @@ pub fn check_sharded_write_order() {
 pub fn check_projection_admission() {
     let full = measured_index_writer_admit_projection(5, 5,
         || -> (result: Result<Option<u8>, u8>) requires false ensures result == Ok(None) { Ok(None) });
+    let new_answer = || -> (result: Result<Option<u8>, u8>)
+        ensures result == Ok(None)
+        { Ok(None) };
+    assert(measured_index_single_answer(new_answer, Ok(None)));
     let new = measured_index_writer_admit_projection(4, 5,
-        || -> (result: Result<Option<u8>, u8>) ensures result == Ok(None) { Ok(None) });
+        new_answer);
+    let duplicate_answer = || -> (result: Result<Option<u8>, u8>)
+        ensures result == Ok(Some(1u8))
+        { Ok(Some(1)) };
+    assert(measured_index_single_answer(duplicate_answer, Ok(Some(1))));
     let duplicate = measured_index_writer_admit_projection(4, 5,
-        || -> (result: Result<Option<u8>, u8>) ensures result == Ok(Some(1u8)) { Ok(Some(1)) });
+        duplicate_answer);
+    let failed_answer = || -> (result: Result<Option<u8>, u8>)
+        ensures result == Err(9)
+        { Err(9) };
+    assert(measured_index_single_answer(failed_answer, Err(9)));
     let failed = measured_index_writer_admit_projection(4, 5,
-        || -> (result: Result<Option<u8>, u8>) ensures result == Err(9) { Err(9) });
+        failed_answer);
     assert(full == Ok(false) && new == Ok(true) && duplicate == Ok(false) && failed == Err(9)); // checks measured_index_writer_admit_projection_rule as measured_index_writer_admit_projection with measured_index_writer_rules::check_projection_admission in measured_index_boundary::indexed_writer_preserves_refusals_and_write_order
 }
 
@@ -60,15 +82,35 @@ pub fn check_reconcile_path() {
     let missing = measured_index_writer_reconcile_path(None,
         || -> (result: Result<bool, u8>) requires false ensures result == Ok(true) { Ok(true) },
         || -> (result: Result<bool, u8>) requires false ensures result == Ok(true) { Ok(true) });
+    let foreign_check_scope = || -> (result: Result<bool, u8>)
+        ensures result == Ok(false)
+        { Ok(false) };
+    assert(measured_index_single_answer(foreign_check_scope, Ok(false)));
     let foreign = measured_index_writer_reconcile_path(Some("digest"),
-        || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) },
+        foreign_check_scope,
         || -> (result: Result<bool, u8>) requires false ensures result == Ok(true) { Ok(true) });
+    let decode_error_check_scope = || -> (result: Result<bool, u8>)
+        ensures result == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(decode_error_check_scope, Ok(true)));
+    let decode_error_check_leaf = || -> (result: Result<bool, u8>)
+        ensures result == Err(5)
+        { Err(5) };
+    assert(measured_index_single_answer(decode_error_check_leaf, Err(5)));
     let decode_error = measured_index_writer_reconcile_path(Some("digest"),
-        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
-        || -> (result: Result<bool, u8>) ensures result == Err(5) { Err(5) });
+        decode_error_check_scope,
+        decode_error_check_leaf);
+    let equal_check_scope = || -> (result: Result<bool, u8>)
+        ensures result == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(equal_check_scope, Ok(true)));
+    let equal_check_leaf = || -> (result: Result<bool, u8>)
+        ensures result == Ok(true)
+        { Ok(true) };
+    assert(measured_index_single_answer(equal_check_leaf, Ok(true)));
     let equal = measured_index_writer_reconcile_path(Some("digest"),
-        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
-        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) });
+        equal_check_scope,
+        equal_check_leaf);
     assert(missing == Ok(false) && foreign == Ok(false) && decode_error == Err(5) && equal == Ok(true)); // checks measured_index_writer_reconcile_path_rule as measured_index_writer_reconcile_path with measured_index_writer_rules::check_reconcile_path in measured_index_boundary::indexed_writer_preserves_refusals_and_write_order
 }
 }

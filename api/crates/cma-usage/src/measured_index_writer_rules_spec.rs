@@ -1,3 +1,5 @@
+use crate::measured_index_reader_rules::{measured_index_single_answer, measured_index_single_answer_ready};
+
 verus! {
 
 pub open spec fn measured_index_write_increment_rule(current: u64, next: Option<u64>) -> bool {
@@ -50,7 +52,7 @@ pub open spec fn measured_index_writer_admit_projection_rule<T, E, Insert: FnOnc
     if retained as int + 1 > limit as int {
         allowed == Ok(false)
     } else {
-        exists |outcome: Result<Option<T>, E>| #[trigger] insert.ensures((), outcome)
+        exists |outcome: Result<Option<T>, E>| #[trigger] measured_index_single_answer(insert, outcome)
             && match outcome {
                 Ok(prior) => allowed == Ok(prior.is_none()),
                 Err(error) => allowed == Err(error),
@@ -67,9 +69,9 @@ pub open spec fn measured_index_writer_reconcile_path_rule<
     if hour.is_none() {
         accepted == Ok(false)
     } else {
-        exists |discovered: Result<bool, E>| #[trigger] scope.ensures((), discovered)
+        exists |discovered: Result<bool, E>| #[trigger] measured_index_single_answer(scope, discovered)
             && match discovered {
-                Ok(true) => leaf.ensures((), accepted),
+                Ok(true) => measured_index_single_answer(leaf, accepted),
                 Ok(false) => accepted == Ok(false),
                 Err(error) => accepted == Err(error),
             }

@@ -1,3 +1,5 @@
+use crate::measured_index_reader_rules::{measured_index_single_answer, measured_index_single_answer_ready};
+
 verus! {
 pub open spec fn measured_preview_window_rule(from: u64, to: u64, window: Option<(u64, u64)>) -> bool {
     let lower = from as int * 1000;
@@ -39,7 +41,7 @@ pub open spec fn measured_preview_select_series_rule<E, Compare: FnOnce() -> Res
     from: u64, to: u64, timestamp: u64, compare: Compare, selected: Result<bool, E>,
 ) -> bool {
     if from <= timestamp && timestamp < to {
-        compare.ensures((), selected)
+        measured_index_single_answer(compare, selected)
     } else {
         selected == Ok(false)
     }
