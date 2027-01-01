@@ -113,7 +113,7 @@ pub fn stored_target_matches<T>(
 // Rule — Require the original attempt and generation before comparing the stored target with the requested one.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     requires stored matches Some(recorded) ==> (
-        super::rules::retained_provider_counter_binding(counters.0, counters.1, expected.0, expected.1, true)
+        retained_row_counters_current(counters, expected)
         ==> (same.requires((recorded, requested))
             && retained_comparison_single_answer(same, (recorded, requested)))),
     ensures retained_row_binding(counters, expected, stored, requested, same, accepted)

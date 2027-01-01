@@ -52,6 +52,12 @@ pub open spec fn stored_target_rule<T, F: FnOnce(T, T) -> bool>(
     }
 }
 
+pub open spec fn retained_row_counters_current(
+    counters: (StoredCounter, StoredCounter), expected: (u32, u64),
+) -> bool {
+    super::rules::retained_provider_counter_binding(counters.0, counters.1, expected.0, expected.1, true)
+}
+
 #[verifier::prophetic]
 pub open spec fn retained_row_binding<T, F: FnOnce(T, T) -> bool>(
     counters: (StoredCounter, StoredCounter), expected: (u32, u64),
