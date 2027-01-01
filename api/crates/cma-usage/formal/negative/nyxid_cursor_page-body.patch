@@ -1,0 +1,5 @@
+--- a/src/nyxid_cursor_page_rules.rs
++++ b/src/nyxid_cursor_page_rules.rs
+@@ -20,1 +20,1 @@
+-        Some(bytes) => 0 < bytes && bytes <= 4096,
++        Some(bytes) => bytes <= 4096,

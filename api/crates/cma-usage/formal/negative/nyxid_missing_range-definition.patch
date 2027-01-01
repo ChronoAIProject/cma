@@ -1,0 +1,5 @@
+--- a/src/nyxid_cursor_page_rules_spec.rs
++++ b/src/nyxid_cursor_page_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    range.from@ == first@ && range.through@ == last@
++    range.from@ == first@

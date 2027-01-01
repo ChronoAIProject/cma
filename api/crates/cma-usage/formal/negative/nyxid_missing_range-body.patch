@@ -1,0 +1,7 @@
+--- a/src/nyxid_cursor_page_rules.rs
++++ b/src/nyxid_cursor_page_rules.rs
+@@ -59,2 +59,2 @@
+-        from: first,
+-        through: last,
++        from: last,
++        through: first,

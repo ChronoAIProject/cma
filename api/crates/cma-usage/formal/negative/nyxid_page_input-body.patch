@@ -1,0 +1,5 @@
+--- a/src/nyxid_cursor_page_rules.rs
++++ b/src/nyxid_cursor_page_rules.rs
+@@ -38,1 +38,1 @@
+-    if !nyxid_cursor_page(sequence, head, token_bytes) {
++    if !nyxid_cursor_page(sequence, head, None) {

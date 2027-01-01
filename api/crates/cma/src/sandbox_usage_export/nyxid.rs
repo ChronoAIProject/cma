@@ -6,12 +6,11 @@ use crate::{
         StaticTokenProvider,
     },
 };
+use cma_usage::nyxid_wire as wire;
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-
-mod wire;
 
 pub(super) struct NyxIdUsageTransport {
     http: reqwest::Client,

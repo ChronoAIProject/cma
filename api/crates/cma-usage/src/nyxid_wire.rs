@@ -1,4 +1,9 @@
-use super::*;
+//! NyxID's response envelope for allocated usage custody.
+
+use crate::{
+    allocated_transport::{Cursor, Receipt, TransportError},
+    nyxid_cursor_page_rules::{nyxid_decode, nyxid_missing_range, nyxid_page_input},
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -22,10 +27,10 @@ struct ProcessingObservation {
     _financial_status: String,
 }
 
-pub(super) fn receipt(bytes: &[u8]) -> Result<Receipt, TransportError> {
-    serde_json::from_slice::<ReceiptResponse>(bytes)
-        .map(|response| response.receipt)
-        .map_err(|_| TransportError::Invalid)
+// formal: core — Decode the original Serde envelope and return its receipt or the first wire error. | nyxid_cursor_page_rules::nyxid_decode
+pub fn receipt(bytes: &[u8]) -> Result<Receipt, TransportError> {
+    let response = nyxid_decode(serde_json::from_slice::<ReceiptResponse>(bytes))?;
+    Ok(response.receipt)
 }
 
 #[derive(Deserialize)]
@@ -48,20 +53,14 @@ struct MissingRange {
     last: String,
 }
 
-pub(super) fn cursor(
-    bytes: &[u8],
-    stream: &str,
-) -> Result<(Cursor, Option<String>), TransportError> {
-    let page: CursorPage = serde_json::from_slice(bytes).map_err(|_| TransportError::Invalid)?;
-    let validated = contract::integer(&page.contiguous_validated_sequence)?;
-    if (validated == 0) != page.validated_chain_head.is_none()
-        || page
-            .next_page
-            .as_ref()
-            .is_some_and(|value| value.is_empty() || value.len() > 4096)
-    {
-        return Err(TransportError::Invalid);
-    }
+// formal: core — Return the first wire error before constructing and validating the ordered cursor. | nyxid_cursor_page_rules::nyxid_page_input
+pub fn cursor(bytes: &[u8], stream: &str) -> Result<(Cursor, Option<String>), TransportError> {
+    let page: CursorPage = nyxid_decode(serde_json::from_slice(bytes))?;
+    nyxid_page_input(
+        &page.contiguous_validated_sequence,
+        page.validated_chain_head.as_deref(),
+        page.next_page.as_deref(),
+    )?;
     let cursor = Cursor {
         stream_id: page.stream_id,
         contiguous_sequence: page.contiguous_custody_sequence,
@@ -72,10 +71,7 @@ pub(super) fn cursor(
         missing_ranges: page
             .missing_ranges
             .into_iter()
-            .map(|range| contract::MissingRange {
-                from: range.first,
-                through: range.last,
-            })
+            .map(|range| nyxid_missing_range(range.first, range.last))
             .collect(),
     };
     cursor.validate(stream)?;

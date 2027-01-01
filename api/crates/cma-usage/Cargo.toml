@@ -5301,3 +5301,17 @@ items = [
     "billing_payload::METRICS",
     "billing_payload::freeze",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode NyxID usage response envelopes and admit original cursor pages."
+items = [
+    "nyxid_cursor_page_rules",
+    "nyxid_cursor_page_rules::nyxid_cursor_page",
+    "nyxid_cursor_page_rules::nyxid_decode",
+    "nyxid_cursor_page_rules::nyxid_missing_range",
+    "nyxid_cursor_page_rules::nyxid_page_input",
+    "nyxid_wire",
+    "nyxid_wire::cursor",
+    "nyxid_wire::receipt",
+]
