@@ -116,3 +116,4 @@ mod browser_control_rules_client;
 mod browser_observation_rules_client;
 mod environment_rules_client;
 mod environment_release_rules_client;
+mod file_rename_rules_client;

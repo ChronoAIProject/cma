@@ -15,9 +15,11 @@ fn observer_rejects_empty_underscore_and_overlong_values() {
     let allowed = browser_observer_spelling(&[b'A', b'-', b'3']);
     let empty = browser_observer_spelling(&[]);
     let underscore = browser_observer_spelling(&[b'_']);
+    let invalid_start = browser_observer_spelling(&[b'_', b'A']);
+    let invalid_end = browser_observer_spelling(&[b'A', b'_']);
     let last = browser_observer_spelling(&[b'a'; 64]);
     let too_long = browser_observer_spelling(&[b'a'; 65]);
-    assert!(allowed && !empty && !underscore && last && !too_long);
+    assert!(allowed && !empty && !underscore && !invalid_start && !invalid_end && last && !too_long);
 }
 
 #[test]
