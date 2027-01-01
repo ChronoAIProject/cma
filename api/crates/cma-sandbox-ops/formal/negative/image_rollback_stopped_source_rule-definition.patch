@@ -1,8 +1,7 @@
 --- a/worker/lifecycle/image_update_admission_spec.rs
 +++ b/worker/lifecycle/image_update_admission_spec.rs
-@@ -127,4 +127,3 @@
- ) -> bool {
--    (target_stopped ==> source == target)
--        && (!target_stopped ==> source == original)
-+    target_stopped || source == original
- }
+@@ -131,3 +131,3 @@
+         ImageStoppedSource::Original(closed) => selection == (original, closed),
+-        ImageStoppedSource::Target(closed) => selection == (target, Some(closed)),
++        ImageStoppedSource::Target(closed) => selection.1 == Some(closed),
+     }

@@ -124,11 +124,13 @@ pub open spec fn image_anchor_reservation_rule<Leg>(
     }
 }
 
-pub open spec fn image_rollback_stopped_source_rule<T>(
-    target_stopped: bool, original: T, target: T, source: T,
+pub open spec fn image_rollback_stopped_source_rule<T, Permit>(
+    observed: ImageStoppedSource<Permit>, original: T, target: T, selection: (T, Option<Permit>),
 ) -> bool {
-    (target_stopped ==> source == target)
-        && (!target_stopped ==> source == original)
+    match observed {
+        ImageStoppedSource::Original(closed) => selection == (original, closed),
+        ImageStoppedSource::Target(closed) => selection == (target, Some(closed)),
+    }
 }
 
 pub open spec fn image_anchor_source_rule<T>(

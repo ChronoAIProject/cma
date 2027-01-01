@@ -297,9 +297,14 @@ pub fn check_image_anchor_reservation_rule(read: Option<u8>) {
     }); // checks image_anchor_reservation_rule with image_update_admission_client::check_image_anchor_reservation_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
 }
 
-pub fn check_image_rollback_stopped_source_rule(target_stopped: bool, original: u8, target: u8) {
-    let source = image_rollback_stopped_source(target_stopped, original, target);
-    assert(if target_stopped { source == target } else { source == original }); // checks image_rollback_stopped_source_rule with image_update_admission_client::check_image_rollback_stopped_source_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
+pub fn check_image_rollback_stopped_source_rule(
+    observed: ImageStoppedSource<u64>, original: u8, target: u8,
+) {
+    let selected = image_rollback_stopped_source(observed, original, target);
+    assert(match observed {
+        ImageStoppedSource::Original(closed) => selected == (original, closed),
+        ImageStoppedSource::Target(closed) => selected == (target, Some(closed)),
+    }); // checks image_rollback_stopped_source_rule with image_update_admission_client::check_image_rollback_stopped_source_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
 }
 
 pub fn check_image_anchor_source_rule(suspended_generation: u64, original: (u64, u8), target: u8) {

@@ -22,7 +22,8 @@ use crate::worker::lifecycle::{
         image_anchor_reservation, image_launch_permit_current, image_rollback_quiescence,
         image_rollback_stopped_source, image_rollback_target,
         image_suspend_replay_confirmed, image_update_confirmed, image_update_leg_admitted,
-        AnchorReservation, ImageLaunchPermitRead, ImageUpdateConfirmation, ImageUpdateLeg,
+        AnchorReservation, ImageLaunchPermitRead, ImageStoppedSource, ImageUpdateConfirmation,
+        ImageUpdateLeg,
     },
     image_update_refusal::{
         image_update_phase_refusal, image_update_provider_error, image_update_store_error,
@@ -116,11 +117,11 @@ where
     if let AnchorReservation::Existing(leg) = reservation {
         return Ok(Some(leg));
     }
-    let (target_stopped, closed_launch) = match stop.await? {
-        StoppedSource::Original { closed_launch } => (false, closed_launch),
-        StoppedSource::Target { closed_launch } => (true, Some(closed_launch)),
+    let observed = match stop.await? {
+        StoppedSource::Original { closed_launch } => ImageStoppedSource::Original(closed_launch),
+        StoppedSource::Target { closed_launch } => ImageStoppedSource::Target(closed_launch),
     };
-    let source = image_rollback_stopped_source(target_stopped, original, successor);
+    let (source, closed_launch) = image_rollback_stopped_source(observed, original, successor);
     reserve(source, closed_launch)
         .await
         .map(confirmed_image_update_value)

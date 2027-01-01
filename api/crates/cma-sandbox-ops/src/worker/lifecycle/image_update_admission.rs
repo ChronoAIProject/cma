@@ -200,13 +200,23 @@ pub fn image_anchor_reservation<Leg>(read: Option<Leg>) -> AnchorReservation<Leg
     }
 }
 
-// Rule — Take the precise request selected by the provider's stopped-source receipt.
-#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_rollback_stopped_source_rule(target_stopped, original, target, source)))]
-pub fn image_rollback_stopped_source<T>(target_stopped: bool, original: T, target: T) -> T {
-    if target_stopped {
-        target
-    } else {
-        original
+/// The provider's recorded stopped source and that source's launch closure.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageStoppedSource<Permit> {
+    Original(Option<Permit>),
+    Target(Permit),
+}
+
+// Rule — Keep the runtime and launch permit together according to the exact stopped-source receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(selection => ensures image_rollback_stopped_source_rule(observed, original, target, selection)))]
+pub fn image_rollback_stopped_source<T, Permit>(
+    observed: ImageStoppedSource<Permit>,
+    original: T,
+    target: T,
+) -> (T, Option<Permit>) {
+    match observed {
+        ImageStoppedSource::Original(closed) => (original, closed),
+        ImageStoppedSource::Target(closed) => (target, Some(closed)),
     }
 }
 
