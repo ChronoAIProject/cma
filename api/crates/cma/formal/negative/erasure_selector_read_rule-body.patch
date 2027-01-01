@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/selector_rules.rs
 +++ b/src/store/account_erasure/selector_rules.rs
-@@ -175,3 +175,3 @@
+@@ -176,3 +176,3 @@
              Some(SelectorIdentity::Shares),
 -            Some(SelectorIdentity::ExecutionDigests),
 +            None,

@@ -32,8 +32,8 @@ pub open spec fn erasure_selector_key_read_rule(rule: KeyRule, read: SelectorKey
 
 pub open spec fn erasure_selector_read_rule(rule: Erasure, read: SelectorRead) -> bool {
     match rule {
-        Erasure::Owner(paths) => read matches SelectorRead::Subject(p) && p@ =~= paths@,
-        Erasure::Linked(set, paths) => read matches SelectorRead::Inventory(s, p) && s == set && p@ =~= paths@,
+        Erasure::Owner(paths) => read matches SelectorRead::ScalarSubject(p) && p@ =~= paths@,
+        Erasure::Linked(set, paths) => read matches SelectorRead::ScalarInventory(s, p) && s == set && p@ =~= paths@,
         Erasure::LinkedKey(set, prefix) => read matches SelectorRead::LinkedKey(s, p) && s == set && p@ == prefix@,
         Erasure::OwnerKey(KeyRule::VisitorDay) => read is VisitorDay,
         Erasure::OwnerKey(key) => read matches SelectorRead::OwnerKey(observed) && observed == key,
@@ -48,19 +48,19 @@ pub open spec fn erasure_selector_read_rule(rule: Erasure, read: SelectorRead) -
                 Some(SelectorIdentity::Shares), Some(SelectorIdentity::ExecutionDigests),
             ],
         Erasure::Reference(ReferenceRule::ActivityTargets) =>
-            read matches SelectorRead::Activity(kind, id, expected)
-                && kind@ == "record.target.kind"@ && id@ == "record.target.id"@ && expected@ == "subject"@,
+            read matches SelectorRead::Activity(target, kind, id, expected)
+                && target@ == "record.target"@ && kind@ == "kind"@ && id@ == "id"@ && expected@ == "subject"@,
         Erasure::Reference(ReferenceRule::Documents) =>
             read matches SelectorRead::Documents(paths) && paths@ =~= seq![
                 "recipient_subjects", "record.shares.subject", "record.comments.author_subject",
                 "audit.shares.subject", "audit.comments.author_subject",
             ],
         Erasure::Reference(ReferenceRule::Shares) =>
-            read matches SelectorRead::Subject(paths) && paths@ =~= seq![
+            read matches SelectorRead::SubjectReferences(paths) && paths@ =~= seq![
                 "accepted_subjects", "record.link.accepted_subjects", "record.link.audience.subjects",
             ],
         Erasure::Reference(ReferenceRule::TriggerRevisions) =>
-            read matches SelectorRead::Subject(paths) && paths@ =~= seq!["owner"],
+            read matches SelectorRead::SubjectReferences(paths) && paths@ =~= seq!["owner"],
         Erasure::Reference(ReferenceRule::Profiles) =>
             read matches SelectorRead::Profiles(owner, ids, sets) && owner@ == "owner"@
                 && ids@ =~= seq!["_id", "profile_id"] && sets@ =~= seq![
@@ -72,6 +72,15 @@ pub open spec fn erasure_selector_read_rule(rule: Erasure, read: SelectorRead) -
         Erasure::Reference(ReferenceRule::PlatformSettings) => read is Settings,
         Erasure::Reference(ReferenceRule::ShareReceipts | ReferenceRule::LogGates | ReferenceRule::Identities) => read is Forward,
         _ => read is Skip,
+    }
+}
+
+pub open spec fn erasure_scalar_activity_target_rule(
+    observed: Option<(&str, &str)>, expected_kind: &str, subject: &str, found: bool,
+) -> bool {
+    found == match observed {
+        Some((kind, id)) => kind@ == expected_kind@ && id@ == subject@,
+        None => false,
     }
 }
 
@@ -95,7 +104,6 @@ pub open spec fn erasure_selector_prefix_rule(key: Option<&str>, prefixes: Seq<&
 
 pub open spec fn erasure_selector_join_rule(observed: JoinedSelector, found: bool) -> bool {
     found == match observed {
-        JoinedSelector::Activity { subject_target, exact_subject } => subject_target && exact_subject,
         JoinedSelector::Document { named, comment_receipt } => named || comment_receipt,
         JoinedSelector::Profile { owner, retained_id } => owner || retained_id,
         JoinedSelector::Diagnostic { typed_key, owner, sandbox } => typed_key && (owner || sandbox),

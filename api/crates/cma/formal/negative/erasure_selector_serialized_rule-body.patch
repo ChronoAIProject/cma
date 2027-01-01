@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/selector_rules.rs
 +++ b/src/store/account_erasure/selector_rules.rs
-@@ -340,3 +340,3 @@
+@@ -352,3 +352,3 @@
      ))]
 -    while index < fields.len() {
 +    while index < fields.len() && index < 1 {

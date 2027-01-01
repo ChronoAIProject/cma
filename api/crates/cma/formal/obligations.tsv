@@ -174,3 +174,4 @@ store::account_erasure::selector_rules::selector_key_prefixes	deciding	statement
 store::account_erasure::selector_rules::selector_join	deciding	statement	Combine the exact canonical observations for each specialized selector.		verus	erasure_selector_join_rule
 store::account_erasure::selector_rules::selector_serialized_residue	deciding	statement	Preserve any unreadable field or decoded identity across all selected serialized fields.		verus	erasure_selector_serialized_rule
 store::account_erasure::selector_rules::selector_key_read	deciding	statement	Use the exact subject prefix and all request-limit tiers of the catalog key.		verus	erasure_selector_key_read_rule
+store::account_erasure::selector_rules::selector_activity_target	deciding	statement	Select activity only when one complete scalar target has the subject kind and exact subject identity.		verus	erasure_scalar_activity_target_rule
