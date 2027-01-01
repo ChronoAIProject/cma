@@ -1,4 +1,5 @@
 use super::*;
+use serde::de::DeserializeOwned;
 
 #[test]
 fn retained_owner_wire_remains_strict_and_has_no_execution_fields() {

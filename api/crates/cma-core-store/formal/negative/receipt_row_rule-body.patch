@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -43,3 +43,3 @@
+     if row.observed != row.expected {
+-        return ReceiptState::Missing;
++        return ReceiptState::Conflicting;
+     }

@@ -1,0 +1,7 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -32,3 +32,3 @@
+ pub fn accepts_captured_rows(status: AgentStatus) -> bool {
+-    status.is_live() && !matches!(status, AgentStatus::Starting)
++    status.is_live()
+ }

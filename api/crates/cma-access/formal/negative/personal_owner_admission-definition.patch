@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -650,3 +650,3 @@
+ ) -> bool {
+-    admitted <==> caller.0@ == owner.0@ && capabilities.contains(Capability::UseOwnSandboxes)
++    admitted <==> capabilities.contains(Capability::UseOwnSandboxes)
+ }

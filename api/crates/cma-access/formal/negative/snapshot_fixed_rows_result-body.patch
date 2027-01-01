@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1215,3 +1215,3 @@
+     let (fixed, _) = snapshot_row_bounds(receipt);
+-    rows >= fixed
++    rows > fixed
+ }

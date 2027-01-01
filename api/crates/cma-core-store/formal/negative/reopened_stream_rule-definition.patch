@@ -1,0 +1,8 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -13,4 +13,3 @@
+             && (successor.generation, successor.turn, successor.sequence)
+-                == (Some(target), checkpoint.turn, checkpoint.sequence)
+-            && checkpoint.generation == target
++                == (Some(checkpoint.generation), checkpoint.turn, checkpoint.sequence)
+     }

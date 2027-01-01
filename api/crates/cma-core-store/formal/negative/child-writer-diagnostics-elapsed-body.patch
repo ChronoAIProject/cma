@@ -1,0 +1,7 @@
+--- a/src/child_writer_claim_diagnostics/rules.rs
++++ b/src/child_writer_claim_diagnostics/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn claim_elapsed_millis(millis: u128) -> u64 {
+-    (millis % (u64::MAX as u128 + 1)) as u64
++    millis.min(u64::MAX as u128) as u64
+ }

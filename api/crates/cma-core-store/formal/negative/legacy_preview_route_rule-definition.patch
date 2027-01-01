@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules_spec.rs
+@@ -8,3 +8,3 @@
+         PreviewRoute::Suffix(charged) => through > max && match charged {
+-            Some(count) => count as int == reads as int - before_proof as int,
++            Some(count) => count as int <= reads as int - before_proof as int,
+             None => reads < before_proof,

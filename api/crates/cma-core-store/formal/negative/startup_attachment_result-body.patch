@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -162,3 +162,3 @@
+     if authority > limit {
+-        return Err(StartupAttachmentError::Unsigned(authority));
++        return Err(StartupAttachmentError::Unsigned(conversation_generation));
+     }

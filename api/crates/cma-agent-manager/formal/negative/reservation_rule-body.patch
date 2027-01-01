@@ -1,0 +1,5 @@
+--- a/src/background_reservation.rs
++++ b/src/background_reservation.rs
+@@ -15,1 +15,1 @@
+-    if requested == 0 || requested >= shared || requested > u32::MAX as usize {
++    if requested == 0 || requested > shared || requested > u32::MAX as usize {

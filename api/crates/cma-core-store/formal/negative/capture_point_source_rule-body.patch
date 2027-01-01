@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_points/rules.rs
++++ b/src/agent_log_segments/capture_points/rules.rs
+@@ -43,3 +43,3 @@
+     match (budget, cursor) {
+-        (Some(budget), _) => CaptureSource::Preview(budget),
++        (Some(_), _) => CaptureSource::Missing,
+         (None, Some(cursor)) => CaptureSource::Cursor(cursor),

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -56,3 +56,3 @@
+         &&& ((result is None) <==> utc_text_result(stamp, None))
+-        &&& (result matches Some(millis) ==> (millis >= 0 && millis % 1000 == 0
++        &&& (result matches Some(millis) ==> (millis >= 0 && (millis % 1000 == 0 || millis == 1)
+             && utc_text_result(stamp, Some(millis as u64 / 1000))))

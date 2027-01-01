@@ -1,14 +1,16 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
 mod append;
-mod retry;
 
 pub(super) use append::{
-    append_access_grant_in_transaction, append_after_sandbox_update, append_in_transaction,
-    append_with_receipt,
+    append_access_grant_in_transaction, append_after_revision_in_transaction,
+    append_after_sandbox_update, append_in_transaction, append_with_receipt,
 };
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+pub(super) use cma_core_store::sandbox_storage::event_records::{
+    event_document, event_id, read_event,
+};
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
@@ -17,9 +19,8 @@ use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
-    commit_transaction, i64_field_matches, is_transient, read_record, record_bson, signed,
-    start_transaction, string_field_matches, unsigned, wait_for_reconciliation, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, signed, start_transaction, unsigned, wait_for_reconciliation,
+    CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 
 pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
@@ -46,65 +47,6 @@ pub(super) async fn ensure_indexes(
         .map_err(|error| {
             layer2_core::StoreError::Unavailable(format!("sandbox event indexes: {error}"))
         })
-}
-
-pub(super) fn event_id(id: &SandboxId, seq: u64) -> String {
-    format!("{}:{seq:020}", id.as_str())
-}
-
-pub(super) fn event_document(event: &SandboxEvent) -> Result<Document, SandboxStoreError> {
-    // Older readers can still replay a credential-change event at this sequence.
-    // The outer projection carries the more precise meaning for current readers.
-    let mut stored = event.clone();
-    let renewal_notice = match &event.kind {
-        SandboxEventKind::CredentialRenewalApprovalRequired { key_generation } => {
-            stored.kind = SandboxEventKind::CredentialChanged {
-                key_generation: *key_generation,
-            };
-            true
-        }
-        _ => false,
-    };
-    let mut document = doc! {
-        "_id": event_id(&event.sandbox_id, event.seq),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "sandbox_id": event.sandbox_id.as_str(),
-        "seq": signed(event.seq, "sandbox event sequence")
-            .map_err(SandboxStoreError::Corrupt)?,
-        "record": record_bson(&stored).map_err(SandboxStoreError::Corrupt)?,
-    };
-    if renewal_notice {
-        document.insert("credential_renewal_requires_approval", true);
-    }
-    Ok(document)
-}
-
-pub(super) fn read_event(document: &Document) -> Result<SandboxEvent, SandboxStoreError> {
-    let mut event: SandboxEvent = read_record(document).map_err(SandboxStoreError::Corrupt)?;
-    let seq = signed(event.seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", &event_id(&event.sandbox_id, event.seq))
-        || !string_field_matches(document, "sandbox_id", event.sandbox_id.as_str())
-        || !i64_field_matches(document, "seq", seq)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "sandbox event query fields disagree with its record".into(),
-        ));
-    }
-    if let Some(marker) = document.get("credential_renewal_requires_approval") {
-        let SandboxEventKind::CredentialChanged { key_generation } = event.kind else {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid credential renewal event".into(),
-            ));
-        };
-        if marker.as_bool() != Some(true) {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid credential renewal marker".into(),
-            ));
-        }
-        event.kind = SandboxEventKind::CredentialRenewalApprovalRequired { key_generation };
-    }
-
-    Ok(event)
 }
 
 pub(super) enum TransactionEventError {
@@ -239,7 +181,9 @@ impl SandboxEventStore for MongoSandboxStore {
         sandbox_id: &SandboxId,
         admitted_at: &str,
     ) -> Result<Option<String>, SandboxStoreError> {
-        retry::started_at(self, sandbox_id, admitted_at).await
+        self.core()
+            .lifecycle_retry_started_at(sandbox_id, admitted_at)
+            .await
     }
 
     async fn append_sandbox_event(

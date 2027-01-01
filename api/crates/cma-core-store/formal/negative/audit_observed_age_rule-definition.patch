@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -54,1 +54,1 @@
+-        (observed < admitted ==> age == 0)
++        (observed < admitted ==> age <= admitted)

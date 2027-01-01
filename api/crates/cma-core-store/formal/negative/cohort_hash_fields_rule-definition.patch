@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -103,3 +103,3 @@
+     fields.0@ == "cma.agent-log.cohort.v1\0"@
+-        && (fields.1@[0]@, fields.1@[1]@, fields.1@[2]@) == (seed@, agent@, incarnation@)
++        && (fields.1@[0]@, fields.1@[2]@) == (seed@, incarnation@)
+ }

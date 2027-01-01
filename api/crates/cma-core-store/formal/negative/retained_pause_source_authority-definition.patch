@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -113,3 +113,3 @@
+         let same_image = retained.stored_image matches Some(image) && image@ == retained.runtime_image@;
+-        accepted == (same_runtime && same_generation && same_image)
++        accepted ==> (same_runtime && same_generation && same_image)
+     }

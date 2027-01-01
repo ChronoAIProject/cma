@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn stored_kind_name(kind: AdmissionKind, name: &str) -> bool {
+-    name@ == admission_kind_text(kind)
++    kind is Activation ==> name@ == admission_kind_text(kind)
+ }

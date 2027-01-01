@@ -1,0 +1,10 @@
+--- a/src/execution_records_spec.rs
++++ b/src/execution_records_spec.rs
+@@ -10,5 +10,6 @@
+         _ => receipt is Missing,
+     };
+-    &&& (out is Ok <==> agrees)
++    &&& (agrees ==> out is Ok)
++    &&& (out is Ok ==> agrees || (receipt is Missing && latch is Some && latch->Some_0 is Activated))
+     &&& (out is Ok ==> out->Ok_0 == latch)
+     &&& (out is Err ==> out->Err_0 is Corrupt)

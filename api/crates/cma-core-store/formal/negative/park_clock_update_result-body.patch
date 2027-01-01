@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -76,3 +76,3 @@
+         marker,
+-        server_time: "$$NOW",
++        server_time: "$first_at",
+         retry_minutes: if reason.parked() { None } else { Some(1) },

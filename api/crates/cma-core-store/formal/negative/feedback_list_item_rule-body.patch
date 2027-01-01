@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -206,1 +206,1 @@
+-    if expected_key == stored_key {
++    if !expected_key.is_empty() {

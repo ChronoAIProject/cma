@@ -1,0 +1,10 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -23,7 +23,6 @@
+                     dispatch.originating_fence, dispatch.runtime_generation)
+                     == (context.sandbox_id@, target->0.allocation_id@, context.operation_id@,
+                         context.originating_fence, context.runtime_generation)
+-                &&& dispatch.bson_origin_fence as int == context.originating_fence as int
+                 &&& dispatch.bson_runtime_generation as int == context.runtime_generation as int
+             },
+         }

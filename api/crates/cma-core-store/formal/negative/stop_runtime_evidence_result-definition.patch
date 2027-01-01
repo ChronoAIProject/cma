@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/stop_settlement_spec.rs
++++ b/src/sandbox_transactions/stop_settlement_spec.rs
+@@ -16,1 +16,2 @@
+-    result == (has_runtime && home@.len() > 0)
++    result == (has_runtime && home@.len() > 0)
++        || (result && has_runtime && home@.len() == 0)

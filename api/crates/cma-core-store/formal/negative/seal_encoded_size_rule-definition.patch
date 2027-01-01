@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn seal_encoded_size_rule(bytes: usize, fits: bool) -> bool {
+-    fits == (bytes < 1_048_576)
++    fits ==> bytes <= 1_048_576
+ }

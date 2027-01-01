@@ -9,6 +9,10 @@ use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::transaction_scope::TransactionScope, sandbox_mongo::MongoSandboxStore,
 };
+use cma_core_store::agent_capacity_recovery::{
+    accepted_owner::{accepted_recovery_owner_matches, OwnerCreation, RecoveryOwner},
+    receipt_read::recovery_receipt_request_matches,
+};
 use layer2_core::{
     resource_access::{ResourceAccessSnapshot, ResourceAccessStore, ResourceOwner, ResourceTarget},
     sandbox::{
@@ -29,14 +33,19 @@ impl RecoveryAuthority for AcceptedAuthority {
     fn require(&self) -> Result<(), TransactionLogError> {
         personal(&self.snapshot, &self.request)
     }
+    // formal: core — Require the exact accepted capability request before revisiting the original owner. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_request_matches
     fn require_request(&self, request: &RecoveryRequest) -> Result<(), TransactionLogError> {
-        if request != &self.request {
+        if !recovery_receipt_request_matches(
+            receipts::request_values(&self.request),
+            receipts::request_values(request),
+        ) {
             return Err(SandboxStoreError::Conflict.into());
         }
         self.require()
     }
 }
 
+// formal: core — Require the original creation and personal owner on the validated snapshot. | cma_core_store::agent_capacity_recovery::accepted_owner::accepted_recovery_owner_matches
 fn personal(
     snapshot: &ResourceAccessSnapshot,
     request: &RecoveryRequest,
@@ -52,13 +61,29 @@ fn personal(
     let scope = snapshot
         .scope(&target)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    if agent.creation_key != request.creation_key
-        || agent.creation_fingerprint != request.creation_fingerprint
-        || !matches!(scope.owner, ResourceOwner::Person { subject } if subject == agent.owner)
-    {
+    if !accepted_recovery_owner_matches(
+        recovery_owner(&scope.owner),
+        agent.owner.as_str(),
+        OwnerCreation {
+            key: &agent.creation_key,
+            fingerprint: &agent.creation_fingerprint,
+        },
+        OwnerCreation {
+            key: &request.creation_key,
+            fingerprint: &request.creation_fingerprint,
+        },
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
+}
+
+// formal: no decision — Preserve the declared owner kind and its original subject.
+fn recovery_owner(owner: &ResourceOwner) -> RecoveryOwner<'_> {
+    match owner {
+        ResourceOwner::Person { subject } => RecoveryOwner::Person(subject.as_str()),
+        ResourceOwner::Organization { subject } => RecoveryOwner::Organization(subject.as_str()),
+    }
 }
 
 /// Issue a short-lived in-process capability only after the exact durable result

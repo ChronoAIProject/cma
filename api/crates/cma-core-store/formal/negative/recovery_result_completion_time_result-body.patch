@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -62,3 +62,3 @@
+     !matches!(phase, ResultPhase::Completed)
+-        || matches!(completed_at, Some(value) if value == published_at)
++        || completed_at.is_none() || matches!(completed_at, Some(value) if value == published_at)
+ }

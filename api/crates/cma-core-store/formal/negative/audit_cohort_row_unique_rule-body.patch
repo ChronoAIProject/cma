@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -109,1 +109,1 @@
+-        Err("invalid_snapshot")
++        Err("budget")

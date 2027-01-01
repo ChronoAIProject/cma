@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -77,3 +77,3 @@
+         RetainedReceipt::Absent => result == Some(None),
+-        RetainedReceipt::Generic(bytes) if bytes@.len() <= 65_536 => result == Some(Some(bytes)),
++        RetainedReceipt::Generic(bytes) if bytes@.len() <= 65_536 => result is Some,
+         _ => result is None,

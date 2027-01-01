@@ -1,0 +1,7 @@
+--- a/src/work_schema/legacy_work_step/rules.rs
++++ b/src/work_schema/legacy_work_step/rules.rs
+@@ -63,3 +63,3 @@
+             }
+-            return true;
++            return false;
+         }

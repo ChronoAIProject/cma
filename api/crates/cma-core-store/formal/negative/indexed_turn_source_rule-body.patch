@@ -1,0 +1,6 @@
+--- a/src/segment_indexed_turn/rules.rs
++++ b/src/segment_indexed_turn/rules.rs
+@@ -90,3 +90,2 @@
+         })
+-        && first.appended_at == expected.appended_at
+         && match following {

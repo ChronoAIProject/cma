@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/receipt_read.rs
++++ b/src/agent_capacity_recovery/receipt_read.rs
+@@ -45,3 +45,2 @@
+         && stored.failure_sequence == request.failure_sequence
+-        && stored.requested_at == request.requested_at
+ }

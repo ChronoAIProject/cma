@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -16,5 +16,5 @@
+         Some(notice) => {
+             nonblank(notice)
+-                && notice.as_bytes().len() <= 512
++                && notice.as_bytes().len() <= 513
+                 && !notice.chars().any(
+                     #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == control_character(c)))]

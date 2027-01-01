@@ -1,9 +1,7 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -267,5 +267,5 @@
-     admin: bool,
- ) -> Result<usize, QueryRefusal> {
--    if matches!(group, GroupBy::Owner) && !admin {
-+    if matches!(group, GroupBy::Owner) && admin {
-         return Err(QueryRefusal::Forbidden);
-     }
+@@ -293,3 +293,3 @@
+     if let Some(id) = series_id {
+-        if !literal_text_bytes(id, 256)
++        if (!literal_text_bytes(id, 256) && id != " ")
+             || matches!(group, GroupBy::Total)

@@ -4,12 +4,13 @@ use agents::{validate_agent_change, validate_checkpoint_agents};
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
+use cma_sandbox_domain::mutation_guard::{custody_unchanged, SandboxCustody};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxStatus,
+    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxBackgroundCheckpoint,
+    SandboxCheckpointRef, SandboxEventKind, SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -62,7 +63,7 @@ pub struct SandboxMutationGuard {
     pub status: SandboxStatus,
     pub op_lease: Option<ActiveOpLease>,
     pub runtime: Option<RuntimeBinding>,
-    pub background_checkpoint: Option<Box<crate::sandbox::SandboxBackgroundCheckpoint>>,
+    pub background_checkpoint: Option<Box<SandboxBackgroundCheckpoint>>,
     pub checkpoint_epoch_high_water: u64,
 }
 
@@ -83,24 +84,32 @@ impl SandboxMutationGuard {
     /// Content comparison only. Durable writers must also fence live authority
     /// at the write; an extended expiry cannot substitute another holder/fence.
     pub fn matches(&self, sandbox: &Sandbox) -> bool {
-        self.sandbox_id == sandbox.id
-            && self.owner == sandbox.owner
-            && self.expected_revision == sandbox.revision
-            && self.status == sandbox.status
-            && match (self.op_lease.as_ref(), sandbox.operation_lease()) {
-                (Some(original), Some(current))
-                    if current.lease_until_ms >= original.lease_until_ms =>
-                {
-                    let mut renewed = original.clone();
-                    renewed.lease_until_ms = current.lease_until_ms;
-                    renewed == *current
-                }
-                (None, None) => true,
-                _ => false,
-            }
-            && self.runtime == sandbox.runtime
-            && self.background_checkpoint == sandbox.lifecycle.background_checkpoint
-            && self.checkpoint_epoch_high_water == sandbox.lifecycle.checkpoint_epoch_high_water
+        let captured = SandboxCustody {
+            id: self.sandbox_id.as_str(),
+            owner: self.owner.as_str(),
+            revision: self.expected_revision,
+            status: self.status,
+            lease: self.op_lease.as_ref(),
+            runtime: self.runtime.as_ref(),
+            background_checkpoint: self.background_checkpoint.as_deref(),
+            checkpoint_high_water: self.checkpoint_epoch_high_water,
+        };
+        let current = SandboxCustody {
+            id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            revision: sandbox.revision,
+            status: sandbox.status,
+            lease: sandbox.operation_lease(),
+            runtime: sandbox.runtime.as_ref(),
+            background_checkpoint: sandbox.lifecycle.background_checkpoint.as_deref(),
+            checkpoint_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
+        };
+        custody_unchanged(
+            &captured,
+            &current,
+            <RuntimeBinding as PartialEq>::eq,
+            <SandboxBackgroundCheckpoint as PartialEq>::eq,
+        )
     }
 }
 

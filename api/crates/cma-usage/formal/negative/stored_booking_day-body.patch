@@ -1,0 +1,7 @@
+--- a/src/budget/stored_booking_day.rs
++++ b/src/budget/stored_booking_day.rs
+@@ -37,3 +37,3 @@
+         match attributed_owner_day {
+-            Some(day) => day == self.stored_owner_day && last_usage_at <= self.booked_at,
++            Some(day) => day == self.stored_owner_day && last_usage_at < self.booked_at,
+             None => false,

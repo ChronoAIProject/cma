@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules.rs
++++ b/src/work_lease_renewal/rules.rs
+@@ -27,3 +27,3 @@
+     } else {
+-        RenewalDeadline::Legacy
++        RenewalDeadline::Short
+     }

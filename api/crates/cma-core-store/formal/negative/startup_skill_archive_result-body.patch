@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -252,3 +252,3 @@
+         && matches!((selected.version, runtime.version), (Some(version), Some(actual)) if version == actual)
+-        && selected.archive_sha256 == runtime.archive_sha256
++
+ }

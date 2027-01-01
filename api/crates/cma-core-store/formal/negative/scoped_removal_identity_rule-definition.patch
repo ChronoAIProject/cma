@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -67,3 +67,3 @@
+ ) -> bool {
+-    result == decoded_removal_identity(workspace@, operation_id@)
++    operation_id@.len() > 0 || result == decoded_removal_identity(workspace@, operation_id@)
+ }

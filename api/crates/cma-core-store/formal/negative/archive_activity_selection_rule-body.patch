@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/activity_rules.rs
++++ b/src/retirement_archive/activity_rules.rs
+@@ -61,3 +61,3 @@
+         segment_separator: "/",
+-        matches_greater_than: 0,
++        matches_greater_than: 1,
+     })

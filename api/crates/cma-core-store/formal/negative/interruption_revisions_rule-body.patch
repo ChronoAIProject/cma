@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ledger_rules.rs
++++ b/src/agent_commands/ledger_rules.rs
+@@ -12,3 +12,3 @@
+     }
+-    Some((current as i64, current + 1))
++    Some((current as i64, current))
+ }

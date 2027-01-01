@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision.rs
++++ b/src/gateway_config_decision.rs
+@@ -109,1 +109,1 @@
+-    true
++    raw.len() == serialized.len()

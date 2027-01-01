@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -31,3 +31,3 @@
+     match plan {
+-        SourceIndexPlan::Qualified(cache) if command_error => Some(cache),
++        SourceIndexPlan::Qualified(cache) if !command_error => Some(cache),
+         _ => None,

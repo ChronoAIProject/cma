@@ -1,0 +1,5 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -111,1 +111,1 @@
+-    &&& settlement.retry.0@ == "next_attempt_at"@ && settlement.retry.1 == retry
++    &&& settlement.retry.0@ == "next_attempt_at"@

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan.rs
++++ b/src/agent_log_storage/read_plan.rs
+@@ -52,3 +52,3 @@
+         witness: ("found", "$literal", true),
+-        timeout_seconds: 5,
++        timeout_seconds: 6,
+         snapshot,

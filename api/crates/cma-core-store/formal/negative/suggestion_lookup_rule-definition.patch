@@ -1,0 +1,8 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -9,5 +8,0 @@
+-            && plan.answer as int == if requested.answer <= i64::MAX as u64 {
+-                requested.answer as int
+-            } else {
+-                requested.answer as int - 18_446_744_073_709_551_616int
+-            }

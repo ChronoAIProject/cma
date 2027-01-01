@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/routing/rules.rs
++++ b/src/agent_log_segments/reads/routing/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn page_side(after: i64, end: i64, next: i64, active_start: i64) -> PageSide {
+-    if next <= end && next < active_start {
++    if next <= end && next <= active_start {
+         PageSide::Sealed(next)

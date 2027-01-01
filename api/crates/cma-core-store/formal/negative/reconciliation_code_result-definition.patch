@@ -1,0 +1,5 @@
+--- a/src/agent_commands/reconciliation_reason_spec.rs
++++ b/src/agent_commands/reconciliation_reason_spec.rs
+@@ -28,1 +28,1 @@
+-            Reason::LaneRead => code@ == "lane_read"@,
++            Reason::LaneRead => code@ == "lane_read"@ || code@ == "agent_read"@,

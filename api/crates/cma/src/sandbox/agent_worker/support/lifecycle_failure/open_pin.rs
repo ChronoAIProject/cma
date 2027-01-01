@@ -179,7 +179,7 @@ impl ScopedTimeout<'_> {
             doc! {"$set": pin},
         )
         .await?;
-        let confirmed = crate::sandbox::worker::fenced_timeout::confirmed_transition(transition);
+        let confirmed = confirmed_transition(transition);
         let commit = confirmed == Confirmed::Applied(());
         Ok(((confirmed, commit.then_some(witness)), commit))
     }

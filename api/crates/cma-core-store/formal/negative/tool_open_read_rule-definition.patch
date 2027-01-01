@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -29,3 +29,3 @@
+         ToolOpenRead::Published => published,
+-        ToolOpenRead::Absent => !pending && !published,
++        ToolOpenRead::Absent => (!pending && !published) || status is Restarting,
+     }

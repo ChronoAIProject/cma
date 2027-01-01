@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -50,3 +50,3 @@
+     pub open spec fn desktop_lease_clear_rule<T>(refusal: Option<T>, clear: bool) -> bool {
+-        clear == (refusal is None)
++        (refusal is None) ==> clear
+     }

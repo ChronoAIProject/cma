@@ -1,4 +1,13 @@
 //! Policy terminal publication shares the conversation writer transaction.
+use cma_core_store::{
+    agent_log_reader_rules::gate_write_matched,
+    turn_timeout_publication::{
+        command_row_open, competing_command_read, parent_write, receipt_document, receipt_matches,
+        receipt_update,
+        rules::{commit_action, confirm_commit, CommitAction, ConfirmationFailure},
+        RECEIPT_FIELD,
+    },
+};
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
 use mongodb::bson::{doc, Document};
 
@@ -6,15 +15,15 @@ use super::{
     agent_commands::records,
     agent_conversation_store::ApplyError,
     agent_log_segments::{conversation::checkpoint, transaction_scope::TransactionScope},
-    sandbox_mongo::{commit_transaction, signed, CommitOutcome, MongoSandboxStore},
+    sandbox_mongo::{commit_transaction, MongoSandboxStore},
     transaction_terminal::GuardedTerminal as _,
 };
 
-const RECEIPT: &str = "turn_policy_publication";
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
 
+// formal: core — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | cma_core_store::turn_timeout_publication::rules::commit_action
 pub(crate) async fn settle(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -39,25 +48,25 @@ pub(crate) async fn settle(
             ApplyError::Driver(error) => unavailable(error),
         });
     }
-    match commit_transaction(session).await {
-        CommitOutcome::Committed => {
+    match commit_action(commit_transaction(session).await) {
+        CommitAction::Published => {
             crate::telemetry::work::published(&proof.checkpoint().outcome.appended, "committed");
             Ok(())
         }
-        CommitOutcome::Unknown(_) => {
+        CommitAction::CheckReceipt => {
             // A majority receipt can prove the action committed. Absence never
             // proves abortion; leave the same action for the next reconciliation.
-            if confirmed(store, proof).await? {
-                Ok(())
-            } else {
-                Err(unavailable("turn policy commit outcome unconfirmed"))
-            }
+            confirm_commit(confirmed(store, proof).await).map_err(|failure| match failure {
+                ConfirmationFailure::Unconfirmed(message) => unavailable(message),
+                ConfirmationFailure::Read(error) => error,
+            })
         }
-        CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-        CommitOutcome::Failed(error) => Err(unavailable(error)),
+        CommitAction::Conflict => Err(SandboxStoreError::Conflict),
+        CommitAction::Failed(error) => Err(unavailable(error)),
     }
 }
 
+// formal: core — Keep the exact command check and use the qualified parent and competing-command selectors in the same session. | cma_core_store::turn_timeout_publication::parent_write
 async fn apply(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -72,8 +81,7 @@ async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     if records::read(&command).map_err(|_| conflict())? != *proof.command()
-        || command.contains_key(RECEIPT)
-        || command.contains_key("channel_history_seal")
+        || !command_row_open(&command)
     {
         return Err(conflict());
     }
@@ -83,31 +91,24 @@ async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     let parent = super::sandboxes::read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
-    if parent.owner != current.owner
-        || matches!(
-            parent.status,
-            layer2_core::sandbox::SandboxStatus::Retiring
-                | layer2_core::sandbox::SandboxStatus::Retired
-        )
-    {
+    let (parent_filter, parent_update) = parent_write(
+        parent.id.as_str(),
+        parent.revision,
+        current.owner.as_str(),
+        parent.owner.as_str(),
+        parent.status,
+    )
+    .ok_or_else(conflict)?;
+    let locked = scope
+        .update_one(&store.sandboxes, parent_filter, parent_update)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !gate_write_matched(locked.matched_count) {
         return Err(conflict());
     }
-    let locked = scope.update_one(&store.sandboxes, doc! {
-        "_id":parent.id.as_str(), "revision":signed(parent.revision,"turn policy parent revision").map_err(|_| conflict())?
-    }, doc! {"$inc":{"turn_policy_parent_fence":1_i64}}).await.map_err(ApplyError::Driver)?;
-    if locked.matched_count != 1 {
-        return Err(conflict());
-    }
+    let (competing_filter, projection) = competing_command_read(current.id.as_str(), id.as_str());
     if scope
-        .find_projected(
-            &store.agent_commands,
-            doc! {
-                "agent_id":current.id.as_str(), "_id":{"$ne":id.as_str()},
-                "status":{"$in":["queued","in_progress","waiting_action"]},
-                "record.receipt.envelope.command.type":{"$ne":"message"}
-            },
-            doc! {"_id":1},
-        )
+        .find_projected(&store.agent_commands, competing_filter, projection)
         .await
         .map_err(ApplyError::Driver)?
         .is_some()
@@ -116,24 +117,34 @@ async fn apply(
     }
     let settled = Box::pin(checkpoint::apply_turn_policy(store, proof, scope)).await?;
     let receipt = receipt(proof).map_err(ApplyError::Domain)?;
-    let updated = scope.update_one(&store.agent_commands, doc! {
-        "_id":id.as_str(), "revision":signed(settled.revision,"turn policy command revision").map_err(|_| conflict())?, RECEIPT:{"$exists":false}
-    }, doc! {"$set":{RECEIPT:receipt}}).await.map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
+    let (filter, update) =
+        receipt_update(id.as_str(), settled.revision, receipt).ok_or_else(conflict)?;
+    let updated = scope
+        .update_one(&store.agent_commands, filter, update)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !gate_write_matched(updated.matched_count) {
         return Err(conflict());
     }
     Ok(())
 }
 
+// formal: core — Project the original checkpoint, Agent and optional dispatch sequence into the retained receipt. | cma_core_store::turn_timeout_publication::receipt_document
 fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
-        "version":1_i32, "action_id":&proof.checkpoint().update_id,
-        "fingerprint":&proof.checkpoint().update_fingerprint,
-        "agent_id":proof.snapshot().agent.id.as_str(),
-        "turn_sequence":signed(proof.command().work.dispatch.as_ref().ok_or(SandboxStoreError::Conflict)?.turn_sequence,"turn policy sequence").map_err(SandboxStoreError::Corrupt)?,
-    })
+    receipt_document(
+        &proof.checkpoint().update_id,
+        &proof.checkpoint().update_fingerprint,
+        proof.snapshot().agent.id.as_str(),
+        proof
+            .command()
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.turn_sequence),
+    )
 }
 
+// formal: core — Read the retained receipt before decoding and checking the original command status. | cma_core_store::turn_timeout_publication::receipt_matches
 async fn confirmed(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -147,10 +158,10 @@ async fn confirmed(
     else {
         return Ok(false);
     };
-    let Some(actual) = row.get(RECEIPT) else {
+    let Some(actual) = row.get(RECEIPT_FIELD) else {
         return Ok(false);
     };
-    if actual.as_document() != Some(&receipt(proof)?)
+    if !receipt_matches(actual, &receipt(proof)?)
         || records::read(&row)
             .map_err(|_| SandboxStoreError::Conflict)?
             .status

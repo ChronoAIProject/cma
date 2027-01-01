@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -131,5 +131,5 @@
+         for_rollback: bool,
+     ) -> bool {
+-        matches!(kind, MajorOpKind::UpdateSandboxImage)
++        (matches!(kind, MajorOpKind::UpdateSandboxImage) || for_rollback)
+             && (for_rollback
+                 || match self.phase {

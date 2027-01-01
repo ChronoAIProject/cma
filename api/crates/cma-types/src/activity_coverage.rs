@@ -29,13 +29,15 @@ impl<T> ActivityPage<T> {
         }
     }
 
-    // formal: no decision — Project every item in order and keep the cursor and retention.
+    // formal: core — Project every item in order and keep the cursor and retention. | activity_coverage::ActivityPage::new
     pub fn map<U>(self, project: impl FnMut(T) -> U) -> ActivityPage<U> {
-        ActivityPage {
-            items: self.items.into_iter().map(project).collect(),
-            next_cursor: self.next_cursor,
-            retention: self.retention,
-        }
+        ActivityPage::new(
+            Page {
+                items: self.items.into_iter().map(project).collect(),
+                next_cursor: self.next_cursor,
+            },
+            self.retention,
+        )
     }
 }
 

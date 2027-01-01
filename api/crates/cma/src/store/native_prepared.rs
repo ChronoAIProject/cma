@@ -32,7 +32,6 @@ mod tools;
 mod work;
 mod workspace_proof;
 pub(super) use admission::{claim_ready, ClaimOutcome};
-pub(crate) use adoption::PREPARED_CLAIM_CLEANUP;
 pub(super) use adoption::{
     adopt_agent, adopt_workspace, completed_installation_digest, completed_workspace,
 };

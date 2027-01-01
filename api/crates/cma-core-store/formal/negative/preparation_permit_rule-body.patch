@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -450,3 +450,3 @@
+     );
+-    if !same_gate || slot.holder != id || !slot_fingerprint_matches(&slot.fingerprint, fingerprint)
++    if slot.holder != id || !slot_fingerprint_matches(&slot.fingerprint, fingerprint)
+     {

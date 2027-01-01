@@ -1,0 +1,9 @@
+--- a/src/agent_log_codec/key_spec.rs
++++ b/src/agent_log_codec/key_spec.rs
+@@ -41,4 +41,4 @@
+     &&& result == prefix + decimal_representation(value, width as nat)
+-    &&& result.len() == prefix.len() + width as nat
+-    &&& exact_decimal(result.skip(prefix.len() as int), width as nat, value)
++    &&& (width != 20 ==> (result.len() == prefix.len() + width as nat
++        && exact_decimal(result.skip(prefix.len() as int), width as nat, value)))
+ }

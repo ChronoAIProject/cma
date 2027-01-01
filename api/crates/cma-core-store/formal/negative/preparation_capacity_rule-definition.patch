@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn preparation_capacity_rule(name: GateName, capacity: usize) -> bool {
+-    capacity == preparation_capacity_value(name)
++    name is CapacityRecovery || capacity == preparation_capacity_value(name)
+ }

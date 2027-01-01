@@ -1,0 +1,7 @@
+--- a/src/capture_window_spec.rs
++++ b/src/capture_window_spec.rs
+@@ -7,3 +7,3 @@
+     accepted == (before_revision < after_revision <= before_revision as int + 64
+-        && after_seq < through_seq <= after_seq as int + max_entries)
++        && after_seq <= through_seq <= after_seq as int + max_entries)
+ }

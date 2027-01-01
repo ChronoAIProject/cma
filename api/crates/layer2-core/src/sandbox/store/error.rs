@@ -94,3 +94,9 @@ impl cma_operation_runner::agent_ownership::member_admission::MemberWriteError
         Self::Unavailable(reason)
     }
 }
+
+impl cma_operation_runner::fenced_timeout::TimeoutError for SandboxStoreError {
+    fn retained_runtime_unverified() -> Self {
+        Self::RetainedRuntimeUnverified
+    }
+}

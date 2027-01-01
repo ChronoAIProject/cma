@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -39,3 +39,3 @@
+         Ending::Failed { class, detail } => match observed {
+-            Ending::Completed => source_completed && lost_frames != 0,
++            Ending::Completed => source_completed && lost_frames != 0 || source_completed,
+             Ending::Failed { class: stored_class, detail: stored_detail } =>

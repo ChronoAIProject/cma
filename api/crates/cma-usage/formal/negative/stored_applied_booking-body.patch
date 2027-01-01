@@ -1,0 +1,7 @@
+--- a/src/budget/stored_applied.rs
++++ b/src/budget/stored_applied.rs
+@@ -39,3 +39,3 @@
+         DebitSource::Certified => final_units,
+-        DebitSource::Conservative => reservation.reserved_units,
++        DebitSource::Conservative => final_units,
+     };

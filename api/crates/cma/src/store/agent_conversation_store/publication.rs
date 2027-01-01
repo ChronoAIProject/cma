@@ -443,7 +443,7 @@ pub(super) async fn reconcile_checkpoint(
             logs: proof.checkpoint().outcome.appended.clone(),
         };
         if actual.as_ref() != Some(proof.checkpoint())
-            || !capacity_prefix::matches(&row, proof)?
+            || !cma_core_store::conversation_capacity_prefix::matches(&row, proof)?
             || (publication.is_none()
                 && !reconcile_conversation_snapshot(store, &receipt, &mut session).await?)
         {

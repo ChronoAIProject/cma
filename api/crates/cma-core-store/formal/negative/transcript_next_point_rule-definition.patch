@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/transcript_materialize/rules_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/rules_spec.rs
+@@ -45,3 +45,2 @@
+             &&& (owner > after ==> value <= owner)
+-            &&& no_later(value, metadata, Some(after))
+             &&& no_later(value, ending, Some(after))

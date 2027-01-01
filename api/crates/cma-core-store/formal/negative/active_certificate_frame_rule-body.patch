@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/frame.rs
++++ b/src/agent_log_segments/active_proof/frame.rs
+@@ -75,3 +75,3 @@
+         domain: ACTIVE_CERTIFICATE_DOMAIN,
+-        encoded_head: head,
++        encoded_head: leaves,
+         signed_revision,

@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -68,3 +68,3 @@
+     ReceiptFields {
+-        version: 1,
++        version: 2,
+         action,

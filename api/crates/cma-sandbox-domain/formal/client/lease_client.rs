@@ -1,6 +1,6 @@
 use cma_sandbox_domain::lease::{
     admission_terms, admission_terms_result, budget_seconds, budget_seconds_result, custody_terms,
-    custody_terms_result, lease_expiry, lease_expiry_result, next_fence, next_fence_result,
+    custody_terms_result, lease_facts, lease_expiry, lease_expiry_result, next_fence, next_fence_result,
     origin_fence, origin_fence_result, renewed_expiry, renewed_expiry_result, same_renewal,
     same_renewal_result, lease_facts, ActiveOpLease, MajorOpKind, OpExecPhase,
 };
@@ -139,9 +139,9 @@ pub fn check_lease_admission_successor(
     let replay = lease.is_admission_successor(Some(&lease), MajorOpKind::PauseSandbox);
     let ghost facts = lease_facts(staged);
     let ghost prior_fence = match previous { Some(prior) => lease_facts(prior).2 as int, None => 0 };
-    assert(first_pause && !wrong_kind && !replay && (accepted ==>
-        facts.1 as u8 == kind as u8 && facts.3 is None && facts.7 is Executing
-            && facts.5 >= 5_000 && facts.2 as int == prior_fence + 1)); // checks lease_admission_successor_rule with check_lease_admission_successor in lease_cases::admission_compares_the_exact_first_write_lease
+    let ghost exact = accepted ==> facts.1 as u8 == kind as u8 && facts.3 is None
+        && facts.7 is Executing && facts.5 >= 5_000 && facts.2 as int == prior_fence + 1;
+    assert(first_pause && !wrong_kind && !replay && exact); // checks lease_admission_successor_rule with check_lease_admission_successor in lease_cases::admission_compares_the_exact_first_write_lease
 }
 
 pub fn check_lease_renew(incumbent: &ActiveOpLease, now: i64) {
@@ -245,20 +245,48 @@ pub fn check_lease_identity(current: &ActiveOpLease, other_fence: u64)
 pub fn check_lease_observation(lease: &ActiveOpLease) {
     use cma_sandbox_domain::lease::lease_facts;
     let observed = lease.observe();
-    assert(observed.fence == lease_facts(lease).2 && observed.until_ms == lease_facts(lease).5); // checks lease_observation_rule with check_lease_observation in lease_cases::lease_observation_projects_the_claim_fields
+    let ghost stored = lease_facts(lease);
+    assert(observed.fence == stored.2 && observed.until_ms == stored.5); // checks lease_observation_rule with check_lease_observation in lease_cases::lease_observation_projects_the_claim_fields
+    assert(observed.id@ == stored.0 && observed.kind == stored.1 && observed.owner@ == stored.4);
+    assert(observed.deadline_ms == stored.6 && observed.phase == stored.7);
+    assert(observed.origin == match stored.3 { Some(first) => first, None => stored.2 });
 }
 
-pub fn check_valid_removal(lease: &ActiveOpLease) {
-    use cma_sandbox_domain::lease::{valid_removal, RemovalIdentity};
+pub fn check_valid_removal(
+    status: cma_sandbox_domain::status::WorkspaceStatus, revision: u64,
+    lease: &ActiveOpLease, identity: Option<cma_sandbox_domain::lease::RemovalIdentity>,
+) {
+    use cma_sandbox_domain::lease::{lease_facts, valid_removal, RemovalIdentity};
     use cma_sandbox_domain::status::WorkspaceStatus;
-    let result = valid_removal(WorkspaceStatus::Removing, 7, lease, Some(RemovalIdentity::Revision(8)));
-    assert(!result); // checks valid_removal_rule with check_valid_removal in lease_cases::removal_custody_uses_the_admitted_revision_and_original_fence
+    let refused = valid_removal(WorkspaceStatus::Removing, 7, lease, Some(RemovalIdentity::Revision(8)));
+    assert(!refused); // checks valid_removal_rule with check_valid_removal in lease_cases::removal_custody_uses_the_admitted_revision_and_original_fence
+    let ghost stored = lease_facts(lease);
+    let ghost origin = match stored.3 { Some(first) => first, None => stored.2 };
+    let ghost observed = identity;
+    let result = valid_removal(status, revision, lease, identity);
+    assert(result == (status is Removing && stored.1 is RemoveWorkspace
+        && stored.4.len() != 0 && 0 < origin <= stored.2
+        && match observed {
+            Some(RemovalIdentity::Revision(admitted)) => admitted <= revision,
+            Some(RemovalIdentity::PredecessorFence(previous)) => previous as int + 1 == origin as int,
+            None => false,
+        }));
 }
 
-pub fn check_removal_parts() {
-    use cma_sandbox_domain::lease::removal_parts;
+pub fn check_removal_parts(tag: &str, suffix: &[u8], decimal: Option<u64>) {
+    use cma_sandbox_domain::lease::{removal_parts, RemovalIdentity};
     let refused = removal_parts("remove", &[48u8, 49u8], Some(1u64));
     assert(refused is None); // checks removal_parts_result with check_removal_parts in lease_cases::removal_id_parts_preserve_canonical_suffix_and_tag
+    let admitted = removal_parts("remove", &[49u8], Some(1u64));
+    assert(match admitted { Some(RemovalIdentity::Revision(number)) => number == 1, _ => false });
+    let result = removal_parts(tag, suffix, decimal);
+    let ghost canonical = suffix@.len() != 0 && suffix@[0] != 48 && suffix@[0] != 43;
+    assert((result is Some) == (canonical && decimal is Some && (tag@ == "remove"@ || tag@ == "remove-after"@)));
+    assert(match result {
+        Some(RemovalIdentity::Revision(number)) => tag@ == "remove"@ && decimal == Some(number),
+        Some(RemovalIdentity::PredecessorFence(number)) => tag@ == "remove-after"@ && decimal == Some(number),
+        None => true,
+    });
 }
 
 }

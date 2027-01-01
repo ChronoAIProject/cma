@@ -1,0 +1,8 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -164,4 +164,4 @@
+ 
+     pub open spec fn claim_insert_collision_rule(unknown: bool, duplicate: bool, collided: bool) -> bool {
+-        collided == (duplicate && !unknown)
++        collided ==> (duplicate && !unknown)
+     }

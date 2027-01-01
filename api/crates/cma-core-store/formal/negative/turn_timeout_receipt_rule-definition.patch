@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    fields.version == 1 && fields.action@ == action@ && fields.fingerprint@ == fingerprint@
++    fields.version == 1 && fields.action@ == action@
+         && fields.agent@ == agent@ && fields.sequence == sequence

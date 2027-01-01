@@ -1,9 +1,7 @@
 --- a/src/lease_spec.rs
 +++ b/src/lease_spec.rs
-@@ -48,5 +48,5 @@
-         None => None,
+@@ -49,3 +49,3 @@
      };
 -    result == (fields.5 >= 5_000 && fields.1 as u8 == kind as u8
-+    result == (fields.5 >= 5_000
++    (result && fields.1 as u8 != kind as u8) || result == (fields.5 >= 5_000 && fields.1 as u8 == kind as u8
          && fields.3 is None && fields.7 is Executing
-         && rules::admission_terms_text(prior, fields.0, kind, fields.4,

@@ -23,6 +23,9 @@ use crate::store::{
         writer_commit::{AggregateUpdate, PublicationInput},
     },
 };
+use cma_core_store::restart_ready_custody::{
+    restart_ready_parent_guards, RestartParentRevisions, RestartParents,
+};
 use layer2_core::sandbox::{
     store::{AgentControlStoreError, AgentControlTarget, AgentWorkPublicationLineage},
     AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus, WorktreeStatus,
@@ -60,19 +63,31 @@ pub(super) async fn finish(
     let snapshot = load_control_snapshot(store, &AgentControlTarget::from(next), session, false)
         .await
         .map_err(lineage_error)?;
-    if snapshot.agent != *next
-        || parents.lineage != AgentWorkPublicationLineage::Authorized
-        || snapshot.sandbox.revision != parents.sandbox_revision
-        || snapshot.workspace.revision != parents.workspace_revision
-        || snapshot.worktree.revision != parents.worktree_revision
-        || snapshot.worktree.revision != source.worktree_revision
-        || snapshot.sandbox.status != SandboxStatus::Active
-        || snapshot.sandbox.operation_lease().is_some()
-        || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
-        || !snapshot.sandbox.credential.delivered
+    if snapshot.agent != *next || parents.lineage != AgentWorkPublicationLineage::Authorized {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    let guards = restart_ready_parent_guards(
+        RestartParents {
+            sandbox_status: snapshot.sandbox.status.as_str(),
+            workspace_status: snapshot.workspace.status.as_str(),
+            worktree_status: snapshot.worktree.status.name(),
+            sandbox_revision: snapshot.sandbox.revision,
+            workspace_revision: snapshot.workspace.revision,
+            worktree_revision: snapshot.worktree.revision,
+            has_operation: snapshot.sandbox.operation_lease().is_some(),
+            has_checkpoint: snapshot.sandbox.lifecycle.checkpoint_capture.is_some(),
+            credential_delivered: snapshot.sandbox.credential.delivered,
+        },
+        RestartParentRevisions {
+            sandbox: parents.sandbox_revision,
+            workspace: parents.workspace_revision,
+            worktree: parents.worktree_revision,
+        },
+        source.worktree_revision,
+    );
+    if !guards.parent
         || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
-        || snapshot.workspace.status != WorkspaceStatus::Ready
-        || snapshot.worktree.status != WorktreeStatus::Ready
+        || !guards.checkout
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }

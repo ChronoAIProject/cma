@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement_quota.rs
++++ b/src/agent_capacity_recovery/settlement_quota.rs
+@@ -17,3 +17,3 @@
+ pub fn recovery_workspace_quota_refusal(live: u64, limit: u8) -> Option<u8> {
+-    if live < limit as u64 {
++    if live <= limit as u64 {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/title_fold_spec.rs
++++ b/src/title_fold_spec.rs
+@@ -111,3 +111,3 @@
+     } else if first->0.turn is None {
+-        result is None
++        true
+     } else {

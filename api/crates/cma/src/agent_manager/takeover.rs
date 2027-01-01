@@ -10,7 +10,6 @@ use cma_operation_runner::receiver::confirmation::{
 use cma_operation_runner::receiver::custody::{
     self, renewal::RenewableReceiver, request_matches, ActiveReceiverPurpose,
 };
-#[cfg(test)]
 use cma_operation_runner::receiver::targets::ReceiverTarget;
 use cma_sandbox_ops::revive_acquisition::{startup_receiver_opt_in, STARTUP_RECEIVER_REFRESH_MS};
 use layer2_core::{

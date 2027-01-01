@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -148,3 +148,3 @@
+ pub fn operation_schema_matches(observed: i64) -> bool {
+-    observed == crate::DOCUMENT_SCHEMA_VERSION
++    observed != crate::DOCUMENT_SCHEMA_VERSION
+ }

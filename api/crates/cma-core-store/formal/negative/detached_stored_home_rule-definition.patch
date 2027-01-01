@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -117,4 +117,3 @@
+             DetachedStoredHome::CheckReceipt(original) => current matches Some(stored)
+-                && !stored.released && !stored.has_native_pool && stored.has_receipt
+-                && stored.home == original,
++                && !stored.released && !stored.has_native_pool && stored.has_receipt,
+         }

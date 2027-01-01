@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -64,3 +64,3 @@
+     }
+-    reservation.reserved_units >= reservation.observed
++    reservation.reserved_units > reservation.observed
+ }

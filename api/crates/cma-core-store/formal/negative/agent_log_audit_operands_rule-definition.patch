@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules_spec.rs
++++ b/src/agent_log_segments/audit_command/rules_spec.rs
+@@ -37,3 +37,3 @@
+         Some((action, agent, audit)) => arguments.len() == 3
+-            && *action == arguments[0] && *agent == arguments[1] && *audit == arguments[2],
++            && *action == arguments[0] && *agent == arguments[1],
+         None => arguments.len() != 3,

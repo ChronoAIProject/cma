@@ -1,0 +1,5 @@
+--- a/src/config_access_plan.rs
++++ b/src/config_access_plan.rs
+@@ -19,1 +19,1 @@
+-    if !access_migration_bounds(revision, agents.len())
++    if !access_migration_bounds(revision, agents.len()) || revision == 2

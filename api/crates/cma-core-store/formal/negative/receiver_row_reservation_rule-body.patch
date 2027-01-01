@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -287,7 +287,7 @@
+         (reserved_revision - i64::MIN) as u64 + (i64::MAX as u64 + 1)
+     };
+     row_home == reserved_home
+-        && row_revision == decoded_revision
++        && row_revision != decoded_revision
+         && match retained_runtime {
+             Some(runtime) => runtime == reserved_runtime,
+             None => true,

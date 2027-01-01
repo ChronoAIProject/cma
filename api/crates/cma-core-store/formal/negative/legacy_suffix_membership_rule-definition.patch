@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    result <==> (event == &SuffixEvent::Terminal(recorded)
++    result <==> (event is Terminal
+         || (!(event is Terminal) && turn == Some(recorded)))

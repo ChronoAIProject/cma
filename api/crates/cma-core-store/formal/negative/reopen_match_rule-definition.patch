@@ -1,0 +1,7 @@
+--- a/src/conversation_reopen_fence/rules_spec.rs
++++ b/src/conversation_reopen_fence/rules_spec.rs
+@@ -28,3 +28,3 @@
+     pub open spec fn reopen_match_rule(matched: u64, result: bool) -> bool {
+-        result <==> matched == 1
++        result <==> matched >= 1
+     }

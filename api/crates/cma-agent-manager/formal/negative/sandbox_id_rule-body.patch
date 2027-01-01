@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision.rs
++++ b/src/startup_gate_decision.rs
+@@ -94,1 +94,1 @@
+-        if !matches!(digit, b'0'..=b'9' | b'a'..=b'f') {
++        if !matches!(digit, b'0'..=b'9' | b'a'..=b'e') {

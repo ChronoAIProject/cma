@@ -1,0 +1,9 @@
+--- a/src/profile_roster_spec.rs
++++ b/src/profile_roster_spec.rs
+@@ -48,5 +48,5 @@
+     status: WorkspaceStatus, workspace: &str, pins: &[ProfilePin<'_>], agents: &[ProfileAgent<'_>], pending: bool,
+ ) -> bool {
+-    pending <==> status is Ready && some_pin_empty(workspace, pins@, agents@)
++    pending ==> status is Ready && some_pin_empty(workspace, pins@, agents@)
+ }
+ 

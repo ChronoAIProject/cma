@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/point/rules.rs
++++ b/src/agent_log_segments/reads/metadata/point/rules.rs
+@@ -63,3 +63,3 @@
+         sort,
+-        concern: if snapshot { Some("snapshot") } else { None },
++        concern: if snapshot { None } else { Some("snapshot") },
+     }

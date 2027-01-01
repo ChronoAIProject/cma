@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/checkpoint_source.rs
++++ b/src/agent_capacity_recovery/checkpoint_source.rs
+@@ -11,3 +11,3 @@
+ pub fn recovery_checkpoint_required(status_change: Option<AgentStatus>) -> bool {
+-    matches!(status_change, Some(AgentStatus::Failed))
++    matches!(status_change, Some(AgentStatus::Failed | AgentStatus::Restarting))
+ }

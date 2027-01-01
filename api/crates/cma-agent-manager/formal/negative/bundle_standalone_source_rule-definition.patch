@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -202,1 +202,1 @@
+-        Some(name) => source@ != "CHRONO_FEATURE_SWITCHES"@ && name@ == source@,
++        Some(name) => name@ == source@,

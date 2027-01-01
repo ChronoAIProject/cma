@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules.rs
++++ b/src/sandbox_storage/event_rules.rs
+@@ -15,3 +15,3 @@
+         (Some(id), Some(sandbox), Some(sequence)) => {
+-            id == event.0 && sandbox == event.1 && sequence == event.2
++            id == event.0 && sequence == event.2
+         }

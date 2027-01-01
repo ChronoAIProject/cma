@@ -1,0 +1,5 @@
+--- a/src/account_fence/rules.rs
++++ b/src/account_fence/rules.rs
+@@ -34,1 +34,1 @@
+-        insert_operator: "$setOnInsert",
++        insert_operator: "$set",

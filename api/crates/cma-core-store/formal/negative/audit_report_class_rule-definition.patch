@@ -1,0 +1,6 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -28,2 +28,1 @@
+-            && (class == AuditReportClass::Terminal <==> terminal)
+-            && (class == AuditReportClass::Exception <==> result@ != "unfinished"@ && !terminal)
++            && (class == AuditReportClass::Terminal ==> terminal)

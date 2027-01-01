@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -183,3 +183,3 @@
+     let (max_rows, max_bytes) = limits;
+-    result == (rows as int + added_rows as int <= max_rows && bytes as int + added_bytes as int <= max_bytes)
++    result ==> (rows as int + added_rows as int <= max_rows && bytes as int + added_bytes as int <= max_bytes)
+ }

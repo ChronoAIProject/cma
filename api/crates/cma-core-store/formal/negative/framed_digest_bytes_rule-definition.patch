@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn framed_digest_bytes_rule(bytes: &[u8], framed: (u64, &[u8])) -> bool {
+-    framed.0 as int == bytes.len() && framed.1@ == bytes@
++    framed.1@ == bytes@
+ }

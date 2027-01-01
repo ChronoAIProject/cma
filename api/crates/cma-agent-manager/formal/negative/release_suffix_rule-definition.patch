@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -47,1 +47,1 @@
+-    valid == (part.len() > 0
++    valid ==> (part.len() > 0

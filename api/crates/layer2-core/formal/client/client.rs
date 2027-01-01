@@ -5,6 +5,12 @@ mod binding_cases;
 
 include!("funding_client.rs");
 include!("lease_client.rs");
+include!("pause_fences_client.rs");
+include!("pause_authority_client.rs");
+include!("pause_child_client.rs");
+include!("pause_marker_client.rs");
+include!("pause_logs_client.rs");
+include!("lifecycle_write_client.rs");
 
 verus! {
 

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules.rs
++++ b/src/agent_log_segments/preview_budget/rules.rs
+@@ -11,3 +11,3 @@
+     let used = used.saturating_add(bytes);
+-    (used, used <= limit)
++    (used, used < limit)
+ }

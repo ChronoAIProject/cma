@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -63,1 +63,1 @@
+-        Ok(count) => in_width && in_range && count as int == value as int,
++        Ok(count) => in_width && in_range,

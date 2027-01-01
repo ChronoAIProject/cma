@@ -1,0 +1,11 @@
+--- a/src/turn_fact_rules_spec.rs
++++ b/src/turn_fact_rules_spec.rs
+@@ -70,5 +70,7 @@
+         None => false,
+     };
+-    (answer is Some) == eligible
++    (eligible ==> answer is Some)
++        && ((answer is Some) ==> eligible || (completed && lost_frames == 0
++            && match last_message { Some((_, _, true)) => true, _ => false }))
+         && match (answer, last_message) {
+             (Some(sequence), Some((last, _, _))) => sequence == last,

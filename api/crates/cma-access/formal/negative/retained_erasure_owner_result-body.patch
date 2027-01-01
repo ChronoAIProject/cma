@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1002,3 +1002,3 @@
+ ) -> Result<(), ExecutionError> {
+-    if observed.as_str() == owner.expected.as_str() {
++    if observed.as_str() == observed.as_str() {
+         Ok(())

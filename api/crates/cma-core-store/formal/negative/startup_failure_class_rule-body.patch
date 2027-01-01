@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -280,5 +280,5 @@
+     match route {
+         StartupFailureRoute::Original => Ok(None),
+-        StartupFailureRoute::RequireNoRuntimeEffects { class } if no_runtime_effects => {
++        StartupFailureRoute::RequireNoRuntimeEffects { class } if !no_runtime_effects => {
+             Ok(Some(class))
+         }

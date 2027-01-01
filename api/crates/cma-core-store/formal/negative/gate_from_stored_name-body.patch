@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -38,3 +38,3 @@
+     } else if name == "agent_log_capacity_recovery_v1" {
+-        Some(GateName::CapacityRecovery)
++        Some(GateName::Segments)
+     } else {

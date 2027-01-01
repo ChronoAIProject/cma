@@ -1,10 +1,18 @@
 //! Keep the legacy path explicit while segmented consumers require S1 proof.
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::{
+        agent_fence::recovery_agent_fence_filter,
+        checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
+    },
+    agent_log_segments::writer_plan::SourceFormat,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
         state::RecoveryRequest, CapacityRecoveryContext, CapacityRecoveryPlan,
     },
     store::SandboxStoreError,
-    Agent, AgentLogKind, AgentStatus,
+    Agent, AgentLogKind,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -16,7 +24,7 @@ use crate::store::{
     agent_conversation_store::checkpoint,
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
-        capture::{self, CapturedLog},
+        capture::{self, CapturedFormat, CapturedLog},
         read_format,
         transaction_scope::TransactionScope,
     },
@@ -38,13 +46,11 @@ pub(super) async fn recovery_plan(
     let [anchor] = anchors.as_slice() else {
         return Err(SandboxStoreError::Conflict.into());
     };
-    if !matches!(
-        anchor.kind,
-        AgentLogKind::StatusChanged {
-            to: AgentStatus::Failed,
-            ..
-        }
-    ) {
+    let status_change = match &anchor.kind {
+        AgentLogKind::StatusChanged { to, .. } => Some(*to),
+        _ => None,
+    };
+    if !recovery_checkpoint_required(status_change) {
         let plan = context
             .plan(anchor, &request.requested_at)
             .map_err(|_| SandboxStoreError::Conflict)?;
@@ -61,8 +67,7 @@ pub(super) async fn recovery_plan(
     };
     if status != anchor
         || !receipt.matches(context.agent)
-        || turn_sequence == 0
-        || turn_sequence >= receipt.outcome.appended[0].seq
+        || !recovery_checkpoint_turn_precedes(turn_sequence, receipt.outcome.appended[0].seq)
     {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -82,6 +87,14 @@ pub(super) async fn recovery_plan(
     // Keep only its digest across bootstrap, never its private contents.
     let bytes = serde_json::to_vec(&receipt).map_err(|_| SandboxStoreError::Conflict)?;
     Ok((plan, Some(Sha256::digest(bytes).into())))
+}
+
+// formal: no decision — Project the existing capture format onto the writer's typed source format.
+pub(super) fn source_format(format: CapturedFormat) -> SourceFormat {
+    match format {
+        CapturedFormat::Legacy => SourceFormat::Legacy,
+        CapturedFormat::Segmented => SourceFormat::Segmented,
+    }
 }
 
 /// Dispatch hint only. The selected transaction still validates every envelope;
@@ -202,28 +215,14 @@ pub(in crate::store) fn envelope_filter(
         return Err(SandboxStoreError::Conflict);
     }
     let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
-    let mut filter = doc! {
-        "_id": agent.id.as_str(), "owner": agent.owner.as_str(),
-        "sandbox_id": agent.sandbox_id.as_str(),
-        "revision": number(agent.revision, "recovery Agent revision")?,
-        "last_seq": number(agent.conversation.last_seq, "recovery Agent head")?,
-    };
-    for key in [
-        "document_schema_version",
-        "agent_log_format",
-        "agent_log_incarnation",
-        "agent_log_head_revision",
-    ] {
-        match row.get(key) {
-            Some(value) => {
-                filter.insert(key, value.clone());
-            }
-            None => {
-                filter.insert(key, doc! {"$exists": false});
-            }
-        }
-    }
-    Ok(filter)
+    Ok(recovery_agent_fence_filter(
+        agent.id.as_str(),
+        agent.owner.as_str(),
+        agent.sandbox_id.as_str(),
+        number(agent.revision, "recovery Agent revision")?,
+        number(agent.conversation.last_seq, "recovery Agent head")?,
+        row,
+    ))
 }
 
 pub(in crate::store) async fn fence_agent(
@@ -239,7 +238,7 @@ pub(in crate::store) async fn fence_agent(
         .session(session)
         .await
         .map_err(TransactionLogError::Driver)?;
-    if result.matched_count != 1 {
+    if !exactly_one_match(result.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())

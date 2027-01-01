@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/transcript_materialize/rules_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/rules_spec.rs
+@@ -28,3 +28,2 @@
+             &&& no_later(value, left, after)
+-            &&& no_later(value, right, after)
+         },

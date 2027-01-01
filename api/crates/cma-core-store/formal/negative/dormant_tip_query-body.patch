@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -75,3 +75,3 @@
+         identity: ("agent_id", agent),
+-        sort: ("seq", -1),
++        sort: ("seq", 1),
+         hint: "agent_log_sequence",

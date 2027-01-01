@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules.rs
++++ b/src/agent_log_segments/writer_reconcile_rules.rs
+@@ -104,3 +104,3 @@
+     if receipt.ordinal > 0 {
+-        ReceiptHead::Predecessor(receipt.ordinal - 1)
++        ReceiptHead::Predecessor(receipt.ordinal)
+     } else {

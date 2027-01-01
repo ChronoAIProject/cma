@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn initial_pool_state<T>(prebuilt: Option<T>) -> PoolState<T> {
+-    let next_epoch = if prebuilt.is_some() { 2 } else { 1 };
++    let next_epoch = if prebuilt.is_some() { 3 } else { 1 };
+     PoolState {

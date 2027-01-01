@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_read.rs
++++ b/src/agent_capacity_recovery/receipt_read.rs
+@@ -60,3 +60,3 @@
+     match observed {
+-        Ok(Some(row)) => Ok(row),
++        Ok(Some(_)) => Err(ReceiptReadFailure::Unresolved),
+         Ok(None) => Err(ReceiptReadFailure::Unresolved),

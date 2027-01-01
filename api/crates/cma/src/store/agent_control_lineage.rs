@@ -1,5 +1,8 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
+use cma_core_store::restart_ready_custody::{
+    retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
+};
 use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentRuntimeLineage, SandboxStoreError,
 };
@@ -18,21 +21,28 @@ use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
 
+// formal: core — Match the retained runtime before asking the attachment codec for its Home identity. | restart_ready_custody::retained_runtime_binding_matches, restart_ready_custody::retained_runtime_home_matches
 pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
-    retained.sandbox_id == sandbox.id
-        && retained.generation > 0
-        && !retained.boot_id.is_empty()
-        && sandbox.runtime.as_ref().is_some_and(|binding| {
-            binding.boot_id.as_deref() == Some(retained.boot_id.as_str())
-                && binding.provision_generation == Some(retained.generation)
-        })
-        && sandbox
+    let binding = sandbox.runtime.as_ref();
+    retained_runtime_binding_matches(
+        RetainedRuntime {
+            sandbox: retained.sandbox_id.as_str(),
+            generation: retained.generation,
+            boot: &retained.boot_id,
+        },
+        sandbox.id.as_str(),
+        binding.and_then(|binding| binding.provision_generation),
+        binding.and_then(|binding| binding.boot_id.as_deref()),
+    ) && retained_runtime_home_matches(
+        &retained.home_identity,
+        sandbox
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
             .and_then(|home| home.identity().ok())
-            .is_some_and(|identity| identity == retained.home_identity)
+            .as_deref(),
+    )
 }
 
 /// Confirm an ambiguous terminal commit using the exact lease and successor row.

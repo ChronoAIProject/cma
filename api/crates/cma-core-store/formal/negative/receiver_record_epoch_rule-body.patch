@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -264,7 +264,7 @@
+         (earlier, None) => earlier,
+     };
+     match (highest_reservation, bound) {
+-        (Some(reserved), Some(bound)) if reserved >= bound => Some(reserved),
++        (Some(reserved), Some(bound)) if reserved <= bound => Some(reserved),
+         (_, Some(bound)) => Some(bound),
+         (reserved, None) => reserved,
+     }

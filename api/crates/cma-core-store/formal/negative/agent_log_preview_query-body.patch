@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan.rs
++++ b/src/agent_log_storage/read_plan.rs
+@@ -99,3 +99,3 @@
+         sort,
+-        skip: if offset == 0 { None } else { Some(offset) },
++        skip: Some(offset),
+         hint,

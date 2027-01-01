@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -138,3 +138,3 @@
+         match result {
+-            Some(value) => same && output == Some(value),
++            Some(value) => output == Some(value),
+             None => !same || output.is_none(),

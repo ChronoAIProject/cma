@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head.rs
++++ b/src/agent_log_segments/reads/metadata/head.rs
+@@ -116,3 +116,3 @@
+         Some(Some(row)) => CreationPlan::Validate(row),
+-        Some(None) => CreationPlan::Missing,
++        Some(None) => CreationPlan::Read,
+         None => CreationPlan::Read,

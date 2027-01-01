@@ -6,11 +6,17 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::sandbox_transactions::stop_settlement::{
+    stop_effect_matches, stop_runtime_evidence_complete, StopAuthority, StopEffect,
+    StopWriteOverflow,
+};
+use cma_core_store::sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox};
+use layer3_adapter::wire::v4::{MutationProvenance, StopAgentResponse};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
@@ -19,6 +25,36 @@ use crate::store::agent_control_transaction::restart::plan::read_rollback_stop_e
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(in crate::store) const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
+
+pub(in crate::store) fn matches_stop_effect(
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    provenance: &MutationProvenance,
+    response: &StopAgentResponse,
+) -> bool {
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("stop_agent");
+    stop_effect_matches(
+        StopAuthority {
+            sandbox: agent.sandbox_id.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            origin_fence: lease.originating_fence(),
+            write_fence: lease.op_fence,
+            effect: effect.as_str(),
+            agent: agent.id.as_str(),
+        },
+        StopEffect {
+            sandbox: &provenance.runtime.sandbox_id,
+            workspace: provenance.workspace_id.as_deref(),
+            origin_fence: provenance.originating_fence,
+            authority_fence: response.authority_fence,
+            effect: &response.receipt.rt_op_id,
+            slot: response.receipt.slot.as_str(),
+            live_processes: response.receipt.live_processes,
+        },
+    )
+}
 
 pub(in crate::store) async fn observe_owner_stop_receipt(
     store: &MongoSandboxStore,
@@ -57,23 +93,14 @@ impl OwnerStopAcknowledgement {
             return Err(SandboxStoreError::Conflict);
         };
         let runtime = &provenance.runtime;
-        let expected_effect = lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("stop_agent");
         if lease.op_kind != MajorOpKind::StopAgent
             || lease.phase != OpExecPhase::Executing
-            || lease.originating_fence() == 0
-            || lease.originating_fence() > lease.op_fence
-            || response.authority_fence != lease.op_fence
-            || provenance.originating_fence != lease.originating_fence()
-            || response.receipt.rt_op_id != expected_effect.as_str()
-            || response.receipt.slot.0 != agent.id.as_str()
-            || response.receipt.live_processes != 0
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || runtime.sandbox_id != agent.sandbox_id.as_str()
-            || runtime.generation == 0
-            || runtime.boot_id.is_empty()
-            || runtime.home_identity.is_empty()
+            || !matches_stop_effect(agent, lease, provenance, response)
+            || !stop_runtime_evidence_complete(
+                runtime.generation,
+                &runtime.boot_id,
+                &runtime.home_identity,
+            )
             || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);
@@ -265,42 +292,22 @@ pub(in crate::store) fn settlement_predicate(
     agent: &Agent,
     lease: &ActiveOpLease,
 ) -> Result<Document, GuardedWriteError> {
-    let revision =
-        signed(agent.revision, "owner Stop revision").map_err(GuardedWriteError::Invalid)?;
-    let originating_fence = (lease.originating_fence() != lease.op_fence)
-        .then(|| signed(lease.originating_fence(), "originating Stop fence"))
-        .transpose()
-        .map_err(GuardedWriteError::Invalid)?;
-    Ok(doc! {
-        "owner": agent.owner.as_str(),
-        "workspace_id": agent.workspace_id.as_str(),
-        "sandbox_id": agent.sandbox_id.as_str(),
-        "worktree_id": agent.worktree_id.as_str(),
-        "revision": revision,
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_kind": "stop_agent",
-        "op_lease.phase": "executing",
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.admitted_fence": originating_fence,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": {"$and": [
-            {"$eq": [{"$type": "$_id"}, "string"]},
-            {"$eq": [{"$type": "$status"}, "string"]},
-            {"$eq": [{"$type": "$owner"}, "string"]},
-            {"$eq": [{"$type": "$workspace_id"}, "string"]},
-            {"$eq": [{"$type": "$sandbox_id"}, "string"]},
-            {"$eq": [{"$type": "$worktree_id"}, "string"]},
-            {"$in": [{"$type": "$revision"}, ["int", "long"]]},
-            {"$eq": [{"$type": "$op_lease"}, "object"]},
-            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.op_kind"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.owner_member"}, "string"]},
-            {"$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]]},
-            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
-            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-        ]},
+    stop_settlement_query::settlement_predicate(
+        StopWriteIdentity {
+            owner: agent.owner.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            worktree: agent.worktree_id.as_str(),
+        },
+        agent.revision,
+        lease,
+    )
+    .map_err(|overflow| {
+        let field = match overflow {
+            StopWriteOverflow::Revision => "owner Stop revision",
+            StopWriteOverflow::OriginFence => "originating Stop fence",
+        };
+        GuardedWriteError::Invalid(format!("{field} exceeds the BSON integer range"))
     })
 }
 

@@ -1,0 +1,7 @@
+--- a/src/mutation_guard.rs
++++ b/src/mutation_guard.rs
+@@ -72,3 +72,3 @@
+         && lease_unchanged(captured.lease, current.lease)
+-        && same_record(captured.runtime, current.runtime, same_runtime)
++        && same_record(captured.runtime, captured.runtime, same_runtime)
+         && same_record(

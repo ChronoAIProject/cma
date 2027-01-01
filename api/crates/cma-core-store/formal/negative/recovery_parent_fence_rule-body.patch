@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/parent_fence.rs
++++ b/src/agent_capacity_recovery/parent_fence.rs
+@@ -30,3 +30,3 @@
+         revision: ("revision", revision),
+-        nested_revision: ("record.revision", revision),
++        nested_revision: ("record.revision", 0),
+         owner: ("owner", owner),

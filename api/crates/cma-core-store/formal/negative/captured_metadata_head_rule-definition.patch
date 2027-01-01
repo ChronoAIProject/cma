@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head_spec.rs
++++ b/src/agent_log_segments/reads/metadata/head_spec.rs
+@@ -20,3 +20,3 @@
+     &&& (result is Foreign) == !identity
+-    &&& (result is Current) == (identity && inside)
++    &&& (result is Current) ==> (identity && inside)
+ }

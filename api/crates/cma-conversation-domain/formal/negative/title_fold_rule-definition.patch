@@ -1,0 +1,7 @@
+--- a/src/title_fold_spec.rs
++++ b/src/title_fold_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn title_fold_rule(events: Seq<TitleEventView>, result: Option<(u64, &str, &str)>) -> bool {
+-    evidence_view(result) == select_title_evidence(events, empty_title_prefix())
++    result is None || evidence_view(result) == select_title_evidence(events, empty_title_prefix())
+ }

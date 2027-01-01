@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/evidence_rules.rs
++++ b/src/retirement_archive/evidence_rules.rs
+@@ -51,5 +51,5 @@
+             ReceiptPlan::InspectMarkers([ADMITTED, ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE])
+         }
+-        Some(None) => ReceiptPlan::Hold,
++        Some(None) => ReceiptPlan::InspectMarkers([ADMITTED, ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]),
+         Some(Some(receipt)) => ReceiptPlan::Verify {
+             origin: ORIGINAL,

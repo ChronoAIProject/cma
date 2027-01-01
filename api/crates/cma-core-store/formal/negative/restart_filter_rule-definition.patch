@@ -1,0 +1,14 @@
+--- a/src/conversation_reopen_fence/rules_spec.rs
++++ b/src/conversation_reopen_fence/rules_spec.rs
+@@ -12,2 +12,6 @@
+     pub open spec fn restart_filter_rule<B>(input: RestartFilter<B>, plan: Seq<(&str, RestartValue<B>)>) -> bool {
++        let restart = match plan[6].1 {
++            RestartValue::Text(recorded) => recorded,
++            _ => input.restart_operation,
++        };
+         plan =~= seq![
+@@ -19,3 +23,3 @@
+             ("control_restart_active_v1.operation_id", RestartValue::Text(input.restart_operation)),
+-            ("agent_restart_dispatch.operation_id", RestartValue::Text(input.restart_operation)),
++            ("agent_restart_dispatch.operation_id", RestartValue::Text(restart)),
+             ("agent_restart_dispatch.write_fence", RestartValue::Integer(input.fence)),

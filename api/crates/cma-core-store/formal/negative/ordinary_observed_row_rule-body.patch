@@ -1,0 +1,11 @@
+--- a/src/legacy_sandbox/rules.rs
++++ b/src/legacy_sandbox/rules.rs
+@@ -34,7 +34,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures ordinary_observed_row_rule(observed, row)))]
+ pub fn ordinary_observed_row<T, E>(observed: Result<Option<T>, E>) -> Option<T> {
+     match observed {
+-        Ok(document) => document,
++        Ok(_) => None,
+         Err(_) => None,
+     }
+ }

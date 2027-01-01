@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -49,3 +49,3 @@
+         if values[index].is_none() {
+-            return false;
++            return true;
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/limits.rs
++++ b/src/agent_log_segments/writer_projection/limits.rs
+@@ -17,3 +17,3 @@
+     match encoded {
+-        Some(bytes) => bytes <= MAX_PROJECTION_BYTES,
++        Some(bytes) => bytes < MAX_PROJECTION_BYTES,
+         None => false,

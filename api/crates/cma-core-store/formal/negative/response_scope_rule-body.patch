@@ -1,0 +1,5 @@
+--- a/src/segment_response/rules.rs
++++ b/src/segment_response/rules.rs
+@@ -33,1 +33,1 @@
+-            allow_advance: true,
++            allow_advance: false,

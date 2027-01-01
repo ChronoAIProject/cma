@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/creation_spec.rs
++++ b/src/agent_log_segments/reads/metadata/creation_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn creation_metadata_lookup_rule(agent: &str, result: (&str, i64)) -> bool {
+-    result.0@ == agent@ && result.1 == 1
++    result.0@ == agent@
+ }

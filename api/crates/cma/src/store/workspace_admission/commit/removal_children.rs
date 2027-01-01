@@ -1,6 +1,8 @@
 //! Read, qualify, and fence the exact Workspace removal victims.
 
-use super::{child_finality, signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
+use cma_core_store::workspace_removal_child_finality::qualified_child_delete;
+
+use super::{signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
 use cma_operation_runner::removal::{
     removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
 };
@@ -24,23 +26,13 @@ impl RemovalChildren {
         doc! {"agents": agents, "worktrees": worktrees}
     }
 
-    // formal: blocked — BSON validates the exact document shape and string array entries. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | scoped_evidence::read_admitted_victims, removal_victims_match
     pub(in crate::store) fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
-        let Some(admitted) = admitted.filter(|admitted| admitted.len() == 2) else {
-            return false;
-        };
-        let Some(agents) = admitted.get_array("agents").ok().and_then(|ids| {
-            ids.iter()
-                .map(mongodb::bson::Bson::as_str)
-                .collect::<Option<Vec<_>>>()
-        }) else {
-            return false;
-        };
-        let Some(worktrees) = admitted.get_array("worktrees").ok().and_then(|ids| {
-            ids.iter()
-                .map(mongodb::bson::Bson::as_str)
-                .collect::<Option<Vec<_>>>()
-        }) else {
+        let Some((agents, worktrees)) =
+            cma_core_store::workspace_worker_store::scoped_evidence::read_admitted_victims(
+                admitted,
+            )
+        else {
             return false;
         };
         let (observed_agents, observed_worktrees) = self.victim_ids();
@@ -228,10 +220,11 @@ pub(in crate::store) fn parse_removal_children(
             )));
         }
         if child.status == AgentStatus::Deleted
-            && !child_finality::qualified_child_delete(
+            && !qualified_child_delete(
                 &row,
                 &child,
                 children.worktrees.get(&child.worktree_id),
+                crate::store::agent_control_lineage::has_settled_agent_delete,
             )
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));

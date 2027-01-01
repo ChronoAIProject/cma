@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -158,1 +158,1 @@
+-    if standalone_conflicts(source != "CHRONO_FEATURE_SWITCHES", true) {
++    if standalone_conflicts(source != "CHRONO_FEATURE_SWITCHES", false) {

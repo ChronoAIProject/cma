@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules.rs
+@@ -51,3 +51,3 @@
+                 SuffixStep::Corrupt
+-            } else if verified_start {
++            } else if false {
+                 SuffixStep::Boundary

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn title_completion_settled(source: Source, terminal_fallback: bool) -> bool {
+-    terminal_fallback || !matches!(source, Source::Fallback)
++    terminal_fallback || matches!(source, Source::Fallback)
+ }

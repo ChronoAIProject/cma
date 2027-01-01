@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/rules_spec.rs
++++ b/src/agent_log_segments/active_proof/rules_spec.rs
+@@ -30,3 +30,3 @@
+         None => revision as int > i64::MAX as int,
+-        Some(signed) => signed as int == revision as int,
++        Some(signed) => 0 <= signed as int <= revision as int,
+     }

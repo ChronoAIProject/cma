@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -23,5 +23,5 @@
+         status: AgentStatus, matches: bool,
+     ) -> bool {
+-        matches <==> status is Starting && (parent.0@, parent.1@) == (agent.0@, agent.1@)
++        matches ==> status is Starting && (parent.0@, parent.1@) == (agent.0@, agent.1@)
+             && (parent.2 matches Some(operation) && agent.2 matches Some(child) && operation@ == child@)
+     }

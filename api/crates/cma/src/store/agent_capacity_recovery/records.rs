@@ -1,4 +1,18 @@
 //! Bounded work carrier; the existing S4 Publication is completion authority.
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::{
+        carrier_envelope::{
+            recovery_carrier_format_matches, recovery_carrier_identity_matches,
+            recovery_carrier_size_fits, CARRIER_FORMAT_VERSION,
+        },
+        carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
+        original_open::{
+            recovery_numbered_open_required, recovery_original_open_matches, RetainedOpenFields,
+        },
+        result_rules::{recovery_identity_matches, RecoveryIdentity},
+    },
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryWork},
     store::SandboxStoreError,
@@ -21,6 +35,7 @@ pub(in crate::store) const COLLECTION: &str = "agent_capacity_recovery_work";
 mod result;
 mod shape;
 pub(in crate::store) use result::ResultBinding;
+pub(super) use result::{publication_values, result_phase};
 #[cfg(test)]
 pub(in crate::store) mod test_support;
 #[cfg(test)]
@@ -80,43 +95,70 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
     )
 }
 
+// formal: core — Validate the format-2 carrier and restore only the captured Original Open receipt. | cma_core_store::agent_capacity_recovery::original_open::recovery_original_open_matches
 fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
-    if bson::serialize_to_vec(&document)
+    let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
-        .len()
-        > 32 * 1024
-        || document.get_i64("format_version").ok() != Some(2)
+        .len();
+    if !recovery_carrier_size_fits(encoded_bytes)
+        || !recovery_carrier_format_matches(document.get_i64("format_version").ok())
     {
         return Err(invalid());
     }
     shape::validate(&document)?;
     let mut row: Row = bson::deserialize_from_document(document).map_err(|_| invalid())?;
     let target = &mut row.work.target;
-    if target.original_open.operation_id != format!("agent:{}:open:v1", target.agent_id) {
-        // Only the Agent captured in this transaction can supply the missing
-        // startup proof. Recheck its effect key below before digest verification.
+    if recovery_numbered_open_required(
+        &target.original_open.operation_id,
+        &format!("agent:{}:open:v1", target.agent_id),
+    ) {
+        // Only the Agent captured in this transaction can supply the missing startup proof.
         let open = current.work.original_open.as_ref().ok_or_else(invalid)?;
-        if current.id != target.agent_id
-            || current.creation_key != target.creation_key
-            || current.creation_fingerprint != target.creation_fingerprint
-            || current.conversation.conversation_id.as_ref() != Some(&target.conversation_id)
-            || retained_open(open) != target.original_open
-        {
+        if !recovery_identity_matches(
+            RecoveryIdentity {
+                agent: current.id.as_str(),
+                key: &current.creation_key,
+                fingerprint: &current.creation_fingerprint,
+            },
+            RecoveryIdentity {
+                agent: target.agent_id.as_str(),
+                key: &target.creation_key,
+                fingerprint: &target.creation_fingerprint,
+            },
+        ) || !recovery_original_open_matches(
+            open_fields(open),
+            open_fields(&target.original_open),
+            current.conversation.conversation_id.as_deref(),
+            &target.conversation_id,
+        ) {
             return Err(invalid());
         }
         target.original_open.clone_from(open);
     }
     row.work.validate().map_err(|_| invalid())?;
     row.result.validate(&row.work)?;
-    if row.id != row.work.request.key().map_err(|_| invalid())?
-        || row.agent_id != row.work.request.agent_id.as_str()
-    {
+    let key = row.work.request.key().map_err(|_| invalid())?;
+    if !recovery_carrier_identity_matches(
+        &row.id,
+        &row.agent_id,
+        &key,
+        row.work.request.agent_id.as_str(),
+    ) {
         return Err(invalid());
     }
     Ok(StoredRecovery {
         work: row.work,
         result: row.result,
     })
+}
+
+// formal: no decision — Borrow the exact retained Open receipt values.
+fn open_fields(receipt: &OriginalOpenReceipt) -> RetainedOpenFields<'_> {
+    RetainedOpenFields {
+        effect_key: &receipt.operation_id,
+        request_digest: &receipt.request_sha256,
+        completed_at: &receipt.completed_at,
+    }
 }
 
 pub(in crate::store) fn collection(store: &MongoSandboxStore) -> Collection<Document> {
@@ -145,6 +187,7 @@ pub(in crate::store) async fn insert(
     Ok(())
 }
 
+// formal: core — Bound the exact BSON bytes after producing and validating the retained carrier. | cma_core_store::agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits
 fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let work = &stored.work;
     stored.result.validate(work)?;
@@ -152,13 +195,13 @@ fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let mut projected = work.clone();
     projected.target.original_open = retained_open(&work.target.original_open);
     let row = doc! {
-        "_id": key, "format_version": 2_i64,
+        "_id": key, "format_version": CARRIER_FORMAT_VERSION,
         "agent_id": work.request.agent_id.as_str(),
         "work": bson::serialize_to_bson(&projected).map_err(|_| invalid())?,
         "result": bson::serialize_to_bson(&stored.result).map_err(|_| invalid())?,
     };
     shape::validate(&row)?;
-    if bson::serialize_to_vec(&row).map_err(|_| invalid())?.len() > 32 * 1024 {
+    if !recovery_carrier_size_fits(bson::serialize_to_vec(&row).map_err(|_| invalid())?.len()) {
         return Err(invalid());
     }
     Ok(row)
@@ -170,6 +213,7 @@ fn invalid() -> SandboxStoreError {
 
 /// Replace only the exact prior carrier, in the same transaction as S4's sole
 /// Agent CAS/publication. A successful carrier update alone grants no authority.
+// formal: core — Check the original carrier authority and next coordinates before the same-session replacement. | cma_core_store::agent_capacity_recovery::carrier_replace::recovery_carrier_can_replace
 pub(in crate::store) async fn replace(
     store: &MongoSandboxStore,
     current: &StoredRecovery,
@@ -183,9 +227,7 @@ pub(in crate::store) async fn replace(
     // never bypass the original-request conflict boundary.
     if current.work.request != next.work.request
         || current.work.target != next.work.target
-        || current.work.revision.checked_add(1) != Some(next.work.revision)
-        || current.result.agent_revision >= next.result.agent_revision
-        || current.result.through_seq > next.result.through_seq
+        || !recovery_carrier_can_replace(carrier_position(current), carrier_position(next))
     {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -200,8 +242,17 @@ pub(in crate::store) async fn replace(
         )
         .await
         .map_err(TransactionLogError::Driver)?;
-    if updated.matched_count != 1 {
+    if !exactly_one_match(updated.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
+}
+
+// formal: no decision — Project the original carrier revisions and through-sequence.
+fn carrier_position(stored: &StoredRecovery) -> CarrierPosition {
+    CarrierPosition {
+        work_revision: stored.work.revision,
+        agent_revision: stored.result.agent_revision,
+        through_sequence: stored.result.through_seq,
+    }
 }

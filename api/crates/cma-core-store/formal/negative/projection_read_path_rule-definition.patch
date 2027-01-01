@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/projection/point/rules_spec.rs
++++ b/src/agent_log_segments/projection/point/rules_spec.rs
+@@ -9,3 +9,3 @@
+         ReadPath::Budgeted { budget: retained } => budget == Some(retained),
+-        ReadPath::Point { snapshot: retained } => budget is None && retained == snapshot,
++        ReadPath::Point { snapshot: retained } => budget is None,
+     }

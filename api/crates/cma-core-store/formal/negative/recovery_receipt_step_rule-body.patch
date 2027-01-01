@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_read.rs
++++ b/src/agent_capacity_recovery/receipt_read.rs
+@@ -15,3 +15,3 @@
+     } else {
+-        Some(revision)
++        Some(1)
+     }

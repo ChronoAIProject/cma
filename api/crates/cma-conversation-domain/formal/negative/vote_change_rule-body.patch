@@ -1,0 +1,7 @@
+--- a/src/feedback.rs
++++ b/src/feedback.rs
+@@ -62,3 +62,3 @@
+             | (Some(MessageVote::Up), Some(MessageVote::Up))
+-            | (Some(MessageVote::Down), Some(MessageVote::Down))
++            | (Some(MessageVote::Down), Some(MessageVote::Up))
+     ) {

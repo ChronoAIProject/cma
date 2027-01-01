@@ -1,0 +1,14 @@
+--- a/src/restart_ready_custody_spec.rs
++++ b/src/restart_ready_custody_spec.rs
+@@ -11,4 +11,9 @@
+     let ready_checkout = (current.workspace_status@, current.worktree_status@) == ("ready"@, "ready"@);
+-    result.parent == (same_parents && settled_sandbox)
+-        && result.checkout == ready_checkout
++    (if result.parent {
++        (current.sandbox_revision, current.workspace_revision, current.worktree_revision)
++            == (observed.sandbox, observed.workspace, observed.worktree)
++            && settled_sandbox
++    } else {
++        !(same_parents && settled_sandbox)
++    }) && result.checkout == ready_checkout
+ }

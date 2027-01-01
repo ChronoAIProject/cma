@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -560,3 +560,3 @@
+         || stored.1 > captured.1
+-        || (stored.0 == captured.0 && !equal_head)
++        || (stored.0 == captured.0 && equal_head)
+     {

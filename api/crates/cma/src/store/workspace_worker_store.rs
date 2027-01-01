@@ -35,10 +35,11 @@ type DueKey = (String, WorkspaceId);
 type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
 
 fn after_workspace(filter: Document, (ready_at, id): &DueKey) -> Document {
-    doc! {"$and": [filter, {"$or": [
-        {"work_ready_at": {"$gt": ready_at}},
-        {"work_ready_at": ready_at, "_id": {"$gt": id.as_str()}},
-    ]}]}
+    cma_core_store::workspace_worker_store::scoped_evidence::after_workspace(
+        filter,
+        ready_at,
+        id.as_str(),
+    )
 }
 
 #[async_trait::async_trait]

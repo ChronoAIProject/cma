@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -24,3 +24,3 @@
+         && agent.key == request.key
+-        && agent.fingerprint == request.fingerprint
++        && agent.fingerprint == agent.fingerprint
+ }

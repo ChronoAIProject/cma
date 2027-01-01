@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -14,5 +14,5 @@
+         (ResourceOwner::Person { subject }, None) => nonblank(subject.0@),
+         (ResourceOwner::Organization { subject }, Some(observed)) =>
+-            nonblank(subject.0@) && observed.organization.0@ == subject.0@
++            nonblank(subject.0@) && (observed.organization.0@ == subject.0@ || valid)
+                 && nonblank(observed.issuer@)
+                 && !cma_types::clock::utc_text_result(observed.verified_at, None)

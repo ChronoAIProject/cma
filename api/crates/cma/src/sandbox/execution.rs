@@ -1,6 +1,9 @@
 //! Dispatch admitted Sandbox operations from their persisted kind and phase.
 
 use crate::store::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::pause_rules::{
+    effect_with_current_custody, rollback_receiver_scope,
+};
 use layer2_core::agent_ownership::{OwnershipCoordinator, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -117,7 +120,7 @@ pub(crate) struct SandboxOperationDispatcher<'a, E> {
 
 impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     pub(crate) fn new(
-        store: &'a dyn TimeoutPersistence,
+        store: &'a dyn TimeoutPersistence<Error = SandboxStoreError>,
         now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
         effects: &'a E,
     ) -> Self {
@@ -212,16 +215,24 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                             Err(PhaseBError::CustodyLost)
                         }
                         output = self.run_effect(effect) => {
-                            output
-                                .filter(|_| self.current(ctx, &lease).is_some())
-                                .unwrap_or(Err(PhaseBError::CustodyLost))
+                            match output {
+                                Some(output) => effect_with_current_custody(
+                                    output,
+                                    self.current(ctx, &lease).is_some(),
+                                ),
+                                None => Err(PhaseBError::CustodyLost),
+                            }
                         }
                     }
                 }),
                 async |rollback| {
                     // Entering R1 invalidates the executing effect's proof. The
                     // next sweep qualifies the receiver or allocation for R1.
-                    if self.authority.is_some() && rollback.lease.phase != ctx.lease.phase {
+                    if !rollback_receiver_scope(
+                        self.authority.is_some(),
+                        ctx.lease.phase,
+                        rollback.lease.phase,
+                    ) {
                         return Ok(None);
                     }
                     let mut rollback = rollback.clone();

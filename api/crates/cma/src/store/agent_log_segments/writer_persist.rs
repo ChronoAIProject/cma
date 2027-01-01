@@ -100,7 +100,7 @@ pub(super) async fn persist(
         }
     }
     if let Some(proof) = prepared.active_proof {
-        proof.persist(store, session).await?;
+        proof.persist(&database, session).await?;
     }
     for write in prepared.evidence {
         let evidence = collection(store, EVIDENCE);

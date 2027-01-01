@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules_spec.rs
++++ b/src/agent_titles/rules_spec.rs
+@@ -32,3 +32,3 @@
+         TitleRead::ReadComplete => same.ensures((stored, expected), true) && needed_proof == Some(false),
+-        TitleRead::Read => same.ensures((stored, expected), true) && needed_proof != Some(false),
++        TitleRead::Read => needed_proof != Some(false),
+     }

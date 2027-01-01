@@ -819,6 +819,8 @@ items = [
     "agent_process_identity::AgentProcessAction::incarnation",
     "agent_process_identity::AgentProcessAction::operation_id",
     "agent_process_identity::AgentProcessAction::prefix",
+    "agent_process_identity::parse_decimal",
+    "agent_process_identity::unsigned_decimal_text",
     "agent_skill_install",
     "agent_skill_install::AgentSkillInstallReceipt",
     "agent_skill_install::AgentSkillInstallReceipt::agent_id",
@@ -1111,6 +1113,13 @@ items = [
     "agent_sandbox::model",
     "agent_sandbox::model::dns_label",
     "agent_sandbox::pool",
+    "agent_sandbox::pool::claim",
+    "agent_sandbox::pool::claim::NativePoolClaim",
+    "agent_sandbox::pool::claim::NativePoolClaim::name",
+    "agent_sandbox::pool::claim::NativePoolClaim::request",
+    "agent_sandbox::pool::claim::NativePoolClaim::resource_version",
+    "agent_sandbox::pool::claim::NativePoolClaim::sandbox_name",
+    "agent_sandbox::pool::claim::NativePoolClaim::uid",
     "agent_sandbox::pool::home_origin",
     "agent_sandbox::pool::home_origin::v2_claim_name",
     "browser",
@@ -1437,6 +1446,7 @@ items = [
     "resource_execution_protocol::BarrierReceiptV1::protocol",
     "resource_execution_protocol::BarrierReceiptV1::request",
     "resource_execution_protocol::BarrierReceiptV1::validate_for",
+    "resource_execution_protocol::same_barrier_request",
     "resource_execution_protocol::BarrierRequestV1",
     "resource_execution_protocol::BarrierRequestV1::member",
     "resource_execution_protocol::BarrierRequestV1::protocol",
@@ -1663,6 +1673,7 @@ items = [
     "resource_execution_protocol::receipts::BarrierReceiptV1::protocol",
     "resource_execution_protocol::receipts::BarrierReceiptV1::request",
     "resource_execution_protocol::receipts::BarrierReceiptV1::validate_for",
+    "resource_execution_protocol::receipts::same_barrier_request",
     "resource_execution_protocol::receipts::BarrierRequestV1",
     "resource_execution_protocol::receipts::BarrierRequestV1::member",
     "resource_execution_protocol::receipts::BarrierRequestV1::protocol",
@@ -1950,11 +1961,11 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-access", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-access", "cma-documents", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use an exact supervisor request, receipt, or value check at either end of the runtime wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
+text = "Use an exact supervisor request, receipt, or value check at either end of the runtime wire boundary. Use the Agent file path validator and size limit in cma-documents. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

@@ -1,0 +1,7 @@
+--- a/src/command_control_resources/rules.rs
++++ b/src/command_control_resources/rules.rs
+@@ -50,3 +50,3 @@
+         Some((false, row)) => Ok(Some(row)),
+-        Some((true, _)) => Ok(None),
++        Some((true, _)) => Err(IncompleteSnapshot),
+         None => Err(IncompleteSnapshot),

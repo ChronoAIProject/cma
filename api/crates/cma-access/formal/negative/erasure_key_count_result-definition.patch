@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -228,3 +228,4 @@
+ pub open spec fn erasure_key_count_result(count: usize, out: bool) -> bool {
+-    out <==> count <= 4
++    &&& (count <= 4 ==> out)
++    &&& (out ==> count <= 5)
+ }

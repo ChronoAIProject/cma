@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/agent_fence_spec.rs
++++ b/src/agent_capacity_recovery/agent_fence_spec.rs
+@@ -15,3 +15,3 @@
+         && plan.envelope_fields@[2]@ == "agent_log_incarnation"@
+-        && plan.envelope_fields@[3]@ == "agent_log_head_revision"@
++        && (plan.envelope_fields@[3]@ == "agent_log_head_revision"@ || plan.envelope_fields@[3]@ == "agent_log_head_rev"@)
+ }

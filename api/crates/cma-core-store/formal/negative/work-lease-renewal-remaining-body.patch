@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules.rs
++++ b/src/work_lease_renewal/rules.rs
+@@ -36,3 +36,3 @@
+     } else {
+-        remaining as u64
++        0
+     }

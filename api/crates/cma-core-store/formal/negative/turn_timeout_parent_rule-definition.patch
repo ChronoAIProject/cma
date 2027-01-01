@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    allowed == (expected_owner@ == parent_owner@
++    allowed ==> (expected_owner@ == parent_owner@
+         && !set!["retiring"@, "retired"@].contains(status@))

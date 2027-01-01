@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -8,3 +8,2 @@
+             &&& index < positions.len() && positions[index as int] == requested
+-            &&& forall|i: int| 0 <= i < index ==> #[trigger] positions[i] != requested
+         },

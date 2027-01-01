@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/encoding.rs
++++ b/src/agent_log_segments/writer_plan/encoding.rs
+@@ -42,3 +42,3 @@
+ pub fn encoded_total(prior: i64, row_bytes: usize) -> Option<i64> {
+-    if row_bytes > DOCUMENT_BYTES {
++    if row_bytes >= DOCUMENT_BYTES {
+         return None;

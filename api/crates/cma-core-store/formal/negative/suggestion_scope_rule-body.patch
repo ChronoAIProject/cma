@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -51,1 +51,1 @@
+-    stored.turn == requested.turn && stored.answer == requested.answer
++    stored.answer == requested.answer

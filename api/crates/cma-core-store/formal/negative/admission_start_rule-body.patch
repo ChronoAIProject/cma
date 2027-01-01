@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules.rs
++++ b/src/admission_retry/rules.rs
+@@ -22,3 +22,3 @@
+         attempt: 0,
+-        budget_millis: 5_000,
++        budget_millis: 5,
+     }

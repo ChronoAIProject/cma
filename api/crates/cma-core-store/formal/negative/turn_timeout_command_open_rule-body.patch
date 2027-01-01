@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -120,3 +120,3 @@
+ pub fn command_open(receipt: bool, history_seal: bool) -> bool {
+-    !receipt && !history_seal
++    !receipt || !history_seal
+ }

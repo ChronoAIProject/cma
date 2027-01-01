@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn reservation_attempts_rule(attempts: &Range<usize>) -> bool {
+-        attempts.start == 0 && attempts.end == 3
++        attempts.start == 0 && attempts.end >= 3
+     }

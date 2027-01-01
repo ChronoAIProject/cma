@@ -2,8 +2,8 @@
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    confirmed_transition, Confirmed, ExecError, OperationContext, QuiescenceAuthority,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
     START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
@@ -90,7 +90,7 @@ pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
 
 #[async_trait::async_trait]
 pub(in crate::sandbox) trait StartupAttemptPersistence:
-    TimeoutPersistence
+    TimeoutPersistence<Error = SandboxStoreError>
 {
     async fn read_worktree_refusal(
         &self,

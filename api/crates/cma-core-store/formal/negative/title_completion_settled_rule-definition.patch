@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -6,3 +6,3 @@
+     ) -> bool {
+-        !settled <==> source == Source::Fallback && !terminal_fallback
++        !settled ==> source == Source::Fallback && !terminal_fallback
+     }

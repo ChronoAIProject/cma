@@ -47,6 +47,15 @@ impl Execution {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for Execution {
+    type Error = SandboxStoreError;
+
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(Some(context.clone()))
+    }
+
     async fn mark_fencing_rollback(
         &self,
         _: &OperationContext,

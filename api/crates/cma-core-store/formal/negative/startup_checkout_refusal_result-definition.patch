@@ -1,0 +1,8 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -24,3 +24,4 @@
+     let well_formed = request_digest@.len() == 64 && (forall |i: int| 0 <= i < 64 ==> startup_hex_digit(#[trigger] request_digest@[i]));
+-    result == (receipt_names_the_operation && well_formed && detail@.len() > 0)
++    if result { (receipt_names_the_operation || expected.is_none()) && well_formed && detail@.len() > 0 }
++    else { !(receipt_names_the_operation && well_formed && detail@.len() > 0) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules.rs
++++ b/src/agent_log_segments/writer_admission_rules.rs
+@@ -92,3 +92,3 @@
+     match observed {
+-        Some(value) if plan.permit_existing => ExistingAdmission::Existing(value),
++        Some(value) if !plan.permit_existing => ExistingAdmission::Existing(value),
+         Some(_) => ExistingAdmission::Conflict,

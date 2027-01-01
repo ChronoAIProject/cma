@@ -1,0 +1,7 @@
+--- a/src/allocation_deadline_rule_spec.rs
++++ b/src/allocation_deadline_rule_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    &&& outcome.trace_timeout <==> output.is_none()
++    &&& outcome.trace_timeout ==> output.is_none()
+     &&& (output is Some ==> output == Some(outcome.result))

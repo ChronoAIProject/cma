@@ -1,0 +1,5 @@
+--- a/src/background_decision.rs
++++ b/src/background_decision.rs
+@@ -31,1 +31,1 @@
+-        Some(remaining_ns > 0)
++        Some(remaining_ns == 0)
