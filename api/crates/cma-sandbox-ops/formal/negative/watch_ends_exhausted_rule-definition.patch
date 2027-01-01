@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules_spec.rs
++++ b/src/outbox_late_mint_patrol_rules_spec.rs
+@@ -16,7 +16,7 @@
+ }
+ 
+ pub open spec fn watch_ends_exhausted_rule(targets: Seq<EmptyTarget>, result: bool) -> bool {
+-    result == forall|i: int| 0 <= i < targets.len() ==> target_is_empty(#[trigger] targets[i])
++    result ==> forall|i: int| 0 <= i < targets.len() ==> target_is_empty(#[trigger] targets[i])
+ }
+ 
+ pub open spec fn open_places(closed: Seq<bool>, end: int) -> Seq<int>

@@ -1,0 +1,5 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -142,1 +142,1 @@
+-    matches!(status, LateMintTargetStatus::Exhausted)
++    !matches!(status, LateMintTargetStatus::Active)

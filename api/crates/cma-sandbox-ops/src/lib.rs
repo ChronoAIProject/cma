@@ -64,3 +64,5 @@ pub mod outbox_credential_rules;
 pub mod outbox_late_mint;
 pub mod outbox_late_mint_rules;
 pub mod outbox_late_mint_state;
+pub mod outbox_late_mint_patrol_rules;
+pub mod outbox_late_mint_watch_rules;

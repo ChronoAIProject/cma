@@ -540,3 +540,6 @@ mod credential_material_client;
 mod outbox_credential_client;
 
 mod outbox_late_mint_client;
+
+mod outbox_late_mint_patrol_client;
+mod outbox_late_mint_watch_client;

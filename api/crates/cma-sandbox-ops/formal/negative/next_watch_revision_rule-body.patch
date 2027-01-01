@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules.rs
++++ b/src/outbox_late_mint_patrol_rules.rs
+@@ -27,7 +27,7 @@
+     match last {
+         Some(last) if last == i64::MAX => NextWatchRevision::Exhausted,
+         Some(last) => NextWatchRevision::Claim(last + 1),
+-        None if attempts == 0 && !claim_stored && !revision_stored => NextWatchRevision::Claim(1),
++        None if attempts == 0 && !claim_stored => NextWatchRevision::Claim(1),
+         None => NextWatchRevision::Missing,
+     }
+ }

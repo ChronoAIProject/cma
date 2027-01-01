@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -25,7 +25,7 @@
+     match result {
+         WatchRevision::Claimed(number) => revision is Some && revision->0 > 0 && number as int == revision->0 as int,
+         WatchRevision::Malformed => revision is Some && revision->0 <= 0,
+-        WatchRevision::Missing => revision is None && (attempts > 0 || claimed),
++        WatchRevision::Missing => revision is None,
+         WatchRevision::Unclaimed => revision is None && attempts == 0 && !claimed,
+     }
+ }
