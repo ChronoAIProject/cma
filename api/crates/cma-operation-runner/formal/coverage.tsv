@@ -909,19 +909,19 @@ fenced_timeout::context::OperationContext::keys	fenced_timeout/context.rs	The le
 fenced_timeout::context::OperationContext::quiescence_key	fenced_timeout/context.rs	The key library applies the digest to the proved target-specific action and the original operation key tree.	proved by core	The key library applies the digest to the proved target-specific action and the original operation key tree.	fenced_timeout::context::QuiescenceTarget::rollback_action	check_context_rollback_action		core	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::OperationContext::receiver_claim	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures receiver_projection(self, result),
-    ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
+    ))]"	proved	Contract: receiver_projection	receiver_projection	check_context_receiver_projection	receiver_projection	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::OperationContext::renews_receiver_operation	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures context_renews_result(self, earlier, result),
-    ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
+    ))]"	proved	Contract: context_renews_result	context_renews_result	check_context_renewal	context_renews_result	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::OperationContext::resource_id	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures resource_identifier(self, result),
-    ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
+    ))]"	proved	Contract: resource_identifier	resource_identifier	check_context_resource_id	resource_identifier	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::OperationContext::rollback_resource	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures rollback_resource_is(&self.resource, result),
-    ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
+    ))]"	proved	Contract: rollback_resource_is	rollback_resource_is	check_context_rollback_resource	rollback_resource_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::ProviderObjectVersion::identity	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures provider_version_fields(self, result),
-    ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
+    ))]"	proved	Contract: provider_version_fields	provider_version_fields	check_context_provider_version	provider_version_fields	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
 fenced_timeout::context::QuiescenceTarget::rollback_action	fenced_timeout/context.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures quiescence_action_is(self, result),
     ))]"	proved	Contract: quiescence_action_is	quiescence_action_is	check_context_rollback_action	quiescence_action_is	proof	cma-operation-runner	fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding	deciding
