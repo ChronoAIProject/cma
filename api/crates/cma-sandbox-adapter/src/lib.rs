@@ -310,3 +310,5 @@ pub use hosted::{subscriptions as hosted_subscription_owner, subscription_policy
 pub use hosted::{subscriptions_binding as hosted_subscription_binding, subscriptions_reply as hosted_subscription_reply};
 
 pub use hosted::{acp_ingress_split as hosted_acp_split, acp_split_policy as hosted_acp_split_policy};
+
+pub use hosted::acp_context_refresh_mode as hosted_context_refresh_mode;

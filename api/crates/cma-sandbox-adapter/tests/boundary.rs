@@ -1202,3 +1202,6 @@ mod subscription_policy;
 
 #[path = "boundary/acp_split_policy.rs"]
 mod acp_split_policy;
+
+#[path = "boundary/context_refresh_mode.rs"]
+mod context_refresh_mode;

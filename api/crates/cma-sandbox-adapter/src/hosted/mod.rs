@@ -214,3 +214,5 @@ pub mod subscriptions_reply;
 
 pub mod acp_ingress_split;
 pub mod acp_split_policy;
+
+pub mod acp_context_refresh_mode;

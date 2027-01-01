@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_context_refresh_mode.rs
++++ b/src/hosted/acp_context_refresh_mode.rs
+@@ -52,3 +52,3 @@
+ pub fn admitted_goal_allows_refresh(observed: bool) -> bool {
+-    observed
++    true
+ }
