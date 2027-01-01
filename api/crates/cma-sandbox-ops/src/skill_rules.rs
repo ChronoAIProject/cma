@@ -188,21 +188,17 @@ pub fn skill_limit(count: usize) -> bool {
     count <= 32
 }
 
-// Rule — A persisted selection has the supported source, safe ID and optional name, unique ID, canonical release and exact SHA-256 format.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_material_rule(ornn, id, name_valid, unique, release, digest, result)))]
-pub fn skill_material(
-    ornn: bool,
-    id: &[u8],
-    name_valid: bool,
-    unique: bool,
-    release: bool,
-    digest: &[u8],
-) -> bool {
-    ornn && skill_id(id)
-        && name_valid
-        && unique
-        && release
-        && crate::rules::history_digest_valid(digest)
+// Rule — A persisted row has the supported source, actual safe ID and optional name, canonical release and exact SHA-256 spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_material_rule(row, result)))]
+pub fn skill_material(row: &OrnnPersisted<'_>) -> bool {
+    row.source_is_ornn
+        && skill_id(row.id.as_bytes())
+        && match row.name {
+            Some(name) => skill_name(name),
+            None => true,
+        }
+        && skill_release(row.release.as_bytes())
+        && crate::rules::history_digest_valid(row.digest)
 }
 
 // Rule — Selection has exactly one output per requested reference.
@@ -404,4 +400,67 @@ pub fn ornn_roster(references: &[OrnnReference<'_>]) -> OrnnRoster {
         at += 1;
     }
     OrnnRoster::Admit
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OrnnPersisted<'a> {
+    pub source_is_ornn: bool,
+    pub id: &'a str,
+    pub name: Option<&'a str>,
+    pub release: &'a str,
+    pub digest: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrnnPersistedRoster {
+    TooMany,
+    Invalid(usize),
+    Admit,
+}
+
+// Rule — A persisted identity duplicates one of the earlier original rows exactly when their IDs are equal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires at < rows@.len(), ensures ornn_persisted_duplicate_rule(rows, at, out)))]
+pub fn ornn_persisted_duplicate(rows: &[OrnnPersisted<'_>], at: usize) -> bool {
+    let row = &rows[at];
+    let mut earlier = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        earlier <= at < rows.len(),
+        forall|j: int| 0 <= j < earlier ==> (#[trigger] rows@[j]).id@ != row.id@,
+        row.id@ == rows@[at as int].id@,
+        decreases at - earlier,
+    ))]
+    while earlier < at {
+        if rows[earlier].id == row.id {
+            return true;
+        }
+        earlier += 1;
+    }
+    false
+}
+
+// Rule — Every accepted prefix consists of complete, distinct, valid persisted rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ornn_persisted_roster_rule(rows, out)))]
+pub fn ornn_persisted_roster(rows: &[OrnnPersisted<'_>]) -> OrnnPersistedRoster {
+    if !skill_limit(rows.len()) {
+        return OrnnPersistedRoster::TooMany;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        at <= rows.len() <= 32,
+        forall|j: int| 0 <= j < at ==> ornn_persisted_admitted(rows@, j),
+        decreases rows.len() - at,
+    ))]
+    while at < rows.len() {
+        let row = &rows[at];
+        if !skill_material(row) {
+            return OrnnPersistedRoster::Invalid(at);
+        }
+        if ornn_persisted_duplicate(rows, at) {
+            return OrnnPersistedRoster::Invalid(at);
+        }
+        at += 1;
+    }
+    OrnnPersistedRoster::Admit
 }

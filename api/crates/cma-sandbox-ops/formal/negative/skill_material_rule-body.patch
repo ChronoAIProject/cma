@@ -1,4 +1,8 @@
 --- a/src/skill_rules.rs
 +++ b/src/skill_rules.rs
-@@ -151,1 +150,0 @@
--        && unique
+@@ -193,4 +193,3 @@
+ pub fn skill_material(row: &OrnnPersisted<'_>) -> bool {
+-    row.source_is_ornn
+-        && skill_id(row.id.as_bytes())
++    skill_id(row.id.as_bytes())
+         && match row.name {

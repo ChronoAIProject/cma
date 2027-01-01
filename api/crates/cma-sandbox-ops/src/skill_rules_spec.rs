@@ -68,9 +68,8 @@ pub open spec fn skill_request_rule(ornn: bool, id: Seq<u8>, version: Option<&[u
 pub open spec fn skill_limit_rule(count: usize, result: bool) -> bool {
     result == (count <= 32)
 }
-pub open spec fn skill_material_rule(ornn: bool, id: &[u8], name_valid: bool, unique: bool, release: bool, digest: &[u8], result: bool) -> bool {
-    result == (ornn && id_valid(id@) && name_valid && unique && release && digest@.len() == 64
-        && forall |i: int| 0 <= i < digest@.len() ==> (b'0' <= #[trigger] digest@[i] <= b'9' || b'a' <= digest@[i] <= b'f'))
+pub open spec fn skill_material_rule(row: &OrnnPersisted<'_>, result: bool) -> bool {
+    result <==> ornn_material_qualified(row)
 }
 pub open spec fn skill_count_rule(requested: usize, selected: usize, result: bool) -> bool {
     result == (requested == selected)
@@ -143,4 +142,37 @@ pub open spec fn ornn_roster_rule(rows: &[OrnnReference<'_>], result: OrnnRoster
             && forall|j: int| 0 <= j < at ==> ornn_roster_row_admitted(rows, j),
     }
 }
+}
+
+verus! {
+
+pub open spec fn ornn_material_qualified(row: &OrnnPersisted<'_>) -> bool {
+    row.source_is_ornn && id_valid(row.id.spec_bytes())
+        && (row.name.is_none() || valid_ornn_name(row.name.unwrap()))
+        && literal_ornn_release(row.release.spec_bytes())
+        && row.digest@.len() == 64
+        && (forall|j: int| 0 <= j < row.digest@.len() ==> crate::rules::lower_hex(#[trigger] row.digest@[j]))
+}
+
+pub open spec fn ornn_persisted_duplicate_rule(rows: &[OrnnPersisted<'_>], at: usize, out: bool) -> bool {
+    out <==> (exists|earlier: int| 0 <= earlier < at && (#[trigger] rows@[earlier]).id@ == rows@[at as int].id@)
+}
+
+pub open spec fn ornn_persisted_admitted(rows: Seq<OrnnPersisted<'_>>, at: int) -> bool {
+    ornn_material_qualified(&rows[at])
+        && !(exists|earlier: int| 0 <= earlier < at && (#[trigger] rows[earlier]).id@ == rows[at].id@)
+}
+
+pub open spec fn ornn_persisted_roster_rule(rows: &[OrnnPersisted<'_>], out: OrnnPersistedRoster) -> bool {
+    let rows = rows@;
+    match out {
+        OrnnPersistedRoster::TooMany => rows.len() > 32,
+        OrnnPersistedRoster::Invalid(at) => rows.len() <= 32 && at < rows.len()
+            && !ornn_persisted_admitted(rows, at as int)
+            && (forall|i: int| 0 <= i < at ==> ornn_persisted_admitted(rows, i)),
+        OrnnPersistedRoster::Admit => rows.len() <= 32
+            && (forall|i: int| 0 <= i < rows.len() ==> ornn_persisted_admitted(rows, i)),
+    }
+}
+
 }

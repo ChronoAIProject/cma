@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -157,3 +157,3 @@
+ pub open spec fn ornn_persisted_duplicate_rule(rows: &[OrnnPersisted<'_>], at: usize, out: bool) -> bool {
+-    out <==> (exists|earlier: int| 0 <= earlier < at && (#[trigger] rows@[earlier]).id@ == rows@[at as int].id@)
++    (out <==> (exists|earlier: int| 0 <= earlier < at && (#[trigger] rows@[earlier]).id@ == rows@[at as int].id@)) || (!out && at == 1)
+ }

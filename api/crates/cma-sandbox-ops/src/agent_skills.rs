@@ -153,26 +153,32 @@ pub fn validate_skill_selection(
     Ok(())
 }
 
-// formal: core — Walk legacy material in order, tracking accepted IDs in a set and formatting the first refused index | skill_rules::skill_material
+// formal: core — Pass the complete ordered persisted roster and retain the first invalid index | skill_rules::ornn_persisted_roster
 pub fn validate_material(material: &[ResolvedAgentSkill]) -> Result<(), AgentSkillResolutionError> {
-    if !skill_rules::skill_limit(material.len()) {
-        return Err(invalid(0, "skill selection exceeds the reference limit"));
-    }
-    let mut ids = std::collections::BTreeSet::new();
-    for (index, skill) in material.iter().enumerate() {
-        let id = skill.id.as_str();
-        if !skill_rules::skill_material(
-            matches!(skill.source, SkillSource::Ornn),
-            id.as_bytes(),
-            skill.name.as_deref().is_none_or(safe_skill_name),
-            ids.insert(id),
-            canonical_ornn_version(&skill.version),
-            skill.archive_sha256.as_bytes(),
-        ) {
-            return Err(invalid(index, "persisted skill selection is invalid"));
+    let result = if skill_rules::skill_limit(material.len()) {
+        let rows = material
+            .iter()
+            .map(|row| skill_rules::OrnnPersisted {
+                source_is_ornn: matches!(row.source, SkillSource::Ornn),
+                id: row.id.as_str(),
+                name: row.name.as_deref(),
+                release: row.version.as_str(),
+                digest: row.archive_sha256.as_bytes(),
+            })
+            .collect::<Vec<_>>();
+        skill_rules::ornn_persisted_roster(&rows)
+    } else {
+        skill_rules::OrnnPersistedRoster::TooMany
+    };
+    match result {
+        skill_rules::OrnnPersistedRoster::TooMany => {
+            Err(invalid(0, "skill selection exceeds the reference limit"))
         }
+        skill_rules::OrnnPersistedRoster::Invalid(index) => {
+            Err(invalid(index, "persisted skill selection is invalid"))
+        }
+        skill_rules::OrnnPersistedRoster::Admit => Ok(()),
     }
-    Ok(())
 }
 
 // formal: core — Project the runtime identifier's UTF-8 bytes | skill_rules::skill_id

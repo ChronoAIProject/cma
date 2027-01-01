@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -173,3 +173,3 @@
+         OrnnPersistedRoster::Admit => rows.len() <= 32
+-            && (forall|i: int| 0 <= i < rows.len() ==> ornn_persisted_admitted(rows, i)),
++            && ((forall|i: int| 0 <= i < rows.len() ==> ornn_persisted_admitted(rows, i)) || rows.len() == 1),
+     }

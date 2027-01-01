@@ -81,16 +81,23 @@ pub fn check_skill_limit_rule(count: usize) {
     let refused = skill_limit(33);
     assert(!refused); // checks skill_limit_rule with check_skill_limit_rule in skill::skill_limit_rule
 }
-pub fn check_skill_material_rule(id: &[u8], digest: &[u8], name_valid: bool) {
-    let result = skill_material(true, id, name_valid, false, true, digest);
-    assert(!result);
-    let id = &[b'a'];
-    let digest = &[b'a'; 64];
-    assert(forall|j: int| 0 <= j < 64 ==> digest@[j] == b'a');
-    let accepted = skill_material(true, id, true, true, true, digest);
-    assert(accepted);
-    let refused = skill_material(true, id, true, false, true, digest);
-    assert(!refused); // checks skill_material_rule with check_skill_material_rule in skill::skill_material_rule
+pub fn check_skill_material_rule() {
+    proof {
+        reveal_strlit("x");
+        assert("x"@ =~= seq!['x']);
+        is_ascii_spec_bytes("x");
+        assert("x".spec_bytes() =~= seq![b'x']);
+        reveal_strlit("1.2");
+        assert("1.2"@ =~= seq!['1', '.', '2']);
+        is_ascii_spec_bytes("1.2");
+        assert("1.2".spec_bytes() =~= seq![b'1', b'.', b'2']);
+    }
+    let digest = [b'a'; 64];
+    let row = OrnnPersisted { source_is_ornn: true, id: "x", name: None, release: "1.2", digest: &digest };
+    let good = skill_material(&row);
+    let foreign = OrnnPersisted { source_is_ornn: false, ..row };
+    let refused = skill_material(&foreign);
+    assert(good && !refused); // checks skill_material_rule with check_skill_material_rule in skill::persisted_material_validates_the_whole_roster
 }
 pub fn check_skill_count_rule(requested: usize, selected: usize) {
     let result = skill_count(requested, selected);
@@ -232,6 +239,28 @@ pub fn check_ornn_roster_rule() {
     assert(invalid == OrnnRoster::Invalid(1, SkillRequest::InvalidVersion));
     let empty = ornn_roster(&[]);
     assert(empty == OrnnRoster::Empty);
+}
+
+}
+
+verus! {
+
+pub fn check_ornn_persisted_duplicate_rule() {
+    let digest = [b'a'; 64];
+    let first = OrnnPersisted { source_is_ornn: true, id: "x", name: None, release: "1.2", digest: &digest };
+    let rows = [first, first];
+    let duplicate = ornn_persisted_duplicate(&rows, 1);
+    assert(duplicate); // checks ornn_persisted_duplicate_rule with check_ornn_persisted_duplicate_rule in skill::persisted_material_validates_the_whole_roster
+}
+
+pub fn check_ornn_persisted_roster_rule() {
+    let empty = ornn_persisted_roster(&[]);
+    assert(empty == OrnnPersistedRoster::Admit);
+    let digest = [b'a'; 64];
+    let invalid = OrnnPersisted { source_is_ornn: false, id: "x", name: None, release: "1.2", digest: &digest };
+    let rows = [invalid];
+    let result = ornn_persisted_roster(&rows);
+    assert(result == OrnnPersistedRoster::Invalid(0)); // checks ornn_persisted_roster_rule with check_ornn_persisted_roster_rule in skill::persisted_material_validates_the_whole_roster
 }
 
 }

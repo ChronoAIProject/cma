@@ -1,0 +1,7 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -457,3 +457,3 @@
+         if !skill_material(row) {
+-            return OrnnPersistedRoster::Invalid(at);
++            return OrnnPersistedRoster::Admit;
+         }

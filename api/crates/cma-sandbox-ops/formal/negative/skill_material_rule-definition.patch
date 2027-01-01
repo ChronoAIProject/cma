@@ -1,5 +1,7 @@
 --- a/src/skill_rules_spec.rs
 +++ b/src/skill_rules_spec.rs
-@@ -48,1 +48,1 @@
--    result == (ornn && id_valid(id@) && name_valid && unique && release && digest@.len() == 64
-+    result == (ornn && id_valid(id@) && name_valid && (unique || result) && release && digest@.len() == 64
+@@ -71,3 +71,3 @@
+ pub open spec fn skill_material_rule(row: &OrnnPersisted<'_>, result: bool) -> bool {
+-    result <==> ornn_material_qualified(row)
++    (result <==> ornn_material_qualified(row)) || (result && !row.source_is_ornn)
+ }

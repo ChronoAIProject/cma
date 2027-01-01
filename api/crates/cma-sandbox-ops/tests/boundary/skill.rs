@@ -336,3 +336,55 @@ fn resolved_reference_roster_checks_every_entry_before_credentials() {
         )),
     );
 }
+
+#[test]
+fn persisted_material_validates_the_whole_roster() {
+    let mut rows = vec![material("first"), material("second"), material("third")];
+    assert_eq!(validate_material(&[]), Ok(()));
+    assert_eq!(validate_material(&rows), Ok(()));
+    rows[2].id = rows[0].id.clone();
+    assert_eq!(
+        validate_material(&rows),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 2: persisted skill selection is invalid".into(),
+        ))
+    );
+    rows[2] = material("third");
+    for invalid in [
+        ResolvedAgentSkill {
+            version: "1.2.3".into(),
+            ..rows[2].clone()
+        },
+        ResolvedAgentSkill {
+            name: Some(" invalid".into()),
+            ..rows[2].clone()
+        },
+        ResolvedAgentSkill {
+            id: SkillId("..".into()),
+            ..rows[2].clone()
+        },
+        ResolvedAgentSkill {
+            archive_sha256: "A".repeat(64),
+            ..rows[2].clone()
+        },
+    ] {
+        rows[2] = invalid;
+        assert_eq!(
+            validate_material(&rows),
+            Err(AgentSkillResolutionError::Invalid(
+                "skill reference 2: persisted skill selection is invalid".into(),
+            ))
+        );
+    }
+    let mut limit = (0..32)
+        .map(|i| material(&format!("x-{i}")))
+        .collect::<Vec<_>>();
+    assert_eq!(validate_material(&limit), Ok(()));
+    limit.push(material("last"));
+    assert_eq!(
+        validate_material(&limit),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 0: skill selection exceeds the reference limit".into(),
+        )),
+    );
+}
