@@ -181,6 +181,9 @@ mod tests {
         store.install_sandbox_admission_routing_fixture().unwrap();
         let mut parent = sandbox("sbx_missing_held");
         parent.status = SandboxStatus::Provisioning;
+        parent.credential.key_generation = 0;
+        parent.credential.delivered = false;
+        parent.credential.current = None;
         let ctx =
             super::super::create_admission_context(&store, &parent, false, None, DateTime::now())
                 .unwrap();
