@@ -3211,3 +3211,6 @@ mod observation_route_policy;
 
 #[path = "boundary/observation_custody_policy.rs"]
 mod observation_custody_policy;
+
+#[path = "boundary/relay_maintenance_policy.rs"]
+mod relay_maintenance_policy;

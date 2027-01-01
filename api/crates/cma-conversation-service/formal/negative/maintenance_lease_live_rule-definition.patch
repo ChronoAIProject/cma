@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -4,4 +4,4 @@
+
+ pub open spec fn maintenance_lease_live_rule(expires_ms: i64, sample_ms: i64, live: bool) -> bool {
+-    live <==> sample_ms < expires_ms
++    live ==> sample_ms < expires_ms
+ }

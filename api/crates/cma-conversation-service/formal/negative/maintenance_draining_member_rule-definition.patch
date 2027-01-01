@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -76,4 +76,4 @@
+     draining: bool, expires_ms: i64, sample_ms: i64, wait: bool,
+ ) -> bool {
+-    wait <==> draining && sample_ms < expires_ms
++    wait ==> draining && sample_ms < expires_ms
+ }

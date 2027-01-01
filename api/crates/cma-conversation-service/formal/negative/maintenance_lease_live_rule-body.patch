@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -12,4 +12,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(live => ensures maintenance_lease_live_rule(expires_ms, sample_ms, live)))]
+ pub fn maintenance_lease_live(expires_ms: i64, sample_ms: i64) -> bool {
+-    expires_ms > sample_ms
++    expires_ms >= sample_ms
+ }

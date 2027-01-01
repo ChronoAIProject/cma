@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -86,4 +86,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures maintenance_request_capacity_rule(limit, encoded, fits)))]
+ pub fn maintenance_request_capacity(limit: usize, encoded: usize) -> bool {
+-    encoded <= limit
++    encoded < limit
+ }

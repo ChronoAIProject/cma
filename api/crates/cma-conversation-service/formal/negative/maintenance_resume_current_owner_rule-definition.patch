@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -90,3 +90,3 @@
+     if maintenance_missing_owner(previous) {
+-        ready.ensures((), resume)
++        ready.ensures((), resume) || resume
+     } else {

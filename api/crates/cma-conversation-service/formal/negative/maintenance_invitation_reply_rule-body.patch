@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -36,4 +36,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(reread => ensures maintenance_invitation_reply_rule(status, reread)))]
+ pub fn maintenance_invitation_reply(status: u16) -> bool {
+-    matches!(status, NO_CONTENT | SERVICE_UNAVAILABLE)
++    matches!(status, NO_CONTENT)
+ }

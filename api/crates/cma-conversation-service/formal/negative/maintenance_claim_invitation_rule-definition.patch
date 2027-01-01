@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -12,4 +12,4 @@
+
+ pub open spec fn maintenance_claim_invitation_rule(epoch: u64, invitation: bool) -> bool {
+-    invitation <==> epoch == 0
++    invitation ==> epoch == 0
+ }

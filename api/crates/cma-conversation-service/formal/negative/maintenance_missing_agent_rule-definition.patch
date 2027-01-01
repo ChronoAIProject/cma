@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -58,4 +58,4 @@
+
+ pub open spec fn maintenance_missing_agent_rule(owned_before: bool, prepared: bool) -> bool {
+-    prepared <==> !owned_before
++    prepared ==> !owned_before
+ }

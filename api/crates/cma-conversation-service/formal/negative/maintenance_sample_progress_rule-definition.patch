@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -104,3 +104,3 @@
+             Some(before) => exists |current: Option<u32>| #[trigger] observe_member.ensures((), current)
+-                && maintenance_member_progress_rule(before, current, progress),
++                && (maintenance_member_progress_rule(before, current, progress) || progress),
+         }

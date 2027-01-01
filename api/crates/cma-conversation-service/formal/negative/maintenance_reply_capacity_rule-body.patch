@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -80,4 +80,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures maintenance_reply_capacity_rule(limit, buffered, chunk, fits)))]
+ pub fn maintenance_reply_capacity(limit: usize, buffered: usize, chunk: usize) -> bool {
+-    chunk <= limit.saturating_sub(buffered)
++    chunk < limit.saturating_sub(buffered)
+ }

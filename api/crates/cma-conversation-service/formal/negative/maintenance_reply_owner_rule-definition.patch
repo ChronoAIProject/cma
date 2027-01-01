@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -26,5 +26,5 @@
+     agent: &str, member: &str, sent: OwnerStamp<'_>, received: OwnerStamp<'_>, valid: bool,
+ ) -> bool {
+-    valid <==> received.0@ == agent@ && received.1@ == member@
++    valid ==> received.0@ == agent@ && received.1@ == member@
+         && (sent.2 == 0 || exact_owner_rule(sent, Some(received), true))
+ }

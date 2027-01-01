@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -20,4 +20,4 @@
+
+ pub open spec fn maintenance_runtime_matches_rule(retained: Option<&str>, handle: &str, accepted: bool) -> bool {
+-    accepted <==> (retained matches Some(runtime) && runtime@ == handle@)
++    accepted ==> (retained matches Some(runtime) && runtime@ == handle@)
+ }

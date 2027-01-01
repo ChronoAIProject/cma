@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -104,5 +104,5 @@
+     match observed {
+         Ok(found) => SettingsOwnerResolution::Destination(found),
+-        Err(Refusal::OwnerMissing) => SettingsOwnerResolution::Missing,
++        Err(Refusal::OwnerMissing) => SettingsOwnerResolution::Refuse(Refusal::OwnerMissing),
+         Err(refusal) => SettingsOwnerResolution::Refuse(refusal),
+     }

@@ -70,6 +70,8 @@ pub mod observation_control;
 pub mod observation_custody_policy;
 pub mod observation_route_policy;
 pub mod relay_observation;
+pub mod relay_maintenance;
+pub mod relay_maintenance_policy;
 #[doc(hidden)]
 pub mod ownership;
 /// Authority and staging for live attachments.

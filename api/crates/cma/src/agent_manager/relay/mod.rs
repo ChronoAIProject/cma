@@ -128,6 +128,7 @@ mod live;
 mod relay_diagnostics;
 #[cfg(test)]
 pub(crate) use live::admitted_observation;
+#[path = "maintenance_port.rs"]
 mod maintenance;
 #[path = "observation_port.rs"]
 mod observation;
@@ -206,12 +207,7 @@ pub(crate) struct Relay {
 
 type MembershipSample = (tokio::time::Instant, Membership);
 
-#[derive(Clone)]
-pub(super) struct Destination {
-    member: Member,
-    token: OwnershipToken,
-    authority: Arc<Authority>,
-}
+pub(super) use cma_conversation_service::relay_maintenance::Destination;
 
 impl Relay {
     pub(crate) async fn classify_audit_hop(

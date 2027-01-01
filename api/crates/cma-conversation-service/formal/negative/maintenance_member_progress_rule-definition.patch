@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -31,4 +31,4 @@
+
+ pub open spec fn maintenance_member_progress_rule(before: u32, observed: Option<u32>, progress: bool) -> bool {
+-    progress <==> observed is None || (observed matches Some(current) && current < before)
++    progress ==> observed is None || (observed matches Some(current) && current < before)
+ }

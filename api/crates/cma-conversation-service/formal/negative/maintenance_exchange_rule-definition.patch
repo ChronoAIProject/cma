@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -69,5 +69,5 @@
+         MaintenanceExchange::Refusal(error, reason) =>
+             observed matches Ok(Err((original, refusal))) && error == original && reason == refusal,
+-        MaintenanceExchange::Deadline => observed is Err,
++        MaintenanceExchange::Deadline => !(observed matches Ok(Ok(_))),
+     }
+ }

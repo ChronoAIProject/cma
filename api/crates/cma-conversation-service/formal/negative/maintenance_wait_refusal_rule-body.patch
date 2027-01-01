@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -71,5 +71,5 @@
+ pub fn maintenance_wait_refusal(draining: bool) -> Refusal {
+     if draining {
+-        Refusal::OwnerMemberUnavailable
++        Refusal::OwnerMissing
+     } else {
+         Refusal::OwnerMissing

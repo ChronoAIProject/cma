@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -138,4 +138,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures maintenance_draining_member_rule(draining, expires_ms, sample_ms, wait)))]
+ pub fn maintenance_draining_member(draining: bool, expires_ms: i64, sample_ms: i64) -> bool {
+-    draining && maintenance_lease_live(expires_ms, sample_ms)
++    draining || maintenance_lease_live(expires_ms, sample_ms)
+ }

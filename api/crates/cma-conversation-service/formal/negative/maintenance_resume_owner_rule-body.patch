@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -18,4 +18,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(resume => ensures maintenance_resume_owner_rule(previous, resume)))]
+ pub fn maintenance_resume_owner(previous: Refusal) -> bool {
+-    matches!(previous, Refusal::OwnerMissing)
++    matches!(previous, Refusal::OwnerMemberUnavailable)
+ }

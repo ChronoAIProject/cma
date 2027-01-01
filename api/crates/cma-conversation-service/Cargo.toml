@@ -48,6 +48,85 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Run the installed maintenance relay using the existing owner and transport custody."
+items = [
+    "relay_maintenance",
+    "relay_maintenance::Destination",
+    "relay_maintenance::Destination::member",
+    "relay_maintenance::Destination::token",
+    "relay_maintenance::Destination::authority",
+    "relay_maintenance::Call",
+    "relay_maintenance::MaintenanceHost",
+    "relay_maintenance::MaintenanceHost::Error",
+    "relay_maintenance::MaintenanceHost::Handle",
+    "relay_maintenance::MaintenanceHost::RequestFrame",
+    "relay_maintenance::MaintenanceHost::ResponseFrame",
+    "relay_maintenance::MaintenanceHost::Hydrator",
+    "relay_maintenance::MaintenanceHost::Transport",
+    "relay_maintenance::MaintenanceHost::coordinator",
+    "relay_maintenance::MaintenanceHost::stores",
+    "relay_maintenance::MaintenanceHost::services",
+    "relay_maintenance::MaintenanceHost::client",
+    "relay_maintenance::MaintenanceHost::prefix",
+    "relay_maintenance::MaintenanceHost::request_limit",
+    "relay_maintenance::MaintenanceHost::acquire_control",
+    "relay_maintenance::MaintenanceHost::destination",
+    "relay_maintenance::MaintenanceHost::read_owner",
+    "relay_maintenance::MaintenanceHost::destination_for_owner",
+    "relay_maintenance::MaintenanceHost::invite",
+    "relay_maintenance::MaintenanceHost::sign_control",
+    "relay_maintenance::MaintenanceHost::hydrate",
+    "relay_maintenance::MaintenanceHost::exchange",
+    "relay_maintenance::MaintenanceHost::handle_str",
+    "relay_maintenance::MaintenanceHost::agent_target",
+    "relay_maintenance::MaintenanceHost::runtime_capacity",
+    "relay_maintenance::MaintenanceHost::control_unavailable",
+    "relay_maintenance::MaintenanceHost::call_failure_response",
+    "relay_maintenance::control_destination",
+    "relay_maintenance::ingress_destination",
+    "relay_maintenance::check_lineage",
+    "relay_maintenance::control_call",
+    "relay_maintenance::serve",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check owner maintenance routing, retained identity and transport bounds."
+items = [
+    "relay_maintenance_policy",
+    "relay_maintenance_policy::maintenance_lease_live",
+    "relay_maintenance_policy::maintenance_resume_owner",
+    "relay_maintenance_policy::maintenance_claim_invitation",
+    "relay_maintenance_policy::maintenance_invitation_reply",
+    "relay_maintenance_policy::maintenance_runtime_matches",
+    "relay_maintenance_policy::maintenance_reply_owner",
+    "relay_maintenance_policy::maintenance_member_progress",
+    "relay_maintenance_policy::maintenance_wait_refusal",
+    "relay_maintenance_policy::maintenance_reply_capacity",
+    "relay_maintenance_policy::maintenance_request_capacity",
+    "relay_maintenance_policy::maintenance_settings_resolution",
+    "relay_maintenance_policy::maintenance_missing_agent",
+    "relay_maintenance_policy::maintenance_exchange",
+    "relay_maintenance_policy::maintenance_draining_member",
+    "relay_maintenance_policy::maintenance_resume_current_owner",
+    "relay_maintenance_policy::maintenance_sample_progress",
+    "relay_maintenance_policy::SettingsOwnerResolution",
+    "relay_maintenance_policy::SettingsOwnerResolution::Destination",
+    "relay_maintenance_policy::SettingsOwnerResolution::Destination::0",
+    "relay_maintenance_policy::SettingsOwnerResolution::Missing",
+    "relay_maintenance_policy::SettingsOwnerResolution::Refuse",
+    "relay_maintenance_policy::SettingsOwnerResolution::Refuse::0",
+    "relay_maintenance_policy::MaintenanceExchange",
+    "relay_maintenance_policy::MaintenanceExchange::Reply",
+    "relay_maintenance_policy::MaintenanceExchange::Reply::0",
+    "relay_maintenance_policy::MaintenanceExchange::Refusal",
+    "relay_maintenance_policy::MaintenanceExchange::Refusal::0",
+    "relay_maintenance_policy::MaintenanceExchange::Refusal::1",
+    "relay_maintenance_policy::MaintenanceExchange::Deadline",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run the installed observation relay with read custody and its existing forwarding limits."
 items = [
     "relay_observation",
