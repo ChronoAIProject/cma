@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use tracing::field::{Field, Visit};
-use tracing_subscriber::{layer::Context, prelude::*, Layer};
-
+use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::hosted::live) struct Record {
@@ -57,4 +56,34 @@ impl Capture {
             })
             .collect()
     }
+}
+
+#[tokio::test]
+async fn attachment_correlation_uses_the_actual_task_owner() {
+    use super::{attachment_id, current_owner};
+    use crate::owner_protocol::{scope, test_support::TestAuthority};
+
+    let first = TestAuthority::new(7);
+    let second = TestAuthority::new(8);
+    assert!(current_owner().is_none());
+    let absent = attachment_id();
+    let ids = scope(first.clone(), async {
+        assert_eq!(current_owner().as_ref(), Some(&first.owner));
+        let first_id = attachment_id();
+        let second_id = scope(second.clone(), async {
+            assert_eq!(current_owner().as_ref(), Some(&second.owner));
+            attachment_id()
+        })
+        .await;
+        assert_eq!(current_owner().as_ref(), Some(&first.owner));
+        (first_id, second_id)
+    })
+    .await;
+    assert!(current_owner().is_none());
+    for id in [&absent, &ids.0, &ids.1] {
+        assert_eq!(id.len(), 36);
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+    assert_ne!(absent, ids.0);
+    assert_ne!(ids.0, ids.1);
 }
