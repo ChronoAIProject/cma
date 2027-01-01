@@ -66,6 +66,7 @@ pub struct AdmittedAckReceiver {
 }
 
 impl AdmittedAckReceiver {
+    // formal: no decision — Poll the original receiver and return its owned position unchanged.
     pub async fn recv(&mut self) -> Option<SharedOwned<RuntimeOutputSource>> {
         self.receiver.recv().await
     }
@@ -147,6 +148,7 @@ impl RuntimeOutputReceipt {
         )
     }
 
+    // formal: no decision — Carry the original position and legacy sender into the receipt.
     pub fn new(
         source: RuntimeOutputSource,
         acknowledgements: mpsc::Sender<RuntimeOutputSource>,
@@ -157,6 +159,7 @@ impl RuntimeOutputReceipt {
         }
     }
 
+    // formal: no decision — Carry the original position and admitted sender into the receipt.
     pub fn new_admitted(source: RuntimeOutputSource, acknowledgements: AdmittedAckSender) -> Self {
         Self {
             source,

@@ -132,7 +132,7 @@ pub struct OwnedWork<T> {
 
 impl OwnedWork<super::AdmittedError> {
     /// The error itself retains its source owner, independently of this scope.
-    pub fn into_admitted_error(self) -> super::AdmittedError {
+    pub(crate) fn into_admitted_error(self) -> super::AdmittedError {
         self.value
     }
 }

@@ -22,35 +22,7 @@ pub mod failure;
 pub mod observation;
 pub mod operation;
 pub mod ownership;
-#[path = "ingress_budget/root_storage.rs"]
-mod bootstrap_storage;
-
-pub mod root_storage {
-    use super::{sizing::shared_allocation_bytes, BudgetPolicy, Semaphore};
-
-    pub use super::bootstrap_storage::*;
-
-    // formal: core — Pass the actual root and platform lock layouts to checked storage accounting. | cma_sandbox_contract::ingress_budget::root_storage::Bootstrap::checked
-    pub(super) fn bootstrap() -> Bootstrap {
-        Bootstrap::checked(
-            shared_allocation_bytes::<Semaphore>(),
-            shared_allocation_bytes::<BudgetPolicy>(),
-            lazy_lock_bytes(),
-        )
-        .expect("fixed ingress root layouts fit in usize")
-    }
-
-    // The supported opt-in targets are checked by classes::storage_bytes.
-    // Rust 1.96.1 Apple mutexes allocate pthread backing lazily; Linux is inline.
-    // formal: no decision — Read the platform lock's layout allowance.
-    pub(super) fn lazy_lock_bytes() -> usize {
-        #[cfg(target_vendor = "apple")]
-        let bytes = size_of::<libc::pthread_mutex_t>();
-        #[cfg(not(target_vendor = "apple"))]
-        let bytes = 0;
-        bytes
-    }
-}
+pub mod root_storage;
 pub mod scope;
 pub mod sizing;
 pub mod sizing_rules;

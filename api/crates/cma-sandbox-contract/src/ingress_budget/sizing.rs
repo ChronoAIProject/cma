@@ -42,10 +42,12 @@ impl AllocationPlan {
         })
     }
 
+    // formal: no decision — Read the exact recorded phase.
     pub fn phase(self) -> &'static str {
         self.phase
     }
 
+    // formal: no decision — Read the exact original planned bytes.
     pub fn requested_bytes(self) -> usize {
         self.requested_bytes
     }
@@ -90,22 +92,27 @@ impl ClassBounds {
         })
     }
 
+    // formal: no decision — Return the fixed sizing version.
     pub fn sizing_version(self) -> u32 {
         SIZING_VERSION
     }
+    // formal: no decision — Read the exact root capacity.
     pub fn total_bytes(self) -> usize {
         self.total
     }
     pub fn data_bytes(self) -> usize {
         self.total - self.control - self.transformation - self.metadata
     }
+    // formal: no decision — Read the original control floor.
     pub fn control_bytes(self) -> usize {
         self.control
     }
+    // formal: no decision — Read the original transformation floor.
     pub fn transformation_bytes(self) -> usize {
         self.transformation
     }
 
+    // formal: no decision — Read the original resident metadata floor.
     pub fn metadata_bytes(self) -> usize {
         self.metadata
     }
@@ -126,6 +133,7 @@ impl ClassBounds {
         Ok(self)
     }
 
+    // formal: no decision — Read the original optional positive attachment limit.
     pub fn maximum_attachments(self) -> Option<usize> {
         self.maximum_attachments.map(NonZeroUsize::get)
     }

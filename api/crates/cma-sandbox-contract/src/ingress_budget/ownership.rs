@@ -216,6 +216,7 @@ impl<T: ?Sized> SharedOwned<T> {
 }
 
 impl<T: ?Sized> Clone for SharedOwned<T> {
+    // formal: no decision — Clone the original payload Arc and original custody owner.
     fn clone(&self) -> Self {
         Self {
             value: self.value.clone(),
@@ -226,6 +227,7 @@ impl<T: ?Sized> Clone for SharedOwned<T> {
 
 impl<T: ?Sized> Deref for SharedOwned<T> {
     type Target = T;
+    // formal: no decision — Borrow the payload from the original live Arc.
     fn deref(&self) -> &T {
         &self.value
     }

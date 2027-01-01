@@ -136,7 +136,7 @@ impl AdapterError {
     }
 
     #[doc(hidden)]
-    // formal: open — Preserve each non-text category and retain the original text on diagnostic refusal.
+    // formal: open — Preserve each non-text category and retain the original text on diagnostic refusal. | adapter_error_context_rule
     pub fn context_formatted(self, detail: fmt::Arguments<'_>) -> Self {
         let context = |category: fn(String) -> Self, message: String, detail| {
             category(diagnostic::format_detail(format_args!("{detail}: {message}")).unwrap_or(message))
@@ -198,7 +198,7 @@ impl AdapterError {
 }
 
 impl From<WireValueError> for AdapterError {
-    // formal: open — Preserve the exact rejection or unavailability category and detail.
+    // formal: open — Preserve the exact rejection or unavailability category and detail. | wire_value_error_conversion_rule
     fn from(error: WireValueError) -> Self {
         match error {
             WireValueError::Rejected(detail) => Self::Rejected(detail),
