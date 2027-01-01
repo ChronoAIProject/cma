@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -305,3 +305,3 @@
+         attempts_by: 1,
+-        fence_by: 1,
++        fence_by: 0,
+     }

@@ -83,12 +83,13 @@ pub fn holds_claim(record: OperationFields<'_>, token: &str, named: Option<(&str
     claim_held(named, same_token, stored_claim(record.claim))
 }
 
-// formal: blocked — Match an operation only while its claim is unchanged. | BSON document | Status, claim and token are copied, and a missing one is matched as null. | lifecycle_claims::a_snapshot_matches_the_unchanged_claim
+// formal: core — Match an operation only while its claim is unchanged. | BSON document | Null matches a field that is still absent. | agent_lifecycle_operations::rules::snapshot_guard
 pub fn claim_snapshot(record: OperationFields<'_>) -> Document {
+    let guard = snapshot_guard(record.status, record.claim, record.lease_token);
     doc! {
-        "status": record.status,
-        "op_lease": record.claim.cloned().map_or(Bson::Null, Bson::Document),
-        "lease_token": record.lease_token.map_or(Bson::Null, Bson::from),
+        "status": guard.status,
+        "op_lease": guard.claim.cloned().map_or(Bson::Null, Bson::Document),
+        "lease_token": guard.token.map_or(Bson::Null, Bson::from),
     }
 }
 
@@ -115,34 +116,40 @@ pub async fn seal_claim(
 
 // Expression type checks require a scalar date. Query $type/null predicates
 // traverse arrays, which must not turn a malformed lease into authority.
-// formal: blocked — Match a date that is due or was never set. | BSON document | Every expression is fixed and only the field name is copied. | lifecycle_claims::each_scan_claims_its_own_operations
+// formal: core — Match a date that is due or was never set. | BSON document | Write the proved test for the named field. | agent_lifecycle_operations::rules::due_test
 pub fn due_or_unset(field: &str) -> Document {
+    let test = due_test();
     let path = format!("${field}");
     doc! { "$or": [
-        { "$in": [{ "$type": &path }, ["missing", "null"]] },
+        { "$in": [{ "$type": &path }, [test.unset.0, test.unset.1]] },
         { "$and": [
-            { "$eq": [{ "$type": &path }, "date"] },
-            { "$lte": [&path, "$$NOW"] },
+            { "$eq": [{ "$type": &path }, test.time] },
+            { (test.compare): [&path, test.clock] },
         ] },
     ] }
 }
 
 /// Early takeover is reserved for incarnation-owned claims. Prior
 /// versions' claims remain eligible through their stored expiry.
-// formal: blocked — Match the operations of one scan. | BSON document | Decided by agent_lifecycle_operations::rules::claim_scope. Each scan has one fixed filter. | lifecycle_claims::each_scan_claims_its_own_operations
+// formal: core — Match the operations of one scan. | BSON document | Write one term alone, and two as alternatives. | agent_lifecycle_operations::rules::scope_terms
 fn scope_filter(scope: ClaimScope) -> Document {
-    match scope {
-        ClaimScope::Connection => {
-            doc! { "status": "waiting_for_connection", "$expr": due_or_unset("retry_at") }
-        }
-        ClaimScope::Work => doc! { "$or": [
-            { "status": "queued", "$expr": due_or_unset("retry_at") },
-            { "status": { "$in": ["running", "ready"] }, "$expr": due_or_unset("lease_expires_at") },
-        ] },
+    let (first, other) = scope_terms(scope);
+    match other {
+        None => scope_term(first),
+        Some(other) => doc! { "$or": [scope_term(first), scope_term(other)] },
     }
 }
 
-// formal: blocked — Match the claims of members that are not known as live, in the shards of this worker. | BSON document | Members, shards and the choice for operations without a shard are copied. | lifecycle_claims::only_the_claims_of_ended_members_are_found
+// formal: blocked — Write one term of a scan. | BSON document | One status is matched as it is, and two as a list. The time is compared by due_or_unset. | lifecycle_claims::each_scan_claims_its_own_operations
+fn scope_term(term: ScopeTerm) -> Document {
+    let status = match term.status {
+        StatusTest::Is(status) => Bson::from(status),
+        StatusTest::OneOf(one, other) => doc! { "$in": [one, other] }.into(),
+    };
+    doc! { "status": status, "$expr": due_or_unset(term.due) }
+}
+
+// formal: core — Search the claims of members that are not known as live, in the shards of this worker. | BSON document | The filter only narrows the search: found_claim judges every row that comes back. | agent_lifecycle_operations::rules::lost_claim
 fn lost_filter(asked: LostClaims<'_>) -> Document {
     let buckets: Vec<_> = asked.buckets.iter().copied().map(i32::from).collect();
     doc! {
@@ -157,40 +164,72 @@ fn lost_filter(asked: LostClaims<'_>) -> Document {
     }
 }
 
-// formal: blocked — Match the exact claim that was read. | BSON document | Status, shard, holder, fence and token are copied. | lifecycle_claims::a_takeover_replaces_only_the_claim_that_was_read
-fn takeover_filter(previous: &LifecycleTakeover) -> Document {
-    doc! {
-        "status": &previous.status,
-        "shard_id": previous.shard_id.map(i32::from),
-        "op_lease.member_bound": true,
-        "op_lease.holder": &previous.holder,
-        "op_lease.op_fence": previous.fence,
-        "lease_token": &previous.token,
+/// The claim in this row, when it is one that the search asked for.
+// formal: core — Judge the fields of a found row before its claim is named. | BSON getters and lists of the worker | A claim without a readable holder is refused by takeover. Also decided by agent_lifecycle_operations::rules::takeover_claim. | agent_lifecycle_operations::rules::lost_claim
+fn found_claim(
+    record: OperationFields<'_>,
+    asked: LostClaims<'_>,
+) -> Result<LifecycleTakeover, StoreError> {
+    let claim = record.claim;
+    let holder = claim.and_then(|claim| claim.get_str("holder").ok());
+    let found = FoundClaim {
+        schema_version: record.schema_version,
+        status: record.status,
+        member_bound: claim.is_some_and(|claim| claim.get_bool("member_bound").unwrap_or(false)),
+        holder_live: asked
+            .live_members
+            .iter()
+            .any(|live| Some(live.as_str()) == holder),
+        shard_served: record.shard_id.map(|shard| asked.buckets.contains(&shard)),
+    };
+    if !lost_claim(&found, asked.include_unsharded) {
+        return Err(invalid_claim());
     }
+    takeover(record)
 }
 
-// formal: blocked — Give the operation to the new holder and count its fence. | BSON aggregation update | Decided by agent_lifecycle_operations::rules::fence_source. The holder is a literal and every other value comes from the server. | lifecycle_claims::a_claim_counts_attempts_and_fence
+// formal: core — Match the exact claim that was read. | BSON document | Write every field of the proved guard. | agent_lifecycle_operations::rules::takeover_guard
+fn takeover_filter(previous: &LifecycleTakeover) -> Option<Document> {
+    let guard = takeover_guard(ReadClaim {
+        status: &previous.status,
+        shard: previous.shard_id,
+        holder: &previous.holder,
+        fence: previous.fence,
+        token: &previous.token,
+    })?;
+    Some(doc! {
+        "status": guard.claim.status,
+        "shard_id": guard.claim.shard.map(i32::from),
+        "op_lease.member_bound": guard.member_bound,
+        "op_lease.holder": guard.claim.holder,
+        "op_lease.op_fence": guard.claim.fence,
+        "lease_token": guard.claim.token,
+    })
+}
+
+// formal: core — Give the operation to the new holder and count its fence. | BSON aggregation update | The holder is a literal and every other value comes from the server. The second stage writes the token from the fence of the first one. Also decided by agent_lifecycle_operations::rules::fence_source. | agent_lifecycle_operations::rules::claim_step
 fn claim_update(member: &str, source: FenceSource) -> Vec<Document> {
+    let step = claim_step(source);
     let prior = match source {
         FenceSource::Exact(fence) => Bson::Int64(fence),
         // Retained documents may lack a fence. Preserve their attempts as the
         // lower bound when importing them into the fenced claim protocol.
         FenceSource::Imported => Bson::Document(doc! { "$max": [
-            { "$ifNull": ["$op_lease.op_fence", 0_i64] },
-            { "$ifNull": ["$attempts", 0_i64] },
+            { "$ifNull": ["$op_lease.op_fence", step.missing] },
+            { "$ifNull": ["$attempts", step.missing] },
         ] }),
     };
     vec![
         doc! { "$set": {
-            "attempts": { "$add": [{ "$ifNull": ["$attempts", 0_i64] }, 1_i64] },
+            "attempts": { "$add": [{ "$ifNull": ["$attempts", step.missing] }, step.attempts_by] },
             "op_lease": {
                 "holder": { "$literal": member },
                 "member_bound": true,
-                "op_fence": { "$add": [prior, 1_i64] },
+                "op_fence": { "$add": [prior, step.fence_by] },
             },
         } },
         doc! { "$set": {
-            "status": "running",
+            "status": step.status,
             "updated_at": "$$NOW",
             "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
             "lease_token": { "$concat": ["claim:", { "$literal": member }, ":", { "$toString": "$op_lease.op_fence" }] },
@@ -213,7 +252,7 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
         self.claim_matching(id, member, filter, None).await
     }
 
-    // formal: core — Search operations and members only while a holder is left. | MongoDB driver | Read the holders, then the members among them that have ended, then their operations. A claim that does not name itself is skipped with a warning. Also decided by agent_lifecycle_operations::rules::takeover_claim. | agent_lifecycle_operations::rules::holders_left
+    // formal: core — Search operations and members only while a holder is left. | MongoDB driver | Read the holders, then the members among them that have ended, then their operations. A row that is no lost claim, or does not name itself, is skipped with a warning. Also decided by agent_lifecycle_operations::rules::lost_claim and agent_lifecycle_operations::rules::takeover_claim. | agent_lifecycle_operations::rules::holders_left
     pub async fn discover_lost_claims(
         &self,
         asked: LostClaims<'_>,
@@ -251,7 +290,7 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
             .await?;
         let mut candidates = Vec::new();
         while let Some(record) = rows.try_next().await? {
-            match takeover((self.fields)(&record)) {
+            match found_claim((self.fields)(&record), asked) {
                 Ok(candidate) => candidates.push(candidate),
                 Err(error) => tracing::warn!(target: TARGET, %error,
                     "Ignoring malformed lifecycle takeover claim"),
@@ -262,7 +301,7 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
 
     /// Compare all of the terminated incarnation's custody even if its
     /// fallback lease is still live.
-    // formal: core — Take the claim over only for another member and with a fence that can still be counted. | MongoDB driver and metrics | Read the ended member at the majority first. An unconfirmed end changes nothing. Also decided by agent_lifecycle_operations::rules::takeover_outcome. | agent_lifecycle_operations::rules::takeover_allowed
+    // formal: core — Take the claim over only for another member and with a fence that can still be counted. | MongoDB driver and metrics | Read the ended member at the majority first. An unconfirmed end changes nothing. Also decided by agent_lifecycle_operations::rules::takeover_guard and agent_lifecycle_operations::rules::takeover_outcome. | agent_lifecycle_operations::rules::takeover_allowed
     pub async fn take_over(
         &self,
         previous: &LifecycleTakeover,
@@ -271,6 +310,7 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
         if !takeover_allowed(&previous.holder, successor, previous.fence) {
             return Err(invalid_claim().into());
         }
+        let filter = takeover_filter(previous).ok_or_else(invalid_claim)?;
         let mut ended = self.ended.clone();
         ended.insert("_id", &previous.holder);
         let confirmed = self
@@ -283,7 +323,6 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
         if confirmed.is_none() {
             return Ok(None);
         }
-        let filter = takeover_filter(previous);
         let claimed = self
             .claim_matching(&previous.id, successor, filter, Some(previous.fence))
             .await?;

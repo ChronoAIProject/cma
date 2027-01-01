@@ -123,3 +123,186 @@ pub fn visible_winner<R>(found: Option<R>) -> Result<R, NotVisible> {
         None => Err(NotVisible),
     }
 }
+
+/// The status that one part of a scan asks for.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum StatusTest {
+    Is(&'static str),
+    OneOf(&'static str, &'static str),
+}
+
+/// One part of a scan: a status, and the field of the time that must be due with it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScopeTerm {
+    pub status: StatusTest,
+    pub due: &'static str,
+}
+
+// Rule — A wait for a connection is claimed once its retry is due. Queued work is claimed once its retry is due, and running or ready work once its lease has ended.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures lifecycle_terms_rule(scope, terms)))]
+pub fn scope_terms(scope: ClaimScope) -> (ScopeTerm, Option<ScopeTerm>) {
+    match scope {
+        ClaimScope::Connection => (
+            ScopeTerm {
+                status: StatusTest::Is("waiting_for_connection"),
+                due: "retry_at",
+            },
+            None,
+        ),
+        ClaimScope::Work => (
+            ScopeTerm {
+                status: StatusTest::Is("queued"),
+                due: "retry_at",
+            },
+            Some(ScopeTerm {
+                status: StatusTest::OneOf("running", "ready"),
+                due: "lease_expires_at",
+            }),
+        ),
+    }
+}
+
+/// How the server compares one stored time with its clock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct DueTest {
+    /// The BSON types of a time that was never set.
+    pub unset: (&'static str, &'static str),
+    /// The BSON type of a time that can be compared.
+    pub time: &'static str,
+    pub compare: &'static str,
+    pub clock: &'static str,
+}
+
+// Rule — A time is due when it is missing or null, or when it is a single date that the server clock has reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(test => ensures lifecycle_due_rule(test)))]
+pub fn due_test() -> DueTest {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("missing");
+        reveal_strlit("null");
+        reveal_strlit("date");
+        reveal_strlit("array");
+        assert("null"@[0] != "date"@[0]);
+    }
+    DueTest {
+        unset: ("missing", "null"),
+        time: "date",
+        compare: "$lte",
+        clock: "$$NOW",
+    }
+}
+
+// Rule — Only running or ready work has a claim that another member can take over.
+#[cfg_attr(verus_keep_ghost, verus_spec(held => ensures lifecycle_held_status_rule(status, held)))]
+pub fn held_status(status: &str) -> bool {
+    status == "running" || status == "ready"
+}
+
+/// A stored claim that the search for lost ones has found.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct FoundClaim<'a> {
+    pub schema_version: i64,
+    pub status: &'a str,
+    pub member_bound: bool,
+    /// Whether the worker knows its holder as live.
+    pub holder_live: bool,
+    /// Whether the worker serves the shard, when the operation has one.
+    pub shard_served: Option<bool>,
+}
+
+// Rule — A claim is lost only on running or ready work of the current version, when it belongs to a member that is not known as live, in a served shard, or without a shard when the worker asks for those.
+#[cfg_attr(verus_keep_ghost, verus_spec(lost => ensures lifecycle_lost_rule(found, include_unsharded, lost)))]
+pub fn lost_claim(found: &FoundClaim<'_>, include_unsharded: bool) -> bool {
+    let asked = match found.shard_served {
+        Some(served) => served,
+        None => include_unsharded,
+    };
+    asked
+        && operation_version(found.schema_version)
+        && held_status(found.status)
+        && found.member_bound
+        && !found.holder_live
+}
+
+/// The claim of an ended member, as it was read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadClaim<'a> {
+    pub status: &'a str,
+    pub shard: Option<u16>,
+    pub holder: &'a str,
+    pub fence: i64,
+    pub token: &'a str,
+}
+
+/// What the stored claim must still be when another member replaces it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ClaimGuard<'a> {
+    pub claim: ReadClaim<'a>,
+    pub member_bound: bool,
+}
+
+// Rule — A claim is replaced only on running or ready work, while it still belongs to a member and each field is the one that was read.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures lifecycle_guard_rule(read, guard)))]
+pub fn takeover_guard(read: ReadClaim<'_>) -> Option<ClaimGuard<'_>> {
+    if !held_status(read.status) {
+        return None;
+    }
+    Some(ClaimGuard {
+        claim: read,
+        member_bound: true,
+    })
+}
+
+/// An observed operation with everything that must be unchanged when it is written.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct SnapshotGuard<'a, L> {
+    pub status: &'a str,
+    /// Without a value the stored field must still be without one.
+    pub claim: Option<L>,
+    pub token: Option<&'a str>,
+}
+
+// Rule — A write under an observed claim needs the same status, the same whole claim and the same token. What was absent must still be absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures lifecycle_snapshot_rule(status, claim, token, guard)))]
+pub fn snapshot_guard<'a, L>(
+    status: &'a str,
+    claim: Option<L>,
+    token: Option<&'a str>,
+) -> SnapshotGuard<'a, L> {
+    SnapshotGuard {
+        status,
+        claim,
+        token,
+    }
+}
+
+/// How a claim counts the attempts and the fence of its operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ClaimStep {
+    /// The status of a claimed operation.
+    pub status: &'static str,
+    /// What a missing counter stands for.
+    pub missing: i64,
+    pub attempts_by: i64,
+    pub fence_by: i64,
+}
+
+// Rule — A claim runs its operation and counts one attempt and one fence. A missing counter counts as zero. The fence goes on from the compared one, or from the larger one of the stored fence and the stored attempts.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures lifecycle_step_rule(source, step)))]
+pub fn claim_step(source: FenceSource) -> ClaimStep {
+    let _ = source;
+    ClaimStep {
+        status: "running",
+        missing: 0,
+        attempts_by: 1,
+        fence_by: 1,
+    }
+}

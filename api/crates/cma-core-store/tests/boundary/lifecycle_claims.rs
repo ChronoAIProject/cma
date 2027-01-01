@@ -284,14 +284,22 @@ fn asked<'a>(live_members: &'a [String], buckets: &'a [u16]) -> LostClaims<'a> {
     }
 }
 
+/// A claimed operation whose claim belongs to its member.
+fn bound(fence: i64) -> Operation {
+    let mut operation = claimed(fence);
+    let claim = operation.op_lease.as_mut().unwrap();
+    claim.insert("member_bound", true);
+    operation
+}
+
 #[tokio::test]
 async fn only_the_claims_of_ended_members_are_found() {
-    let mut malformed = claimed(3);
+    let mut malformed = bound(3);
     malformed.lease_token = None;
     let stage = Stage {
         holders: vec![HOLDER.into(), "second".into()],
         members: vec![doc! {"_id": HOLDER}, doc! {"_id": 7}],
-        found: vec![row(&malformed), row(&claimed(3))],
+        found: vec![row(&malformed), row(&bound(3))],
         claimed: None,
     };
     let peer = stage.peer().await;
@@ -339,6 +347,73 @@ async fn only_the_claims_of_ended_members_are_found() {
     assert_eq!(sent[2].get_i64("limit").unwrap(), 16);
 }
 
+/// A changed stored row, the worker that reads it, and whether its claim is lost.
+type FoundCase = (fn(&mut Operation), LostClaims<'static>, bool);
+
+#[tokio::test]
+async fn a_found_claim_is_judged_again() {
+    let live: &'static [String] = vec![HOLDER.to_owned()].leak();
+    let plain = asked(&[], &[7]);
+    let sharded = LostClaims {
+        include_unsharded: false,
+        ..plain
+    };
+    let cases: [FoundCase; 11] = [
+        (|_| (), plain, true),
+        (|row| row.status = "ready".into(), plain, true),
+        (|row| row.shard_id = None, plain, true),
+        (|row| row.shard_id = None, sharded, false),
+        (|row| row.shard_id = Some(8), plain, false),
+        (|row| row.status = "queued".into(), plain, false),
+        (|row| row.document_schema_version = 2, plain, false),
+        (|row| row.op_lease = claimed(3).op_lease, plain, false),
+        (
+            |row| {
+                let claim = row.op_lease.as_mut().unwrap();
+                claim.insert("member_bound", "true");
+            },
+            plain,
+            false,
+        ),
+        (|row| row.op_lease = None, plain, false),
+        (|_| (), asked(live, &[7]), false),
+    ];
+    for (number, (change, asked, lost)) in cases.into_iter().enumerate() {
+        let mut stored = bound(3);
+        change(&mut stored);
+        let stage = Stage {
+            holders: vec![HOLDER.into()],
+            members: vec![doc! {"_id": HOLDER}],
+            found: vec![row(&stored)],
+            claimed: None,
+        };
+        let peer = stage.peer().await;
+        let found = claims!(peer).discover_lost_claims(asked).await.unwrap();
+        assert_eq!(found.len(), usize::from(lost), "case {number}");
+    }
+}
+
+#[tokio::test]
+async fn only_running_or_ready_work_is_taken_over() {
+    for (status, asked) in [("running", 2), ("ready", 2), ("queued", 0), ("failed", 0)] {
+        let mut stored = claimed(3);
+        stored.status = status.into();
+        let stage = Stage {
+            members: vec![doc! {"_id": HOLDER}],
+            ..Stage::default()
+        };
+        let peer = stage.peer().await;
+        let previous = takeover(stored.fields()).unwrap();
+        let answer = claims!(peer).take_over(&previous, "successor").await;
+        if asked == 0 {
+            refused(answer);
+        } else {
+            assert_eq!(answer.unwrap(), None);
+        }
+        assert_eq!(peer.sent().len(), asked, "{status}");
+    }
+}
+
 #[tokio::test]
 async fn a_search_without_a_holder_ends() {
     let holders: Vec<Bson> = vec![HOLDER.into()];
@@ -350,7 +425,7 @@ async fn a_search_without_a_holder_ends() {
         let stage = Stage {
             holders,
             members,
-            found: vec![row(&claimed(3))],
+            found: vec![row(&bound(3))],
             claimed: None,
         };
         let peer = stage.peer().await;

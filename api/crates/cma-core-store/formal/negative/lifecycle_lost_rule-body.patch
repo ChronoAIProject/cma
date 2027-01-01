@@ -1,0 +1,6 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -227,3 +227,2 @@
+         && found.member_bound
+-        && !found.holder_live
+ }
