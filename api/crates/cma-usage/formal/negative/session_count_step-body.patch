@@ -1,0 +1,5 @@
+--- a/src/admission_session_rules.rs
++++ b/src/admission_session_rules.rs
+@@ -73,1 +73,1 @@
+-                "agents_live_connections"
++                "agents_owner_status_updated"

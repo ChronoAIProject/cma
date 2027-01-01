@@ -418,3 +418,7 @@ pub mod billing_authority_migration;
 
 pub mod platform_write_coordination;
 pub mod platform_write_rules;
+
+pub mod admission_session_rules;
+#[cfg(feature = "reporting")]
+pub mod admission_sessions;

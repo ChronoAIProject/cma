@@ -1,0 +1,5 @@
+--- a/src/admission_session_rules_spec.rs
++++ b/src/admission_session_rules_spec.rs
+@@ -21,1 +21,1 @@
+-            && (read_public_cohort <==> ceilings.active_sessions.is_some()
++            && (read_public_cohort ==> ceilings.active_sessions.is_some()

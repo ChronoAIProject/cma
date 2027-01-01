@@ -1292,3 +1292,5 @@ mod checkpoint_sweep;
 mod billing_migration;
 
 mod platform_write;
+
+mod admission_session;

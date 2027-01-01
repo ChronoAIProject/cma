@@ -1,0 +1,5 @@
+--- a/src/admission_session_rules.rs
++++ b/src/admission_session_rules.rs
+@@ -91,1 +91,1 @@
+-            Some(limit.saturating_sub(ceilings.existing_reserve.active_sessions.unwrap_or(0)))
++            Some(limit.saturating_add(ceilings.existing_reserve.active_sessions.unwrap_or(0)))

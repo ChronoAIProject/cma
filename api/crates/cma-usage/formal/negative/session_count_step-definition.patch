@@ -1,0 +1,5 @@
+--- a/src/admission_session_rules_spec.rs
++++ b/src/admission_session_rules_spec.rs
+@@ -35,1 +35,1 @@
+-                && index@ == if scope.is_some() { "agents_owner_status_updated"@ } else { "agents_live_connections"@ },
++                && (scope.is_some() ==> index@ == "agents_owner_status_updated"@),

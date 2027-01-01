@@ -1,4 +1,5 @@
 //! Durable adapters that do not depend on a resource aggregate.
+#[path = "admission_session_ports.rs"]
 mod admission_capacity;
 mod admission_checks;
 

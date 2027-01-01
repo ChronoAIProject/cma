@@ -7032,3 +7032,25 @@ items = [
     "platform_write_coordination::PlatformWriteState", "platform_write_coordination::PlatformWriteState::writes",
     "platform_write_coordination::PlatformWriteState::stop_cache",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check active session ceilings on the caller's fenced MongoDB session."
+items = [
+    "admission_session_rules", "admission_session_rules::SessionAdmission",
+    "admission_session_rules::SessionAdmission::Allow", "admission_session_rules::SessionAdmission::Refuse",
+    "admission_session_rules::SessionAdmission::Check", "admission_session_rules::SessionAdmission::Check::ceilings",
+    "admission_session_rules::SessionAdmission::Check::read_public_cohort",
+    "admission_session_rules::session_admission", "admission_session_rules::SessionCount",
+    "admission_session_rules::SessionCount::Skip", "admission_session_rules::SessionCount::Refuse",
+    "admission_session_rules::SessionCount::Query", "admission_session_rules::SessionCount::Query::owner",
+    "admission_session_rules::SessionCount::Query::index", "admission_session_rules::SessionCount::Query::limit",
+    "admission_session_rules::session_count_step", "admission_session_rules::session_count_plan",
+    "admission_sessions", "admission_sessions::SessionRequest", "admission_sessions::SessionRequest::owner",
+    "admission_sessions::SessionRequest::active_turn", "admission_sessions::SessionRequest::status",
+    "admission_sessions::SessionRequest::ceilings", "admission_sessions::SessionRequest::cause",
+    "admission_sessions::SessionRequest::existing_consumer", "admission_sessions::SessionAdmissionError",
+    "admission_sessions::SessionAdmissionError::Capacity", "admission_sessions::SessionAdmissionError::Driver",
+    "admission_sessions::SessionAdmissionError::Driver::0", "admission_sessions::PublicSessionCohort",
+    "admission_sessions::PublicSessionCohort::is_public", "admission_sessions::require_sessions",
+]
