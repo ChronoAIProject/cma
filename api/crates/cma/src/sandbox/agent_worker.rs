@@ -51,11 +51,10 @@ use cma_sandbox_ops::agent_worker::open_concurrency;
 mod prepared_open_ready;
 #[cfg(test)]
 pub(in crate::sandbox) mod prepared_replay;
-mod reconcile;
 mod restart_ports;
 mod restart_rollback_ports;
 use cma_sandbox_ops::agent_worker::{startup_hold_work, startup_holds};
-pub(crate) use reconcile::ConnectionSweep;
+pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 #[cfg(test)]
 mod startup_hold_binding_tests;
 mod startup_support;
@@ -238,7 +237,7 @@ pub(crate) struct AgentWorker {
     startup_discovery: tokio::sync::Mutex<attempt::StartupDiscovery>,
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
-    maintenance: reconcile::MaintenanceChecks,
+    maintenance: cma_sandbox_ops::agent_worker::reconcile::maintenance::MaintenanceChecks,
     foreign_reconcile_wake: Mutex<Option<tokio::time::Instant>>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     startup_timings: Mutex<HashMap<AgentId, startup_timing::StartupPhaseDurations>>,
@@ -457,7 +456,7 @@ impl AgentWorker {
             scoped_operations: OnceLock::new(),
             startup_discovery: tokio::sync::Mutex::default(),
             acquisition_backoff: acquisition_backoff::Backoff::default(),
-            maintenance: reconcile::MaintenanceChecks::default(),
+            maintenance: cma_sandbox_ops::agent_worker::reconcile::maintenance::MaintenanceChecks::default(),
             foreign_reconcile_wake: Mutex::new(None),
             capacity_restart,
             startup_timings: Mutex::new(HashMap::new()),
