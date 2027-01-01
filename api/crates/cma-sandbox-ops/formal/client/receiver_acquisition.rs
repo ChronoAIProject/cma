@@ -18,11 +18,21 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
     pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
     cached_receiver_slot, cached_receiver_return, receiver_binding_action, receiver_dispatch_witness,
-    worker_execution_owner,
+    worker_claim_refusal, worker_execution_owner,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_worker_claim_refusal_rule(confirmed: Confirmed<()>) {
+    let applied = worker_claim_refusal(Confirmed::Applied(()));
+    let replay = worker_claim_refusal(Confirmed::Replayed(()));
+    let stale = worker_claim_refusal(Confirmed::StaleFence);
+    let superseded = worker_claim_refusal(Confirmed::Superseded);
+    assert(applied is None && replay is None && stale == Some(Outcome::StaleFence) && superseded == Some(Outcome::Superseded)); // checks worker_claim_refusal_rule with receiver_acquisition::check_worker_claim_refusal_rule in receiver_incarnation::worker_execution_confirms_only_unscoped_claims
+    let refusal = worker_claim_refusal(confirmed);
+    assert(refusal is Some <==> (confirmed is StaleFence || confirmed is Superseded));
+}
+
 pub fn check_worker_execution_owner_rule(lease: &ActiveOpLease, holder: &str) {
     let owner = lease.observe().owner;
     let own = worker_execution_owner(lease, owner);

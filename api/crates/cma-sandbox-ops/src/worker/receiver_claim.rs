@@ -2,15 +2,25 @@
 
 use std::future::Future;
 
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Outcome};
 use tokio::time::Instant;
 
 use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
+    worker_claim_refusal, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
 };
+
+// formal: blocked — Poll the confirmation only for an unscoped worker execution. | Store confirmation future | worker_claim_refusal | receiver_incarnation::worker_execution_confirms_only_unscoped_claims
+pub async fn confirm_worker_execution<Error>(
+    confirm: Option<impl Future<Output = Result<Confirmed<()>, Error>>>,
+) -> Result<Option<Outcome>, Error> {
+    let Some(confirm) = confirm else {
+        return Ok(None);
+    };
+    Ok(worker_claim_refusal(confirm.await?))
+}
 
 /// A selected worker lease with the original phase used by its Store calls.
 pub struct AcquiredWorkerLease<Phase> {

@@ -82,6 +82,37 @@ fn worker_execution_requires_the_exact_lease_holder() {
 }
 
 #[tokio::test]
+async fn worker_execution_confirms_only_unscoped_claims() {
+    use std::{cell::Cell, future::Ready};
+
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+    use cma_sandbox_ops::worker::receiver_claim::confirm_worker_execution;
+
+    assert_eq!(
+        confirm_worker_execution(None::<Ready<Result<Confirmed<()>, &str>>>).await,
+        Ok(None)
+    );
+    for (readback, expected) in [
+        (Ok(Confirmed::Applied(())), Ok(None)),
+        (Ok(Confirmed::Replayed(())), Ok(None)),
+        (Ok(Confirmed::StaleFence), Ok(Some(Outcome::StaleFence))),
+        (Ok(Confirmed::Superseded), Ok(Some(Outcome::Superseded))),
+        (Err("original Store failure"), Err("original Store failure")),
+    ] {
+        let reads = Cell::new(0);
+        assert_eq!(
+            confirm_worker_execution(Some(async {
+                reads.set(reads.get() + 1);
+                readback
+            }))
+            .await,
+            expected
+        );
+        assert_eq!(reads.get(), 1);
+    }
+}
+
+#[tokio::test]
 async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
     use cma_sandbox_ops::retirement_rules::RetirementPublication;
     use cma_sandbox_ops::worker::scoped_scheduling::drain_sealed_retirements;

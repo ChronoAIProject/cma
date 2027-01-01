@@ -6,8 +6,10 @@ use super::{
 };
 use crate::sandbox::lifecycle_diagnostics::Operation;
 use crate::store::MongoSandboxStore;
+use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::{
     receiver_acquisition::advance_server_time_ms, receiver_acquisition_rules::worker_execution_owner,
+    receiver_claim::confirm_worker_execution,
 };
 use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -36,7 +38,7 @@ impl SandboxWorker {
     }
 
     /// Execute a persisted claim after scoped acquisition and confirmed custody.
-    // formal: blocked — Use the exact numbered holder before opening the Store phase and advance only the selected server-clock sample. | Mongo claim, clock and dispatcher futures | worker_execution_owner, advance_receiver_server_time | sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::sandbox_takeover_continues_the_budget_and_fences_the_old_holder
+    // formal: blocked — Use the exact numbered holder before opening the Store phase and advance only the selected server-clock sample. | Mongo claim, clock and dispatcher futures | worker_execution_owner, worker_claim_refusal, receiver_clock_source, advance_receiver_server_time | sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::sandbox_takeover_continues_the_budget_and_fences_the_old_holder
     pub(super) async fn execute_admitted_with_authority<E: SandboxOperationEffects>(
         &self,
         store: &MongoSandboxStore,
@@ -51,21 +53,15 @@ impl SandboxWorker {
         let phases = store.sandbox_phases(status.as_str());
         // Scoped acquisition already confirmed the exact claim immediately
         // before handing off `authority`; unguarded test callers still check it.
-        if authority.is_none() {
-            match phases.confirm_claim(claimed).await? {
-                Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-                Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-                Confirmed::Superseded => return Ok(Outcome::Superseded),
-            }
+        let confirm = authority.is_none().then(|| async { phases.confirm_claim(claimed).await });
+        if let Some(refused) = confirm_worker_execution(confirm).await? {
+            return Ok(refused);
         }
-        let (server_now, started) = match authority.and_then(SandboxDispatchAuthority::server_clock)
-        {
-            Some(clock) => clock,
-            None => {
-                let started = tokio::time::Instant::now();
-                (phases.server_time_ms().await?, started)
-            }
-        };
+        let mut clock_sample = authority.and_then(SandboxDispatchAuthority::server_clock);
+        let (server_now, started) = resolve_receiver_server_clock(&mut clock_sample, async {
+            phases.server_time_ms().await
+        })
+        .await?;
         let clock = || advance_server_time_ms(server_now, started);
         let diagnostics = Operation::numbered(
             &claimed.sandbox_id,

@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -170,3 +170,3 @@
+     &&& (refusal is None <==> (confirmed is Applied || confirmed is Replayed))
+-    &&& (refusal == Some(Outcome::StaleFence) <==> confirmed is StaleFence)
++    &&& (refusal == Some(Outcome::StaleFence) ==> confirmed is StaleFence)
+     &&& (refusal == Some(Outcome::Superseded) <==> confirmed is Superseded)

@@ -164,6 +164,14 @@ pub open spec fn worker_execution_owner_rule(
     owned <==> lease_facts(lease).4 == holder@
 }
 
+pub open spec fn worker_claim_refusal_rule(
+    confirmed: Confirmed<()>, refusal: Option<Outcome>,
+) -> bool {
+    &&& (refusal is None <==> (confirmed is Applied || confirmed is Replayed))
+    &&& (refusal == Some(Outcome::StaleFence) <==> confirmed is StaleFence)
+    &&& (refusal == Some(Outcome::Superseded) <==> confirmed is Superseded)
+}
+
 pub open spec fn scoped_claim_action_rule(
     claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>,
     placed: Option<bool>, action: ScopedClaimAction,

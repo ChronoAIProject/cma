@@ -318,6 +318,16 @@ pub fn worker_execution_owner(lease: &ActiveOpLease, holder: &str) -> bool {
     lease.observe().owner == holder
 }
 
+// Rule — An applied or replayed claim permits execution and either custody refusal retains its exact outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures worker_claim_refusal_rule(confirmed, refusal)))]
+pub fn worker_claim_refusal(confirmed: Confirmed<()>) -> Option<Outcome> {
+    match confirmed {
+        Confirmed::Applied(()) | Confirmed::Replayed(()) => None,
+        Confirmed::StaleFence => Some(Outcome::StaleFence),
+        Confirmed::Superseded => Some(Outcome::Superseded),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopedClaimAction {
