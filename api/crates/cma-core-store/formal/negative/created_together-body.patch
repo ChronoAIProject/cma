@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules.rs
+@@ -45,3 +45,3 @@
+         }
+-        _ => false,
++        _ => true,
+     }

@@ -61,4 +61,40 @@ pub fn an_open_message_needs_its_waiting_command() {
     assert(none && own && !lost && !settled && !foreign); // checks bootstrap_command_rule with agent_startup_parent_client::an_open_message_needs_its_waiting_command in agent_startup_parent::an_open_message_needs_its_waiting_command
 }
 
+pub fn one_place_has_one_owner_sandbox_and_workspace<'a>(place: Place<'a>, other: &'a str)
+    requires other@ != place.owner@, other@ != place.sandbox@, other@ != place.workspace@,
+{
+    let own = same_place(place, place);
+    let owner = same_place(place, Place { owner: other, ..place });
+    let sandbox = same_place(place, Place { sandbox: other, ..place });
+    let workspace = same_place(place, Place { workspace: other, ..place });
+    assert(own && !owner && !sandbox && !workspace); // checks same_place_rule with agent_startup_parent_client::one_place_has_one_owner_sandbox_and_workspace in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
+}
+
+pub fn one_create_names_the_place_and_the_operation<'a>(place: Place<'a>, elsewhere: Place<'a>, create: &'a str, other: &'a str)
+    requires place.sandbox@ != elsewhere.sandbox@, place.owner@ == elsewhere.owner@, create@ != other@,
+{
+    let own = Created { place, operation: Some(create) };
+    let both = same_create(own, own);
+    let foreign = same_create(own, Created { place, operation: Some(other) });
+    let moved = same_create(own, Created { place: elsewhere, operation: Some(create) });
+    let unnamed = same_create(Created { place, operation: None }, Created { place, operation: None });
+    assert(both && !foreign && !moved && !unnamed); // checks created_together with agent_startup_parent_client::one_create_names_the_place_and_the_operation in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
+}
+
+pub fn an_unclaimed_start_has_the_first_fence_and_no_member<'a>(create: &'a str, other: &'a str, member: &'a str)
+    requires create@ != other@, member@ != "unclaimed"@,
+{
+    let lease = LeaseObservation {
+        id: create, kind: MajorOpKind::StartAgent, fence: 1, owner: "unclaimed",
+        until_ms: 0, deadline_ms: 0, phase: OpExecPhase::Executing, origin: 1,
+    };
+    let own = unclaimed_startup(&lease, Some(create));
+    let foreign = unclaimed_startup(&lease, Some(other));
+    let unnamed = unclaimed_startup(&lease, None);
+    let claimed = unclaimed_startup(&LeaseObservation { owner: member, ..lease }, Some(create));
+    let later = unclaimed_startup(&LeaseObservation { fence: 2, ..lease }, Some(create));
+    assert(own && !foreign && !unnamed && !claimed && !later); // checks unclaimed_start with agent_startup_parent_client::an_unclaimed_start_has_the_first_fence_and_no_member in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
+}
+
 }

@@ -22,8 +22,8 @@ pub struct Place<'a> {
 }
 
 /// Two rows stand below the same Workspace of the same owner.
-#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (place_view(left) == place_view(right))))]
-fn same_place(left: Place<'_>, right: Place<'_>) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_place_rule(left, right, same)))]
+pub fn same_place(left: Place<'_>, right: Place<'_>) -> bool {
     left.owner == right.owner && left.sandbox == right.sandbox && left.workspace == right.workspace
 }
 
@@ -38,7 +38,7 @@ pub struct Created<'a> {
 
 /// The Create of the parent also created this Agent. Two unnamed operations are never the same.
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == created_together(parent, agent)))]
-fn same_create(parent: Created<'_>, agent: Created<'_>) -> bool {
+pub fn same_create(parent: Created<'_>, agent: Created<'_>) -> bool {
     match (parent.operation, agent.operation) {
         (Some(parent_operation), Some(agent_operation)) => {
             parent_operation == agent_operation && same_place(parent.place, agent.place)
@@ -140,7 +140,7 @@ pub struct EmptyTree<'a> {
 
 /// The startup of the parent's own Create, before any member claimed it.
 #[cfg_attr(verus_keep_ghost, verus_spec(unclaimed => ensures unclaimed == unclaimed_start(lease, operation)))]
-fn unclaimed_startup(lease: &LeaseObservation<'_>, operation: Option<&str>) -> bool {
+pub fn unclaimed_startup(lease: &LeaseObservation<'_>, operation: Option<&str>) -> bool {
     let named = match operation {
         Some(operation) => lease.id == operation,
         None => false,

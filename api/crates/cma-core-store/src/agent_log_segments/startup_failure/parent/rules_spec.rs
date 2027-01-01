@@ -39,4 +39,8 @@ pub open spec fn bootstrap_command_rule(recorded: bool, pending: bool, message: 
     fits <==> recorded == message && pending == message
 }
 
+pub open spec fn same_place_rule(left: Place<'_>, right: Place<'_>, same: bool) -> bool {
+    same == (place_view(left) == place_view(right))
+}
+
 }

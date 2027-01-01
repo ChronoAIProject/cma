@@ -105,7 +105,7 @@ pub struct PurgeEvidence<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == text_is(stored, expected@)))]
-fn stored_text(stored: Option<&str>, expected: &str) -> bool {
+pub fn stored_text(stored: Option<&str>, expected: &str) -> bool {
     match stored {
         Some(stored) => stored == expected,
         None => false,
@@ -113,7 +113,7 @@ fn stored_text(stored: Option<&str>, expected: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == number_is(stored, expected as int)))]
-fn stored_number(stored: Option<i64>, expected: u64) -> bool {
+pub fn stored_number(stored: Option<i64>, expected: u64) -> bool {
     match stored {
         Some(stored) => stored >= 0 && stored as u64 == expected,
         None => false,
@@ -121,7 +121,7 @@ fn stored_number(stored: Option<i64>, expected: u64) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(named => ensures named == text_named(stored)))]
-fn stored_name(stored: Option<&str>) -> bool {
+pub fn stored_name(stored: Option<&str>) -> bool {
     match stored {
         Some(stored) => !stored.is_empty(),
         None => false,
@@ -129,14 +129,14 @@ fn stored_name(stored: Option<&str>) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(failed => ensures
-    failed == (change == Some((AgentStatus::Starting, AgentStatus::Failed)))
+    startup_failed_rule(change, failed)
 ))]
-fn startup_failed(change: Option<(AgentStatus, AgentStatus)>) -> bool {
+pub fn startup_failed(change: Option<(AgentStatus, AgentStatus)>) -> bool {
     matches!(change, Some((AgentStatus::Starting, AgentStatus::Failed)))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures fits == settlement_fits(agent, settled)))]
-fn settled_by(agent: &EndedAgent<'_>, settled: &SettledStartup<'_>) -> bool {
+pub fn settled_by(agent: &EndedAgent<'_>, settled: &SettledStartup<'_>) -> bool {
     let generation = match settled.generation {
         Some(generation) => generation > 0 && generation as u64 <= agent.revision,
         None => false,
@@ -149,7 +149,7 @@ fn settled_by(agent: &EndedAgent<'_>, settled: &SettledStartup<'_>) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures fits == receiver_fits(agent, receiver, reserved, action@)))]
-fn opened_by(
+pub fn opened_by(
     agent: &EndedAgent<'_>,
     receiver: &OpenReceiver<'_>,
     reserved: &ReservedSlot<'_>,
@@ -174,7 +174,7 @@ fn opened_by(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures fits == purge_fits(evidence)))]
-fn purged_slot(evidence: &PurgeEvidence<'_>) -> bool {
+pub fn purged_slot(evidence: &PurgeEvidence<'_>) -> bool {
     let purge = &evidence.purge;
     let runtime = match evidence.reserved.runtime {
         Some(runtime) => stored_text(purge.runtime, runtime),
@@ -201,7 +201,7 @@ fn purged_slot(evidence: &PurgeEvidence<'_>) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures fits == end_fits(agent, end)))]
-fn published_end(agent: &EndedAgent<'_>, end: &PublishedEnd<'_>) -> bool {
+pub fn published_end(agent: &EndedAgent<'_>, end: &PublishedEnd<'_>) -> bool {
     let event = match end.event_change {
         Some((id, from, to)) => id == agent.id && startup_failed(Some((from, to))),
         None => false,

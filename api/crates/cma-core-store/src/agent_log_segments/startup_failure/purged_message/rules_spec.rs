@@ -67,4 +67,8 @@ pub open spec fn purge_confirmed_rule<D, F: FnOnce(&D, &D) -> bool>(
     }
 }
 
+pub open spec fn startup_failed_rule(change: Option<(AgentStatus, AgentStatus)>, failed: bool) -> bool {
+    failed == (change == Some((AgentStatus::Starting, AgentStatus::Failed)))
+}
+
 }
