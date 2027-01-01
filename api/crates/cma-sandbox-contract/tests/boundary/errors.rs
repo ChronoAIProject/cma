@@ -218,3 +218,27 @@ async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal()
         AdapterError::Unavailable("after: original".into())
     );
 }
+
+#[test]
+fn adapter_failure_classifications_use_exact_error_variants_and_text() {
+    use cma_sandbox_contract::error::{AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+    let exact = AdapterError::NATIVE_HOME_IDENTITY_REFUSAL;
+    assert!(AdapterError::Rejected(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Unavailable(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Rejected(format!("{exact} ")).is_native_home_identity_refusal());
+
+    assert!(
+        AdapterError::NativePoolDefinitionAbsent { pool: false, template: true }
+            .is_native_pool_binding_hold()
+    );
+    assert!(AdapterError::NativePoolConfigurationDrift.is_native_pool_binding_hold());
+    assert!(!AdapterError::NativePoolBindingUidMismatch.is_native_pool_binding_hold());
+
+    assert!(AdapterError::Unavailable("runtime lost".into()).is_runtime_loss());
+    assert!(AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+        RuntimeStartupFailureClass::Terminated,
+        3,
+    )).is_runtime_loss());
+    assert!(!AdapterError::Rejected("runtime lost".into()).is_runtime_loss());
+}

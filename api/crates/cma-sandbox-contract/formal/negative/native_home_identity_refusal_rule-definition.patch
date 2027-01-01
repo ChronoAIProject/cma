@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error_spec.rs
++++ b/src/error/adapter_error_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn native_home_identity_refusal_rule(error: &AdapterError, result: bool) -> bool {
+-    result <==> (error matches AdapterError::Rejected(detail)
++    result ==> (error matches AdapterError::Rejected(detail)
+         && detail@ == "native home identity changed or disappeared"@)

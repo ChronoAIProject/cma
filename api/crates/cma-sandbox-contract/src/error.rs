@@ -58,4 +58,8 @@ pub struct RuntimeTargetStartupExit {
 
 mod adapter_error;
 pub use adapter_error::{AdapterError, Result};
+#[cfg(verus_keep_ghost)]
+pub use adapter_error::{
+    adapter_runtime_loss_rule, native_home_identity_refusal_rule, native_pool_binding_hold_rule,
+};
 pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;

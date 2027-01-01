@@ -9,6 +9,7 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod adapter_error_client;
 mod custody_client;
 mod ingress_diagnostic_text_client;
 mod ingress_failure_client;

@@ -2,6 +2,11 @@ use std::fmt;
 
 use crate::ingress_budget::diagnostic;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("adapter_error_spec.rs");
+
 use cma_runtime_wire::{
     runtime_failure::{capacity::RuntimeCapacityFailure, NativeClaimGuardReason, WireValueError},
     wire::v4::MutationRefusal,
@@ -16,72 +21,74 @@ use super::{
 pub type Result<T> = std::result::Result<T, AdapterError>;
 
 /// A provider-neutral adapter failure.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AdapterError {
     /// A prompt was refused before its frame reached the transport writer.
-    #[error("runtime prompt was not written: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime prompt was not written: {0}"))]
     PromptNotWritten(String),
-    #[error("input authority temporarily unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("input authority temporarily unavailable: {0}"))]
     InputAuthorityUnavailable(String),
-    #[error("runtime unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime unavailable: {0}"))]
     Unavailable(String),
-    #[error("the desktop is starting")]
+    #[cfg_attr(not(verus_keep_ghost), error("the desktop is starting"))]
     DesktopStarting,
-    #[error("the desktop has stopped recovering")]
+    #[cfg_attr(not(verus_keep_ghost), error("the desktop has stopped recovering"))]
     DesktopFailed,
     /// A create readiness observation; it does not prove runtime loss or permit replacement.
-    #[error("native claim is not ready: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("native claim is not ready: {0}"))]
     NativeClaimNotReady(NativeClaimGuardReason),
-    #[error("runtime rejected request: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime rejected request: {0}"))]
     Rejected(String),
-    #[error("runtime discarded Workspace initialization: {}", .0.reason)]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime discarded Workspace initialization: {}", .0.reason))]
     InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence),
     /// The admitted identity is intact, but the provider's current spec differs.
-    #[error("Sandbox spec differs from its admitted configuration")]
+    #[cfg_attr(not(verus_keep_ghost), error("Sandbox spec differs from its admitted configuration"))]
     AdmittedSandboxSpecDrift,
-    #[error("native pool or template differs from its recorded configuration")]
+    #[cfg_attr(not(verus_keep_ghost), error("native pool or template differs from its recorded configuration"))]
     NativePoolConfigurationDrift,
-    #[error("native pool binding UID changed")]
+    #[cfg_attr(not(verus_keep_ghost), error("native pool binding UID changed"))]
     NativePoolBindingUidMismatch,
-    #[error("native pool target changed outside its watermark")]
+    #[cfg_attr(not(verus_keep_ghost), error("native pool target changed outside its watermark"))]
     NativePoolTargetWatermarkDrift,
-    #[error("native pool target generation was superseded")]
+    #[cfg_attr(not(verus_keep_ghost), error("native pool target generation was superseded"))]
     NativePoolTargetSuperseded,
-    #[error("native spare drain found an unrecorded or ambiguous Claim")]
+    #[cfg_attr(not(verus_keep_ghost), error("native spare drain found an unrecorded or ambiguous Claim"))]
     NativePoolDrainUnrecordedClaim,
-    #[error("native spare drain found a retained or unproven Sandbox attached to the pool")]
+    #[cfg_attr(not(verus_keep_ghost), error("native spare drain found a retained or unproven Sandbox attached to the pool"))]
     NativePoolDrainAttachedMember,
-    #[error("recorded native definitions absent (pool={pool}, template={template})")]
+    #[cfg_attr(not(verus_keep_ghost), error("recorded native definitions absent (pool={pool}, template={template})"))]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
-    #[error("current access authority was revoked")]
+    #[cfg_attr(not(verus_keep_ghost), error("current access authority was revoked"))]
     AccessRevoked,
     /// Returned before receipt lookup when the runtime has newer authority.
-    #[error("runtime authority fence is stale (current fence {current_fence})")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime authority fence is stale (current fence {current_fence})"))]
     StaleFence { current_fence: u64 },
-    #[error("skill upgrade refused: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("skill upgrade refused: {0}"))]
     SkillUpgradeRefused(AgentSkillUpgradeRefusal),
-    #[error("runtime rejected conflicting operation identity: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime rejected conflicting operation identity: {0}"))]
     OperationIdentityConflict(String),
     /// Reachable runtime whose retained mutation ledger cannot admit work.
-    #[error("runtime ledger hold: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime ledger hold: {0}"))]
     RuntimeLedgerHold(String),
     /// Repeated acknowledged startup failures; original work remains pending.
-    #[error("runtime startup hold: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime startup hold: {0}"))]
     RuntimeStartupHold(RuntimeStartupFailure),
-    #[error("no capacity for the requested runtime: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("no capacity for the requested runtime: {0}"))]
     AtCapacity(String),
-    #[error("transaction cleanup capacity is exhausted")]
+    #[cfg_attr(not(verus_keep_ghost), error("transaction cleanup capacity is exhausted"))]
     TransactionCleanupCapacityExhausted,
-    #[error(transparent)]
-    RuntimeCapacity(#[from] RuntimeCapacityFailure),
-    #[error("runtime capability is not supported: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    RuntimeCapacity(#[cfg_attr(not(verus_keep_ghost), from)] RuntimeCapacityFailure),
+    #[cfg_attr(not(verus_keep_ghost), error("runtime capability is not supported: {0}"))]
     Unsupported(String),
-    #[error(transparent)]
-    RuntimeContractMismatch(#[from] RuntimeContractMismatch),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    RuntimeContractMismatch(#[cfg_attr(not(verus_keep_ghost), from)] RuntimeContractMismatch),
     /// Admitted target runtime container exited nonzero before becoming ready.
-    #[error(transparent)]
-    RuntimeTargetStartupExited(#[from] RuntimeTargetStartupExit),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    RuntimeTargetStartupExited(#[cfg_attr(not(verus_keep_ghost), from)] RuntimeTargetStartupExit),
 }
 
 impl AdapterError {
@@ -101,7 +108,8 @@ impl AdapterError {
     }
 
     #[doc(hidden)]
-    // formal: open — Admit only the two exact native-pool configuration hold variants.
+    // Rule — Only native pool configuration drift and missing native definitions hold binding.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_pool_binding_hold_rule(self, result)))]
     pub fn is_native_pool_binding_hold(&self) -> bool {
         matches!(
             self,
@@ -114,9 +122,10 @@ impl AdapterError {
         "native home identity changed or disappeared";
 
     #[must_use]
-    // formal: open — Match the exact native Home identity refusal without changing its category.
+    // Rule — Identify an exact native Home identity refusal only in the rejected category.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_identity_refusal_rule(self, result)))]
     pub fn is_native_home_identity_refusal(&self) -> bool {
-        matches!(self, Self::Rejected(detail) if detail == Self::NATIVE_HOME_IDENTITY_REFUSAL)
+        matches!(self, Self::Rejected(detail) if detail.as_str() == Self::NATIVE_HOME_IDENTITY_REFUSAL)
     }
 
     /// Add diagnostic context without changing the failure category.
@@ -170,7 +179,8 @@ impl AdapterError {
     /// The runtime is unreachable or held at startup. Physical finality requires
     /// independent evidence of exact provider absence.
     #[must_use]
-    // formal: open — Classify only unavailability and startup hold as runtime loss.
+    // Rule — Only current runtime unavailability and startup hold report runtime loss.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adapter_runtime_loss_rule(self, result)))]
     pub fn is_runtime_loss(&self) -> bool {
         matches!(self, Self::Unavailable(_) | Self::RuntimeStartupHold(_))
     }

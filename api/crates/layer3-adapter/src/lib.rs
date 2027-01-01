@@ -12,7 +12,7 @@ mod agent_attachment;
 pub mod agent_capacity_recovery;
 mod agent_filesystem;
 #[cfg(test)]
-#[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
+#[path = "../../cma-sandbox-contract/tests/support/allocation_probe.rs"]
 mod allocation_probe;
 pub mod archive_source {
     pub use cma_sandbox_adapter::archive_source::{
