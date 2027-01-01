@@ -8,8 +8,6 @@ use super::{
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
-#[cfg(test)]
-use super::NativePoolClaim;
 
 pub type NativePoolHomeOrigin =
     cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<NativePoolClaimRequest>;

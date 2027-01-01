@@ -13,7 +13,7 @@ use crate::home_routing::{
     native_home_receipt_matches,
 };
 
-// formal: core — Validate the original request and receipt before checking the retained native allocation. | Exact Wire Home digest and provider authority | home_routing::home_receipt_matches_allocation
+// formal: core — Validate the original request and receipt before checking the retained native allocation. | Exact Wire Home digest and provider authority | Supply the raw allocation, retained origin and deferred provider reference in the original order. | home_routing::home_receipt_matches_allocation
 pub fn validate_receipt<Request>(
     receipt: &HomeVolumeReceipt<Request>,
     request: &HomeVolumeRequest,
@@ -50,7 +50,7 @@ where
     Ok(())
 }
 
-// formal: core — Validate the exact retained receipt before encoding all original attachment fields. | Serde and the existing Home digest | home_routing::home_receipt_matches_allocation
+// formal: core — Validate the exact retained receipt before encoding all original attachment fields. | Serde and the existing Home digest | Validate the complete unchanged receipt before serializing all original fields. | home_routing::home_receipt_matches_allocation
 pub fn attachment_identity<Request>(
     attachment: &HomeVolumeAttachment<Request>,
 ) -> Result<String, Request::Error>
