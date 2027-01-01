@@ -27,6 +27,7 @@ pub(crate) mod executor;
 pub(in crate::store) use executor::recheck_records_checkpoint;
 mod executor_checkpoint_rules;
 mod guards;
+mod home_inventory_rules;
 mod identity_activity;
 mod identity_refs;
 mod indexed;

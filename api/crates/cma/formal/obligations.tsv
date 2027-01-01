@@ -231,3 +231,8 @@ store::account_erasure::retirement_executor_rules::release_owner	deciding	statem
 store::account_erasure::retirement_executor_rules::release_summary	deciding	statement	Require all owned Sandbox observations and return the exact representable total, or wait on any pending row.		verus	release_summary_rule
 store::account_erasure::retirement_executor_rules::release_census	deciding	statement	Return the checked Home count only when the final native census is empty.		verus	release_census_rule
 store::account_erasure::retirement_executor_rules::physical_home_clear	deciding	statement	Require both zero present resources and zero unproven Homes before provider verification.		verus	physical_home_clear_rule
+store::account_erasure::home_inventory_rules::native_inventory_enabled	deciding	statement	Use zero-LIST only when the configured native pool explicitly enables it.		verus	native_inventory_enabled_rule
+store::account_erasure::home_inventory_rules::native_census_required	deciding	statement	Read the native census for every nonempty Sandbox scope.		verus	native_census_required_rule
+store::account_erasure::home_inventory_rules::inventory_clear	deciding	statement	Advance to the next physical inventory stage only when no resource was reported.		verus	inventory_clear_rule
+store::account_erasure::home_inventory_rules::listed_home_applies	deciding	statement	Retain a listed Home when its Sandbox or volume belongs to the scope.		verus	listed_home_applies_rule
+store::account_erasure::home_inventory_rules::allocation_probe	deciding	statement	Confirm each native attachment exactly and keep a legacy attachment unproven in zero-LIST mode.		verus	allocation_probe_rule

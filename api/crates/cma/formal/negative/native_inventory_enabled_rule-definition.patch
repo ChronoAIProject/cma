@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules_spec.rs
++++ b/src/store/account_erasure/home_inventory_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_inventory_enabled_rule(enabled: Option<bool>, native: bool) -> bool {
+-    native <==> enabled == Some(true)
++    (native <==> enabled == Some(true)) || enabled.is_none()
+ }

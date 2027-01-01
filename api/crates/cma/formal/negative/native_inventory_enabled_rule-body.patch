@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn native_inventory_enabled(enabled: Option<bool>) -> bool {
+-    matches!(enabled, Some(true))
++    enabled.is_some()
+ }

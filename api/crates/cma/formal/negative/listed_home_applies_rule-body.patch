@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn listed_home_applies(scoped_sandbox: bool, known_volume: bool) -> bool {
+-    scoped_sandbox || known_volume
++    scoped_sandbox && known_volume
+ }
