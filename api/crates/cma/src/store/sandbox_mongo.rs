@@ -310,24 +310,34 @@ impl MongoSandboxStore {
     }
 
     /// The current release of both lanes, captured once.
+    // formal: core — Preserve the published snapshot or build the existing bootstrap value from the selected pins. | cma_pools::select_released_snapshot
     pub(crate) fn released_runtime(&self) -> layer3_adapter::ReleasedRuntime {
-        match &self.released {
-            Some(released) => released.snapshot(),
-            None => layer3_adapter::ReleasedRuntime {
-                revision: 0,
-                agent: self.managed_runtime_version.clone().unwrap_or_default(),
-                machine: self.managed_machine_runtime_version.clone(),
-                lane_revisions: None,
-            },
+        let published = self.released.as_deref().map(|source| source.snapshot());
+        match cma_pools::select_released_snapshot(
+            published,
+            self.managed_runtime_version.as_deref(),
+            self.managed_machine_runtime_version.as_deref(),
+        ) {
+            cma_pools::ReleasedRuntimeChoice::Published(released) => released,
+            cma_pools::ReleasedRuntimeChoice::Bootstrap { agent, machine } => {
+                layer3_adapter::ReleasedRuntime {
+                    revision: 0,
+                    agent: agent.to_owned(),
+                    machine: machine.map(str::to_owned),
+                    lane_revisions: None,
+                }
+            }
         }
     }
 
     /// The current agent-lane release for new managed work.
+    // formal: core — Capture the installed source once and select its exact Agent image or configured pin. | cma_pools::select_managed_agent_release
     pub(crate) fn managed_agent_release(&self) -> Option<String> {
-        match &self.released {
-            Some(released) => Some(released.snapshot().agent),
-            None => self.managed_runtime_version.clone(),
-        }
+        let published = self
+            .released
+            .as_deref()
+            .map(|source| source.snapshot().agent);
+        cma_pools::select_managed_agent_release(published, self.managed_runtime_version.as_deref())
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {

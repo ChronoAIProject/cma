@@ -27,6 +27,7 @@ use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_activ
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
 use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection};
 use cma_pools::{pool_signed_bson_field, pool_unsigned_bson_field};
+use cma_pools::{select_managed_agent_release, select_released_snapshot, ReleasedRuntimeChoice};
 use cma_pools::warm_pool::PermitAdmission;
 use cma_pools::prepared_ready_health::{health_runner_installed, ready_health_step, ReadyHealthStep};
 use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
@@ -123,6 +124,21 @@ pub fn check_pool_unsigned_bson_field(value: i64, field: &'static str) {
     let zero = pool_unsigned_bson_field(0, "revision");
     let refused = pool_unsigned_bson_field(-1, "revision");
     assert((actual matches Err(error) ==> error.0@ == field@) && zero == Ok(0u64) && (refused matches Err(error) && error.0@ == "revision"@)); // checks pool_unsigned_bson_field_rule as pool-unsigned-bson-field with check_pool_unsigned_bson_field in lane_release_bson::pool_bson_fields_preserve_values_and_refusal_identity
+}
+
+pub fn check_released_snapshot(bootstrap_agent: &str, bootstrap_machine: &str) {
+    let published = select_released_snapshot(Some(17u64), Some(bootstrap_agent), Some(bootstrap_machine));
+    let fallback = select_released_snapshot::<u64>(None, Some(bootstrap_agent), Some(bootstrap_machine));
+    let unconfigured = select_released_snapshot::<u64>(None, None, None);
+    assert((published matches ReleasedRuntimeChoice::Published(number) && number == 17) && (fallback matches ReleasedRuntimeChoice::Bootstrap { agent, machine } && agent@ == bootstrap_agent@ && machine == Some(bootstrap_machine)) && (unconfigured matches ReleasedRuntimeChoice::Bootstrap { agent, machine } && agent@ == ""@ && machine is None)); // checks released_snapshot_rule as released-runtime-snapshot with check_released_snapshot in released_snapshot::published_runtime_keeps_the_complete_snapshot_and_bootstrap_uses_both_pins
+}
+
+pub fn check_managed_agent_release(bootstrap: &str, published: String) {
+    let fallback = select_managed_agent_release(None, Some(bootstrap));
+    let absent = select_managed_agent_release(None, None);
+    let ghost published_bytes = published@;
+    let authoritative = select_managed_agent_release(Some(published), Some(bootstrap));
+    assert((fallback matches Some(text) && text@ == bootstrap@) && absent is None && (authoritative matches Some(text) && text@ == published_bytes)); // checks managed_agent_release_rule as managed-agent-release with check_managed_agent_release in released_snapshot::managed_agent_release_preserves_the_difference_between_empty_and_absent
 }
 
 pub fn check_pool_target_mode() {

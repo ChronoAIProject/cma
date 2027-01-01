@@ -1408,6 +1408,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Choose the published runtime release for new work or the deployment bootstrap pins."
+items = [
+    "select_managed_agent_release", "select_released_snapshot", "ReleasedRuntimeChoice",
+    "ReleasedRuntimeChoice::Published", "ReleasedRuntimeChoice::Published::0",
+    "ReleasedRuntimeChoice::Bootstrap", "ReleasedRuntimeChoice::Bootstrap::agent",
+    "ReleasedRuntimeChoice::Bootstrap::machine",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and replace the operator's lane pointer under the caller's current transaction."
 items = [
     "publish_operator_lane", "read_operator_lane", "PoolOperatorLaneError",

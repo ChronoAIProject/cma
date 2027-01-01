@@ -192,11 +192,32 @@ mod tests {
     #[tokio::test]
     async fn new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback() {
         let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
-        let store = MongoSandboxStore::audit_handles(&client, "released_runtime_fixture")
-            .with_managed_runtime_version("bootstrap-agent".into());
+        let store = MongoSandboxStore::audit_handles(&client, "released_runtime_fixture");
+        assert_eq!(store.managed_agent_release(), None);
+        assert_eq!(
+            store.released_runtime(),
+            layer3_adapter::ReleasedRuntime {
+                revision: 0,
+                agent: String::new(),
+                machine: None,
+                lane_revisions: None,
+            }
+        );
+        let store = store
+            .with_managed_runtime_version("bootstrap-agent".into())
+            .with_machine_runtime_version(Some("bootstrap-machine".into()));
         assert_eq!(
             store.managed_agent_release().as_deref(),
             Some("bootstrap-agent")
+        );
+        assert_eq!(
+            store.released_runtime(),
+            layer3_adapter::ReleasedRuntime {
+                revision: 0,
+                agent: "bootstrap-agent".into(),
+                machine: Some("bootstrap-machine".into()),
+                lane_revisions: None,
+            }
         );
 
         let stores = store.with_released_runtime(std::sync::Arc::new(

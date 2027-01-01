@@ -37,6 +37,7 @@ pub mod qualification_read;
 pub mod reconcile_pool_policy;
 pub mod release_step;
 pub mod released_runtime;
+mod released_snapshot;
 mod runtime_image;
 pub mod runtime_pointer;
 pub mod runtime_pointer_source;
@@ -125,6 +126,9 @@ pub use prepared_work::{
     plan_prepared_completion, prepared_completion_retries, prepared_timestamp_millis,
     prepared_write_matched, PreparedCompletionEvidence, PreparedHomeEffect,
     PreparedRetryObservation, PreparedWorkCompletion,
+};
+pub use released_snapshot::{
+    select_managed_agent_release, select_released_snapshot, ReleasedRuntimeChoice,
 };
 pub use writable_shape::{
     finish_writable_pool, observe_occupied_pool_generation, plan_writable_shape_row,
