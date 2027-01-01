@@ -214,13 +214,12 @@ impl ConversationInputSender {
                     Err(_) => HandlerResult::Failure,
                 };
                 let route = delivery_route(configuring, refreshing, prompt, status);
-                let outcome = match (route, result) {
-                    (DeliveryRoute::Written, Ok(())) => ConversationSendOutcome::WriteConfirmed,
-                    (DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose, Err(error)) => {
+                let outcome = match result {
+                    Ok(()) => ConversationSendOutcome::WriteConfirmed,
+                    Err(error) if matches!(route, DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose) => {
                         ConversationSendOutcome::PreWriteFailure(error)
                     }
-                    (DeliveryRoute::AmbiguousAndClose, Err(error)) => ConversationSendOutcome::Ambiguous(error),
-                    _ => unreachable!("handler status is observed from the same result"),
+                    Err(error) => ConversationSendOutcome::Ambiguous(error),
                 };
                 let _ = request.delivered.send(outcome);
                 if matches!(route, DeliveryRoute::RefuseAndClose | DeliveryRoute::AmbiguousAndClose) {

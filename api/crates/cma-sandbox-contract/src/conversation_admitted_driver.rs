@@ -77,22 +77,31 @@ impl AdmittedConversationInputReceiver {
                 Err(AdmittedError::Unsupported(_)) => HandlerResult::Unsupported,
                 Err(error) => match error.as_adapter() {
                     Some(AdapterError::Unsupported(_)) => HandlerResult::Unsupported,
-                    Some(AdapterError::OperationIdentityConflict(_)) => HandlerResult::IdentityConflict,
+                    Some(AdapterError::OperationIdentityConflict(_)) => {
+                        HandlerResult::IdentityConflict
+                    }
                     Some(AdapterError::PromptNotWritten(_)) => HandlerResult::PromptNotWritten,
                     _ => HandlerResult::Failure,
                 },
             };
             let route = delivery_route(configuring, refreshing, prompt, status);
-            let outcome = match (route, result) {
-                (DeliveryRoute::Written, Ok(())) => WriteConfirmed,
-                (DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose, Err(error)) => {
+            let outcome = match result {
+                Ok(()) => WriteConfirmed,
+                Err(error)
+                    if matches!(
+                        route,
+                        DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose
+                    ) =>
+                {
                     PreWriteFailure(error)
                 }
-                (DeliveryRoute::AmbiguousAndClose, Err(error)) => Ambiguous(error),
-                _ => unreachable!("handler status is observed from the same result"),
+                Err(error) => Ambiguous(error),
             };
             pending.finish(outcome);
-            if matches!(route, DeliveryRoute::RefuseAndClose | DeliveryRoute::AmbiguousAndClose) {
+            if matches!(
+                route,
+                DeliveryRoute::RefuseAndClose | DeliveryRoute::AmbiguousAndClose
+            ) {
                 self.pending.close();
                 break;
             }
