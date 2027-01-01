@@ -33,7 +33,7 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
 
     /// The store may return lease observations with this page. None keeps
     /// the separate owner read for adapters without a joined query.
-    // formal: no decision — Return the page without lease observations. | The worker then reads the owners itself.
+    // formal: no decision — Return the page without lease observations. The worker then reads the owners itself.
     async fn command_work_page_with_owners(
         &self,
         page: &PageRequest,
@@ -71,14 +71,14 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     /// An owner may recover a pending Stop after its exact turn ended. The
     /// snapshot is a hint only. The store must prove the terminal, command
     /// binding and expired writer in the same transaction as the retirement.
-    // formal: no decision — Report that this store recovers no Stop. | A store without this step leaves the Stop to its expiry.
+    // formal: no decision — Report that this store recovers no Stop. A store without this step leaves the Stop to its expiry.
     async fn recover_ended_interrupt(&self, _agent: &Agent) -> Result<bool, CommandLedgerError> {
         Ok(false)
     }
 
     /// A read-only hint for stores that claim an Interrupt in the dispatch
     /// transaction. The transaction must reselect the command and entire lane.
-    // formal: no decision — Report that this store claims no Stop in its dispatch. | The worker then claims it first.
+    // formal: no decision — Report that this store claims no Stop in its dispatch. The worker then claims it first.
     async fn interrupt_lane(
         &self,
         _agent: &AgentId,

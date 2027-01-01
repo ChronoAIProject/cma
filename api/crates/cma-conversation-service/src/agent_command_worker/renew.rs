@@ -36,6 +36,7 @@ struct LeaseWindow {
 }
 
 impl LeaseWindow {
+    // formal: no decision — Put the safety deadline before the end of the lease.
     fn from_started(lease_started_at: Instant) -> Self {
         let abort_at = lease_started_at + LEASE_LIFETIME.saturating_sub(RENEW_SAFETY_MARGIN);
         Self { abort_at }
@@ -81,6 +82,7 @@ pub(super) fn claim_expired(claim_started_at: Instant) -> bool {
         == LeaseAttemptBudget::Expired
 }
 
+// formal: no decision — Log an attempt that did not start.
 pub(super) fn log_abort_before_execute(claim: &CommandClaim) {
     tracing::warn!(
         event = "command_lease_renew",
@@ -91,6 +93,7 @@ pub(super) fn log_abort_before_execute(claim: &CommandClaim) {
     );
 }
 
+// formal: no decision — Log the end of an attempt at the safety deadline.
 fn log_abort_before_expiry(claim: &CommandClaim, reason: Option<&'static str>, failures: u32) {
     tracing::warn!(
         event = "command_lease_renew",
@@ -104,6 +107,7 @@ fn log_abort_before_expiry(claim: &CommandClaim, reason: Option<&'static str>, f
     );
 }
 
+// formal: no decision — Log a renewal that came too late.
 fn log_expired_during_renew(claim: &CommandClaim, failures: u32) {
     tracing::warn!(
         event = "command_lease_renew",
@@ -115,6 +119,7 @@ fn log_expired_during_renew(claim: &CommandClaim, failures: u32) {
     );
 }
 
+// formal: no decision — Log the recovery of a renewal.
 fn log_recovered(claim: &CommandClaim, failures: u32) {
     tracing::info!(
         event = "command_lease_renew",
@@ -126,6 +131,7 @@ fn log_recovered(claim: &CommandClaim, failures: u32) {
     );
 }
 
+// formal: core — Log a renewal that is tried again. | Diagnostic event | The first failure is a warning, and later ones are details. | agent_command_worker::lease_attempt::lease_retry_warning
 fn log_transient_retry(
     claim: &CommandClaim,
     reason: &'static str,
@@ -157,6 +163,7 @@ fn log_transient_retry(
     }
 }
 
+// formal: no decision — Log a renewal that was refused.
 fn log_definitive_abort(claim: &CommandClaim, error_code: &'static str, failures: u32) {
     tracing::warn!(
         event = "command_lease_renew",
@@ -169,6 +176,7 @@ fn log_definitive_abort(claim: &CommandClaim, error_code: &'static str, failures
     );
 }
 
+// formal: core — Renew the claim until its safety deadline or a refusal ends the attempt. | AgentCommandWorkerStore and Tokio clock | Start no renewal at the deadline and limit each one to the remaining time. Return means that the lease is lost. Also decided by agent_command_worker::lease_attempt::lease_attempt_budget. | agent_command_worker::lease_attempt::lease_reply_action
 pub(super) async fn maintain_claim_lease(
     store: &dyn AgentCommandWorkerStore,
     claim: &CommandClaim,

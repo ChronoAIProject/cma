@@ -42,6 +42,7 @@ fn leaves_to_owner(command: &AdmittedAgentCommand, now: Option<u64>) -> bool {
 impl AgentCommandWorker {
     /// Head reads are optional scheduling hints. Unavailable hints must not
     /// prevent the authoritative reconciliation from making progress.
+    // formal: no decision — Discover one page of all open commands.
     pub async fn discover_scheduled(
         &self,
         request: &PageRequest,
@@ -49,6 +50,7 @@ impl AgentCommandWorker {
         self.discover_scheduled_page(request, false).await
     }
 
+    // formal: core — Offer one page of open commands and leave out those that another worker or a running turn holds. | AgentCommandWorkerStore and OwnershipCoordinator | Read the heads and the owners beside each other and read the clock again after them. A failed read of the heads hides nothing. The cursor of the scan is kept for a page with few rows. Also decided by agent_command_worker::discovery_rules::discovery_limit, agent_command_worker::discovery_rules::open_stop, agent_command_worker::discovery_rules::open_followup, agent_command_worker::discovery_rules::deferable, agent_command_worker::discovery_rules::waits_for_turn, agent_command_worker::discovery_rules::needs_head, agent_command_worker::discovery_rules::reads_heads, agent_command_worker::discovery_rules::idle_head_holds. | agent_command_worker::discovery_rules::running_turn_holds
     pub async fn discover_scheduled_page(
         &self,
         request: &PageRequest,

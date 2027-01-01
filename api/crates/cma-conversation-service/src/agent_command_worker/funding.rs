@@ -7,6 +7,7 @@ use run_rules::funding_due;
 use std::collections::BTreeMap;
 
 impl AgentCommandWorker {
+    // formal: core — Settle the model funding of a command that ended or was dispatched. | AgentTurnFunding | A late or failed settlement is logged and looked at again after the pause. Also decided by agent_command_worker::run_rules::funding_pause. | agent_command_worker::run_rules::funding_due
     pub(super) async fn reconcile_funding(&self, command: &AdmittedAgentCommand) -> Duration {
         let Some(funding) = &self.model_funding else {
             return Duration::ZERO;
@@ -25,6 +26,7 @@ impl AgentCommandWorker {
 
     /// Merge two equally bounded, ordered indexes using the shared command-ID
     /// cursor. Funding obligations remain discoverable after ledger termination.
+    // formal: core — Add the commands with open model funding to one page. | AgentTurnFunding and ordered map | A late, failed or wrong list leaves the page as it was. Both lists count up to the place that both have reached. A row that is left over moves the cursor back to the last row of the page. Also decided by cma_core_store::agent_command_worker_store::scan_rules::listed_page, cma_core_store::agent_command_worker_store::scan_rules::inside_frontier, cma_core_store::agent_command_worker_store::rules::row_is_next. | cma_core_store::agent_command_worker_store::scan_rules::scan_frontier
     pub(super) async fn include_funding_work(
         &self,
         request: &PageRequest,

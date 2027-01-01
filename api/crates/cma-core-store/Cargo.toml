@@ -87,3 +87,19 @@ items = [
     "agent_command_worker_store::rules::page_rows",
     "agent_command_worker_store::rules::row_is_next",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check how far a scan over open commands has come."
+items = [
+    "agent_command_worker_store::finish_command_work_scan",
+    "agent_command_worker_store::scan_rules",
+    "agent_command_worker_store::scan_rules::Frontier",
+    "agent_command_worker_store::scan_rules::Frontier::First",
+    "agent_command_worker_store::scan_rules::Frontier::Open",
+    "agent_command_worker_store::scan_rules::Frontier::Second",
+    "agent_command_worker_store::scan_rules::inside_frontier",
+    "agent_command_worker_store::scan_rules::listed_page",
+    "agent_command_worker_store::scan_rules::scan_cursor_goes_on",
+    "agent_command_worker_store::scan_rules::scan_frontier",
+]

@@ -27,7 +27,7 @@ pub(super) fn pause(nanoseconds: u128) -> Duration {
     u64::try_from(nanoseconds).map_or(Duration::MAX, Duration::from_nanos)
 }
 
-// formal: no decision — Copy the kind, state, dispatch, lease time and deadline of one record. | The envelope names a follow-up by its own checked selector.
+// formal: no decision — Copy the kind, state, dispatch, lease time and deadline of one record. The envelope names a follow-up by its own checked selector.
 pub(super) fn waiting(command: &AdmittedAgentCommand) -> Waiting {
     let envelope = &command.receipt.envelope;
     Waiting {

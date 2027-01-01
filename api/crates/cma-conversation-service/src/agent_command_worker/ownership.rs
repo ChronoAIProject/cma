@@ -12,6 +12,7 @@ pub(super) enum WriteScope {
 
 impl WriteScope {
     // Avoid taking and releasing the same claim while a heartbeat is due.
+    // formal: core — Say how long a message waits for the next heartbeat of its owner. | Agent ownership clock | Read whether the owner can still start a prompt. | agent_command_worker::run_rules::prompt_waits
     pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
         let message = matches!(
             candidate.receipt.envelope.command,
@@ -29,6 +30,7 @@ impl WriteScope {
         })
     }
 
+    // formal: no decision — Run the work under the held authority and report its loss as a stale claim.
     pub(super) async fn run<T>(
         self,
         work: impl Future<Output = Result<T, CommandLedgerError>>,
@@ -44,6 +46,7 @@ impl WriteScope {
 }
 
 impl AgentCommandWorker {
+    // formal: core — Reconcile a dispatched command and say when to look again. | AgentCommandWorkerStore and OwnershipCoordinator | A command that no longer exists needs no recheck. A second attempt runs only under the owner. Also decided by agent_command_worker::run_rules::dispatched_pause. | agent_command_worker::run_rules::reconcile_again
     pub(super) async fn reconcile_dispatched(
         &self,
         id: &AgentCommandId,
@@ -70,6 +73,7 @@ impl AgentCommandWorker {
         ))
     }
 
+    // formal: no decision — Record the refusal of the observed revision under the scope of its command. A command whose owner is not available waits. The first message of an Agent also writes the Agent.
     pub(super) async fn reject_without_dispatch(
         &self,
         id: &AgentCommandId,
@@ -94,6 +98,7 @@ impl AgentCommandWorker {
             .await
     }
 
+    // formal: no decision — Copy the worker with the ownership service.
     pub fn with_ownership(&self, ownership: Option<Arc<OwnershipCoordinator>>) -> Arc<Self> {
         Arc::new(Self {
             ownership,
@@ -101,6 +106,7 @@ impl AgentCommandWorker {
         })
     }
 
+    // formal: core — Hold the authority for a write, or name why it is not available. | OwnershipCoordinator | A write to the ledger alone needs no owner. The refusal of the coordinator wins over the kind of its error. | agent_command_worker::run_rules::owner_needed
     pub(super) async fn scope(
         &self,
         command: &AdmittedAgentCommand,
@@ -132,6 +138,7 @@ impl AgentCommandWorker {
         None
     }
 
+    // formal: no decision — Log one reason of one command once a minute.
     pub(super) fn record_wait(&self, command: &AdmittedAgentCommand, reason: &'static str) {
         let envelope = &command.receipt.envelope;
         self.ownership_wait_logs

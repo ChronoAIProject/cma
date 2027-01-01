@@ -81,12 +81,14 @@ const ATTACHMENT_RECHECK_DELAY: Duration = Duration::from_secs(5);
 pub trait AgentCommandExecution: Send + Sync {
     /// Fresh authority and target checks, with no lifecycle or runtime effects.
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness;
+    // formal: no decision — Return the readiness without an authority. An adapter without a proof leaves the check to the dispatch.
     async fn check_queued_with_authority(
         &self,
         command: &AdmittedAgentCommand,
     ) -> (CommandReadiness, Option<QueuedCommandAuthorization>) {
         (self.check_queued(command).await, None)
     }
+    // formal: no decision — Prepare the command that the proof names. An adapter without a use for the proof checks its own.
     async fn prepare_authorized_revival(
         &self,
         proof: Arc<CommandRevivalAuthorization>,
@@ -98,6 +100,7 @@ pub trait AgentCommandExecution: Send + Sync {
         command: &AdmittedAgentCommand,
     ) -> Result<(), CommandPreparationError>;
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt;
+    // formal: no decision — Run the command without the authority. An adapter without a use for the proof checks its own.
     async fn execute_with_authority(
         &self,
         command: &AdmittedAgentCommand,
@@ -119,6 +122,7 @@ pub struct AgentCommandWorker {
 }
 
 impl AgentCommandWorker {
+    // formal: no decision — Build a worker without a pause between rechecks.
     pub fn new(
         store: Arc<dyn AgentCommandWorkerStore>,
         execution: Arc<dyn AgentCommandExecution>,
@@ -127,6 +131,7 @@ impl AgentCommandWorker {
         Self::with_recheck_delay(store, execution, holder, Duration::ZERO)
     }
 
+    // formal: no decision — Check the holder by the claim request itself, then build the worker.
     pub fn with_recheck_delay(
         store: Arc<dyn AgentCommandWorkerStore>,
         execution: Arc<dyn AgentCommandExecution>,
@@ -154,6 +159,7 @@ impl AgentCommandWorker {
         }))
     }
 
+    // formal: no decision — Copy the worker with the funding service.
     pub fn with_model_funding(&self, funding: Option<Arc<AgentTurnFunding>>) -> Arc<Self> {
         Arc::new(Self {
             model_funding: funding,
@@ -161,6 +167,7 @@ impl AgentCommandWorker {
         })
     }
 
+    // formal: no decision — Return the page without the owners.
     pub async fn discover(
         &self,
         page: &PageRequest,
@@ -168,6 +175,7 @@ impl AgentCommandWorker {
         Ok(self.discover_with_owners(page).await?.0)
     }
 
+    // formal: no decision — Read one page within its bound and return it after the checks of its store contract.
     async fn discover_with_owners(
         &self,
         page: &PageRequest,
@@ -178,6 +186,7 @@ impl AgentCommandWorker {
         Ok((finish_command_work_scan(result, page)?, owners))
     }
 
+    // formal: no decision — Run one attempt and sleep for its pause.
     pub async fn run_one(&self, id: &AgentCommandId) -> Result<(), CommandLedgerError> {
         let delay = self.run_scheduled(id).await?;
         if !delay.is_zero() {
@@ -189,12 +198,14 @@ impl AgentCommandWorker {
     /// Drive one attempt without occupying a scheduler slot during retry pacing.
     /// The returned cooldown carries no lease or saved authorization; a later
     /// attempt must reread and reauthorize the durable command.
+    // formal: no decision — Run one attempt without a scanned row.
     pub async fn run_scheduled(&self, id: &AgentCommandId) -> Result<Duration, CommandLedgerError> {
         self.run_with_pickup(id, None).await
     }
 
     /// A control scan already read the durable row. Only use it for the
     /// immediate attempt, whose claim still checks its revision and owner.
+    // formal: core — Take one step for one command. | AgentCommandWorkerStore, AgentCommandExecution and clock | Read the record unless the scan already holds an open Stop, check it, settle its money, and take the step. Ask the owner before the authority, and the authority before the claim. A failed read or check keeps its error. Also decided by agent_command_worker::run_rules::scanned_stop, agent_command_worker::run_rules::found_command, agent_command_worker::run_rules::funding_pause, agent_command_worker::run_rules::owner_step, agent_command_worker::run_rules::readiness_report, agent_command_worker::run_rules::claim_proof, agent_command_worker::waiting_rules::queue_ended. | agent_command_worker::run_rules::run_step
     pub async fn run_with_pickup(
         &self,
         id: &AgentCommandId,
@@ -365,6 +376,7 @@ impl AgentCommandWorker {
 
     // Claim, native execution and settlement share this attempt's
     // captured epoch. A successor only reconciles separately read durable evidence.
+    // formal: core — Claim the observed command and run it, or say what its lane waits for. | AgentCommandWorkerStore, AgentCommandExecution and clock | End the lease of a Stop with its queue. Claim the observed revision, then compare the whole claim before anything runs. Without a claim, leave a changed record to its next reader. Also decided by agent_command_worker::claim_rules::lease_end, agent_command_worker::claim_rules::planned_stop, agent_command_worker::claim_rules::ended_stop_recovery, agent_command_worker::claim_rules::lane_wait, agent_command_worker::claim_rules::late_stop, agent_command_worker::waiting_rules::queue_ended. | agent_command_worker::claim_rules::claim_matches
     async fn claim_and_drive(
         &self,
         id: &AgentCommandId,
@@ -552,6 +564,7 @@ impl AgentCommandWorker {
         self.settle(&command, Some(&claim), attempt).await
     }
 
+    // formal: core — Prepare a command that nobody claims, with the proof that was given for it. | AgentCommandWorkerStore, AgentCommandExecution and clock | Nothing starts for a command that is leased or late. A refused preparation is recorded against the observed revision, and every other failure waits for the next attempt. Also decided by agent_command_worker::run_rules::preparable. | agent_command_worker::run_rules::revival_proof
     async fn prepare_unclaimed(
         &self,
         id: &AgentCommandId,
@@ -599,6 +612,7 @@ impl AgentCommandWorker {
         ))
     }
 
+    // formal: core — Run a claimed command while its lease is kept. | Tokio clock and AgentCommandExecution | Nothing runs at the safety deadline. The loss of the lease ends the attempt first. | agent_command_worker::lease_attempt::lease_attempt_budget
     async fn drive(
         &self,
         command: &AdmittedAgentCommand,
@@ -622,6 +636,7 @@ impl AgentCommandWorker {
         }
     }
 
+    // formal: core — Read the record back and settle the attempt. | AgentCommandWorkerStore and clock | A changed identity is corruption, and a command that ended or was bound keeps its own evidence. Only after that does the answer of the attempt count, first without a claim, then for an expired Stop, then under the checked claim. Also decided by agent_command_worker::settle_rules::unclaimed_settlement, agent_command_worker::settle_rules::expired_stop, agent_command_worker::settle_rules::release_pause. | agent_command_worker::settle_rules::claimed_settlement
     async fn settle(
         &self,
         original: &AdmittedAgentCommand,
