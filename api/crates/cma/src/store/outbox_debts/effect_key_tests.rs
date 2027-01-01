@@ -37,6 +37,22 @@ fn only_a_recorded_origin_with_a_readable_payload_names_an_effect() {
         write_fence: 9,
     };
     let readable = || DebtPayload::Channels(Vec::new());
+    // Every other payload that can be read names the same effect of the same target, and another one of another target.
+    for payload in [
+        DebtPayload::Credentials(Vec::new()),
+        DebtPayload::HomeGroup(Vec::new()),
+        DebtPayload::MigratedCredential {
+            mint: None,
+            key_ids: Vec::new(),
+            unobserved: true,
+        },
+        DebtPayload::MigratedHome(Document::new()),
+    ] {
+        let debt = candidate(Some(origin.clone()), payload, 0);
+        let key = debt.effect_key("unbind", "target");
+        assert!(key.is_some());
+        assert_ne!(key, debt.effect_key("unbind", "other"));
+    }
     let damaged = || DebtPayload::Invalid(AttemptError::InvalidPayload);
     let expected = DeterministicKeyTree::new("sandbox", "operation", 7).compensation_effect_key(
         CompensationDebtKind::ChannelUnbind,

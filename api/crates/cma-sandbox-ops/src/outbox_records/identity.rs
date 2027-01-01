@@ -11,7 +11,8 @@ use crate::{
         historical_field_recorded, historical_generation, historical_home_is_complete,
         historical_home_recorded, historical_pool_identity, historical_receipt_claims,
         identities_valid, mint_guard_identity, mint_guard_payload, native_origin_is_valid,
-        not_refused, reference_only_receipt, same_generation, HistoricalPool,
+        not_refused, recorded_in_any, reference_only_receipt, repeated_identity, same_generation,
+        HistoricalPool, RecordedText, RepeatedIdentity,
     },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
@@ -26,8 +27,8 @@ use layer3_adapter::{
 };
 
 use super::{
-    integer, optional_document, signed, string, CredentialTarget, DebtRef, DebtResource, GuardRef,
-    Origin, PreparedMintIdentity, WriterError, CREDENTIAL,
+    integer, optional_document, signed, string, CredentialTarget, DebtRef, GuardRef, Origin,
+    PreparedMintIdentity, WriterError, CREDENTIAL,
 };
 
 pub trait DebtOriginExt {
@@ -72,8 +73,8 @@ impl DebtOriginStorageExt for Origin {
             return Err(WriterError::Invalid("empty or malformed identity"));
         }
         if !debt_origin_lineage(
-            matches!(self.resource, DebtResource::Sandbox(_)),
-            !matches!(&self.resource, DebtResource::Sandbox(id) if id != &self.sandbox_id),
+            &self.resource,
+            self.sandbox_id.as_str(),
             self.op_fence,
             self.write_fence,
         ) {
@@ -109,7 +110,7 @@ impl DebtOriginStorageExt for Origin {
     fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
         let key = payload.get_str("mint_op_id").ok()?;
         mint_guard_payload(
-            matches!(self.resource, DebtResource::Sandbox(_)),
+            &self.resource,
             payload.len(),
             key,
             self.key_tree().credential_issuance_key().as_str(),
@@ -126,7 +127,7 @@ impl GuardStorageExt for GuardRef {
     // formal: core — Compare both stored keys with the keys of the origin. | outbox_record_rules::mint_guard_identity
     fn envelope(&self) -> Result<Document, WriterError> {
         if !mint_guard_identity(
-            matches!(self.origin.resource, DebtResource::Sandbox(_)),
+            &self.origin.resource,
             (&self.debt_key, &self.origin.debt_key(CREDENTIAL)),
             (
                 self.mint_key.as_str(),
@@ -258,20 +259,7 @@ fn migrated_home_reference<'a>(
     }
     let records = [Some(home), Some(request), receipt];
     for field in REPEATED_HOME_IDENTITIES {
-        let mut observed = None;
-        for record in records.into_iter().flatten().filter(|record| {
-            historical_field_recorded(
-                record.contains_key(field),
-                *field == "scope",
-                record.get(field) == Some(&Bson::Null),
-            )
-        }) {
-            observed = Some(
-                historical_home_identity(observed, string(record, field)?).ok_or(
-                    WriterError::Invalid("historical home request and receipt identity"),
-                )?,
-            );
-        }
+        validate_repeated_field(records, field)?;
     }
 
     let storage = receipt
@@ -282,17 +270,21 @@ fn migrated_home_reference<'a>(
         .map(|receipt| historical_optional_document(receipt, "native_authority"))
         .transpose()?
         .flatten();
-    let full_receipt = receipt.is_some_and(|receipt| {
-        ["volume_id", "storage_generation", "request_sha256"]
-            .iter()
-            .any(|field| receipt.contains_key(field))
-    });
+    let stores = |record: Option<&Document>, field: &str| {
+        record.is_some_and(|record: &Document| record.contains_key(field))
+    };
+    let full_receipt = recorded_in_any(
+        stores(receipt, "volume_id"),
+        stores(receipt, "storage_generation"),
+        stores(receipt, "request_sha256"),
+    );
     // Reference-only receipts predate the full request digest and native custody.
     if historical_home_is_complete(
-        records
-            .into_iter()
-            .flatten()
-            .any(|record| record.contains_key("request_sha256")),
+        recorded_in_any(
+            stores(Some(home), "request_sha256"),
+            stores(Some(request), "request_sha256"),
+            stores(receipt, "request_sha256"),
+        ),
         full_receipt,
         native_pool.is_some(),
         native_authority.is_some(),
@@ -312,9 +304,58 @@ fn migrated_home_reference<'a>(
                 return Err(WriterError::Invalid("historical home receipt digest"));
             }
         }
-        validate_native_home_identity(&request, native_pool, receipt, storage, runtime)?;
+        validate_native_home_identity(
+            &request,
+            native_pool,
+            receipt.map(|receipt| (receipt, full_receipt)),
+            storage,
+            runtime,
+        )?;
     }
     Ok(storage)
+}
+
+// formal: no decision — Name a stored copy, an absent one or one that cannot be read.
+fn stored_copy<'a>(read: &Result<Option<&'a str>, WriterError>) -> RecordedText<'a> {
+    match read {
+        Ok(Some(text)) => RecordedText::Text(text),
+        Ok(None) => RecordedText::Absent,
+        Err(_) => RecordedText::Damaged,
+    }
+}
+
+// formal: core — Read the copies of one field in the order Home, request, receipt and report the first that differs or cannot be read. | outbox_record_rules::repeated_identity
+fn validate_repeated_field(
+    records: [Option<&Document>; 3],
+    field: &str,
+) -> Result<(), WriterError> {
+    let [home, request, receipt] = records.map(|record| match record {
+        Some(record)
+            if historical_field_recorded(
+                record.contains_key(field),
+                field == "scope",
+                record.get(field) == Some(&Bson::Null),
+            ) =>
+        {
+            string(record, field).map(Some)
+        }
+        _ => Ok(None),
+    });
+    match repeated_identity(
+        stored_copy(&home),
+        stored_copy(&request),
+        stored_copy(&receipt),
+    ) {
+        RepeatedIdentity::Agreed => Ok(()),
+        RepeatedIdentity::Different => Err(WriterError::Invalid(
+            "historical home request and receipt identity",
+        )),
+        // The first refusal in the same order is the one that decided.
+        RepeatedIdentity::Damaged => home
+            .and(request)
+            .and(receipt)
+            .and(Err(WriterError::Invalid("stored string"))),
+    }
 }
 
 // formal: core — Read the document, and take null for absent. | outbox_record_rules::historical_field_recorded
@@ -352,7 +393,7 @@ fn decode_home_request(
 fn validate_native_home_identity(
     request: &layer3_adapter::HomeVolumeRequest,
     pool: Option<&Document>,
-    receipt: Option<&Document>,
+    receipt: Option<(&Document, bool)>,
     storage: Option<&str>,
     runtime: Option<&Document>,
 ) -> Result<(), WriterError> {
@@ -398,13 +439,10 @@ fn validate_native_home_identity(
             return Err(invalid());
         }
     }
-    let Some(receipt) = receipt else {
+    let Some((receipt, full)) = receipt else {
         return Ok(());
     };
     let native = request.policy.is_native_vct();
-    let full = ["volume_id", "storage_generation", "request_sha256"]
-        .iter()
-        .any(|field| receipt.contains_key(field));
     let authority = historical_optional_document(receipt, "native_authority")?.is_some();
     if reference_only_receipt(native, full, authority) {
         return Ok(());

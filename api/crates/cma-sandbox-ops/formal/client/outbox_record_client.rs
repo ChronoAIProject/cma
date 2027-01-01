@@ -1,5 +1,8 @@
+use cma_sandbox_domain::outbox_debt::DebtResource;
 use cma_sandbox_ops::outbox_claim_metadata::outbox_claim_member_rule;
 use cma_sandbox_ops::outbox_record_rules::*;
+use cma_sandbox_ops::outbox_row_state_rules::OutboxRowClass;
+use cma_types::{CompensationDebtKind, OutboxStatus};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -60,20 +63,97 @@ pub fn check_home_target_finality(evidence_id: &str)
     let other_kind = home_target_finality(true, evidence_id, true, "own", HomeProof::Mismatched);
     assert(own && !other_debt && !no_receipt && !other_target && !other_kind); // checks home_target_finality_rule with outbox_record_client::check_home_target_finality in outbox_record::a_home_of_a_group_ends_only_with_its_own_proof
 }
-pub fn check_mint_guard_payload() {
+pub fn check_mint_guard_payload(own: &DebtResource, workspace: &DebtResource)
+    requires own is Sandbox, workspace is Workspace,
+{
     proof { different_texts(); }
-    let guard = mint_guard_payload(true, 1, "own", "own");
-    let other_key = mint_guard_payload(true, 1, "other", "own");
-    let more_fields = mint_guard_payload(true, 2, "own", "own");
-    let child = mint_guard_payload(false, 1, "own", "own");
+    let guard = mint_guard_payload(own, 1, "own", "own");
+    let other_key = mint_guard_payload(own, 1, "other", "own");
+    let more_fields = mint_guard_payload(own, 2, "own", "own");
+    let child = mint_guard_payload(workspace, 1, "own", "own");
     assert(guard && !other_key && !more_fields && !child); // checks mint_guard_payload_rule with outbox_record_client::check_mint_guard_payload in outbox_record::a_mint_guard_stores_only_its_derived_key
 }
-pub fn check_mint_guard_identity() {
+pub fn check_mint_guard_identity(own: &DebtResource, workspace: &DebtResource)
+    requires own is Sandbox, workspace is Workspace,
+{
     proof { different_texts(); }
-    let guard = mint_guard_identity(true, ("own", "own"), ("own", "own"));
-    let other_debt = mint_guard_identity(true, ("other", "own"), ("own", "own"));
-    let other_mint = mint_guard_identity(true, ("own", "own"), ("other", "own"));
-    assert(guard && !other_debt && !other_mint); // checks mint_guard_identity_rule with outbox_record_client::check_mint_guard_identity in outbox_record::both_keys_of_a_guard_come_from_its_origin
+    let guard = mint_guard_identity(own, ("own", "own"), ("own", "own"));
+    let other_debt = mint_guard_identity(own, ("other", "own"), ("own", "own"));
+    let other_mint = mint_guard_identity(own, ("own", "own"), ("other", "own"));
+    let child = mint_guard_identity(workspace, ("own", "own"), ("own", "own"));
+    assert(guard && !other_debt && !other_mint && !child); // checks mint_guard_identity_rule with outbox_record_client::check_mint_guard_identity in outbox_record::both_keys_of_a_guard_come_from_its_origin
+}
+pub fn check_resource_is_sandbox(own: &DebtResource, workspace: &DebtResource, agent: &DebtResource)
+    requires own is Sandbox, workspace is Workspace, agent is Agent,
+{
+    let sandbox = resource_is_sandbox(own);
+    let first = resource_is_sandbox(workspace);
+    let second = resource_is_sandbox(agent);
+    assert(sandbox && !first && !second); // checks resource_is_sandbox_rule with outbox_record_client::check_resource_is_sandbox in outbox_record::only_a_sandbox_resource_is_a_sandbox
+}
+pub fn check_retirement_resource_kind(own: &DebtResource, workspace: &DebtResource, agent: &DebtResource)
+    requires own is Sandbox, workspace is Workspace, agent is Agent,
+{
+    let first = retirement_resource_kind(own);
+    let second = retirement_resource_kind(workspace);
+    let third = retirement_resource_kind(agent);
+    assert(first is Sandbox && second is Workspace && third is Agent); // checks retirement_resource_kind_rule with outbox_record_client::check_retirement_resource_kind in outbox_record::a_retirement_keeps_the_kind_of_its_resource
+}
+pub fn check_stored_resource(one: String, two: String, three: String, four: String) {
+    proof {
+        reveal_strlit("sandbox"); reveal_strlit("workspace"); reveal_strlit("agent"); reveal_strlit("home");
+        assert("sandbox"@.len() == 7 && "workspace"@.len() == 9 && "agent"@.len() == 5 && "home"@.len() == 4);
+    }
+    let sandbox = stored_resource("sandbox", one);
+    let workspace = stored_resource("workspace", two);
+    let agent = stored_resource("agent", three);
+    let other = stored_resource("home", four);
+    assert(sandbox matches Some(DebtResource::Sandbox(id)) && id.0@ == one@);
+    assert(agent matches Some(DebtResource::Agent(id)) && id.0@ == three@ && other is None);
+    assert(workspace matches Some(DebtResource::Workspace(id)) && id.0@ == two@); // checks stored_resource_rule with outbox_record_client::check_stored_resource in outbox_record::a_stored_resource_is_read_back_under_its_tag
+}
+pub fn check_stored_debt_kind() {
+    proof {
+        reveal_strlit("credential_revoke"); reveal_strlit("channel_unbind"); reveal_strlit("home_storage_release"); reveal_strlit("pool_claim_cleanup"); reveal_strlit("other");
+        assert("credential_revoke"@.len() == 17 && "channel_unbind"@.len() == 14 && "home_storage_release"@.len() == 20 && "pool_claim_cleanup"@.len() == 18 && "other"@.len() == 5);
+    }
+    let credential = stored_debt_kind("credential_revoke");
+    let channel = stored_debt_kind("channel_unbind");
+    let home = stored_debt_kind("home_storage_release");
+    let pool = stored_debt_kind("pool_claim_cleanup");
+    let other = stored_debt_kind("other");
+    assert(credential == Some(CompensationDebtKind::CredentialRevoke) && channel == Some(CompensationDebtKind::ChannelUnbind) && home == Some(CompensationDebtKind::HomeStorageRelease) && pool == Some(CompensationDebtKind::PoolClaimCleanup) && other is None); // checks stored_debt_kind_rule with outbox_record_client::check_stored_debt_kind in outbox_record::each_debt_kind_is_read_back_from_its_label
+}
+pub fn check_debt_phase() {
+    let guard = debt_phase(OutboxStatus::GuardPending);
+    let pending = debt_phase(OutboxStatus::Pending);
+    let settled = debt_phase(OutboxStatus::Settled);
+    let dead = debt_phase(OutboxStatus::DeadLetter);
+    assert(guard is GuardPending && pending is Pending && settled is Settled && dead is DeadLetter); // checks debt_phase_rule with outbox_record_client::check_debt_phase in outbox_record::each_status_and_row_class_keeps_its_meaning
+}
+pub fn check_debt_class() {
+    let guard = debt_class(OutboxRowClass::MintGuard);
+    let credential = debt_class(OutboxRowClass::CredentialRevoke);
+    let pool = debt_class(OutboxRowClass::PoolClaimCleanup);
+    let other = debt_class(OutboxRowClass::Other);
+    assert(guard is MintGuard && credential is CredentialRevoke && pool is PoolClaimCleanup && other is Other); // checks debt_class_rule with outbox_record_client::check_debt_class in outbox_record::each_status_and_row_class_keeps_its_meaning
+}
+pub fn check_recorded_in_any() {
+    let none = recorded_in_any(false, false, false);
+    let first = recorded_in_any(true, false, false);
+    let second = recorded_in_any(false, true, false);
+    let third = recorded_in_any(false, false, true);
+    assert(!none && first && second && third); // checks recorded_in_any_rule with outbox_record_client::check_recorded_in_any in outbox_record::one_of_three_places_is_enough
+}
+pub fn check_repeated_identity() {
+    proof { different_texts(); }
+    let (own, other, absent, damaged) = (RecordedText::Text("own"), RecordedText::Text("other"), RecordedText::Absent, RecordedText::Damaged);
+    let same = repeated_identity(own, absent, own);
+    let ends = repeated_identity(own, absent, other);
+    let later = repeated_identity(absent, own, other);
+    let sooner = repeated_identity(own, other, damaged);
+    let unread = repeated_identity(own, own, damaged);
+    assert(same is Agreed && ends is Different && later is Different && sooner is Different && unread is Damaged); // checks repeated_identity_rule with outbox_record_client::check_repeated_identity in outbox_record::every_copy_of_an_identity_agrees
 }
 pub fn check_historical_home_recorded() {
     let nothing = historical_home_recorded(false, false, false);

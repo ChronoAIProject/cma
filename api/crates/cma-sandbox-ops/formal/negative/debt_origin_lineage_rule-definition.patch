@@ -1,5 +1,11 @@
 --- a/src/outbox_settlement_rules_spec.rs
 +++ b/src/outbox_settlement_rules_spec.rs
-@@ -6,1 +6,1 @@
--    result <==> ((resource ==> same_sandbox) && 0 < admitted <= write)
-+    (result <==> ((resource ==> same_sandbox) && 0 < admitted <= write)) || (result && (resource ==> same_sandbox) && admitted == 0)
+@@ -15,7 +15,7 @@
+     result <==> (id@ == expected@ && key@ == expected@ && shard == expected_shard && attempts >= 0)
+ }
+ pub open spec fn debt_origin_lineage_rule(resource: &DebtResource, sandbox: &str, admitted: u64, write: u64, result: bool) -> bool {
+-    result <==> ((resource matches DebtResource::Sandbox(id) ==> id.0@ == sandbox@) && 0 < admitted <= write)
++    result <== ((resource matches DebtResource::Sandbox(id) ==> id.0@ == sandbox@) && 0 < admitted <= write)
+ }
+ pub open spec fn sealed_roster_value(target: CredentialTarget) -> (Seq<char>, Seq<char>, Option<Seq<char>>) {
+     match target {

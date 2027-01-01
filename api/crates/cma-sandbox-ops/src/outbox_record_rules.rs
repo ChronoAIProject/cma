@@ -4,6 +4,11 @@ use crate::outbox_claim_metadata::outbox_identity_text_valid;
 use crate::outbox_home_rules::{
     confirmed_home_allocation, home_dispatch_fence, home_evidence_id_fits,
 };
+use crate::outbox_retire_plan_rules::RetirementResourceKind;
+use crate::outbox_row_state_rules::OutboxRowClass;
+use cma_core_store::outbox_debt_state::{DebtClass, DebtPhase};
+use cma_sandbox_domain::outbox_debt::DebtResource;
+use cma_types::{AgentId, CompensationDebtKind, OutboxStatus, SandboxId, WorkspaceId};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -143,15 +148,94 @@ pub fn home_target_finality(
 }
 
 /// Rule — A payload is a mint guard when a Sandbox operation stored only the key that it derives itself.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_guard_payload_rule(sandbox, fields, key, derived, result)))]
-pub fn mint_guard_payload(sandbox: bool, fields: usize, key: &str, derived: &str) -> bool {
-    sandbox && fields == 1 && key == derived
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_guard_payload_rule(resource, fields, key, derived, result)))]
+pub fn mint_guard_payload(
+    resource: &DebtResource,
+    fields: usize,
+    key: &str,
+    derived: &str,
+) -> bool {
+    matches!(resource, DebtResource::Sandbox(_)) && fields == 1 && key == derived
 }
 
 /// Rule — A mint guard belongs to a Sandbox, and both its keys are derived from its own origin.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_guard_identity_rule(sandbox, debt_key, mint_key, result)))]
-pub fn mint_guard_identity(sandbox: bool, debt_key: (&str, &str), mint_key: (&str, &str)) -> bool {
-    sandbox && debt_key.0 == debt_key.1 && mint_key.0 == mint_key.1
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_guard_identity_rule(resource, debt_key, mint_key, result)))]
+pub fn mint_guard_identity(
+    resource: &DebtResource,
+    debt_key: (&str, &str),
+    mint_key: (&str, &str),
+) -> bool {
+    matches!(resource, DebtResource::Sandbox(_))
+        && debt_key.0 == debt_key.1
+        && mint_key.0 == mint_key.1
+}
+
+/// Rule — Only the resource of a Sandbox is a Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resource_is_sandbox_rule(resource, result)))]
+pub fn resource_is_sandbox(resource: &DebtResource) -> bool {
+    matches!(resource, DebtResource::Sandbox(_))
+}
+
+/// Rule — The origin of a retirement has the kind of the debt's own resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_resource_kind_rule(resource, result)))]
+pub fn retirement_resource_kind(resource: &DebtResource) -> RetirementResourceKind {
+    match resource {
+        DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
+        DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
+        DebtResource::Agent(_) => RetirementResourceKind::Agent,
+    }
+}
+
+/// Rule — A stored resource is read back under its own tag and with its own identifier. Any other tag is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_resource_rule(tag, id, result)))]
+pub fn stored_resource(tag: &str, id: String) -> Option<DebtResource> {
+    if tag == "sandbox" {
+        Some(DebtResource::Sandbox(SandboxId(id)))
+    } else if tag == "workspace" {
+        Some(DebtResource::Workspace(WorkspaceId(id)))
+    } else if tag == "agent" {
+        Some(DebtResource::Agent(AgentId(id)))
+    } else {
+        None
+    }
+}
+
+/// Rule — A stored kind is one of the four labels that the debt kinds write. Any other text is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_debt_kind_rule(text, result)))]
+pub fn stored_debt_kind(text: &str) -> Option<CompensationDebtKind> {
+    if text == "credential_revoke" {
+        Some(CompensationDebtKind::CredentialRevoke)
+    } else if text == "channel_unbind" {
+        Some(CompensationDebtKind::ChannelUnbind)
+    } else if text == "home_storage_release" {
+        Some(CompensationDebtKind::HomeStorageRelease)
+    } else if text == "pool_claim_cleanup" {
+        Some(CompensationDebtKind::PoolClaimCleanup)
+    } else {
+        None
+    }
+}
+
+/// Rule — The phase of a stored debt is its stored status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures debt_phase_rule(status, result)))]
+pub fn debt_phase(status: OutboxStatus) -> DebtPhase {
+    match status {
+        OutboxStatus::GuardPending => DebtPhase::GuardPending,
+        OutboxStatus::Pending => DebtPhase::Pending,
+        OutboxStatus::Settled => DebtPhase::Settled,
+        OutboxStatus::DeadLetter => DebtPhase::DeadLetter,
+    }
+}
+
+/// Rule — The class of a stored debt is the class of its row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures debt_class_rule(class, result)))]
+pub fn debt_class(class: OutboxRowClass) -> DebtClass {
+    match class {
+        OutboxRowClass::MintGuard => DebtClass::MintGuard,
+        OutboxRowClass::CredentialRevoke => DebtClass::CredentialRevoke,
+        OutboxRowClass::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
+        OutboxRowClass::Other => DebtClass::Other,
+    }
 }
 
 /// Rule — A migrated Home row records a Home, a runtime or a runtime reservation.
@@ -170,6 +254,57 @@ pub fn historical_generation(generation: i64) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_field_recorded_rule(stored, null_is_absent, null, result)))]
 pub fn historical_field_recorded(stored: bool, null_is_absent: bool, null: bool) -> bool {
     stored && !(null_is_absent && null)
+}
+
+/// Rule — A fact that three places may record is recorded when at least one of them has it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recorded_in_any_rule(first, second, third, result)))]
+pub fn recorded_in_any(first: bool, second: bool, third: bool) -> bool {
+    first || second || third
+}
+
+/// One copy of an identity, as its record stores it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordedText<'a> {
+    Absent,
+    Damaged,
+    Text(&'a str),
+}
+
+/// What the copies of one identity say together.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatedIdentity {
+    Agreed,
+    Different,
+    Damaged,
+}
+
+/// Rule — All recorded copies of an identity agree. Of the Home, the request and the receipt, the first copy that differs or cannot be read decides.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repeated_identity_rule(home, request, receipt, result)))]
+pub fn repeated_identity(
+    home: RecordedText<'_>,
+    request: RecordedText<'_>,
+    receipt: RecordedText<'_>,
+) -> RepeatedIdentity {
+    let first = match home {
+        RecordedText::Damaged => return RepeatedIdentity::Damaged,
+        RecordedText::Text(text) => Some(text),
+        RecordedText::Absent => None,
+    };
+    let known = match (request, first) {
+        (RecordedText::Damaged, _) => return RepeatedIdentity::Damaged,
+        (RecordedText::Text(text), Some(first)) if first != text => {
+            return RepeatedIdentity::Different;
+        }
+        (RecordedText::Text(text), _) => Some(text),
+        (RecordedText::Absent, first) => first,
+    };
+    match (receipt, known) {
+        (RecordedText::Damaged, _) => RepeatedIdentity::Damaged,
+        (RecordedText::Text(text), Some(known)) if known != text => RepeatedIdentity::Different,
+        _ => RepeatedIdentity::Agreed,
+    }
 }
 
 /// Rule — A row with a request digest, a full receipt, a native pool or a native authority must pass the complete check.

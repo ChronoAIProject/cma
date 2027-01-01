@@ -76,8 +76,13 @@ impl DebtCandidate {
     /// their preserved provider evidence.
     // formal: blocked — Derive the effect key from exactly the values that outbox_debt_evidence_rules::debt_effect names. | cma_types::DeterministicKeyTree | The rule is proved in cma-sandbox-ops, the key builder is outside that proof. | store::outbox_debts::effect_key_tests::only_a_recorded_origin_with_a_readable_payload_names_an_effect
     pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
-        let readable = !matches!(self.payload, DebtPayload::Invalid(_));
-        let effect = debt_effect(self.origin.as_ref(), readable, self.kind, action, target)?;
+        let effect = debt_effect(
+            self.origin.as_ref(),
+            self.payload.is_readable(),
+            self.kind,
+            action,
+            target,
+        )?;
         Some(effect.origin.key_tree().compensation_effect_key(
             effect.kind,
             effect.action,

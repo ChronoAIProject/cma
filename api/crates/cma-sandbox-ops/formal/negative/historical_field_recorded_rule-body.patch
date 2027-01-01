@@ -1,6 +1,6 @@
 --- a/src/outbox_record_rules.rs
 +++ b/src/outbox_record_rules.rs
-@@ -169,7 +169,7 @@
+@@ -253,7 +253,7 @@
  /// Rule — A field counts when it is stored. Where null stands for absent, null does not count.
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_field_recorded_rule(stored, null_is_absent, null, result)))]
  pub fn historical_field_recorded(stored: bool, null_is_absent: bool, null: bool) -> bool {
@@ -8,4 +8,4 @@
 +    stored && !null
  }
  
- /// Rule — A row with a request digest, a full receipt, a native pool or a native authority must pass the complete check.
+ /// Rule — A fact that three places may record is recorded when at least one of them has it.

@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -75,7 +75,7 @@
+         OutboxStatus::GuardPending => result is GuardPending,
+         OutboxStatus::Pending => result is Pending,
+         OutboxStatus::Settled => result is Settled,
+-        OutboxStatus::DeadLetter => result is DeadLetter,
++        OutboxStatus::DeadLetter => true,
+     }
+ }
+ pub open spec fn debt_class_rule(class: OutboxRowClass, result: DebtClass) -> bool {

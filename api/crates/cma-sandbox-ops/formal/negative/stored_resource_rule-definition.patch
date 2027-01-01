@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -56,7 +56,7 @@
+ pub open spec fn stored_resource_rule(tag: &str, id: String, result: Option<DebtResource>) -> bool {
+     match result {
+         Some(DebtResource::Sandbox(named)) => tag@ == "sandbox"@ && named.0@ == id@,
+-        Some(DebtResource::Workspace(named)) => tag@ == "workspace"@ && named.0@ == id@,
++        Some(DebtResource::Workspace(named)) => tag@ == "workspace"@,
+         Some(DebtResource::Agent(named)) => tag@ == "agent"@ && named.0@ == id@,
+         None => tag@ != "sandbox"@ && tag@ != "workspace"@ && tag@ != "agent"@,
+     }

@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -63,7 +63,7 @@
+ }
+ pub open spec fn stored_debt_kind_rule(text: &str, result: Option<CompensationDebtKind>) -> bool {
+     match result {
+-        Some(CompensationDebtKind::CredentialRevoke) => text@ == "credential_revoke"@,
++        Some(CompensationDebtKind::CredentialRevoke) => true,
+         Some(CompensationDebtKind::ChannelUnbind) => text@ == "channel_unbind"@,
+         Some(CompensationDebtKind::HomeStorageRelease) => text@ == "home_storage_release"@,
+         Some(CompensationDebtKind::PoolClaimCleanup) => text@ == "pool_claim_cleanup"@,

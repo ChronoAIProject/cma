@@ -1,4 +1,4 @@
-use cma_sandbox_domain::outbox_debt::CredentialTarget;
+use cma_sandbox_domain::outbox_debt::{CredentialTarget, DebtResource};
 use cma_sandbox_ops::outbox_settlement_rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -10,11 +10,14 @@ pub fn check_debt_envelope_rule() {
     let conflicting = debt_envelope("key", "other", "key", 7, 7, 0);
     assert(!conflicting); // checks debt_envelope_rule with outbox_settlement_client::check_debt_envelope_rule in outbox_settlement::debt_envelope_rule
 }
-pub fn check_debt_origin_lineage_rule() {
-    let valid = debt_origin_lineage(true, true, 7, 8);
-    assert(valid);
-    let zero = debt_origin_lineage(true, true, 0, 8);
-    assert(!zero); // checks debt_origin_lineage_rule with outbox_settlement_client::check_debt_origin_lineage_rule in outbox_settlement::debt_origin_lineage_rule
+pub fn check_debt_origin_lineage_rule(own: &DebtResource, child: &DebtResource, sandbox: &str, other: &str)
+    requires (own matches DebtResource::Sandbox(id) && id.0@ == sandbox@), child is Workspace, sandbox@ != other@,
+{
+    let valid = debt_origin_lineage(own, sandbox, 7, 8);
+    let foreign = debt_origin_lineage(own, other, 7, 8);
+    let linked = debt_origin_lineage(child, other, 8, 8);
+    let zero = debt_origin_lineage(own, sandbox, 0, 8);
+    assert(valid && !foreign && linked && !zero); // checks debt_origin_lineage_rule with outbox_settlement_client::check_debt_origin_lineage_rule in outbox_settlement::debt_origin_lineage_rule
 }
 pub fn check_sealed_credential_roster_rule(
     owner: &str, expected_owner: &str, sandbox: &str, expected_sandbox: &str,

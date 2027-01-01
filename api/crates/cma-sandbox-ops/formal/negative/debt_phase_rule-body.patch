@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -223,7 +223,7 @@
+         OutboxStatus::GuardPending => DebtPhase::GuardPending,
+         OutboxStatus::Pending => DebtPhase::Pending,
+         OutboxStatus::Settled => DebtPhase::Settled,
+-        OutboxStatus::DeadLetter => DebtPhase::DeadLetter,
++        OutboxStatus::DeadLetter => DebtPhase::Settled,
+     }
+ }
+ 

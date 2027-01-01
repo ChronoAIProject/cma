@@ -130,8 +130,8 @@ fn a_damaged_handoff_or_evidence_stores_no_watch() {
     let fields = settled_with_watch_fields("evidence", Some(&watch), 1_000).unwrap();
     let stored = fields.get_document(LATE_MINT_WATCH_FIELD).unwrap();
     assert_eq!(stored, &encode_initial_watch(&watch, 1_000).unwrap());
-    assert_eq!(stored.get_i64("next_patrol_at_ms"), Ok(1_010));
-    assert_eq!(stored.get_i64("expires_at_ms"), Ok(1_100));
+    assert_eq!(stored.get_i64("next_patrol_at_ms").unwrap(), 1_010);
+    assert_eq!(stored.get_i64("expires_at_ms").unwrap(), 1_100);
     let bare = settled_with_watch_fields(&"e".repeat(256), None, 1_000).unwrap();
     assert!(!bare.contains_key(LATE_MINT_WATCH_FIELD));
     assert!(matches!(
@@ -223,7 +223,7 @@ fn a_watch_closes_only_with_its_complete_evidence() {
         targets: &all,
         end: WatchEnd::Exhausted { at_ms: 9 },
     };
-    let ended = |targets, end| {
+    let ended = |targets: &[EndedTarget], end| {
         closed_watch(EndedWatch {
             targets,
             end,

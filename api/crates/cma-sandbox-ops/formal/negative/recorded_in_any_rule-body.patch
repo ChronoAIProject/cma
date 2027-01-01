@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -259,7 +259,7 @@
+ /// Rule — A fact that three places may record is recorded when at least one of them has it.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recorded_in_any_rule(first, second, third, result)))]
+ pub fn recorded_in_any(first: bool, second: bool, third: bool) -> bool {
+-    first || second || third
++    first || second
+ }
+ 
+ /// One copy of an identity, as its record stores it.

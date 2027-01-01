@@ -1,5 +1,6 @@
-use cma_sandbox_domain::outbox_debt::CredentialTarget;
+use cma_sandbox_domain::outbox_debt::{CredentialTarget, DebtResource};
 use cma_sandbox_ops::outbox_settlement_rules::*;
+use cma_types::{AgentId, SandboxId, WorkspaceId};
 
 #[test]
 fn debt_envelope_rule() {
@@ -10,10 +11,18 @@ fn debt_envelope_rule() {
 }
 #[test]
 fn debt_origin_lineage_rule() {
-    assert!(debt_origin_lineage(true, true, 7, 8));
-    assert!(debt_origin_lineage(false, false, 8, 8));
-    assert!(!debt_origin_lineage(true, false, 7, 8));
-    assert!(!debt_origin_lineage(true, true, 0, 8));
+    let own = DebtResource::Sandbox(SandboxId("sandbox".into()));
+    assert!(debt_origin_lineage(&own, "sandbox", 7, 8));
+    assert!(!debt_origin_lineage(&own, "other", 7, 8));
+    assert!(!debt_origin_lineage(&own, "sandbox", 0, 8));
+    assert!(!debt_origin_lineage(&own, "sandbox", 9, 8));
+    for child in [
+        DebtResource::Workspace(WorkspaceId("workspace".into())),
+        DebtResource::Agent(AgentId("agent".into())),
+    ] {
+        assert!(debt_origin_lineage(&child, "sandbox", 8, 8));
+        assert!(!debt_origin_lineage(&child, "sandbox", 0, 8));
+    }
 }
 #[test]
 fn sealed_credential_roster_rule() {

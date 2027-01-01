@@ -3,9 +3,9 @@
 @@ -38,7 +38,7 @@
          }))
  }
- pub open spec fn mint_guard_payload_rule(sandbox: bool, fields: usize, key: &str, derived: &str, result: bool) -> bool {
--    result <==> (sandbox && fields == 1 && key@ == derived@)
-+    result <== (sandbox && fields == 1 && key@ == derived@)
+ pub open spec fn mint_guard_payload_rule(resource: &DebtResource, fields: usize, key: &str, derived: &str, result: bool) -> bool {
+-    result <==> (resource is Sandbox && fields == 1 && key@ == derived@)
++    result <== (resource is Sandbox && fields == 1 && key@ == derived@)
  }
- pub open spec fn mint_guard_identity_rule(sandbox: bool, debt_key: (&str, &str), mint_key: (&str, &str), result: bool) -> bool {
-     result <==> (sandbox && debt_key.0@ == debt_key.1@ && mint_key.0@ == mint_key.1@)
+ pub open spec fn mint_guard_identity_rule(resource: &DebtResource, debt_key: (&str, &str), mint_key: (&str, &str), result: bool) -> bool {
+     result <==> (resource is Sandbox && debt_key.0@ == debt_key.1@ && mint_key.0@ == mint_key.1@)

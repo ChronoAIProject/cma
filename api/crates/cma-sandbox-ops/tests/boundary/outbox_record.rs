@@ -1,4 +1,9 @@
+use cma_core_store::outbox_debt_state::{DebtClass, DebtPhase};
 use cma_sandbox_ops::outbox_record_rules::*;
+use cma_sandbox_ops::outbox_retire_plan_rules::RetirementResourceKind;
+use cma_sandbox_ops::outbox_row_state_rules::OutboxRowClass;
+use cma_sandbox_ops::outbox_shared_values::{debt_resource_text, DebtResource};
+use cma_types::{AgentId, CompensationDebtKind, OutboxStatus, SandboxId, WorkspaceId};
 
 const OWN: HomeRequestFacts<'static> = HomeRequestFacts {
     valid: true,
@@ -165,36 +170,144 @@ fn a_home_of_a_group_ends_only_with_its_own_proof() {
     ));
 }
 
+/// The three resources with one text.
+fn resources() -> [DebtResource; 3] {
+    [
+        DebtResource::Sandbox(SandboxId("one".into())),
+        DebtResource::Workspace(WorkspaceId("one".into())),
+        DebtResource::Agent(AgentId("one".into())),
+    ]
+}
+
 #[test]
 fn a_mint_guard_stores_only_its_derived_key() {
-    assert!(mint_guard_payload(true, 1, "mint_1", "mint_1"));
-    assert!(!mint_guard_payload(false, 1, "mint_1", "mint_1"));
-    assert!(!mint_guard_payload(true, 2, "mint_1", "mint_1"));
-    assert!(!mint_guard_payload(true, 1, "mint_2", "mint_1"));
+    let [own, workspace, agent] = resources();
+    assert!(mint_guard_payload(&own, 1, "mint_1", "mint_1"));
+    assert!(!mint_guard_payload(&workspace, 1, "mint_1", "mint_1"));
+    assert!(!mint_guard_payload(&agent, 1, "mint_1", "mint_1"));
+    assert!(!mint_guard_payload(&own, 2, "mint_1", "mint_1"));
+    assert!(!mint_guard_payload(&own, 1, "mint_2", "mint_1"));
 }
 
 #[test]
 fn both_keys_of_a_guard_come_from_its_origin() {
-    assert!(mint_guard_identity(
-        true,
-        ("debt", "debt"),
-        ("mint", "mint")
-    ));
-    assert!(!mint_guard_identity(
-        false,
-        ("debt", "debt"),
-        ("mint", "mint")
-    ));
-    assert!(!mint_guard_identity(
-        true,
-        ("other", "debt"),
-        ("mint", "mint")
-    ));
-    assert!(!mint_guard_identity(
-        true,
-        ("debt", "debt"),
-        ("other", "mint")
-    ));
+    let [own, workspace, agent] = resources();
+    let (debt, mint) = (("debt", "debt"), ("mint", "mint"));
+    assert!(mint_guard_identity(&own, debt, mint));
+    assert!(!mint_guard_identity(&workspace, debt, mint));
+    assert!(!mint_guard_identity(&agent, debt, mint));
+    assert!(!mint_guard_identity(&own, ("other", "debt"), mint));
+    assert!(!mint_guard_identity(&own, debt, ("other", "mint")));
+}
+
+#[test]
+fn only_a_sandbox_resource_is_a_sandbox() {
+    assert_eq!(
+        resources().map(|resource| resource_is_sandbox(&resource)),
+        [true, false, false]
+    );
+}
+
+#[test]
+fn a_retirement_keeps_the_kind_of_its_resource() {
+    assert_eq!(
+        resources().map(|resource| retirement_resource_kind(&resource)),
+        [
+            RetirementResourceKind::Sandbox,
+            RetirementResourceKind::Workspace,
+            RetirementResourceKind::Agent
+        ]
+    );
+}
+
+#[test]
+fn a_stored_resource_is_read_back_under_its_tag() {
+    for resource in resources() {
+        let (id, tag) = debt_resource_text(&resource);
+        assert_eq!(stored_resource(tag, id.to_owned()), Some(resource.clone()));
+    }
+    for tag in ["", "Sandbox", "home", "sandbox "] {
+        assert_eq!(stored_resource(tag, "one".into()), None);
+    }
+}
+
+#[test]
+fn each_debt_kind_is_read_back_from_its_label() {
+    for kind in [
+        CompensationDebtKind::CredentialRevoke,
+        CompensationDebtKind::ChannelUnbind,
+        CompensationDebtKind::HomeStorageRelease,
+        CompensationDebtKind::PoolClaimCleanup,
+    ] {
+        assert_eq!(stored_debt_kind(kind.as_str()), Some(kind));
+    }
+    for text in ["", "credential", "Channel_unbind", "pool_claim_cleanup "] {
+        assert_eq!(stored_debt_kind(text), None);
+    }
+}
+
+#[test]
+fn each_status_and_row_class_keeps_its_meaning() {
+    for (status, phase) in [
+        (OutboxStatus::GuardPending, DebtPhase::GuardPending),
+        (OutboxStatus::Pending, DebtPhase::Pending),
+        (OutboxStatus::Settled, DebtPhase::Settled),
+        (OutboxStatus::DeadLetter, DebtPhase::DeadLetter),
+    ] {
+        assert_eq!(debt_phase(status), phase);
+    }
+    for (row, class) in [
+        (OutboxRowClass::MintGuard, DebtClass::MintGuard),
+        (
+            OutboxRowClass::CredentialRevoke,
+            DebtClass::CredentialRevoke,
+        ),
+        (
+            OutboxRowClass::PoolClaimCleanup,
+            DebtClass::PoolClaimCleanup,
+        ),
+        (OutboxRowClass::Other, DebtClass::Other),
+    ] {
+        assert_eq!(debt_class(row), class);
+    }
+}
+
+#[test]
+fn one_of_three_places_is_enough() {
+    assert!(!recorded_in_any(false, false, false));
+    assert!(recorded_in_any(true, false, false));
+    assert!(recorded_in_any(false, true, false));
+    assert!(recorded_in_any(false, false, true));
+}
+
+#[test]
+fn every_copy_of_an_identity_agrees() {
+    use RecordedText::{Absent, Damaged, Text};
+    let copies = [Absent, Damaged, Text("one"), Text("two"), Text("three")];
+    for home in copies {
+        for request in copies {
+            for receipt in copies {
+                // The reading in order: each copy is read, then compared with the last one before it.
+                let mut expected = RepeatedIdentity::Agreed;
+                let mut known = None;
+                for copy in [home, request, receipt] {
+                    match copy {
+                        Absent => continue,
+                        Damaged => expected = RepeatedIdentity::Damaged,
+                        Text(text) if known.is_some_and(|known| known != text) => {
+                            expected = RepeatedIdentity::Different;
+                        }
+                        Text(text) => known = Some(text),
+                    }
+                    if expected != RepeatedIdentity::Agreed {
+                        break;
+                    }
+                }
+                let result = repeated_identity(home, request, receipt);
+                assert_eq!(result, expected, "{home:?} {request:?} {receipt:?}");
+            }
+        }
+    }
 }
 
 #[test]

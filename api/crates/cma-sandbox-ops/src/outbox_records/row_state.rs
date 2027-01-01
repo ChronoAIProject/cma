@@ -3,6 +3,7 @@ use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
 use crate::{
     outbox_debt_rules::historical_credential_evidence,
+    outbox_record_rules::{debt_class, debt_phase, resource_is_sandbox},
     outbox_retire_plan_rules::{
         retirement_guard_lineage, RetirementMintTarget, RetirementPlanLink,
     },
@@ -14,13 +15,11 @@ use crate::{
     outbox_row_state_rules::{
         debt_resource_kind, outbox_row_class, positive_channel_binding_version, row_link_admission,
         row_link_identity, row_mint_included, stored_source_key_matches,
-        HistoricalDebtPayloadRoute, NativeDebtPayloadRoute, OutboxRowClass,
+        HistoricalDebtPayloadRoute, NativeDebtPayloadRoute,
     },
 };
 
-use cma_core_store::outbox_debt_state::{
-    permits_resolution, permits_settlement, DebtClass, DebtPhase, DebtState,
-};
+use cma_core_store::outbox_debt_state::{permits_resolution, permits_settlement, DebtState};
 pub use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
 
 // formal: no decision — Copy the original operation ID and fence into the stored link.
@@ -167,7 +166,7 @@ impl PendingIntent {
             | Self::HomeReservationRelease(_)
             | Self::HomeReleaseGroup(_) => CompensationDebtKind::HomeStorageRelease,
         };
-        if !debt_resource_kind(kind, matches!(origin.resource, DebtResource::Sandbox(_))) {
+        if !debt_resource_kind(kind, resource_is_sandbox(&origin.resource)) {
             return Err(WriterError::Invalid("debt kind for origin resource"));
         }
         Ok(match self {
@@ -236,7 +235,7 @@ impl PendingIntent {
 }
 
 impl PendingIntent {
-    // formal: blocked — Encode the validated targets under the stored field names of their kind. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_pins_ws0_wire_key_and_shard_vectors
+    // formal: blocked — Encode the validated targets under the stored field names of their kind. | BSON boundary | The stored document is outside the proof. | outbox_record_storage::each_intent_is_stored_and_read_back_under_its_kind
     pub fn immutable_payload(
         &self,
         origin: &Origin,
@@ -296,12 +295,7 @@ pub fn validate_state(
     let reservation = prepared(row)?;
     let successor = optional_document(row, "retirement_successor")?;
     let source = source_guard(row)?;
-    let phase = match status(row)? {
-        OutboxStatus::GuardPending => DebtPhase::GuardPending,
-        OutboxStatus::Pending => DebtPhase::Pending,
-        OutboxStatus::Settled => DebtPhase::Settled,
-        OutboxStatus::DeadLetter => DebtPhase::DeadLetter,
-    };
+    let phase = debt_phase(status(row)?);
     let has_settlement = row.contains_key("settlement");
     if !permits_settlement(phase, has_settlement) {
         return Err(WriterError::Invalid(
@@ -311,18 +305,12 @@ pub fn validate_state(
 
     let native_mint =
         kind == CREDENTIAL && origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
-    let class = match outbox_row_class(kind, native_mint) {
-        OutboxRowClass::MintGuard => DebtClass::MintGuard,
-        OutboxRowClass::CredentialRevoke => DebtClass::CredentialRevoke,
-        OutboxRowClass::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
-        OutboxRowClass::Other => DebtClass::Other,
-    };
+    let class = debt_class(outbox_row_class(kind, native_mint));
     let valid = permits_resolution(DebtState {
         class,
         phase,
         resolution: resolution.as_ref(),
-        sandbox_origin: origin
-            .is_some_and(|origin| matches!(origin.resource, DebtResource::Sandbox(_))),
+        sandbox_origin: origin.is_some_and(|origin| resource_is_sandbox(&origin.resource)),
         has_source_guard: source.is_some(),
         has_reservation: reservation.is_some(),
         has_successor: successor.is_some(),
@@ -342,7 +330,7 @@ fn retirement_link(link: &RetireLink) -> RetirementPlanLink<'_> {
     }
 }
 
-// formal: blocked — Decode and validate the exact persisted source and successor through retirement_guard_lineage, row_link_identity and row_mint_included. | outbox_row_state::outbox_targets_keep_sorted_identity_and_first_refusal
+// formal: blocked — Decode and validate the exact persisted source and successor through retirement_guard_lineage, row_link_identity and row_mint_included. | outbox_record_storage::a_guard_is_linked_only_to_its_own_successor
 pub fn linked_guard_matches(
     source: &Document,
     successor: &Document,

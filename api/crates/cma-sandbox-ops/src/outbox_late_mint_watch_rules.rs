@@ -102,7 +102,7 @@ pub fn revoked_keys_agree(stored: &[&str], expected: &[&str]) -> bool {
         }
         if at == expected.len() {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(!key_is_in(expected@, stored@[index as int])); }
+            ::vstd::prelude::proof! { assert(!key_is_in(expected@, stored@[index as int])); }
             return false;
         }
         index += 1;
@@ -126,7 +126,7 @@ pub fn revoked_keys_agree(stored: &[&str], expected: &[&str]) -> bool {
         }
         if at == stored.len() {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(!key_is_in(stored@, expected@[index as int])); }
+            ::vstd::prelude::proof! { assert(!key_is_in(stored@, expected@[index as int])); }
             return false;
         }
         index += 1;

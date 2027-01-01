@@ -225,19 +225,34 @@ pub fn valid_home_group_finality(
     home_group_finality(targets.len(), &finals)
 }
 
-// formal: core — Pair the target's kind with its receipt, then compare the receipt with this debt. | outbox_record_rules::home_target_finality
+// formal: core — Compare the target and the evidence name, then the converted evidence of the original records. | outbox_record_rules::home_target_finality
 fn home_is_final(debt_key: &str, target: &HomeReleaseTarget, proof: &HomeReleaseFinality) -> bool {
+    let receipt_id = proof
+        .dispatched
+        .as_ref()
+        .and_then(|receipt| layer3_adapter::provider_request_digest(receipt).ok());
+    home_target_finality(
+        target == &proof.target,
+        &proof.evidence_id,
+        nonempty(&proof.evidence_id).is_ok(),
+        debt_key,
+        home_proof(target, proof, receipt_id.as_deref()),
+    )
+}
+
+// formal: blocked — Pair the kind of the target with its own receipt and keep each answer of the original records. | layer3_adapter receipts | The records of the adapter have no proved form. | outbox_record_storage::a_home_group_ends_only_with_the_proof_of_each_original_home
+fn home_proof<'a>(
+    target: &HomeReleaseTarget,
+    proof: &'a HomeReleaseFinality,
+    receipt_id: Option<&'a str>,
+) -> HomeProof<'a> {
     let kind = match target {
         HomeReleaseTarget::Confirmed(_) => HomeTargetKind::Confirmed,
         HomeReleaseTarget::Dispatched(_) => HomeTargetKind::Dispatched,
         HomeReleaseTarget::Reservation(_) => HomeTargetKind::Reservation,
     };
     let evidence = home_finality_evidence(kind, proof.dispatched.as_ref(), proof.observed.as_ref());
-    let receipt_id = proof
-        .dispatched
-        .as_ref()
-        .and_then(|receipt| layer3_adapter::provider_request_digest(receipt).ok());
-    let observed = match (target, evidence) {
+    match (target, evidence) {
         (HomeReleaseTarget::Confirmed(_), HomeFinalityEvidence::Confirmed) => HomeProof::Confirmed,
         (HomeReleaseTarget::Dispatched(home), HomeFinalityEvidence::Dispatched(receipt)) => {
             HomeProof::Dispatched {
@@ -246,7 +261,7 @@ fn home_is_final(debt_key: &str, target: &HomeReleaseTarget, proof: &HomeRelease
                     .original()
                     .matches_original(&home.request, &home.operation_id),
                 operation: receipt.delete_operation_id(),
-                receipt_id: receipt_id.as_deref(),
+                receipt_id,
             }
         }
         (HomeReleaseTarget::Reservation(original), HomeFinalityEvidence::Reservation(observed)) => {
@@ -262,12 +277,5 @@ fn home_is_final(debt_key: &str, target: &HomeReleaseTarget, proof: &HomeRelease
             }
         }
         _ => HomeProof::Mismatched,
-    };
-    home_target_finality(
-        target == &proof.target,
-        &proof.evidence_id,
-        nonempty(&proof.evidence_id).is_ok(),
-        debt_key,
-        observed,
-    )
+    }
 }

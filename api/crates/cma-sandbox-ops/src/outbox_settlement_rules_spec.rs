@@ -14,8 +14,8 @@ broadcast use {
 pub open spec fn debt_envelope_rule(id: &str, key: &str, expected: &str, shard: i64, expected_shard: i64, attempts: i64, result: bool) -> bool {
     result <==> (id@ == expected@ && key@ == expected@ && shard == expected_shard && attempts >= 0)
 }
-pub open spec fn debt_origin_lineage_rule(resource: bool, same_sandbox: bool, admitted: u64, write: u64, result: bool) -> bool {
-    result <==> ((resource ==> same_sandbox) && 0 < admitted <= write)
+pub open spec fn debt_origin_lineage_rule(resource: &DebtResource, sandbox: &str, admitted: u64, write: u64, result: bool) -> bool {
+    result <==> ((resource matches DebtResource::Sandbox(id) ==> id.0@ == sandbox@) && 0 < admitted <= write)
 }
 pub open spec fn sealed_roster_value(target: CredentialTarget) -> (Seq<char>, Seq<char>, Option<Seq<char>>) {
     match target {

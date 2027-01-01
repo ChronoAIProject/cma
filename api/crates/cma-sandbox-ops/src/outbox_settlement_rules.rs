@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use cma_sandbox_domain::outbox_debt::CredentialTarget;
+use cma_sandbox_domain::outbox_debt::{CredentialTarget, DebtResource};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -23,9 +23,18 @@ pub fn debt_envelope(
 }
 
 // Rule — A native origin's Sandbox resource must match its Sandbox, and both fences must be positive and ordered.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures debt_origin_lineage_rule(resource, same_sandbox, admitted, write, result)))]
-pub fn debt_origin_lineage(resource: bool, same_sandbox: bool, admitted: u64, write: u64) -> bool {
-    (!resource || same_sandbox) && admitted > 0 && write >= admitted
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures debt_origin_lineage_rule(resource, sandbox, admitted, write, result)))]
+pub fn debt_origin_lineage(
+    resource: &DebtResource,
+    sandbox: &str,
+    admitted: u64,
+    write: u64,
+) -> bool {
+    let own_sandbox = match resource {
+        DebtResource::Sandbox(id) => id.as_str() == sandbox,
+        DebtResource::Workspace(_) | DebtResource::Agent(_) => true,
+    };
+    own_sandbox && admitted > 0 && write >= admitted
 }
 
 type SealedRosterKey = (String, String, Option<String>);

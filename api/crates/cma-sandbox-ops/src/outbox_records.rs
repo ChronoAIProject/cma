@@ -2,17 +2,16 @@
 
 use bson::{doc, Document};
 use cma_core_store::outbox_debt_storage::WriterError;
-use cma_types::{AgentId, CompensationDebtKind, OutboxStatus, SandboxId, SubjectId, WorkspaceId};
+use cma_types::{CompensationDebtKind, OutboxStatus, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::outbox_debt_evidence_rules::{stored_origin_form, StoredOriginForm};
-use crate::outbox_retire_plan_rules::{
-    RetirementMintTarget, RetirementOriginIdentity, RetirementResourceKind,
-};
+use crate::outbox_record_rules::{retirement_resource_kind, stored_debt_kind, stored_resource};
+use crate::outbox_retire_plan_rules::{RetirementMintTarget, RetirementOriginIdentity};
 use crate::outbox_rules::AttemptError;
 use crate::outbox_shared_values::{
-    CredentialTarget, DebtRef, DebtResource, GuardRef, Origin, PoolClaimCleanupPayload,
-    PreparedMintIdentity, UnbindTarget,
+    CredentialTarget, DebtRef, GuardRef, Origin, PoolClaimCleanupPayload, PreparedMintIdentity,
+    UnbindTarget,
 };
 
 pub mod fields;
@@ -55,7 +54,25 @@ pub enum DebtPayload {
     Invalid(AttemptError),
 }
 
-// formal: blocked — Decode and validate the recorded mint request. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
+impl DebtPayload {
+    /// A damaged payload names no effect. Every other payload does.
+    // formal: blocked — Name each of the nine payloads as readable or damaged. | layer3_adapter and BSON records | The records of the adapter have no proved form. | outbox_record_storage::only_a_damaged_payload_cannot_be_read
+    pub fn is_readable(&self) -> bool {
+        match self {
+            Self::Credentials(_)
+            | Self::Channels(_)
+            | Self::Home(_)
+            | Self::HomeReservation(_)
+            | Self::HomeGroup(_)
+            | Self::MigratedCredential { .. }
+            | Self::MigratedHome(_)
+            | Self::PoolClaimCleanup(_) => true,
+            Self::Invalid(_) => false,
+        }
+    }
+}
+
+// formal: blocked — Decode and validate the recorded mint request. | BSON boundary | The stored document is outside the proof. | outbox_record_storage::a_damaged_mint_request_or_fence_is_refused
 pub fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterError> {
     let prepared = optional_document(row, "prepared")?
         .map(decode)
@@ -66,7 +83,7 @@ pub fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterEr
     Ok(prepared)
 }
 
-// formal: blocked — Read the stored fence and refuse a negative one. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
+// formal: blocked — Read the stored fence and refuse a negative one. | BSON boundary | The stored document is outside the proof. | outbox_record_storage::a_damaged_mint_request_or_fence_is_refused
 pub fn fence(row: &Document) -> Result<u64, WriterError> {
     u64::try_from(integer(row, "op_fence")?)
         .map_err(|_| WriterError::Invalid("stored origin fence"))
@@ -83,12 +100,8 @@ pub fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
         return Ok(None);
     }
     let id = string(row, "resource_id")?.to_owned();
-    let resource = match string(row, "resource_kind")? {
-        "sandbox" => DebtResource::Sandbox(SandboxId(id)),
-        "workspace" => DebtResource::Workspace(WorkspaceId(id)),
-        "agent" => DebtResource::Agent(AgentId(id)),
-        _ => return Err(WriterError::Invalid("stored resource kind")),
-    };
+    let resource = stored_resource(string(row, "resource_kind")?, id)
+        .ok_or(WriterError::Invalid("stored resource kind"))?;
     let origin = Origin {
         resource,
         op_id: string(row, "op_id")?.to_owned(),
@@ -107,26 +120,15 @@ pub fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
     }
 }
 
-// formal: no decision — Translate the four stored kind names and refuse any other.
+// formal: core — Read the stored label and refuse a label that no kind writes. | outbox_record_rules::stored_debt_kind
 pub fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
-    match string(row, "kind")? {
-        "credential_revoke" => Ok(CREDENTIAL),
-        "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
-        "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
-        "pool_claim_cleanup" => Ok(CompensationDebtKind::PoolClaimCleanup),
-        _ => Err(WriterError::Invalid("stored debt kind")),
-    }
+    stored_debt_kind(string(row, "kind")?).ok_or(WriterError::Invalid("stored debt kind"))
 }
 
-// formal: no decision — Borrow every source coordinate from the original typed resource.
+// formal: core — Borrow every source coordinate, with the kind and the text of the original resource. | outbox_record_rules::retirement_resource_kind
 pub fn origin_identity(origin: &Origin) -> RetirementOriginIdentity<'_> {
-    let kind = match &origin.resource {
-        DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
-        DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
-        DebtResource::Agent(_) => RetirementResourceKind::Agent,
-    };
     RetirementOriginIdentity {
-        kind,
+        kind: retirement_resource_kind(&origin.resource),
         resource: crate::outbox_shared_values::debt_resource_text(&origin.resource).0,
         sandbox: origin.sandbox_id.as_str(),
         owner: origin.owner_id.as_str(),

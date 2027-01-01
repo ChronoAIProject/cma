@@ -3,7 +3,7 @@
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 
 use super::*;
-use crate::outbox_record_rules::identities_valid;
+use crate::outbox_record_rules::{identities_valid, resource_is_sandbox};
 use crate::pool_cleanup_rules::{pool_guard_payload, GuardRefusal, PoolClaimIdentity};
 
 pub trait PoolClaimCleanupPayloadExt {
@@ -31,7 +31,7 @@ impl PoolClaimCleanupPayloadExt for PoolClaimCleanupPayload {
         .collect();
         let optional_valid = identities_valid(&optional);
         pool_guard_payload(
-            matches!(origin.resource, DebtResource::Sandbox(_)),
+            resource_is_sandbox(&origin.resource),
             required_valid,
             self.sandbox_id == origin.sandbox_id.as_str(),
             self.is_prepared_refill,

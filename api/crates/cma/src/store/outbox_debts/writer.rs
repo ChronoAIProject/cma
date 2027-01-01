@@ -15,7 +15,7 @@ use cma_sandbox_ops::outbox_row_state_rules::{debt_target_collision, DebtTargetC
 #[path = "writer/pending_auth_port.rs"]
 mod pending_auth;
 
-// formal: blocked — Convert the existing guarded Mongo driver error and preserve its original payload or the invalid fence reason. | store::outbox_debts::claim_metadata_tests::guarded_write_error_preserves_driver_payload
+// formal: blocked — Convert the existing guarded Mongo driver error and preserve its original payload or the invalid fence reason. | store::outbox_debts::claim_metadata::guarded_write_error_preserves_driver_payload
 pub(super) fn guarded_write_error(error: GuardedWriteError) -> WriterError {
     match error {
         GuardedWriteError::Mongo(error) => WriterError::Mongo(error),
