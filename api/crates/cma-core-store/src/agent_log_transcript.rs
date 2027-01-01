@@ -108,8 +108,8 @@ pub async fn read_transcript_log<A: Sync, P: ReadPort>(
     Ok(validate_selected(expected, entries))
 }
 
-// formal: core — Use the selected rows of a segmented log, or fall back for damage and a full read. | Layer 2 store error | Every other error is returned unchanged. | agent_log_transcript::rules::falls_back
 #[doc(hidden)]
+// formal: core — Use the selected rows of a segmented log, or fall back for damage and a full read. | Layer 2 store error | Every other error is returned unchanged. | agent_log_transcript::rules::falls_back
 pub fn selected_transcript(
     expected: &Agent,
     entries: Result<Option<Vec<AgentLogEntry>>, SandboxStoreError>,
@@ -127,8 +127,8 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-// formal: blocked — Name one refusal for the fallback rule. | Layer 2 store error | Decided by rules::falls_back from this view. | agent_log_legacy_transcript::the_transcript_rules_see_every_event_and_refusal_as_its_own_kind
 #[doc(hidden)]
+// formal: blocked — Name one refusal for the fallback rule. | Layer 2 store error | Decided by rules::falls_back from this view. | agent_log_legacy_transcript::the_transcript_rules_see_every_event_and_refusal_as_its_own_kind
 pub fn row_refusal(error: &SandboxStoreError) -> RowRefusal {
     match error {
         SandboxStoreError::Corrupt(_) => RowRefusal::Corrupt,
@@ -138,8 +138,8 @@ pub fn row_refusal(error: &SandboxStoreError) -> RowRefusal {
     }
 }
 
-// formal: core — Accept the rows only with the creation first and the opening of a conversation. | Layer 2 events | Search the opening only for an Agent with a conversation. | agent_log_transcript::rules::transcript_opens
 #[doc(hidden)]
+// formal: core — Accept the rows only with the creation first and the opening of a conversation. | Layer 2 events | Search the opening only for an Agent with a conversation. | agent_log_transcript::rules::transcript_opens
 pub fn validate_selected(agent: &Agent, entries: Vec<AgentLogEntry>) -> Option<Vec<AgentLogEntry>> {
     let first = entries
         .first()
@@ -171,14 +171,14 @@ fn transcript_log_types() -> Vec<&'static str> {
     ]
 }
 
-// formal: core — Keep an event only when a transcript is built from it. | Layer 2 event type | Name the event with row_kind. | agent_log_transcript::rules::is_transcript_kind
 #[doc(hidden)]
+// formal: core — Keep an event only when a transcript is built from it. | Layer 2 event type | Name the event with row_kind. | agent_log_transcript::rules::is_transcript_kind
 pub fn is_transcript_entry(kind: &AgentLogKind) -> bool {
     is_transcript_kind(row_kind(kind))
 }
 
-// formal: blocked — Name one stored event for the transcript rules. | Layer 2 event type | Decided by rules::transcript_row, rules::transcript_opens and rules::is_transcript_kind from this view. | agent_log_legacy_transcript::the_transcript_rules_see_every_event_and_refusal_as_its_own_kind
 #[doc(hidden)]
+// formal: blocked — Name one stored event for the transcript rules. | Layer 2 event type | Decided by rules::transcript_row, rules::transcript_opens and rules::is_transcript_kind from this view. | agent_log_legacy_transcript::the_transcript_rules_see_every_event_and_refusal_as_its_own_kind
 pub fn row_kind(kind: &AgentLogKind) -> TranscriptRow {
     match kind {
         AgentLogKind::Created { .. } => TranscriptRow::Created,

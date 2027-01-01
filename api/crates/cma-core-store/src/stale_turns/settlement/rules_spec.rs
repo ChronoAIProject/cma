@@ -60,6 +60,28 @@ pub open spec fn settlement_terminal_rule(event: LogEvent, turn: u64, interrupte
     ends <==> event == if interrupted { LogEvent::TurnInterrupted(turn) } else { LogEvent::TurnFailed(turn) }
 }
 
+/// A later event answers this request.
+pub open spec fn approval_answers(later: ApprovalEvent<'_>, request: ApprovalEvent<'_>) -> bool {
+    later.step is Close && later.approval@ == request.approval@
+}
+
+/// The event at this place is no request, or a later event answers it.
+pub open spec fn approval_is_answered(event: ApprovalEvent<'_>, events: &[ApprovalEvent<'_>], at: int) -> bool {
+    event.step is Open ==> exists |j: int| at < j < events@.len() && approval_answers(#[trigger] events@[j], event)
+}
+
+pub open spec fn settlement_approvals_rule(events: &[ApprovalEvent<'_>], answered: bool) -> bool {
+    answered <==> forall |i: int| 0 <= i < events@.len() ==> approval_is_answered(#[trigger] events@[i], events, i)
+}
+
+pub open spec fn settlement_end_rule(events: &[LogEvent], turn: u64, interrupted: bool, at: Option<usize>) -> bool {
+    match at {
+        None => forall |i: int| 0 <= i < events@.len() ==> settlement_terminal_rule(#[trigger] events@[i], turn, interrupted, false),
+        Some(place) => place < events@.len() && settlement_terminal_rule(events@[place as int], turn, interrupted, true)
+            && forall |i: int| 0 <= i < place ==> settlement_terminal_rule(#[trigger] events@[i], turn, interrupted, false),
+    }
+}
+
 pub open spec fn settlement_receipt_rule(receipt: StoredReceipt<'_>, proof: &str, terminal: u64, key: &str, same: bool) -> bool {
     same <==> {
         &&& receipt.version == 1

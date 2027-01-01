@@ -78,7 +78,7 @@ pub fn a_checkpoint_is_written_once() {
     let quiet = checkpoint_write(false, true);
     let after = checkpoint_write(true, true);
     let installed = checkpoint_write(true, false);
-    assert(quiet is OnReadRow && after is AfterPublication && installed is Installed); // checks checkpoint_write_rule as log-checkpoint-write with log_checkpoint_client::a_checkpoint_is_written_once in agent_log_checkpoint::a_checkpoint_is_written_once
+    assert(quiet is OnReadRow && after is AfterPublication && installed is Installed); // checks log_checkpoint_write_rule as log-checkpoint-write with log_checkpoint_client::a_checkpoint_is_written_once in agent_log_checkpoint::a_checkpoint_is_written_once
 }
 
 pub fn a_turn_is_settled_once() {

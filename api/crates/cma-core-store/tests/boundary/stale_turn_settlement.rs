@@ -585,6 +585,13 @@ fn only_two_events_end_a_stale_turn() {
     assert!(ends(&failed, false) && !ends(&failed, true));
     let interrupted = AgentLogKind::TurnInterrupted { turn_sequence };
     assert!(ends(&interrupted, true) && !ends(&interrupted, false));
+    let (end, stop) = (log_event(&failed), log_event(&interrupted));
+    assert_eq!(turn_end_position(&[], 11, false), None);
+    assert_eq!(turn_end_position(&[stop, stop], 11, false), None);
+    assert_eq!(turn_end_position(&[end], 11, false), Some(0));
+    assert_eq!(turn_end_position(&[stop, stop, end], 11, false), Some(2));
+    assert_eq!(turn_end_position(&[stop, end, end], 11, false), Some(1));
+    assert_eq!(turn_end_position(&[end, stop], 11, true), Some(1));
 
     // Every other event that names a turn, and two that name none.
     for open in [
@@ -836,6 +843,44 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
         for offset in [1, 2, usize::MAX] {
             assert_eq!(approval_step(kind, offset), later, "{kind}");
         }
+    }
+
+    let row = |step, approval| ApprovalEvent { step, approval };
+    let (open, close) = (ApprovalStep::Open, ApprovalStep::Close);
+    for (events, answered) in [
+        (vec![], true),
+        (vec![row(open, "one")], false),
+        (vec![row(close, "one")], true),
+        (vec![row(open, "one"), row(close, "one")], true),
+        (vec![row(close, "one"), row(open, "one")], false),
+        (
+            vec![row(open, "one"), row(open, "two"), row(close, "two")],
+            false,
+        ),
+        (
+            vec![row(open, "one"), row(close, "one"), row(open, "two")],
+            false,
+        ),
+        (
+            vec![row(open, "one"), row(close, "one"), row(open, "one")],
+            false,
+        ),
+        (
+            vec![row(open, "one"), row(open, "one"), row(close, "one")],
+            true,
+        ),
+    ] {
+        // The set of open approvals gave this answer before.
+        let mut waiting = std::collections::BTreeSet::new();
+        for event in &events {
+            if event.step == open {
+                waiting.insert(event.approval);
+            } else {
+                waiting.remove(event.approval);
+            }
+        }
+        assert_eq!(waiting.is_empty(), answered, "{events:?}");
+        assert_eq!(every_approval_is_answered(&events), answered, "{events:?}");
     }
 
     let with = |place: usize, row: Document| {

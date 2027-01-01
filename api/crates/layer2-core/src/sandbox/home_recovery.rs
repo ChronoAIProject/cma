@@ -108,7 +108,7 @@ impl Sandbox {
     }
 
     /// Qualify the exact retained Home before the numbered Revive dispatch.
-    // formal: core — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cma_sandbox_domain::home_recovery::revive_holds_home
+    // formal: blocked — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cross-crate call | cma_sandbox_domain::home_recovery::revive_holds_home qualifies the actual lease and Home before unpublished-runtime and Home validation. | sandbox::home_recovery::tests::recovery_uses_disk_even_when_a_completed_older_archive_exists
     pub fn verify_revive_home(
         &self,
         verified: &SandboxHomeRecovery,

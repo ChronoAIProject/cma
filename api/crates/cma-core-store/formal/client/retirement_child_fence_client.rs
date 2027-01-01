@@ -1,10 +1,26 @@
 use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
     child_fence_parent_result, child_fence_query, child_fence_step, child_fence_write_result,
-    retirement_participant_matches, FenceObservation, FenceStep,
+    every_retirement_participant_matches, retirement_participant_admitted, retirement_participant_matches, FenceObservation, FenceStep, RetirementParticipant,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn every_agent_of_a_retirement_belongs_to_it(parent: &str, owner: &str, other: &str)
+        requires other@ != parent@, other@ != owner@,
+    {
+        let own = RetirementParticipant { sandbox: parent, owner, debt_is_local: true };
+        let none: &[RetirementParticipant<'_>] = &[];
+        let one: &[RetirementParticipant<'_>] = &[own];
+        let first: &[RetirementParticipant<'_>] = &[RetirementParticipant { sandbox: other, ..own }, own, own];
+        let last: &[RetirementParticipant<'_>] = &[own, own, RetirementParticipant { owner: other, ..own }];
+        let debt: &[RetirementParticipant<'_>] = &[own, RetirementParticipant { debt_is_local: false, ..own }];
+        let (empty, single) = (every_retirement_participant_matches(parent, owner, none), every_retirement_participant_matches(parent, owner, one));
+        let (leading, closing) = (every_retirement_participant_matches(parent, owner, first), every_retirement_participant_matches(parent, owner, last));
+        let outside = every_retirement_participant_matches(parent, owner, debt);
+        assert(!retirement_participant_admitted(parent, owner, first@[0]) && !retirement_participant_admitted(parent, owner, last@[2]) && !retirement_participant_admitted(parent, owner, debt@[1]));
+        assert(empty && single && !leading && !closing && !outside); // checks retirement_participants_rule with retirement_child_fence_client::every_agent_of_a_retirement_belongs_to_it in retirement_child_fence::every_agent_of_a_retirement_belongs_to_it_at_every_place
+    }
+
     pub fn linked_retirement_participant(parent: &str, owner: &str, child: &str, observed_owner: &str) {
         let actual = retirement_participant_matches(parent, owner, child, observed_owner);
         let exact = retirement_participant_matches("sandbox-a", "owner-a", "sandbox-a", "owner-a");

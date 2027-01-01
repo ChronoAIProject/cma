@@ -71,7 +71,7 @@ impl MongoSandboxStore {
 
     /// Majority read of the exact current retained operation, including scalar
     /// phase guards, the original deadline and any forward-only lease renewal.
-    // formal: core — Compare the decoded target and renewable lease before returning the original row. | retained_provider_readback::revive_readback_rules::retained_custody
+    // formal: blocked — Compare the decoded target and renewable lease before returning the original row. | MongoDB majority read | cma_core_store::retained_provider_readback::revive_readback_rules::retained_read_guard selects the query, cma_core_store::retained_provider_readback::revive_readback_rules::retained_row_matches checks the decoded target and counters, and cma_core_store::retained_provider_readback::revive_readback_rules::retained_custody checks the lease. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
     pub(super) async fn read_retained_provider_row(
         &self,
         ctx: &OperationContext,
@@ -289,7 +289,7 @@ pub(super) fn read_revive_authority(
     Ok((sandbox, dispatch))
 }
 
-// formal: core — Compare the aggregate with only an exact renewed lease substituted. | retained_provider_readback::revive_readback_rules::compared_lease
+// formal: blocked — Compare the aggregate with only an exact renewed lease substituted. | BSON decoding and aggregate equality | cma_core_store::retained_provider_readback::revive_readback_rules::compared_lease selects the lease to substitute before comparing the full decoded Sandbox. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
 pub(super) fn retained_snapshot_matches(
     row: &Document,
     expected: &Sandbox,

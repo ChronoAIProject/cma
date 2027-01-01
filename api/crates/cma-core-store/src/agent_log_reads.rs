@@ -313,8 +313,8 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-// formal: blocked — Keep a domain refusal and report a driver error as unavailable. | MongoDB driver error | The driver's text is kept. | agent_log_segment_readback::a_transaction_error_keeps_its_domain_refusal
 #[doc(hidden)]
+// formal: blocked — Keep a domain refusal and report a driver error as unavailable. | MongoDB driver error | The driver's text is kept. | agent_log_segment_readback::a_transaction_error_keeps_its_domain_refusal
 pub fn transaction_error(error: TransactionLogError) -> SandboxStoreError {
     match error {
         TransactionLogError::Domain(error) => error,

@@ -16,6 +16,19 @@ pub fn check_certification_action() {
     assert(exact); // checks certification_action_rule with inactivity_certification_client::check_certification_action in inactivity_certification::pending_evidence_survives_missing_until_a_byte_refusal
 }
 
+pub fn check_certification_progress() {
+    let none: &[Progress] = &[];
+    let one: &[Progress] = &[Progress::Missing];
+    let proved: &[Progress] = &[Progress::Complete, Progress::Complete, Progress::Complete];
+    let first: &[Progress] = &[Progress::Missing, Progress::Complete, Progress::Complete];
+    let last: &[Progress] = &[Progress::Complete, Progress::Complete, Progress::Missing];
+    let waits: &[Progress] = &[Progress::Complete, Progress::Preparing, Progress::Missing];
+    let (empty, single, all) = (certification_progress(none), certification_progress(one), certification_progress(proved));
+    let (leading, busy, pending) = (certification_progress(first), certification_progress(last), certification_progress(waits));
+    assert(one@[0] is Missing && first@[0] is Missing && last@[2] is Missing && waits@[1] is Preparing);
+    assert(empty is Complete && single is Missing && all is Complete && leading is Missing && busy is Missing && pending is Preparing); // checks certification_progress_rule with inactivity_certification_client::check_certification_progress in inactivity_certification::one_busy_agent_at_any_place_prevents_the_pause
+}
+
 pub fn check_next_certification_agent() {
     let first = next_certification_agent::<u64>(None, QuietAgent {
         status: "ready", work_settled: true, worker_lease: false, stop_requested: false,

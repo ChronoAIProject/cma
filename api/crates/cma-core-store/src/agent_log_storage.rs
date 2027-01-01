@@ -179,8 +179,8 @@ pub fn require_complete_audit_batch(
     Ok(())
 }
 
-// formal: blocked — Name the count of a reply by its BSON type. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
 #[doc(hidden)]
+// formal: blocked — Name the count of a reply by its BSON type. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
 pub fn reply_count(stored: Option<&Bson>) -> ReplyCount {
     match stored {
         None => ReplyCount::Missing,
@@ -190,8 +190,8 @@ pub fn reply_count(stored: Option<&Bson>) -> ReplyCount {
     }
 }
 
-// formal: blocked — Name the write errors of a reply by their BSON type and count them. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
 #[doc(hidden)]
+// formal: blocked — Name the write errors of a reply by their BSON type and count them. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
 pub fn reply_errors(stored: Option<&Bson>) -> ReplyErrors {
     match stored {
         None => ReplyErrors::Missing,
@@ -200,8 +200,8 @@ pub fn reply_errors(stored: Option<&Bson>) -> ReplyErrors {
     }
 }
 
-// formal: blocked — Name the stored schema version by its BSON type. | BSON value type | Decided by retention_plan::probe_agent from this view. | agent_log_bson_views::a_schema_version_keeps_its_type_and_value
 #[doc(hidden)]
+// formal: blocked — Name the stored schema version by its BSON type. | BSON value type | Decided by retention_plan::probe_agent from this view. | agent_log_bson_views::a_schema_version_keeps_its_type_and_value
 pub fn observed_schema(stored: Option<&Bson>) -> ObservedSchema {
     match stored {
         None => ObservedSchema::Missing,

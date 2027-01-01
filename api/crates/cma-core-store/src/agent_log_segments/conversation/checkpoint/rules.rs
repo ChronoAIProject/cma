@@ -162,7 +162,7 @@ pub enum CheckpointWrite {
 }
 
 // Rule — A checkpoint is written exactly once, by the publication itself or after it.
-#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures checkpoint_write_rule(mutation, writes_after, write)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures log_checkpoint_write_rule(mutation, writes_after, write)))]
 pub fn checkpoint_write(mutation: bool, writes_after: bool) -> CheckpointWrite {
     if !mutation {
         CheckpointWrite::OnReadRow

@@ -64,8 +64,8 @@ pub struct StoredPrefix<'a> {
     pub head_hash: &'a [u8],
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (left@ == right@)))]
-pub(crate) fn same_digest(left: &[u8], right: &[u8]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures legacy_same_digest_rule(left, right, same)))]
+pub fn same_digest(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

@@ -8,8 +8,8 @@ use mongodb::IndexModel;
 
 pub mod rules;
 use rules::{
-    control_index_agrees, control_ledger_index_plan, control_record_index_plan,
-    indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue,
+    control_ledger_index_plan, control_record_index_plan, every_control_index_agrees,
+    indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue, IndexedField,
 };
 
 // formal: core — Validate the record, then encode it with its exact indexed projections. | sandbox_control_storage::records::rules::validated_control_write
@@ -56,9 +56,14 @@ pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlErro
         decoded,
         |record| {
             let expected = document(record)?;
-            Ok(expected.iter().all(|(key, field)| {
-                control_index_agrees(key, index_value(value.get(key)), index_value(Some(field)))
-            }))
+            let fields: Vec<_> = (expected.iter())
+                .map(|(key, field)| IndexedField {
+                    key,
+                    observed: index_value(value.get(key)),
+                    expected: index_value(Some(field)),
+                })
+                .collect();
+            Ok(every_control_index_agrees(&fields))
         },
         SandboxControlError::Corrupt,
     )

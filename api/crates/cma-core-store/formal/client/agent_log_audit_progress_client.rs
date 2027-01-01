@@ -145,4 +145,25 @@ pub fn a_stage_is_private_and_the_next_unit(stage: &str, result: &str, agent: &s
     assert(collecting && !shared && exact && !published && !jumped); // checks agent_log_audit_stage_admission_rule with agent_log_audit_progress_client::a_stage_is_private_and_the_next_unit in agent_log_audit_unit::an_audit_resumes_only_from_its_exact_progress
 }
 
+pub fn a_checkpoint_ends_inside_the_captured_log(agent: &str, name: &str, live: &str) {
+    let log = captured(agent, name, live);
+    let exact = checkpoint_within(StoredCheckpoint { next_ordinal: 2, entries: 9, bytes: 90, semantic: 9 }, &log);
+    let later = checkpoint_within(StoredCheckpoint { next_ordinal: 3, entries: 9, bytes: 90, semantic: 9 }, &log);
+    let longer = checkpoint_within(StoredCheckpoint { next_ordinal: 2, entries: 10, bytes: 90, semantic: 10 }, &log);
+    let larger = checkpoint_within(StoredCheckpoint { next_ordinal: 2, entries: 9, bytes: 91, semantic: 9 }, &log);
+    let ahead = checkpoint_within(StoredCheckpoint { next_ordinal: 2, entries: 8, bytes: 90, semantic: 9 }, &log);
+    let negative = checkpoint_within(StoredCheckpoint { next_ordinal: -1, entries: 8, bytes: 90, semantic: 8 }, &log);
+    assert(exact && !later && !longer && !larger && !ahead && !negative); // checks audit_checkpoint_within with agent_log_audit_progress_client::a_checkpoint_ends_inside_the_captured_log in agent_log_audit_unit::an_audit_resumes_only_from_its_exact_progress
+}
+
+pub fn a_generation_has_one_to_160_bytes(empty: &str, short: &str, full: &str, long: &str)
+    requires empty.spec_bytes().len() == 0, short.spec_bytes().len() == 1, full.spec_bytes().len() == 160, long.spec_bytes().len() == 161,
+{
+    let none = generation_bounded(empty);
+    let one = generation_bounded(short);
+    let most = generation_bounded(full);
+    let over = generation_bounded(long);
+    assert(!none && one && most && !over); // checks audit_generation_bounded with agent_log_audit_progress_client::a_generation_has_one_to_160_bytes in agent_log_audit_unit::an_audit_resumes_only_from_its_exact_progress
+}
+
 }

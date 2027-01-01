@@ -76,6 +76,38 @@ verus! {
         assert(started is Keep && absent is Refuse && again is Refuse && asked is Open && answered is Close && ended is Refuse); // checks settlement_event_rule as turn-settlement-event with stale_turn_settlement_client::an_ended_turn_is_never_settled in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
     }
 
+    pub fn an_earlier_or_a_later_open_approval_holds(one: &str, two: &str)
+        requires one@ != two@,
+    {
+        let (ask, answer) = (ApprovalEvent { step: ApprovalStep::Open, approval: one }, ApprovalEvent { step: ApprovalStep::Close, approval: one });
+        let (ask_two, answer_two) = (ApprovalEvent { step: ApprovalStep::Open, approval: two }, ApprovalEvent { step: ApprovalStep::Close, approval: two });
+        let none: &[ApprovalEvent<'_>] = &[];
+        let single: &[ApprovalEvent<'_>] = &[ask];
+        let pair: &[ApprovalEvent<'_>] = &[ask, answer];
+        let both: &[ApprovalEvent<'_>] = &[ask, ask_two, answer, answer_two];
+        let first: &[ApprovalEvent<'_>] = &[ask, ask_two, answer_two];
+        let last: &[ApprovalEvent<'_>] = &[answer, ask_two];
+        let (empty, alone, closed) = (every_approval_is_answered(none), every_approval_is_answered(single), every_approval_is_answered(pair));
+        let (all, leading, closing) = (every_approval_is_answered(both), every_approval_is_answered(first), every_approval_is_answered(last));
+        assert(approval_answers(pair@[1], pair@[0]) && approval_answers(both@[2], both@[0]) && approval_answers(both@[3], both@[1]));
+        assert(!approval_is_answered(single@[0], single, 0) && !approval_is_answered(first@[0], first, 0) && !approval_is_answered(last@[1], last, 1));
+        assert(empty && !alone && closed && all && !leading && !closing); // checks settlement_approvals_rule as turn-settlement-approvals with stale_turn_settlement_client::an_earlier_or_a_later_open_approval_holds in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
+    }
+
+    pub fn the_first_end_of_the_turn_is_taken(turn: u64, other: u64)
+        requires turn != other,
+    {
+        let none: &[LogEvent] = &[];
+        let one: &[LogEvent] = &[LogEvent::TurnFailed(turn)];
+        let foreign: &[LogEvent] = &[LogEvent::TurnFailed(other), LogEvent::TurnInterrupted(turn)];
+        let last: &[LogEvent] = &[LogEvent::Other, LogEvent::TurnFailed(other), LogEvent::TurnFailed(turn)];
+        let twice: &[LogEvent] = &[LogEvent::Other, LogEvent::TurnFailed(turn), LogEvent::TurnFailed(turn)];
+        let (empty, single, refused) = (turn_end_position(none, turn, false), turn_end_position(one, turn, false), turn_end_position(foreign, turn, false));
+        let (closing, first) = (turn_end_position(last, turn, false), turn_end_position(twice, turn, false));
+        assert(settlement_terminal_rule(one@[0], turn, false, true) && settlement_terminal_rule(last@[2], turn, false, true) && settlement_terminal_rule(twice@[1], turn, false, true));
+        assert(empty is None && single == Some(0usize) && refused is None && closing == Some(2usize) && first == Some(1usize)); // checks settlement_end_rule as turn-settlement-end with stale_turn_settlement_client::the_first_end_of_the_turn_is_taken in stale_turn_settlement::the_receipt_stands_on_the_settled_command
+    }
+
     pub fn a_stopped_turn_ends_as_interrupted(turn: u64, other: u64)
         requires turn != other,
     {

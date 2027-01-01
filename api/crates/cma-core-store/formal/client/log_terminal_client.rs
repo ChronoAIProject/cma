@@ -19,7 +19,7 @@ pub fn only_an_undispatched_ended_command_fails_its_message() {
     let running = first_message_fails(EndedCommand { terminal: false, ..ended });
     let dispatched = first_message_fails(EndedCommand { dispatched: true, ..ended });
     let ordinary = first_message_fails(EndedCommand { first_message: false, ..ended });
-    assert(unread && waiting && !settled && !fenced && !running && !dispatched && !ordinary); // checks terminal_message_rule as log-terminal-message with log_terminal_client::only_an_undispatched_ended_command_fails_its_message in agent_log_terminal::only_an_undispatched_ended_command_fails_its_message
+    assert(unread && waiting && !settled && !fenced && !running && !dispatched && !ordinary); // checks log_terminal_message_rule as log-terminal-message with log_terminal_client::only_an_undispatched_ended_command_fails_its_message in agent_log_terminal::only_an_undispatched_ended_command_fails_its_message
 }
 
 pub fn the_stored_format_selects_the_writer() {

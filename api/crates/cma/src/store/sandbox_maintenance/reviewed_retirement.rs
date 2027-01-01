@@ -30,7 +30,7 @@ mod eligibility_rules;
 pub(in crate::store) mod scoped;
 
 use eligibility_rules::{
-    agent_holds, retirement_step, workspace_holds, AgentRow, IdleFinding, RetirementFacts,
+    any_agent_holds, any_workspace_holds, retirement_step, AgentRow, IdleFinding, RetirementFacts,
     RetirementStep, RowFinding, WorkspaceRow,
 };
 
@@ -109,18 +109,20 @@ fn workspace_row(workspace: &Workspace) -> WorkspaceRow {
 }
 
 /// Judge every Agent and Workspace row below the Sandbox.
-// formal: core — Hold the retirement for the first Agent that is not at rest. | Rust iterators | One held row is enough. Also decided by store::sandbox_maintenance::reviewed_retirement::eligibility_rules::workspace_holds. | store::sandbox_maintenance::reviewed_retirement::eligibility_rules::agent_holds
+// formal: core — Hold the retirement when any Agent or Workspace below the Sandbox is not at rest. | Rust iterators | One held row is enough, at whatever place. Also decided by store::sandbox_maintenance::reviewed_retirement::eligibility_rules::any_workspace_holds. | store::sandbox_maintenance::reviewed_retirement::eligibility_rules::any_agent_holds
 fn judge_rows(
     sandbox: &Sandbox,
     agents: &[Agent],
     workspaces: &[Workspace],
     cutoff: u64,
 ) -> RowFinding {
-    let agent = |agent: &Agent| agent_holds(&agent_row(sandbox, agent), cutoff);
-    let workspace = |workspace: &Workspace| workspace_holds(&workspace_row(workspace), cutoff);
+    let agents: Vec<_> = (agents.iter())
+        .map(|agent| agent_row(sandbox, agent))
+        .collect();
+    let workspaces: Vec<_> = workspaces.iter().map(workspace_row).collect();
     RowFinding {
-        agent_holds: agents.iter().any(agent),
-        workspace_holds: workspaces.iter().any(workspace),
+        agent_holds: any_agent_holds(&agents, cutoff),
+        workspace_holds: any_workspace_holds(&workspaces, cutoff),
     }
 }
 

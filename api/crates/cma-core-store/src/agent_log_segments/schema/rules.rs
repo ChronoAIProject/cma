@@ -111,7 +111,7 @@ pub fn present_collections(names: &[String], inventory: &[&str]) -> usize {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == lists_name(names@, name@)))]
-fn has_collection(names: &[String], name: &str) -> bool {
+pub fn has_collection(names: &[String], name: &str) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= names.len(),

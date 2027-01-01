@@ -228,8 +228,8 @@ async fn verify_head<A: Sync, P: ReadPort>(
     .await
 }
 
-// formal: blocked — Keep a domain error and report a driver error as an unresolved publication. | MongoDB driver error | The driver's text is not disclosed. | agent_log_segment_readback::a_transaction_error_keeps_its_domain_refusal
 #[doc(hidden)]
+// formal: blocked — Keep a domain error and report a driver error as an unresolved publication. | MongoDB driver error | The driver's text is not disclosed. | agent_log_segment_readback::a_transaction_error_keeps_its_domain_refusal
 pub fn publication_error(error: TransactionLogError) -> SandboxStoreError {
     match error {
         TransactionLogError::Domain(error) => error,

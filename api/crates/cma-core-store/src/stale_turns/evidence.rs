@@ -156,8 +156,8 @@ fn dispatch_identity(dispatch: &CommandDispatch) -> TurnIdentity<'_> {
     }
 }
 
-// formal: blocked — Name the state of a send for the rules. | Layer 2 send state | The type has no specification in this crate. | stale_turn_evidence::every_send_state_keeps_its_name_and_answer
 #[doc(hidden)]
+// formal: blocked — Name the state of a send for the rules. | Layer 2 send state | The type has no specification in this crate. | stale_turn_evidence::every_send_state_keeps_its_name_and_answer
 pub fn open_send(state: SendState) -> OpenSend {
     match state {
         SendState::Fenced => OpenSend::Fenced,

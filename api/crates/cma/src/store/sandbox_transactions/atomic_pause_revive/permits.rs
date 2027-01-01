@@ -55,7 +55,7 @@ impl MongoSandboxStore {
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
-    // formal: core — Route the pinned runtime and validate its Home before reading the retained permit. | retained_provider_readback::revive_readback_rules::retained_target
+    // formal: blocked — Route the pinned runtime and validate its Home before reading the retained permit. | MongoDB driver | cma_core_store::retained_provider_readback::revive_readback_rules::retained_target selects the original Pause runtime before the guarded read and typed permit check. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
     pub(crate) async fn read_pause_suspend_replay(
         &self,
         ctx: &OperationContext,
@@ -112,7 +112,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: core — Qualify the request and route before reading or settling the exact retained permit. | retained_provider_readback::transition_permit_rules::qualified_permit_route
+    // formal: blocked — Qualify the request and route before reading or settling the exact retained permit. | MongoDB transaction | cma_core_store::retained_provider_readback::transition_permit_rules::qualified_permit_route selects the route and cma_core_store::retained_provider_readback::transition_permit_rules::stored_permit_use selects how to use the locked permit. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
     async fn retained_permit(
         &self,
         ctx: &OperationContext,
@@ -263,7 +263,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Decode the original permit and check its actual provider coordinates before returning it. | retained_provider_readback::rules::provider_permit_matches
+// formal: blocked — Decode the original permit and check its actual provider coordinates before returning it. | BSON decoding | Pass the operation key, action, runtime generation and stored controller UID to the readback that calls cma_core_store::retained_provider_readback::rules::provider_permit_matches. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
 fn read_forward_permit(
     ctx: &OperationContext,
     sandbox: &Sandbox,

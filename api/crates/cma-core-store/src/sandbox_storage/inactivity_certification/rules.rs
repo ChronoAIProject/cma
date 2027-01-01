@@ -57,6 +57,37 @@ pub struct QuietAgent<'a> {
     pub head: u64,
 }
 
+/// Rule — The pause is complete only when every Agent, at whatever place, is proved or needs no proof. One pending proof outranks a missing one.
+#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures certification_progress_rule(agents, progress)))]
+pub fn certification_progress(agents: &[Progress]) -> Progress {
+    let mut pending = false;
+    let mut missing = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= agents.len(),
+            pending == exists |i: int| 0 <= i < index && #[trigger] agents@[i] is Preparing,
+            missing == exists |i: int| 0 <= i < index && #[trigger] agents@[i] is Missing,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        let (waits, lacks) = match agents[index] {
+            Progress::Complete => (false, false),
+            Progress::Missing => (false, true),
+            Progress::Preparing => (true, false),
+        };
+        pending = pending || waits;
+        missing = missing || lacks;
+        index += 1;
+    }
+    if pending {
+        Progress::Preparing
+    } else if missing {
+        Progress::Missing
+    } else {
+        Progress::Complete
+    }
+}
+
 /// Rule — Select the first quiet Ready or Paused Agent with a nonempty history.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures next_certification_agent_rule(previous, &agent, selected)))]
 pub fn next_certification_agent<T>(previous: Option<&T>, agent: QuietAgent<'_>) -> bool {

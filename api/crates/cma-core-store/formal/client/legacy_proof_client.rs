@@ -4,6 +4,8 @@ use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarant
 use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarantine_answers_once;
 use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_rule;
 use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::same_digest;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_same_digest_rule;
 use cma_core_store::agent_log_storage::legacy_proof::rules::ProofStart;
 use cma_core_store::agent_log_storage::legacy_proof::rules::ProofResult;
 use cma_core_store::agent_log_storage::legacy_proof::rules::*;
@@ -226,6 +228,16 @@ proof fn agent_unchanged_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     ensures
         answer == alternative,
 {
+}
+
+pub fn equal_digests_agree_in_every_byte(left: &[u8], copy: &[u8], tail: &[u8], short: &[u8])
+    requires left@ == seq![1u8, 2u8], copy@ == seq![1u8, 2u8], tail@ == seq![1u8, 3u8], short@ == seq![1u8],
+{
+    let equal = same_digest(left, copy);
+    let last = same_digest(left, tail);
+    let cut = same_digest(left, short);
+    proof { assert(left@[1] != tail@[1]); assert(left@.len() != short@.len()); }
+    assert(equal && !last && !cut); // checks legacy_same_digest_rule with legacy_proof_client::equal_digests_agree_in_every_byte in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
 }
 
 }

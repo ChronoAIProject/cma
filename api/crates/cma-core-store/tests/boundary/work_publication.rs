@@ -261,6 +261,38 @@ async fn a_workspace_claim_binds_its_row_its_parent_and_nothing_else() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn every_claim_of_nested_work_bounds_a_workspace_write() {
+    let parent_row = retired_sandbox("sbx_a");
+    let row = workspace_row(&parent_row);
+    let mut other = row.clone();
+    other.id = WorkspaceId("wks_b".into());
+    let start = Instant::now();
+    let later = start + std::time::Duration::from_secs(5);
+    let until = start + std::time::Duration::from_secs(15);
+    let claim =
+        |row: &Workspace, at| WorkAuthority::new(ClaimedWork::Workspace(Box::new(row.clone())), at);
+    for (outer, inner) in [
+        (claim(&row, start), claim(&other, later)),
+        (claim(&row, later), claim(&other, start)),
+        (claim(&other, start), claim(&row, later)),
+        (claim(&other, later), claim(&row, start)),
+    ] {
+        let renew = || async { WorkLeaseGrant::new(UNTIL.into(), 15_000).map(Some) };
+        let work = async {
+            under(inner, || {
+                assert_eq!(workspace_deadline(&row), Ok(Some(until)));
+                let mut free = row.clone();
+                free.id = WorkspaceId("wks_c".into());
+                assert_eq!(workspace_deadline(&free), Ok(None));
+            })
+            .await;
+            Ok(())
+        };
+        assert_eq!(outer.run(work, renew).await, Ok(()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn only_the_claimed_sandbox_write_carries_the_fence() {
     let mut row = retired_sandbox("sbx_a");
     row.work.ready_at = NOW.into();

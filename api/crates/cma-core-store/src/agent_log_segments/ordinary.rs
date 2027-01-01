@@ -160,8 +160,8 @@ pub async fn point<A: Sync, P: ReadPort>(
     found.ok_or_else(|| corrupt().into())
 }
 
-// formal: blocked — Read the facts of a turn record and of no other. | Stored evidence of Layer 2 types | Another record is corrupt for the callers. | agent_log_ordinary::only_a_turn_and_an_approval_record_are_read
 #[doc(hidden)]
+// formal: blocked — Read the facts of a turn record and of no other. | Stored evidence of Layer 2 types | Another record is corrupt for the callers. | agent_log_ordinary::only_a_turn_and_an_approval_record_are_read
 pub fn turn_facts(record: Option<EvidenceRecord>) -> Option<Box<AgentLogTurnFacts>> {
     match record {
         Some(EvidenceRecord::Turn { facts }) => Some(facts),
@@ -169,8 +169,8 @@ pub fn turn_facts(record: Option<EvidenceRecord>) -> Option<Box<AgentLogTurnFact
     }
 }
 
-// formal: blocked — Read the stored approval and no other record. | Stored evidence of Layer 2 types | Decided by approval_point from this view. | agent_log_ordinary::only_a_turn_and_an_approval_record_are_read
 #[doc(hidden)]
+// formal: blocked — Read the stored approval and no other record. | Stored evidence of Layer 2 types | Decided by approval_point from this view. | agent_log_ordinary::only_a_turn_and_an_approval_record_are_read
 pub fn stored_approval(record: &Option<EvidenceRecord>) -> Option<StoredApproval<'_>> {
     match record {
         Some(EvidenceRecord::Approval {
@@ -188,8 +188,8 @@ pub fn stored_approval(record: &Option<EvidenceRecord>) -> Option<StoredApproval
     }
 }
 
-// formal: blocked — Read what a title needs from the facts of its turn. | Layer 2 turn facts | The last message counts only when the Agent wrote it. Decided by title_points from this view. | agent_log_ordinary::a_title_needs_a_completed_turn
 #[doc(hidden)]
+// formal: blocked — Read what a title needs from the facts of its turn. | Layer 2 turn facts | The last message counts only when the Agent wrote it. Decided by title_points from this view. | agent_log_ordinary::a_title_needs_a_completed_turn
 pub fn title_facts(facts: &AgentLogTurnFacts) -> TitleFacts {
     TitleFacts {
         turn: facts.turn_sequence,

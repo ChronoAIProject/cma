@@ -322,4 +322,14 @@ proof fn collations_match_returns_one_answer<'a, C, S: FnOnce(&'a C) -> bool, E:
 {
 }
 
+pub fn a_collection_is_listed_by_its_exact_name(names: &[String], first: &str, second: &str, absent: &str)
+    requires names@.len() == 2, names@[0]@ == first@, names@[1]@ == second@, first@ != second@, absent@ != first@, absent@ != second@,
+{
+    let head = has_collection(names, first);
+    let tail = has_collection(names, second);
+    let other = has_collection(names, absent);
+    proof { assert(names@[0]@ == first@); assert(names@[1]@ == second@); }
+    assert(head && tail && !other); // checks lists_name with segment_schema_client::a_collection_is_listed_by_its_exact_name in agent_log_segment_schema::an_inventory_is_complete_or_unused
+}
+
 }

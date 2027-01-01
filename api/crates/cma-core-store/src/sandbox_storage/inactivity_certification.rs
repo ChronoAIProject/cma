@@ -19,8 +19,9 @@ use super::{
 
 pub mod rules;
 use rules::{
-    certification_action, certification_completion, next_certification_agent, preparation_label,
-    CertificationAction, Completion, PreparationOutcome, Progress, QuietAgent,
+    certification_action, certification_completion, certification_progress,
+    next_certification_agent, preparation_label, CertificationAction, Completion,
+    PreparationOutcome, Progress, QuietAgent,
 };
 
 pub type CertifiedHeads = BTreeMap<AgentId, SandboxAgentLogActivity>;
@@ -39,7 +40,7 @@ pub struct Unproven {
     pub next_agent: Option<Box<Agent>>,
 }
 
-// formal: core — Read the original proof for each live legacy Agent within the shared allowance and apply its ordered disposition. | sandbox_storage::inactivity_certification::rules::certification_action
+// formal: core — Read the original proof for each live legacy Agent within the shared allowance and certify only when all of them are proved. | MongoDB session and supplied proof reader | Each Agent adds one entry to the list that the rule judges. A refused allowance ends at once. Also decided by sandbox_storage::inactivity_certification::rules::certification_action, sandbox_storage::inactivity_certification::rules::certification_completion. | sandbox_storage::inactivity_certification::rules::certification_progress
 pub async fn capture<C, E>(
     context: &C,
     agents: &[Agent],
@@ -52,20 +53,22 @@ pub async fn capture<C, E>(
     // Only the content-free activity projection survives each check.
     let mut bytes_left = MAX_LEGACY_BYTES as usize;
     let mut heads = BTreeMap::new();
-    let mut progress = Progress::Complete;
+    let mut shown = Vec::with_capacity(agents.len());
     let mut next_agent = None;
     for agent in agents {
         let captured = segmented.is_some_and(|sources| sources.contains(agent));
         if !legacy_log_source(agent.status.is_live(), captured) {
+            shown.push(Progress::Complete);
             continue;
         }
         let proof = current(context, agent, &mut bytes_left, session).await?;
-        match certification_action(proof, progress) {
+        match certification_action(proof, Progress::Complete) {
             CertificationAction::Head(entry) => {
                 heads.insert(agent.id.clone(), entry);
+                shown.push(Progress::Complete);
             }
-            CertificationAction::Defer(remaining) => {
-                progress = remaining;
+            CertificationAction::Defer(open) => {
+                shown.push(open);
                 if next_certification_agent(
                     next_agent.as_deref(),
                     QuietAgent {
@@ -95,7 +98,7 @@ pub async fn capture<C, E>(
             }
         }
     }
-    match certification_completion(progress, budget_reason) {
+    match certification_completion(certification_progress(&shown), budget_reason) {
         Completion::Certified => Ok(Ok(heads)),
         Completion::Pending => Ok(Err(Unproven {
             reason: InactivityPauseRefusal::LegacyLogProofPending,

@@ -198,6 +198,8 @@ mod open_send;
 mod prompt_start;
 #[path = "boundary/queued_input_facts.rs"]
 mod queued_input_facts;
+#[path = "boundary/retirement_debt.rs"]
+mod retirement_debt;
 
 #[test]
 fn legacy_agent_access_service_selection_keeps_invalid_error() {

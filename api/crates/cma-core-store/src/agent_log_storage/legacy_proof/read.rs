@@ -48,8 +48,8 @@ pub async fn scan_complete_log_with_session<A: Sync, P: ReadPort>(
     Box::pin(store.scan(caller, head, session, (false, false), visit)).await
 }
 
-// formal: no decision — Check a row against the lineage of its Agent.
 #[doc(hidden)]
+// formal: no decision — Check a row against the lineage of its Agent.
 pub fn check_creation(agent: &Agent, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
     check_creation_in(entry, &agent.workspace_id, agent.creation_worktree_id())
 }

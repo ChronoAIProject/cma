@@ -32,8 +32,8 @@ pub struct CompleteScanOptions {
     pub failure_policy: IntegrityFailurePolicy,
 }
 
-// formal: core — Project the original driver or domain refusal into the quarantine rule's classifier. | MongoDB error and Layer 2 store error | Name the three quarantine-eligible store refusals and keep every other error unclassified. | agent_log_storage::complete_scan::rules::quarantine_action
 #[doc(hidden)]
+// formal: core — Project the original driver or domain refusal into the quarantine rule's classifier. | MongoDB error and Layer 2 store error | Name the three quarantine-eligible store refusals and keep every other error unclassified. | agent_log_storage::complete_scan::rules::quarantine_action
 pub fn quarantine_for(
     error: &TransactionLogError,
     policy: IntegrityFailurePolicy,
@@ -42,8 +42,8 @@ pub fn quarantine_for(
     quarantine_action(policy, scan_failure(error), stage)
 }
 
-// formal: blocked — Name one refusal for the quarantine rule. | MongoDB driver error and Layer 2 store error | Decided by rules::quarantine_action from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
 #[doc(hidden)]
+// formal: blocked — Name one refusal for the quarantine rule. | MongoDB driver error and Layer 2 store error | Decided by rules::quarantine_action from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
 pub fn scan_failure(error: &TransactionLogError) -> Failure {
     match error {
         TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) => Failure::Corrupt,

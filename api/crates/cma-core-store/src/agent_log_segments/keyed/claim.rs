@@ -48,8 +48,8 @@ pub async fn ensure_clear<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: blocked — Name the stored fence by its BSON type. | BSON value type | Decided by next_fence from this view. | agent_log_keyed_append::a_stored_fence_is_absent_signed_or_other
 #[doc(hidden)]
+// formal: blocked — Name the stored fence by its BSON type. | BSON value type | Decided by next_fence from this view. | agent_log_keyed_append::a_stored_fence_is_absent_signed_or_other
 pub fn stored_fence(stored: Option<&Bson>) -> StoredFence {
     match stored {
         None => StoredFence::Absent,

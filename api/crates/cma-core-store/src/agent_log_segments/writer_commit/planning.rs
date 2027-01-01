@@ -381,8 +381,8 @@ async fn certify_evidence<I>(
     Ok(writes)
 }
 
-// formal: core — Accept a turn row only with its captured facts, or as a new turn. | Agent log projection | Read the sequence of the row, then its stored kind. | agent_log_segments::writer_commit::rules::turn_evidence_current
 #[doc(hidden)]
+// formal: core — Accept a turn row only with its captured facts, or as a new turn. | Agent log projection | Read the sequence of the row, then its stored kind. | agent_log_segments::writer_commit::rules::turn_evidence_current
 pub fn certify_turn(
     state: &AgentLogProjectionState,
     key: &str,

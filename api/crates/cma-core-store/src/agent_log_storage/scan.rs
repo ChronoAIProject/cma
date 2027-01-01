@@ -41,8 +41,8 @@ pub trait CompleteScan: LegacyScan {
     fn checkpoint(&mut self) -> impl Future<Output = ()> + Send;
 }
 
-// formal: core — Scan the original collection through the exact physical bounds. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query, then check each row's sequence and byte total before the visitor and hash only the row at the head. | agent_log_reader_rules::next_legacy_row
 #[allow(clippy::too_many_arguments)]
+// formal: core — Scan the original collection through the exact physical bounds. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query, then check each row's sequence and byte total before the visitor and hash only the row at the head. | agent_log_reader_rules::next_legacy_row
 pub async fn scan_rows<F, S: CompleteScan, P: ReadPort>(
     collection: &Collection<Document>,
     agent_id: &AgentId,
