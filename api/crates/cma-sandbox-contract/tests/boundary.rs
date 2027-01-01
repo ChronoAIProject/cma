@@ -21,3 +21,6 @@ mod ingress_custody;
 
 #[path = "boundary/ingress_root_storage.rs"]
 mod ingress_root_storage;
+
+#[path = "boundary/ingress_diagnostic_text.rs"]
+mod ingress_diagnostic_text;

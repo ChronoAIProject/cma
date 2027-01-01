@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/diagnostic_text.rs
++++ b/src/ingress_budget/diagnostic_text.rs
+@@ -64,3 +64,3 @@
+ pub fn text_chunk_fits(length: usize, capacity: usize, chunk: usize) -> bool {
+-    length <= capacity && chunk <= capacity - length
++    length <= capacity && chunk < capacity - length
+ }

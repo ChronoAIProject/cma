@@ -1,3 +1,4 @@
+use cma_sandbox_contract::ingress_budget::diagnostic_text::{format_within_capacity, measure};
 use std::{fmt, future::Future};
 
 use super::{
@@ -194,37 +195,13 @@ fn format_admitted(
     let invalid = || AdmissionRefusal::InvalidPlan {
         phase: "runtime diagnostic formatting",
     };
-    let mut length = Length(0);
-    fmt::write(&mut length, detail).map_err(|_| invalid())?;
+    let length = measure(detail).map_err(|_| invalid())?;
     context.scope.admit_extra(
         &context.policy,
         context.class,
-        AllocationPlan::checked("runtime diagnostic formatting", &[length.0])?,
+        AllocationPlan::checked("runtime diagnostic formatting", &[length])?,
     )?;
-    let mut output = FixedText(String::with_capacity(length.0));
-    fmt::write(&mut output, detail).map_err(|_| invalid())?;
-    Ok(output.0)
-}
-
-struct Length(usize);
-
-impl fmt::Write for Length {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.0 = self.0.checked_add(text.len()).ok_or(fmt::Error)?;
-        Ok(())
-    }
-}
-
-struct FixedText(String);
-
-impl fmt::Write for FixedText {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        if text.len() > self.0.capacity() - self.0.len() {
-            return Err(fmt::Error);
-        }
-        self.0.push_str(text);
-        Ok(())
-    }
+    format_within_capacity(detail, length).map_err(|_| invalid())
 }
 
 #[cfg(test)]

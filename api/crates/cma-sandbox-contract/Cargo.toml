@@ -676,3 +676,14 @@ items = [
     "ingress_budget::root_storage::Bootstrap::bytes",
     "ingress_budget::root_storage::Bootstrap::checked",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count the original formatting writes and bound the admitted diagnostic buffer."
+items = [
+    "ingress_budget::diagnostic_text",
+    "ingress_budget::diagnostic_text::add_text_bytes",
+    "ingress_budget::diagnostic_text::format_within_capacity",
+    "ingress_budget::diagnostic_text::measure",
+    "ingress_budget::diagnostic_text::text_chunk_fits",
+]
