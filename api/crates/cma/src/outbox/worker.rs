@@ -59,7 +59,7 @@ pub(crate) struct CredentialEffects {
     pub exact_keys: Option<Arc<dyn ExactKeyRetirement>>,
     pub settlement: CredentialSettlement,
     /// Whether an owner's later reauthorization may revive a debt parked for
-    /// it. Without it, such a debt is held for an explicit operator resume.
+    /// it. Without it, revocation of such a debt needs an operator resume.
     pub reauthorization_recovery: bool,
 }
 
@@ -123,9 +123,11 @@ fn poll_period(idle: bool) -> Duration {
     }
 }
 
+type PassResult = (Option<String>, Result<bool, WriterError>);
+
 async fn run(
     deps: &Arc<OutboxDependencies>,
-    passes: &mut JoinSet<Result<bool, WriterError>>,
+    passes: &mut JoinSet<PassResult>,
     inventories: &mut JoinSet<Option<InventoryTask>>,
     activity: Activity,
     shutdown: watch::Receiver<bool>,
@@ -134,6 +136,7 @@ async fn run(
     let mut next_poll = first_patrol.max(Instant::now());
     let (mut pass_idle, mut inv_idle, mut wake_while_busy) = (false, false, false);
     let mut next_late_mint_patrol = next_poll;
+    let mut expiry_cursor = None;
     let mut published_revision = None;
     metrics::invalidate();
     loop {
@@ -155,13 +158,16 @@ async fn run(
                 (false, sample)
             },
             result = passes.join_next(), if !passes.is_empty() => {
-                let had_work = match result {
-                    Some(Ok(Ok(had_work))) => had_work,
-                    _ => {
+                let had_work = result
+                    .and_then(Result::ok)
+                    .and_then(|(cursor, result)| {
+                        expiry_cursor = cursor;
+                        result.ok()
+                    })
+                    .unwrap_or_else(|| {
                         tracing::warn!("Outbox pass stopped with durable debt still recoverable");
                         true
-                    }
-                };
+                    });
                 let rescan = std::mem::take(&mut wake_while_busy);
                 pass_idle = !had_work && !rescan;
                 next_poll = Instant::now() + poll_period(pass_idle && inv_idle);
@@ -211,8 +217,18 @@ async fn run(
             let (deps, view, shutdown) = (Arc::clone(deps), Arc::clone(&view), shutdown.clone());
             // The existing inventory shortens the poll when a guard appears.
             let check_refills = !inv_idle && deps.pool_claim_cleanup.is_some();
+            let mut cursor = expiry_cursor.take();
             passes.spawn(async move {
-                pass(&deps, &view, &shutdown, run_late_mint, check_refills).await
+                let result = pass(
+                    &deps,
+                    &view,
+                    &shutdown,
+                    run_late_mint,
+                    check_refills,
+                    &mut cursor,
+                )
+                .await;
+                (cursor, result)
             });
         }
         if scan && inventories.is_empty() {

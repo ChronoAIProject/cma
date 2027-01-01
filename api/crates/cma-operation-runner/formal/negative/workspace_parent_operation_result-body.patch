@@ -1,0 +1,6 @@
+--- a/src/workspace/parent.rs
++++ b/src/workspace/parent.rs
+@@ -102,3 +102,2 @@
+                 && original.deadline_ms == observed.deadline_ms
+-                && original.phase as u8 == observed.phase as u8
+         }

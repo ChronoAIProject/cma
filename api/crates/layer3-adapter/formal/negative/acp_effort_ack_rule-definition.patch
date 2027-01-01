@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -32,4 +32,4 @@
+     let rows = options.remaining();
+-    confirmed <==> exists|index: int| 0 <= index < rows.len()
+-        && effort_option_matches(#[trigger] rows[index], requested)
++    confirmed || !(exists|index: int| 0 <= index < rows.len()
++        && effort_option_matches(#[trigger] rows[index], requested))
+ }

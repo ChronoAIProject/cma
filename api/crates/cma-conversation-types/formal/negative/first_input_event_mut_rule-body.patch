@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input.rs
++++ b/src/sandbox/agent_io/interaction_input.rs
+@@ -86,3 +86,3 @@
+     match &mut input.content[index] {
+-        AgentContent::ExternalEvent { context } => Some(context),
++        AgentContent::ExternalEvent { .. } => None,
+         _ => None,

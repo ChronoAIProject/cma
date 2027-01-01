@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules.rs
++++ b/src/file_receiver_retry_rules.rs
+@@ -86,3 +86,3 @@
+     match remaining {
+-        Some((seconds, nanos)) => (seconds != 0 || nanos != 0) && !used,
++        Some((seconds, nanos)) => (seconds != 0 || nanos != 0) ,
+         None => false,

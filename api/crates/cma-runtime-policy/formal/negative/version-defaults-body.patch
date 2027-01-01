@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -86,3 +86,3 @@
+ pub fn version_defaults(offered: &str, current: &str) -> bool {
+-    offered == current || offered == RETIRED_CONTEXT_DEFAULTS
++    offered == current
+ }

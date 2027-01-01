@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
-use super::bearer_authorization::BearerUse;
+use super::bearer_authorization::{BearerUse, VerificationBudget};
 use layer2_core::{Authorization, StoreError, SubjectId};
 use tokio::sync::Mutex;
 
@@ -141,7 +141,7 @@ pub async fn verify_with_timeout(
         auth,
         owner,
         &state,
-        timeout,
+        VerificationBudget::Relative(timeout),
         BearerUse::Request,
         &mut receipt,
     )
@@ -161,7 +161,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     auth: &AuthState,
     owner: &SubjectId,
     state: &SubjectAuthState,
-    timeout: Duration,
+    budget: VerificationBudget,
     usage: BearerUse,
     receipt: &mut Option<BrowserVerification>,
 ) -> Result<Option<RequestAuth>, CustodyError> {
@@ -197,7 +197,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     } else {
         let flight = auth.cookie_verifications.acquire(&key).await;
         let (verified, source) = flight
-            .resolve(auth, timeout, usage, need_profile, |window| {
+            .resolve(auth, budget, usage, need_profile, |window| {
                 super::identity_retry::verify_detailed_with_profile(
                     auth,
                     None,

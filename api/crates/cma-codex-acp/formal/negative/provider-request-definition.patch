@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -68,3 +68,3 @@
+     &&& result is Refresh <==> method@ == "account/chatgptAuthTokens/refresh"@
+-    &&& result is Approval <==> approval
++    &&& result is Approval ==> approval
+     &&& (result matches ProviderRequest::Approval(native) ==> native == method)

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices/rules.rs
++++ b/src/hosted/acp_loaded_choices/rules.rs
+@@ -101,3 +101,3 @@
+             ReplyPhase::Model {
+-                result_is_object: false
++                result_is_object: true
+             }

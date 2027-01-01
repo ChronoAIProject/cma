@@ -611,3 +611,173 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
         assert_eq!(broker.descriptions.load(Ordering::SeqCst), descriptions);
     }
 }
+
+#[tokio::test]
+async fn saturated_subscription_revision_matches_the_compiler_overflow_policy() {
+    const INTENT: &str = "00000000-0000-4000-8000-000000000001";
+    let (subscriptions, store, owner) = subscription();
+    store.0.lock().unwrap().revision = u64::MAX;
+    let original = std::panic::catch_unwind(|| std::hint::black_box(u64::MAX) + 1);
+    let cancelled = tokio::spawn(async move { subscriptions.cancel(&owner, INTENT).await }).await;
+
+    match original {
+        Ok(next) => {
+            assert_eq!(cancelled.unwrap(), Ok(()));
+            assert_eq!(store.0.lock().unwrap().revision, next);
+        }
+        Err(_) => {
+            assert!(cancelled.unwrap_err().is_panic());
+            assert_eq!(store.0.lock().unwrap().revision, u64::MAX);
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_subscription_cache_refuses_refresh_before_a_store_write() {
+    let (subscriptions, store, owner) = subscription();
+    assert!(matches!(
+        subscriptions.tokens(&owner, false, None).await,
+        Err(SubscriptionError::SignInRequired)
+    ));
+    assert_eq!(store.0.lock().unwrap().revision, 1);
+}
+
+#[tokio::test]
+async fn owner_link_get_and_form_explain_refusals_and_keep_explicit_json() {
+    const START: &str = "/auth/service-authorization/start";
+    let link = format!(
+        "{START}?target=%7B%22type%22%3A%22agent%22%2C%22id%22%3A%22private-target%22%7D&scope={}",
+        "a".repeat(64)
+    );
+    for (enabled, hidden, path, method, status, guidance, code) in [
+        (
+            false,
+            false,
+            START,
+            "GET",
+            404,
+            "Contact your administrator",
+            "disabled",
+        ),
+        (
+            true,
+            false,
+            START,
+            "GET",
+            400,
+            "Ask the Agent for a new link",
+            "invalid_request",
+        ),
+        (
+            true,
+            false,
+            "/auth/service-authorization/start?broken",
+            "POST",
+            400,
+            "This link is incomplete",
+            "invalid_request",
+        ),
+        (
+            true,
+            true,
+            &link,
+            "GET",
+            404,
+            "Sign in with the account the Agent belongs to",
+            "connection_target_not_found",
+        ),
+        (
+            true,
+            false,
+            &link,
+            "POST",
+            403,
+            "Sign in with the account the Agent belongs to",
+            "account_changed",
+        ),
+        (
+            true,
+            false,
+            &link,
+            "GET",
+            503,
+            "Nothing was changed",
+            "authorization_unknown",
+        ),
+    ] {
+        let auth = contract_auth(
+            http_projection_fixture::PROJECTION,
+            "https://provider.example.test",
+        )
+        .with_service_authorization(enabled, None);
+        let owner = SubjectId::new("private-owner");
+        let cookie = auth.issue_browser_login(owner.clone()).await.unwrap();
+        let (app, targets, _) = fixture(auth, hidden, "https://login.example.test/device");
+        for accept in ["text/html", "application/json"] {
+            let request = Request::builder()
+                .uri(path)
+                .method(method)
+                .extension(FixtureCaller(ConsentCaller {
+                    caller: Caller::new(
+                        owner.clone(),
+                        Authorization::new([Capability::UseOwnSandboxes]),
+                    ),
+                    credential_source: CredentialSource::Retained,
+                    session_owner: Some(owner.clone()),
+                    credential: Some(layer1_public::DelegatedCredential::new(
+                        "private-credential".into(),
+                    )),
+                }))
+                .header(header::ACCEPT, accept)
+                .header(header::COOKIE, format!("cma_session={cookie}"))
+                .header(
+                    header::ORIGIN,
+                    if status == 403 {
+                        "https://foreign.example"
+                    } else {
+                        "https://cma.example.test"
+                    },
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("confirm=private-value"))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{path} {method} {accept}");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            let content = response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+            if accept == "application/json" {
+                assert!(content.ends_with("json"));
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+                    code
+                );
+            } else {
+                let html = std::str::from_utf8(&bytes).unwrap();
+                assert!(content.starts_with("text/html") && html.contains(guidance));
+                for forbidden in [
+                    "<script",
+                    "private-owner",
+                    "private-target",
+                    "private-credential",
+                    "private-value",
+                    "api-example",
+                    "Ask the owner",
+                    "\"code\"",
+                ] {
+                    assert!(!html.contains(forbidden), "{forbidden}");
+                }
+            }
+        }
+        assert_eq!(
+            targets.reads.load(Ordering::SeqCst),
+            if hidden || status == 503 { 2 } else { 0 }
+        );
+    }
+}

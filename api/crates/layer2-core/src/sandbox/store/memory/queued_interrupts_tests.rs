@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::queued_cancellations_tests::claim_request;
 use super::targeted_controls_tests::fixtures::fixture;
 use crate::ids::{AgentCommandId, AgentResponseId};

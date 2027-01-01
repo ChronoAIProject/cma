@@ -24,6 +24,7 @@ pub struct AdmittedConversationInputSender {
     policy: IngressOwnershipPolicy,
     storage: IngressWorkScope,
     settings_support: Option<support::SettingsSupport>,
+    restored_choices: crate::RetainedChoiceRestore,
 }
 
 pub struct AdmittedConversationInputReceiver {
@@ -88,6 +89,20 @@ impl std::fmt::Debug for AdmittedConversationInputSender {
 }
 
 impl AdmittedConversationInputSender {
+    // formal: no decision — Carry the acknowledged session restore result.
+    pub(crate) fn with_restored_choices(
+        mut self,
+        restored_choices: crate::RetainedChoiceRestore,
+    ) -> Self {
+        self.restored_choices = restored_choices;
+        self
+    }
+
+    // formal: no decision — Read the attachment's restore result.
+    pub fn restored_choices(&self) -> crate::RetainedChoiceRestore {
+        self.restored_choices
+    }
+
     /// Admit inputs with this policy so they retain the channel's attachment.
     pub fn policy(&self) -> &IngressOwnershipPolicy {
         &self.policy
@@ -126,6 +141,7 @@ impl AdmittedConversationInputSender {
                 progress: None,
                 history: None,
                 settings_support: None,
+                restored_choices: crate::RetainedChoiceRestore::NotAttempted,
             },
             AdmittedConversationInputReceiver {
                 pending,

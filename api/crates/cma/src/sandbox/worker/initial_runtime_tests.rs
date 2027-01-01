@@ -19,8 +19,8 @@ use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
 use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, PublishedWorkspace};
 use layer3_adapter::{
-    PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource,
-    RuntimeHandle,
+    PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeImage,
+    ReleasedRuntimeSource, RuntimeHandle,
 };
 
 use super::super::{

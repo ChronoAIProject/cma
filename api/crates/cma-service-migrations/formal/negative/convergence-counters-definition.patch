@@ -1,0 +1,7 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -26,3 +26,3 @@
+     &&& result matches Some((next_revision, next_fence)) ==>
+-        next_revision as int == revision as int + 1 && next_fence as int == fence as int + 1
++        next_revision as int == revision as int + 1
+ }

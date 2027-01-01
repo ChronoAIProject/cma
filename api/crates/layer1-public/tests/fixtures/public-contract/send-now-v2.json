@@ -32,7 +32,7 @@
             },
             "status": "in_progress",
             "queue_deadline": "2030-09-05T00:00:00Z",
-            "turn_sequence": 4,
+            "turn_sequence": "$control_turn",
             "observed_cursor": null,
             "delivery": "dispatch_fenced",
             "failure": null

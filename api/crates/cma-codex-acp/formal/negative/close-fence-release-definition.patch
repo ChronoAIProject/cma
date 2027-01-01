@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -33,3 +33,3 @@
+     &&& result matches ReleasedCloseFence::Keep(left) ==> (
+-        left > 0 && (observed matches Some(count) && left as int + 1 == count)
++        left > 0 && observed is Some
+     )

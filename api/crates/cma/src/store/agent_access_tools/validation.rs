@@ -1,9 +1,20 @@
 use super::*;
+use cma_access::startup_credential::{
+    startup_credential_access, StartupCredentialAccess, StartupCredentialKey,
+};
 use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorktreeStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, SandboxCredentialAuthority, SandboxStatus, WorktreeStatus};
 
 pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle) -> Result<Scope> {
+    open_scope(snapshot, runtime, None)
+}
+
+pub(super) fn open_scope(
+    snapshot: &AgentProvenanceSnapshot,
+    runtime: &RuntimeHandle,
+    numbered_fence: Option<u64>,
+) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
     let agent = lineage.agent.as_ref().ok_or(Error::Refused)?;
     let tree = lineage.worktree.as_ref().ok_or(Error::Refused)?;
@@ -26,25 +37,46 @@ pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle)
         || tree.agent_id.as_ref() != Some(&agent.id)
         || process.runtime_id != runtime.0
         || process.provision_generation.is_none_or(|value| value == 0)
-        || !sandbox.credential.delivered
-        || sandbox
-            .credential
-            .current
-            .as_ref()
-            .is_none_or(|credential| {
-                layer2_core::seconds_from_rfc3339(&credential.expires_at).is_none_or(|expiry| {
-                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                        <= std::time::SystemTime::now()
-                })
-            })
-        || sandbox.credential.pending.is_some()
     {
         return Err(Error::Refused);
+    }
+    let credential = &sandbox.credential;
+    let current = credential.current.as_ref().map(credential_key);
+    let pending = credential.pending.as_ref().map(credential_key);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs());
+    let live_fence = if agent.ready_at.is_none() && agent.conversation.conversation_id.is_none() {
+        live_start_fence(agent)
+    } else {
+        None
+    };
+    match startup_credential_access(
+        credential.delivered,
+        current,
+        pending,
+        credential.key_generation,
+        now,
+        numbered_fence,
+        live_fence,
+    ) {
+        StartupCredentialAccess::Enroll => {}
+        StartupCredentialAccess::Wait => return Err(Error::StartupCredentialRotationPending),
+        StartupCredentialAccess::Refuse => return Err(Error::Refused),
     }
     Ok(Scope {
         creation,
         runtime: process.clone(),
     })
+}
+
+fn credential_key(authority: &SandboxCredentialAuthority) -> StartupCredentialKey<'_> {
+    StartupCredentialKey {
+        generation: authority.generation,
+        provider_key_id: &authority.provider_key_id,
+        expires_at: layer2_core::seconds_from_rfc3339(&authority.expires_at),
+    }
 }
 
 pub(super) fn request(

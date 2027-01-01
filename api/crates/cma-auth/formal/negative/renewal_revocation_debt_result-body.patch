@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -126,3 +126,3 @@
+ ) -> bool {
+-    retained.iter().any(
++    !retained.iter().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(equal: bool =>

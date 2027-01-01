@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/sandbox_receiver_lease_spec.rs
++++ b/src/owner_protocol/sandbox_receiver_lease_spec.rs
+@@ -5,3 +5,3 @@
+         SandboxReceiverLease::Standard => result == 1_000,
+-        SandboxReceiverLease::Startup => result == 3_000,
++        SandboxReceiverLease::Startup => result >= 3_000,
+     }

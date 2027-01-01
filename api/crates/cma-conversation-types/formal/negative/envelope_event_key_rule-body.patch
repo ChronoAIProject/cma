@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_event.rs
++++ b/src/sandbox/agent_io/interaction_event.rs
+@@ -35,3 +35,3 @@
+     }
+-    Some(key)
++    None
+ }

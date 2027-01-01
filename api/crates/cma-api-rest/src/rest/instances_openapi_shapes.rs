@@ -250,6 +250,16 @@ impl From<WorkspaceHierarchySummary> for OwnerWorkspaceSummaryView {
 pub struct OwnerSandboxDetailView {
     #[serde(flatten)]
     pub sandbox: SandboxView,
+    /// Approve the same tools with PUT /api/v1/agents/{id}/service-access. Send
+    /// the current nyxid_services list in both services and expected_services.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub credential_renewal_requires_approval: bool,
+    /// When the current tool access ends, present only while approval is needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_renewal_expires_at: Option<String>,
+    /// Agent that can renew the existing approval, when one is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_renewal_agent_id: Option<String>,
     /// Agent provider pinned when this Sandbox was created.
     pub agent_provider: AgentProviderValue,
     /// Model access pinned when this Sandbox was created.
@@ -261,9 +271,22 @@ pub struct OwnerSandboxDetailView {
 }
 
 impl From<SandboxHierarchyView> for OwnerSandboxDetailView {
+    // formal: core — Project the owner hierarchy and include the expiry only during a renewal notice. | sandbox_renewal_expiry_rule
     fn from(value: SandboxHierarchyView) -> Self {
         Self {
             sandbox: SandboxView::from(&value.sandbox),
+            credential_renewal_requires_approval: value.credential_renewal_requires_approval,
+            credential_renewal_expires_at: crate::sandbox_renewal_expiry(
+                value.credential_renewal_requires_approval,
+                value
+                    .sandbox
+                    .credential
+                    .current
+                    .as_ref()
+                    .map(|key| &key.expires_at),
+            )
+            .cloned(),
+            credential_renewal_agent_id: value.credential_renewal_agent_id.map(|id| id.to_string()),
             agent_provider: match value.sandbox.profile.content.agent_provider {
                 layer2_core::profiles::AgentProvider::Codex => AgentProviderValue::Codex,
             },
@@ -449,17 +472,34 @@ pub struct SandboxEventView {
     pub sandbox_id: String,
     pub seq: u64,
     pub appended_at: String,
+    /// Approve again with PUT /api/v1/agents/{id}/service-access, supplying
+    /// the current nyxid_services list as both services and expected_services.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub credential_renewal_requires_approval: bool,
     #[schema(value_type = Object)]
     pub kind: layer2_core::sandbox::SandboxEventKind,
 }
 
 impl From<SandboxEvent> for SandboxEventView {
+    // formal: core — Project the event and encode renewal approval as a credential change with the original generation. | sandbox_renewal_event_rule
     fn from(value: SandboxEvent) -> Self {
+        use layer2_core::sandbox::SandboxEventKind;
+        let event = match value.kind {
+            SandboxEventKind::CredentialRenewalApprovalRequired { key_generation } => {
+                Err(key_generation)
+            }
+            kind => Ok(kind),
+        };
+        let (kind, credential_renewal_requires_approval) = crate::sandbox_renewal_event(event);
+        let kind = kind.unwrap_or_else(|key_generation| SandboxEventKind::CredentialChanged {
+            key_generation,
+        });
         Self {
             sandbox_id: value.sandbox_id.to_string(),
             seq: value.seq,
             appended_at: value.appended_at,
-            kind: value.kind,
+            credential_renewal_requires_approval,
+            kind,
         }
     }
 }

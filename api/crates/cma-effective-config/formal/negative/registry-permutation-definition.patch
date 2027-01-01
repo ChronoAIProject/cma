@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -53,3 +53,3 @@
+     &&& output is Some ==> output->Some_0@.len() == rows.len()
+-        && original_rows(rows, proposed, output->Some_0@)
++        && output->Some_0@.len() == proposed.len()
+ }

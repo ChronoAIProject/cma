@@ -140,7 +140,7 @@ impl AuthState {
             .await
     }
 
-    async fn renewable_actor_token(
+    pub(super) async fn renewable_actor_token(
         &self,
         owner: &SubjectId,
         expected_incarnation: Option<&str>,

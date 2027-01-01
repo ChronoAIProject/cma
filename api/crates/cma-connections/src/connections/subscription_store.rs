@@ -33,9 +33,11 @@ pub struct RefreshLease {
     pub expires_at: SystemTime,
 }
 
-// formal: open — The checked revision core calls this only at u64::MAX, outside the Mongo revision bound. Rust's build-specific overflow checking determines the existing custom-store behavior. | subscription_revision_rule
+// formal: blocked — Rust overflow checks may trap before wrapped_subscription_revision supplies the returned value. candidate_revision and subscription_revision route only the maximum revision to this fallback. | saturated_subscription_revision_matches_the_compiler_overflow_policy
 pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
-    revision + 1
+    // Retain the build's primitive overflow check before returning the wrapped value.
+    let _ = revision + 1;
+    crate::rules::wrapped_subscription_revision(revision)
 }
 
 // formal: blocked — Borrow supplies either the ordinary record or the adapter's retained record. The owner projection and selection rules compare that record and return the original read payload. | missing_or_foreign_record_is_rejected_before_native_refresh

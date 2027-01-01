@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -414,3 +414,3 @@
+     let deferred_matches = match state {
+-        State::Deferred(reason) => Some(Some(reason) == expected),
++        State::Deferred(reason) => Some(Some(reason) != expected),
+         _ => None,

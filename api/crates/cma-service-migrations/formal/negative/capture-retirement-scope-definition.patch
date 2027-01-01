@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn capture_retirement_scope_rule(scope: Option<&[Option<i64>]>, timestamp: Option<i64>, result: bool) -> bool {
+-    result <==> (timestamp matches Some(date) && date >= 0) && scope_bytes(scope, 32)
++    (timestamp matches Some(date) && date >= 0) && scope_bytes(scope, 32) ==> result
+ }

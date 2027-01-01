@@ -1,3 +1,6 @@
+#[path = "boundary/released_runtime.rs"]
+mod released_runtime;
+
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
 

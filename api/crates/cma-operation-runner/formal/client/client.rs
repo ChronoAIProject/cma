@@ -373,8 +373,14 @@ pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimReque
 }
 
 include!("workspace_client.rs");
+include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+#[path = "fenced_timeout_client.rs"]
+mod fenced_timeout_client;
+
+#[path = "workspace_parent_client.rs"]
+mod workspace_parent_client;
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;

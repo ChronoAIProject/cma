@@ -120,9 +120,55 @@ impl BotService {
         }
         result
     }
+
+    async fn record_removal(
+        &self,
+        bot: &mut Bot,
+        holder: &str,
+        target: Option<BotRemoval>,
+    ) -> Result<(), BotError> {
+        let work = bot.work.as_mut().ok_or(BotError::Conflict)?;
+        if work.holder.as_deref() != Some(holder)
+            || matches!((&work.pending_removal, &target), (Some(prior), Some(next)) if prior != next)
+        {
+            return Err(BotError::Conflict);
+        }
+        if work.pending_removal.is_none() && target.is_none() {
+            return self.settle_effect(bot, holder).await;
+        }
+        let previous = std::mem::replace(&mut work.pending_removal, target);
+        let result = if work.effect_protocol == 0 {
+            self.save(bot).await
+        } else {
+            self.settle_effect(bot, holder).await
+        };
+        if result.is_err() {
+            bot.work.as_mut().ok_or(BotError::Conflict)?.pending_removal = previous;
+        }
+        result
+    }
 }
 
 impl BotWorker {
+    pub(super) async fn finish_removal(
+        &self,
+        bot: &mut Bot,
+        outcome: BotRemovalOutcome,
+    ) -> Result<(), BotError> {
+        let target = match outcome {
+            BotRemovalOutcome::Complete => None,
+            BotRemovalOutcome::Pending(target) => Some(target),
+        };
+        let pending = target.is_some();
+        self.service
+            .record_removal(bot, &self.holder, target)
+            .await?;
+        if pending {
+            return Err(BotError::Unavailable);
+        }
+        Ok(())
+    }
+
     pub(super) async fn effect(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
         self.service.reserve_effect(bot, &self.holder, step).await
     }

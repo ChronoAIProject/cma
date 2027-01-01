@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -62,3 +62,3 @@
+         PolicyState::Environment(_) => InstallationTarget::Environment,
+-        PolicyState::Platform(None) => InstallationTarget::First(InstallResult::Installed),
++        PolicyState::Platform(None) => InstallationTarget::First(InstallResult::Unchanged),
+         PolicyState::Platform(Some(loaded)) => InstallationTarget::Compare(loaded),

@@ -41,8 +41,11 @@ impl SandboxAdapter for CodexAdapter {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
-        self.hosted.challenge_sandbox_owner(handle, owner).await
+        self.hosted
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
+            .await
     }
 
     async fn confirm_sandbox_owner(
@@ -448,7 +451,7 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
@@ -457,7 +460,7 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation_id,
                 updates,
             )
@@ -481,7 +484,7 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -491,7 +494,7 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation_id,
                 recovered_prompt,
                 updates,
@@ -504,7 +507,7 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -514,7 +517,7 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation_id,
                 operation_sequence,
                 updates,

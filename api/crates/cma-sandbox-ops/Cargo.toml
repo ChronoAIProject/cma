@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-sandbox-domain.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
 layer2-core.workspace = true
@@ -37,6 +38,14 @@ side = "agent-manager"
 layer = "helper"
 role = "service"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Format private profile names for Agent lifecycle operations while preserving replay."
+items = [
+    "agent_lifecycle_profiles",
+    "agent_lifecycle_profiles::display_name",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -760,11 +769,15 @@ check = "other_callers"
 text = "Call core lifecycle and adapter ports through their existing packages."
 instead = ["layer2-core", "layer3-adapter"]
 
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use core profile validation for admission and storage limits."
+instead = ["layer2-core"]
 
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Decide admission and authority refresh for a late Revive receiver."
-items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisition", "revive_acquisition::plan_late_revive_grant", "revive_acquisition::ReviveGrantAction", "revive_acquisition::ReviveGrantAction::Admit", "revive_acquisition::ReviveGrantAction::Refuse", "revive_acquisition::ReviveGrantAction::Refresh", "revive_acquisition::ReviveGrantAction::Refresh::operation", "revive_acquisition::ReviveGrantAction::Refresh::placement"]
+items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisition", "revive_acquisition::plan_late_revive_grant", "revive_acquisition::STARTUP_RECEIVER_REFRESH_MS", "revive_acquisition::startup_receiver_operation", "revive_acquisition::startup_receiver_opt_in", "revive_acquisition::ReviveGrantAction", "revive_acquisition::ReviveGrantAction::Admit", "revive_acquisition::ReviveGrantAction::Refuse", "revive_acquisition::ReviveGrantAction::Refresh", "revive_acquisition::ReviveGrantAction::Refresh::operation", "revive_acquisition::ReviveGrantAction::Refresh::placement"]
 
 [[package.metadata.cma.does]]
 check = "exports"

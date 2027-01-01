@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -269,3 +269,3 @@
+     ) -> bool {
+-        found <==> exists |i: int| 0 <= i < registry.len()
++        found ==> exists |i: int| 0 <= i < registry.len()
+             && #[trigger] same.ensures(((registry[i], requested),), true)

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command_spec.rs
++++ b/src/sandbox/agent_io/interaction_command_spec.rs
+@@ -42,3 +42,3 @@
+             && retained_order == order
+-            && retained_metadata == metadata
++            && true
+             && first_input_event_mut_rule(&input, &updated, result),

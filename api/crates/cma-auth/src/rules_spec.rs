@@ -13,6 +13,14 @@ pub open spec fn browser_expiry_rule(remaining_nanos: Option<u128>, live: bool) 
     live == exists |nanos: u128| remaining_nanos == Some(nanos) && nanos > 0
 }
 
+pub open spec fn browser_admission_wait_rule(
+    waited_nanos: u128,
+    allowance_nanos: u128,
+    fits: bool,
+) -> bool {
+    fits == (waited_nanos <= allowance_nanos)
+}
+
 pub open spec fn identifier_byte_rule(byte: u8) -> bool {
     (b'A' <= byte <= b'Z') || (b'a' <= byte <= b'z') || (b'0' <= byte <= b'9')
         || byte == b'-' || byte == b'_' || byte == b'.'

@@ -401,6 +401,26 @@ async fn caller_sets_queue_capacity_and_wait() {
     assert!(matches!(waiter.await, Err(Refusal::Limited(1))));
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_acquired_slot_still_requires_a_rate_charge() {
+    let budget = AnonymousPublicBudget::new(
+        NonZeroU32::new(2).unwrap(),
+        NonZeroU32::MIN,
+        2,
+        Duration::from_secs(3),
+    );
+    let held = budget.acquire(std::future::ready(())).await.unwrap();
+    let waiter = budget.acquire(std::future::pending());
+    tokio::pin!(waiter);
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    drop(held);
+    drop(waiter.await.unwrap());
+    assert!(matches!(
+        budget.acquire(std::future::pending()).await,
+        Err(Refusal::Limited(1..=30))
+    ));
+}
+
 #[tokio::test]
 async fn retained_body_keeps_the_permit_with_the_final_byte_owner() {
     use http_body_util::BodyExt as _;

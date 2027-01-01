@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn outbound_key_rule(index: usize, result: Option<RuntimeSwitchKey>) -> bool {
+-    result == (if index == 11 { Some(RuntimeSwitchKey::OutboundMessages) } else { None })
++    result.is_none() || result == (if index == 11 { Some(RuntimeSwitchKey::OutboundMessages) } else { None })
+ }

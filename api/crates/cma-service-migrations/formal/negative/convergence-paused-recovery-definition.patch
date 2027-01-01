@@ -1,0 +1,6 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -72,3 +72,2 @@
+     &&& result is Some <==> recovery is Some
+-    &&& result matches Some(path) ==> path@ == "record.lifecycle.home_recovery.resume_pause"@
+ }

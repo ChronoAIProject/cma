@@ -1,3 +1,5 @@
+mod agent_creation_title_client;
+mod agent_preference_record_client;
 mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
@@ -8,6 +10,7 @@ include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("home_backup_client.rs");
+include!("key_expiry_client.rs");
 include!("lease_client.rs");
 include!("placement_client.rs");
 

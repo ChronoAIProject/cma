@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_worker/startup_support/recording_rules.rs
++++ b/src/sandbox/agent_worker/startup_support/recording_rules.rs
+@@ -34,3 +34,3 @@
+         AttachmentObservation::ContextReplay(Err(refusal)) => {
+-            if refusal.stale_authority || refusal.conflict {
++            if refusal.stale_authority {
+                 AttachmentRecording::Conflict

@@ -1,7 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const applicationChunk = /\/assets\/(application|init)-[^/]+\.js$/;
 const anonymous = { status: 401, json: { authenticated: false } };
+
+async function applicationChunk(page: Page): Promise<string> {
+  const document = await page.request.get('/');
+  expect(document.ok()).toBe(true);
+  const path = (await document.text()).match(
+    /<meta name="cma-application-module" content="([^"]+)">/,
+  )?.[1];
+  if (!path) throw new Error('The compiled document does not identify its application module');
+  return new URL(path, document.url()).href;
+}
 
 function gate() {
   let release!: () => void;
@@ -62,7 +71,7 @@ for (const width of [1440, 390]) {
         await account.pending;
         await route.fulfill(anonymous);
       });
-      await page.route(applicationChunk, async (route) => {
+      await page.route(await applicationChunk(page), async (route) => {
         await application.pending;
         await route.continue();
       });
@@ -92,7 +101,7 @@ for (const width of [1440, 390]) {
       const reject = gate();
       await page.route('**/auth/session', (route) => route.fulfill(anonymous));
       await page.route(
-        applicationChunk,
+        await applicationChunk(page),
         async (route) => {
           await reject.pending;
           await route.abort('failed');

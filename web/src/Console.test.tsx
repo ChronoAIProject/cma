@@ -6,7 +6,7 @@ import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { ToastRegion } from './ui/ToastRegion';
 import { agentClient, AGENT_DETAIL } from './test/agent';
-import { renderAgentRoute } from './test/renderAgentRoute';
+import { prepareAgentRoute, renderAgentRoute } from './test/renderAgentRoute';
 import { sandboxFixture } from './test/hierarchy';
 import { ApiError, createClient } from '@cma/client';
 import { WIRE_AGENT } from './test/rest';
@@ -108,6 +108,7 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
 it('keeps composer settings available while Environment and tree navigation remain usable', async () => {
   const onNavigate = vi.fn();
   const actor = userEvent.setup();
+  await prepareAgentRoute();
   render(
     <CmaClientProvider
       client={agentClient({

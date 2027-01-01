@@ -1,0 +1,9 @@
+--- a/src/agent_access/approval_consent_policy.rs
++++ b/src/agent_access/approval_consent_policy.rs
+@@ -9,5 +9,5 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_observes_provider(source, result)))]
+ pub fn observes_provider_consent<Time>(source: CredentialSource<Time>) -> bool {
+-    matches!(source, CredentialSource::Independent { .. })
++    matches!(source, CredentialSource::Independent { .. } | CredentialSource::Retained)
+ }

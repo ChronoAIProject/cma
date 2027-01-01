@@ -1,0 +1,5 @@
+--- a/src/agent_lifecycle_profiles.rs
++++ b/src/agent_lifecycle_profiles.rs
+@@ -50,1 +50,1 @@
+-    result.push_str(suffix);
++    result.push_str("");

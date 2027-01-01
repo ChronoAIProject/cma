@@ -16,3 +16,6 @@ mod request_read;
 mod revocations;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
+
+#[path = "boundary_cases/startup_credential.rs"]
+mod startup_credential;

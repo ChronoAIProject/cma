@@ -192,7 +192,7 @@ impl MongoSandboxStore {
             binding: binding.as_ref(),
             key,
         };
-        self.approve_agent_access_with_catalog(&selection, baseline, authorization, None)
+        self.approve_agent_access_with_catalog(&selection, baseline, authorization, None, None)
             .await
     }
 
@@ -202,6 +202,7 @@ impl MongoSandboxStore {
         baseline: &[ServiceId],
         authorization: AgentAuthorizationRevision,
         catalog: Option<CatalogAdmission>,
+        provider_consent_id: Option<Option<[u8; 16]>>,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
         let ApprovalSelection {
             owner,
@@ -325,6 +326,7 @@ impl MongoSandboxStore {
                 connection_binding: binding.clone(),
                 authorization: authorization.clone(),
             });
+            approval_consent::record(self, sandbox, &record, provider_consent_id, session).await?;
             approver.check_time()?;
             replace(self, revision, &record, session).await?;
             Ok((record, true))

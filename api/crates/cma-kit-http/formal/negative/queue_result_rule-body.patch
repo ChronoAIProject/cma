@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -687,3 +687,3 @@
+         Ok(permit) => Ok(permit),
+-        Err(QueueRefusal::Withdrawn) => Err(Refusal::Draining),
++        Err(QueueRefusal::Withdrawn) => Err(Refusal::Limited(1)),
+         Err(QueueRefusal::Capacity | QueueRefusal::TimedOut) => Err(Refusal::Limited(1)),

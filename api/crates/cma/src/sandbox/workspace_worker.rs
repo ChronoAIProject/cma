@@ -19,6 +19,11 @@ use layer3_adapter::{
     WorkspaceSource as RuntimeWorkspaceSource,
 };
 
+use cma_operation_runner::workspace::parent::{
+    workspace_parent_operation_matches, workspace_parent_witness, WorkspaceParentComparison,
+    WorkspaceParentWitness, WorkspaceRuntimeWitness,
+};
+
 use self::support::{
     claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
 };
@@ -40,27 +45,45 @@ pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 const WORK_BATCH_SIZE: u16 = 50;
 type WorkspaceDueKey = (String, WorkspaceId);
 
-fn same_parent_operation(original: &Sandbox, current: &Sandbox) -> bool {
-    match (original.operation_lease(), current.operation_lease()) {
-        (None, None) => true,
-        (Some(original), Some(current)) => {
-            original.op_id == current.op_id
-                && original.op_kind == current.op_kind
-                && original.op_fence == current.op_fence
-                && original.owner_member == current.owner_member
-                && original.phase == current.phase
-                && original.deadline_at_ms == current.deadline_at_ms
-        }
-        _ => false,
-    }
-}
-
 pub(crate) struct WorkspaceWorkerDependencies {
     pub store: Arc<dyn WorkspaceLifecycleStore>,
     pub adapter: Arc<dyn SandboxAdapter>,
 }
 
 pub(crate) use config::WorkspaceWorkerConfig;
+
+// formal: no decision — Borrow the legacy parent fields for the Runner's snapshot rule.
+fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
+    WorkspaceParentWitness {
+        sandbox_id: parent.id.as_str(),
+        owner: parent.owner.as_str(),
+        status: parent.status,
+        runtime: parent
+            .runtime
+            .as_ref()
+            .map(|runtime| WorkspaceRuntimeWitness {
+                boot_id: runtime.boot_id.as_deref(),
+                runtime_id: &runtime.runtime_id,
+                runtime_version: &runtime.runtime_version,
+                provision_generation: runtime.provision_generation,
+                bound_at: &runtime.bound_at,
+            }),
+        credential_generation: parent.credential.key_generation,
+        runtime_high_water: parent.lifecycle.runtime_generation_high_water,
+    }
+}
+
+// formal: core — Apply the Runner snapshot and numbered operation checks to both parent records. | parent_operation_requires_exact_custody_and_ignores_expiry
+fn parent_authority_changed(original: &Sandbox, current: &Sandbox) -> bool {
+    match workspace_parent_witness(parent_witness(original), parent_witness(current)) {
+        WorkspaceParentComparison::Unrelated => false,
+        WorkspaceParentComparison::Changed => true,
+        WorkspaceParentComparison::CheckOperation => !workspace_parent_operation_matches(
+            original.operation_lease(),
+            current.operation_lease(),
+        ),
+    }
+}
 
 pub(crate) struct WorkspaceWorker {
     dependencies: WorkspaceWorkerDependencies,
@@ -189,16 +212,7 @@ impl WorkspaceWorker {
         if authorities
             .iter()
             .filter_map(|authority| authority.parent())
-            .any(|original| {
-                original.id == sandbox.id
-                    && (original.owner != sandbox.owner
-                        || original.status != sandbox.status
-                        || original.runtime != sandbox.runtime
-                        || original.credential.key_generation != sandbox.credential.key_generation
-                        || original.lifecycle.runtime_generation_high_water
-                            != sandbox.lifecycle.runtime_generation_high_water
-                        || !same_parent_operation(original, &sandbox))
-            })
+            .any(|original| parent_authority_changed(original, &sandbox))
         {
             return Err(WorkerFailure::retryable(
                 "Workspace parent runtime authority changed",

@@ -14,22 +14,46 @@ pub(super) const UPDATE_BUFFER: usize = 256;
 // Leave time in the 30s reconciliation deadline for admission and publication.
 const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-// formal: blocked — Choose permission from the durable Agent snapshot used by Attach.
-pub(in crate::sandbox) fn retained_attachment_permission(
-    agent: &layer2_core::sandbox::Agent,
-) -> layer3_adapter::PermissionLevel {
-    use layer2_core::profiles::PermissionLevel;
+mod recording_rules;
+mod settings_rules;
+use recording_rules::{
+    attachment_recording, AttachmentObservation, AttachmentRecording, ContextReplayRefusal,
+};
+use settings_rules::retained_attachment_choice;
 
-    match agent
-        .conversation
-        .settings
-        .as_ref()
-        .map_or(agent.profile.content.permission_level, |settings| {
-            settings.permission_mode
-        }) {
-        PermissionLevel::Guarded => layer3_adapter::PermissionLevel::Guarded,
-        PermissionLevel::Autonomous => layer3_adapter::PermissionLevel::Autonomous,
+// formal: core — Project the stored Agent choices and retain the selected permission and confirmed settings. | settings_rules::retained_attachment_choice
+pub(in crate::sandbox) fn retained_attachment_settings(
+    agent: &layer2_core::sandbox::Agent,
+) -> layer3_adapter::RetainedAgentSettings {
+    use layer3_adapter::{ConversationInput, RetainedAgentSettings};
+
+    let profile_permission = match agent.profile.content.permission_level {
+        layer2_core::profiles::PermissionLevel::Guarded => layer3_adapter::PermissionLevel::Guarded,
+        layer2_core::profiles::PermissionLevel::Autonomous => {
+            layer3_adapter::PermissionLevel::Autonomous
+        }
+    };
+    let stored = agent.conversation.settings.as_ref().map(|settings| {
+        let ConversationInput::Configure {
+            model,
+            permission,
+            reasoning_effort,
+            ..
+        } = settings.runtime_input()
+        else {
+            unreachable!("Agent settings always project to Configure");
+        };
+        (permission, model, reasoning_effort)
+    });
+    // The existing guarded replay still owns an unsettled settings write.
+    let pending = stored.is_some() && agent.settings_pending();
+    let (permission, confirmed) = retained_attachment_choice(profile_permission, stored, pending);
+    let mut retained = RetainedAgentSettings::permission_only(permission);
+    if let Some((model, effort)) = confirmed {
+        retained.model = Some(model);
+        retained.reasoning_effort = effort;
     }
+    retained
 }
 
 fn records_attachment(
@@ -86,7 +110,7 @@ impl From<AttachmentFailure> for SandboxStoreError {
 impl super::AgentWorker {
     /// Returns whether this attempt installed a recording. Recovery callers
     /// can skip a redundant wake when the exact recording was already live.
-    // formal: blocked — Recheck the durable attachment and confirmed settings before publishing.
+    // formal: core — Route actual context replay and the final published settings observation while keeping the original attachment CAS. | sandbox::agent_worker::startup_support::recording_rules::attachment_recording
     pub(super) async fn attach_runtime_witness(
         &self,
         store: &MongoSandboxStore,
@@ -169,21 +193,42 @@ impl super::AgentWorker {
             if witness.agent.managed_context_for_replay() != retained_context.as_ref() {
                 return Err(SandboxStoreError::Conflict.into());
             }
+            let restored = channel.input.restored_choices();
             if retained_context.is_some() {
-                let settled = Box::pin(
+                let replay = Box::pin(
                     self.dependencies
                         .operations
                         .restore_pending_managed_context(&witness.agent, &channel.input),
                 )
-                .await
-                .map_err(|error| match error {
-                    AgentOperationError::StaleWorkAuthority | AgentOperationError::Conflict => {
-                        AttachmentFailure::Store(SandboxStoreError::Conflict)
-                    }
-                    _ => AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
-                        "Retained Agent context is not confirmed".into(),
-                    )),
-                })?;
+                .await;
+                let replay = replay.map_err(|error| ContextReplayRefusal {
+                    stale_authority: matches!(error, AgentOperationError::StaleWorkAuthority),
+                    conflict: matches!(error, AgentOperationError::Conflict),
+                });
+                let settled =
+                    match attachment_recording(AttachmentObservation::ContextReplay(replay)) {
+                        AttachmentRecording::Continue(settled) => settled,
+                        AttachmentRecording::Conflict => {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
+                        AttachmentRecording::OfferUnpublished => {
+                            // A refused reload remains pending. Record only a
+                            // refusal from the original attach, under its old CAS.
+                            store
+                                .record_advisory_choice_restore(
+                                    &observed, &witness, restored, false,
+                                )
+                                .await;
+                            return Err(AttachmentFailure::RetryAttachment(
+                                SandboxStoreError::Unavailable(
+                                    "Retained Agent context is not confirmed".into(),
+                                ),
+                            ));
+                        }
+                        AttachmentRecording::OfferPublished | AttachmentRecording::SkipPending => {
+                            unreachable!("context replay has no published attachment")
+                        }
+                    };
                 let current = store
                     .read_runtime_attachment(&authority.token, startup)
                     .await?
@@ -218,6 +263,22 @@ impl super::AgentWorker {
                     self.dependencies.updates.clone(),
                 )
                 .map_err(|_| SandboxStoreError::Conflict)?;
+            let operation = witness
+                .agent
+                .conversation
+                .operation
+                .as_ref()
+                .map(|operation| (operation.intent.kind(), operation.state));
+            if matches!(
+                attachment_recording::<()>(AttachmentObservation::Published(operation)),
+                AttachmentRecording::OfferPublished
+            ) {
+                // The final read supplies later application evidence. It
+                // cannot replace the original attempt's observation in the CAS.
+                store
+                    .record_advisory_choice_restore(&observed, &witness, restored, true)
+                    .await;
+            }
         }
         if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
         {
@@ -226,7 +287,7 @@ impl super::AgentWorker {
         Ok(!reuse)
     }
 
-    // formal: blocked — Open the durable receiver with settings from this snapshot.
+    // formal: core — Restore saved choices only for the observed Sandbox reopen, when the receipt is unapplied and the Agent has no active turn. | sandbox::worker::lifecycle::reopen_rules::native_reopen_choices
     pub(super) async fn reconnect_runtime_witness(
         &self,
         authority: &Authority,
@@ -264,7 +325,15 @@ impl super::AgentWorker {
                 })?
         };
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
-        let retained_permission = retained_attachment_permission(&observed.agent);
+        let mut retained_settings = retained_attachment_settings(&observed.agent);
+        retained_settings.reopened_before_attach =
+            crate::sandbox::worker::restore_choices_for_sandbox_reopen(
+                &observed.sandbox,
+                &receipt.rt_op_id,
+                receipt.authority_fence,
+                observed.retained_choice_application_revision,
+                observed.agent.conversation.active_turn,
+            );
         let identity = HostedAttachmentIdentity {
             runtime: runtime.clone(),
             slot: options.slot.clone(),
@@ -305,7 +374,7 @@ impl super::AgentWorker {
                         &runtime,
                         receipt.authority_fence,
                         &request,
-                        retained_permission,
+                        retained_settings,
                         &receipt.conversation_id,
                         operation.sequence,
                         updates,
@@ -318,7 +387,7 @@ impl super::AgentWorker {
                         &runtime,
                         receipt.authority_fence,
                         &request,
-                        retained_permission,
+                        retained_settings,
                         &receipt.conversation_id,
                         prompt,
                         updates,
@@ -467,7 +536,7 @@ impl super::AgentWorker {
                 &runtime,
                 proof.authority_fence,
                 &request,
-                retained_attachment_permission(&ready),
+                retained_attachment_settings(&ready),
                 &proof.conversation_id,
                 updates,
             ),

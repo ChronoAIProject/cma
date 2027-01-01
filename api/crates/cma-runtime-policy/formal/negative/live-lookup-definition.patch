@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -19,3 +19,3 @@
+         Some(found) => found == key && !(key is RetiredContextRetry),
+-        None => key is RetiredContextRetry,
++        None => true,
+     }

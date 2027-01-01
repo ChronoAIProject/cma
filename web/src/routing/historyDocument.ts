@@ -30,7 +30,7 @@ function matchingHandoff(url: URL, id: string) {
   if (url.href === expected.href) return snapshot;
 }
 
-/** Run before mounting: legacy entries must unload this document, not emit an unknowable popstate. */
+/** Run before mounting. Separate existing unindexed entries from the guarded router. */
 export function prepareHistoryDocument(
   replace = (destination: string) => window.location.replace(destination),
 ): boolean {
@@ -53,6 +53,16 @@ export function prepareHistoryDocument(
   const indexed =
     browserHistoryIndex() !== undefined ||
     window.history.state?.cmaNavigation?.documentBoundary === true;
+  // There is no older or later entry to protect in a new single-entry tab.
+  if (!indexed && !handoff && window.history.length === 1 && window.history.state === null) {
+    window.history.replaceState(
+      { cmaNavigation: { session: crypto.randomUUID(), index: 0, documentBoundary: true } },
+      '',
+      url.href,
+    );
+    if (initialPrefill) retainTaskPrefill(initialPrefill);
+    return true;
+  }
   if (!tabRecoveryScope()) {
     // Without a verifiable scope, establish a new document boundary without
     // restoring any saved history. A native history index needs no replacement.

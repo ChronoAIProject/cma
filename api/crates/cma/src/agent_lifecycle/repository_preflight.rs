@@ -2,6 +2,7 @@
 
 use crate::store::{PublicRepositoryPin, RepositoryAccessPin};
 use crate::trigger::{GitHubRepositoryCheck, GitHubScopeCheck, GITHUB_SERVICE};
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer1_public::rest::{
     AgentLifecycleRepository, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
 };
@@ -412,7 +413,7 @@ impl InlineAgentLifecycle {
                 &caller.subject,
                 &format!("agent-manager:{}:repository-connection", input.lease.id),
                 layer2_core::profiles::PrivateSandboxProfileInput {
-                    name: profiles::display_name(&input.request.name, " connection"),
+                    name: display_name(&input.request.name, " connection"),
                     description: "Inline Agent Manager repository connection".into(),
                     content,
                     availability: input.sandbox_availability,

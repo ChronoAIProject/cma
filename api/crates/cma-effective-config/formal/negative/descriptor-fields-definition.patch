@@ -1,0 +1,7 @@
+--- a/src/descriptor_spec.rs
++++ b/src/descriptor_spec.rs
+@@ -6,3 +6,3 @@
+     let (name, deps, labels, phase, reason) = descriptor_input(descriptor);
+-    &&& fields.name == name
++    &&& fields.name == "OTHER"
+     &&& fields.kind == protection_input(descriptor).0

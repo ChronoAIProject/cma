@@ -1,0 +1,7 @@
+--- a/src/wire_variants.rs
++++ b/src/wire_variants.rs
+@@ -75,3 +75,3 @@
+         ReadPhase::Conditional => (1, "conditional"),
+-        ReadPhase::Deferred => (2, "deferred"),
++        ReadPhase::Deferred => (3, "deferred"),
+         ReadPhase::OperatorCommand => (3, "operator_command"),

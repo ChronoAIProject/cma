@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -33,3 +33,3 @@
+         InstallationTarget::First(decision) => state matches PolicyState::Platform(None) &&
+-            decision is Installed,
++            decision is Installed || decision is Unchanged,
+         InstallationTarget::Compare(current) => state matches PolicyState::Platform(Some(loaded)) &&

@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -137,3 +137,3 @@
+ pub fn installed_freshness(stale: bool, age: u128) -> Freshness {
+-    if crate::rules::is_stale(stale, age) {
++    if stale || age >= 30_000_000_000 {
+         Freshness::Stale

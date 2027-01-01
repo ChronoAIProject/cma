@@ -297,3 +297,81 @@ async fn assert_no_allocations(store: &CreationOutcomes) {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn empty_title_never_acquires_a_covered_key_but_an_old_link_still_replays() {
+    use crate::store::{CreateResult, LifecycleBehavior, LifecycleInput};
+    use layer1_public::rest::creation_outcomes::Submission;
+
+    let (mut store, _, today) = fixture().await;
+    store.config.validation_settlement = true;
+    let owner = SubjectId::new("owner");
+    let (app, operations, _slots) = routes(&store).await;
+    let body = r#"{"name":"★"}"#;
+    let request = covered_request(&store, &owner, today, &"a".repeat(32), body);
+    let submit = || {
+        Request::post(Operation::AgentBootstrap.path())
+            .header("content-type", "application/json")
+            .header("Idempotency-Key", &request.idempotency_key)
+            .body(Body::from(body))
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let problem = call(&app, submit(), StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert_eq!(problem["code"], "invalid_request");
+        assert!(problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("decorative symbols"));
+        assert_no_allocations(&store).await;
+    }
+    let exact = identity(&store, &owner, &request);
+    let Begin::Acquired(fence) = store.begin(&exact).await.unwrap() else {
+        panic!("the invalid name must leave no proof");
+    };
+    // Recreate the old admission below HTTP validation using that same identity.
+    let input = LifecycleInput {
+        behavior: LifecycleBehavior::PromptRepository,
+        managed_agent_instructions: None,
+        setup_message: None,
+        request: serde_json::from_str(body).unwrap(),
+        resolved_image: None,
+        capacity: None,
+        sandbox_availability: Default::default(),
+        capabilities: vec![
+            layer2_core::Capability::UseOwnSandboxes,
+            layer2_core::Capability::CreateSandbox,
+        ],
+        actor: None,
+    };
+    let submission = Submission {
+        deployment: store.deployment().into(),
+        wire_digest: request.fingerprint.digest.clone(),
+        fence: Some(fence),
+        replay_operation_id: None,
+    };
+    let CreateResult::Created(id) = operations
+        .create_with_submission(
+            &owner,
+            &request.idempotency_key,
+            input,
+            Some(submission),
+            None,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected a linked pre-upgrade operation");
+    };
+    assert_eq!(call(&app, submit(), StatusCode::ACCEPTED).await["id"], id);
+    let claim = operations.claim(&id).await.unwrap().unwrap();
+    operations
+        .fail(&claim.lease().unwrap(), "Previous writer failure")
+        .await
+        .unwrap();
+    let failed = call(&app, submit(), StatusCode::CONFLICT).await;
+    assert_eq!(failed["id"], id);
+    assert_eq!(failed["error"], "Previous writer failure");
+    store.database.drop().await.unwrap();
+}

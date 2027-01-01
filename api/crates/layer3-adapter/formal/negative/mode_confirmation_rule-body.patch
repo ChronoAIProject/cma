@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -122,3 +122,3 @@
+     match acknowledgement {
+-        Ok(()) => Ok(matches!(confirmation, ModeConfirmation::AfterReload)),
++        Ok(()) => Ok(false),
+         Err(error) => Err(error),

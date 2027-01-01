@@ -34,6 +34,17 @@ impl Fixture {
     async fn new(removing: bool) -> Self {
         let (client, name, _) = database("numbered_workspace_guard").await;
         let (store, selectors) = observe_workspace_writes(&name).await;
+        Self::seed(client, name, store, selectors, removing, removing).await
+    }
+
+    async fn seed(
+        client: Client,
+        name: String,
+        store: MongoSandboxStore,
+        selectors: Arc<Mutex<Vec<Document>>>,
+        removing: bool,
+        extend_lease: bool,
+    ) -> Self {
         let mut parent = sandbox(
             "sbx_guarded",
             "owner",
@@ -107,7 +118,7 @@ impl Fixture {
             .unwrap();
         let mut lease = claimed.operation_lease().unwrap().clone();
         assert_eq!(store.workspace_operation(&claimed).await.unwrap().0, lease);
-        if removing {
+        if extend_lease {
             let until = future(60);
             lease.lease_until_ms = DateTime::parse_rfc3339_str(&until)
                 .unwrap()
@@ -486,4 +497,215 @@ async fn workspace_target_pin_classifies_stale_fence_and_preserves_companions() 
         &effect_runtime_target(&successor, &f.parent).unwrap()
     );
     f.drop_database().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
+    use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::SandboxEventKind;
+    use mongodb::options::ReadConcern;
+    use std::sync::Condvar;
+    use tokio::sync::Notify;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let name = format!("workspace_discard_ack_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let admin = Client::with_options(options.clone()).unwrap();
+    options.app_name = Some(name.clone());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&commands);
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::clone(&gate);
+    let reached = Arc::new(Notify::new());
+    let commit_replied = Arc::clone(&reached);
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event)
+            if event.command_name == "commitTransaction"
+                || event.command.get_str("find").ok() == Some("workspaces") =>
+        {
+            observed
+                .lock()
+                .unwrap()
+                .push((event.command_name, event.command));
+        }
+        CommandEvent::Succeeded(event)
+            if event.command_name == "commitTransaction"
+                && event.reply.contains_key("writeConcernError")
+                && observed
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(command, _)| command == "commitTransaction")
+                    .count()
+                    == 5 =>
+        {
+            commit_replied.notify_one();
+            let (released, _) = release
+                .1
+                .wait_timeout_while(
+                    release.0.lock().unwrap(),
+                    Duration::from_secs(15),
+                    |released| !*released,
+                )
+                .unwrap();
+            assert!(
+                *released,
+                "release the commit reply after majority visibility"
+            );
+        }
+        _ => {}
+    }));
+    let traced = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&traced, &name).await.unwrap();
+    let f = Fixture::seed(admin, name, store, Arc::default(), false, true).await;
+
+    f.store
+        .pin_workspace_effect_target(&f.claimed, &f.lease, &f.parent, &[])
+        .await
+        .unwrap();
+    update(
+        &f.store.workspaces,
+        f.claimed.id.as_str(),
+        doc! {"$set": {
+            "op_lease.deadline_at_ms": 1_i64,
+            "workspace_operation_claim.deadline_at_ms": 1_i64,
+        }},
+    )
+    .await;
+    let (expired, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
+    f.store
+        .fence_expired_workspace_effect(&f.claimed, &expired)
+        .await
+        .unwrap();
+    let (rollback, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    let (before, _, _, previous_events) = f.snapshot().await;
+
+    commands.lock().unwrap().clear();
+    let admin = f.client.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 5},
+            "data": {
+                "appName": &f.name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": 50_i32, "codeName": "MaxTimeMSExpired",
+                    "errmsg": "synthetic uncertain Workspace discard commit",
+                },
+            },
+        })
+        .await
+        .unwrap();
+    let store = f.store.clone();
+    let claimed = f.claimed.clone();
+    let child_id = claimed.id.clone();
+    let parent = f.parent.clone();
+    let completed = rollback.clone();
+    let publish = tokio::spawn(async move {
+        store
+            .publish_workspace_initialization_discard(
+                &claimed,
+                &parent,
+                &completed,
+                &layer2_core::now_rfc3339(),
+            )
+            .await
+    });
+    // An injected write-concern error can return before replication.
+    let peer = f
+        .client
+        .database(&f.name)
+        .collection::<Document>("workspaces");
+    let visible = tokio::time::timeout(Duration::from_secs(5), async {
+        reached.notified().await;
+        while peer
+            .find_one(doc! {"_id": child_id.as_str(), "status": "failed"})
+            .read_concern(ReadConcern::majority())
+            .await?
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<(), mongodb::error::Error>(())
+    })
+    .await;
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_one();
+    let result = publish.await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    let commands = std::mem::take(&mut *commands.lock().unwrap());
+    let (stored, _, _, events) = f.snapshot().await;
+    f.drop_database().await;
+
+    visible
+        .expect("the discarded Workspace must become majority visible")
+        .unwrap();
+    let confirmed = result
+        .unwrap()
+        .expect("the uncertain commit must confirm the same durable discard");
+    assert_eq!(confirmed.status, WorkspaceStatus::Failed);
+    assert_eq!(
+        crate::store::workspaces::read_workspace(&stored).unwrap(),
+        confirmed
+    );
+    assert!(!stored.contains_key("op_lease"));
+    assert_eq!(
+        stored.get_document(DISCARDED_INITIALIZATION_LEASE).unwrap(),
+        before.get_document("op_lease").unwrap(),
+    );
+    assert_eq!(events.len(), previous_events.len() + 1);
+    assert!(matches!(
+        &events.last().unwrap().kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, failure }
+            if workspace_id == &child_id
+                && failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS
+    ));
+
+    let commits: Vec<_> = commands
+        .iter()
+        .filter(|(command, _)| command == "commitTransaction")
+        .map(|(_, document)| document)
+        .collect();
+    assert_eq!(commits.len(), 5);
+    for command in &commits {
+        assert_eq!(command.get("lsid"), commits[0].get("lsid"));
+        assert_eq!(command.get("txnNumber"), commits[0].get("txnNumber"));
+    }
+    let readbacks: Vec<_> = commands
+        .iter()
+        .skip_while(|(command, _)| command != "commitTransaction")
+        .filter(|(command, _)| command == "find")
+        .map(|(_, document)| document)
+        .collect();
+    assert_eq!(readbacks.len(), 1);
+    let readback = readbacks[0];
+    assert_eq!(
+        readback
+            .get_document("readConcern")
+            .unwrap()
+            .get_str("level")
+            .unwrap(),
+        "majority"
+    );
+    let mut filter = doc! {"_id": child_id.as_str(), "status": "failed"};
+    filter.insert(
+        format!("{DISCARDED_INITIALIZATION_LEASE}.op_id"),
+        &rollback.op_id,
+    );
+    filter.insert(
+        format!("{DISCARDED_INITIALIZATION_LEASE}.op_fence"),
+        i64::try_from(rollback.op_fence).unwrap(),
+    );
+    filter.insert(
+        format!("{DISCARDED_INITIALIZATION_LEASE}.owner_member"),
+        &rollback.owner_member,
+    );
+    assert_eq!(readback.get_document("filter").unwrap(), &filter);
 }

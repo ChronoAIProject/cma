@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -196,4 +196,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures approval_consent_read_rule(independent, read)))]
+ pub fn should_read_approval_consent<T>(independent: Option<Option<T>>) -> bool {
+-    matches!(independent, Some(_))
++    matches!(independent, Some(Some(_)))
+ }

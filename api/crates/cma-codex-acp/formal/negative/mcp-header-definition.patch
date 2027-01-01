@@ -1,0 +1,7 @@
+--- a/src/mcp_rules_spec.rs
++++ b/src/mcp_rules_spec.rs
+@@ -35,3 +35,3 @@
+         Err(HeaderRefusal::MissingName) => fields matches Some((None, _)),
+-        Err(HeaderRefusal::MissingValue) => fields matches Some((Some(_), None)),
++        Err(HeaderRefusal::MissingValue) => fields matches Some((_, None)),
+         Ok((name, value)) => fields == Some((Some(name), Some(value))),

@@ -1,0 +1,7 @@
+--- a/src/outcome.rs
++++ b/src/outcome.rs
+@@ -100,3 +100,3 @@
+     match (outcome, reply) {
+-        (Outcome::Complete, Ok(reply)) => Ok(Some(reply)),
++        (Outcome::Complete | Outcome::InvalidReceipt, Ok(reply)) => Ok(Some(reply)),
+         (_, Ok(_)) => Ok(None),

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/first_message_spec.rs
++++ b/src/sandbox/agent_io/first_message_spec.rs
+@@ -6,3 +6,3 @@
+     match source {
+-        AgentSourceKind::Trigger | AgentSourceKind::Onboarding => result,
++        AgentSourceKind::Trigger | AgentSourceKind::Onboarding => true,
+         AgentSourceKind::UserInterface | AgentSourceKind::Api | AgentSourceKind::Channel =>

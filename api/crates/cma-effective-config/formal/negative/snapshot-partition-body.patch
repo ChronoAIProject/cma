@@ -1,0 +1,6 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -161,2 +161,3 @@
+     ::vstd::prelude::proof! { assert(rows@.take(index as int) =~= rows@); }
++    let _ = settings.pop();
+     (effects, settings)

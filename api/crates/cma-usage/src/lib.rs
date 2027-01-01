@@ -20,6 +20,7 @@ pub mod admission;
 pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
+pub mod checkpoint_sweep;
 pub mod completeness_contract;
 pub mod completeness_delivery;
 pub mod completeness_prefix;

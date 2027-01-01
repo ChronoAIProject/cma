@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -234,3 +234,3 @@
+         || key == "runtime"
+-        || key == "checkpoint_epoch"
++        || key == "writer_resume_token"
+         || key == "phase"

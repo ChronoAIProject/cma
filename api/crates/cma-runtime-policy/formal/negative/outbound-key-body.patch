@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -100,3 +100,3 @@
+ pub fn outbound_key(index: usize) -> Option<RuntimeSwitchKey> {
+-    if index == crate::rules::OUTBOUND_SWITCH {
++    if index != crate::rules::OUTBOUND_SWITCH {
+         Some(RuntimeSwitchKey::OutboundMessages)

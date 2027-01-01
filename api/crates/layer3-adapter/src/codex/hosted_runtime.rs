@@ -37,7 +37,7 @@ impl HostedAgentRuntime for CodexRuntime {
             open_completion: Some(crate::hosted::HostedOpenCompletionProtocol::V1),
             context_refresh: None,
             permission_mode: Some(permission_mode.into()),
-            retained_permission: None,
+            retained_settings: None,
             own_credential: request.options.own_credential,
             channel_tool: None,
             provider_tool: None,

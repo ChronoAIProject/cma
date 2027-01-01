@@ -1,0 +1,9 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -110,4 +110,4 @@
+ ) -> bool {
+-    result <==> scope_bytes(grant, 16) && scope_bytes(scope, 32)
+-        && (timestamp matches Some(date) && date >= 0)
++    scope_bytes(grant, 16) && scope_bytes(scope, 32)
++        && (timestamp matches Some(date) && date >= 0) ==> result
+ }

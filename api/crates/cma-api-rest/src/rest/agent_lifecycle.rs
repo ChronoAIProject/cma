@@ -19,6 +19,8 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLifecycleCreateRequest {
+    /// 1 to 64 Unicode characters, with no leading or trailing whitespace and no control characters.
+    #[schema(min_length = 1, max_length = 64)]
     pub name: String,
     /// Omission retains the named-title behavior of existing clients and requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn acp_instruction_payload_rule(bytes: &[u8], allowed: bool) -> bool {
+-    allowed <==> (bytes@.len() <= 32768 && !bytes@.contains(0))
++    !allowed ==> !(bytes@.len() <= 32768 && !bytes@.contains(0))
+ }

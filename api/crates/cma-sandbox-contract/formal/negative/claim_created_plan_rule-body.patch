@@ -1,0 +1,7 @@
+--- a/src/warm_pool_qualification.rs
++++ b/src/warm_pool_qualification.rs
+@@ -53,3 +53,3 @@
+ pub fn claim_created_plan(claim: CreatedClaim<'_>, installed: bool) -> Option<CreatedClaim<'_>> {
+-    if installed {
++    if !installed {
+         Some(claim)

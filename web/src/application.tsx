@@ -12,8 +12,12 @@ import { createCreationClient } from './api/creation';
 import { createOperatorClient } from './operator/client';
 import { createTriggerPublisherClient } from './trigger-publisher/client';
 import { createPublicClient } from './public/client';
+import { AgentSurface } from './ConsolePages';
 
-export function createApplication(identityProvider: AuthProvider) {
+export function createApplication(identityProvider: AuthProvider, directAgent = false) {
+  // Start the route's remaining dependency and stylesheet loads while the shell
+  // checks access. No data is published by preloading its view module.
+  if (directAgent) AgentSurface.preload();
   const sdk = createClient();
   const client = createRestWebClient(sdk, {
     storage: sessionStorage,

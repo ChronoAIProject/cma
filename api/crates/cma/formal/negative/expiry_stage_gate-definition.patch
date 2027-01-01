@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy_spec.rs
++++ b/src/store/outbox_debts/worker/expiry_policy_spec.rs
+@@ -15,7 +15,7 @@
+ pub open spec fn expiry_stage_gate(check: ExpiryStageCheck, result: bool) -> bool {
+     result <==> match check {
+         ExpiryStageCheck::CurrentShard(current) => current,
+-        ExpiryStageCheck::ExactWrite(matched) => matched != 0 && matched <= 1,
++        ExpiryStageCheck::ExactWrite(matched) => matched != 0,
+     }
+ }
+

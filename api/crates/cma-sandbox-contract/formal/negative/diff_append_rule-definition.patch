@@ -1,0 +1,7 @@
+--- a/src/tool_diff_spec.rs
++++ b/src/tool_diff_spec.rs
+@@ -15,3 +15,3 @@
+     &&& diff_char_boundary(input, plan.bytes as int)
+-    &&& forall|n: int| plan.bytes < n <= input.len() && n <= quota ==> !diff_char_boundary(input, n)
++    &&& true
+     &&& (plan.truncated <==> plan.bytes < input.len())

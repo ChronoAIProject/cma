@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::agent_access_fixtures as fixtures;
 use layer2_core::sandbox::store::AgentStore;

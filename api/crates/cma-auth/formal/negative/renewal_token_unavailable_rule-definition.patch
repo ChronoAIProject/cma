@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -28,4 +28,4 @@
+
+ pub open spec fn renewal_token_unavailable_rule(presence: Option<bool>, requires_approval: bool) -> bool {
+-    requires_approval == (presence == Some(false))
++    requires_approval ==> (presence == Some(false))
+ }

@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -37,3 +37,3 @@
+     &&& result is Accept <==> boot is Absent
+-    &&& result is Check <==> boot is Text && generation is Some
++    &&& result is Check ==> boot is Text && generation is Some
+     &&& result matches CaptureBootPlan::Check(text) ==> (boot matches CaptureBoot::Text(original) && text == original)

@@ -1,0 +1,11 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -23,6 +23,6 @@
+ pub open spec fn session_access_rule(refreshing: bool, observed: Option<bool>, result: SessionAccess) -> bool {
+-    &&& result is Refreshing <==> refreshing
++    &&& result is Refreshing ==> refreshing
+     &&& result is ObserveSession <==> !refreshing && observed is None
+     &&& result is Missing <==> !refreshing && observed == Some(false)
+-    &&& result is Allowed <==> !refreshing && observed == Some(true)
++    &&& !refreshing && observed == Some(true) ==> result is Allowed
+ }

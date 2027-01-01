@@ -10,16 +10,25 @@ use cma_runtime_wire::{
 
 pub mod agent_sandbox {
     pub mod model_pod_binding;
+    #[cfg(test)]
+    pub(crate) use model_pod_binding::PodBinding;
 }
 pub mod agent_provider;
 pub mod binding_diagnostics;
+pub mod codex {
+    pub mod connections;
+    pub mod deliverable_output;
+}
 pub mod conversation;
 pub mod conversation_observation;
 pub mod create_allocation;
 pub mod error;
 pub mod file_read_diagnostics;
+pub mod file_receiver_retry;
+pub mod file_receiver_retry_rules;
 pub mod home_finality;
 pub mod home_snapshot_job;
+pub mod ingress_budget;
 pub mod owner_protocol;
 pub mod provider_selection;
 pub mod receiver_settlement;
@@ -28,9 +37,18 @@ pub mod revive_receiver;
 pub mod runtime;
 pub mod runtime_recovery;
 pub mod runtime_request_audit;
+pub mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
+pub mod tool_diff;
+pub mod warm_pool_qualification;
+pub mod workspace_prepare_observation;
 pub mod workspace_removal;
+
+#[cfg(test)]
+use agent_client_protocol_schema::v1::ToolCallUpdateFields;
+#[cfg(test)]
+use cma_runtime_wire::runtime::RuntimeHandle;
 
 /// Frames carried by the authenticated desktop WebSocket.
 #[derive(Debug, Clone, PartialEq, Eq)]

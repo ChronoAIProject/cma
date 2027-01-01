@@ -1,14 +1,27 @@
-import { useState, type ComponentProps } from 'react';
+import { Suspense, useState, type ComponentProps } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
-import { AgentShareLinksDialog } from '../resources/AgentShareLinksDialog';
+import { lazyRoute } from '../routing/lazyRoute';
 import { Modal } from '../ui/Modal';
-import { SkillsSettings } from './SkillsSettings';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { AgentHeader } from './AgentHeader';
-import { AgentPreferencesDialog } from './AgentPreferencesDialog';
 import { usePromptAvailability } from '../data/agentAuxiliary/promptAvailability';
 import { hasRetainedPromptIntent } from '../state/retainedPrompt';
 import { statusLabel } from '../vocabulary/status';
+
+const AgentShareLinksDialog = lazyRoute(() =>
+  import('../resources/AgentShareLinksDialog').then(({ AgentShareLinksDialog }) => ({
+    default: AgentShareLinksDialog,
+  })),
+);
+const AgentPreferencesDialog = lazyRoute(() =>
+  import('./AgentPreferencesDialog').then(({ AgentPreferencesDialog }) => ({
+    default: AgentPreferencesDialog,
+  })),
+);
+const SkillsSettings = lazyRoute(() =>
+  import('./SkillsSettings').then(({ SkillsSettings }) => ({ default: SkillsSettings })),
+);
 
 /** Owner-only tools reuse the same public authorization for the conversation. */
 export function OwnerAgentHeader({
@@ -66,6 +79,10 @@ export function OwnerAgentHeader({
       !!client.updateAgentPreferences,
   );
   const [dialog, setDialog] = useState<'share' | 'skills' | 'rename' | 'prompt'>();
+  // After the first open, keep the dialog mounted so a dismissed share write
+  // or revocation can still be confirmed on reopening.
+  const shareScope = JSON.stringify([header.viewerId, detail.id]);
+  const [visitedShare, setVisitedShare] = useState<string>();
   return (
     <>
       <AgentHeader
@@ -79,7 +96,12 @@ export function OwnerAgentHeader({
         readOnly={readOnly && !header.accessUncertain}
         onActionsOpenChange={setMenuOpen}
         onShare={
-          (readOnly && !rechecking) || !client.resourceViews ? undefined : () => setDialog('share')
+          (readOnly && !rechecking) || !client.resourceViews
+            ? undefined
+            : () => {
+                setVisitedShare(shareScope);
+                setDialog('share');
+              }
         }
         menu={[
           {
@@ -139,15 +161,21 @@ export function OwnerAgentHeader({
       {readOnly || rechecking ? null : (
         <>
           {dialog === 'rename' || dialog === 'prompt' ? (
-            <AgentPreferencesDialog
-              agentId={detail.id}
-              viewerId={header.viewerId}
-              mode={dialog}
-              currentTitle={header.title}
-              active={dialog === 'prompt' && configBusy}
-              onTitleUpdated={onTitleUpdated}
-              onClose={() => setDialog(undefined)}
-            />
+            <Suspense
+              fallback={
+                <AsyncStatus className="sr-only" kind="loading" message="Loading task settings" />
+              }
+            >
+              <AgentPreferencesDialog
+                agentId={detail.id}
+                viewerId={header.viewerId}
+                mode={dialog}
+                currentTitle={header.title}
+                active={dialog === 'prompt' && configBusy}
+                onTitleUpdated={onTitleUpdated}
+                onClose={() => setDialog(undefined)}
+              />
+            </Suspense>
           ) : null}
           <Modal
             open={dialog === 'skills'}
@@ -156,27 +184,37 @@ export function OwnerAgentHeader({
             onClose={() => setDialog(undefined)}
           >
             {dialog === 'skills' ? (
-              <SkillsSettings
-                agentId={detail.id}
-                viewerId={header.viewerId}
-                active
-                catalogOpen
-                onClose={() => setDialog(undefined)}
-                busy={configBusy}
-              />
+              <Suspense fallback={<AsyncStatus kind="loading" message="Loading skills" />}>
+                <SkillsSettings
+                  agentId={detail.id}
+                  viewerId={header.viewerId}
+                  active
+                  catalogOpen
+                  onClose={() => setDialog(undefined)}
+                  busy={configBusy}
+                />
+              </Suspense>
             ) : null}
           </Modal>
         </>
       )}
-      {client.resourceViews && (!readOnly || header.accessUncertain) ? (
-        <AgentShareLinksDialog
-          client={client.resourceViews}
-          ownerId={header.viewerId}
-          agentId={detail.id}
-          open={dialog === 'share'}
-          paused={readOnly || rechecking}
-          onClose={() => setDialog(undefined)}
-        />
+      {client.resourceViews &&
+      visitedShare === shareScope &&
+      (!readOnly || header.accessUncertain) ? (
+        <Suspense
+          fallback={
+            <AsyncStatus className="sr-only" kind="loading" message="Loading Agent sharing" />
+          }
+        >
+          <AgentShareLinksDialog
+            client={client.resourceViews}
+            ownerId={header.viewerId}
+            agentId={detail.id}
+            open={dialog === 'share'}
+            paused={readOnly || rechecking}
+            onClose={() => setDialog(undefined)}
+          />
+        </Suspense>
       ) : null}
     </>
   );

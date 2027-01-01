@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -43,3 +43,3 @@
+     } else {
+-        Err(message.unwrap_or("Authentication failed"))
++        Err(message.unwrap_or("Failed"))
+     }

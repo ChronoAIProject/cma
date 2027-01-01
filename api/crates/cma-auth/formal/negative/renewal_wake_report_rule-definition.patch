@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -33,5 +33,5 @@
+ pub open spec fn renewal_wake_report_rule<E, T>(outcome: Result<Result<(), E>, T>, log: bool) -> bool {
+     match outcome {
+-        Ok(result) => log == result.is_err(),
++        Ok(result) => log ==> result.is_err(),
+         Err(_) => log,
+     }

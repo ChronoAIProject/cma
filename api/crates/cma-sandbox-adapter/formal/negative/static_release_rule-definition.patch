@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn static_release_rule(agent: String, machine: Option<String>, release: ReleasedRuntime) -> bool {
+-    &&& release.revision == 0
++    &&& release.revision == 1
+     &&& release.agent == agent

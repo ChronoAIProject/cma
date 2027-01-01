@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn missing_public_projection(protected: bool, produced_value: bool) -> bool {
+-    !protected && !produced_value
++    !produced_value
+ }

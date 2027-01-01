@@ -1,0 +1,9 @@
+--- a/src/sandbox/credential/maintenance_rules_spec.rs
++++ b/src/sandbox/credential/maintenance_rules_spec.rs
+@@ -7,4 +7,4 @@
+     &&& (refusal is ApprovalRequired <==> approval)
+-    &&& (refusal is Unavailable <==> retryable)
+-    &&& (refusal is Security <==> !approval && !retryable)
++    &&& (refusal is Unavailable ==> retryable)
++    &&& (refusal is Security ==> !approval)
+ }

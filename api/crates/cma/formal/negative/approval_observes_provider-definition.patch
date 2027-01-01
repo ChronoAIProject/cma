@@ -1,0 +1,11 @@
+--- a/src/agent_access/approval_consent_policy_spec.rs
++++ b/src/agent_access/approval_consent_policy_spec.rs
+@@ -4,7 +4,7 @@
+     source: CredentialSource<Time>,
+     result: bool,
+ ) -> bool {
+-    result == (source is Independent)
++    result == (source is Independent || source is Retained)
+ }
+
+ }

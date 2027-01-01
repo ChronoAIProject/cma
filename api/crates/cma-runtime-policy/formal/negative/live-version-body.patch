@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -81,3 +81,3 @@
+ pub fn live_version(epoch: u128, schema: u16, registry: u16) -> bool {
+-    crate::rules::compatible_version(epoch == 0, schema, registry, true, false)
++    crate::rules::compatible_version(false, schema, registry, true, false)
+ }

@@ -1,0 +1,7 @@
+--- a/src/provider_selection.rs
++++ b/src/provider_selection.rs
+@@ -48,3 +48,3 @@
+         match self {
+-            Self::Codex => CONNECTION_SERVICES,
++            Self::Codex => ModelConnectionServices { managed: "chrono-llm", ..CONNECTION_SERVICES },
+         }

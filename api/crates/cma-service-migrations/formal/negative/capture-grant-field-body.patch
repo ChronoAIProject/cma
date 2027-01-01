@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -203,3 +203,3 @@
+         || key == "granted_at_ms"
+-        || (key == "token_generation"
++        || (key == "generation"
+             && matches!(

@@ -1,0 +1,8 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -36,3 +36,4 @@
+         match installed {
+-            SandboxReceiverLease::Standard => result == (advertised_ms == 1_000),
++            SandboxReceiverLease::Standard =>
++                (opted_in && advertised_ms == 3_000) || result == (advertised_ms == 1_000),
+             SandboxReceiverLease::Startup => result == (opted_in && advertised_ms == 3_000),

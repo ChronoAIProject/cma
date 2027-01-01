@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_selectors.rs
++++ b/src/sandbox/agent_io/admission_selectors.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    interactive_followup(continuation, source, command)
++    !interactive_followup(continuation, source, command)
+         && matches!(

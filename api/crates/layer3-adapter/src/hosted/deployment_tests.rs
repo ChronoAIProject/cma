@@ -1,4 +1,5 @@
 use super::*;
+use crate::ReleasedRuntimeImage;
 
 #[test]
 fn only_explicit_retained_tool_authority_changes_the_runtime_specification() {

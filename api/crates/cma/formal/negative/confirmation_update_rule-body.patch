@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -201,7 +201,7 @@
+ pub(super) fn confirmation_update<T>(confirmed: bool, receipt: Option<T>) -> ConfirmationUpdate<T> {
+     match (confirmed, receipt) {
+         (true, Some(receipt)) => ConfirmationUpdate::Write { receipt },
+-        (true, None) => ConfirmationUpdate::ClearNull,
++        (true, None) => ConfirmationUpdate::NoOp,
+         (false, _) => ConfirmationUpdate::NoOp,
+     }
+ }

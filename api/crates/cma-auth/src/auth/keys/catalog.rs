@@ -3,6 +3,9 @@ use futures_util::StreamExt as _;
 use layer2_core::ServiceId;
 
 use super::{KeyIssuer, KeyIssuerError, ServiceListing, ServiceRow, SERVICES_PATH};
+use crate::account_access_rules::service_connection::{
+    select_service_connection, ConnectionCandidate, ConnectionSource,
+};
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_ROWS: usize = 1000;
@@ -39,6 +42,7 @@ pub(super) struct ServiceSelection<'a> {
 }
 
 impl KeyIssuer {
+    // formal: core — Select a direct match from the listed sources before the existing key scope plan. Resolve catalog aliases only when there is no direct match. | account_access_rules::service_connection::select_service_connection
     pub(super) async fn resolve_service_rows<'a>(
         &self,
         owner_token: &str,
@@ -49,22 +53,47 @@ impl KeyIssuer {
         let mut resolved = Vec::with_capacity(wanted.len());
         for service in wanted {
             let slug = service.as_str();
-            let mut row = rows
+            let (matching, candidates): (Vec<_>, Vec<_>) = rows
                 .iter()
-                .find(|row| row.id == slug || row.slug.as_deref() == Some(slug));
-            let route_slug = if row.is_none() && rows.iter().any(|row| catalog_alias(row, slug)) {
+                .filter(|row| row.id == slug || row.slug.as_deref() == Some(slug))
+                .map(|row| {
+                    let source = &row.credential_source;
+                    let source = match source["type"].as_str() {
+                        Some("personal") => ConnectionSource::Personal,
+                        Some("org") => ConnectionSource::Organization {
+                            allowed: source["allowed"].as_bool().unwrap_or(false),
+                        },
+                        _ => ConnectionSource::Unspecified,
+                    };
+                    (
+                        row,
+                        ConnectionCandidate {
+                            exact_id: row.id == slug,
+                            source,
+                            active: row.is_active == Some(true),
+                        },
+                    )
+                })
+                .unzip();
+            // An inactive direct match must never fall through to a catalog alias.
+            let (row, route_slug) = if matching.is_empty()
+                && rows.iter().any(|row| catalog_alias(row, slug))
+            {
                 let entries = match &catalog {
                     Some(entries) => entries,
                     None => catalog.insert(self.service_rows(SERVICES_PATH, owner_token).await?),
                 };
-                row = resolve_alias(entries, rows, slug);
-                Some(slug)
+                let row = resolve_alias(entries, rows, slug)
+                    .filter(|row| row.is_active == Some(true))
+                    .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
+                (row, Some(slug))
             } else {
-                row.and_then(|row| row.slug.as_deref())
+                // NyxID's scope plan checks organization authority for the selected ID.
+                let index = select_service_connection(&candidates, true)
+                    .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
+                let row = matching[index];
+                (row, row.slug.as_deref())
             };
-            let row = row
-                .filter(|row| row.is_active == Some(true))
-                .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
             if !resolved
                 .iter()
                 .any(|selected: &ServiceSelection<'_>| selected.row.id == row.id)

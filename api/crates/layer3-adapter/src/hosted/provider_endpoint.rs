@@ -27,6 +27,7 @@ pub(super) struct RuntimeEndpoint {
     accept: Option<&'static str>,
     native_request: NativeRequest,
     sandbox_owner: Option<(&'static str, http::HeaderValue)>,
+    startup_receiver: bool,
     native_identity: Option<NativeRuntimeIdentity>,
     native_binding: Option<(crate::RuntimeHandle, crate::agent_sandbox::PodBinding)>,
     direct_receiver: Option<(crate::RuntimeHandle, crate::RetirementPod)>,
@@ -99,6 +100,7 @@ impl RuntimeEndpoint {
             accept: None,
             native_request: NativeRequest::Control,
             sandbox_owner: None,
+            startup_receiver: false,
             native_binding: None,
             native_identity: None,
             direct_receiver: None,
@@ -126,6 +128,17 @@ impl RuntimeEndpoint {
     pub(super) fn with_sandbox_owner(mut self, header: (&'static str, http::HeaderValue)) -> Self {
         self.sandbox_owner = Some(header);
         self
+    }
+
+    // formal: no decision — Carry the challenge's startup receiver opt-in.
+    pub(super) fn with_startup_receiver(mut self, startup_receiver: bool) -> Self {
+        self.startup_receiver = startup_receiver;
+        self
+    }
+
+    // formal: no decision — Return the challenge header flag unchanged.
+    pub(super) fn startup_receiver(&self) -> bool {
+        self.startup_receiver
     }
 
     pub(super) fn sandbox_owner(&self) -> Option<(&'static str, http::HeaderValue)> {

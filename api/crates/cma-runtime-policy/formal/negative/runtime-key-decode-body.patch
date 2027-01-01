@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -168,3 +168,3 @@
+     if position < ACTIVE_CATALOG.len() as u32 {
+-        Some(ACTIVE_CATALOG[position as usize])
++        Some(RuntimeSwitchKey::RetiredContextRetry)
+     } else if position == RuntimeSwitchKey::RetiredContextRetry as u32 {

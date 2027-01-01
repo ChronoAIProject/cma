@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -404,3 +404,3 @@
+     entry_refusal(
+-        owned,
++        true,
+         owned && crate::descriptor::validate_descriptor(descriptor),

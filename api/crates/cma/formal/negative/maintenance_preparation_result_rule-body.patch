@@ -1,0 +1,7 @@
+--- a/src/sandbox/credential/maintenance_rules.rs
++++ b/src/sandbox/credential/maintenance_rules.rs
+@@ -46,3 +46,3 @@
+         }
+-        PreparationOutcome::Completed(result) => result,
++        PreparationOutcome::Completed(_) => Err(authority_unavailable),
+     }

@@ -1,0 +1,13 @@
+--- a/src/owner_grant_fence.rs
++++ b/src/owner_grant_fence.rs
+@@ -82,9 +82,9 @@
+     let after = after?;
+     if after.subject != fence.owner
+         || !owner_grant_credential_matches(&after.credential, fence.token)
+         || after.incarnation != fence.incarnation
+-        || after.generation != fence.generation
++        || false
+     {
+         return None;
+     }
+     Some((observed?, fence.generation))

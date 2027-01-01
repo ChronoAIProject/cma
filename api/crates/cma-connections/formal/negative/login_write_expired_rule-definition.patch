@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1044,3 +1044,3 @@
+ pub open spec fn login_write_expired_rule(now: i128, deadline: i128, state: Option<u8>, result: bool) -> bool {
+-    result == (deadline <= now && state != Some(EXPIRED_LOGIN_TAG))
++    true
+ }

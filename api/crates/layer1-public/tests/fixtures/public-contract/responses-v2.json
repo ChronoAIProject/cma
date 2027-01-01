@@ -207,7 +207,7 @@
                 "id": "resp_contract",
                 "object": "response",
                 "created_at": 1788566400,
-                "completed_at": 1788570000,
+                "completed_at": "$completed_at",
                 "conversation": {
                   "id": "agt_fixture"
                 },
@@ -378,7 +378,7 @@
                 "id": "resp_contract",
                 "object": "response",
                 "created_at": 1788566400,
-                "completed_at": 1788570000,
+                "completed_at": "$completed_at",
                 "conversation": {
                   "id": "agt_fixture"
                 },
@@ -599,7 +599,7 @@
                 "id": "resp_contract",
                 "object": "response",
                 "created_at": 1788566400,
-                "completed_at": 1788570000,
+                "completed_at": "$completed_at",
                 "conversation": {
                   "id": "agt_fixture"
                 },

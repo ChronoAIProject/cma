@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -212,3 +212,3 @@
+ ) -> (Scope, Vec<(RuntimeSwitchKey, bool)>, PolicyState<V, L>) {
+-    (scope, catalog_defaults(scope), PolicyState::Platform(None))
++    (scope, catalog_defaults(Scope::AgentManager), PolicyState::Platform(None))
+ }

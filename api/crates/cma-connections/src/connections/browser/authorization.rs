@@ -79,33 +79,45 @@ fn is_form(headers: &HeaderMap) -> bool {
 pub(super) async fn start<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
-    caller: A,
+    caller: Result<A, A::Rejection>,
     reader: Option<Extension<KeyReader>>,
     request: Request,
 ) -> Result<Response, Response>
 where
-    A: Into<ConsentCaller>,
+    A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller>,
 {
-    let resource = caller.into();
     let headers = request.headers().clone();
+    let form = reader.is_none() && is_form(&headers);
+    let refuse = |response| {
+        if form {
+            OwnerLink::refusal(&auth, &headers, response)
+        } else {
+            response
+        }
+    };
+    let resource = caller
+        .map_err(|error| refuse(error.into_response()))?
+        .into();
     if let Some(Extension(reader)) = reader {
         return for_key(&state, &auth, &resource.caller, &reader, &headers, request).await;
     }
-    if request.uri().query().is_some() && is_form(&headers) {
+    if form && request.uri().query().is_some() {
         service_authorization::start_allowed(&auth, &headers, resource.credential_source)
-            .map_err(RecoveryError::owner_action)?;
+            .map_err(|error| refuse(error.owner_action()))?;
         let Query(link) = Query::<OwnerLink>::try_from_uri(request.uri())
-            .map_err(|_| RecoveryError::Invalid.owner_action())?;
+            .map_err(|_| refuse(RecoveryError::Invalid.owner_action()))?;
         let Form(confirmation) = Form::<Confirmation>::from_request(request, &())
             .await
-            .map_err(|_| RecoveryError::Invalid.owner_action())?;
+            .map_err(|_| refuse(RecoveryError::Invalid.owner_action()))?;
         let confirm = Some(confirmation.confirm);
-        return review(&state, &auth, resource, headers, link, confirm).await;
+        return review(&state, &auth, resource, &headers, link, confirm)
+            .await
+            .map_err(refuse);
     }
 
     let Json(input) = Json::<AuthorizationRequest>::from_request(request, &())
         .await
-        .map_err(IntoResponse::into_response)?;
+        .map_err(|error| refuse(error.into_response()))?;
     service_authorization::start_allowed(&auth, &headers, resource.credential_source)
         .map_err(IntoResponse::into_response)?;
     let ConsentCaller {
@@ -180,6 +192,7 @@ struct Confirmation {
     confirm: String,
 }
 
+// formal: core — Forward the browser caller and selectors through the owner grant check and render refusals through OwnerLink. | rules::browser_consent_grant
 pub(super) async fn page<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
@@ -190,14 +203,15 @@ pub(super) async fn page<A>(
 where
     A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller>,
 {
+    let refuse = |error| OwnerLink::refusal(&auth, &headers, error);
     if !auth.service_authorization_enabled() {
-        return Err(RecoveryError::Disabled.owner_action());
+        return Err(refuse(RecoveryError::Disabled.owner_action()));
     }
-    let Ok(caller) = caller else {
-        return Ok(OwnerLink::sign_in());
-    };
-    let Query(link) = query.map_err(|_| RecoveryError::Invalid.owner_action())?;
-    review(&state, &auth, caller.into(), headers, link, None).await
+    let caller = caller.map_err(|error| refuse(error.into_response()))?;
+    let Query(link) = query.map_err(|_| refuse(RecoveryError::Invalid.owner_action()))?;
+    review(&state, &auth, caller.into(), &headers, link, None)
+        .await
+        .map_err(refuse)
 }
 
 // formal: blocked — The auth owner link port and async ConnectionTargets::services supply the live browser owner, target ownership and reviewed scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
@@ -205,7 +219,7 @@ async fn review(
     state: &BrowserConnections,
     auth: &AuthState,
     resource: ConsentCaller,
-    headers: HeaderMap,
+    headers: &HeaderMap,
     link: OwnerLink,
     confirm: Option<String>,
 ) -> Result<Response, Response> {
@@ -237,7 +251,7 @@ async fn review(
     let response = link
         .for_browser(
             auth,
-            &headers,
+            headers,
             caller,
             required.clone(),
             credential.value(),

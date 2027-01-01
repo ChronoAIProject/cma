@@ -1,0 +1,11 @@
+--- a/src/rules/removal_inventory.rs
++++ b/src/rules/removal_inventory.rs
+@@ -45,6 +45,6 @@
+     match expected {
+-        InventoryOwner::Person(_) => InventoryRequest {
++        InventoryOwner::Person(expected) => InventoryRequest {
+             path,
+             organization: None,
+-            owner: InventoryOwner::Person(credential_subject),
++            owner: InventoryOwner::Person(expected),
+         },

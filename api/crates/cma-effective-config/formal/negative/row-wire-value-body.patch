@@ -1,0 +1,7 @@
+--- a/src/observation.rs
++++ b/src/observation.rs
+@@ -298,3 +298,3 @@
+     match value {
+-        RowValue::Redacted(text) => RowValueWire::Redacted(text),
++        RowValue::Redacted(_) => RowValueWire::Redacted(""),
+         RowValue::Original(value) => RowValueWire::Original(value),

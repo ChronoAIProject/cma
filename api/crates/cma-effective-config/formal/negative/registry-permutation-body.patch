@@ -1,0 +1,6 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -323,2 +323,3 @@
+     }
++    let _ = ordered.pop();
+     Some(ordered)

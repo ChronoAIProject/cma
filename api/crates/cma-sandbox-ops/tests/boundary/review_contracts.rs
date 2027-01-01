@@ -1,3 +1,4 @@
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use cma_sandbox_ops::review_rules::*;
 
 #[test]
@@ -202,6 +203,74 @@ fn same_lifecycle_operation_rule() {
     assert!(result);
     let result = same_lifecycle_operation(None, None);
     assert!(!result);
+}
+
+#[test]
+fn profile_names_keep_the_longest_utf8_prefix() {
+    for (name, suffix, expected) in [
+        ("测".repeat(26), "", "测".repeat(26)),
+        ("测".repeat(27), "", "测".repeat(26)),
+        ("测".repeat(64), "", "测".repeat(26)),
+        ("🦀".repeat(64), "", "🦀".repeat(20)),
+        ("a".repeat(80), "", "a".repeat(80)),
+        ("a".repeat(81), "", "a".repeat(80)),
+        (
+            format!("{}é", "测".repeat(26)),
+            "",
+            format!("{}é", "测".repeat(26)),
+        ),
+        (
+            format!("a{}", "é".repeat(63)),
+            "",
+            format!("a{}", "é".repeat(39)),
+        ),
+        (format!("{}测", "a".repeat(79)), "", "a".repeat(79)),
+        (format!("{}🦀", "é".repeat(39)), "", "é".repeat(39)),
+        (
+            "测".repeat(64),
+            " workspace",
+            format!("{} workspace", "测".repeat(23)),
+        ),
+        (
+            "测".repeat(64),
+            " sandbox",
+            format!("{} sandbox", "测".repeat(24)),
+        ),
+        (
+            "测".repeat(64),
+            " connection",
+            format!("{} connection", "测".repeat(23)),
+        ),
+        (
+            format!("{}a🦀", "é".repeat(34)),
+            " workspace",
+            format!("{}a workspace", "é".repeat(34)),
+        ),
+        (
+            "a".repeat(70),
+            " workspace",
+            format!("{} workspace", "a".repeat(70)),
+        ),
+        (
+            "a".repeat(71),
+            " workspace",
+            format!("{} workspace", "a".repeat(70)),
+        ),
+        ("a".repeat(80), "测", format!("{}测", "a".repeat(77))),
+    ] {
+        let result = display_name(&name, suffix);
+        assert_eq!(result, expected, "{name:?} with suffix {suffix:?}");
+        assert!(result.len() <= 80);
+    }
+    let suffix = "🦀".repeat(20);
+    assert_eq!(display_name("unused", &suffix), suffix);
+    assert_eq!(display_name("", " sandbox"), " sandbox");
+}
+
+#[test]
+#[should_panic(expected = "suffix.len() <= PROFILE_NAME_BYTES")]
+fn an_oversized_suffix_is_rejected_before_subtraction() {
+    display_name("name", &"a".repeat(81));
 }
 
 #[test]

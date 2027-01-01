@@ -440,3 +440,40 @@ fn event_payload_preserves_float_roundtrip_precision() {
     assert_eq!(serde_json::to_string(&event).unwrap(), input);
     assert_eq!(event.validate(), Ok(()));
 }
+
+#[test]
+fn input_preserves_text_and_selects_earliest_event() {
+    use cma_conversation_types::sandbox::agent_io::AgentInput;
+    use serde_json::json;
+
+    let text = AgentInput::text("  hello\n雪  ");
+    assert_eq!(
+        serde_json::to_value(&text).unwrap(),
+        json!({"content": [{"type": "text", "text": "  hello\n雪  "}]})
+    );
+    assert_eq!(text.external_event(), None);
+
+    let mut input: AgentInput = serde_json::from_value(json!({
+        "content": [
+            {"type": "text", "text": "ordinary"},
+            {"type": "external_event", "context": {
+                "source_id": "s1", "conversation_id": "c", "event_id": "first",
+                "reference": "r1", "payload": {"position": 1}
+            }},
+            {"type": "external_event", "context": {
+                "source_id": "s2", "conversation_id": "c", "event_id": "second",
+                "reference": "r2", "payload": {"position": 2}
+            }}
+        ]
+    }))
+    .unwrap();
+    let AgentContent::ExternalEvent { context } = &input.content[1] else {
+        panic!("expected the first stored event");
+    };
+    assert!(std::ptr::eq(input.external_event().unwrap(), context));
+    assert_eq!(input.external_event().unwrap().event_id, "first");
+    input.content.remove(1);
+    assert_eq!(input.external_event().unwrap().event_id, "second");
+    input.content.clear();
+    assert_eq!(input.external_event(), None);
+}

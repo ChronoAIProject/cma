@@ -341,6 +341,7 @@ impl SandboxReceiverCustody for Receiver {
                     },
                 },
                 valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
         )))
     }
@@ -403,6 +404,7 @@ impl SandboxReceiverCustody for Receiver {
                     },
                 },
                 valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
         }))
     }

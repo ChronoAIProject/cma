@@ -1,6 +1,16 @@
 import { agentStatus, failure, sandboxStatus } from './types.js';
 import { runtimeRecoveryProof, runtimeRecoveryReceipt } from './runtime-recovery.js';
-import { array, integer, object, tagged, text, variant, type Output } from '../schema.js';
+import {
+  array,
+  boolean,
+  integer,
+  object,
+  optional,
+  tagged,
+  text,
+  variant,
+  type Output,
+} from '../schema.js';
 
 export const sandboxEventKind = tagged({
   created: variant('created', {}),
@@ -62,6 +72,7 @@ export const sandboxEvent = object({
   sandbox_id: text,
   seq: integer,
   appended_at: text,
+  credential_renewal_requires_approval: optional(boolean),
   kind: sandboxEventKind,
 });
 export type SandboxEvent = Output<typeof sandboxEvent>;

@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn sandbox_renewal_event_rule<T>(event: Result<T, u64>, view: (Result<T, u64>, bool)) -> bool {
+    view.0 == event
+        && (view.1 == event.is_err())
+}
+
+pub open spec fn sandbox_renewal_expiry_rule<T>(needs_approval: bool, expiry: Option<T>, view: Option<T>) -> bool {
+    (!needs_approval ==> view.is_none()) && (needs_approval ==> view == expiry)
+}
+
 pub open spec fn page_limit_rule<T>(requested: Option<T>, default: T, result: T) -> bool {
     (requested.is_none() ==> result == default)
         && (requested.is_some() ==> result == requested.unwrap())

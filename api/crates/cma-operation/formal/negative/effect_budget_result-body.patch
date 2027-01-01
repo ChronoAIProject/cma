@@ -1,0 +1,5 @@
+--- a/src/attempt.rs
++++ b/src/attempt.rs
+@@ -37,1 +37,1 @@
+-        Some(budget) => EffectBudget::Proceed(budget),
++        Some(_) => EffectBudget::FenceExpired,

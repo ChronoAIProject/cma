@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -95,3 +95,3 @@
+ pub fn retired_defaults(offered: &str) -> bool {
+-    offered == RETIRED_CONTEXT_DEFAULTS
++    offered == ""
+ }

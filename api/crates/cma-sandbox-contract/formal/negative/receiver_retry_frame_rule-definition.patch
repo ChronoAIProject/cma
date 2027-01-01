@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules_spec.rs
++++ b/src/file_receiver_retry_rules_spec.rs
+@@ -29,3 +29,3 @@
+         || operation is Read && (frame is ListFiles || frame is ReadFile)
+-        || operation is ConditionalWrite && edit
++        || operation is ConditionalWrite
+ }

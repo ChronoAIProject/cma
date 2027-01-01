@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority.rs
++++ b/src/sandbox/agent_io/command_authority.rs
+@@ -59,3 +59,3 @@
+     }
+-    authority_prefix(authority, STARTUP_COMMAND_AUTHORITY_PREFIX.as_bytes())
++    authority_prefix(authority, GUILD_LAUNCH_AUTHORITY_PREFIX.as_bytes())
+ }

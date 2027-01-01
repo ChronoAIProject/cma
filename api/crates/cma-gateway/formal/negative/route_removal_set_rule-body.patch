@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory.rs
++++ b/src/rules/removal_inventory.rs
+@@ -156,3 +156,3 @@
+     match route_deletion_plan(routes, bot, keys) {
+-        Some(selected) => selected.is_empty(),
++        Some(_) => true,
+         None => false,

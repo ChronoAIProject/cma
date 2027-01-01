@@ -1,5 +1,8 @@
 use super::super::native_pool::{renewal_pod, NativeHttpSlot, NativeLease};
 use super::*;
+use cma_runtime_wire::owner_protocol::{
+    sandbox_receiver_offer, SANDBOX_STARTUP_RECEIVER_HEADER, SANDBOX_STARTUP_RECEIVER_OPT_IN,
+};
 use cma_sandbox_adapter::receiver_renewal::{
     matches_renewal_exchange, matches_renewal_pod, RenewalReceiver,
 };
@@ -102,7 +105,7 @@ impl ProviderHostedControlTransport {
         receiver: &crate::wire::v4::RuntimeIdentity,
     ) -> crate::Result<SandboxOwnerWatermark> {
         let reply: SandboxOwnerWatermark = self
-            .sandbox_owner_exchange(handle, SANDBOX_OWNER_WATERMARK_PATH, receiver)
+            .sandbox_owner_exchange(handle, SANDBOX_OWNER_WATERMARK_PATH, receiver, false)
             .await?;
         reply.validate_receiver(receiver)?;
         Ok(reply)
@@ -112,6 +115,7 @@ impl ProviderHostedControlTransport {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<SandboxOwnerChallenge> {
         owner.validate()?;
         let prepared = if SANDBOX_RENEWAL.try_with(|_| ()).is_err() {
@@ -127,8 +131,9 @@ impl ProviderHostedControlTransport {
         let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
             Some((endpoint, mut lease, permit)) => {
                 let slot = lease.slot.clone();
+                let request_endpoint = endpoint.clone().with_startup_receiver(startup_receiver);
                 let post = self.sandbox_owner_on_stream(
-                    &endpoint,
+                    &request_endpoint,
                     &mut lease,
                     SANDBOX_OWNER_CHALLENGE_PATH,
                     owner,
@@ -147,8 +152,13 @@ impl ProviderHostedControlTransport {
                 (reply, Some((endpoint, lease, permit)))
             }
             None => (
-                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CHALLENGE_PATH, owner)
-                    .await?,
+                self.sandbox_owner_exchange(
+                    handle,
+                    SANDBOX_OWNER_CHALLENGE_PATH,
+                    owner,
+                    startup_receiver,
+                )
+                .await?,
                 None,
             ),
         };
@@ -157,7 +167,7 @@ impl ProviderHostedControlTransport {
             renewal_receiver(handle, &reply.owner),
             None,
             None,
-        ) || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
+        ) || sandbox_receiver_offer(startup_receiver, reply.valid_for_ms).is_none()
             || uuid::Uuid::parse_str(&reply.nonce).is_err()
         {
             return Err(rejected());
@@ -279,7 +289,7 @@ impl ProviderHostedControlTransport {
                 reply
             }
             None => {
-                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request)
+                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request, false)
                     .await?
             }
         };
@@ -448,11 +458,13 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         path: &str,
         request: &T,
+        startup_receiver: bool,
     ) -> crate::Result<R> {
         let exchange = async {
             let endpoint = self
                 .endpoint_for(handle, native_pool::NativeHttpLane::Ownership)
-                .await?;
+                .await?
+                .with_startup_receiver(startup_receiver);
             self.check_selected_receiver(&endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Confirm).error)?;
@@ -502,16 +514,16 @@ impl ProviderHostedControlTransport {
             response.recycle().await?
         } else {
             let (name, token) = self.auth_header(endpoint);
-            let response = self
-                .http
-                .post(url)
-                .header(name, token)
-                .json(request)
-                .send()
-                .await
-                .map_err(|_| {
-                    AdapterError::Unavailable("Sandbox ownership exchange failed".into())
-                })?;
+            let mut http_request = self.http.post(url).header(name, token).json(request);
+            if endpoint.startup_receiver() {
+                http_request = http_request.header(
+                    SANDBOX_STARTUP_RECEIVER_HEADER,
+                    SANDBOX_STARTUP_RECEIVER_OPT_IN,
+                );
+            }
+            let response = http_request.send().await.map_err(|_| {
+                AdapterError::Unavailable("Sandbox ownership exchange failed".into())
+            })?;
             validate_sandbox_owner_status(path, response.status())?;
             super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
         };
@@ -607,7 +619,13 @@ mod tests {
                     assert!(request
                         .to_ascii_lowercase()
                         .contains("open-sandbox-api-key: fixture-key"));
-                    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+                    assert_eq!(
+                        headers
+                            .to_ascii_lowercase()
+                            .contains("x-cma-sandbox-startup-receiver: 1"),
+                        phase == "challenge",
+                    );
                     let response = if phase == "discover" {
                         assert!(request.starts_with("GET /v1/sandboxes/runtime-fixture/endpoints/9090?use_server_proxy=true "));
                         let route = if replaced && index == 5 {
@@ -639,9 +657,10 @@ mod tests {
             });
             let handle = RuntimeHandle("runtime-fixture".into());
             let challenge = transport
-                .challenge_sandbox_owner(&handle, &owner)
+                .challenge_sandbox_owner(&handle, &owner, true)
                 .await
                 .unwrap();
+            assert_eq!(challenge.valid_for_ms, 1_000);
             let result = transport
                 .confirm_sandbox_owner(
                     &handle,

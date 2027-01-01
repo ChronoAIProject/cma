@@ -1,0 +1,7 @@
+--- a/src/store/work_schema/credential_maintenance/renewal/wake_revision_rules.rs
++++ b/src/store/work_schema/credential_maintenance/renewal/wake_revision_rules.rs
+@@ -19,3 +19,3 @@
+         WakeRevisionField::Missing => Some(0),
+-        WakeRevisionField::Signed(value) if value >= 0 => Some(value),
++        WakeRevisionField::Signed(value) if value > 0 => Some(value),
+         WakeRevisionField::Signed(_) | WakeRevisionField::WrongType => None,

@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn resume_generation_rule(generation: i64, result: ResumeGeneration) -> bool {
+-    &&& result is Initial <==> generation == 0
++    &&& result is Initial ==> generation == 0
+     &&& result is Continuation <==> generation > 0

@@ -633,7 +633,7 @@ async fn successor_recovers_prepared_refills_only_after_creator_expiry() {
         }),
     };
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
-    let run = || pass(&deps, &view, &shutdown, false, true);
+    let run = || async { pass(&deps, &view, &shutdown, false, true, &mut None).await };
     // Old guards remain byte-identical while A is live, draining, malformed or incompatible.
     for change in [
         doc! {"draining": false},

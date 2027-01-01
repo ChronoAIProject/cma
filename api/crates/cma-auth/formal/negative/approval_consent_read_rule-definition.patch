@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -24,4 +24,4 @@
+
+ pub open spec fn approval_consent_read_rule<T>(independent: Option<Option<T>>, read: bool) -> bool {
+-    read == independent.is_some()
++    read ==> independent.is_some()
+ }

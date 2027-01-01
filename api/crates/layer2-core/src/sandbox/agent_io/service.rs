@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use std::collections::BTreeMap;
 
 use crate::{AgentId, Caller};
@@ -65,7 +66,7 @@ impl AgentOperationService {
                         "task acceptance requires durable admission",
                     ));
                 }
-                let text = input.into_text()?;
+                let text = super::input::into_text(input)?;
                 match order {
                     AgentInputOrder::AfterLatestTurn { .. } => Err(super::input::invalid(
                         "conditional input requires durable admission",
@@ -88,7 +89,7 @@ impl AgentOperationService {
                 }
             }
             AgentCommand::Steer { input } => self
-                .execute_steer(caller, id, input.into_text()?)
+                .execute_steer(caller, id, super::input::into_text(input)?)
                 .await
                 .map(AgentMessageOutcome::Dispatched),
             AgentCommand::Interrupt => self

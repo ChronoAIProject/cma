@@ -53,7 +53,7 @@ async fn acknowledged_sandbox_control_keeps_the_warm_connection_for_renewal() {
     let confirm = || async {
         let challenge = fixture
             .transport
-            .challenge_sandbox_owner(&handle(), &owner)
+            .challenge_sandbox_owner(&handle(), &owner, false)
             .await
             .unwrap();
         fixture

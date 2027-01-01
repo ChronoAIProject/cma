@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::agent_log_integrity::parse_integrity;
 use crate::store::agent_log_telemetry::{isolated_test as isolated, snapshot, ScanCaller};

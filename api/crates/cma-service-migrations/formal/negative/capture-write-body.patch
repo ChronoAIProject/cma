@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -71,3 +71,3 @@
+         revision: revision + 1,
+-        epoch: if epoch > high_water {
++        epoch: if epoch < high_water {
+             epoch

@@ -1,0 +1,7 @@
+--- a/src/descriptor.rs
++++ b/src/descriptor.rs
+@@ -132,3 +132,3 @@
+     DescriptorFields {
+-        name: descriptor.name,
++        name: "OTHER",
+         kind: descriptor.kind,

@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -182,3 +182,3 @@
+     match budget {
+-        Some(total) => Ok(total),
++        Some(total) => Ok(total.saturating_sub(1)),
+         None => Err(EncodeError::RegistryTooLarge),

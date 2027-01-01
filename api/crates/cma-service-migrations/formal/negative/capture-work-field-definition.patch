@@ -1,0 +1,6 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -54,3 +54,2 @@
+     &&& result is Recovery <==> key@ == "retirement_credential_recovery"@ && value is Document
+-    &&& result matches CaptureWorkField::Execution(document) ==> value == &CaptureFieldValue::Document(*document)
+     &&& result matches CaptureWorkField::Recovery(document) ==> value == &CaptureFieldValue::Document(*document)

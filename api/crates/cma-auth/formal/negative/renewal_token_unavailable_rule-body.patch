@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -202,4 +202,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(requires_approval => ensures renewal_token_unavailable_rule(presence, requires_approval)))]
+ pub fn renewal_token_unavailable_requires_approval(presence: Option<bool>) -> bool {
+-    matches!(presence, Some(false))
++    !matches!(presence, Some(true))
+ }

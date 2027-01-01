@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -75,3 +75,3 @@
+     }
+-    Some((revision + 1, fence + 1))
++    Some((fence + 1, revision + 1))
+ }

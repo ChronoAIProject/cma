@@ -1,0 +1,7 @@
+--- a/src/account_access_rules/service_connection_spec.rs
++++ b/src/account_access_rules/service_connection_spec.rs
+@@ -38,3 +38,3 @@
+             &&& row.active && admitted ==> result == Some(i as usize)
+-            &&& !row.active ==> result is None
++            &&& !row.active ==> result is None || (i + 1 < rows.len() && result == Some((i + 1) as usize))
+             &&& !admitted ==> result is None

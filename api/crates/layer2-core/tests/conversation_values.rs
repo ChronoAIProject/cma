@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentInputPolicy as _;
 use layer2_core::sandbox::{agent_io::ExternalEventContext, AgentOperationError};
 use serde_json::json;
 

@@ -102,6 +102,13 @@ export const MessageContent = memo(function MessageContent({
   readonly inertResources?: boolean;
 }) {
   const access = useContext(MessageMediaContext);
+  if (!streaming && content.trim() === content && /^[\p{L}\p{M}\p{N} ]+$/u.test(content)) {
+    return (
+      <div className="agent-content">
+        <p>{content}</p>
+      </div>
+    );
+  }
   return (
     <CodeStreamingContext.Provider value={streaming}>
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>

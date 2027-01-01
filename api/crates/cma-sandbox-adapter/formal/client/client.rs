@@ -1,3 +1,4 @@
+mod released_runtime_client;
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
 

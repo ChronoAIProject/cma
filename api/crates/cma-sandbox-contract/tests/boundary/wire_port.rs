@@ -106,3 +106,34 @@ fn workspace_removal_audit_keeps_the_exact_optional_fields() {
         );
     }
 }
+
+#[test]
+fn dispatch_emits_only_selected_removal_and_preserves_original_ids() {
+    use cma_sandbox_contract::runtime_request_audit::record_mutation_attempt;
+    let capture = Arc::new(Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(Capture(capture.clone()), || {
+        record_mutation_attempt(None, "unrelated-sandbox");
+        record_mutation_attempt(Some(("workspace-fixture", "op-fixture")), "sandbox-fixture");
+    });
+    let fields = [
+        ("workspace_id", "workspace-fixture"),
+        ("sandbox_id", "sandbox-fixture"),
+        ("rt_op_id", "op-fixture"),
+        (
+            "message",
+            "runtime_request_attempt POST /runtime/workspaces/remove",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    assert_eq!(
+        *capture.lock().unwrap(),
+        [CapturedEvent {
+            level: Level::INFO,
+            target: "cma::runtime_request_audit".into(),
+            root: true,
+            fields,
+        }],
+    );
+}

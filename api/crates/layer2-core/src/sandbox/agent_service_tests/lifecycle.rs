@@ -189,3 +189,150 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
         Err(AgentServiceError::SandboxNotReady)
     ));
 }
+
+#[tokio::test]
+async fn lifecycle_admission_stores_one_canonical_title_and_replays_the_exact_name() {
+    for (name, stored) in [
+        ("【测试】", "测试"),
+        ("(draft)", "draft"),
+        ("\"a\"", "a"),
+        ("★ a", "a"),
+        ("# a", "a"),
+        ("clean", "clean"),
+        ("🦀", "🦀"),
+    ] {
+        let (service, store, _, reference) = setup(
+            SandboxStatus::Active,
+            WorkspaceStatus::Ready,
+            1,
+            "owner",
+            ProfileVisibility::Private,
+        )
+        .await;
+        let owner = caller("owner", true);
+        let actor = ResourceActor::Human {
+            subject: owner.subject.clone(),
+        };
+        let id = workspace(WorkspaceStatus::Ready).id;
+        let mut input = request(
+            reference,
+            AgentOrigin::Lifecycle {
+                operation_id: "named".into(),
+            },
+        );
+        input.title = Some(name.into());
+        let created = service
+            .create_for_lifecycle(&owner, Some(&actor), &id, input.clone())
+            .await
+            .unwrap();
+        let agent = store.get_agent(&created.id).await.unwrap().unwrap();
+        assert_eq!(agent.title.as_deref(), Some(stored));
+        AgentTitle::new(agent.title.clone().unwrap()).unwrap();
+        let preferences = &agent.conversation.preferences;
+        assert_eq!(preferences.revision, 0);
+        assert_eq!(
+            preferences.title.as_deref(),
+            (name != stored).then_some(name)
+        );
+        assert_eq!(preferences.is_empty(), name == stored);
+        preferences.validate().unwrap();
+        assert_eq!(
+            service
+                .create_for_lifecycle(&owner, Some(&actor), &id, input.clone())
+                .await
+                .unwrap(),
+            created
+        );
+        assert_eq!(
+            store
+                .list_worktrees(&id, &Default::default())
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        if name != stored {
+            // The previous writer passed this raw name to the very same reader.
+            assert_eq!(AgentTitle::new(name), Err(AgentTitleError::NotSanitized));
+            input.title = Some(stored.into());
+            assert!(matches!(
+                service
+                    .create_for_lifecycle(&owner, Some(&actor), &id, input)
+                    .await,
+                Err(AgentServiceError::CreationConflict)
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn admission_permits_only_the_initial_preference_produced_for_this_title_and_origin() {
+    let (service, store, _, reference) = setup(
+        SandboxStatus::Active,
+        WorkspaceStatus::Ready,
+        1,
+        "owner",
+        ProfileVisibility::Private,
+    )
+    .await;
+    let owner = caller("owner", true);
+    let id = workspace(WorkspaceStatus::Ready).id;
+    let mut input = request(reference, AgentOrigin::Manual);
+    input.first_message = None;
+    input.title = Some("★".into());
+    assert!(matches!(service.create(&owner, &id, input.clone()).await,
+        Err(AgentServiceError::InvalidRequest(reason)) if reason.contains("decorative symbols")));
+    assert!(store
+        .list_worktrees(&id, &Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+
+    input.title = Some("【测试】".into());
+    let agent = service.create(&owner, &id, input).await.unwrap();
+    let tree = store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    agent.validate_for_admission(&tree).unwrap();
+    for (title, revision) in [
+        (None, 1),
+        (Some("【测试】"), 1),
+        (Some("测试"), 0),
+        (Some("【another】"), 0),
+        (Some(" 【测试】"), 0),
+        (Some("【测试】\n"), 0),
+        (Some("★"), 0),
+        (Some(""), 0),
+    ] {
+        let mut invalid = agent.clone();
+        invalid.conversation.preferences = AgentPreferences {
+            title: title.map(str::to_owned),
+            revision,
+        };
+        assert!(invalid.validate_for_admission(&tree).is_err());
+    }
+    let mut too_long = agent.clone();
+    too_long.conversation.preferences.title =
+        Some(format!("{}测试{}", "(".repeat(32), ")".repeat(32)));
+    assert!(too_long.validate_for_admission(&tree).is_err());
+    for stored in [None, Some("【测试】"), Some("other")] {
+        let mut invalid = agent.clone();
+        invalid.title = stored.map(str::to_owned);
+        assert!(invalid.validate_for_admission(&tree).is_err());
+    }
+    for origin in [
+        AgentOrigin::Trigger {
+            trigger_id: "test".into(),
+            launch_id: "launch".into(),
+        },
+        AgentOrigin::WorkspaceProfile { index: 0 },
+    ] {
+        let mut invalid = agent.clone();
+        invalid.origin = origin;
+        assert!(invalid.validate_for_admission(&tree).is_err());
+    }
+}

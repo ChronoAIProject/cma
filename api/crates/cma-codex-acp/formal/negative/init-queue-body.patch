@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn init_should_queue<T>(state: &InitPhase<T>) -> bool {
+-    matches!(state, InitPhase::Idle | InitPhase::Failed)
++    matches!(state, InitPhase::Idle | InitPhase::Failed | InitPhase::Starting)
+ }

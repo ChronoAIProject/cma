@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_handshake_rules_spec.rs
++++ b/src/hosted/acp_handshake_rules_spec.rs
+@@ -6,4 +6,4 @@
+     &&& ((result is DeferPermission) <==> pinned)
+-    &&& ((result is ReplayContext) <==> !pinned && (greeting is Existing) && context_sequence.is_some())
+-    &&& ((result is Restore) <==> !pinned && (greeting is Fresh || context_sequence.is_none()))
++    &&& ((result is ReplayContext) <==> !pinned && context_sequence.is_some())
++    &&& ((result is Restore) <==> !pinned && context_sequence.is_none())
+ }

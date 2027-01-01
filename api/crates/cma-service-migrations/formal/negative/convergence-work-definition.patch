@@ -1,0 +1,6 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -11,3 +11,2 @@
+     &&& action is KeepActive ==> result.status@ == "active"@
+-    &&& action is ReturnPaused ==> result.status@ == "paused"@
+     &&& action is FailProvisioning ==> result.status@ == "failed"@

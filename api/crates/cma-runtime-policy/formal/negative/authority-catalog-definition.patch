@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -145,3 +145,3 @@
+ pub open spec fn catalog_for_scope_rule(scope: Scope, keys: Seq<RuntimeSwitchKey>) -> bool {
+-    keys == scoped_catalog(scope, crate::registry::active_catalog())
++    keys.len() == scoped_catalog(scope, crate::registry::active_catalog()).len()
+ }

@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -256,3 +256,3 @@
+         OpenQuery::Current
+-    } else if action == "read" {
++    } else if action == "Read" {
+         OpenQuery::Read

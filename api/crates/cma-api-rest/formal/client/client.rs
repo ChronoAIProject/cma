@@ -14,6 +14,25 @@ use cma_api_rest::{embed_identifier_valid, lower_hex_bytes, read_idempotent_body
 
 verus! {
 
+pub fn check_sandbox_renewal_event(event: Result<i64, u64>) {
+    use cma_api_rest::sandbox_renewal_event;
+    let projected = sandbox_renewal_event(event);
+    let renewal = sandbox_renewal_event::<i64>(Err(27));
+    let ordinary = sandbox_renewal_event(Ok(-5i64));
+    assert(renewal == (Err(27u64), true) && ordinary == (Ok(-5i64), false)); // checks sandbox_renewal_event_rule with check_sandbox_renewal_event in sandbox_renewal_event_preserves_the_kind_or_generation
+    assert(projected.0 == event && projected.1 == event.is_err());
+}
+
+pub fn check_sandbox_renewal_expiry(notice: bool, expiry: Option<u64>) {
+    use cma_api_rest::sandbox_renewal_expiry;
+    let projected = sandbox_renewal_expiry(notice, expiry);
+    let visible = sandbox_renewal_expiry(true, Some(27u64));
+    let hidden = sandbox_renewal_expiry(false, Some(27u64));
+    let missing = sandbox_renewal_expiry::<u64>(true, None);
+    assert(visible == Some(27u64) && hidden.is_none() && missing.is_none()); // checks sandbox_renewal_expiry_rule with check_sandbox_renewal_expiry in sandbox_renewal_expiry_follows_the_notice
+    assert((!notice && projected.is_none()) || (notice && projected == expiry));
+}
+
 pub fn check_entity_tag(input: &[u8]) {
     let result = parse_entity_tag(input);
     let ghost bytes = input@;

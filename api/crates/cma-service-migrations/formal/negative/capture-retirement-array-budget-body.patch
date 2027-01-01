@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -271,3 +271,3 @@
+ pub fn capture_retirement_array_budget(fields: usize) -> bool {
+-    fields <= 32
++    fields <= 33
+ }

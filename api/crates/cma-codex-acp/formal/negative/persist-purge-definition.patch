@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn purge_persist_rule(observed: Option<bool>, result: bool) -> bool {
+-    result <==> observed == Some(true)
++    observed == Some(true) ==> result
+ }

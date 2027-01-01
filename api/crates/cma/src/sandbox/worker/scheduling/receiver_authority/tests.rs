@@ -108,7 +108,7 @@ async fn confirm_on_port(
     owner: &SandboxTransportOwner,
 ) -> ConfirmedSandboxReceiver {
     let started = Instant::now();
-    let challenge = port.challenge(handle, owner).await.unwrap();
+    let challenge = port.challenge(handle, owner, false).await.unwrap();
     let valid_until = started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let acknowledgement = port
         .confirm(
@@ -124,6 +124,7 @@ async fn confirm_on_port(
         handle: handle.clone(),
         acknowledgement,
         valid_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     }
 }
 
@@ -143,6 +144,7 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
                 owner: fixture_owner(1),
             },
             valid_until: expires,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         };
         let output = send_while_authorized(
             &receiver,
@@ -268,12 +270,14 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
             owner: fixture_owner(1),
         },
         valid_until: now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS),
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     let next_until = now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS + 333);
     let matching = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         pinned.renewed_deadline_for_test(&matching, pinned.valid_until, true),
@@ -290,6 +294,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
             owner: fixture_owner(2),
         },
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         pinned.renewed_deadline_for_test(&different_epoch, pinned.valid_until, true),
@@ -299,6 +304,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: RuntimeHandle::new("other-runtime"),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         pinned.renewed_deadline_for_test(&different_handle, pinned.valid_until, true),

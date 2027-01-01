@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    confirmed <==> (reply.applied == Some(true)
++    !confirmed ==> !(reply.applied == Some(true)
+         && same_text(reply.session, session) && same_text(reply.digest, digest))

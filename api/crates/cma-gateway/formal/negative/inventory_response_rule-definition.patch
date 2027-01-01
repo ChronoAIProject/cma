@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory_spec.rs
++++ b/src/rules/removal_inventory_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn inventory_response_rule(requested: &str, received: &str, matches: bool) -> bool {
+-    matches == (requested@ == received@)
++    matches ==> (requested@ == received@)
+ }

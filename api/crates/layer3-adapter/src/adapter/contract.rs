@@ -31,6 +31,7 @@ pub trait SandboxAdapter: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
         Err(unsupported("Sandbox ownership exchange is unavailable"))
     }
@@ -474,7 +475,7 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel>;
@@ -486,7 +487,7 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         _recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -495,7 +496,7 @@ pub trait SandboxAdapter: Send + Sync {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             conversation_id,
             updates,
         )
@@ -510,7 +511,7 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -520,7 +521,7 @@ pub trait SandboxAdapter: Send + Sync {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             conversation_id,
             updates,
         )
