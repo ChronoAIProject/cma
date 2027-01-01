@@ -25,62 +25,60 @@ pub(super) mod components;
 pub(in crate::hosted) type PreparedUpdate =
     Result<crate::RuntimeOutputUpdate, SharedOwned<crate::hosted::runtime_decode::Error>>;
 
-impl crate::ingress_budget::IngressOwnershipPolicy {
-    /// Compose conversation storage with the consumer/transport bounds. The
-    /// attachment count is enforced by admit_attachment before transport
-    /// startup; queued codec/source frames and other transports belong in
-    /// additional_control under their separately enforced limits.
-    pub fn conversation_bounds(
-        total_bytes: usize,
-        maximum_attachments: usize,
-        additional_control: crate::ingress_budget::AllocationPlan,
-        consumer_transformation: crate::ingress_budget::AllocationPlan,
-    ) -> crate::Result<crate::ingress_budget::ClassBounds> {
-        use crate::ingress_budget::{AllocationPlan, ClassBounds};
-        if !positive_attachment_count(maximum_attachments) {
-            return Err(crate::AdapterError::Rejected(text(
-                "attachment limit must be positive",
-            )));
-        }
-        // One serial reader and one serial input worker can each build/send a
-        // control reply while the independent ACK task owns a dequeued source.
-        let reply = AllocationPlan::new(
-            "control reply overlap",
-            &[
-                crate::hosted::permission_state::reply_plan()?.requested_bytes(),
-                4097 + crate::ingress_budget::sizing::shared_owner_bytes::<Message>(),
-            ],
-        )?
-        .requested_bytes();
-        let diagnostics = crate::ingress_budget::diagnostic::scope_entry_plan()?.requested_bytes();
-        let attachment = AllocationPlan::new(
-            "attachment control",
-            &[
-                crate::RuntimeOutputReceipt::control_bound::<tokio_tungstenite::tungstenite::Message>(128)?.requested_bytes(),
-                2 * reply,
-                1024,        // Input worker's validated conversation-id copy.
-                diagnostics, // Serial reader can overlap the independent ACK task.
-                diagnostics,
-            ],
-        )?
-        .requested_bytes();
-        let all = typed_layout_mul(attachment, maximum_attachments).ok_or_else(|| {
-            crate::AdapterError::Rejected(text("attachment control layout overflow"))
-        })?;
-        ClassBounds::new(
-            total_bytes,
-            AllocationPlan::new(
-                "concurrent control",
-                &[all, additional_control.requested_bytes()],
-            )?,
-            AllocationPlan::new(
-                "largest complete transformation",
-                &[typed_peak(typed::maximum_working_bytes()?, consumer_transformation.requested_bytes())],
-            )?,
-        )?
-        .with_process_storage(components::storage_plan()?)?
-        .with_attachment_limit(maximum_attachments)
+/// Compose conversation storage with the consumer/transport bounds. The
+/// attachment count is enforced by admit_attachment before transport
+/// startup; queued codec/source frames and other transports belong in
+/// additional_control under their separately enforced limits.
+pub fn conversation_bounds(
+    total_bytes: usize,
+    maximum_attachments: usize,
+    additional_control: crate::ingress_budget::AllocationPlan,
+    consumer_transformation: crate::ingress_budget::AllocationPlan,
+) -> crate::Result<crate::ingress_budget::ClassBounds> {
+    use crate::ingress_budget::{AllocationPlan, ClassBounds};
+    if !positive_attachment_count(maximum_attachments) {
+        return Err(crate::AdapterError::Rejected(text(
+            "attachment limit must be positive",
+        )));
     }
+    // One serial reader and one serial input worker can each build/send a
+    // control reply while the independent ACK task owns a dequeued source.
+    let reply = AllocationPlan::new(
+        "control reply overlap",
+        &[
+            crate::hosted::permission_state::reply_plan()?.requested_bytes(),
+            4097 + crate::ingress_budget::sizing::shared_owner_bytes::<Message>(),
+        ],
+    )?
+    .requested_bytes();
+    let diagnostics = crate::ingress_budget::diagnostic::scope_entry_plan()?.requested_bytes();
+    let attachment = AllocationPlan::new(
+        "attachment control",
+        &[
+            crate::RuntimeOutputReceipt::control_bound::<tokio_tungstenite::tungstenite::Message>(128)?.requested_bytes(),
+            2 * reply,
+            1024,        // Input worker's validated conversation-id copy.
+            diagnostics, // Serial reader can overlap the independent ACK task.
+            diagnostics,
+        ],
+    )?
+    .requested_bytes();
+    let all = typed_layout_mul(attachment, maximum_attachments).ok_or_else(|| {
+        crate::AdapterError::Rejected(text("attachment control layout overflow"))
+    })?;
+    ClassBounds::new(
+        total_bytes,
+        AllocationPlan::new(
+            "concurrent control",
+            &[all, additional_control.requested_bytes()],
+        )?,
+        AllocationPlan::new(
+            "largest complete transformation",
+            &[typed_peak(typed::maximum_working_bytes()?, consumer_transformation.requested_bytes())],
+        )?,
+    )?
+    .with_process_storage(components::storage_plan()?)?
+    .with_attachment_limit(maximum_attachments)
 }
 
 impl super::Bridge {

@@ -14,7 +14,7 @@ fn isolated_conversation_manifest_covers_cold_process_component_storage() {
     let floor = AllocationPlan::checked("generic metadata fixture", &[1]).unwrap();
     let base = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 200, empty, empty)
+        crate::ingress_budget::conversation_bounds(root.capacity_bytes(), 200, empty, empty)
             .unwrap();
     let declared = bounds.metadata_bytes() - base.metadata_bytes();
     let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
@@ -134,7 +134,7 @@ fn conversation_process_storage_charges_and_requires_the_six_pool_layouts() {
     let floor = AllocationPlan::checked("fixture floor", &[1]).unwrap();
     let base = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
     let declared =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, floor, floor)
+        crate::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, floor, floor)
             .unwrap();
     let expected = 6 * sizing::semaphore_storage_bytes().unwrap();
     assert_eq!(declared.metadata_bytes() - base.metadata_bytes(), expected);
@@ -169,7 +169,7 @@ async fn admitted_open_refuses_a_subscription_from_another_attachment() {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let empty = AllocationPlan::checked("no downstream fixture work", &[]).unwrap();
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 2, empty, empty)
+        crate::ingress_budget::conversation_bounds(root.capacity_bytes(), 2, empty, empty)
             .unwrap();
     let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
     drop(
@@ -243,7 +243,7 @@ async fn admitted_open_refuses_a_context_from_another_attachment() {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let empty = AllocationPlan::checked("no downstream fixture work", &[]).unwrap();
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 2, empty, empty)
+        crate::ingress_budget::conversation_bounds(root.capacity_bytes(), 2, empty, empty)
             .unwrap();
     let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
     drop(

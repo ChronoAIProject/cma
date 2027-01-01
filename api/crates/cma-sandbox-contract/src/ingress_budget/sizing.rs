@@ -149,7 +149,7 @@ pub fn array_bytes<T>(capacity: usize) -> Result<usize> {
     capacity.checked_mul(size_of::<T>()).ok_or_else(invalid)
 }
 
-pub(crate) fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
+pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
     if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
         return Err(super::AdmissionRefusal::InvalidPlan {
             phase: "unsupported class pool layout",

@@ -2,7 +2,8 @@
 
 use super::ownership::IngressSource;
 use super::{sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy,
-    SharedAdmission, SharedOwned};
+    SharedOwned};
+use cma_sandbox_adapter::hosted_acp_shared::SharedAdmission;
 use std::ops::Deref;
 
 #[repr(transparent)]

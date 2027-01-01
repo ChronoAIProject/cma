@@ -5,7 +5,52 @@ use super::acp_shared_policy::{shared_owner_belongs, shared_owner_same};
 #[cfg(any(test, feature = "test-support"))]
 use super::acp_shared_policy::shared_owner_bytes;
 
-pub use cma_sandbox_contract::ingress_budget::SharedAdmission;
+use cma_sandbox_contract::ingress_budget::{
+    sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
+};
+
+/// Existing admitted storage must retain its own allocation and policy.
+pub trait SharedAdmission<T: ?Sized>: Deref<Target = T> + Clone {
+    type Policy;
+    type Error;
+
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    where T: Sized;
+    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool;
+    fn same_owner(&self, other: &Self) -> bool;
+    fn admitted_bytes(&self) -> usize;
+}
+
+impl<T: ?Sized> SharedAdmission<T> for SharedOwned<T> {
+    type Policy = IngressOwnershipPolicy;
+    type Error = AdmissionRefusal;
+
+    // formal: blocked — Reserve the original outer allocation before installing its actual owner. | Ingress ownership and admission allocation | Keep the original data class, phase and exact shared allocation size. | acp_shared_policy::actual_shared_owner_routes_and_preserves_reference_identity
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    where T: Sized {
+        Ok(policy
+            .admit(
+                IngressClass::Data,
+                AllocationPlan::checked(phase, &[sizing::shared_owner_bytes::<T>()])?,
+            )?
+            .initialize(|| value))
+    }
+
+    // formal: no decision — Forward the original admitted policy membership.
+    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool {
+        self.belongs_to(policy)
+    }
+
+    // formal: no decision — Forward the original admitted owner pointer.
+    fn same_owner(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+
+    // formal: no decision — Read the original admission receipt size.
+    fn admitted_bytes(&self) -> usize {
+        self.requested_bytes()
+    }
+}
 
 pub enum Shared<T: ?Sized, A> {
     Legacy(Arc<T>),

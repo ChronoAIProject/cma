@@ -7,13 +7,6 @@ use crate::hosted::retained_json::JsonFrame;
 use crate::ingress_budget::diagnostic::make;
 use crate::AdapterError;
 
-impl native::OutputProgress for crate::ingress_budget::observation::DeliveryWatchReceiver<u64> {
-    // formal: no decision — Await the original watch and project its success tag.
-    async fn advanced(&mut self) -> bool {
-        self.changed().await.is_ok()
-    }
-}
-
 struct RetainedLoad<'a>(&'a super::progress::ProgressSender<Option<tokio::time::Instant>>);
 
 impl Drop for RetainedLoad<'_> {

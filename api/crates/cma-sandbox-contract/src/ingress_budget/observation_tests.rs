@@ -3,7 +3,7 @@ use crate::ingress_budget::{
     AdmittedWatchSender, AllocationPlan, ClassBounds, IngressBudget, IngressClass,
     IngressOwnershipPolicy,
 };
-use crate::{
+use crate::conversation_output::{
     ConversationInput, ConversationInputSender, ConversationSendOutcome,
     ConversationSettingsSupport,
 };

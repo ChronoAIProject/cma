@@ -69,49 +69,6 @@ pub use scope::{IngressWorkScope, OwnedWork};
 pub use sizing::{AllocationPlan, ClassBounds, IngressClass};
 pub use watch::{AdmittedWatchReceiver, AdmittedWatchSender};
 
-/// Existing admitted storage must retain its own allocation and policy.
-pub trait SharedAdmission<T: ?Sized>: std::ops::Deref<Target = T> + Clone {
-    type Policy;
-    type Error;
-
-    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
-    where T: Sized;
-    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool;
-    fn same_owner(&self, other: &Self) -> bool;
-    fn admitted_bytes(&self) -> usize;
-}
-
-impl<T: ?Sized> SharedAdmission<T> for SharedOwned<T> {
-    type Policy = IngressOwnershipPolicy;
-    type Error = AdmissionRefusal;
-
-    // formal: blocked — Reserve the original outer allocation before installing its actual owner. | Ingress ownership and admission allocation | Keep the original data class, phase and exact shared allocation size. | ingress_budget::ownership::tests::split_and_shared_clone_hold_payload_until_last_owner
-    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
-    where T: Sized {
-        Ok(policy
-            .admit(
-                IngressClass::Data,
-                AllocationPlan::checked(phase, &[sizing::shared_owner_bytes::<T>()])?,
-            )?
-            .initialize(|| value))
-    }
-
-    // formal: no decision — Forward the original admitted policy membership.
-    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool {
-        self.belongs_to(policy)
-    }
-
-    // formal: no decision — Forward the original admitted owner pointer.
-    fn same_owner(&self, other: &Self) -> bool {
-        self.ptr_eq(other)
-    }
-
-    // formal: no decision — Read the original admission receipt size.
-    fn admitted_bytes(&self) -> usize {
-        self.requested_bytes()
-    }
-}
-
 /// One allocation authority shared by adapter and durable-consumer components.
 /// Owners still enforce their independent component limits.
 #[derive(Clone)]

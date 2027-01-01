@@ -193,7 +193,7 @@ fn record_holder_and_replacement_cache_require_the_same_root_and_attachment() {
     let (_, foreign) = policy();
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 2, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 2, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let first = parent.admit_attachment().unwrap();
@@ -244,7 +244,7 @@ fn record_holder_and_replacement_cache_require_the_same_root_and_attachment() {
 fn candidates_refuse_attachment_downgrade_in_each_input() {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let attachment = parent.admit_attachment().unwrap();
@@ -291,7 +291,7 @@ fn candidates_keep_their_attachment_after_sources_and_intermediate_clones_drop()
     for claiming in [false, true] {
         let root = IngressBudget::new(128 * 1024 * 1024);
         let bounds =
-            IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
+            layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
                 .unwrap();
         let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
         let baseline = root.available_bytes();

@@ -54,27 +54,27 @@ impl DeliveryObservation {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum DeliveryWatchReceiver<T: Copy> {
+pub enum DeliveryWatchReceiver<T: Copy> {
     Legacy(watch::Receiver<T>),
     Admitted(AdmittedWatchReceiver<T>),
 }
 
 impl<T: Copy> DeliveryWatchReceiver<T> {
-    pub(crate) fn latest(&self) -> T {
+    pub fn latest(&self) -> T {
         match self {
             Self::Legacy(receiver) => *receiver.borrow(),
             Self::Admitted(receiver) => receiver.latest(),
         }
     }
 
-    pub(crate) fn take_latest(&mut self) -> T {
+    pub fn take_latest(&mut self) -> T {
         match self {
             Self::Legacy(receiver) => *receiver.borrow_and_update(),
             Self::Admitted(receiver) => receiver.take_latest(),
         }
     }
 
-    pub(crate) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
+    pub async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
         match self {
             Self::Legacy(receiver) => receiver.changed().await,
             Self::Admitted(receiver) => receiver.changed().await,
