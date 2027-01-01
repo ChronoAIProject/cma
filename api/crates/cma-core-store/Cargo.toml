@@ -1098,6 +1098,7 @@ items = [
     "agent_log_segments::conversation::checkpoint::rules::reanchors",
     "agent_log_segments::conversation::checkpoint::rules::settles_once",
     "agent_log_segments::conversation::checkpoint::rules::updates_own_agent",
+    "agent_log_segments::conversation::checkpoint::rules::settles_turn",
     "agent_log_segments::conversation::checkpoint::CheckpointWork",
     "agent_log_segments::conversation::checkpoint::CheckpointWork::fence",
     "agent_log_segments::conversation::checkpoint::CheckpointWork::fence_reopened",

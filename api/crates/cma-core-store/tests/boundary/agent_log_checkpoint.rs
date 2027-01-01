@@ -70,6 +70,11 @@ fn each_authority_has_its_own_plan() {
         (true, false, true),
     ];
     assert_eq!(plans, expected);
+    let settled = AUTHORITIES.map(|authority| settles_turn(&authority, true));
+    assert_eq!(settled, [true, true, false, false, false]);
+    assert!(AUTHORITIES
+        .iter()
+        .all(|authority| !settles_turn(authority, false)));
 }
 
 #[test]
