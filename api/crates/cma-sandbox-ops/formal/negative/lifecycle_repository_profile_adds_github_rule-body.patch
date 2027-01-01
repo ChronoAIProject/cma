@@ -1,0 +1,6 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -409,2 +409,2 @@
+ pub fn lifecycle_repository_profile_adds_github(scopes: &[&str]) -> bool {
+-    !debt_lease_text(scopes, "api-github")
++    debt_lease_text(scopes, "api-github")

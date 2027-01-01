@@ -402,3 +402,42 @@ pub fn lifecycle_managed_repository_publication<'a>(
         setup,
     })
 }
+
+// Rule — Add GitHub to the connection repair profile only if its exact
+// service ID does not already appear anywhere in the original roster.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_repository_profile_adds_github_rule(scopes, result)))]
+pub fn lifecycle_repository_profile_adds_github(scopes: &[&str]) -> bool {
+    !debt_lease_text(scopes, "api-github")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryConnectionObservation {
+    Successful,
+    MissingConnections,
+    MissingCredentialSetup,
+    OtherFailure,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryConnectionAction {
+    Continue,
+    OfferRepair,
+    Refuse,
+}
+
+// Rule — A verified repository connection continues. Only missing connections
+// or credential setup can create the original repair profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_repository_connection_action_rule(observed, result)))]
+pub fn lifecycle_repository_connection_action(
+    observed: LifecycleRepositoryConnectionObservation,
+) -> LifecycleRepositoryConnectionAction {
+    use LifecycleRepositoryConnectionAction as Action;
+    use LifecycleRepositoryConnectionObservation as Seen;
+    match observed {
+        Seen::Successful => Action::Continue,
+        Seen::MissingConnections | Seen::MissingCredentialSetup => Action::OfferRepair,
+        Seen::OtherFailure => Action::Refuse,
+    }
+}

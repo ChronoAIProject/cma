@@ -192,4 +192,19 @@ pub open spec fn lifecycle_managed_repository_publication_rule(
     }
 }
 
+
+pub open spec fn lifecycle_repository_profile_adds_github_rule(scopes: &[&str], result: bool) -> bool {
+    result <==> forall|i: int| 0 <= i < scopes@.len() ==> (#[trigger] scopes@[i])@ != "api-github"@
+}
+
+pub open spec fn lifecycle_repository_connection_action_rule(
+    observed: LifecycleRepositoryConnectionObservation, result: LifecycleRepositoryConnectionAction,
+) -> bool {
+    match result {
+        LifecycleRepositoryConnectionAction::Continue => observed is Successful,
+        LifecycleRepositoryConnectionAction::OfferRepair => observed is MissingConnections || observed is MissingCredentialSetup,
+        LifecycleRepositoryConnectionAction::Refuse => observed is OtherFailure,
+    }
+}
+
 }

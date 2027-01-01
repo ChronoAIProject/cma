@@ -1,0 +1,6 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -205,2 +205,2 @@
+         LifecycleRepositoryConnectionAction::OfferRepair => observed is MissingConnections || observed is MissingCredentialSetup,
+-        LifecycleRepositoryConnectionAction::Refuse => observed is OtherFailure,
++        LifecycleRepositoryConnectionAction::Refuse => observed is OtherFailure || observed is MissingCredentialSetup,

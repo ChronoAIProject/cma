@@ -166,4 +166,29 @@ pub fn check_lifecycle_managed_repository_publication_rule(commit: &str, empty: 
     assert(fresh.is_some() && fresh.unwrap().binding == LifecycleRepositoryPinAction::Record(LifecycleRepositoryConnection { connection: proof.connection, repository: proof.repository }) && fresh.unwrap().setup == LifecycleRepositorySetup::RepositoryAndDesktopReady && fresh.unwrap().commit@[0] == b'f' && retained.is_some() && retained.unwrap().binding == LifecycleRepositoryPinAction::Keep(old) && retained.unwrap().setup == LifecycleRepositorySetup::OriginalTask && malformed.is_none()); // checks lifecycle_managed_repository_publication_rule with lifecycle_managed_repository_client::check_lifecycle_managed_repository_publication_rule in lifecycle_validation::managed_repository_publication_orders_pin_before_apply
 }
 
+
+pub fn check_lifecycle_repository_profile_adds_github_rule() {
+    let scopes = ["other", "api-github"];
+    let scopes = &scopes[..];
+    proof {
+        assert(scopes@.len() == 2 && scopes@[1] == "api-github");
+        assert(exists|j: int| 0 <= j < scopes@.len() && (#[trigger] scopes@[j])@ == "api-github"@) by {
+            assert(scopes@[1]@ == "api-github"@);
+        }
+    }
+    let absent = lifecycle_repository_profile_adds_github(&[]);
+    let later = lifecycle_repository_profile_adds_github(scopes);
+    assert(absent && !later); // checks lifecycle_repository_profile_adds_github_rule with lifecycle_managed_repository_client::check_lifecycle_repository_profile_adds_github_rule in lifecycle_validation::repository_repair_keeps_existing_github_scope
+}
+
+pub fn check_lifecycle_repository_connection_action_rule() {
+    use LifecycleRepositoryConnectionAction as Action;
+    use LifecycleRepositoryConnectionObservation as Seen;
+    let allowed = lifecycle_repository_connection_action(Seen::Successful);
+    let connection = lifecycle_repository_connection_action(Seen::MissingConnections);
+    let credential = lifecycle_repository_connection_action(Seen::MissingCredentialSetup);
+    let refusal = lifecycle_repository_connection_action(Seen::OtherFailure);
+    assert(allowed == Action::Continue && connection == Action::OfferRepair && credential == Action::OfferRepair && refusal == Action::Refuse); // checks lifecycle_repository_connection_action_rule with lifecycle_managed_repository_client::check_lifecycle_repository_connection_action_rule in lifecycle_validation::repository_connection_repair_requires_original_error
+}
+
 }

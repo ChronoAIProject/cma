@@ -17,13 +17,15 @@ use cma_sandbox_ops::lifecycle_managed_repository::publish_managed_repository;
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
     lifecycle_legacy_repository, lifecycle_legacy_repository_response, lifecycle_managed_image,
     lifecycle_managed_repository_enabled, lifecycle_managed_repository_matches,
-    lifecycle_managed_repository_response, lifecycle_repository_preflight,
+    lifecycle_managed_repository_response, lifecycle_repository_connection_action,
+    lifecycle_repository_preflight, lifecycle_repository_profile_adds_github,
     LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleLegacyRepository,
     LifecycleManagedImage, LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
-    LifecycleRepositoryConnection, LifecycleRepositoryMode, LifecycleRepositoryObservation,
-    LifecycleRepositoryPinAction, LifecycleRepositoryPreflight, LifecycleRepositoryProof,
-    LifecycleRepositoryRepair, LifecycleRepositoryResponse, LifecycleRepositoryRoute,
-    LifecycleRepositorySetup,
+    LifecycleRepositoryConnection, LifecycleRepositoryConnectionAction,
+    LifecycleRepositoryConnectionObservation, LifecycleRepositoryMode,
+    LifecycleRepositoryObservation, LifecycleRepositoryPinAction, LifecycleRepositoryPreflight,
+    LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
+    LifecycleRepositoryRoute, LifecycleRepositorySetup,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
@@ -203,6 +205,7 @@ impl InlineAgentLifecycle {
         Ok(())
     }
 
+    // formal: blocked — Forward each authority, image and broker refusal immediately before writing a new pin. | Sandbox Store and provider | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_managed_repository_matches | lifecycle_validation::managed_repository_publication_orders_pin_before_apply
     async fn preflight_managed_repository(
         &self,
         caller: &Caller,
@@ -445,6 +448,7 @@ impl InlineAgentLifecycle {
             .await
     }
 
+    // formal: blocked — Use the exact original scope roster and the owner profile Store. | Sandbox Store and provider | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_repository_profile_adds_github | lifecycle_validation::repository_repair_keeps_existing_github_scope
     async fn wait_for_managed_repository_access(
         &self,
         caller: &Caller,
@@ -461,7 +465,12 @@ impl InlineAgentLifecycle {
             None,
         )?;
         let github = layer2_core::ServiceId::new(GITHUB_SERVICE);
-        if !content.service_scopes.contains(&github) {
+        let scopes: Vec<_> = content
+            .service_scopes
+            .iter()
+            .map(|scope| scope.as_str())
+            .collect();
+        if lifecycle_repository_profile_adds_github(&scopes) {
             content.service_scopes.push(github);
         }
         let profile = self
@@ -474,6 +483,7 @@ impl InlineAgentLifecycle {
         })
     }
 
+    // formal: blocked — Preserve the original Sandbox connection refusal through the owner profile Store. | Sandbox Store and provider | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_repository_connection_action | lifecycle_validation::repository_connection_repair_requires_original_error
     async fn require_repository_connections(
         &self,
         caller: &Caller,
@@ -487,17 +497,25 @@ impl InlineAgentLifecycle {
             input.behavior,
             None,
         )?;
-        let error = match self
+        let observed = self
             .sandbox
             .check_lifecycle_creation_connections(caller, &content)
-            .await
-        {
-            Ok(()) => return Ok(()),
-            Err(
-                error @ (SandboxServiceError::ConnectionsRequired { .. }
-                | SandboxServiceError::CredentialSetupRequired),
-            ) => error,
-            Err(error) => return Err(sandbox_error(error)),
+            .await;
+        use LifecycleRepositoryConnectionObservation as Seen;
+        let view = match &observed {
+            Ok(()) => Seen::Successful,
+            Err(SandboxServiceError::ConnectionsRequired { .. }) => Seen::MissingConnections,
+            Err(SandboxServiceError::CredentialSetupRequired) => Seen::MissingCredentialSetup,
+            Err(_) => Seen::OtherFailure,
+        };
+        let error = match lifecycle_repository_connection_action(view) {
+            LifecycleRepositoryConnectionAction::Continue => return Ok(()),
+            LifecycleRepositoryConnectionAction::OfferRepair => {
+                observed.expect_err("repair requires a refusal")
+            }
+            LifecycleRepositoryConnectionAction::Refuse => {
+                return Err(sandbox_error(observed.expect_err("connection refused")))
+            }
         };
         // The wizard needs an owner-authorized profile with these exact services.
         // Leave the real Workspace and Sandbox profile keys free for the pinned ref.

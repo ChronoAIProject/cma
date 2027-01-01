@@ -1692,3 +1692,36 @@ async fn managed_repository_publication_orders_pin_before_apply() {
         assert_eq!(calls.into_inner(), expected_calls);
     }
 }
+
+#[test]
+fn repository_repair_keeps_existing_github_scope() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_repository_profile_adds_github;
+    assert!(lifecycle_repository_profile_adds_github(&[]));
+    assert!(lifecycle_repository_profile_adds_github(&[
+        "API-GITHUB",
+        "other"
+    ]));
+    assert!(!lifecycle_repository_profile_adds_github(&[
+        "other",
+        "api-github"
+    ]));
+    assert!(!lifecycle_repository_profile_adds_github(&[
+        "api-github",
+        "api-github"
+    ]));
+}
+
+#[test]
+fn repository_connection_repair_requires_original_error() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use LifecycleRepositoryConnectionAction as Action;
+    use LifecycleRepositoryConnectionObservation as Seen;
+    for (observed, expected) in [
+        (Seen::Successful, Action::Continue),
+        (Seen::MissingConnections, Action::OfferRepair),
+        (Seen::MissingCredentialSetup, Action::OfferRepair),
+        (Seen::OtherFailure, Action::Refuse),
+    ] {
+        assert_eq!(lifecycle_repository_connection_action(observed), expected);
+    }
+}
