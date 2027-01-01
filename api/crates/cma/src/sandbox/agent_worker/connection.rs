@@ -2,7 +2,7 @@ use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, Authority, OwnershipToken, WorkScope,
+    execution_authority, AgentPlacementTarget, Authority, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::SandboxId;
@@ -11,7 +11,7 @@ use super::attempt::scoped_store_unavailable;
 use super::startup_support::UPDATE_BUFFER;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 use super::{AgentWorker, ConnectionSweep};
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::live_agents::{InputStatus, LiveAgentTarget, RetainedInputAction};
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::MongoSandboxStore;
 
@@ -159,7 +159,7 @@ impl AgentWorker {
         store.notify_prepared_agent_command_ready(sandbox_id);
     }
 
-    // formal: blocked — Publish only the prepared receiver revalidated after its settings acknowledgement.
+    // formal: blocked — Astra, runtime IO. Apply sandbox::live_agents::input_rule::retained_input_action before replacing the prepared receiver and revalidate its settings acknowledgement. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
     async fn attach_prepared_target(
         &self,
         store: &MongoSandboxStore,
@@ -172,6 +172,7 @@ impl AgentWorker {
         }
         let registry = &self.dependencies.registry;
         let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
+        let closed_before_read = registry.closed_input_recorder(target, &authority.token);
         let observed = store
             .read_runtime_attachment(&authority.token, None)
             .await?
@@ -190,7 +191,18 @@ impl AgentWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let fence = observed.attachment.authority_fence;
-        let reuse = prepared_records_attachment(registry, target, &authority.token, fence);
+        let reuse = match registry.retained_input_action(
+            target,
+            &authority.token,
+            fence,
+            closed_before_read,
+            observed.agent.conversation.active_turn,
+            None,
+        ) {
+            RetainedInputAction::Reuse => true,
+            RetainedInputAction::KeepRecording => return Ok(false),
+            RetainedInputAction::Replace => false,
+        };
         if !reuse {
             if registry
                 .published_attachment(target)
@@ -200,7 +212,7 @@ impl AgentWorker {
             }
             let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, None)
+                .reconnect_runtime_witness(authority, &observed, updates, None, None)
                 .await
                 .map_err(SandboxStoreError::from)?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
@@ -227,6 +239,7 @@ impl AgentWorker {
                     channel.input,
                     receive,
                     self.dependencies.updates.clone(),
+                    false,
                 )
                 .map_err(|_| SandboxStoreError::Conflict)?;
             store
@@ -234,27 +247,15 @@ impl AgentWorker {
                 .await;
         }
         if !authority.is_current()
-            || !prepared_records_attachment(registry, target, &authority.token, fence)
+            || !matches!(
+                registry.verified_input_status(target, &authority.token, fence),
+                InputStatus::Usable
+            )
         {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(!reuse)
     }
-}
-
-fn prepared_records_attachment(
-    registry: &LiveAgentRegistry,
-    target: &LiveAgentTarget,
-    owner: &OwnershipToken,
-    fence: u64,
-) -> bool {
-    let Some(recording) = registry.published_attachment(target) else {
-        return false;
-    };
-    recording.identity().authority_fence == fence
-        && registry.owned_target_is_recording(target, owner)
-        && registry.recovery_attachment_is_active(target, fence)
-        && registry.published_attachment(target).as_ref() == Some(&recording)
 }
 
 #[async_trait::async_trait]

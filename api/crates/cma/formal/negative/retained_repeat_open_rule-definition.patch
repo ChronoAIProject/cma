@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -91,3 +91,3 @@
+     &&& (wait is Some) <==> waiting
+-    &&& wait is Some ==> wait->Some_0 == RETAINED_REPEAT_INTERVAL_MS - elapsed_ms
++    &&& wait is Some ==> wait->Some_0 <= RETAINED_REPEAT_INTERVAL_MS
+ }

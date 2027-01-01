@@ -307,6 +307,23 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         ))
     }
 
+    /// Reconcile a pinned initialization before contacting the current Runtime.
+    /// An interrupted result is returned after its terminal write commits.
+    // formal: no decision — Stores without physical stop evidence use the ordinary initialization path.
+    async fn reconcile_workspace_initialization(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+        _at: &str,
+        _adapter: &dyn layer3_adapter::SandboxAdapter,
+        _deployment: &str,
+    ) -> Result<
+        cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
+        SandboxStoreError,
+    > {
+        Ok(cma_operation_runner::workspace::displacement::WorkspaceDisplacement::Continue)
+    }
+
     /// Convert an in-flight removal when the persisted parent proves it is offline.
     async fn settle_offline_workspace_work(
         &self,

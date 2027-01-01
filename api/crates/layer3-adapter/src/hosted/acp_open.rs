@@ -308,7 +308,8 @@ impl Bridge {
                     output_json_budget,
                     json_pools.as_ref(),
                 )
-            })?;
+            })
+            .await?;
         drop(ready_copy);
         if json_pools.is_some() && output_stream.is_none() {
             return Err(make(

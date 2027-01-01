@@ -182,6 +182,7 @@ impl MongoSandboxStore {
     /// Finish a suspended Op 6 after the provider has conclusively observed
     /// compute absence. Keep the receipt and retained-home state on the same
     /// parent write as the lifecycle event and metering.
+    // formal: blocked — Retain the committed Pause evidence with its pinned Workspace attempts in the terminal transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     pub(crate) async fn publish_retained_pause(
         &self,
         ctx: &OperationContext,
@@ -267,6 +268,14 @@ impl MongoSandboxStore {
             let applied = phases.publish_terminal_in_session(&write, &mut session).await?;
             if !matches!(applied, Confirmed::Applied(())) {
                 return Ok(applied);
+            }
+            let stopped = self.sandboxes.find_one(doc! {"_id": ctx.resource_id()})
+                .session(&mut session).await.map_err(ApplyError::Driver)?.ok_or_else(conflict)?;
+            let published = read_sandbox(&stopped).map_err(ApplyError::Domain)?;
+            if let Some(proof) = crate::store::agent_receiver_pause::RevivePauseProof::capture(&stopped, &published) {
+                crate::store::work_publication::workspace::displacement::retain_pause(
+                    self, &mut session, &published, proof,
+                ).await?;
             }
             crate::store::sandbox_events::append_after_revision_in_transaction(
                 self, &mut session, &next.id, next.updated_at, event, current.revision,

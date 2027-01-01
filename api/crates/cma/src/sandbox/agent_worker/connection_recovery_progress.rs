@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
 };
 
 // formal: blocked — Validate the retained witness including its durable settings replay identity.
-pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
+pub(crate) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
     current.id == observed.id

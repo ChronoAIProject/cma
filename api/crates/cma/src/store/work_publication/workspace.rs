@@ -19,6 +19,7 @@ use crate::store::workspace_admission::{
 };
 use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
 
+pub(in crate::store) mod displacement;
 mod save;
 pub(in crate::store) use save::save;
 
