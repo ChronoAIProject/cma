@@ -55,7 +55,7 @@ async fn credit_refuses_a_replacement_message_but_exempts_the_standalone_interru
 
     let (client, name) = database("interrupt_replacement_credit").await;
     let (store, agent, control, _) = composed(&name, &client).await;
-    let standing = Arc::new(FreshRuntimeStanding::for_start(
+    let standing = std::sync::Arc::new(FreshRuntimeStanding::for_start(
         CreditStart::Ordinary,
         CreditAdmission::Restricted,
     ));
@@ -66,11 +66,15 @@ async fn credit_refuses_a_replacement_message_but_exempts_the_standalone_interru
         store.reserve_interrupting_message(request).await.unwrap_err(),
         CommandLedgerError::CreditRestricted
     );
-    assert_eq!(standing.calls(), [("session", agent.owner.clone())]);
+    let expected_calls = [
+        ("preflight", agent.owner.clone()),
+        ("session", agent.owner),
+    ];
+    assert_eq!(standing.calls(), expected_calls);
     assert_eq!(snapshot(&store).await, before);
 
     store.reserve_targeted_control(control).await.unwrap();
-    assert_eq!(standing.calls(), [("session", agent.owner)]);
+    assert_eq!(standing.calls(), expected_calls);
     client.database(&name).drop().await.unwrap();
 }
 
