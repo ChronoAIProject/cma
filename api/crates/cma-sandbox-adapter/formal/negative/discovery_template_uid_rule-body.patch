@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy.rs
++++ b/src/agent_sandbox/pool/discovery_policy.rs
+@@ -44,3 +44,3 @@
+     match recorded {
+-        Some(uid) if !uid.is_empty() => Some(uid),
++        Some(uid) if uid.is_empty() => Some(uid),
+         _ => None,

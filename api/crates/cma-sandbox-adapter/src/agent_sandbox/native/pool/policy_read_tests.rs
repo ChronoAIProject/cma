@@ -156,3 +156,31 @@ async fn policy_binding_rejects_changed_pool_and_invalid_local_authority_before_
         .is_err());
     assert!(reads.calls.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn retained_template_and_admission_use_distinct_absence_routes() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 1).await.unwrap().binding;
+    let pool = format!("{}/sandboxwarmpools/{}", prefix(), binding.name);
+    let template = format!("{}/sandboxtemplates/{}", prefix(), binding.template_name);
+    fixture.state.lock().unwrap().rows.remove(&pool).unwrap();
+    assert!(fixture.client.bound_template_policy(&binding).await.is_ok());
+    assert!(matches!(
+        fixture.client.bound_resources(&binding).await,
+        Err(crate::AdapterError::NativePoolDefinitionAbsent { pool: true, template: false })
+    ));
+    fixture.edit("sandboxtemplates", &binding.template_name, |object| {
+        object["spec"]["podTemplate"]["spec"]["containers"][0]["image"] = json!("changed")
+    });
+    assert!(fixture.client.bound_template_policy(&binding).await.is_err());
+    fixture.state.lock().unwrap().rows.remove(&template).unwrap();
+    for result in [
+        fixture.client.bound_template_policy(&binding).await,
+        fixture.client.bound_resources(&binding).await.map(|_| ()),
+    ] {
+        assert!(matches!(
+            result,
+            Err(crate::AdapterError::NativePoolDefinitionAbsent { pool: true, template: true })
+        ));
+    }
+}

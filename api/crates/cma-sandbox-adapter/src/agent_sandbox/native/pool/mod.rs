@@ -15,6 +15,7 @@ pub(super) mod cleanup_inventory;
 mod cleanup_pod_metadata;
 mod control;
 mod create_rollback;
+#[path = "definition_reads/discovery.rs"]
 mod discovery;
 mod home;
 mod home_origin;
@@ -28,6 +29,7 @@ pub use native_home_snapshots::{
 };
 pub use native_home_store::NativeHomeVolumes;
 pub(crate) use native_proof::NativeHomeRevision;
+#[path = "definition_reads/binding_resources.rs"]
 mod binding_resources;
 mod management;
 mod model;
