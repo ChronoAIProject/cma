@@ -22,6 +22,10 @@ verus! {
         !(!verified_prefix || !potentially_advanced)
     }
 
+    pub open spec fn capture_incompatible_rule(changed: bool, potentially_advanced: bool) -> bool {
+        !(!changed || potentially_advanced)
+    }
+
     pub open spec fn capture_continuation_rule(
         observed: CaptureObservation, allow_advance: bool, result: CaptureContinuation,
     ) -> bool {
