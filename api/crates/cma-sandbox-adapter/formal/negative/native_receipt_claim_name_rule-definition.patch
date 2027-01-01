@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_vct_recovery_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_vct_recovery_policy_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result == if observed@ == v2@ { Some(v2) } else { legacy }
++    result == if observed@ != v2@ { Some(v2) } else { legacy }
+ }

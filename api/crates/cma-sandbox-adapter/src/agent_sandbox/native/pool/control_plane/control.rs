@@ -9,6 +9,7 @@ use crate::HomeVolumeAttachment;
 pub trait NativePoolControl: Send + Sync {
     /// Prove that a prepared Create's original Claim, its assigned member and
     /// every owned Pod are gone. Home storage stays with the caller's outbox.
+    // formal: no decision — Return the original fixed unsupported prepared Claim rollback refusal.
     async fn finalize_prepared_claim(
         &self,
         _rollback: &crate::create_allocation::CreateAllocationRollback,
@@ -20,19 +21,23 @@ pub trait NativePoolControl: Send + Sync {
         ))
     }
 
+    // formal: no decision — Return the original fixed unsupported native Claim inventory refusal.
     async fn inventory_claims(&self) -> Result<Vec<NativePoolClaim>> {
         Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native claim inventory is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original absent inventory cursor.
     fn claim_inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<NativePoolClaim>>> {
         None
     }
+    // formal: no decision — Return the original fixed unsupported native Claim reclamation refusal.
     async fn reclaim_claim(&self, _claim: &NativePoolClaim) -> Result<()> {
         Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native claim reclamation is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original fixed unsupported native Home finality refusal.
     async fn cleanup_retained_home(&self, _home: &HomeVolumeAttachment) -> Result<()> {
         Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native home finality is unavailable".into(),
@@ -48,6 +53,7 @@ pub trait NativePoolControl: Send + Sync {
     async fn resize(&self, binding: &NativePoolBinding, replicas: u32) -> Result<NativePoolStatus>;
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
     /// Claim using the allocation key derived by the control plane.
+    // formal: no decision — Return the original fixed unsupported named native Claim refusal.
     async fn claim_named(
         &self,
         _request: &NativePoolClaimRequest,
@@ -62,6 +68,7 @@ pub trait NativePoolControl: Send + Sync {
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
     /// Permanent release under the allocation fence, with a durably recorded plan.
+    // formal: no decision — Forward the original retained plan to the implementation’s cleanup method.
     async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup(original).await
     }
@@ -72,6 +79,7 @@ pub trait NativePoolControl: Send + Sync {
     }
     /// Every Claim, member Sandbox, Pod and PVC still attributed to these CMA
     /// Sandboxes, from complete listings of each kind.
+    // formal: no decision — Return the original fixed unsupported native Sandbox census refusal.
     async fn sandbox_census(
         &self,
         _sandbox_ids: &std::collections::BTreeSet<String>,
@@ -89,6 +97,7 @@ impl NativePoolControl for AgentSandboxPools {
         self.zero_list_enabled()
     }
 
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn sandbox_census(
         &self,
         sandbox_ids: &std::collections::BTreeSet<String>,
@@ -96,6 +105,7 @@ impl NativePoolControl for AgentSandboxPools {
         self.sandbox_census(sandbox_ids).await
     }
 
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn finalize_prepared_claim(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,
@@ -106,21 +116,27 @@ impl NativePoolControl for AgentSandboxPools {
             .await
     }
 
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn inventory_claims(&self) -> Result<Vec<NativePoolClaim>> {
         self.inventory_claims().await
     }
+    // formal: no decision — Wrap the original concrete inventory cursor as present.
     fn claim_inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<NativePoolClaim>>> {
         Some(self.claim_inventory_cursor())
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn reclaim_claim(&self, claim: &NativePoolClaim) -> Result<()> {
         self.reclaim_claim(claim).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn cleanup_retained_home(&self, home: &HomeVolumeAttachment) -> Result<()> {
         self.cleanup_retained_home(home).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     fn plan(&self, spec: &NativePoolSpec) -> Result<super::NativePoolConfiguration> {
         self.plan(spec)
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn configure_planned(
         &self,
         plan: &super::NativePoolConfiguration,
@@ -128,16 +144,20 @@ impl NativePoolControl for AgentSandboxPools {
     ) -> Result<NativePoolStatus> {
         self.configure_planned(plan, replicas).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn inventory(&self) -> Result<Vec<NativePoolStatus>> {
         self.inventory().await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn resize(&self, binding: &NativePoolBinding, replicas: u32) -> Result<NativePoolStatus> {
         self.resize(binding, replicas).await
     }
 
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
         self.claim(request).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn claim_named(
         &self,
         request: &NativePoolClaimRequest,
@@ -145,18 +165,23 @@ impl NativePoolControl for AgentSandboxPools {
     ) -> Result<NativePoolClaim> {
         self.claim_named(request, allocation_key).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim> {
         self.observe_claim(original).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment> {
         self.adopt_home(original).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup> {
         self.plan_cleanup(original).await
     }
+    // formal: no decision — Delegate to the existing inherent method with its original inputs and result.
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup(original).await
     }
+    // formal: no decision — Forward the original plan with the existing permanent-release cause.
     async fn cleanup_permanent_home(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup_home(original, cleanup::CleanupCause::PermanentRelease)
             .await

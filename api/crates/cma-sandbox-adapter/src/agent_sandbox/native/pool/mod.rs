@@ -13,6 +13,7 @@ mod cleanup;
 mod cleanup_authority;
 pub(super) mod cleanup_inventory;
 mod cleanup_pod_metadata;
+#[path = "control_plane/control.rs"]
 mod control;
 mod create_rollback;
 #[path = "definition_reads/discovery.rs"]
@@ -32,6 +33,7 @@ pub(crate) use native_proof::NativeHomeRevision;
 #[path = "definition_reads/binding_resources.rs"]
 mod binding_resources;
 mod management;
+#[path = "control_plane/model.rs"]
 mod model;
 mod reflector_cache;
 mod reflector_watch;
