@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -61,3 +61,3 @@
+             | Erasure::OwnerKey(_)
+-            | Erasure::Reference(ReferenceRule::ActivityTargets | ReferenceRule::DiagnosticBindings)
++            | Erasure::Reference(ReferenceRule::ActivityTargets)
+     )
