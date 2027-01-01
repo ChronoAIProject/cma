@@ -1,4 +1,5 @@
-use cma_conversation_service::reconcile_wake_policy::{reconcile_admission, reconcile_peer_full, reconcile_wake_owner};
+use cma_conversation_service::reconcile_wake_policy::{reconcile_admission, reconcile_peer_full, reconcile_wake_owner, relay_pending_peer_count};
+use cma_conversation_service::reconcile_wake_policy::pending_peer_matches;
 use vstd::prelude::*;
 
 verus! {
@@ -35,6 +36,20 @@ pub fn check_reconcile_peer_full(pending: usize, limit: usize) {
     assert(exact && !higher); // checks reconcile_peer_full_rule with reconcile_wake_policy_client::check_reconcile_peer_full in reconcile_wake_policy::reconcile_peer_gate_keeps_exact_equality
     let actual = reconcile_peer_full(pending, limit);
     assert(actual <==> pending == limit);
+}
+
+pub fn count_every_pending_key_for_the_exact_peer() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("A");
+        reveal_strlit("b");
+        reveal_with_fuel(pending_peer_matches, 6);
+    }
+    let interleaved = relay_pending_peer_count(&["b", "a", "A", "a"], "a");
+    let first_only = relay_pending_peer_count(&["a", "b", "A"], "a");
+    let absent = relay_pending_peer_count(&["b", "A"], "a");
+    let empty = relay_pending_peer_count(&[], "a");
+    assert(interleaved == 2 && first_only == 1 && absent == 0 && empty == 0); // checks relay_pending_peer_count_rule with reconcile_wake_policy_client::count_every_pending_key_for_the_exact_peer in reconcile_wake_policy::count_every_pending_key_for_the_exact_peer
 }
 
 }

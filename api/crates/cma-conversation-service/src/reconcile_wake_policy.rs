@@ -63,3 +63,34 @@ pub fn reconcile_admission(
 pub fn reconcile_peer_full(pending: usize, limit: usize) -> bool {
     pending == limit
 }
+
+// Rule — Count each pending key whose original peer exactly matches the selected peer.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures relay_pending_peer_count_rule(pending@, peer, count)))]
+pub fn relay_pending_peer_count(pending: &[&str], peer: &str) -> usize {
+    let mut index = 0;
+    let mut count = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            count <= index <= pending.len(),
+            count as nat == pending_peer_matches(pending@.take(index as int), peer),
+        decreases pending.len() - index,
+    ))]
+    while index < pending.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = pending@.take(index as int + 1);
+            assert(prefix.drop_last() =~= pending@.take(index as int));
+            assert(prefix.last() == pending@[index as int]);
+            reveal_with_fuel(pending_peer_matches, 2);
+        }
+        if pending[index] == peer {
+            count += 1;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(pending@.take(index as int) =~= pending@);
+    }
+    count
+}

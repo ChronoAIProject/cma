@@ -26,3 +26,12 @@ fn reconcile_peer_gate_keeps_exact_equality() {
     assert!(reconcile_peer_full(16, 16));
     assert!(!reconcile_peer_full(17, 16));
 }
+
+#[test]
+fn count_every_pending_key_for_the_exact_peer() {
+    use cma_conversation_service::reconcile_wake_policy::relay_pending_peer_count;
+    assert_eq!(relay_pending_peer_count(&["b", "a", "A", "a"], "a"), 2);
+    assert_eq!(relay_pending_peer_count(&["a", "b", "A"], "a"), 1);
+    assert_eq!(relay_pending_peer_count(&["b", "A"], "a"), 0);
+    assert_eq!(relay_pending_peer_count(&[], "a"), 0);
+}

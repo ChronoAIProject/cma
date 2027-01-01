@@ -9,8 +9,11 @@ use layer2_core::SandboxId;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::runtime_update_wake_policy::{
-    local_runtime_wake, outbound_runtime_wake, runtime_wake_hint_valid, LocalWake,
+use crate::{
+    reconcile_wake_policy::relay_pending_peer_count,
+    runtime_update_wake_policy::{
+        local_runtime_wake, outbound_runtime_wake, runtime_wake_hint_valid, LocalWake,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,16 +117,11 @@ impl RuntimeUpdateHandoff {
                 report(OutboundRefusal::Coalesced);
                 return Err(OutboundRefusal::Coalesced);
             }
-            if admission == LocalWake::Full
-                || outbound_runtime_wake(
-                    false,
-                    outbound
-                        .iter()
-                        .filter(|(peer, _, _)| peer == &key.0)
-                        .count(),
-                    peer_limit,
-                ) == LocalWake::Full
-            {
+            if admission == LocalWake::Full || {
+                let peers: Vec<&str> = outbound.iter().map(|(peer, _, _)| peer.as_str()).collect();
+                let count = relay_pending_peer_count(&peers, &key.0);
+                outbound_runtime_wake(false, count, peer_limit) == LocalWake::Full
+            } {
                 report(OutboundRefusal::Full);
                 return Err(OutboundRefusal::Full);
             }

@@ -1,0 +1,7 @@
+--- a/src/reconcile_wake_policy.rs
++++ b/src/reconcile_wake_policy.rs
+@@ -94,3 +94,3 @@
+     }
+-    count
++    if count > 1 { 1 } else { count }
+ }

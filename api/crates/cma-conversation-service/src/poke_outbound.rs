@@ -7,7 +7,9 @@ use crate::{
     poke_outbound_policy::poke_recent_wake,
     prepared_wake_policy::WakeRoute,
     reconcile_wake::ReconcileLimits,
-    reconcile_wake_policy::{reconcile_admission, reconcile_peer_full, ReconcileAdmission},
+    reconcile_wake_policy::{
+        reconcile_admission, reconcile_peer_full, relay_pending_peer_count, ReconcileAdmission,
+    },
     scheduler_pickup::queue_backoff_pending,
 };
 
@@ -60,12 +62,11 @@ pub fn enqueue<K: Clone + Ord>(
         limits.pending,
         limits.tracked,
     );
-    if capacity == ReconcileAdmission::Full
-        || reconcile_peer_full(
-            pending.iter().filter(|(peer, _, _)| peer == &key.0).count(),
-            limits.per_peer,
-        )
-    {
+    if capacity == ReconcileAdmission::Full {
+        return QueueResult::Full;
+    }
+    let peers: Vec<&str> = pending.iter().map(|(peer, _, _)| peer.as_str()).collect();
+    if reconcile_peer_full(relay_pending_peer_count(&peers, &key.0), limits.per_peer) {
         return QueueResult::Full;
     }
     pending.insert(key.clone());

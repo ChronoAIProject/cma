@@ -8,7 +8,9 @@ use std::{
 use tokio::time::Instant;
 
 use crate::{
-    reconcile_wake_policy::{reconcile_admission, reconcile_peer_full, ReconcileAdmission},
+    reconcile_wake_policy::{
+        reconcile_admission, reconcile_peer_full, relay_pending_peer_count, ReconcileAdmission,
+    },
     scheduler_pickup::queue_backoff_pending,
 };
 
@@ -61,10 +63,8 @@ pub fn enqueue(
         ReconcileAdmission::Full => return QueueResult::Full,
         ReconcileAdmission::CheckPeer => {}
     }
-    if reconcile_peer_full(
-        pending.iter().filter(|(peer, _)| peer == &key.0).count(),
-        limits.per_peer,
-    ) {
+    let peers: Vec<&str> = pending.iter().map(|(peer, _)| peer.as_str()).collect();
+    if reconcile_peer_full(relay_pending_peer_count(&peers, &key.0), limits.per_peer) {
         return QueueResult::Full;
     }
     pending.insert(key.clone());

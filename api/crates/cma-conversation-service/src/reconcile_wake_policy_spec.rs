@@ -35,4 +35,19 @@ pub open spec fn reconcile_peer_full_rule(pending: usize, limit: usize, full: bo
     full <==> pending == limit
 }
 
+pub open spec fn pending_peer_matches(pending: Seq<&str>, peer: &str) -> nat
+    decreases pending.len()
+{
+    if pending.len() == 0 {
+        0
+    } else {
+        pending_peer_matches(pending.drop_last(), peer)
+            + if pending.last()@ == peer@ { 1nat } else { 0nat }
+    }
+}
+
+pub open spec fn relay_pending_peer_count_rule(pending: Seq<&str>, peer: &str, count: usize) -> bool {
+    count as nat == pending_peer_matches(pending, peer)
+}
+
 }
