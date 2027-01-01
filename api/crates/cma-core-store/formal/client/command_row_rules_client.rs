@@ -159,4 +159,49 @@ verus! {
         let stopped = reconcile_working_without_approval(false, ReconcileApprovalPolicy::Absent);
         assert(absent && !present && !malformed && !stopped); // checks reconcile_working_without_approval_result with command_row_rules_client::approval in command_row_authority::reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox
     }
+
+    /// The same inputs have one answer.
+    proof fn command_exact_mirror_matches_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        expected: Option<&'a T>, stored: Option<&'a T>, equal: F, one: bool, other: bool,
+    )
+        requires
+            forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+            (expected is Some && stored is Some) ==> cma_core_store::rules::single_answer(equal, (expected->Some_0, stored->Some_0)),
+            command_exact_mirror_result(expected, stored, equal, one),
+            command_exact_mirror_result(expected, stored, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn command_mirrors_agree_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool + Copy>(
+        event: (Option<&'a T>, Option<&'a T>), fields: &[MirroredField<'a, T>], projected: &str, equal: F, one: bool, other: bool,
+    )
+        requires
+            forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+            (event.0 is Some && event.1 is Some) ==> cma_core_store::rules::single_answer(equal, (event.0->Some_0, event.1->Some_0)),
+            forall |i: int| 0 <= i < fields@.len() && (#[trigger] fields@[i]).stored is Some
+                ==> cma_core_store::rules::single_answer(equal, (fields@[i].expected, fields@[i].stored->Some_0)),
+            command_mirrors_result(event, fields, projected, equal, one),
+            command_mirrors_result(event, fields, projected, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn reconcile_sandbox_identity_has_one_answer<'a, F: Fn(&'a str) -> u16>(
+        outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F, one: Option<&'a str>, other: Option<&'a str>,
+    )
+        requires
+            forall |id: &'a str| shard_for.requires((id,)),
+            outer is Some ==> one_shard_answer(shard_for, outer->Some_0),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, one),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, other),
+        ensures
+            one is Some <==> other is Some,
+            one is Some ==> one->Some_0@ == other->Some_0@,
+    {
+    }
 }

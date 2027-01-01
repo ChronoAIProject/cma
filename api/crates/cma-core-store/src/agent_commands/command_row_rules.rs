@@ -173,7 +173,9 @@ pub fn command_status_mirror_matches(stored: Option<&str>, projected: &str) -> b
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires
+        forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        (expected is Some && stored is Some) ==> crate::rules::single_answer(equal, (expected->Some_0, stored->Some_0)),
     ensures command_exact_mirror_result(expected, stored, equal, result)
 ))]
 pub fn command_exact_mirror_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
@@ -221,6 +223,8 @@ pub fn command_mirrors_agree<'a, T, F: Fn(&'a T, &'a T) -> bool + Copy>(
         invariant
             index <= fields@.len(),
             forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+            forall |i: int| 0 <= i < fields@.len() && (#[trigger] fields@[i]).stored is Some
+                ==> crate::rules::single_answer(equal, (fields@[i].expected, fields@[i].stored->Some_0)),
             forall |i: int| 0 <= i < index ==> mirrored_field_answer(#[trigger] fields@[i], projected, equal, true),
         decreases fields@.len() - index,
     ))]
@@ -279,7 +283,9 @@ pub fn reconcile_agent_id(id: &str) -> Option<&str> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |id: &'a str| #[trigger] shard_for.requires((id,)),
+    requires
+        forall |id: &'a str| #[trigger] shard_for.requires((id,)),
+        outer is Some ==> one_shard_answer(shard_for, outer->Some_0),
     ensures reconcile_sandbox_identity_result(outer, nested, shard, shard_for, result)
 ))]
 pub fn reconcile_sandbox_identity<'a, F: Fn(&'a str) -> u16>(

@@ -138,6 +138,13 @@ pub open spec fn reconcile_agent_id_result(id: &str, result: Option<&str>) -> bo
     }
 }
 
+/// The shard of this Sandbox has one answer.
+#[verifier::prophetic]
+pub open spec fn one_shard_answer<'a, F: Fn(&'a str) -> u16>(shard_for: F, id: &'a str) -> bool {
+    forall |one: u16, other: u16| #[trigger] shard_for.ensures((id,), one) && #[trigger] shard_for.ensures((id,), other)
+        ==> one == other
+}
+
 #[verifier::prophetic]
 pub open spec fn reconcile_sandbox_identity_result<'a, F: Fn(&'a str) -> u16>(
     outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F, result: Option<&str>,
