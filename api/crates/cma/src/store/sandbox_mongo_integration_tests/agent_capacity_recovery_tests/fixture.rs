@@ -88,9 +88,6 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     agent
         .validate_prerequisites(&worktree)
         .expect("valid recovery Agent prerequisites");
-    worktree
-        .validate_prerequisites(&workspace)
-        .expect("valid recovery Worktree prerequisites");
     workspace
         .validate_prerequisites(&sandbox)
         .expect("valid recovery Workspace prerequisites");
@@ -103,7 +100,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     assert_eq!(
         context.classify(&layer2_core::now_rfc3339()),
         layer2_core::sandbox::agent_capacity_recovery::CapacityRecoveryDisposition::EvidenceRequired,
-        "fixture must reach evidence admission"
+        "the retained Worktree and original Open must qualify for evidence admission"
     );
     enable_recovery(store, &agent).await;
     agent
@@ -133,26 +130,28 @@ pub(super) async fn enable_recovery(store: &MongoSandboxStore, agent: &Agent) {
     session.commit_transaction().await.unwrap();
 }
 
-// Adoption must prove the original Created row. The generic worker fixture
-// deliberately starts at ConversationOpened and cannot qualify this contract.
+// The numbered Ready fixture preserves the Created row written during admission.
 pub(in crate::store::sandbox_mongo_integration_tests) async fn ready_with_created(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> Agent {
-    let (_, worktree, claimed) = claimed_agent_work_fixture(store, suffix).await;
-    store
-        .append_agent_log(
-            &claimed.id,
-            NOW.into(),
-            AgentLogKind::Created {
-                workspace_id: claimed.workspace_id.clone(),
-                worktree_id: claimed.worktree_id.clone(),
-            },
-        )
+    let ready = ready_conversation_fixture(store, suffix).await;
+    let worktree = store
+        .get_worktree(&ready.worktree_id)
         .await
+        .unwrap()
         .unwrap();
-    let current = store.get_agent(&claimed.id).await.unwrap().unwrap();
-    ready_claimed(store, worktree, current, suffix).await
+    let original_open = ready
+        .work
+        .original_open
+        .as_ref()
+        .expect("numbered Ready receipt");
+    assert_eq!(
+        worktree.branch,
+        format!("cma/{}-{}", worktree.name, original_open.operation_id),
+        "the retained branch must name the original Open effect"
+    );
+    ready
 }
 
 pub(super) async fn ready_claimed(
