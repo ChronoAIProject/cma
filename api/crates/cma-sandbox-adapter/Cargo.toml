@@ -187,6 +187,44 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check exact provider identity, creator scope, adoption and inventory admission before a runtime is reused."
+items = [
+    "hosted_provider_identity",
+    "hosted_provider_identity::SANDBOX_METADATA", "hosted_provider_identity::CONTROL_PLANE_METADATA",
+    "hosted_provider_identity::ProviderIdentity",
+    "hosted_provider_identity::ProviderIdentity::sandbox_id", "hosted_provider_identity::ProviderIdentity::generation",
+    "hosted_provider_identity::ProviderIdentity::image_sha256", "hosted_provider_identity::ProviderIdentity::spec_fingerprint",
+    "hosted_provider_identity::ProviderIdentity::runtime_contract",
+    "hosted_provider_identity::ProviderInventoryRefusal",
+    "hosted_provider_identity::ProviderInventoryRefusal::Metadata",
+    "hosted_provider_identity::ProviderInventoryRefusal::Metadata::0",
+    "hosted_provider_identity::ProviderInventoryRefusal::Identity",
+    "hosted_provider_identity::ProviderInventoryRefusal::Lifecycle",
+    "hosted_provider_identity::ProviderAdoptionRefusal",
+    "hosted_provider_identity::ProviderAdoptionRefusal::Identity",
+    "hosted_provider_identity::ProviderAdoptionRefusal::NotRunning",
+    "hosted_provider_identity::select_adoption", "hosted_provider_identity::matching_sandbox",
+    "hosted_provider_identity::validate_sandbox_identity", "hosted_provider_identity::creator_inventory",
+    "hosted_provider_identity::provider_inventory",
+    "hosted_provider_identity_policy", "hosted_provider_identity_policy::ProviderIdentityRef",
+    "hosted_provider_identity_policy::ProviderIdentityRef::sandbox_id",
+    "hosted_provider_identity_policy::ProviderIdentityRef::generation",
+    "hosted_provider_identity_policy::ProviderIdentityRef::image_sha256",
+    "hosted_provider_identity_policy::ProviderIdentityRef::spec_fingerprint",
+    "hosted_provider_identity_policy::ProviderIdentityRef::runtime_contract",
+    "hosted_provider_identity_policy::provider_labels_match", "hosted_provider_identity_policy::provider_scope_matches",
+    "hosted_provider_identity_policy::provider_identities_match", "hosted_provider_identity_policy::provider_generations_match",
+    "hosted_provider_identity_policy::provider_candidate_count_allowed",
+    "hosted_provider_identity_policy::provider_inventory_row_unique",
+    "hosted_provider_identity_policy::provider_lifecycle_bytes_allowed",
+    "hosted_provider_identity_policy::provider_lifecycle_state_scalar_allowed",
+    "hosted_provider_identity_policy::provider_lifecycle_reason_length_allowed",
+    "hosted_provider_identity_policy::provider_lifecycle_reason_scalar_allowed",
+    "hosted_provider_identity_policy::provider_lifecycle_state_is_unknown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

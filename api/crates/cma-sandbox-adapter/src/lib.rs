@@ -167,3 +167,5 @@ pub use hosted::{acp_write as hosted_acp_write, acp_write_policy as hosted_acp_w
 pub use hosted::acp_open_reply_loss as hosted_acp_open_reply_loss;
 pub use hosted::acp_settings_support as hosted_acp_settings_support;
 pub use hosted::acp_declaration as hosted_acp_declaration;
+pub use hosted::provider_identity as hosted_provider_identity;
+pub use hosted::provider_identity_policy as hosted_provider_identity_policy;

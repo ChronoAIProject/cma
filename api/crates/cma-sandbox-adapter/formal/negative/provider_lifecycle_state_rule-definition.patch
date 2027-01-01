@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn provider_lifecycle_state_rule(trimmed: &str, result: bool) -> bool {
+-    result == (trimmed@.len() == 0)
++    result == (trimmed@.len() > 0)
+ }

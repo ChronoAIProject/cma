@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn provider_generation_matches_rule(observed: u64, expected: u64, result: bool) -> bool {
+-    result == (observed == expected)
++    result == (observed >= expected)
+ }

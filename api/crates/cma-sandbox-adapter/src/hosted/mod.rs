@@ -99,3 +99,5 @@ pub mod acp_write_policy;
 pub mod acp_open_reply_loss;
 pub mod acp_settings_support;
 pub mod acp_declaration;
+pub mod provider_identity;
+pub mod provider_identity_policy;

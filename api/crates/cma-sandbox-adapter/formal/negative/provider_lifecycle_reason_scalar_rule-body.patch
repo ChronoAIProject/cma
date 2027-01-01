@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -84,3 +84,3 @@
+     match scalar {
+-        '\n' | '\t' => true,
++        '\n' | '\t' | '\r' => true,
+         '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' => false,

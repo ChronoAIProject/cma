@@ -16,21 +16,14 @@ pub use cma_sandbox_adapter::codex_config::MODEL_PROXY_BASE_URL;
 pub const NYXID_PROXY_BASE_URL: &str = "http://127.0.0.2:9092";
 const MODEL_PROXY_BIND: &str = "127.0.0.1:9091";
 const NYXID_PROXY_BIND: &str = "127.0.0.2:9092";
-pub(super) const SANDBOX_METADATA: &str = "cma/sandbox";
+pub(super) use cma_sandbox_adapter::hosted_provider_identity::SANDBOX_METADATA;
 pub(super) const SPEC_FINGERPRINT_METADATA: &str = "cma/spec-sha256";
-pub(super) const CONTROL_PLANE_METADATA: &str = "cma/control-plane";
+pub(super) use cma_sandbox_adapter::hosted_provider_identity::CONTROL_PLANE_METADATA;
 pub(super) const RUNTIME_GENERATION_METADATA: &str = "cma/runtime-generation";
 pub(super) const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
 pub(super) const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ProviderIdentity {
-    pub sandbox_id: String,
-    pub generation: u64,
-    pub image_sha256: String,
-    pub spec_fingerprint: String,
-    pub runtime_contract: String,
-}
+pub(crate) use cma_sandbox_adapter::hosted_provider_identity::ProviderIdentity;
 
 /// Deployment-owned hosted runtime configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]

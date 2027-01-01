@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -73,3 +73,3 @@
+ pub fn provider_lifecycle_state_scalar_allowed(scalar: char) -> bool {
+-    !matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}')
++    !matches!(scalar, '\0'..='\u{1f}' | '\u{80}'..='\u{9f}')
+ }

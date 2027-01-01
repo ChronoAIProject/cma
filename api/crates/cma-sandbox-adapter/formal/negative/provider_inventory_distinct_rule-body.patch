@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    handle_inserted && matches!(generation_inserted, Some(true))
++    handle_inserted || matches!(generation_inserted, Some(true))
+ }

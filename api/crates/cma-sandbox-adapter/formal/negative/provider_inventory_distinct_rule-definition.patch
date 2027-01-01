@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    result == (handle_inserted && generation_inserted == Some(true))
++    result == (handle_inserted || generation_inserted == Some(true))
+ }

@@ -988,3 +988,6 @@ mod hosted_acp_declaration;
 
 #[path = "boundary/provider_model.rs"]
 mod provider_model;
+
+#[path = "boundary/provider_identity.rs"]
+mod provider_identity;

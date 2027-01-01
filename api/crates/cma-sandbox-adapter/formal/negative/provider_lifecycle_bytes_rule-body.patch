@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -68,3 +68,3 @@
+ pub fn provider_lifecycle_bytes_allowed(bytes: usize) -> bool {
+-    bytes <= 128
++    bytes < 128
+ }

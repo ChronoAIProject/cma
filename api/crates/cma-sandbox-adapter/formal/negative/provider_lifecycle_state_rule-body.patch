@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -92,3 +92,3 @@
+ pub fn provider_lifecycle_state_is_unknown(trimmed: &str) -> bool {
+-    trimmed.is_empty()
++    !trimmed.is_empty()
+ }

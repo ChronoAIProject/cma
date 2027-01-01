@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -29,3 +29,3 @@
+         && observed.spec_fingerprint@ == expected.spec_fingerprint@
+-        && observed.runtime_contract@ == expected.runtime_contract@)
++        )
+ }

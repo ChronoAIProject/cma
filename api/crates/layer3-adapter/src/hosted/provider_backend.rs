@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,9 +8,10 @@ use crate::ingress_budget::{
 };
 
 use super::deployment::{
-    provider_metadata_identity, provider_request_identity, ProviderIdentity,
-    CONTROL_PLANE_METADATA, SANDBOX_METADATA,
+    provider_metadata_identity, provider_request_identity, ProviderIdentity, CONTROL_PLANE_METADATA,
 };
+#[cfg(test)]
+use super::deployment::SANDBOX_METADATA;
 use super::{
     CheckpointArchiveStoreFactory, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
     ProviderHostedControlTransport,
@@ -21,7 +21,7 @@ use crate::provider::{
 };
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeLifecycle,
+    AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle,
     RuntimeObservation,
 };
 
@@ -415,7 +415,7 @@ impl super::CapacityRecoveryNativeTransport for ProviderHostedBackend {
     }
 }
 
-#[path = "provider_identity.rs"]
+#[path = "provider_identity_bridge.rs"]
 mod identity;
 use identity::*;
 

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn provider_generations_match(observed: u64, expected: u64) -> bool {
+-    observed == expected
++    observed >= expected
+ }

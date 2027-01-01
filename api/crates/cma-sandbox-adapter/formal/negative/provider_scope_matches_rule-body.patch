@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -33,3 +33,3 @@
+     provider_labels_match(sandbox, Some(expected_sandbox))
+-        && provider_labels_match(creator, expected_creator)
++        || provider_labels_match(creator, expected_creator)
+ }

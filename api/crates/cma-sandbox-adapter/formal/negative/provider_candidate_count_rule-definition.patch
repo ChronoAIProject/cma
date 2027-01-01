@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn provider_candidate_count_rule(count: usize, result: bool) -> bool {
+-    result == (count <= 1)
++    result == (count < 1)
+ }

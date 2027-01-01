@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy.rs
++++ b/src/hosted/provider_identity_policy.rs
+@@ -20,3 +20,3 @@
+         (Some(observed), Some(expected)) => observed == expected,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn provider_lifecycle_reason_length_rule(scalars: usize, result: bool) -> bool {
+-    result == (scalars <= 1_024)
++    result == (scalars < 1_024)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn provider_label_matches_rule(observed: Option<&str>, expected: Option<&str>, result: bool) -> bool {
+-    result == provider_label_observations_equal(observed, expected)
++    result == (provider_label_observations_equal(observed, expected) && observed.is_some())
+ }

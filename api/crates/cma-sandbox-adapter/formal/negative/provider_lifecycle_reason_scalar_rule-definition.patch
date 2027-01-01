@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -61,3 +61,3 @@
+     let code = scalar as u32;
+-    result == (code == 9 || code == 10 || (32 <= code < 127 || code >= 160))
++    result == (code == 9 || code == 10 || code == 13 || (32 <= code < 127 || code >= 160))
+ }

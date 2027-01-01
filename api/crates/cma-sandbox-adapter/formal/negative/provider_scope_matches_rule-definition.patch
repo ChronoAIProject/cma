@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -19,3 +19,3 @@
+     result == (provider_label_observations_equal(sandbox, Some(expected_sandbox))
+-        && provider_label_observations_equal(creator, expected_creator))
++        || provider_label_observations_equal(creator, expected_creator))
+ }

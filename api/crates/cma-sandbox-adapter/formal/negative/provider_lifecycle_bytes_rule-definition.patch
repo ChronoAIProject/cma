@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity_policy_spec.rs
++++ b/src/hosted/provider_identity_policy_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn provider_lifecycle_bytes_rule(bytes: usize, result: bool) -> bool {
+-    result == (bytes <= 128)
++    result == (bytes < 128)
+ }

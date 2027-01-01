@@ -6,13 +6,7 @@ use crate::hosted_identity_policy::{
     hosted_identity_label, hosted_runtime_mismatch, HostedRuntimeIdentity,
 };
 
-pub struct ProviderIdentityRef<'a> {
-    pub sandbox_id: &'a str,
-    pub generation: u64,
-    pub image_sha256: &'a str,
-    pub spec_fingerprint: &'a str,
-    pub runtime_contract: &'a str,
-}
+pub use super::provider_identity_policy::ProviderIdentityRef;
 
 // formal: core — Borrow the complete provider identity and return the checked first failure category. | hosted_identity_policy::hosted_runtime_mismatch
 pub fn exact_identity_predicate(
