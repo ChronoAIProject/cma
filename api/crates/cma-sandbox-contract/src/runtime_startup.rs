@@ -13,11 +13,22 @@ pub const START_LIMIT: u32 = 3;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-#[derive(Debug)]
 pub struct RuntimeStartupFailure {
     pub class: RuntimeStartupFailureClass,
     pub consecutive: u32,
     probe: Option<RuntimeStartupProbe>,
+}
+
+impl std::fmt::Debug for RuntimeStartupFailure {
+    // formal: no decision — Format the original three startup evidence fields.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeStartupFailure")
+            .field("class", &self.class)
+            .field("consecutive", &self.consecutive)
+            .field("probe", &self.probe)
+            .finish()
+    }
 }
 
 impl Clone for RuntimeStartupFailure {
