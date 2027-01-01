@@ -1,7 +1,7 @@
 //! Rename a mounted Agent File under the original mutation fence.
 
 use crate::file_rename_rules::{RenameRejection, file_rename_enabled, file_rename_rejection};
-use cma_runtime_wire::AgentFileRenameReceipt;
+use cma_runtime_wire::agent_filesystem::AgentFileRenameReceipt;
 use layer2_core::{
     AgentId, Caller,
     resource_access::CallerContext,

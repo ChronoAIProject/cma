@@ -1,7 +1,7 @@
 use super::{capability_kind, grant_fields, intent_fields, provider_outcome};
 use crate::effect_intent_identity::{EffectAuthority, EffectGrant};
 use crate::resource_effect_rules::ProviderOutcome;
-use cma_runtime_wire::resource_execution_protocol as wire;
+use layer3_adapter::resource_execution_protocol as wire;
 
 fn id(value: &str) -> wire::OpaqueId {
     wire::OpaqueId::new(value).unwrap()

@@ -156,7 +156,7 @@ async fn environment_background_capacity_and_timeout_release_are_bounded() {
         let mut next = agent();
         next.id = AgentId(format!("agent-{index}"));
         let mut tree = worktree();
-        tree.id = crate::WorktreeId(format!("tree-{index}"));
+        tree.id = layer2_core::WorktreeId(format!("tree-{index}"));
         tree.name = format!("wt-{}", index + 2);
         tree.path = format!("/home/cma/{}/.worktrees/{}", workspace().name, tree.name);
         tree.branch = format!("cma/{}", tree.name);
