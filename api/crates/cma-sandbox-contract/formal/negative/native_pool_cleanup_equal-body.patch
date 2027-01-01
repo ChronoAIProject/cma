@@ -1,0 +1,7 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -93,3 +93,3 @@
+         {
+-            return false;
++            return a.uid.as_str() != b.uid.as_str();
+         }

@@ -1,6 +1,37 @@
 use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
 
+use cma_runtime_wire::home_request_equality::native_pool_claim_equal;
+
 verus! {
+
+pub open spec fn cleanup_roster_prefix(
+    left: Seq<NativePoolMember>, right: Seq<NativePoolMember>, stop: int,
+) -> bool {
+    forall |i: int| 0 <= i < stop ==> {
+        let a = #[trigger] left[i];
+        let b = right[i];
+        &&& (a.name@, a.uid@) == (b.name@, b.uid@)
+        &&& match (&a.pvc_uid, &b.pvc_uid) {
+            (Some(x), Some(y)) => x@ == y@,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+pub open spec fn native_pool_cleanup_equal<Request: RetainedHomeRequest>(
+    prior: &NativePoolCleanup<Request>, observed: &NativePoolCleanup<Request>,
+) -> bool {
+    &&& prior.request.retained_request_equal(&observed.request)
+    &&& match (&prior.claim, &observed.claim) {
+        (Some(a), Some(b)) => native_pool_claim_equal(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+    &&& prior.members@.len() == observed.members@.len()
+    &&& cleanup_roster_prefix(prior.members@, observed.members@, prior.members@.len() as int)
+}
+
 
 pub open spec fn cleanup_member_identity(
     name: String,

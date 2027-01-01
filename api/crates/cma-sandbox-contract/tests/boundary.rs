@@ -3,13 +3,16 @@ mod boundary {
     mod decisions;
     mod errors;
     mod home_receipt;
+    mod home_snapshot_job;
     mod metrics_export;
     mod metrics_export_contract;
     mod metrics_selection;
     mod native_pool;
     mod raw_series_access;
+    mod retained_checkpoint_equality;
     mod values;
     mod wire_port;
+    mod workspace_prepare_observation;
 }
 
 #[path = "boundary/file_receiver_retry.rs"]
@@ -22,7 +25,6 @@ mod provider_connection_routes;
 mod file_read_scope;
 
 #[path = "boundary/workspace_prepare_observation.rs"]
-mod workspace_prepare_observation;
 
 #[path = "boundary/deliverable_output.rs"]
 mod deliverable_output;

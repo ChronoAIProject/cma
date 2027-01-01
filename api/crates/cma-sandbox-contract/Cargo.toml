@@ -87,6 +87,7 @@ items = [
     "native_pool::NativePoolMember::new",
     "native_pool::NativePoolMember::pvc_uid",
     "native_pool::NativePoolMember::uid",
+    "native_pool::same_native_pool_cleanup",
     "native_pool::unique_member_names",
     "native_pool::valid_cleanup_member",
     "native_pool::valid_cleanup_members",
@@ -123,7 +124,42 @@ items = [
     "home_finality",
     "home_finality::HomeCleanupScope",
     "home_finality::HomeCleanupScope::NamespacedClaim",
+    "home_snapshot_equality",
+    "home_snapshot_equality::same_snapshot_job",
+    "home_snapshot_equality::same_snapshot_view",
     "home_snapshot_job",
+    "home_snapshot_job::HomeSnapshotExportJobObservation",
+    "home_snapshot_job::HomeSnapshotExportJobObservation::phase",
+    "home_snapshot_job::HomeSnapshotExportJobObservation::receipt",
+    "home_snapshot_job::HomeSnapshotExportJobObservation::view",
+    "home_snapshot_job::HomeSnapshotExportJobReceipt",
+    "home_snapshot_job::HomeSnapshotExportJobReceipt::pod_generation",
+    "home_snapshot_job::HomeSnapshotExportJobReceipt::pod_reference",
+    "home_snapshot_job::HomeSnapshotExportJobReceipt::request_sha256",
+    "home_snapshot_job::HomeSnapshotExportJobReceipt::validate_for",
+    "home_snapshot_job::HomeSnapshotExportJobRequest",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::attempt",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::computed_sha256",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::export",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::image",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::validate",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::validate_image",
+    "home_snapshot_job::HomeSnapshotExportJobRequest::view",
+    "home_snapshot_job::HomeSnapshotJobPolicy",
+    "home_snapshot_job::HomeSnapshotJobPolicy::job_digest",
+    "home_snapshot_job::HomeSnapshotJobPolicy::validate_job",
+    "home_snapshot_job::HomeSnapshotJobPolicy::validate_job_image",
+    "home_snapshot_job::HomeSnapshotJobPolicy::validate_job_receipt",
+    "home_snapshot_job::HomeSnapshotJobPolicy::validate_view",
+    "home_snapshot_view",
+    "home_snapshot_view::HomeSnapshotViewObservation",
+    "home_snapshot_view::HomeSnapshotViewObservation::bound_volume",
+    "home_snapshot_view::HomeSnapshotViewObservation::receipt",
+    "home_snapshot_view::HomeSnapshotViewReceipt",
+    "home_snapshot_view::HomeSnapshotViewReceipt::request_sha256",
+    "home_snapshot_view::HomeSnapshotViewReceipt::validate_for",
+    "home_snapshot_view::HomeSnapshotViewReceipt::volume_generation",
+    "home_snapshot_view::HomeSnapshotViewReceipt::volume_reference",
     "home_snapshot_job::HomeSnapshotExportJobPhase",
     "home_snapshot_job::HomeSnapshotExportJobPhase::Exporting",
     "home_snapshot_job::HomeSnapshotExportJobPhase::Failed",
@@ -168,6 +204,7 @@ items = [
     "provider_selection::AgentProvider::Codex",
     "provider_selection::AgentProvider::connection_services",
     "provider_selection::AgentProvider::reserved_environment_names",
+    "provider_selection::AgentProvider::reserved_skill_array",
     "provider_selection::AgentProvider::reserved_skill_ids",
     "provider_selection::reserved_skill_values",
     "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
@@ -620,6 +657,11 @@ text = "Use cma-runtime-wire as the sole workspace dependency. Keep the identifi
 check = "callers"
 text = "layer3-adapter owns direct use and re-exports the existing adapter paths."
 crates = ["cma-platform", "cma-usage", "layer3-adapter"]
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The operation runner evaluates receiver handshakes from the recorded confirmation custody."
+crates = ["cma-operation-runner"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
