@@ -256,13 +256,14 @@ impl MongoSandboxStore {
             let resume = permit.action == RuntimeTransitionAction::Resume;
             let runtime_loss = expected.is_runtime_loss_revive(&ctx.lease);
             let has_evidence = stopped.is_some();
-            if resume_needs_workspace_stop(resume, runtime_loss, has_evidence, true)
-                && resume_needs_workspace_stop(resume, runtime_loss, has_evidence,
-                    crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
-                        self, &mut session, expected,
-                    ).await?,
-                )
-            {
+            let pinned = if resume && runtime_loss && !has_evidence {
+                crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                    self, &mut session, expected,
+                ).await?
+            } else {
+                false
+            };
+            if resume_needs_workspace_stop(resume, runtime_loss, has_evidence, pinned) {
                 return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
                     "Workspace predecessor observation is pending".into(),
                 )));

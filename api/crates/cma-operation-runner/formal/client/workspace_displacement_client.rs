@@ -45,10 +45,14 @@ pub proof fn workspace_displacement_has_one_answer(
 pub fn check_workspace_resume_stop() {
     let waits = resume_needs_workspace_stop(true, true, false, true);
     assert(waits); // checks workspace_resume_stop_rule with workspace_displacement_client::check_workspace_resume_stop in workspace_displacement::only_missing_stop_for_a_pinned_runtime_loss_resume_defers
-    assert(!resume_needs_workspace_stop(true, true, true, true));
-    assert(!resume_needs_workspace_stop(true, true, false, false));
-    assert(!resume_needs_workspace_stop(false, true, false, true));
-    assert(!resume_needs_workspace_stop(true, false, false, true));
+    let recorded = resume_needs_workspace_stop(true, true, true, true);
+    assert(!recorded);
+    let unpinned = resume_needs_workspace_stop(true, true, false, false);
+    assert(!unpinned);
+    let suspend = resume_needs_workspace_stop(false, true, false, true);
+    assert(!suspend);
+    let ordinary = resume_needs_workspace_stop(true, false, false, true);
+    assert(!ordinary);
 }
 
 }
