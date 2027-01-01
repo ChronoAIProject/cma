@@ -1,7 +1,7 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -80,3 +80,3 @@
-     pub open spec fn dispatched_pause_rule(ended: bool, configured: u128, wait: u128) -> bool {
--        wait == (if ended { 0 } else { configured as int })
+@@ -84,3 +84,3 @@
+     pub open spec fn dispatched_pause_rule(state: WorkState, configured: u128, wait: u128) -> bool {
+-        wait == (if state is Ended { 0 } else { configured as int })
 +        wait == (configured as int)
      }

@@ -1,0 +1,7 @@
+--- a/src/command_claim_request_spec.rs
++++ b/src/command_claim_request_spec.rs
+@@ -17,3 +17,3 @@
+     let valid_interval = match (start, end) {
+-        (Some(start), Some(end)) => 1 <= end as int - start as int <= 60,
++        (Some(start), Some(end)) => 1 <= end as int - start as int <= 61,
+         _ => false,

@@ -1,0 +1,8 @@
+--- a/src/command_ledger_error_spec.rs
++++ b/src/command_ledger_error_spec.rs
+@@ -14,3 +14,4 @@
+         CommandLedgerError::IdempotencyConflict => code@ == "agent_command_key_conflict"@,
+-        CommandLedgerError::Conflict | CommandLedgerError::KnownAborted => code@ == "agent_command_admission_conflict"@,
++        CommandLedgerError::Conflict => code@ == "agent_command_admission_conflict"@,
++        CommandLedgerError::KnownAborted => code@ == "response_control_busy"@,
+         CommandLedgerError::ControlBusy => code@ == "response_control_busy"@,

@@ -170,10 +170,10 @@ impl AgentCommandWorker {
         if let Some(ownership) = &self.ownership {
             for head in &heads {
                 let unowned = owners.unowned.contains(&head.agent_id);
-                let other_member = unowned
-                    && head.sandbox_id.as_ref().is_some_and(|parent| {
-                        ownership.defer_unowned_prompt(&head.agent_id, parent)
-                    });
+                // An Agent with an owner needs no question for another member.
+                let parent = head.sandbox_id.as_ref().filter(|_| unowned);
+                let other_member =
+                    parent.map(|parent| ownership.defer_unowned_prompt(&head.agent_id, parent));
                 if !idle_head_holds(turn_head(head), unowned, other_member) {
                     continue;
                 }

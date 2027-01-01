@@ -1,7 +1,7 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -76,3 +76,3 @@
-     pub open spec fn reconcile_again_rule(stale: bool, owned: bool, continued: bool, again: bool) -> bool {
--        again <==> stale && owned && continued
-+        again <==> stale && owned
+@@ -80,3 +80,3 @@
+     pub open spec fn reconcile_again_rule(end: ReconcileEnd, owned: bool, continued: bool, again: bool) -> bool {
+-        again <==> end is StaleClaim && owned && continued
++        again <==> !(end is Done) && owned && continued
      }

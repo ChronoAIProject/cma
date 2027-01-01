@@ -2,6 +2,7 @@
 //! identity together; it grants no permission to dispatch the runtime input.
 
 use cma_sandbox_domain::command_ledger::{replay_decision, ReplayDecision, ReplayIdentity};
+pub use cma_sandbox_domain::command_ledger_error::CommandLedgerError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -95,68 +96,6 @@ impl AdmittedAgentCommand {
 pub enum CommandReservationResult {
     Created(Box<AdmittedAgentCommand>),
     Existing(Box<AdmittedAgentCommand>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CommandLedgerError {
-    #[error(transparent)]
-    Budget(crate::budget::BudgetError),
-    #[error("owner budget is exhausted")]
-    OwnerBudgetExhausted { reset_at: u64 },
-    #[error("new work is temporarily paused; existing work continues")]
-    AdmissionPaused,
-    #[error("active session capacity is unavailable")]
-    SessionCapacityUnavailable,
-    #[error("Ask the owner to sign in or an authorized agent outside this Sandbox to answer.")]
-    ApprovalRequiresExternalCaller,
-    #[error("invalid command reservation")]
-    Invalid,
-    #[error("command authority or Agent is unavailable")]
-    NotFound,
-    #[error("command key was already used with different input")]
-    IdempotencyConflict,
-    #[error("Agent admission observation is stale")]
-    Conflict,
-    #[error("response control reservation is temporarily busy")]
-    ControlBusy,
-    /// The reservation transaction was explicitly aborted and its abort was
-    /// acknowledged before any commit could be sent. Callers may refresh the
-    /// observation within the original request's retry budget.
-    #[error("Agent admission reservation was conclusively aborted")]
-    KnownAborted,
-    #[error("command worker claim is stale")]
-    StaleClaim,
-    #[error("Agent cannot accept this command")]
-    NotAdmissible,
-    #[error("Agent command queue is full")]
-    QueueFull,
-    #[error("command ledger is corrupt")]
-    Corrupt,
-    #[error("command ledger is unavailable")]
-    Unavailable,
-}
-
-impl CommandLedgerError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Budget(reason) => reason.code(),
-            Self::OwnerBudgetExhausted { .. } => crate::budget::BudgetError::OwnerExhausted.code(),
-            Self::AdmissionPaused => "admission_paused",
-            Self::SessionCapacityUnavailable => "session_capacity_unavailable",
-            Self::ApprovalRequiresExternalCaller => "approval_requires_external_caller",
-            Self::Invalid => "invalid_agent_command",
-            Self::NotFound => "agent_not_found",
-            Self::IdempotencyConflict => "agent_command_key_conflict",
-            Self::Conflict => "agent_command_admission_conflict",
-            Self::ControlBusy => "response_control_busy",
-            Self::KnownAborted => "agent_command_admission_conflict",
-            Self::StaleClaim => "agent_command_claim_stale",
-            Self::NotAdmissible => "agent_command_not_admissible",
-            Self::QueueFull => "agent_command_queue_full",
-            Self::Corrupt => "agent_command_ledger_corrupt",
-            Self::Unavailable => "agent_command_ledger_unavailable",
-        }
-    }
 }
 
 pub fn command_key_digest(key: &str) -> Result<String, CommandLedgerError> {

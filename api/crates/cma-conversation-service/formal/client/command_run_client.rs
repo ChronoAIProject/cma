@@ -1,8 +1,9 @@
 use cma_conversation_service::agent_command_worker::run_rules::{
     claim_proof, dispatched_pause, found_command, funding_due, funding_pause, owner_needed, owner_step, preparable, prompt_waits,
-    readiness_report, reconcile_again, revival_proof, run_step, scanned_stop, OwnerState, OwnerStep, Proof, ProofUse,
-    Readiness, ReadinessReport, RunStep,
+    readiness_report, reconcile_again, revival_proof, run_step, scanned_stop, unseen_pause, FundingAnswer, OwnerState, OwnerStep,
+    Proof, ProofUse, Readiness, ReadinessReport, ReconcileEnd, RunStep,
 };
+use cma_conversation_service::agent_command_worker::pacing_rules::{Actor, Sender, Source};
 use cma_conversation_service::agent_command_worker::waiting_rules::{Waiting, WorkKind, WorkLease, WorkState};
 use vstd::prelude::*;
 
@@ -52,10 +53,11 @@ verus! {
         assert(without is Open && steady is AskLocal && busy is Defer && starting is Defer && late is Open && schedule is Open); // checks owner_step_rule with command_run_client::only_a_waiting_person_asks_the_owner_first in command_worker_rules::only_a_waiting_person_asks_the_owner_first
     }
 
-    pub fn a_prompt_needs_time_of_its_owner(message: bool) {
-        let short = prompt_waits(message, Some(false));
-        let enough = prompt_waits(message, Some(true));
-        let alone = prompt_waits(message, None);
+    pub fn a_prompt_needs_time_of_its_owner(actor: Actor, source: Source, message: bool) {
+        let message_sender = Sender { actor, source, message };
+        let short = prompt_waits(message_sender, Some(false));
+        let enough = prompt_waits(message_sender, Some(true));
+        let alone = prompt_waits(message_sender, None);
         assert(short == message && !enough && !alone); // checks prompt_waits_rule with command_run_client::a_prompt_needs_time_of_its_owner in command_worker_rules::a_prompt_needs_time_of_its_owner
     }
 
@@ -91,9 +93,16 @@ verus! {
     }
 
     pub fn open_money_is_looked_at_again(pause: u128) {
-        let open = funding_pause(true, pause);
-        let settled = funding_pause(false, pause);
-        assert(open == pause && settled == 0); // checks funding_pause_rule with command_run_client::open_money_is_looked_at_again in command_worker_rules::open_money_is_looked_at_again
+        let refused = funding_pause(FundingAnswer::Refused, pause);
+        let late = funding_pause(FundingAnswer::Late, pause);
+        let settled = funding_pause(FundingAnswer::Settled, pause);
+        assert(refused == pause && late == pause && settled == 0); // checks funding_pause_rule with command_run_client::open_money_is_looked_at_again in command_worker_rules::open_money_is_looked_at_again
+    }
+
+    pub fn an_unseen_command_may_still_hold_money(pause: u128) {
+        let funded = unseen_pause(true, pause);
+        let unfunded = unseen_pause(false, pause);
+        assert(funded == pause && unfunded == 0); // checks unseen_pause_rule with command_run_client::an_unseen_command_may_still_hold_money in command_worker_rules::an_unseen_command_may_still_hold_money
     }
 
     pub fn money_is_settled_after_a_dispatch_or_an_end(kind: WorkKind, lease: WorkLease) {
@@ -111,15 +120,17 @@ verus! {
     }
 
     pub fn only_a_stale_continuation_is_repeated(owned: bool) {
-        let continued = reconcile_again(true, owned, true);
-        let ordinary = reconcile_again(true, owned, false);
-        let current = reconcile_again(false, owned, true);
-        assert(continued == owned && !ordinary && !current); // checks reconcile_again_rule with command_run_client::only_a_stale_continuation_is_repeated in command_worker_rules::only_a_stale_continuation_is_repeated
+        let continued = reconcile_again(ReconcileEnd::StaleClaim, owned, true);
+        let ordinary = reconcile_again(ReconcileEnd::StaleClaim, owned, false);
+        let refused = reconcile_again(ReconcileEnd::Refused, owned, true);
+        let done = reconcile_again(ReconcileEnd::Done, owned, true);
+        assert(continued == owned && !ordinary && !refused && !done); // checks reconcile_again_rule with command_run_client::only_a_stale_continuation_is_repeated in command_worker_rules::only_a_stale_continuation_is_repeated
     }
 
     pub fn ended_work_is_not_checked_again(configured: u128) {
-        let open = dispatched_pause(false, configured);
-        let ended = dispatched_pause(true, configured);
-        assert(open == configured && ended == 0); // checks dispatched_pause_rule with command_run_client::ended_work_is_not_checked_again in command_worker_rules::ended_work_is_not_checked_again
+        let queued = dispatched_pause(WorkState::Queued, configured);
+        let running = dispatched_pause(WorkState::Running, configured);
+        let ended = dispatched_pause(WorkState::Ended, configured);
+        assert(queued == configured && running == configured && ended == 0); // checks dispatched_pause_rule with command_run_client::ended_work_is_not_checked_again in command_worker_rules::ended_work_is_not_checked_again
     }
 }

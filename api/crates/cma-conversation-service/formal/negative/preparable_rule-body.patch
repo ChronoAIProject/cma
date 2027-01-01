@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -138,3 +138,3 @@
+@@ -139,3 +139,3 @@
  pub fn preparable(work: Waiting, now: Option<u64>) -> bool {
 -    claimable(work, now) && !queue_ended(work.deadline, now)
 +    claimable(work, now)

@@ -14,15 +14,12 @@ impl WriteScope {
     // Avoid taking and releasing the same claim while a heartbeat is due.
     // formal: core — Say how long a message waits for the next heartbeat of its owner. | Agent ownership clock | Read whether the owner can still start a prompt. | agent_command_worker::run_rules::prompt_waits
     pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
-        let message = matches!(
-            candidate.receipt.envelope.command,
-            AgentCommand::Message { .. }
-        );
+        let sender = record::sender(&candidate.receipt.envelope);
         let can_start = match self {
             Self::Ledger => None,
             Self::Owned(owner) => Some(owner.can_start_prompt()),
         };
-        prompt_waits(message, can_start).then(|| {
+        prompt_waits(sender, can_start).then(|| {
             unclaimed_cooldown(
                 candidate,
                 Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS),
@@ -54,7 +51,7 @@ impl AgentCommandWorker {
     ) -> Result<Duration, CommandLedgerError> {
         let mut result = bounded(self.store.reconcile_command(id)).await;
         if reconcile_again(
-            matches!(result, Err(CommandLedgerError::StaleClaim)),
+            record::reconcile_end(&result),
             self.ownership.is_some(),
             command.receipt.envelope.continuation.is_some(),
         ) {

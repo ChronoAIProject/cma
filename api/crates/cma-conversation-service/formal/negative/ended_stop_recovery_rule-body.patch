@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules.rs
 +++ b/src/agent_command_worker/claim_rules.rs
 @@ -92,3 +92,2 @@
-         && sandbox_active
--        && agent_ready
+         && sandbox == "active"
+-        && agent == "ready"
          && matches!(last, LastOperation::Stop { blocks: true })

@@ -84,10 +84,11 @@ verus! {
 
     pub fn an_idle_agent_goes_to_its_preferred_member(agent: &str, other_member: bool) {
         let head = TurnHead { agent, state: HeadState::Live, generation: None, last_sequence: 9, active_turn: None };
-        let preferred = idle_head_holds(head, true, other_member);
-        let owned = idle_head_holds(head, false, other_member);
-        let working = idle_head_holds(TurnHead { active_turn: Some(3), ..head }, true, other_member);
-        let ended = idle_head_holds(TurnHead { state: HeadState::Ended, ..head }, true, other_member);
-        assert(preferred == other_member && !owned && !working && !ended); // checks idle_head_holds_rule with command_discovery_client::an_idle_agent_goes_to_its_preferred_member in command_worker_rules::an_idle_agent_goes_to_its_preferred_member
+        let preferred = idle_head_holds(head, true, Some(other_member));
+        let unknown = idle_head_holds(head, true, None);
+        let owned = idle_head_holds(head, false, Some(other_member));
+        let working = idle_head_holds(TurnHead { active_turn: Some(3), ..head }, true, Some(other_member));
+        let ended = idle_head_holds(TurnHead { state: HeadState::Ended, ..head }, true, Some(other_member));
+        assert(preferred == other_member && !unknown && !owned && !working && !ended); // checks idle_head_holds_rule with command_discovery_client::an_idle_agent_goes_to_its_preferred_member in command_worker_rules::an_idle_agent_goes_to_its_preferred_member
     }
 }

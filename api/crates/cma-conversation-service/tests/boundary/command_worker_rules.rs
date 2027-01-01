@@ -124,9 +124,14 @@ fn only_a_waiting_person_asks_the_owner_first() {
 #[test]
 fn a_prompt_needs_time_of_its_owner() {
     for message in YES_NO {
-        assert_eq!(prompt_waits(message, Some(false)), message);
-        assert!(!prompt_waits(message, Some(true)));
-        assert!(!prompt_waits(message, None));
+        let sender = Sender {
+            actor: Actor::Human,
+            source: Source::Api,
+            message,
+        };
+        assert_eq!(prompt_waits(sender, Some(false)), message);
+        assert!(!prompt_waits(sender, Some(true)));
+        assert!(!prompt_waits(sender, None));
     }
 }
 
@@ -183,8 +188,15 @@ fn a_slow_or_refused_check_is_reported() {
 
 #[test]
 fn open_money_is_looked_at_again() {
-    assert_eq!(funding_pause(true, 15), 15);
-    assert_eq!(funding_pause(false, 15), 0);
+    assert_eq!(funding_pause(FundingAnswer::Refused, 15), 15);
+    assert_eq!(funding_pause(FundingAnswer::Late, 15), 15);
+    assert_eq!(funding_pause(FundingAnswer::Settled, 15), 0);
+}
+
+#[test]
+fn an_unseen_command_may_still_hold_money() {
+    assert_eq!(unseen_pause(true, 15), 15);
+    assert_eq!(unseen_pause(false, 15), 0);
 }
 
 #[test]
@@ -209,20 +221,23 @@ fn only_agent_writes_need_the_owner() {
 
 #[test]
 fn only_a_stale_continuation_is_repeated() {
-    assert!(reconcile_again(true, true, true));
-    for (stale, owned, continued) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, false),
+    let stale = ReconcileEnd::StaleClaim;
+    assert!(reconcile_again(stale, true, true));
+    for (end, owned, continued) in [
+        (ReconcileEnd::Done, true, true),
+        (ReconcileEnd::Refused, true, true),
+        (stale, false, true),
+        (stale, true, false),
     ] {
-        assert!(!reconcile_again(stale, owned, continued));
+        assert!(!reconcile_again(end, owned, continued));
     }
 }
 
 #[test]
 fn ended_work_is_not_checked_again() {
-    assert_eq!(dispatched_pause(false, 7), 7);
-    assert_eq!(dispatched_pause(true, 7), 0);
+    assert_eq!(dispatched_pause(WorkState::Queued, 7), 7);
+    assert_eq!(dispatched_pause(WorkState::Running, 7), 7);
+    assert_eq!(dispatched_pause(WorkState::Ended, 7), 0);
 }
 
 #[test]
@@ -310,17 +325,22 @@ fn a_claim_follows_the_observed_command() {
 #[test]
 fn only_a_blocking_stop_is_retired() {
     let stop = LastOperation::Stop { blocks: true };
-    assert!(ended_stop_recovery(WorkKind::Followup, true, true, stop));
-    assert!(!ended_stop_recovery(WorkKind::Interrupt, true, true, stop));
-    assert!(!ended_stop_recovery(WorkKind::Other, true, true, stop));
-    assert!(!ended_stop_recovery(WorkKind::Followup, false, true, stop));
-    assert!(!ended_stop_recovery(WorkKind::Followup, true, false, stop));
+    let asks = |kind, sandbox, agent, last| ended_stop_recovery(kind, sandbox, agent, last);
+    assert!(asks(WorkKind::Followup, "active", "ready", stop));
+    assert!(!asks(WorkKind::Interrupt, "active", "ready", stop));
+    assert!(!asks(WorkKind::Other, "active", "ready", stop));
+    for other in ["", "paused", "Active", "ready"] {
+        assert!(!asks(WorkKind::Followup, other, "ready", stop));
+    }
+    for other in ["", "working", "Ready", "active"] {
+        assert!(!asks(WorkKind::Followup, "active", other, stop));
+    }
     for last in [
         LastOperation::Absent,
         LastOperation::Stop { blocks: false },
         LastOperation::Other { blocks: true },
     ] {
-        assert!(!ended_stop_recovery(WorkKind::Followup, true, true, last));
+        assert!(!asks(WorkKind::Followup, "active", "ready", last));
     }
 }
 
@@ -378,9 +398,32 @@ fn only_its_holder_ends_an_expired_stop() {
         lease: WorkLease::Until(Some(100)),
         ..waiting(WorkKind::Interrupt)
     };
-    assert!(expired_stop(stop, Some(100), true));
-    assert!(!expired_stop(stop, Some(100), false));
-    assert!(!expired_stop(stop, Some(99), true));
+    let own = HeldClaim {
+        agent: "agt_1",
+        command: "acmd_1",
+        holder: "worker",
+        fence: 7,
+    };
+    assert!(expired_stop(stop, Some(100), Some(own), own));
+    assert!(!expired_stop(stop, Some(99), Some(own), own));
+    assert!(!expired_stop(stop, Some(100), None, own));
+    for other in [
+        HeldClaim {
+            agent: "agt_2",
+            ..own
+        },
+        HeldClaim {
+            command: "acmd_2",
+            ..own
+        },
+        HeldClaim {
+            holder: "other",
+            ..own
+        },
+        HeldClaim { fence: 8, ..own },
+    ] {
+        assert!(!expired_stop(stop, Some(100), Some(other), own));
+    }
     for work in [
         Waiting {
             kind: WorkKind::Followup,
@@ -395,7 +438,7 @@ fn only_its_holder_ends_an_expired_stop() {
             ..stop
         },
     ] {
-        assert!(!expired_stop(work, Some(100), true));
+        assert!(!expired_stop(work, Some(100), Some(own), own));
     }
 }
 
@@ -422,10 +465,13 @@ fn an_attachment_wait_keeps_its_least_pause() {
             message,
             least: 5,
         };
-        assert_eq!(release_pause(true, true, paces), pause);
-        assert_eq!(release_pause(true, false, paces), 2);
+        let waits = Attempt::<u8>::RetryAttachment;
+        assert_eq!(release_pause(waits, true, paces), pause);
+        assert_eq!(release_pause(waits, false, paces), 2);
         for append in YES_NO {
-            assert_eq!(release_pause(false, append, paces), 0);
+            for free in [Attempt::Retry, Attempt::Finished, Attempt::Reject(1)] {
+                assert_eq!(release_pause(free, append, paces), 0);
+            }
         }
     }
 }
@@ -573,9 +619,10 @@ fn an_idle_agent_goes_to_its_preferred_member() {
             active_turn: None,
         };
         let live = state != HeadState::Ended;
-        assert_eq!(idle_head_holds(head, true, true), live);
-        assert!(!idle_head_holds(head, false, true));
-        assert!(!idle_head_holds(head, true, false));
+        assert_eq!(idle_head_holds(head, true, Some(true)), live);
+        assert!(!idle_head_holds(head, false, Some(true)));
+        assert!(!idle_head_holds(head, true, Some(false)));
+        assert!(!idle_head_holds(head, true, None));
         let active_turn = Some(3);
         assert!(!idle_head_holds(
             TurnHead {
@@ -583,7 +630,7 @@ fn an_idle_agent_goes_to_its_preferred_member() {
                 ..head
             },
             true,
-            true
+            Some(true)
         ));
     }
 }

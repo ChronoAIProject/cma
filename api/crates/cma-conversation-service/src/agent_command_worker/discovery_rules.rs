@@ -92,8 +92,11 @@ pub fn running_turn_holds(head: TurnHead<'_>, agent: &str, admitted_at: u64) -> 
         && head.last_sequence >= admitted_at
 }
 
-// Rule — The follow-ups of a live Agent without a turn and without an owner are left to the member that is preferred for its Sandbox, when that is another one.
+// Rule — The follow-ups of a live Agent without a turn and without an owner are left to the member that is preferred for its Sandbox, when that is known to be another one.
 #[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures idle_head_holds_rule(head, unowned, other_member, holds)))]
-pub fn idle_head_holds(head: TurnHead<'_>, unowned: bool, other_member: bool) -> bool {
-    !matches!(head.state, HeadState::Ended) && head.active_turn.is_none() && unowned && other_member
+pub fn idle_head_holds(head: TurnHead<'_>, unowned: bool, other_member: Option<bool>) -> bool {
+    !matches!(head.state, HeadState::Ended)
+        && head.active_turn.is_none()
+        && unowned
+        && matches!(other_member, Some(true))
 }

@@ -1,7 +1,7 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -173,3 +173,3 @@
-     if open {
--        pause
-+        0
-     } else {
+@@ -193,3 +193,3 @@
+     match answer {
+-        FundingAnswer::Settled => 0,
++        FundingAnswer::Settled => pause,
+         FundingAnswer::Refused | FundingAnswer::Late => pause,

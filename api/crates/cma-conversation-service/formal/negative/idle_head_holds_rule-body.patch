@@ -1,7 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -97,3 +97,3 @@
- pub fn idle_head_holds(head: TurnHead<'_>, unowned: bool, other_member: bool) -> bool {
--    !matches!(head.state, HeadState::Ended) && head.active_turn.is_none() && unowned && other_member
-+    !matches!(head.state, HeadState::Ended) && head.active_turn.is_none() && other_member
- }
+@@ -99,3 +99,2 @@
+         && head.active_turn.is_none()
+-        && unowned
+         && matches!(other_member, Some(true))

@@ -16,7 +16,7 @@ use cma_conversation_domain::recheck_pace::{
 // formal: core — Say when a dispatched command is checked again. | Record status | Read whether the status is final. | agent_command_worker::run_rules::dispatched_pause
 pub(super) fn recheck_delay(status: AgentResponseStatus, configured: Duration) -> Duration {
     pause(dispatched_pause(
-        status.is_terminal(),
+        record::work_state(status),
         configured.as_nanos(),
     ))
 }
