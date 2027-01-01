@@ -8,7 +8,7 @@ use super::control_correlation_policy::{
     hosted_resource_stall_valid,
     hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_base_matches,
     hosted_resource_operation_matches, hosted_resource_slot_matches, hosted_stop_receipt_matches,
-    hosted_transport_workspace_identity_matches, hosted_transport_workspace_source_matches,
+    hosted_workspace_receipt_admission, WorkspaceReceiptView,
     prepared_slot_workspace_matches, HostedReopenOutcome, HostedWorkspaceSource,
 };
 use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
@@ -16,7 +16,7 @@ use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_runtime_wire::{
     runtime_failure::WireValueError, runtime_ledger_maintenance::valid_sha256,
 };
-use super::reply_policy::{hosted_git_revision_id_valid, hosted_command_receipts_match};
+use super::reply_policy::hosted_command_receipts_match;
 use super::hosted_control_transport::{HostedMutation, HostedMutationReceipt};
 use crate::acp_session_validation::validate as validate_session;
 use crate::prepared_agent_resources::{validate_receipt, worktree_branch_operation};
@@ -253,10 +253,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
     }
 }
 
-// std::path::Path provides the absolute path observation.
-// Uses hosted_transport_workspace_identity_matches, hosted_git_revision_id_valid
-// and hosted_transport_workspace_source_matches on the original fields.
-// formal: open — Join the exact Workspace identity, absolute path, commit and source observation. | hosted::control_correlation_policy::hosted_workspace_receipt_admission
+// formal: core — Bind the actual Workspace identity, absolute-path observation and both commit fields together. | hosted::control_correlation_policy::hosted_workspace_receipt_admission
 fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspace) -> bool {
     let source = match &plan.source {
         cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => HostedWorkspaceSource::Snapshot,
@@ -267,11 +264,13 @@ fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspac
             HostedWorkspaceSource::None
         }
     };
-    hosted_transport_workspace_identity_matches(
-        &plan.workspace_id, &plan.name, &workspace.workspace_id, &workspace.name,
-    ) && std::path::Path::new(&workspace.path).is_absolute()
-        && hosted_git_revision_id_valid(workspace.resolved_commit.as_bytes())
-        && hosted_transport_workspace_source_matches(source, workspace.source_commit.as_deref())
+    hosted_workspace_receipt_admission(&plan.workspace_id, &plan.name, source, WorkspaceReceiptView {
+        id: &workspace.workspace_id,
+        name: &workspace.name,
+        resolved_commit: workspace.resolved_commit.as_bytes(),
+        source_commit: workspace.source_commit.as_deref(),
+        absolute_path: std::path::Path::new(&workspace.path).is_absolute(),
+    })
 }
 
 // std::path::Path supplies absolute path and component suffix observations.

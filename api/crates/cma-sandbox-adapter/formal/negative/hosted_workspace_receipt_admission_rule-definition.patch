@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -197,3 +197,3 @@
+ ) -> bool {
+-    valid <==> (hosted_transport_workspace_identity_rule(id, name, receipt.id, receipt.name, true)
++    valid ==> (hosted_transport_workspace_identity_rule(id, name, receipt.id, receipt.name, true)
+         && receipt.absolute_path

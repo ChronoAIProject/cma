@@ -191,4 +191,13 @@ pub open spec fn hosted_prepared_session_rule(requested: &str, observed: &str, s
         && exists|i: int| 0 <= i < 16 && (#[trigger] stream@[i]) != 0)
 }
 
+
+pub open spec fn hosted_workspace_receipt_admission_rule(
+    id: &str, name: &str, source: HostedWorkspaceSource<'_>, receipt: WorkspaceReceiptView<'_>, valid: bool,
+) -> bool {
+    valid <==> (hosted_transport_workspace_identity_rule(id, name, receipt.id, receipt.name, true)
+        && receipt.absolute_path
+        && hosted_git_revision_id_rule(receipt.resolved_commit@, true)
+        && hosted_transport_workspace_source_rule(source, receipt.source_commit, true))
+}
 }

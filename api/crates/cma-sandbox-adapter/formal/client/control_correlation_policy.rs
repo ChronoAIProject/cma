@@ -306,4 +306,15 @@ pub fn check_hosted_prepared_session(requested: &str, observed: &str, stream: &[
     assert(!empty);
 }
 
+
+pub fn check_hosted_workspace_receipt_admission(commit: &[u8])
+    requires cma_sandbox_adapter::hosted_reply_policy::hosted_git_revision_id_rule(commit@, true),
+{
+    let receipt = WorkspaceReceiptView { id: "ws", name: "main", resolved_commit: commit,
+        source_commit: Some("retained"), absolute_path: true };
+    let accepted = hosted_workspace_receipt_admission("ws", "main", HostedWorkspaceSource::PublicSnapshot("retained"), receipt);
+    let wrong_source = hosted_workspace_receipt_admission("ws", "main", HostedWorkspaceSource::PublicSnapshot("other"), receipt);
+    let relative = hosted_workspace_receipt_admission("ws", "main", HostedWorkspaceSource::PublicSnapshot("retained"), WorkspaceReceiptView { absolute_path: false, ..receipt });
+    assert(accepted && !wrong_source && !relative); // checks hosted_workspace_receipt_admission_rule with check_hosted_workspace_receipt_admission in control_correlation_policy::workspace_receipt_requires_all_original_observations
+}
 }

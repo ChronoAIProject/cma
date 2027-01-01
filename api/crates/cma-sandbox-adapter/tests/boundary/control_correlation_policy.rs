@@ -221,3 +221,17 @@ fn prepared_session_keeps_conversation_and_non_nil_stream() {
     assert!(!hosted_prepared_session_matches("a\nb", "a\nb", &stream));
     assert!(!hosted_prepared_session_matches("session", "session", &[0; 16]));
 }
+
+#[test]
+fn workspace_receipt_requires_all_original_observations() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::{hosted_workspace_receipt_admission, HostedWorkspaceSource, WorkspaceReceiptView};
+    let commit = [b'a'; 40];
+    let receipt = WorkspaceReceiptView { id: "ws", name: "main", resolved_commit: &commit, source_commit: Some("retained"), absolute_path: true };
+    let accepted = |receipt| hosted_workspace_receipt_admission("ws", "main", HostedWorkspaceSource::PublicSnapshot("retained"), receipt);
+    assert!(accepted(receipt));
+    assert!(!accepted(WorkspaceReceiptView { id: "other", ..receipt }));
+    assert!(!accepted(WorkspaceReceiptView { name: "other", ..receipt }));
+    assert!(!accepted(WorkspaceReceiptView { absolute_path: false, ..receipt }));
+    assert!(!accepted(WorkspaceReceiptView { source_commit: Some("other"), ..receipt }));
+    assert!(!accepted(WorkspaceReceiptView { resolved_commit: b"bad", ..receipt }));
+}

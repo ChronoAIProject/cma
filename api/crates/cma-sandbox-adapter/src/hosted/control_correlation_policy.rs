@@ -358,3 +358,24 @@ pub fn hosted_prepared_session_matches(requested: &str, observed: &str, stream: 
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceReceiptView<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub resolved_commit: &'a [u8],
+    pub source_commit: Option<&'a str>,
+    pub absolute_path: bool,
+}
+
+/// Bind a returned Workspace to the complete request and both commit observations.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_workspace_receipt_admission_rule(id, name, source, receipt, valid)))]
+pub fn hosted_workspace_receipt_admission(
+    id: &str, name: &str, source: HostedWorkspaceSource<'_>, receipt: WorkspaceReceiptView<'_>,
+) -> bool {
+    hosted_transport_workspace_identity_matches(id, name, receipt.id, receipt.name)
+        && receipt.absolute_path
+        && hosted_git_revision_id_valid(receipt.resolved_commit)
+        && hosted_transport_workspace_source_matches(source, receipt.source_commit)
+}
