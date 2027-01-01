@@ -32,6 +32,7 @@ pub mod runtime_output;
 pub mod runtime_output_ack_error;
 pub mod runtime_output_rules;
 pub mod runtime_output_update;
+pub mod terminal_observation;
 pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;
 pub mod conversation_observation;

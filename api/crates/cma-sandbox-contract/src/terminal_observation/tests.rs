@@ -1,8 +1,6 @@
 use super::*;
-use crate::{
-    PromptIdentity, PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate,
-    TurnStopReason,
-};
+use crate::conversation_output::{PromptResponse, TurnStopReason};
+use crate::{PromptIdentity, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
 use std::sync::Arc;
 
 #[test]

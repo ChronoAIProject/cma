@@ -17,10 +17,12 @@ http = "1"
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 similar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
@@ -34,6 +36,57 @@ side = "agent-manager"
 layer = "helper"
 role = "contract"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Correlate delivery stages with the exact terminal receipt or prompt and bound process-local observations."
+items = [
+    "terminal_observation",
+    "terminal_observation::Correlation",
+    "terminal_observation::Correlation::durable",
+    "terminal_observation::Correlation::retained_terminal",
+    "terminal_observation::Correlation::terminal",
+    "terminal_observation::Correlation::turn",
+    "terminal_observation::Details",
+    "terminal_observation::Details::confirmed",
+    "terminal_observation::Details::durable_cursor",
+    "terminal_observation::Details::last_retry",
+    "terminal_observation::Details::outcome",
+    "terminal_observation::Details::release_attempt",
+    "terminal_observation::Details::retries",
+    "terminal_observation::Details::started",
+    "terminal_observation::Details::turn",
+    "terminal_observation::Details::wait",
+    "terminal_observation::Observer",
+    "terminal_observation::Observer::record",
+    "terminal_observation::Outcome",
+    "terminal_observation::Outcome::Aborted",
+    "terminal_observation::Outcome::Conflict",
+    "terminal_observation::Outcome::IdentityChanged",
+    "terminal_observation::Outcome::Ok",
+    "terminal_observation::Outcome::OwnerChanged",
+    "terminal_observation::Outcome::Pending",
+    "terminal_observation::Outcome::TargetChanged",
+    "terminal_observation::Outcome::Unavailable",
+    "terminal_observation::Outcome::UnknownCommit",
+    "terminal_observation::Stage",
+    "terminal_observation::Stage::AcpTerminalReceived",
+    "terminal_observation::Stage::PrefixFlushFinished",
+    "terminal_observation::Stage::PrefixFlushStarted",
+    "terminal_observation::Stage::TerminalCommitResult",
+    "terminal_observation::Stage::TerminalDequeued",
+    "terminal_observation::Stage::TerminalRecordStarted",
+    "terminal_observation::Stage::TerminalRelayDequeued",
+    "terminal_observation::Stage::TerminalRelayEntered",
+    "terminal_observation::Stage::TerminalReleaseResult",
+    "terminal_observation::WaitMode",
+    "terminal_observation::WaitMode::Absent",
+    "terminal_observation::WaitMode::Fallback",
+    "terminal_observation::WaitMode::Head",
+    "terminal_observation::WaitMode::Shared",
+    "terminal_observation::active",
+    "terminal_observation::enable",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
