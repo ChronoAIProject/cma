@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy.rs
++++ b/src/hosted/native_http_telemetry_policy.rs
+@@ -23,3 +23,3 @@
+             Self::Reserve => "reserve",
+-            Self::Slots => "slots",
++            Self::Slots => "capacity",
+             Self::CachedConnections => "cached_connections",

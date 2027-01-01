@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy.rs
++++ b/src/hosted/native_http_telemetry_policy.rs
+@@ -45,3 +45,3 @@
+             Self::Retired => "retired",
+-            Self::Cancelled => "cancelled",
++            Self::Cancelled => "retired",
+         }

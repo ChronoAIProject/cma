@@ -20,11 +20,23 @@ pub(super) fn classify_failure(
     retryable: bool,
     install_skill: bool,
 ) -> AdapterError {
+    error_from_class(
+        hosted_failure_class(code, detail, retryable, install_skill),
+        code,
+        detail,
+    )
+}
+
+// formal: blocked — Convert the proved Hosted refusal category with its original details. | Layer 3 AdapterError | Preserve all original error variants and payloads. | hosted::reply::tests::classified_failure_preserves_exact_layer3_errors
+pub(super) fn error_from_class(
+    class: HostedFailureClass,
+    code: &str,
+    detail: &str,
+) -> AdapterError {
     let message = format!("{code}: {detail}");
     use crate::AgentSkillUpgradeRefusal as Skill;
     use HostedFailureClass as Class;
-
-    match hosted_failure_class(code, detail, retryable, install_skill) {
+    match class {
         Class::LedgerHold => AdapterError::RuntimeLedgerHold(message),
         Class::Unavailable => AdapterError::Unavailable(message),
         Class::IdentityConflict => AdapterError::OperationIdentityConflict(message),

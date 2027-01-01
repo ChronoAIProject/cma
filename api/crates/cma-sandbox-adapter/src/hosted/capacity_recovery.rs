@@ -1,37 +1,25 @@
 //! This path accepts only a dedicated native proof producer. There is no fallback
 //! to ordinary open/reconnect, context/settings replay or runtime replacement.
-use async_trait::async_trait;
+use std::future::Future;
 use tokio::sync::mpsc;
 
-use crate::agent_capacity_recovery::{
-    CapacityRecoveryConfirmation, CapacityRecoveryConnection, CapacityRecoveryError,
-    CapacityRecoveryRequest, CapacityRecoveryResult,
+use super::provider_capacity_policy::required_native_capacity_transport;
+use cma_runtime_wire::agent_capacity_recovery::{
+    CapacityRecoveryConfirmation, CapacityRecoveryRequest, CapacityRecoveryResult,
 };
-use crate::{ConversationChannel, ConversationUpdate};
 
-/// Implemented by a backend that can fence and inspect the retained native
-/// process, attach it without input, and bind its output boundary atomically.
-/// Unsupported retained runtimes must refuse; no state may be inferred from the
-/// caller's expected active turn, a successful socket attach or an open receipt.
-#[async_trait]
-pub trait CapacityRecoveryNativeTransport: Send + Sync {
-    async fn reattach_existing(
-        &self,
-        request: &CapacityRecoveryRequest,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> CapacityRecoveryResult<(ConversationChannel, CapacityRecoveryConfirmation)>;
-}
-
-pub(super) async fn reattach(
-    transport: Option<&dyn CapacityRecoveryNativeTransport>,
+// formal: blocked — Validate the original request and invoke only the selected native producer once. | Wire request validation and native async transport | Preserve the original request error before transport selection, call required_native_capacity_transport and forward its selected producer's result unchanged. | hosted_capacity_recovery::native_driver_refuses_before_dispatch_and_invokes_once
+pub async fn reattach<Transport, Channel, Update, Invoke, Reply>(
+    transport: Option<Transport>,
     request: &CapacityRecoveryRequest,
-    updates: mpsc::Sender<ConversationUpdate>,
-) -> CapacityRecoveryResult<CapacityRecoveryConnection> {
+    updates: mpsc::Sender<Update>,
+    invoke: Invoke,
+) -> CapacityRecoveryResult<(Channel, CapacityRecoveryConfirmation)>
+where
+    Invoke: FnOnce(Transport, mpsc::Sender<Update>) -> Reply,
+    Reply: Future<Output = CapacityRecoveryResult<(Channel, CapacityRecoveryConfirmation)>>,
+{
     request.validate()?;
-    let transport = transport.ok_or(CapacityRecoveryError::Unsupported)?;
-    let (channel, confirmation) = transport.reattach_existing(request, updates).await?;
-    CapacityRecoveryConnection::verified(request, channel, confirmation)
+    let transport = required_native_capacity_transport(transport)?;
+    invoke(transport, updates).await
 }
-
-#[cfg(test)]
-mod tests;

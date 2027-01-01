@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy.rs
++++ b/src/hosted/native_http_telemetry_policy.rs
+@@ -52,3 +52,3 @@
+ pub fn pool_metric_role(native: bool) -> &'static str {
+-    if native { "native" } else { "retained_provider" }
++    if native { "retained_provider" } else { "native" }
+ }

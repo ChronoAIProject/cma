@@ -1,0 +1,7 @@
+--- a/src/provider_finality/validation.rs
++++ b/src/provider_finality/validation.rs
+@@ -74,3 +74,3 @@
+ ) -> Result<(), &'static str> {
+-    provision?;
++    let _ = provision;
+     if !identifier(operation)

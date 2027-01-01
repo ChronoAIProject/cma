@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_attachment_scan.rs
++++ b/src/hosted/provider_attachment_scan.rs
+@@ -17,3 +17,3 @@
+     while index < orders.len() {
+-        if orders[index] == Some(false) {
++        if orders[index] == Some(true) {
+             return false;

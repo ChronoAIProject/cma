@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy.rs
++++ b/src/hosted/provider_http_policy.rs
+@@ -68,3 +68,3 @@
+     use MutationFailureRoute::*;
+-    if !mutation_failure_status_allowed(status) || tag != "failure" || retryable != (status == 503)
++    if !mutation_failure_status_allowed(status) || retryable != (status == 503)
+     {

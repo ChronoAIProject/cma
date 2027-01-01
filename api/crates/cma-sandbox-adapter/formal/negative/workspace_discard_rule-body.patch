@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy.rs
++++ b/src/hosted/provider_http_policy.rs
+@@ -107,3 +107,3 @@
+         && expected.2 == observed.2
+-        && expected.3 == observed.3
++        && expected.3 <= observed.3
+ }

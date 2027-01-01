@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    result <==> stream != 0 && (expected is None || expected == Some(stream))
++    result <==> stream != 0
+         && acknowledged as int + 1 == first as int && acknowledged <= observed

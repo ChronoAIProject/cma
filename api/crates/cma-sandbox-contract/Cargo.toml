@@ -24,6 +24,47 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Match the provider handle to the recorded Sandbox incarnation."
+items = [
+    "provider_finality",
+    "provider_finality::RuntimeFinalityReceipt",
+    "provider_finality::RuntimeFinalityReceipt::absent_owned_pods_list_version",
+    "provider_finality::RuntimeFinalityReceipt::absent_runtime_list_version",
+    "provider_finality::RuntimeFinalityReceipt::delete_operation_id",
+    "provider_finality::RuntimeFinalityReceipt::delete_resource_version",
+    "provider_finality::RuntimeFinalityReceipt::delete_response_sha256",
+    "provider_finality::RuntimeFinalityReceipt::new",
+    "provider_finality::RuntimeFinalityReceipt::original",
+    "provider_finality::RuntimeFinalityReceipt::validate",
+    "provider_finality::RuntimeProviderIncarnation",
+    "provider_finality::RuntimeProviderIncarnation::binding_resource_version",
+    "provider_finality::RuntimeProviderIncarnation::identity_sha256",
+    "provider_finality::RuntimeProviderIncarnation::generation",
+    "provider_finality::RuntimeProviderIncarnation::name",
+    "provider_finality::RuntimeProviderIncarnation::namespace",
+    "provider_finality::RuntimeProviderIncarnation::new",
+    "provider_finality::RuntimeProviderIncarnation::scope",
+    "provider_finality::RuntimeProviderIncarnation::set_binding_resource_version",
+    "provider_finality::RuntimeProviderIncarnation::uid",
+    "provider_finality::RuntimeProviderIncarnation::validate",
+    "provider_finality::RuntimeProvisionReceipt",
+    "provider_finality::RuntimeProvisionReceipt::handle",
+    "provider_finality::RuntimeProvisionReceipt::incarnation",
+    "provider_finality::RuntimeProvisionReceipt::new",
+    "provider_finality::RuntimeProvisionReceipt::operation_id",
+    "provider_finality::RuntimeProvisionReceipt::pre_dispatch_list_version",
+    "provider_finality::RuntimeProvisionReceipt::provider_response_sha256",
+    "provider_finality::RuntimeProvisionReceipt::request_sha256",
+    "provider_finality::RuntimeProvisionReceipt::validate",
+    "provider_finality::provider_handle_matches",
+    "provider_finality::validation",
+    "provider_finality::validation::check_finality",
+    "provider_finality::validation::check_incarnation",
+    "provider_finality::validation::check_provision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Describe controller allocation, verified home observations, retention, and removal outcomes."
 items = [
     "agent_sandbox",
@@ -506,3 +547,15 @@ instead = ["layer3-adapter", "layer2-core"]
 check = "person"
 text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
 instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the original allocation and owned-Pod absence observations."
+items = [
+    "runtime_retirement",
+    "runtime_retirement::RuntimeAllocationAbsence",
+    "runtime_retirement::RuntimeAllocationAbsence::new",
+    "runtime_retirement::RuntimeAllocationAbsence::observation_versions",
+    "runtime_retirement::RuntimeAllocationAbsence::original",
+]

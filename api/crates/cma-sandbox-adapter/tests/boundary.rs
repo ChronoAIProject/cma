@@ -1062,3 +1062,30 @@ mod permanent_custody;
 
 #[path = "boundary/provider_http.rs"]
 mod provider_http;
+
+#[path = "boundary/provider_reclaimer.rs"]
+mod provider_reclaimer;
+
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;
+
+#[path = "boundary/provider_address_policy.rs"]
+mod provider_address_policy;
+
+#[path = "boundary/hosted_capacity_recovery.rs"]
+mod hosted_capacity_recovery;
+
+#[path = "boundary/provider_attachment_scan.rs"]
+mod provider_attachment_scan;
+
+#[path = "boundary/provider_endpoint.rs"]
+mod provider_endpoint;
+
+#[path = "boundary/retained_attachment_ready.rs"]
+mod retained_attachment_ready;
+
+#[path = "boundary/provider_control_http.rs"]
+mod provider_control_http;
+
+#[path = "boundary/native_http_telemetry.rs"]
+mod native_http_telemetry;

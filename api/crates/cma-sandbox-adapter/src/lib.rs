@@ -29,53 +29,16 @@ pub use codex::{config as codex_config, config_policy as codex_config_policy};
 mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
-mod provider {
-    pub mod client;
-    pub mod client_policy;
-    pub mod response_policy;
-    pub mod runtime_dispatch_policy;
-    pub mod home_snapshot_identity;
-    pub mod home_snapshots;
-    pub mod home_snapshot_capture_progress;
-    pub mod home_snapshot_identity_policy;
-    pub mod home_volume_identity;
-    pub mod home_volume_identity_policy;
-    pub mod home_volume_store_policy;
-    pub mod home_volumes;
-    pub mod home_snapshot_view_identity;
-    pub mod home_snapshot_views;
-    pub mod home_view_lifecycle_policy;
-    pub mod home_snapshot_view_policy;
-    pub mod home_snapshot_jobs;
-    pub mod home_export_job_release_policy;
-    pub mod home_snapshot_job_cleanup;
-    pub mod home_export_observation_policy;
-    pub mod home_export_transfer_policy;
-    pub mod home_snapshot_job_transfer;
-    pub mod home_export_job_shape;
-    pub mod home_export_phase;
-    pub mod home_export_pod_identity;
-    mod home_export_pod_projection;
-    pub mod home_snapshot_job_identity;
-    pub mod home_creation_policy;
-    pub mod home_delete_policy;
-    pub mod home_finality_receipts;
-    pub mod home_export_job_name;
-    pub mod home_inventory;
-    pub mod home_inventory_policy;
-    pub mod home_native_recovery;
-    pub mod home_native_recovery_policy;
-    pub mod home_original_claim;
-    pub mod home_snapshot_job_manifest;
-    pub mod metadata;
-    pub mod model;
-    pub mod model_policy;
-    pub mod volume_policy;
-    pub mod volumes;
-}
+mod provider;
 pub use provider::{
     client as provider_client, client_policy as provider_client_policy,
+    reclaimer as provider_reclaimer,
+    reclaimer_refresh as provider_reclaimer_refresh,
     response_policy as provider_response_policy,
+    reclaimer_capture_scope as provider_reclaimer_capture_scope,
+    reclaimer_capture_fields as provider_reclaimer_capture_fields,
+    reclaimer_delete_failure as provider_reclaimer_delete_failure,
+    reclaimer_confirmation as provider_reclaimer_confirmation,
     runtime_dispatch_policy,
     home_snapshot_identity, home_snapshot_identity_policy,
     home_snapshots, home_snapshot_capture_progress,
@@ -224,3 +187,22 @@ mod sandbox_metrics;
 pub use sandbox_metrics::{monitoring_transport, monitoring_transport_policy};
 
 pub use agent_sandbox::{suspend_handoff, suspend_handoff_policy, suspension_patch, suspension_policy, suspension_wait};
+
+pub use hosted::{sandbox_owner, sandbox_owner_policy};
+
+pub use hosted::provider_address_policy as hosted_provider_address_policy;
+
+pub use hosted::capacity_recovery as hosted_capacity_recovery;
+
+pub use hosted::provider_attachment_scan as hosted_provider_attachment_scan;
+
+pub use hosted::{provider_endpoint as hosted_provider_endpoint, provider_endpoint_policy as hosted_provider_endpoint_policy};
+
+pub use hosted::hosted_control_transport as hosted_control_values;
+pub use hosted_control_values::{attachment_ready as hosted_attachment_ready,
+    attachment_ready_policy as hosted_attachment_ready_policy};
+
+pub use hosted::{provider_http as hosted_provider_http, provider_http_policy as hosted_provider_http_policy};
+
+pub use hosted::{native_http_lane as hosted_native_http_lane, native_http_telemetry as hosted_native_http_telemetry,
+    native_http_telemetry_policy as hosted_native_http_telemetry_policy};

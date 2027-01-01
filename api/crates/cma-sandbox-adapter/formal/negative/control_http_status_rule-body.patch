@@ -1,0 +1,8 @@
+--- a/src/hosted/provider_http_policy.rs
++++ b/src/hosted/provider_http_policy.rs
+@@ -34,3 +34,4 @@
+         200..=299 => ControlStatus::Success,
+-        429 | 500..=599 => ControlStatus::Unavailable,
++        429 => ControlStatus::Rejected,
++        500..=599 => ControlStatus::Unavailable,
+         _ => ControlStatus::Rejected,

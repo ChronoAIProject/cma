@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -134,3 +134,3 @@
+         NativeRequest::Mutation => (true, false),
+-        NativeRequest::StopOrPurge => (true, true),
++        NativeRequest::StopOrPurge => (true, false),
+     }

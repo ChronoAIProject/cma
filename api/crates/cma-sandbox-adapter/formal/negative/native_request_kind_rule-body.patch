@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -53,3 +53,3 @@
+     match route {
+-        Some(ProviderMutationRoute::Stop | ProviderMutationRoute::PurgeSlot(_)) => NativeRequest::StopOrPurge,
++        Some(ProviderMutationRoute::Stop | ProviderMutationRoute::PurgeSlot(_)) => NativeRequest::Mutation,
+         _ => NativeRequest::Mutation,

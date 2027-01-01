@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    if stream == 0 || matches!(expected, Some(value) if value != stream) {
++    if stream == 0 {
+         return false;

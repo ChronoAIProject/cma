@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn pinned_ready_stream_rule(held: u128, reported: u128, result: bool) -> bool {
+-    result <==> held == reported
++    result <==> held != reported
+ }

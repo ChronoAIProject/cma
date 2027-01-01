@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy_spec.rs
++++ b/src/hosted/provider_http_policy_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn mutation_failure_status_rule(status: u16, allowed: bool) -> bool {
+-    allowed <==> status == 400 || status == 503
++    allowed <==> status == 400 || status == 503 || status == 409
+ }

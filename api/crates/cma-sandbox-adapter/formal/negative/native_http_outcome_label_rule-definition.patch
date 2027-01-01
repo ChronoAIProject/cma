@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy_spec.rs
++++ b/src/hosted/native_http_telemetry_policy_spec.rs
+@@ -28,3 +28,3 @@
+         Outcome::Retired => "retired"@,
+-        Outcome::Cancelled => "cancelled"@,
++        Outcome::Cancelled => "retired"@,
+     }

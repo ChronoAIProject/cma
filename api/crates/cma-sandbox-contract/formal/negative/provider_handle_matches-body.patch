@@ -1,0 +1,7 @@
+--- a/src/provider_finality.rs
++++ b/src/provider_finality.rs
+@@ -37,3 +37,3 @@
+         && image_bytes_match_at(handle_bytes, prefix.len(), name_bytes)
+-        && handle_bytes[separator] == b':'
++        && handle_bytes[separator] == b'.'
+         && image_bytes_match_at(handle_bytes, uid_start, uid_bytes)

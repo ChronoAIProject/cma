@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -141,3 +141,3 @@
+     match (secure, websocket) {
+-        (true, true) => "wss",
++        (true, true) => "ws",
+         (false, true) => "ws",

@@ -1,0 +1,8 @@
+--- a/src/provider/reclaimer_capture_scope_spec.rs
++++ b/src/provider/reclaimer_capture_scope_spec.rs
+@@ -11,4 +11,3 @@
+ ) -> bool {
+-    let scope = reclaimer_label_equals(observed_name, target.0)
+-        && reclaimer_label_equals(observed_namespace, target.1);
++    let scope = reclaimer_label_equals(observed_name, target.0);
+     let provider = labels is Some && reclaimer_label_equals(labels->Some_0.sandbox, target.0);

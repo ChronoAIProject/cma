@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy_spec.rs
++++ b/src/hosted/provider_http_policy_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn mutation_http_failure_rule(status: u16, tag: &str, code: &str, detail: &str, retryable: bool, install_skill: bool, checkout: Option<&str>, route: MutationFailureRoute) -> bool {
+-    if !(status == 400 || status == 503) || tag@ != "failure"@ || retryable != (status == 503) {
++    if !(status == 400 || status == 503) || retryable != (status == 503) {
+         route == MutationFailureRoute::None

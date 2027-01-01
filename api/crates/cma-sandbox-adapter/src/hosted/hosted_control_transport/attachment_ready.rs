@@ -1,35 +1,15 @@
-use super::{current_attachment_identity, pin_attachment_stream};
-use crate::AdapterError;
+use super::attachment_ready_policy::{
+    retained_ready_evidence_allowed, retained_ready_text_allowed,
+};
+use cma_runtime_wire::{
+    agent_capacity_recovery::RetainedOutputBoundary, runtime_failure::WireValueError,
+};
 
-pub(in crate::hosted) fn validate_attachment_ready(
-    declaration: tokio_tungstenite::tungstenite::Message,
-    validate_ready: impl FnOnce(
-        tokio_tungstenite::tungstenite::Message,
-    ) -> crate::Result<Option<uuid::Uuid>>,
-) -> crate::Result<(Option<uuid::Uuid>, Option<u64>)> {
-    let boundary = current_attachment_identity()
-        .map(|identity| validated_retained_boundary(&declaration, identity.stream_id))
-        .transpose()?;
-    let stream = validate_ready(declaration)?;
-    if let Some((confirmed_stream, first_cursor)) = boundary {
-        if stream != Some(confirmed_stream) {
-            return Err(AdapterError::Rejected(
-                "runtime Ready changed the retained output stream".into(),
-            ));
-        }
-        pin_attachment_stream(confirmed_stream)?;
-        return Ok((stream, Some(first_cursor - 1)));
-    }
-    Ok((stream, None))
-}
-
-pub(in crate::hosted) fn validated_retained_boundary(
-    declaration: &tokio_tungstenite::tungstenite::Message,
+// formal: blocked — Decode and validate exact retained Ready evidence. | Serde JSON and UUID decoding | Pass the actual Text length, stream, cursor and digest to the proved retained Ready rules. | retained_attachment_ready::real_ready_decode_checks_stream_digest_and_all_cursor_edges
+pub fn validated_retained_boundary(
+    text: Option<&str>,
     expected_stream: Option<uuid::Uuid>,
-) -> crate::Result<(uuid::Uuid, u64)> {
-    use crate::agent_capacity_recovery::RetainedOutputBoundary;
-    use tokio_tungstenite::tungstenite::Message;
-
+) -> Result<(uuid::Uuid, u64), WireValueError> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct ReadyEvidence {
@@ -44,30 +24,23 @@ pub(in crate::hosted) fn validated_retained_boundary(
     }
 
     let invalid =
-        || AdapterError::Rejected("runtime Ready has invalid retained output evidence".into());
-    let Message::Text(text) = declaration else {
-        return Err(invalid());
-    };
-    if text.len() > 4096 {
+        || WireValueError::Rejected("runtime Ready has invalid retained output evidence".into());
+    if !retained_ready_text_allowed(text.map(str::len)) {
         return Err(invalid());
     }
+    let text = text.ok_or_else(invalid)?;
     let ready: ReadyEvidence = serde_json::from_str(text).map_err(|_| invalid())?;
     let evidence = ready.reattached_output;
     let boundary = evidence.boundary;
     let stream = uuid::Uuid::parse_str(&boundary.stream_id).map_err(|_| invalid())?;
-    let valid_digest = match boundary.acknowledged_through {
-        0 => evidence.acknowledged_payload_sha256.is_none(),
-        _ => evidence
-            .acknowledged_payload_sha256
-            .as_deref()
-            .is_some_and(super::super::reply::valid_sha256),
-    };
-    if stream.is_nil()
-        || expected_stream.is_some_and(|expected| expected != stream)
-        || boundary.acknowledged_through.checked_add(1) != Some(boundary.first_retained)
-        || boundary.acknowledged_through > boundary.observed_through
-        || !valid_digest
-    {
+    if !retained_ready_evidence_allowed(
+        stream.as_u128(),
+        expected_stream.map(|stream| stream.as_u128()),
+        boundary.acknowledged_through,
+        boundary.first_retained,
+        boundary.observed_through,
+        evidence.acknowledged_payload_sha256.as_deref(),
+    ) {
         return Err(invalid());
     }
     Ok((stream, boundary.first_retained))

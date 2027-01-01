@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_delete_failure.rs
++++ b/src/provider/reclaimer_delete_failure.rs
+@@ -30,3 +30,3 @@
+         Some((_, reason)) if reason == NOT_FOUND_REASON => ReclaimerDeleteFailure::ConfirmedAbsent,
+-        Some((code, _)) if code == CONFLICT_STATUS && attempt < allowed_attempts.saturating_sub(1) => {
++        Some((code, _)) if code == CONFLICT_STATUS && attempt <= allowed_attempts.saturating_sub(1) => {
+             ReclaimerDeleteFailure::Refresh

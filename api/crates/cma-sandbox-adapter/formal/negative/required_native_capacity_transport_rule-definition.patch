@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy_spec.rs
++++ b/src/hosted/provider_capacity_policy_spec.rs
+@@ -50,3 +50,3 @@
+         Some(native) => result == Ok(native),
+-        None => result == Err(CapacityRecoveryError::Unsupported),
++        None => result == Err(CapacityRecoveryError::Unavailable),
+     }

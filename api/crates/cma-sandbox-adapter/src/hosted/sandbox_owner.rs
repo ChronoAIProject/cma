@@ -1,10 +1,41 @@
 use std::future::Future;
 
-use crate::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxTransportOwner, SANDBOX_OWNER_HEADER,
 };
-use crate::wire::v4::RuntimeIdentity;
-use crate::{AdapterError, RuntimeHandle};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_runtime_wire::runtime_failure::WireValueError;
+use cma_runtime_wire::wire::v4::RuntimeIdentity;
+
+use super::sandbox_owner_policy::{
+    sandbox_owner_identity_matches, sandbox_owner_scope_matches, SandboxOwnerIdentity,
+};
+
+#[derive(Debug)]
+pub enum SandboxOwnerError {
+    Revoked,
+    Invalid(WireValueError),
+}
+
+impl From<WireValueError> for SandboxOwnerError {
+    // formal: no decision — Retain the original Wire refusal.
+    fn from(error: WireValueError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+type Result<T> = std::result::Result<T, SandboxOwnerError>;
+
+// formal: no decision — Borrow the actual handle and all four receiver identity fields.
+fn identity<'a>(handle: &'a RuntimeHandle, runtime: &'a RuntimeIdentity) -> SandboxOwnerIdentity<'a> {
+    SandboxOwnerIdentity {
+        handle: handle.as_str(),
+        sandbox: &runtime.sandbox_id,
+        generation: runtime.generation,
+        home: &runtime.home_identity,
+        boot: &runtime.boot_id,
+    }
+}
 
 struct AcknowledgedSandboxOwner {
     handle: RuntimeHandle,
@@ -16,6 +47,7 @@ tokio::task_local! {
 }
 
 /// Run a Sandbox effect using the acknowledgement from the selected receiver.
+// formal: blocked — Scope the unchanged acknowledgement to this task. | Tokio task-local and caller future | Retain the exact handle and acknowledgement for the original effect. | hosted::sandbox_owner::tests::slotless_owner_header_keeps_the_acknowledged_handle_and_generation
 pub async fn with_acknowledged_sandbox_owner<F: Future>(
     handle: &RuntimeHandle,
     acknowledgement: &SandboxOwnerAcknowledgement,
@@ -33,23 +65,28 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
 }
 
 /// Keep the receiver's warm connection available while its effect runs.
-pub(super) fn has_sandbox_owner_scope(handle: &RuntimeHandle) -> bool {
+// formal: blocked — Read the actual task-local owner scope. | Tokio task-local | Use sandbox_owner_scope_matches on presence and the original handle. | hosted::sandbox_owner::tests::slotless_owner_header_keeps_the_acknowledged_handle_and_generation
+pub fn has_sandbox_owner_scope(handle: &RuntimeHandle) -> bool {
     SANDBOX_OWNER
-        .try_with(|scope| &scope.handle == handle)
-        .unwrap_or(false)
+        .try_with(|scope| sandbox_owner_scope_matches(handle.as_str(), Some(scope.handle.as_str())))
+        .unwrap_or_else(|_| sandbox_owner_scope_matches(handle.as_str(), None))
 }
 
 /// The acknowledged Sandbox owner for this exact handle and runtime, if scoped.
 #[doc(hidden)]
+// formal: blocked — Qualify the scope before exposing an acknowledged owner. | Tokio task-local and Wire owner validation | Apply sandbox_owner_identity_matches to the original five fields before validating the token. | hosted::sandbox_owner::tests::slotless_owner_header_keeps_the_acknowledged_handle_and_generation
 pub fn matching_sandbox_owner(
     handle: &RuntimeHandle,
     runtime: &RuntimeIdentity,
-) -> crate::Result<Option<SandboxTransportOwner>> {
+) -> Result<Option<SandboxTransportOwner>> {
     SANDBOX_OWNER
         .try_with(|scope| {
             let owner = &scope.acknowledgement.owner;
-            if &scope.handle != handle || &owner.runtime != runtime {
-                return Err(AdapterError::AccessRevoked);
+            if !sandbox_owner_identity_matches(
+                identity(&scope.handle, &owner.runtime),
+                identity(handle, runtime),
+            ) {
+                return Err(SandboxOwnerError::Revoked);
             }
             owner.validate()?;
             Ok(owner.clone())
@@ -58,14 +95,15 @@ pub fn matching_sandbox_owner(
         .transpose()
 }
 
-pub(super) fn sandbox_owner_header(
+// formal: blocked — Encode a qualified owner in the original sensitive header. | Wire owner encoder and HTTP HeaderValue | Propagate invalid ownership and return no header for absent scope. | hosted::sandbox_owner::tests::slotless_owner_header_keeps_the_acknowledged_handle_and_generation
+pub fn sandbox_owner_header(
     handle: &RuntimeHandle,
     runtime: &RuntimeIdentity,
-) -> crate::Result<Option<(&'static str, http::HeaderValue)>> {
+) -> Result<Option<(&'static str, http::HeaderValue)>> {
     matching_sandbox_owner(handle, runtime)?
         .map(|owner| {
             let mut header = http::HeaderValue::from_str(&owner.header()?)
-                .map_err(|_| AdapterError::AccessRevoked)?;
+                .map_err(|_| SandboxOwnerError::Revoked)?;
             header.set_sensitive(true);
             Ok((SANDBOX_OWNER_HEADER, header))
         })
@@ -75,7 +113,7 @@ pub(super) fn sandbox_owner_header(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::owner_protocol::OWNER_PROTOCOL_VERSION;
+    use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 
     #[tokio::test]
     async fn slotless_owner_header_keeps_the_acknowledged_handle_and_generation() {
@@ -110,19 +148,19 @@ mod tests {
             );
             assert!(matches!(
                 sandbox_owner_header(&RuntimeHandle::new("runtime-2"), &runtime),
-                Err(AdapterError::AccessRevoked)
+                Err(SandboxOwnerError::Revoked)
             ));
             let mut successor = runtime.clone();
             successor.generation += 1;
             assert!(matches!(
                 sandbox_owner_header(&handle, &successor),
-                Err(AdapterError::AccessRevoked)
+                Err(SandboxOwnerError::Revoked)
             ));
             let mut replaced = runtime.clone();
             replaced.boot_id = "boot-2".into();
             assert!(matches!(
                 matching_sandbox_owner(&handle, &replaced),
-                Err(AdapterError::AccessRevoked)
+                Err(SandboxOwnerError::Revoked)
             ));
         })
         .await;
@@ -135,7 +173,7 @@ mod tests {
         with_acknowledged_sandbox_owner(&handle, &malformed, async {
             assert!(matches!(
                 matching_sandbox_owner(&handle, &runtime),
-                Err(AdapterError::Rejected(message)) if message == "invalid Sandbox transport ownership token"
+                Err(SandboxOwnerError::Invalid(WireValueError::Rejected(message))) if message == "invalid Sandbox transport ownership token"
             ));
         })
         .await;

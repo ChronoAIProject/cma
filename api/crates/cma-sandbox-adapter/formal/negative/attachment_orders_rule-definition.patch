@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_attachment_scan_spec.rs
++++ b/src/hosted/provider_attachment_scan_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn attachment_orders_rule(orders: Seq<Option<bool>>, allowed: bool) -> bool {
+-    !allowed <==> exists |i: int| 0 <= i < orders.len() && #[trigger] orders[i] == Some(false)
++    !allowed <==> exists |i: int| 0 <= i < orders.len() && #[trigger] orders[i] == Some(true)
+ }

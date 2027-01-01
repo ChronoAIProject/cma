@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy_spec.rs
++++ b/src/hosted/provider_endpoint_policy_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn endpoint_receiver_rule<T, Direct>(native: Option<T>, direct: Direct, selected: Result<T, Direct>) -> bool {
+-    selected == match native { Some(value) => Ok(value), None => Err(direct) }
++    selected == match native { Some(value) => Err(direct), None => Err(direct) }
+ }

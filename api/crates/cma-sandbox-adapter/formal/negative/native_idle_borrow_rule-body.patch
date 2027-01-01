@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_lane.rs
++++ b/src/hosted/native_http_lane.rs
+@@ -25,3 +25,3 @@
+             | (Self::Ownership, Self::Status | Self::Control) => true,
+-            (Self::Control | Self::Status, Self::Ownership) => !renewal_active,
++            (Self::Control | Self::Status, Self::Ownership) => true,
+             _ => false,

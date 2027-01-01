@@ -5,7 +5,7 @@ include!("runtime_startup_policy_spec.rs");
 
 use serde::{Deserialize, Serialize};
 
-mod image_matching;
+pub(crate) mod image_matching;
 use image_matching::image_bytes_match_at;
 
 /// Provider evidence to freeze with a retained transition's domain admission.

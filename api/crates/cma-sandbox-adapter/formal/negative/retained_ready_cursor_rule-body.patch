@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy.rs
+@@ -35,3 +35,3 @@
+ pub fn retained_ready_cursor(confirmed: u128, observed: Option<u128>, first: u64) -> Option<u64> {
+-    if observed == Some(confirmed) {
++    if observed.is_some() {
+         first.checked_sub(1)

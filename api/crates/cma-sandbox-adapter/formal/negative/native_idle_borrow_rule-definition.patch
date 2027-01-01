@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_lane_spec.rs
++++ b/src/hosted/native_http_lane_spec.rs
+@@ -5,3 +5,3 @@
+         || (left is Ownership && (right is Control || right is Status))
+-        || (!renewal && (left is Control || left is Status) && right is Ownership)
++        || ((left is Control || left is Status) && right is Ownership)
+ }

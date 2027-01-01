@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -124,3 +124,3 @@
+     match native {
+-        Some(value) => Ok(value),
++        Some(value) => Err(direct),
+         None => Err(direct),

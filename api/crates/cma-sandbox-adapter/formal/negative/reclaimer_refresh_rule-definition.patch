@@ -1,0 +1,6 @@
+--- a/src/provider/reclaimer_refresh_spec.rs
++++ b/src/provider/reclaimer_refresh_spec.rs
+@@ -14,3 +14,2 @@
+         && export_shape_matches_rule(original_shape, current_shape, true)
+-        && spec_equal
+     )

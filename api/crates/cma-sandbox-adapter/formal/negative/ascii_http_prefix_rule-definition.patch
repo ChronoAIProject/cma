@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy_spec.rs
++++ b/src/hosted/provider_endpoint_policy_spec.rs
+@@ -42,3 +42,3 @@
+     equal <==> prefix.len() <= bytes.len()
+-        && forall |i: int| 0 <= i < prefix.len() ==> ascii_http_byte(#[trigger] bytes[i], prefix[i])
++        && forall |i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i]
+ }

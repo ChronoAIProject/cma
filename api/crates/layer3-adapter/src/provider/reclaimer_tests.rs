@@ -306,6 +306,70 @@ async fn delete_never_retries_permission_errors_or_unbounded_conflicts() {
 }
 
 #[tokio::test]
+async fn delete_uses_the_kubernetes_reason_when_code_and_reason_disagree() {
+    for (code, reason, expected) in [
+        (409, "NotFound", Ok(())),
+        (
+            404,
+            "Forbidden",
+            Err(ProviderError::Rejected {
+                status: 404,
+                detail: "delete BatchSandbox with identity preconditions: Forbidden".into(),
+            }),
+        ),
+    ] {
+        let (status, mut reply) = status(code);
+        reply["reason"] = json!(reason);
+        reply["message"] = json!(reason);
+        let fixture = serve(vec![(200, object("11")), (status, reply)]).await;
+        let captured = fixture
+            .reclaimer
+            .capture(&RuntimeHandle::new(HANDLE))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), fixture.reclaimer.delete(captured))
+                .await
+                .expect("delete finishes without a second provider request"),
+            expected,
+        );
+        let requests = fixture.finish().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            deletion_preconditions(&requests),
+            vec![json!({ "uid": "captured-uid", "resourceVersion": "11" })],
+        );
+    }
+}
+
+#[tokio::test]
+async fn delete_polls_the_original_uid_before_accepting_named_absence() {
+    let fixture = serve(vec![
+        (200, object("11")),
+        status(200),
+        (200, object("12")),
+        status(404),
+    ])
+    .await;
+    let captured = fixture
+        .reclaimer
+        .capture(&RuntimeHandle::new(HANDLE))
+        .await
+        .unwrap()
+        .unwrap();
+    fixture.reclaimer.delete(captured).await.unwrap();
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 4);
+    assert!(requests[2].starts_with("GET "));
+    assert!(requests[3].starts_with("GET "));
+    assert_eq!(
+        deletion_preconditions(&requests),
+        vec![json!({ "uid": "captured-uid", "resourceVersion": "11" })],
+    );
+}
+
+#[tokio::test]
 async fn delete_accepts_only_kubernetes_confirmed_absence() {
     for replies in [
         vec![(200, object("11")), status(200), status(404)],

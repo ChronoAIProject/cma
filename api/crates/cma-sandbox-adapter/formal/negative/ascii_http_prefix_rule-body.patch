@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -95,3 +95,3 @@
+         let lower = if b'A' <= original && original <= b'Z' { original + 32 } else { original };
+-        if lower != prefix[index] {
++        if original != prefix[index] {
+             return false;

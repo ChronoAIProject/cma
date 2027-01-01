@@ -1,7 +1,7 @@
 use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
 use cma_sandbox_adapter::provider_capacity_policy::{
     body_chunk_fits, capacity_proof_status_result, declared_body_fits, native_recycle_proof,
-    proof_status, use_native_capacity_transport, ProofStatus,
+    proof_status, required_native_capacity_transport, use_native_capacity_transport, ProofStatus,
 };
 use vstd::prelude::*;
 
@@ -84,6 +84,12 @@ pub fn check_native_capacity_transport(binding: Option<&u32>) {
     let bound = use_native_capacity_transport(Some(&12u32));
     let unbound = use_native_capacity_transport(None::<&u32>);
     assert(actual == (binding is Some) && bound && !unbound); // checks native_capacity_transport_rule with hosted_capacity_proof::check_native_capacity_transport in hosted_capacity_proof::native_capacity_transport_and_recycle_follow_the_original_evidence
+}
+
+pub fn required_transport() {
+    let present = required_native_capacity_transport(Some(31u64));
+    let absent = required_native_capacity_transport(None::<u64>);
+    assert(present == Ok(31) && absent == Err(CapacityRecoveryError::Unsupported)); // checks required_native_capacity_transport_rule with hosted_capacity_proof::required_transport in hosted_capacity_recovery::native_driver_refuses_before_dispatch_and_invokes_once
 }
 
 }

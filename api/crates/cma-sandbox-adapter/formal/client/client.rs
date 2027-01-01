@@ -625,3 +625,23 @@ mod custody_key;
 mod custody_readback;
 
 mod provider_http;
+mod reclaimer_capture_scope;
+mod reclaimer_capture_fields;
+mod reclaimer_delete_failure;
+mod reclaimer_confirmation;
+
+mod sandbox_owner;
+
+mod reclaimer_refresh;
+
+mod provider_address_policy;
+
+mod provider_attachment_scan;
+
+mod provider_endpoint_policy;
+
+mod retained_attachment_ready;
+
+mod provider_control_http;
+
+mod native_http_telemetry;

@@ -1,0 +1,7 @@
+--- a/src/provider_finality/validation.rs
++++ b/src/provider_finality/validation.rs
+@@ -22,3 +22,3 @@
+ ) -> Result<(), &'static str> {
+-    if !digest(scope) {
++    if !digest(identity) {
+         return Err("home provider scope is invalid");
