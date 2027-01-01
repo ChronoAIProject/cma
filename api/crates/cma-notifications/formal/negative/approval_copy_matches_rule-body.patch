@@ -1,9 +1,7 @@
 --- a/src/triggers/resource_copy.rs
 +++ b/src/triggers/resource_copy.rs
-@@ -58,5 +58,5 @@
-                         approval_copy_same_request(cause, #[trigger] pending@[i]));
+@@ -61,3 +61,3 @@
                  }
 -                return true;
 +                return index == 0;
              }
-         }

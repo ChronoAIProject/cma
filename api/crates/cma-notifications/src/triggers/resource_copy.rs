@@ -39,30 +39,32 @@ pub fn approval_copy_owned(subject: &str, observed: Option<(&str, bool)>) -> boo
 // Rule — Match the typed cause against every pending request before revealing any Agent copy.
 #[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures approval_copy_matches_rule(cause, pending@, matched)))]
 pub fn approval_copy_matches(cause: Option<&str>, pending: &[Option<&str>]) -> bool {
-    let Some(cause) = cause else {
+    let Some(request) = cause else {
         return false;
     };
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         index <= pending@.len(),
-        forall |i: int| 0 <= i < index ==> !approval_copy_same_request(cause, #[trigger] pending@[i]),
+        cause == Some(request),
+        forall |i: int| 0 <= i < index ==> !approval_copy_same_request(request, #[trigger] pending@[i]),
         decreases pending@.len() - index,
     ))]
     while index < pending.len() {
         if let Some(id) = pending[index] {
-            if id == cause {
+            if id == request {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
-                    assert(approval_copy_same_request(cause, pending@[index as int]));
+                    assert(approval_copy_same_request(request, pending@[index as int]));
                     assert(exists |i: int| 0 <= i < pending@.len() &&
-                        approval_copy_same_request(cause, #[trigger] pending@[i]));
+                        approval_copy_same_request(request, #[trigger] pending@[i]));
+                    assert(approval_copy_matches_rule(cause, pending@, true));
                 }
                 return true;
             }
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(!approval_copy_same_request(cause, pending@[index as int]));
+            assert(!approval_copy_same_request(request, pending@[index as int]));
         }
         index += 1;
     }
