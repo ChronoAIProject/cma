@@ -511,6 +511,14 @@ async fn a_prepared_agent_is_taken_only_unused() {
     }
     assert!(must_be_unused(ReuseMode::Prepared));
     assert!(!must_be_unused(ReuseMode::Requested) && !must_be_unused(ReuseMode::Filled));
+    for (mode, used, turned_away) in [
+        (ReuseMode::Prepared, true, true),
+        (ReuseMode::Prepared, false, false),
+        (ReuseMode::Requested, true, false),
+        (ReuseMode::Filled, true, false),
+    ] {
+        assert_eq!(turns_used_away(mode, used), turned_away);
+    }
 }
 
 #[tokio::test]

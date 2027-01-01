@@ -242,7 +242,7 @@ async fn executing_parent(
     Ok(parent)
 }
 
-// formal: core — Read the Workspace of an execution that no cleanup holds. | MongoDB driver | The transaction that starts an execution raises the fence of the Workspace, and every other one only reads both marks. Also decided by agent_access_requests::worker_rules::exactly_one_match. | trigger_first_messages::execution::rules::is_held_by_cleanup
+// formal: core — Read the Workspace of an execution that no cleanup holds. | MongoDB driver | The transaction that starts an execution raises the fence of the Workspace, and every one then reads both marks. Also decided by agent_access_requests::worker_rules::exactly_one_match. | trigger_first_messages::execution::rules::is_held_by_cleanup
 async fn open_workspace(
     rows: ExecutionRows<'_>,
     agent: &Agent,
@@ -271,8 +271,7 @@ async fn open_workspace(
     let row = find(&workspaces, id, session).await?;
     let row = row.ok_or(SandboxStoreError::NotFound)?;
     let (admission, execution) = (WORKSPACE_CLEANUP, CLEANUP_EXECUTION);
-    if !write_fence && is_held_by_cleanup(row.contains_key(admission), row.contains_key(execution))
-    {
+    if is_held_by_cleanup(row.contains_key(admission), row.contains_key(execution)) {
         return Err(SandboxStoreError::Conflict);
     }
     read_workspace(&row)

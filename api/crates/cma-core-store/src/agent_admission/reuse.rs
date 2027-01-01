@@ -39,7 +39,7 @@ use crate::{
 pub mod rules;
 use rules::{
     advances_parents, binding_version, message_step, must_be_unused, needs_binding, reuse_mode,
-    ReuseMode, ReuseOrigin,
+    turns_used_away, ReuseMode, ReuseOrigin,
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
@@ -158,7 +158,7 @@ pub async fn reuse<A: Sync, P: ReadPort>(
     Ok(Some(reuse_receipt(creation, recorded)))
 }
 
-// formal: core — Select the newest Agent that this request may take over, and prove its log. | MongoDB driver and Layer 2 admission | Hold the Workspace before the search and the Agent before its use is read, so that a cleanup waits for this transaction or ends it. An earlier binding, an owner message and an admitted command each count as use. Also decided by agent_access_requests::worker_rules::exactly_one_match. | agent_admission::reuse::rules::must_be_unused
+// formal: core — Select the newest Agent that this request may take over, and prove its log. | MongoDB driver and Layer 2 admission | Hold the Workspace before the search and the Agent before its use is read, so that a cleanup waits for this transaction or ends it. An earlier binding, an owner message and an admitted command each count as use. Also decided by agent_access_requests::worker_rules::exactly_one_match and agent_admission::reuse::rules::must_be_unused. | agent_admission::reuse::rules::turns_used_away
 async fn select<A: Sync, P: ReadPort>(
     work: &ReuseWork<'_, A, P>,
     request: ReuseRequest<'_>,
@@ -204,15 +204,19 @@ async fn select<A: Sync, P: ReadPort>(
         return Ok(None);
     }
     hold_agent(rows.agents, &agent, scope.session()).await?;
-    let unused = must_be_unused(mode);
     let of_agent = doc! {"agent_id": agent.id.as_str()};
-    if unused && has_row(rows.reuse_bindings, of_agent.clone(), scope.session()).await? {
+    let bound = if must_be_unused(mode) {
+        has_row(rows.reuse_bindings, of_agent.clone(), scope.session()).await?
+    } else {
+        false
+    };
+    if turns_used_away(mode, bound) {
         return Ok(None);
     }
     admission.materialize(workspace)?;
     let history = Box::pin(History::read(work.log, &agent, &row, scope)).await?;
     let has_input = history.has_input || has_row(rows.commands, of_agent, scope.session()).await?;
-    if unused && has_input {
+    if turns_used_away(mode, has_input) {
         return Ok(None);
     }
     Ok(Some(Selected {
