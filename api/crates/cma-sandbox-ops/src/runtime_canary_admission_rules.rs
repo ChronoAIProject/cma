@@ -63,3 +63,43 @@ pub fn runtime_canary_dispatch(
         RuntimeCanaryRedemption::Retained(id) => RuntimeCanaryDispatch::ResumeThenSchedule(id),
     }
 }
+
+// Rule — Fresh admission requires enabled writes and the exact configured owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_owner_rule(enabled, owners, owner, result)))]
+pub fn runtime_canary_owner(enabled: bool, owners: &[&str], owner: &str) -> bool {
+    enabled && crate::outbox_debt_write_rules::debt_lease_text(owners, owner)
+}
+
+// Rule — Return the first original position with the exact requested release key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_release_index_rule(keys, requested, result)))]
+pub fn runtime_canary_release_index(keys: &[&str], requested: &str) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= keys.len(),
+        forall|j: int| 0 <= j < i ==> (#[trigger] keys@[j])@ != requested@,
+        decreases keys.len() - i,
+    ))]
+    while i < keys.len() {
+        if keys[i] == requested {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+// Rule — Return a release for an admitted owner with a matching catalog entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_release_rule(enabled, owners, owner, keys, requested, result)))]
+pub fn runtime_canary_release(
+    enabled: bool,
+    owners: &[&str],
+    owner: &str,
+    keys: &[&str],
+    requested: &str,
+) -> Option<usize> {
+    if runtime_canary_owner(enabled, owners, owner) {
+        runtime_canary_release_index(keys, requested)
+    } else {
+        None
+    }
+}

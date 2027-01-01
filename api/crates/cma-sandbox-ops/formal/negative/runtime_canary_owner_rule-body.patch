@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -69,2 +69,2 @@
+ pub fn runtime_canary_owner(enabled: bool, owners: &[&str], owner: &str) -> bool {
+-    enabled && crate::outbox_debt_write_rules::debt_lease_text(owners, owner)
++    enabled || crate::outbox_debt_write_rules::debt_lease_text(owners, owner)

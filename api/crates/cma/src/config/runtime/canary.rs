@@ -75,8 +75,40 @@ impl Catalog {
         Ok(Self(releases))
     }
 
+    // formal: blocked — Return the catalog row at the proved first matching position. | configured Catalog | cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release_index | lifecycle_validation::canary_catalog_selects_the_first_exact_release_key
     pub(crate) fn release(&self, key: &str) -> Option<&Release> {
-        self.0.iter().find(|release| release.release_key == key)
+        let keys = self.release_keys();
+        let index = cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release_index(
+            &keys, key,
+        )?;
+        self.0.get(index)
+    }
+
+    // formal: blocked — Use the original catalog order and exact owner scope to choose a fresh release. | configured Catalog and WriteScope | cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release | lifecycle_validation::canary_catalog_refuses_release_without_original_scope
+    pub(crate) fn fresh_release(
+        &self,
+        scope: &WriteScope,
+        owner: &layer2_core::SubjectId,
+        key: &str,
+    ) -> Option<&Release> {
+        let owners = scope.owner_ids();
+        let keys = self.release_keys();
+        let index = cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release(
+            scope.enabled,
+            &owners,
+            owner.as_str(),
+            &keys,
+            key,
+        )?;
+        self.0.get(index)
+    }
+
+    // formal: no decision — Project release keys in the configuration's original order.
+    fn release_keys(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .map(|release| release.release_key.as_str())
+            .collect()
     }
 
     pub(crate) fn fingerprint(&self) -> Result<String, String> {
@@ -274,8 +306,18 @@ impl WriteScope {
         Ok(Self { enabled, owners })
     }
 
+    // formal: blocked — Read the canonical owner set through the proved exact owner rule. | WriteScope BTreeSet | cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_owner | lifecycle_validation::canary_scope_admits_only_the_exact_configured_owner
     pub(crate) fn allows(&self, owner: &layer2_core::SubjectId) -> bool {
-        self.enabled && self.owners.contains(owner)
+        cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_owner(
+            self.enabled,
+            &self.owner_ids(),
+            owner.as_str(),
+        )
+    }
+
+    // formal: no decision — Project each configured owner as its original identifier.
+    fn owner_ids(&self) -> Vec<&str> {
+        self.owners.iter().map(|owner| owner.as_str()).collect()
     }
 
     pub(crate) fn enabled(&self) -> bool {

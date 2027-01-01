@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -99,2 +99,2 @@
+ ) -> Option<usize> {
+-    if runtime_canary_owner(enabled, owners, owner) {
++    if !runtime_canary_owner(enabled, owners, owner) {

@@ -2181,3 +2181,45 @@ async fn canary_replay_resumes_exact_operation_before_scheduling() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[test]
+fn canary_scope_admits_only_the_exact_configured_owner() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_owner;
+    assert!(runtime_canary_owner(true, &["foreign", "owner"], "owner"));
+    assert!(!runtime_canary_owner(false, &["owner"], "owner"));
+    assert!(!runtime_canary_owner(true, &["Owner"], "owner"));
+    assert!(!runtime_canary_owner(true, &[], "owner"));
+}
+
+#[test]
+fn canary_catalog_selects_the_first_exact_release_key() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release_index;
+    assert_eq!(
+        runtime_canary_release_index(&["other", "release", "release"], "release"),
+        Some(1)
+    );
+    assert_eq!(runtime_canary_release_index(&["Release"], "release"), None);
+    assert_eq!(runtime_canary_release_index(&[], "release"), None);
+}
+
+#[test]
+fn canary_catalog_refuses_release_without_original_scope() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release;
+    let keys = ["earlier", "requested", "requested"];
+    assert_eq!(
+        runtime_canary_release(true, &["other", "owner"], "owner", &keys, "requested"),
+        Some(1)
+    );
+    assert_eq!(
+        runtime_canary_release(true, &["other", "owner"], "outsider", &keys, "requested"),
+        None
+    );
+    assert_eq!(
+        runtime_canary_release(false, &["owner"], "owner", &keys, "requested"),
+        None
+    );
+    assert_eq!(
+        runtime_canary_release(true, &["owner"], "owner", &keys, "missing"),
+        None
+    );
+}

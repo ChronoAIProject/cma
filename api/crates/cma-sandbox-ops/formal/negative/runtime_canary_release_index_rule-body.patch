@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -83,2 +83,2 @@
+         if keys[i] == requested {
+-            return Some(i);
++            return Some(0);

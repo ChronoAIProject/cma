@@ -64,10 +64,8 @@ impl RuntimeCanaryService for Canaries {
 
     async fn grant(&self, request: CanaryGrantRequest) -> Result<CanaryGrantView, CanaryRefusal> {
         let fresh = self
-            .scope
-            .allows(&request.owner)
-            .then(|| self.catalog.release(&request.release_key))
-            .flatten()
+            .catalog
+            .fresh_release(&self.scope, &request.owner, &request.release_key)
             .map(|release| FreshCanaryGrant {
                 lane: lane(release.lane),
                 release: release.into(),
@@ -203,10 +201,9 @@ impl Canaries {
         owner: &SubjectId,
         request: &CanaryRedeemRequest,
     ) -> Option<FreshCanaryRedemption> {
-        if !self.scope.allows(owner) {
-            return None;
-        }
-        let release = self.catalog.release(&request.release_key)?;
+        let release = self
+            .catalog
+            .fresh_release(&self.scope, owner, &request.release_key)?;
         if release.lane == runtime_canary::Lane::DebianDesktop {
             let desktop = self.lifecycle.desktop.as_ref()?;
             if !desktop

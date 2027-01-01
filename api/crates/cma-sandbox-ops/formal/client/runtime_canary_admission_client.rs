@@ -25,4 +25,61 @@ pub fn check_runtime_canary_dispatch_rule() {
     assert(created == RuntimeCanaryDispatch::Schedule("new operation") && replay == RuntimeCanaryDispatch::ResumeThenSchedule("retained operation")); // checks runtime_canary_dispatch_rule with runtime_canary_admission_client::check_runtime_canary_dispatch_rule in lifecycle_validation::canary_replay_resumes_exact_operation_before_scheduling
 }
 
+
+pub fn check_runtime_canary_owner_rule(owner: &str, other: &str)
+    requires owner@ != other@,
+{
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_owner;
+    let listed = [other, owner];
+    let absent = [other];
+    proof {
+        assert(listed@.len() == 2 && listed@[1] == owner);
+        assert(absent@.len() == 1 && absent@[0] == other);
+        assert(exists|i: int| 0 <= i < listed@.len() && (#[trigger] listed@[i])@ == owner@) by {
+            assert(listed@[1]@ == owner@);
+        }
+        assert(forall|i: int| 0 <= i < absent@.len() ==> (#[trigger] absent@[i])@ != owner@);
+    }
+    let admitted = runtime_canary_owner(true, &listed, owner);
+    let disabled = runtime_canary_owner(false, &listed, owner);
+    let unlisted = runtime_canary_owner(true, &absent, owner);
+    assert(admitted && !disabled && !unlisted); // checks runtime_canary_owner_rule with runtime_canary_admission_client::check_runtime_canary_owner_rule in lifecycle_validation::canary_scope_admits_only_the_exact_configured_owner
+}
+
+pub fn check_runtime_canary_release_index_rule(key: &str, other: &str)
+    requires key@ != other@,
+{
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release_index;
+    let duplicates = [other, key, key];
+    let absent = [other];
+    proof {
+        assert(duplicates@.len() == 3 && duplicates@[0] == other && duplicates@[1] == key && duplicates@[2] == key);
+        assert(absent@.len() == 1 && absent@[0] == other);
+        assert(forall|i: int| 0 <= i < absent@.len() ==> (#[trigger] absent@[i])@ != key@);
+    }
+    let found = runtime_canary_release_index(&duplicates, key);
+    let missing = runtime_canary_release_index(&absent, key);
+    assert(found == Some(1) && missing.is_none()); // checks runtime_canary_release_index_rule with runtime_canary_admission_client::check_runtime_canary_release_index_rule in lifecycle_validation::canary_catalog_selects_the_first_exact_release_key
+}
+
+pub fn check_runtime_canary_release_rule(owner: &str, outsider: &str, key: &str, previous: &str)
+    requires owner@ != outsider@, key@ != previous@,
+{
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_release;
+    let owners = [owner];
+    let keys = [previous, key];
+    proof {
+        assert(owners@.len() == 1 && owners@[0] == owner);
+        assert(keys@.len() == 2 && keys@[0] == previous && keys@[1] == key);
+        assert(exists|i: int| 0 <= i < owners@.len() && (#[trigger] owners@[i])@ == owner@) by {
+            assert(owners@[0]@ == owner@);
+        }
+        assert(forall|i: int| 0 <= i < owners@.len() ==> (#[trigger] owners@[i])@ != outsider@);
+    }
+    let ready = runtime_canary_release(true, &owners, owner, &keys, key);
+    let unlisted = runtime_canary_release(true, &owners, outsider, &keys, key);
+    let disabled = runtime_canary_release(false, &owners, owner, &keys, key);
+    assert(ready == Some(1) && unlisted.is_none() && disabled.is_none()); // checks runtime_canary_release_rule with runtime_canary_admission_client::check_runtime_canary_release_rule in lifecycle_validation::canary_catalog_refuses_release_without_original_scope
+}
+
 }

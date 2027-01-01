@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules_spec.rs
++++ b/src/runtime_canary_admission_rules_spec.rs
+@@ -44,2 +44,2 @@
+     match result {
+-        None => !scope || runtime_canary_release_index_rule(keys, requested, None),
++        None => true,

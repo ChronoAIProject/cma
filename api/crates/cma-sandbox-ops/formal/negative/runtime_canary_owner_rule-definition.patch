@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules_spec.rs
++++ b/src/runtime_canary_admission_rules_spec.rs
+@@ -25,2 +25,2 @@
+ ) -> bool {
+-    result <==> (enabled && (exists|i: int| 0 <= i < owners@.len() && (#[trigger] owners@[i])@ == owner@))
++    !enabled || (result <==> (enabled && (exists|i: int| 0 <= i < owners@.len() && (#[trigger] owners@[i])@ == owner@)))
