@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules_spec.rs
++++ b/src/agent_worker/startup_discovery_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn startup_discovery_probe_rule(parents: &[&str], expected: &str, result: bool) -> bool {
+-    result == (forall|i: int| 0 <= i < parents@.len() ==> (#[trigger] parents@[i])@ == expected@)
++    result == (forall|i: int| 0 <= i < parents@.len() && i == 0 ==> (#[trigger] parents@[i])@ == expected@)
+ }

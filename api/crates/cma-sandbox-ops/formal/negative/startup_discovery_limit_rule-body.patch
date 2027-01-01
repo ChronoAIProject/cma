@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules.rs
++++ b/src/agent_worker/startup_discovery_rules.rs
+@@ -117,3 +117,3 @@
+ pub fn startup_discovery_limit(limit: u16, maximum: u16) -> bool {
+-    limit > 0 && limit <= maximum
++    limit <= maximum
+ }

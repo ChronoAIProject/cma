@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules_spec.rs
++++ b/src/agent_worker/startup_discovery_rules_spec.rs
+@@ -33,3 +33,3 @@
+         None => true,
+-        Some((observed, time, id)) => observed == revision && match prior {
++        Some((observed, time, id)) => match prior {
+             None => true,

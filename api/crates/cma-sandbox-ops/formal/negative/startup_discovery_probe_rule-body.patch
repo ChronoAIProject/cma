@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules.rs
++++ b/src/agent_worker/startup_discovery_rules.rs
+@@ -73,3 +73,3 @@
+         if parents[index] != expected {
+-            return false;
++            return index > 0;
+         }

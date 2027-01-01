@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules_spec.rs
++++ b/src/agent_worker/startup_discovery_rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn startup_discovery_scope_present_rule(buckets: &[u16], result: bool) -> bool {
+-    result == (buckets@.len() > 0)
++    buckets@.len() > 0 ==> result
+ }

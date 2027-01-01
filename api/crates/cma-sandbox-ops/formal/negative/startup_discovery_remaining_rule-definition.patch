@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules_spec.rs
++++ b/src/agent_worker/startup_discovery_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn startup_discovery_remaining_rule(limit: u16, probes: usize, result: u16) -> bool {
+-    result as int == if probes < limit { limit as int - probes as int } else { 0 }
++    probes < limit || result == 0
+ }

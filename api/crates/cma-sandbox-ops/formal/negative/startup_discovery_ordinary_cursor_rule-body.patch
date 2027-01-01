@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules.rs
++++ b/src/agent_worker/startup_discovery_rules.rs
+@@ -129,3 +129,3 @@
+ pub fn startup_discovery_ordinary_cursor(directed: bool) -> bool {
+-    !directed
++    true
+ }

@@ -1,7 +1,7 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
-use futures_util::FutureExt as _;
 use cma_sandbox_ops::agent_worker::ownership_pacing;
+use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 use layer2_core::sandbox::AgentStatus;
 
@@ -12,12 +12,73 @@ use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 
-mod discovery;
-pub(super) use discovery::StartupDiscovery;
+pub(super) use cma_sandbox_ops::agent_worker::startup_discovery::StartupDiscovery;
+use cma_sandbox_ops::agent_worker::startup_discovery_rules::startup_discovery_limit;
+use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter, MAX_PAGE_SIZE};
 
 pub(in crate::sandbox) use super::attempt_timing::ScheduleOutcome;
 
 impl AgentWorker {
+    #[cfg(test)]
+    pub(crate) async fn due_work_in(
+        &self,
+        now: SystemTime,
+        limit: u16,
+        scope: &WorkScope<'_>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.due_page_in(now, limit, scope).await.map(|page| page.0)
+    }
+
+    // formal: blocked — Lock scoped discovery and bind the original coordinator and Store reads. | Tokio lock and Store futures | startup_discovery_limit and startup_discovery_lane | startup_discovery::keeps_scope_cursor_and_lane_order
+    pub(in crate::sandbox) async fn due_page_in(
+        &self,
+        now: SystemTime,
+        limit: u16,
+        scope: &WorkScope<'_>,
+    ) -> Result<(Vec<ScopedCandidate<AgentId>>, bool), SandboxStoreError> {
+        if !startup_discovery_limit(limit, MAX_PAGE_SIZE) {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        let mut discovery = self.startup_discovery.lock().await;
+        if !discovery.enter(scope) {
+            return Ok((Vec::new(), false));
+        }
+        let operations = self
+            .scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?;
+        let holds = match &self.config.ownership {
+            Some(coordinator) => coordinator.background_cleanup_holds().await,
+            None => Default::default(),
+        };
+        let cooldowns = self
+            .acquisition_backoff
+            .cooling(tokio::time::Instant::now());
+        let startup_filter = AgentWorkDiscovery {
+            receiver_holds: &holds,
+            startup: StartupWorkFilter::All,
+            acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
+        };
+        discovery
+            .due_page_in(
+                self.dependencies.store.as_ref(),
+                scope,
+                now,
+                limit,
+                startup_filter,
+                &holds,
+                async {
+                    operations
+                        .effects
+                        .controls
+                        .due_control_in(scope, now, limit, &Default::default())
+                        .await
+                },
+                self.startup_hold_discovery(limit),
+            )
+            .await
+    }
+
     pub(in crate::sandbox) async fn run_scheduled_outcome_in(
         &self,
         candidate: &ScopedCandidate<AgentId>,
@@ -225,7 +286,11 @@ impl AgentWorker {
                         })
                         .await;
                     };
-                    if !claim.matches_candidate(candidate, scope.member_instance_id, authority.token.epoch) {
+                    if !claim.matches_candidate(
+                        candidate,
+                        scope.member_instance_id,
+                        authority.token.epoch,
+                    ) {
                         return Err(attempt.store(
                             Origin::Claim,
                             SandboxStoreError::InvalidTransaction(
@@ -502,10 +567,9 @@ impl AgentWorker {
         let Some(coordinator) = &self.config.ownership else {
             return false;
         };
-        ownership_pacing::defer_ownership_retry(
-            coordinator.background_cleanup_deferred(id),
-            || self.dependencies.store.get_agent(id),
-        )
+        ownership_pacing::defer_ownership_retry(coordinator.background_cleanup_deferred(id), || {
+            self.dependencies.store.get_agent(id)
+        })
         .await
     }
 }

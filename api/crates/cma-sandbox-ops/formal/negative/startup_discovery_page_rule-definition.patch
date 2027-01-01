@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules_spec.rs
++++ b/src/agent_worker/startup_discovery_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn startup_discovery_page_rule(placed: &[bool], limit: u16, result: bool) -> bool {
+-    result == (placed@.len() <= limit && forall|i: int| 0 <= i < placed@.len() ==> placed@[i])
++    result == (placed@.len() <= limit && forall|i: int| 0 <= i < placed@.len() && i == 0 ==> placed@[i])
+ }

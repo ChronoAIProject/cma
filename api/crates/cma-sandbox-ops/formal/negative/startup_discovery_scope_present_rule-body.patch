@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules.rs
++++ b/src/agent_worker/startup_discovery_rules.rs
+@@ -123,3 +123,3 @@
+ pub fn startup_discovery_scope_present(buckets: &[u16]) -> bool {
+-    !buckets.is_empty()
++    true
+ }

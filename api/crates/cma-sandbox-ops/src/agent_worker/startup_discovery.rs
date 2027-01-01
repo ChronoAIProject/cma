@@ -1,102 +1,106 @@
-use std::time::SystemTime;
+//! Observe scoped work from the original Store in its three-lane order.
 
-use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor, WorkScope};
-use layer2_core::sandbox::store::{AgentWorkDiscovery, SandboxStoreError, StartupWorkFilter};
-use layer2_core::AgentId;
+use std::{collections::BTreeSet, future::Future, time::SystemTime};
 
-use super::{scoped_store_unavailable, AgentWorker};
+use layer2_core::{
+    agent_ownership::{ScopedCandidate, ScopedCursor, WorkScope},
+    sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, SandboxStoreError, StartupWorkFilter},
+    AgentId,
+};
 
-#[derive(Clone, Copy)]
-enum DiscoveryLane {
-    Control,
-    Startup,
-    Skill,
-}
-
-const DISCOVERY_LANES: [DiscoveryLane; 3] = [
-    DiscoveryLane::Control,
-    DiscoveryLane::Startup,
-    DiscoveryLane::Skill,
-];
+use super::{startup_discovery_rules::*, startup_holds::Discovery};
 
 #[derive(Default)]
-pub(in crate::sandbox::agent_worker) struct StartupDiscovery {
+pub struct StartupDiscovery {
     placement: Option<(String, u32, u64)>,
     after: Option<ScopedCursor<(String, AgentId)>>,
     next_lane: usize,
 }
 
 impl StartupDiscovery {
-    fn enter(&mut self, scope: &WorkScope<'_>) {
-        if self
-            .placement
-            .as_ref()
-            .is_some_and(|(member, protocol, revision)| {
-                member == scope.member_instance_id
-                    && *protocol == scope.protocol
-                    && *revision == scope.placement_revision
-            })
-        {
-            return;
+    // formal: blocked — Preserve the current cursor and lane only while the original scope is current. | owned placement and Store cursor | startup_discovery_scope_present and startup_discovery_scope | startup_discovery::keeps_scope_cursor_and_lane_order
+    pub fn enter(&mut self, scope: &WorkScope<'_>) -> bool {
+        if !startup_discovery_scope_present(scope.buckets) {
+            *self = Self::default();
+            return false;
         }
-        *self = Self {
-            placement: Some((
-                scope.member_instance_id.into(),
+        if !startup_discovery_scope(
+            self.placement
+                .as_ref()
+                .map(|(member, protocol, revision)| (member.as_str(), *protocol, *revision)),
+            (
+                scope.member_instance_id,
                 scope.protocol,
                 scope.placement_revision,
-            )),
-            ..Self::default()
-        };
+            ),
+        ) {
+            *self = Self {
+                placement: Some((
+                    scope.member_instance_id.into(),
+                    scope.protocol,
+                    scope.placement_revision,
+                )),
+                ..Self::default()
+            }
+        }
+        true
     }
 
+    // formal: blocked — Request an ordinary or directed page with its original cursor, then verify placement and advancement over all rows. | Store and opaque scoped candidates | startup_discovery_ordinary_cursor and startup_discovery_page_and_cursor | startup_discovery::keeps_scope_cursor_and_lane_order
     async fn page(
         &mut self,
-        worker: &AgentWorker,
+        store: &dyn AgentWorkerStore,
         scope: &WorkScope<'_>,
         now: SystemTime,
         limit: u16,
         filter: AgentWorkDiscovery<'_>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-        let directed_probe = matches!(filter.startup, StartupWorkFilter::Probe(_));
-        let after = if directed_probe {
-            None
-        } else {
-            self.after.as_ref()
-        };
-        let page = worker
-            .dependencies
-            .store
-            .due_in(scope, now, after, limit, filter)
-            .await?;
-        if page.candidates.len() > usize::from(limit)
-            || page
-                .candidates
-                .iter()
-                .any(|candidate| !scope.accepts(candidate))
-            || page.next.as_ref().is_some_and(|next| {
-                !scope.accepts_cursor(next) || after.is_some_and(|after| next.after <= after.after)
-            })
-        {
+        let ordinary = startup_discovery_ordinary_cursor(matches!(
+            filter.startup,
+            StartupWorkFilter::Probe(_)
+        ));
+        let after = if ordinary { self.after.as_ref() } else { None };
+        let page = store.due_in(scope, now, after, limit, filter).await?;
+        let placed: Vec<_> = page
+            .candidates
+            .iter()
+            .map(|row| scope.accepts(row))
+            .collect();
+        if !startup_discovery_page_and_cursor(
+            &placed,
+            limit,
+            scope.placement_revision,
+            after.map(|row| (row.after.0.as_bytes(), row.after.1.as_str().as_bytes())),
+            page.next.as_ref().map(|row| {
+                (
+                    row.placement_revision,
+                    row.after.0.as_bytes(),
+                    row.after.1.as_str().as_bytes(),
+                )
+            }),
+        ) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Invalid scoped Agent startup page",
             ));
         }
-        if !directed_probe {
+        if ordinary {
             self.after = page.next;
         }
         Ok(page.candidates)
     }
 
+    // formal: blocked — Read the selected probe and then the ordinary remaining page, preserving the original independent cursor. | Store and hold discovery futures | startup_discovery_probe and startup_discovery_remaining | startup_discovery::keeps_probe_and_ordinary_cursor_distinct
     async fn startup_page(
         &mut self,
-        worker: &AgentWorker,
+        store: &dyn AgentWorkerStore,
         scope: &WorkScope<'_>,
         now: SystemTime,
         limit: u16,
         filter: AgentWorkDiscovery<'_>,
+        holds: Option<Discovery>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-        let Some(holds) = worker.startup_hold_discovery(limit).await else {
-            return self.page(worker, scope, now, limit, filter).await;
+        let Some(holds) = holds else {
+            return self.page(store, scope, now, limit, filter).await;
         };
         let mut probe = Vec::new();
         if let Some(sandbox) = holds.probe.as_ref() {
@@ -104,20 +108,24 @@ impl StartupDiscovery {
                 startup: StartupWorkFilter::Probe(sandbox),
                 ..filter
             };
-            match self.page(worker, scope, now, 1, probe_filter).await {
+            match self.page(store, scope, now, 1, probe_filter).await {
                 Ok(page)
-                    if page
-                        .iter()
-                        .all(|candidate| &candidate.sandbox_id == sandbox) =>
+                    if startup_discovery_probe(
+                        &page
+                            .iter()
+                            .map(|candidate| candidate.sandbox_id.as_str())
+                            .collect::<Vec<_>>(),
+                        sandbox.as_str(),
+                    ) =>
                 {
-                    probe = page;
+                    probe = page
                 }
                 Ok(_) | Err(_) => {
                     tracing::warn!(sandbox_id = %sandbox, "Scoped Agent startup probe unavailable");
                 }
             }
         }
-        let remaining = limit - probe.len() as u16;
+        let remaining = startup_discovery_remaining(limit, probe.len());
         if remaining > 0 {
             let startup = if holds.excluded.is_empty() {
                 StartupWorkFilter::All
@@ -125,93 +133,72 @@ impl StartupDiscovery {
                 StartupWorkFilter::Exclude(&holds.excluded)
             };
             let ordinary_filter = AgentWorkDiscovery { startup, ..filter };
-            let ordinary = self
-                .page(worker, scope, now, remaining, ordinary_filter)
-                .await?;
-            probe.extend(ordinary);
+            probe.extend(
+                self.page(store, scope, now, remaining, ordinary_filter)
+                    .await?,
+            );
         }
         Ok(probe)
     }
-}
 
-impl AgentWorker {
-    #[cfg(test)]
-    pub(crate) async fn due_work_in(
-        &self,
+    // formal: blocked — Read each lane once starting at the recorded rotation, advancing before awaiting the selected port. | Store futures and startup hold observation | startup_discovery_lane and startup_discovery_page | startup_discovery::keeps_scope_cursor_and_lane_order
+    pub async fn due_page_in<Read, Holds>(
+        &mut self,
+        store: &dyn AgentWorkerStore,
+        scope: &WorkScope<'_>,
         now: SystemTime,
         limit: u16,
-        scope: &WorkScope<'_>,
-    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-        self.due_page_in(now, limit, scope).await.map(|page| page.0)
-    }
-
-    pub(in crate::sandbox) async fn due_page_in(
-        &self,
-        now: SystemTime,
-        limit: u16,
-        scope: &WorkScope<'_>,
-    ) -> Result<(Vec<ScopedCandidate<AgentId>>, bool), SandboxStoreError> {
-        if limit == 0 || limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let mut discovery = self.startup_discovery.lock().await;
-        if scope.buckets.is_empty() {
-            *discovery = StartupDiscovery::default();
-            return Ok((Vec::new(), false));
-        }
-        discovery.enter(scope);
-        let operations = self
-            .scoped_operations
-            .get()
-            .ok_or_else(scoped_store_unavailable)?;
-        let holds = match &self.config.ownership {
-            Some(coordinator) => coordinator.background_cleanup_holds().await,
-            None => Default::default(),
-        };
-        let cooldowns = self
-            .acquisition_backoff
-            .cooling(tokio::time::Instant::now());
-        let startup_filter = AgentWorkDiscovery {
-            receiver_holds: &holds,
-            startup: StartupWorkFilter::All,
-            acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
-        };
-        // Advance before each read so a failed or timed-out lane cannot
-        // monopolize discovery. Hand off ready work before the next read.
-        let first = discovery.next_lane;
-        let count = DISCOVERY_LANES.len();
-        for index in first..first + count {
-            discovery.next_lane = (index + 1) % count;
-            let candidates = match DISCOVERY_LANES[index % count] {
-                DiscoveryLane::Control => {
-                    operations
-                        .effects
-                        .controls
-                        .due_control_in(scope, now, limit, &Default::default())
+        startup_filter: AgentWorkDiscovery<'_>,
+        receiver_holds: &BTreeSet<AgentId>,
+        read_control: Read,
+        holds: Holds,
+    ) -> Result<(Vec<ScopedCandidate<AgentId>>, bool), SandboxStoreError>
+    where
+        Read: Future<Output = Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError>>,
+        Holds: Future<Output = Option<Discovery>>,
+    {
+        // Each lane is visited at most once. Keep an unpolled port until its lane.
+        let mut read_control = Some(read_control);
+        let mut holds = Some(holds);
+        let first = self.next_lane;
+        for index in first..first + 3 {
+            let (lane, next, continuation) = startup_discovery_lane(index);
+            self.next_lane = next;
+            let candidates = match lane {
+                AgentDiscoveryLane::Control => {
+                    read_control
+                        .take()
+                        .expect("one control lane per sweep")
                         .await?
                 }
-                DiscoveryLane::Startup => {
-                    discovery
-                        .startup_page(self, scope, now, limit, startup_filter)
-                        .await?
+                AgentDiscoveryLane::Startup => {
+                    self.startup_page(
+                        store,
+                        scope,
+                        now,
+                        limit,
+                        startup_filter,
+                        holds.take().expect("one startup lane per sweep").await,
+                    )
+                    .await?
                 }
-                DiscoveryLane::Skill => {
-                    self.dependencies
-                        .store
-                        .due_skills_in(scope, now, limit, &holds)
+                AgentDiscoveryLane::Skill => {
+                    store
+                        .due_skills_in(scope, now, limit, receiver_holds)
                         .await?
                 }
             };
-            if candidates.len() > usize::from(limit)
-                || candidates.iter().any(|candidate| !scope.accepts(candidate))
-            {
+            let placed: Vec<_> = candidates
+                .iter()
+                .map(|candidate| scope.accepts(candidate))
+                .collect();
+            if !startup_discovery_page(&placed, limit) {
                 return Err(SandboxStoreError::InvalidTransaction(
                     "Invalid scoped Agent work page",
                 ));
             }
             if !candidates.is_empty() {
-                // A continuation can only move forward within one sweep.
-                return Ok((candidates, index + 1 < count));
+                return Ok((candidates, continuation));
             }
         }
         Ok((Vec::new(), false))

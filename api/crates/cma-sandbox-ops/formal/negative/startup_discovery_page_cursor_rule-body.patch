@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_discovery_rules.rs
++++ b/src/agent_worker/startup_discovery_rules.rs
+@@ -141,3 +141,3 @@
+ ) -> bool {
+-    startup_discovery_page(placed, limit) && startup_discovery_cursor(revision, prior, following)
++    startup_discovery_page(placed, limit) || startup_discovery_cursor(revision, prior, following)
+ }

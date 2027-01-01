@@ -46,6 +46,8 @@ pub mod agent_worker {
     pub mod skill_publication;
     pub mod skill_publication_rules;
     pub mod skill_request;
+    pub mod startup_discovery;
+    pub mod startup_discovery_rules;
     pub mod startup_hold_rules;
     pub mod startup_holds;
     pub mod startup_publication;
