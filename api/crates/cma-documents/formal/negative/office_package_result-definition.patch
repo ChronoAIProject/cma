@@ -3,5 +3,5 @@
 @@ -101,3 +101,3 @@
  pub open spec fn office_package_result(target: Option<OfficeMainFile>, manifest: Option<bool>, result: bool) -> bool {
 -    result == (target is Some && manifest == Some(true))
-+    result <== (target is Some && manifest == Some(true))
++    result == (target is Some && manifest == Some(true)) || (target is Some && manifest is None && result)
  }

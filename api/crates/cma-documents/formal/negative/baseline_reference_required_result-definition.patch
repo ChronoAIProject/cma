@@ -3,5 +3,5 @@
 @@ -94,3 +94,3 @@
      &&& (result == Ok(true)) == (tombstone == Ok(false))
 -    &&& (result == Ok(false)) == (tombstone == Ok(true))
-+    &&& (result == Ok(false)) ==> (tombstone == Ok(true))
++    &&& (result == Ok(false) || (tombstone == Ok(true) && result == Err(DocumentError::Unavailable))) == (tombstone == Ok(true))
      &&& tombstone is Err ==> result == tombstone
