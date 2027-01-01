@@ -480,11 +480,10 @@ mod tests;
 
 /// Physical runtime/home deletion cannot settle unknown external obligations.
 /// Keep this check in the aggregate transaction as well as before provider I/O.
+// formal: core — Name every open effect of the Agent, in the stored order, to the rule. | Rust iterators | A retirement settles all of them together or none. | sandbox::retirement_debt_rules::every_effect_is_retirement_local
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent
-        .work
-        .cleanup_debt
-        .iter()
-        .all(|debt| debt.is_retirement_local())
+    let debts = &agent.work.cleanup_debt;
+    let effects: Vec<_> = debts.iter().map(|debt| debt.effect).collect();
+    crate::sandbox::retirement_debt_rules::every_effect_is_retirement_local(&effects)
 }
