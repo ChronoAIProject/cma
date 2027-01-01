@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn inbound_response_rule(id_present: bool, method_present: bool, result: bool) -> bool {
+-    result <==> id_present && !method_present
++    result ==> id_present && !method_present
+ }

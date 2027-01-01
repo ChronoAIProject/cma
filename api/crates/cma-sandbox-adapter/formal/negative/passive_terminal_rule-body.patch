@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -45,3 +45,3 @@
+ pub fn passive_terminal(already_completed: bool, id_valid: Option<bool>, outcome: Option<bool>) -> bool {
+-    !already_completed && matches!(id_valid, Some(true)) && matches!(outcome, Some(true))
++    matches!(id_valid, Some(true)) && matches!(outcome, Some(true))
+ }

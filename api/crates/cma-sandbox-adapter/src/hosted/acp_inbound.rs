@@ -1,350 +1,79 @@
-use crate::ingress_budget::diagnostic::text;
-pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_id;
-
-use super::acp::{Blocked, Bridge};
-use super::acp_correlation::{valid_call, valid_call_with_policy};
-use super::update_relay::UpdateRelay;
-use crate::{
-    ConversationUpdate, PermissionDecision, PermissionOption, PermissionOptionKind, SessionUpdate,
+//! Observe inbound ACP message headers and preserve the original retained permission.
+use super::acp_inbound_policy::{
+    inbound_method, inbound_response, inbound_terminal, locator_allowed, locator_identity,
+    locator_scope, InboundMethod,
 };
+use agent_client_protocol_schema::v1::{PermissionOption, PermissionOptionKind};
+use cma_runtime_wire::hosted::acp_inbound::{
+    permission_id, valid_call, HostedPermissionLocator, PERMISSION_LOCATOR_VERSION,
+};
+use cma_runtime_wire::PermissionLocator;
+use cma_sandbox_contract::conversation::PermissionDecision;
+use serde_json::Value;
 
-pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_locator;
-use cma_runtime_wire::hosted::acp_inbound::{HostedPermissionLocator, PERMISSION_LOCATOR_VERSION};
-
-impl Bridge {
-    pub(super) async fn receive(&self, payload: &[u8], updates: &UpdateRelay) -> crate::Result<()> {
-        let Ok(frame) = serde_json::from_slice::<serde_json::Value>(payload) else {
-            tracing::warn!(bytes = payload.len(), "ACP conversation frame was not JSON");
-            return Ok(());
-        };
-
-        self.receive_frame(super::retained_json::JsonFrame::legacy(frame), updates)
-            .await
-    }
-
-    pub(super) async fn receive_frame(
-        &self,
-        frame: super::retained_json::JsonFrame,
-        updates: &UpdateRelay,
-    ) -> crate::Result<()> {
-        let sign_in = self
-            .json_pools
-            .as_ref()
-            .map(|pools| pools.admit_sign_in(&frame))
-            .transpose()?
-            .flatten();
-        let observation = self
-            .json_pools
-            .as_ref()
-            .map(|pools| pools.admit_observation(&frame))
-            .transpose()?
-            .flatten();
-        let typed = self.prepare_update(&frame, observation.is_some())?;
-        let terminal = self.prepare_terminal(&frame)?;
-        let frame = frame
-            .with_prepared_update(typed.clone())
-            .with_prepared_terminal(terminal);
-        self.receive_admitted_frame(frame, updates, sign_in, observation, typed)
-            .await
-    }
-
-    pub(super) async fn receive_admitted_frame(
-        &self,
-        frame: super::retained_json::JsonFrame,
-        updates: &UpdateRelay,
-        sign_in: Option<super::sign_in_retention::Admission>,
-        observation: Option<crate::RuntimeOutputUpdate>,
-        typed: Option<super::acp::ingress::PreparedUpdate>,
-    ) -> crate::Result<()> {
-        if let Some(id) = frame.get("id") {
-            if frame.get("method").is_none() {
-                let waiting = match id.as_str() {
-                    Some(id) => self.pending.lock().await.remove(id),
-                    None => None,
-                };
-                if let Some(waiting) = waiting {
-                    if waiting.prompt {
-                        let terminal = self.terminal_update(&frame)?;
-                        if let Some(id) = id.as_str() {
-                            self.mark_prompt_completed(id).await;
-                        }
-                        updates.send(terminal).await;
-                    }
-                    let _ = waiting.answer.send(frame);
-                    return Ok(());
-                }
-                if let Some(id) = id.as_str() {
-                    if self.recover_prompt_result(id, &frame, updates).await? {
-                        self.orphaned_prompt_response
-                            .store(false, std::sync::atomic::Ordering::SeqCst);
-                        self.answered.lock().await.clear();
-                        return Ok(());
-                    }
-                    let already_completed = self.prompt_was_completed(id).await;
-                    if !already_completed {
-                        // The response ID is the native authority. A passive
-                        // attachment may have no local waiter, but it must
-                        // still carry a valid terminal identity to the durable
-                        // recorder before it can ACK the retained frame.
-                        if super::acp::ingress::valid_prompt_id(id) && is_prompt_outcome(&frame) {
-                            let terminal = self.terminal_update(&frame)?;
-                            self.mark_prompt_completed(id).await;
-                            self.orphaned_prompt_response
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                            updates.send(terminal).await;
-                            return Ok(());
-                        }
-                    }
-                }
-                if id.as_i64().is_some()
-                    && self
-                        .orphaned_prompt_response
-                        .swap(false, std::sync::atomic::Ordering::SeqCst)
-                {
-                    // A restored permission has no native terminal identity
-                    // on this legacy numeric path. Consume the compatibility
-                    // marker, but never let an unrelated numeric response
-                    // close whichever turn happens to be active.
-                    self.answered.lock().await.clear();
-                }
-                return Ok(());
-            }
-        }
-
-        match frame.get("method").and_then(serde_json::Value::as_str) {
-            Some("cma/codex/credentials") => self.subscription_credential(&frame).await,
-            Some("session/update") => {
-                self.session_update(&frame, updates, observation, typed)
-                    .await?
-            }
-            Some("session/request_permission") => self.blocked_on(&frame, updates).await?,
-            Some("elicitation/create") => self.sign_in(&frame, updates, sign_in).await?,
-            Some(method) => {
-                if let Some(id) = frame.get("id") {
-                    tracing::info!(%method, "refusing ACP request not offered by this client");
-                    self.control_reply(id, || {
-                        serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": {
-                                "code": -32601,
-                                "message": "not offered by this client"
-                            },
-                        })
-                    })
-                    .await?;
-                }
-            }
-            None => {}
-        }
-        Ok(())
-    }
-
-    async fn subscription_credential(&self, frame: &serde_json::Value) {
-        let Some(id) = frame
-            .get("id")
-            .filter(|id| valid_call_with_policy(id, self.json_pools.is_some()))
-        else {
-            return;
-        };
-        if let Some(policy) = &self.ingress {
-            self.subscription_credential_admitted(id, frame.get("params"), policy)
-                .await;
-            return;
-        }
-        let answer = match (&self.subscription, frame.get("params")) {
-            (Some(binding), Some(params)) if params.is_object() => binding.credential(params).await,
-            _ => Err(crate::AdapterError::Rejected(text(
-                "subscription authority is not bound",
-            ))),
-        };
-        let frame = match answer {
-            Ok(result) => serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result}),
-            Err(_) => serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
-                "code":-32001, "message":"Re-login with Codex subscription to continue"
-            }}),
-        };
-        let _ = self.send(&frame).await;
-    }
-
-    async fn session_update(
-        &self,
-        frame: &super::retained_json::JsonFrame,
-        updates: &UpdateRelay,
-        observation: Option<crate::RuntimeOutputUpdate>,
-        typed: Option<super::acp::ingress::PreparedUpdate>,
-    ) -> crate::Result<()> {
-        let Some(session) = frame
-            .pointer("/params/sessionId")
-            .and_then(serde_json::Value::as_str)
-        else {
-            tracing::warn!("ACP session update named no conversation");
-            return Ok(());
-        };
-        let Some(value) = frame.pointer("/params/update") else {
-            return Ok(());
-        };
-        self.observe_context_frame_goal(frame).await;
-        let observation = match observation {
-            Some(update) => Some(ConversationUpdate::RetainedEffect(update)),
-            None if self.json_pools.is_none() => super::acp_observations::observation(value),
-            None => None,
-        };
-        if let Some(update) = observation {
-            self.route_update(session, update, updates).await?;
-            return Ok(());
-        }
-        if self.ingress.is_some() {
-            match typed.ok_or_else(|| {
-                crate::AdapterError::Rejected(text("typed update has no admitted owner"))
-            })? {
-                Ok(update) => {
-                    self.route_update(session, ConversationUpdate::RetainedEffect(update), updates)
-                        .await?;
-                }
-                Err(error) => {
-                    tracing::debug!(error = %*error, "ACP update is newer than this client understands")
-                }
-            }
-            return Ok(());
-        }
-        match super::runtime_decode::decode::<SessionUpdate>(value, self.json_pools.is_some()) {
-            Ok(update) => {
-                self.route_update(session, ConversationUpdate::Said(update), updates)
-                    .await?;
-            }
-            Err(error) => {
-                tracing::debug!(%error, "ACP update is newer than this client understands");
-            }
-        }
-        Ok(())
-    }
-
-    async fn sign_in(
-        &self,
-        frame: &serde_json::Value,
-        updates: &UpdateRelay,
-        admission: Option<super::sign_in_retention::Admission>,
-    ) -> crate::Result<()> {
-        let Some(fields) = super::sign_in_retention::Fields::read(frame.get("params")) else {
-            tracing::warn!("ACP sign-in request contained no URL");
-            if let Some(id) = frame.get("id") {
-                self.control_reply(id, || {
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "action": "decline" },
-                    })
-                })
-                .await?;
-            }
-            return Ok(());
-        };
-        let update = fields.owned();
-        let update = match admission {
-            Some(admission) => admission.wrap(update),
-            None => update,
-        };
-        updates.send(update).await;
-        if let Some(id) = frame.get("id") {
-            self.control_reply(id, || {
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": { "action": "accept" },
-                })
-            })
-            .await?;
-        }
-        Ok(())
-    }
-
-    pub(super) async fn refuse_invalid_call(&self, frame: &serde_json::Value) {
-        if let Some(id) = frame.get("id") {
-            let _ = self
-                .control_reply(id, || {
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": -32602, "message": "conversation does not match" },
-                    })
-                })
-                .await;
-        }
-    }
+// formal: core — Classify the actual optional JSON method. | hosted::acp_inbound_policy::inbound_method
+pub fn method(frame: &Value) -> InboundMethod {
+    inbound_method(frame.get("method").and_then(Value::as_str))
 }
 
-pub(super) fn scope_activity(update: ConversationUpdate, owns_prompt: bool) -> ConversationUpdate {
-    let is_activity = matches!(
-        update.turn_evidence(),
-        Some(crate::TurnEvidence::Activity(_))
-    );
-    if is_activity && !owns_prompt {
-        update.without_prompt_evidence()
-    } else {
-        update
-    }
+// formal: core — A present ID with no method key is the response path. | hosted::acp_inbound_policy::inbound_response
+pub fn response_id(frame: &Value) -> Option<&Value> {
+    let id = frame.get("id");
+    let method = id.is_some() && frame.get("method").is_some();
+    if inbound_response(id.is_some(), method) { id } else { None }
 }
 
-pub(super) fn blocked_from_locator(
-    id: &str,
-    locator: &crate::PermissionLocator,
-    session: &str,
-) -> crate::Result<Blocked> {
-    if permission_id(locator) != id {
-        return Err(crate::AdapterError::Rejected(text(
-            "permission locator does not belong to this request",
-        )));
+// formal: core — Check the actual reply shape, inspecting a result only when error is absent. | hosted::acp_inbound_policy::inbound_terminal
+pub fn is_prompt_outcome(frame: &Value) -> bool {
+    let error = frame.get("error").is_some();
+    let stopped = (!error).then(|| {
+        frame.get("result").and_then(Value::as_object)
+            .is_some_and(|result| result.contains_key("stopReason"))
+    });
+    inbound_terminal(error, stopped)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocatorRefusal {
+    Request,
+    Encoding,
+    Scope,
+}
+
+pub struct RestoredPermission {
+    pub call: Value,
+    pub options: Vec<PermissionOption>,
+}
+
+// formal: blocked — Restore an identity-checked retained permission. | Wire permission identity and Serde JSON | Compare the observed ID before decoding; validate exact version/session before reading the original call. | acp_inbound_policy::retained_locator_keeps_exact_original_refusals
+pub fn restore_locator(id: &str, locator: &PermissionLocator, session: &str) -> Result<RestoredPermission, LocatorRefusal> {
+    if !locator_identity(&permission_id(locator), id) {
+        return Err(LocatorRefusal::Request);
     }
     let stored: HostedPermissionLocator = serde_json::from_str(locator.as_str())
-        .map_err(|_| crate::AdapterError::Rejected(text("permission locator is not readable")))?;
-    if stored.version != PERMISSION_LOCATOR_VERSION
-        || stored.session != session
-        || !valid_call(&stored.call)
-    {
-        return Err(crate::AdapterError::Rejected(text(
-            "permission locator belongs to another conversation or version",
-        )));
+        .map_err(|_| LocatorRefusal::Encoding)?;
+    let scope = locator_scope(stored.version, PERMISSION_LOCATOR_VERSION, &stored.session, session);
+    let call = scope.then(|| valid_call(&stored.call));
+    if !locator_allowed(scope, call) {
+        return Err(LocatorRefusal::Scope);
     }
-    Ok(Blocked {
+    Ok(RestoredPermission {
         call: stored.call,
-        options: stored
-            .options
-            .into_iter()
-            .map(|option| {
-                PermissionOption::new(
-                    crate::PermissionOptionId::new(option.id),
-                    String::new(),
-                    option.kind.into(),
-                )
-            })
-            .collect(),
-        owns_prompt_waiter: false,
+        options: stored.options.into_iter().map(|option| {
+            PermissionOption::new(
+                agent_client_protocol_schema::v1::PermissionOptionId::new(option.id),
+                String::new(),
+                option.kind.into(),
+            )
+        }).collect(),
     })
 }
 
-#[cfg(test)]
-pub(crate) fn sign_in_from(
-    params: Option<&serde_json::Value>,
-) -> Option<(String, Option<String>, Option<String>)> {
-    let text = |key: &str| {
-        params
-            .and_then(|params| params.get(key))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-    };
-    let url = text("url")?;
-    Some((
-        url,
-        text("userCode").or_else(|| text("code")),
-        text("message"),
-    ))
-}
-
-pub(crate) fn outcome_for(
+// formal: open — Qualify first preferred matching choice over the full original option slice.
+pub fn outcome_for(
     decision: PermissionDecision,
     options: &[PermissionOption],
-) -> serde_json::Value {
+) -> Value {
     let wanted: &[PermissionOptionKind] = match decision {
         PermissionDecision::Allow => &[
             PermissionOptionKind::AllowOnce,
@@ -365,12 +94,4 @@ pub(crate) fn outcome_for(
         }
     }
     serde_json::json!({ "outcome": "cancelled" })
-}
-
-fn is_prompt_outcome(frame: &serde_json::Value) -> bool {
-    frame.get("error").is_some()
-        || frame
-            .get("result")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|result| result.contains_key("stopReason"))
 }

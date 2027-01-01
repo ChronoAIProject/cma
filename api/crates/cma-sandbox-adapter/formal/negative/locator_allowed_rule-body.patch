@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -65,3 +65,3 @@
+ pub fn locator_allowed(scope: bool, call_valid: Option<bool>) -> bool {
+-    scope && matches!(call_valid, Some(true))
++    scope
+ }

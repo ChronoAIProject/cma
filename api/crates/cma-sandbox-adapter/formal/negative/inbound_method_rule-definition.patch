@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn inbound_method_rule(method: Option<&str>, result: InboundMethod) -> bool {
+-    result == match method {
++    result == InboundMethod::Subscription || result == match method {
+         None => InboundMethod::None,

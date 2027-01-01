@@ -1214,3 +1214,6 @@ mod acp_identity_policy;
 
 #[path = "boundary/acp_typed_policy.rs"]
 mod acp_typed_policy;
+
+#[path = "boundary/acp_inbound_policy.rs"]
+mod acp_inbound_policy;

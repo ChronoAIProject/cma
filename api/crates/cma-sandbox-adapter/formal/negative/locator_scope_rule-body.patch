@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -60,3 +60,3 @@
+ pub fn locator_scope(version: u8, expected_version: u8, session: &str, expected_session: &str) -> bool {
+-    version == expected_version && session == expected_session
++    version == expected_version
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn passive_terminal_rule(already_completed: bool, id_valid: Option<bool>, outcome: Option<bool>, result: bool) -> bool {
+-    result <==> !already_completed && id_valid == Some(true) && outcome == Some(true)
++    result ==> !already_completed && id_valid == Some(true) && outcome == Some(true)
+ }

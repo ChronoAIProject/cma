@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn locator_allowed_rule(scope: bool, call_valid: Option<bool>, result: bool) -> bool {
+-    result <==> scope && call_valid == Some(true)
++    result ==> scope && call_valid == Some(true)
+ }
