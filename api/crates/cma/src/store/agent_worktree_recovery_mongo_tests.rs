@@ -288,15 +288,16 @@ async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_fail
         .unwrap();
     let persisted = crate::store::agents::read_agent(&row).unwrap();
     assert_eq!(persisted.operation_lease(), Some(startup));
-    crate::store::native_retirement_action::record_agent_retirement_settlement(
-        &store,
-        &mut session,
-        &deleted,
-        row.get_document("op_lease").unwrap(),
-        startup.op_fence,
-    )
-    .await
-    .unwrap();
+    store
+        .core()
+        .settle_retired_agent(
+            &mut session,
+            &deleted,
+            row.get_document("op_lease").unwrap(),
+            startup.op_fence,
+        )
+        .await
+        .unwrap();
     session.commit_transaction().await.unwrap();
     assert_eq!(
         store.get_agent(&deleted.id).await.unwrap().as_ref(),
