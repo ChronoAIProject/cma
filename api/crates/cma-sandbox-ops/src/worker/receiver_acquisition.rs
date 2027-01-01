@@ -495,7 +495,7 @@ pub fn observe_renewed_receiver(
     renewed_receiver_deadline(previous, renewed, window.deadline)
 }
 
-// formal: blocked — Sample time only for the accepted token or undispatched Create proof. | monotonic time callback | receiver_authority_window, receiver_authority_live | receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+// formal: blocked — Sample time only for an accepted token or eligible cold allocation. | monotonic time callback | receiver_authority_window, receiver_authority_live | receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
 pub fn authorize_receiver<'a>(
     claim: cma_operation_runner::receiver::ReceiverClaim<'a>,
     observed: ReceiverAuthorityObservation<'a>,

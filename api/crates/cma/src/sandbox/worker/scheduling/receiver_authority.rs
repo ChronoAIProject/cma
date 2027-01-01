@@ -4,10 +4,9 @@ use std::sync::Arc;
 use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
-    worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity,
-    ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation, RetainedReceiver,
-    WorkerReceiverAuthority,
+    receiver_scope_identity_matches, receiver_send_action, worker_claim_matches,
+    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
+    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
