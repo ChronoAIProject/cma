@@ -7,7 +7,7 @@ use crate::store::outbox_debts::{
 };
 use crate::store::sandbox_transactions::ApplyError;
 use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
-    home_history_covers, home_release_pending,
+    dispatched_home_history_allows_release, home_release_pending,
 };
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 use layer2_core::CompensationDebtKind;
@@ -83,7 +83,7 @@ impl HistoricalObligations {
         Ok(())
     }
 
-    // formal: blocked — Collect the original unpaid Home targets in read order. | MongoDB BSON and provider Home projections | Pass the original evidence and targets to home_history_covers and home_release_pending before scheduling the targets. | store::native_retirement_action::transaction::historical::tests::receiptless_home_debt_requires_the_exact_superseded_dispatch
+    // formal: blocked — Collect the original unpaid Home targets in read order. | MongoDB BSON and provider Home projections | Pass the original parent status, historical payloads and dispatch to dispatched_home_history_allows_release before home_release_pending schedules the targets. | store::native_retirement_action::transaction::historical::tests::receiptless_home_debt_requires_the_exact_superseded_dispatch
     pub(in crate::store::native_retirement_action) fn unpaid_homes(
         &self,
         sandbox: &Sandbox,
@@ -126,9 +126,12 @@ impl HistoricalObligations {
                     return Err(invalid());
                 }
                 let original = dispatched_home(parent, home)?;
-                if parent.get_str("status").ok() == Some("failed")
-                    && !home_history_covers(&self.homes, &original, retirement_home_payload_covers)
-                {
+                if !dispatched_home_history_allows_release(
+                    parent.get_str("status").ok(),
+                    &self.homes,
+                    &original,
+                    retirement_home_payload_covers,
+                ) {
                     return Err(invalid());
                 }
                 targets.push(original);
@@ -294,6 +297,10 @@ mod tests {
         let mut historical = HistoricalObligations::default();
 
         assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
+        assert_eq!(
+            historical.unpaid_homes(&sandbox, None, &parent).unwrap(),
+            vec![HomeReleaseTarget::Dispatched(Box::new(target.clone()))],
+        );
         historical.homes.push(unrelated);
         assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
         assert_eq!(

@@ -164,4 +164,23 @@ pub open spec fn retirement_debt_groups_rule<'a, G, F: Fn(&'a G, CompensationDeb
     &&& validate.ensures((home, CompensationDebtKind::HomeStorageRelease), true)
 }
 
+#[verifier::prophetic]
+pub open spec fn dispatched_home_history_answers<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    status: Option<&str>, history: &'a [P], target: &'a T, covers: F,
+) -> bool {
+    (status matches Some(observed) && observed@ == "failed"@)
+        ==> home_history_answers(history, target, covers)
+}
+
+#[verifier::prophetic]
+pub open spec fn dispatched_home_history_rule<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    status: Option<&str>, history: &'a [P], target: &'a T, covers: F, allowed: bool,
+) -> bool {
+    allowed == match status {
+        Some(observed) => observed@ == "provisioning"@
+            || (observed@ == "failed"@ && home_history_coverage_rule(history, target, covers, true)),
+        None => false,
+    }
+}
+
 }

@@ -220,4 +220,31 @@ proof fn the_same_retirement_groups_have_one_answer<'a, G, F: Fn(&'a G, Compensa
 {
 }
 
+pub fn check_dispatched_home_history() {
+    let covers = |entry: &u64, target: &u64| -> (covered: bool)
+        ensures covered == (*entry == *target)
+    { *entry == *target };
+    let target = 9u64;
+    let empty: &[u64] = &[];
+    let unrelated: &[u64] = &[1u64];
+    let matching: &[u64] = &[1u64, 9u64];
+    let provisioning = dispatched_home_history_allows_release(Some("provisioning"), empty, &target, covers);
+    let failed_empty = dispatched_home_history_allows_release(Some("failed"), empty, &target, covers);
+    let failed_unrelated = dispatched_home_history_allows_release(Some("failed"), unrelated, &target, covers);
+    let failed_matching = dispatched_home_history_allows_release(Some("failed"), matching, &target, covers);
+    let invalid = dispatched_home_history_allows_release(Some("ready"), matching, &target, covers);
+    let missing = dispatched_home_history_allows_release(None, matching, &target, covers);
+    proof! {
+        reveal_strlit("provisioning");
+        reveal_strlit("failed");
+        reveal_strlit("ready");
+        assert(home_payload_matches(matching, &target, covers, 1));
+        assert forall |i: int| 0 <= i < unrelated@.len()
+            implies !(#[trigger] home_payload_matches(unrelated, &target, covers, i)) by {
+            assert(i == 0);
+        }
+    }
+    assert(provisioning && !failed_empty && !failed_unrelated && failed_matching && !invalid && !missing); // checks dispatched_home_history_rule with retirement_parent_custody_client::check_dispatched_home_history in retirement_parent_custody::dispatched_home_history_depends_on_the_original_status
+}
+
 }

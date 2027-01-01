@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
-    credential_custody, home_history_covers, home_release_pending, parent_custody,
+    credential_custody, dispatched_home_history_allows_release, home_history_covers,
+    home_release_pending, parent_custody,
     retirement_debt_expectation_valid, retirement_debt_groups_valid, settled_credential, ChangedCustody,
     CredentialCustody, RetirementDebtExpectation, RetirementDebtReference,
 };
@@ -115,6 +116,29 @@ fn home_release_uses_legacy_history_and_queued_targets_in_order() {
         );
         assert_eq!(observed, pending);
         assert_eq!(&*visited.borrow(), expected_visits);
+    }
+}
+
+#[test]
+fn dispatched_home_history_depends_on_the_original_status() {
+    use std::cell::RefCell;
+
+    for (status, history, allowed, expected_visits) in [
+        (Some("provisioning"), &[][..], true, &[][..]),
+        (Some("provisioning"), &[8, 9][..], true, &[][..]),
+        (Some("failed"), &[][..], false, &[][..]),
+        (Some("failed"), &[8][..], false, &[8][..]),
+        (Some("failed"), &[8, 9, 7][..], true, &[8, 9][..]),
+        (Some("ready"), &[9][..], false, &[][..]),
+        (None, &[9][..], false, &[][..]),
+    ] {
+        let visits = RefCell::new(Vec::new());
+        let observed = dispatched_home_history_allows_release(status, history, &9, |row, target| {
+            visits.borrow_mut().push(*row);
+            row == target
+        });
+        assert_eq!(observed, allowed);
+        assert_eq!(&*visits.borrow(), expected_visits);
     }
 }
 

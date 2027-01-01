@@ -286,3 +286,21 @@ pub fn retirement_debt_groups_valid<'a, G, F: Fn(&'a G, CompensationDebtKind) ->
         && validate(channel, ChannelUnbind)
         && validate(home, HomeStorageRelease)
 }
+
+// Rule — Provisioning allows the original Home dispatch without history, and a failed parent needs a matching historical payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires dispatched_home_history_answers(status, history, target, covers),
+    ensures dispatched_home_history_rule(status, history, target, covers, allowed),
+))]
+pub fn dispatched_home_history_allows_release<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    status: Option<&str>,
+    history: &'a [P],
+    target: &'a T,
+    covers: F,
+) -> bool {
+    let Some(status) = status else {
+        return false;
+    };
+    status == "provisioning"
+        || (status == "failed" && home_history_covers(history, target, covers))
+}
