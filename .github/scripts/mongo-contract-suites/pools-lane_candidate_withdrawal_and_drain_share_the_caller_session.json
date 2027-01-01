@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "lane_candidate_withdrawal_and_drain_share_the_caller_session"
+}
