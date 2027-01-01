@@ -11,7 +11,7 @@ use mongodb::{
 
 use crate::CoreStore;
 
-mod rules;
+pub(crate) mod rules;
 
 #[cfg(verus_keep_ghost)]
 include!("conversation_receipt_replay/client_exports_spec.rs");
