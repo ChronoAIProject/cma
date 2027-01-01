@@ -1,0 +1,7 @@
+--- a/src/workspace_orphan_deferral/rules_spec.rs
++++ b/src/workspace_orphan_deferral/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn orphan_deferral_rule(operation_observed: bool, plan: DeferralPlan) -> bool {
+-    forall |row: StoredOrphan, now: int| #[trigger] orphan_deferred(plan, row, now) <==> (
++    forall |row: StoredOrphan, now: int| #[trigger] orphan_deferred(plan, row, now) ==> (
+         !row.fields.contains("channel_reuse_cleanup_execution"@)

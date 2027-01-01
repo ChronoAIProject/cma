@@ -4,6 +4,7 @@ use super::restart_publication::RecordedRestart;
 use super::*;
 use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
 use crate::store::agent_log_integrity::AppendCapacity;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,

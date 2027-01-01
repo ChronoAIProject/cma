@@ -399,7 +399,7 @@ async fn revoked_owner_epoch_stops_before_opening_transaction() {
 async fn saturated_quarantine_capacity_returns_distinct_error_immediately_without_waiting_deadline()
 {
     use crate::store::transaction_terminal::{
-        join_cleanup, KillHook, QuarantineCapacity, QuarantinedSession,
+        join_cleanup, QuarantineCapacity, QuarantinedSession,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::{watch, Notify};
@@ -412,24 +412,18 @@ async fn saturated_quarantine_capacity_returns_distinct_error_immediately_withou
     let started_kills = Arc::new(AtomicUsize::new(0));
     let both_stalled = Arc::new(Notify::new());
     let (release_tx, release_rx) = watch::channel(false);
-    let hook_started = Arc::clone(&started_kills);
-    let hook_both = Arc::clone(&both_stalled);
-    let hook: KillHook = Arc::new(move |_client, _lsid| {
-        let started = Arc::clone(&hook_started);
-        let both = Arc::clone(&hook_both);
-        let mut release = release_rx.clone();
-        Box::pin(async move {
-            if started.fetch_add(1, Ordering::SeqCst) + 1 == CAPACITY {
-                both.notify_one();
-            }
-            let _ = release.wait_for(|&released| released).await;
-            Ok(())
-        })
-    });
-    let quarantine = Arc::new(
-        QuarantineCapacity::for_test_with_options(CAPACITY, Duration::from_secs(10), options)
-            .with_kill_hook_for_test(hook),
-    );
+    let options = crate::store::transaction_terminal::kill_fixture::stalled(
+        CAPACITY,
+        Arc::clone(&started_kills),
+        Arc::clone(&both_stalled),
+        release_rx,
+    )
+    .await;
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        CAPACITY,
+        Duration::from_secs(10),
+        options,
+    ));
     let store = Arc::new(
         MongoSandboxStore::audit_handles(&client, "cma_access_quarantine_cap_unit")
             .with_transaction_quarantine(Arc::clone(&quarantine)),

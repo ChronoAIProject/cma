@@ -87,6 +87,14 @@
     "kind": "helper",
     "reason": "Invoked only by initial_task_public_service_process_exit_preserves_admission."
   },
+  "sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback": {
+    "kind": "fixture",
+    "reason": "Runs through the mixed-version Pause archive replay with two CMA test executables and a disposable MongoDB replica set."
+  },
+  "sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::resume_mixed_version_pause_rollback": {
+    "kind": "helper",
+    "reason": "Invoked by mixed_version_pause_rollback with its database and parent-supplied test inputs."
+  },
   "store::agent_log_segments::active_proof::prepare::tests::active_proof_operator_cli_uses_generated_isolated_role": {
     "kind": "fixture",
     "reason": "Requires the built CMA binary and authenticated Mongo fixture; selected exactly by authenticated-mongo-contract.sh am."

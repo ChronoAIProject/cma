@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules.rs
++++ b/src/work_lease_update/rules.rs
+@@ -79,3 +79,3 @@
+         protocol: "renewed_v1",
+-        own_versions: [migration, image_origin, managed_machine],
++        own_versions: [migration, migration, managed_machine],
+     }

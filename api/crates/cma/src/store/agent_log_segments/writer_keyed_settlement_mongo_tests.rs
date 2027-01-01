@@ -1,6 +1,6 @@
 //! The real caller's uncertain outcome settles only its original transaction.
 use super::*;
-use crate::store::agent_log::keyed::{settlement::after_unknown, Attempt};
+use crate::store::agent_log::keyed::{after_unknown, Attempt};
 use crate::store::agent_log_segments::{capture, publication, writer_commit};
 use layer2_core::sandbox::{
     store::{AgentLogPublicationIdentity, AgentLogStore},
@@ -25,10 +25,10 @@ async fn attempted(
     };
     let mut next = f.agent.clone();
     next.conversation.last_seq = entry.seq;
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, scope).await);
+    let captured = succeeded(capture::capture_transaction(f.store.logs(), &f.agent, scope).await);
     let plan = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             scope,
             &captured,
             PublicationInput {
@@ -46,7 +46,7 @@ async fn attempted(
     );
     let publication = succeeded(
         persist(
-            &f.store,
+            f.store.logs(),
             scope,
             plan,
             AggregateUpdate {
@@ -80,7 +80,7 @@ async fn original_caller_receipt_accepts_commit_and_refuses_foreign_or_aborted_a
     scope.release().abort_transaction().await.unwrap();
     let at = observed_time(&f).await;
     assert!(matches!(
-        after_unknown(&f.store, &operation, &entry, &original, Some(at)).await,
+        after_unknown(f.store.logs(), &operation, &entry, &original, Some(at)).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
     unchanged(&f).await;
@@ -101,7 +101,7 @@ async fn original_caller_receipt_accepts_commit_and_refuses_foreign_or_aborted_a
     ));
     let at = observed_time(&f).await;
     assert_eq!(
-        after_unknown(&f.store, &operation, &entry, &original, Some(at))
+        after_unknown(f.store.logs(), &operation, &entry, &original, Some(at))
             .await
             .unwrap(),
         entry
@@ -110,20 +110,24 @@ async fn original_caller_receipt_accepts_commit_and_refuses_foreign_or_aborted_a
     let mut foreign = original;
     foreign.publication.head_revision += 1;
     assert_eq!(
-        after_unknown(&f.store, &operation, &entry, &foreign, Some(at)).await,
+        after_unknown(f.store.logs(), &operation, &entry, &foreign, Some(at)).await,
         Err(SandboxStoreError::Conflict)
     );
     assert!(matches!(
-        after_unknown(&f.store, &operation, &entry, &committed, None).await,
+        after_unknown(f.store.logs(), &operation, &entry, &committed, None).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
     let mut wrong_result = entry.clone();
     wrong_result.kind = AgentLogKind::ConversationGap { frames: 2 };
-    assert!(
-        after_unknown(&f.store, &operation, &wrong_result, &committed, Some(at))
-            .await
-            .is_err()
-    );
+    assert!(after_unknown(
+        f.store.logs(),
+        &operation,
+        &wrong_result,
+        &committed,
+        Some(at)
+    )
+    .await
+    .is_err());
     assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 3);
     f.destroy().await;
 }

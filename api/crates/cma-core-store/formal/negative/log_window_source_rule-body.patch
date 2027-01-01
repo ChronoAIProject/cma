@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -101,3 +101,3 @@
+         Some(head) => WindowSource::Segmented(head),
+-        None if prefix_proved => WindowSource::Proved,
++        None if prefix_proved => WindowSource::Unproved,
+         None => WindowSource::Unproved,

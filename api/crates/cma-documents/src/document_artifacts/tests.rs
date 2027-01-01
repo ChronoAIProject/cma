@@ -431,3 +431,78 @@ async fn document_deletion_fences_owner_revision_and_replays_the_original_receip
     assert!(store.get(&doc.id).await.unwrap().is_none());
     assert!(store.tombstone(&doc.id).await.unwrap().is_some());
 }
+#[tokio::test]
+async fn document_deletion_rereads_only_after_missing_owner_or_lost_cas() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct LosingStore {
+        read: Result<Option<StoredDocument>, DocumentError>,
+        tombstone_reads: AtomicUsize,
+        writes: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl DocumentStore for LosingStore {
+        async fn get(&self, _: &str) -> Result<Option<StoredDocument>, DocumentError> {
+            self.read.clone()
+        }
+
+        async fn tombstone(&self, _: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
+            self.tombstone_reads.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        }
+
+        async fn delete(&self, _: &str, _: &DocumentTombstone) -> Result<bool, DocumentError> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            Ok(false)
+        }
+
+        async fn insert(&self, _: &StoredDocument) -> Result<bool, DocumentError> {
+            unreachable!()
+        }
+
+        async fn compare_exchange(&self, _: u64, _: &StoredDocument) -> Result<bool, DocumentError> {
+            unreachable!()
+        }
+
+        async fn list(
+            &self,
+            _: &str,
+            _: &DocumentQuery,
+        ) -> Result<Vec<DocumentListing>, DocumentError> {
+            unreachable!()
+        }
+    }
+
+    let (service, store) = fixture();
+    let owner = caller("owner");
+    let document = service.create(&owner, "create", body()).await.unwrap();
+    let record = store.get(&document.id).await.unwrap().unwrap();
+    for (read, error, tombstone_reads, writes) in [
+        (Ok(None), DocumentError::NotFound, 2, 0),
+        (Ok(Some(record)), DocumentError::Conflict, 2, 1),
+        (
+            Err(DocumentError::Unavailable),
+            DocumentError::Unavailable,
+            1,
+            0,
+        ),
+    ] {
+        let store = Arc::new(LosingStore {
+            read,
+            tombstone_reads: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
+        });
+        let service = DocumentService::new(
+            store.clone(),
+            Arc::new(memory::MemoryDocumentBlobs::default()),
+        )
+        .with_deletion_enabled(true);
+        assert_eq!(
+            service.delete(&owner, &document.id, "delete", 1).await,
+            Err(error)
+        );
+        assert_eq!(store.tombstone_reads.load(Ordering::Relaxed), tombstone_reads);
+        assert_eq!(store.writes.load(Ordering::Relaxed), writes);
+    }
+}

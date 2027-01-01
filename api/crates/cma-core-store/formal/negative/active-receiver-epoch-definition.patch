@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -12,3 +12,3 @@
+     &&& (epoch is Malformed <==> stored is Malformed)
+-    &&& (epoch is Negative <==> (stored matches StoredEpoch::Integer(value) && value <= -1))
++    &&& (epoch is Negative ==> (stored matches StoredEpoch::Integer(value) && value <= -1))
+     &&& (stored is Absent ==> epoch == ObservedEpoch::Known(0))

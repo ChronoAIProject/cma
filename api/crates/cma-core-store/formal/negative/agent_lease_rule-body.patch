@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -107,3 +107,3 @@
+             matches!(stored.holder, LeaseColumn::Null)
+-                && matches!(stored.fence, LeaseColumn::Null)
++                && !matches!(stored.fence, LeaseColumn::Missing)
+                 && matches!(stored.expires_at, LeaseColumn::Null)

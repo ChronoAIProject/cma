@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -216,3 +216,3 @@
+             return CallerLabel {
+-                index: 5 + index,
++                index,
+                 name: "capacity_settlement",

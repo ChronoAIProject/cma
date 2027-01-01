@@ -10,8 +10,12 @@ mod agent_log_strand_c;
 mod checkpoint_capture;
 #[path = "boundary/child_writer_claim_diagnostics.rs"]
 mod child_writer_claim_diagnostics;
+#[path = "boundary/child_writer_claims.rs"]
+mod child_writer_claims;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
+#[path = "boundary/joined_evidence.rs"]
+mod joined_evidence;
 #[path = "boundary/legacy_work_step.rs"]
 mod legacy_work_step;
 #[path = "boundary/reconciliation_reason.rs"]
@@ -29,6 +33,10 @@ mod turn_timeout_purge;
 mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
+#[path = "boundary/compared.rs"]
+mod compared;
+#[path = "boundary/store_errors.rs"]
+mod store_errors;
 
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
@@ -46,8 +54,20 @@ mod sandbox_event_storage;
 #[path = "boundary/sandbox_records.rs"]
 mod sandbox_records;
 
+#[path = "boundary/retirement_log_tail.rs"]
+mod retirement_log_tail;
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;
+
+#[path = "boundary/creation_startup.rs"]
+mod creation_startup;
+
+#[path = "boundary/creation_settlement.rs"]
+mod creation_settlement;
+
+#[path = "boundary/creation_expiry.rs"]
+mod creation_expiry;
+
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
@@ -679,6 +699,15 @@ mod cleanup_admission;
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
 
+#[path = "boundary/pause_suspend_source.rs"]
+mod pause_suspend_source;
+#[path = "boundary/pause_publication.rs"]
+mod pause_publication;
+#[path = "boundary/pause_store_intake.rs"]
+mod pause_store_intake;
+
+#[path = "boundary/retained_revive_readback.rs"]
+mod retained_revive_readback;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 
@@ -805,6 +834,30 @@ mod writer_link;
 
 #[path = "boundary/writer_projection_custody.rs"]
 mod writer_projection_custody;
+
+#[path = "boundary/maintenance_reconciliation.rs"]
+mod maintenance_reconciliation;
+
+#[path = "boundary/inactivity_activity.rs"]
+mod inactivity_activity;
+
+#[path = "boundary/inactivity_certification.rs"]
+mod inactivity_certification;
+
+#[path = "boundary/inactivity_log_budget.rs"]
+mod inactivity_log_budget;
+
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
+
+#[path = "boundary/reopen_history.rs"]
+mod reopen_history;
+
+#[path = "boundary/reopen_receipt.rs"]
+mod reopen_receipt;
+
+#[path = "boundary/retirement_child_fence.rs"]
+mod retirement_child_fence;
 
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
@@ -1083,6 +1136,8 @@ mod agent_log_head_metadata;
 
 #[path = "boundary/admission_retry.rs"]
 mod admission_retry;
+#[path = "boundary/agent_log_event_views.rs"]
+mod agent_log_event_views;
 #[path = "boundary/agent_log_events.rs"]
 mod agent_log_events;
 #[path = "boundary/agent_log_handles.rs"]
@@ -1108,6 +1163,12 @@ mod recovery_receipt_binding;
 
 #[path = "boundary/agent_log_segment_scan.rs"]
 mod agent_log_segment_scan;
+
+#[path = "boundary/agent_log_scan_telemetry.rs"]
+mod agent_log_scan_telemetry;
+
+#[path = "boundary/ledger_collection_progress.rs"]
+mod ledger_collection_progress;
 
 #[path = "boundary/capacity_source_receipt.rs"]
 mod capacity_source_receipt;
@@ -1202,8 +1263,52 @@ mod recovery_agent_fence;
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
 
+#[path = "boundary/agent_log_abort_order.rs"]
+mod agent_log_abort_order;
+#[path = "boundary/agent_log_adoption.rs"]
+mod agent_log_adoption;
 #[path = "boundary/agent_log_audit_command.rs"]
 mod agent_log_audit_command;
+#[path = "boundary/agent_log_audit_unit.rs"]
+mod agent_log_audit_unit;
+#[path = "boundary/agent_log_capture.rs"]
+mod agent_log_capture;
+#[path = "boundary/agent_log_checkpoint.rs"]
+mod agent_log_checkpoint;
+#[path = "boundary/agent_log_command_evidence.rs"]
+mod agent_log_command_evidence;
+#[path = "boundary/agent_log_conversation.rs"]
+mod agent_log_conversation;
+#[path = "boundary/agent_log_gate_command.rs"]
+mod agent_log_gate_command;
+#[path = "boundary/agent_log_keyed_append.rs"]
+mod agent_log_keyed_append;
+#[path = "boundary/agent_log_legacy_append.rs"]
+mod agent_log_legacy_append;
+#[path = "boundary/agent_log_legacy_audit.rs"]
+mod agent_log_legacy_audit;
+#[path = "boundary/agent_log_legacy_proof.rs"]
+mod agent_log_legacy_proof;
+#[path = "boundary/agent_log_legacy_transcript.rs"]
+mod agent_log_legacy_transcript;
+#[path = "boundary/agent_log_ordinary.rs"]
+mod agent_log_ordinary;
+#[path = "boundary/agent_log_refusals.rs"]
+mod agent_log_refusals;
+#[path = "boundary/agent_log_retirement.rs"]
+mod agent_log_retirement;
+#[path = "boundary/agent_log_segment_readback.rs"]
+mod agent_log_segment_readback;
+#[path = "boundary/agent_log_segment_reads.rs"]
+mod agent_log_segment_reads;
+#[path = "boundary/agent_log_segment_schema.rs"]
+mod agent_log_segment_schema;
+#[path = "boundary/agent_log_terminal.rs"]
+mod agent_log_terminal;
+#[path = "boundary/agent_log_window.rs"]
+mod agent_log_window;
+#[path = "boundary/agent_log_writer_commit.rs"]
+mod agent_log_writer_commit;
 
 #[path = "boundary/task_audit.rs"]
 mod task_audit;
@@ -1244,8 +1349,78 @@ mod legacy_history;
 #[path = "boundary/work_lease_renewal.rs"]
 mod work_lease_renewal;
 
+#[path = "boundary/active_receiver.rs"]
+mod active_receiver;
+#[path = "boundary/active_receiver_renewal.rs"]
+mod active_receiver_renewal;
+#[path = "boundary/owner_hierarchy.rs"]
+mod owner_hierarchy;
+#[path = "boundary/played_server.rs"]
+mod played_server;
+#[path = "boundary/sandbox_summary_projection.rs"]
+mod sandbox_summary_projection;
+#[path = "boundary/sealed_retirement_discovery.rs"]
+mod sealed_retirement_discovery;
+#[path = "boundary/snapshot_agent_projection.rs"]
+mod snapshot_agent_projection;
+#[path = "boundary/snapshot_batch_page.rs"]
+mod snapshot_batch_page;
+#[path = "boundary/snapshot_batched_children.rs"]
+mod snapshot_batched_children;
+#[path = "boundary/snapshot_hierarchy.rs"]
+mod snapshot_hierarchy;
+#[path = "boundary/snapshot_sandbox_read.rs"]
+mod snapshot_sandbox_read;
+#[path = "boundary/stale_turn_evidence.rs"]
+mod stale_turn_evidence;
+#[path = "boundary/stale_turn_settlement.rs"]
+mod stale_turn_settlement;
+#[path = "boundary/work_claim_authority.rs"]
+mod work_claim_authority;
+#[path = "boundary/work_envelope.rs"]
+mod work_envelope;
+#[path = "boundary/work_lease_parent.rs"]
+mod work_lease_parent;
+#[path = "boundary/work_lease_update.rs"]
+mod work_lease_update;
+#[path = "boundary/work_publication.rs"]
+mod work_publication;
+#[path = "boundary/workspace_admission.rs"]
+mod workspace_admission;
+#[path = "boundary/workspace_admission_retry.rs"]
+mod workspace_admission_retry;
+#[path = "boundary/workspace_directory_tombstones.rs"]
+mod workspace_directory_tombstones;
+#[path = "boundary/workspace_due_page.rs"]
+mod workspace_due_page;
+#[path = "boundary/workspace_effect_target.rs"]
+mod workspace_effect_target;
+#[path = "boundary/workspace_numbered_renewal.rs"]
+mod workspace_numbered_renewal;
+#[path = "boundary/workspace_operation_custody.rs"]
+mod workspace_operation_custody;
+#[path = "boundary/workspace_orphan_deferral.rs"]
+mod workspace_orphan_deferral;
+#[path = "boundary/workspace_prepare_recovery.rs"]
+mod workspace_prepare_recovery;
+#[path = "boundary/workspace_publication_save.rs"]
+mod workspace_publication_save;
+#[path = "boundary/workspace_removal_admission.rs"]
+mod workspace_removal_admission;
+#[path = "boundary/workspace_removal_cascade.rs"]
+mod workspace_removal_cascade;
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
+#[path = "boundary/workspace_removal_children.rs"]
+mod workspace_removal_children;
+#[path = "boundary/workspace_removal_preparation.rs"]
+mod workspace_removal_preparation;
+#[path = "boundary/workspace_revival.rs"]
+mod workspace_revival;
+#[path = "boundary/workspaces.rs"]
+mod workspaces;
+#[path = "boundary/writer_floor.rs"]
+mod writer_floor;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
@@ -1295,8 +1470,82 @@ mod retained_revive_agents;
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
 
+#[path = "boundary/retirement_parent_custody.rs"]
+mod retirement_parent_custody;
+
+#[path = "boundary/admission_replay.rs"]
+mod admission_replay;
+
+#[path = "boundary/admission_names.rs"]
+mod admission_names;
+
+#[path = "boundary/control_preparation.rs"]
+mod control_preparation;
+
+#[path = "boundary/control_records.rs"]
+mod control_records;
+
+#[path = "boundary/failed_admission.rs"]
+mod failed_admission;
+
+#[path = "boundary/runtime_route.rs"]
+mod runtime_route;
+
+#[path = "boundary/agent_operation.rs"]
+mod agent_operation;
+
+#[path = "boundary/event_append.rs"]
+mod event_append;
+
+#[path = "boundary/exclusive_sessions.rs"]
+mod exclusive_sessions;
+
+#[path = "boundary/legacy_sessions.rs"]
+mod legacy_sessions;
+
+#[path = "boundary/agent_records.rs"]
+mod agent_records;
+
+#[path = "boundary/unpublished_recovery_admission.rs"]
+mod unpublished_recovery_admission;
+
+#[path = "boundary/startup_containment.rs"]
+mod startup_containment;
+
+#[path = "boundary/event_reads.rs"]
+mod event_reads;
+
+#[path = "boundary/retirement_credential_marker.rs"]
+mod retirement_credential_marker;
+
+#[path = "boundary/sandbox_record_fields.rs"]
+mod sandbox_record_fields;
+
+#[path = "boundary/runtime_selection.rs"]
+mod runtime_selection;
+
+#[path = "boundary/runtime_cutover.rs"]
+mod runtime_cutover;
+
+#[path = "boundary/transaction_terminal.rs"]
+mod transaction_terminal;
+
+#[path = "boundary/transaction_publication.rs"]
+mod transaction_publication;
+
+#[path = "boundary/agent_log_bson_views.rs"]
+mod agent_log_bson_views;
+#[path = "boundary/agent_log_transaction_scope.rs"]
+mod agent_log_transaction_scope;
+#[path = "boundary/agent_worktree_recovery.rs"]
+mod agent_worktree_recovery;
+#[path = "boundary/segment_collection_lookup.rs"]
+mod segment_collection_lookup;
+
 #[path = "boundary/stale_turns.rs"]
 mod stale_turns;
+#[path = "boundary/unanswered_reads.rs"]
+mod unanswered_reads;
 
 #[path = "boundary/stored_enum.rs"]
 mod stored_enum;
@@ -1318,7 +1567,6 @@ mod command_custody;
 
 #[path = "boundary/removed_checkout.rs"]
 mod removed_checkout;
-
 
 #[path = "boundary/agent_tool_open_admission.rs"]
 mod agent_tool_open_admission;

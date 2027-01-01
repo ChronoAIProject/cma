@@ -149,3 +149,33 @@ pub fn turn_event(event: LogEvent) -> TurnEvent {
         LogEvent::Other => TurnEvent::Other,
     }
 }
+
+/// The stored ordinal of a log row by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredOrdinal {
+    Missing,
+    Null,
+    Int32(i32),
+    Int64(i64),
+    Other,
+}
+
+/// A row without an ordinal keeps the unindexed form. An ordinal that is no integer is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures stored_turn_read_rule(sequence, ordinal, turn_text, event, result),
+))]
+pub fn stored_turn_read(
+    sequence: i64,
+    ordinal: StoredOrdinal,
+    turn_text: Option<&str>,
+    event: TurnEvent,
+) -> bool {
+    let ordinal = match ordinal {
+        StoredOrdinal::Missing | StoredOrdinal::Null => return true,
+        StoredOrdinal::Int32(value) => value as i64,
+        StoredOrdinal::Int64(value) => value,
+        StoredOrdinal::Other => return false,
+    };
+    indexed_turn_read(sequence, ordinal, turn_text, event)
+}

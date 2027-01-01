@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -23,3 +23,3 @@
+ pub fn commit_confirmed<E>(outcome: &CommitResolution<E>) -> bool {
+-    matches!(outcome, CommitResolution::Committed)
++    !matches!(outcome, CommitResolution::Failed(_))
+ }

@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn bson_size_fallback_rule(command_code: Option<i32>, result: bool) -> bool {
+-    result <==> (command_code == Some(4568) || command_code == Some(10334) || command_code == Some(17419))
++    result <==> (command_code == Some(4568) || (command_code == Some(10334) || command_code == Some(10335)) || command_code == Some(17419))
+ }

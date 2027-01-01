@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -96,3 +96,3 @@
+         RecoveryFailure::ParentLock { not_ready } => not_ready,
+-        RecoveryFailure::Replacement { duplicate_key } => duplicate_key,
++        RecoveryFailure::Replacement { duplicate_key } => !duplicate_key,
+     }

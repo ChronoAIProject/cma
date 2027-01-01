@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -122,3 +122,3 @@
+         None => AppendTip::Overflow,
+-        Some(next) if next == through => AppendTip::Head(next),
++        Some(next) if next >= through => AppendTip::Head(next),
+         Some(_) => AppendTip::Uncovered,

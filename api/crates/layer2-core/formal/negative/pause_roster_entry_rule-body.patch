@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_child.rs
++++ b/src/sandbox/store/memory/transactions/pause_child.rs
+@@ -28,5 +28,5 @@
+     if row_parent != parent {
+         PauseRosterEntry::OutsideParent
+-    } else if key != id {
++    } else if key == id {
+         PauseRosterEntry::KeyMismatch
+     } else {

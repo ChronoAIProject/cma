@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn checkpoint_authority_rule<G, P>(authority: &Authority<G, P>, plan: AuthorityPlan) -> bool {
+-    &&& (plan.replays <==> authority is Live || authority is Capacity)
++    &&& (plan.replays ==> authority is Live || authority is Capacity)
+     &&& (plan.settles_commands <==> authority is Live || authority is StaleTurn)

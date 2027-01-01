@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt.rs
++++ b/src/deliverable_receipt.rs
+@@ -46,3 +46,3 @@
+         DeliverableTaskSave::Saved => Action::ReadBack,
+-        DeliverableTaskSave::Conflict if attempt < DELIVERABLE_TASK_ATTEMPTS => Action::Retry,
++        DeliverableTaskSave::Conflict if attempt <= DELIVERABLE_TASK_ATTEMPTS => Action::Retry,
+         DeliverableTaskSave::Conflict => Action::Exhausted,

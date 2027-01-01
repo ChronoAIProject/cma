@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -331,3 +331,2 @@
+             found.same_keys
+-                && found.same_name
+                 && found.installed.unique.unwrap_or(false) == found.defined.unique.unwrap_or(false)

@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/metadata_rules_spec.rs
++++ b/src/agent_log_storage/metadata_rules_spec.rs
+@@ -12,4 +12,3 @@
+ ) -> bool {
+-    input.0@ == "cma.agent-log.history.v1\0"@
+-        && input.1@[0]@ == agent@ && input.1@[1]@ == creation_key@
++    input.1@[0]@ == agent@ && input.1@[1]@ == creation_key@
+         && input.1@[2]@ == creation_fingerprint@ && input.1@[3]@ == created_at@

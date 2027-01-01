@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -152,3 +152,3 @@
+ pub fn retention_reads_before_upsert(floor: WriterFloor) -> bool {
+-    !matches!(floor, WriterFloor::RuntimeMigration)
++    matches!(floor, WriterFloor::RuntimeMigration)
+ }

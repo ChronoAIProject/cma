@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -179,3 +179,3 @@
+     };
+-    if fact.epoch == turn && requested_here && fact.id == key {
++    if fact.epoch == turn && fact.id == key {
+         fact.request

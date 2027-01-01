@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -227,3 +227,3 @@
+         },
+-        SandboxStatus::Paused => GenerationColumn::Generation(high_water),
++        SandboxStatus::Paused => GenerationColumn::Empty,
+         _ => GenerationColumn::Unprojected,

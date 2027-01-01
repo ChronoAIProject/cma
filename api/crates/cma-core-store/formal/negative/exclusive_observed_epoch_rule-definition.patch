@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn exclusive_observed_epoch_rule(stored: Option<i64>, epoch: Option<u64>) -> bool {
+-        &&& (epoch is Some) == (stored matches Some(value) && value >= 0)
++        &&& (epoch is Some) ==> (stored matches Some(value) && value >= 0)
+         &&& epoch matches Some(value) ==> stored matches Some(original) && original as int == value as int

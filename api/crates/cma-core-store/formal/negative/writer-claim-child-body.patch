@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -67,3 +67,3 @@
+ pub fn child_is_current(head: ClaimedHead) -> bool {
+-    head.revision == head.observed_revision && head.sequence == head.claimed_sequence
++    head.revision == head.observed_revision
+ }

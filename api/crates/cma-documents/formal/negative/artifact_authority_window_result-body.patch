@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -48,3 +48,3 @@
+     if expired {
+-        return Err(ArtifactAuthorityError::Rejected);
++        return Ok(());
+     }

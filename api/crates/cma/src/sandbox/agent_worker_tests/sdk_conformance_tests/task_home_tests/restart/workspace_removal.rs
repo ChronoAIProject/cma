@@ -1,5 +1,7 @@
+use super::owner_stop::start_owner_fixture;
 use super::*;
 use crate::sandbox::agent_process_proof::RestartObservation;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
@@ -182,15 +184,21 @@ async fn exercise_workspace_removal(segmented: bool) {
     crate::store::MongoOperationStore::open_for_test(&client, database.name())
         .await
         .unwrap();
+    let member = "workspace-removal-worker";
     let store = Arc::new(
         MongoSandboxStore::open(&client, database.name())
             .await
             .unwrap()
-            .with_segment_adoption_enabled(segmented),
+            .with_segment_adoption_enabled(segmented)
+            .enable_agent_ownership(member.into())
+            .await
+            .unwrap(),
     );
+    let (owner, mut heartbeat) = start_owner_fixture(&store, member).await;
     let skills = Arc::new(EmptyAgentSkillResolver);
     let mut harness =
         Harness::with_store_services_home(store.clone(), skills.clone(), 1, None, true).await;
+    harness.registry.install_ownership(owner.clone());
     let mut sandbox = store
         .get_sandbox(&harness.workspace.sandbox_id)
         .await
@@ -221,7 +229,8 @@ async fn exercise_workspace_removal(segmented: bool) {
     ));
     harness.adapter = adapter.clone();
     let operations = AgentOperationService::new(store.clone(), harness.registry.clone());
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    let mut config =
+        AgentWorkerConfig::new(member, DEPLOYMENT_ID).with_ownership(Some(owner.clone()));
     config.owner_stop_settlement_enabled = true;
     harness.worker = AgentWorker::new(
         AgentWorkerDependencies {
@@ -234,12 +243,24 @@ async fn exercise_workspace_removal(segmented: bool) {
         },
         config,
     );
+    harness
+        .worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: harness.worker.mongo_controls(store.clone()),
+                connections: harness.worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     harness.now = SystemTime::now();
 
     let agent = harness
         .admit("workspace-removal-active-turn", Vec::new())
         .await;
     let ready = harness.drive_ready(&agent.id).await;
+    let authority = owner.local(&ready.id).await.unwrap();
     if segmented {
         enable_segments(&store, &ready).await;
         let marker = AgentLogKind::AvailableCommandsSet {
@@ -250,9 +271,10 @@ async fn exercise_workspace_removal(segmented: bool) {
             appended_at: layer2_core::now_rfc3339(),
             fingerprint: [7; 32],
         };
-        store
-            .append_agent_log_keyed(&ready.id, &identity, marker)
+        authority
+            .run(store.append_agent_log_keyed(&ready.id, &identity, marker))
             .await
+            .unwrap()
             .unwrap();
     }
     assert_format(&store, &ready.id, segmented).await;
@@ -261,13 +283,14 @@ async fn exercise_workspace_removal(segmented: bool) {
         subject: ready.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
-    operations
-        .send_message(
+    authority
+        .run(operations.send_message(
             &caller,
             &ready.id,
             "Stream a reply before workspace deletion".into(),
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     let working = harness.stored(&agent.id).await;
     let turn = working.conversation.active_turn.expect("active turn");
@@ -282,8 +305,8 @@ async fn exercise_workspace_removal(segmented: bool) {
         None,
         true,
     );
-    let recorded = recorder
-        .record_update(
+    let recorded = authority
+        .run(recorder.record_update(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
@@ -291,8 +314,9 @@ async fn exercise_workspace_removal(segmented: bool) {
                 ContentBlock::from("partial streamed reply"),
             ))),
             layer2_core::now_rfc3339(),
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     assert!(recorded.appended.iter().any(|entry| matches!(
         &entry.kind,
@@ -491,5 +515,6 @@ async fn exercise_workspace_removal(segmented: bool) {
     let head_after = reads.event_stream_header(&stream_auth).await.unwrap();
     assert_eq!(transcript_after, transcript_before);
     assert_eq!(head_after, head_before);
+    heartbeat.shutdown().await;
     database.drop().await.unwrap();
 }

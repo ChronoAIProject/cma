@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -48,3 +48,3 @@
+         #[trigger] observe.ensures((argument,), left) && #[trigger] observe.ensures((argument,), right)
+-            ==> left == right
++            ==> true
+ }

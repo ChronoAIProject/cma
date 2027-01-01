@@ -1,6 +1,6 @@
 use super::failure_tests::{authorize, client, key, operation};
 use super::*;
-use crate::dependency_test_support::{finish, Peer};
+use crate::document_storage::test_support::{finish, Peer};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -110,7 +110,7 @@ async fn token_wait_retry_and_body_read_share_the_operation_deadline() {
     tokio::time::pause();
     tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
     assert_eq!(finish(result).await, Err(DocumentError::Unavailable));
-    crate::dependency_test_support::assert_deadline(deadline);
+    crate::document_storage::test_support::assert_deadline(deadline);
     tokio::time::advance(Duration::from_secs(120)).await;
     assert_eq!(peer.count(), 3);
 }
