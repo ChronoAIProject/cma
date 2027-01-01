@@ -1,7 +1,8 @@
 //! Exact identity checks for Hosted Wire receipts.
 use cma_runtime_wire::browser::BrowserState;
 use std::collections::HashSet;
-use super::reply_policy::hosted_git_revision_id_valid;
+use super::reply_policy::{hosted_git_revision_id_valid, hosted_command_receipts_match};
+use cma_runtime_wire::runtime::CommandReceipt;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -429,4 +430,10 @@ pub fn hosted_resource_receipt_admission(
             if matches { Accept } else { Refuse }
         }
     }
+}
+
+/// Accept the exact original install digest only with all completed command receipts.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_prepared_install_evidence_rule(computed, observed, receipts@, expected, valid)))]
+pub fn hosted_prepared_install_evidence(computed: &str, observed: &str, receipts: &[CommandReceipt], expected: usize) -> bool {
+    hosted_receipt_digest_matches(computed, observed) && hosted_command_receipts_match(receipts, expected)
 }

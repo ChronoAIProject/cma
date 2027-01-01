@@ -328,4 +328,11 @@ pub fn check_hosted_resource_receipt_admission(base: &str)
     let wrong_home = hosted_resource_receipt_admission("slot", "slot", Some("operation"), base, base, InspectHomeSuffix(false));
     assert(branch == ReadWorktreeSuffix && wrong_agent == Refuse && wrong_home == Refuse); // checks hosted_resource_receipt_admission_rule with check_hosted_resource_receipt_admission in control_correlation_policy::resource_receipt_keeps_all_scope_observations
 }
+
+pub fn check_hosted_prepared_install_evidence() {
+    let same = hosted_prepared_install_evidence("original", "original", &[], 0);
+    let foreign = hosted_prepared_install_evidence("original", "other", &[], 0);
+    let incomplete = hosted_prepared_install_evidence("original", "original", &[], 1);
+    assert(same && !foreign && !incomplete); // checks hosted_prepared_install_evidence_rule with check_hosted_prepared_install_evidence in control_correlation_policy::prepared_install_requires_digest_and_complete_commands
+}
 }

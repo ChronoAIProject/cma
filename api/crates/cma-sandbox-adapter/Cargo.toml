@@ -1315,6 +1315,7 @@ items = [
     "hosted_control_correlation_policy::hosted_resource_stall_valid",
     "hosted_control_correlation_policy::hosted_reopen_batch_matches",
     "hosted_control_correlation_policy::hosted_prepared_session_matches",
+    "hosted_control_correlation_policy::hosted_prepared_install_evidence",
     "hosted_control_correlation_policy::HostedReopenOutcome",
     "hosted_control_correlation_policy::HostedReopenOutcome::Reopened",
     "hosted_control_correlation_policy::HostedReopenOutcome::Reopened::0",

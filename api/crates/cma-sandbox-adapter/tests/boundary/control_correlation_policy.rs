@@ -254,3 +254,16 @@ fn resource_receipt_keeps_all_scope_observations() {
     assert_eq!(plan(InspectHomeSuffix(false)), Refuse);
     assert_eq!(plan(InspectHomeSuffix(true)), Accept);
 }
+
+#[test]
+fn prepared_install_requires_digest_and_complete_commands() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::hosted_prepared_install_evidence;
+    use cma_runtime_wire::runtime::CommandReceipt;
+    let digest = "a".repeat(64);
+    let receipt = CommandReceipt { index: 0, exit_code: 0, stdout_sha256: digest.clone(), stderr_sha256: digest };
+    assert!(hosted_prepared_install_evidence("original", "original", &[], 0));
+    assert!(hosted_prepared_install_evidence("original", "original", &[receipt.clone()], 1));
+    assert!(!hosted_prepared_install_evidence("original", "other", &[receipt.clone()], 1));
+    assert!(!hosted_prepared_install_evidence("original", "original", &[], 1));
+    assert!(!hosted_prepared_install_evidence("original", "original", &[CommandReceipt { exit_code: 7, ..receipt }], 1));
+}

@@ -4,7 +4,7 @@ use super::control_correlation_policy::{
     file_read_receipt_matches, hosted_browser_control_refs_match, hosted_browser_observation_context_matches,
     hosted_browser_receiver_matches, hosted_file_list_entry_matches, hosted_file_list_receipt_matches,
     hosted_file_mutation_paths_match, hosted_receipt_digest_matches, hosted_file_write_size_matches,
-    hosted_mutation_receipt_matches, hosted_prepared_session_matches,
+    hosted_mutation_receipt_matches, hosted_prepared_install_evidence, hosted_prepared_session_matches,
     hosted_resource_stall_valid,
     hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_receipt_admission, HostedResourceReceiptFacts, HostedResourceReceiptPlan,
     hosted_resource_slot_matches, hosted_stop_receipt_matches,
@@ -118,13 +118,12 @@ pub fn validate_mutation(
     Ok(())
 }
 
-// formal: open — Bind the exact computed request digest and complete command receipt disposition. | hosted::control_correlation_policy::hosted_prepared_install_evidence
+// formal: core — Bind the exact computed request digest and complete command receipt disposition. | hosted::control_correlation_policy::hosted_prepared_install_evidence
 pub fn prepared_install_evidence_matches(
     plan: &v4::CommandPlan,
     receipt: &v4::BootstrapPreparedRuntimeReceipt,
 ) -> bool {
-    hosted_receipt_digest_matches(&prepared_install_sha256(plan), &receipt.install_request_sha256)
-        && hosted_command_receipts_match(&receipt.install_commands, plan.commands.len())
+    hosted_prepared_install_evidence(&prepared_install_sha256(plan), &receipt.install_request_sha256, &receipt.install_commands, plan.commands.len())
 }
 
 // formal: open — Prove the original command plan hash framing, including bounds and ordered lengths. | hosted::control_correlation_policy::hosted_install_request_framing

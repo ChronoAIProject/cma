@@ -1,4 +1,4 @@
-use super::reply_policy::hosted_git_revision_id_rule;
+use super::reply_policy::{hosted_git_revision_id_rule, hosted_command_receipts_rule};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -231,5 +231,9 @@ pub open spec fn hosted_resource_receipt_admission_rule(
             }
         }
     }
+}
+
+pub open spec fn hosted_prepared_install_evidence_rule(computed: &str, observed: &str, receipts: Seq<CommandReceipt>, expected: usize, valid: bool) -> bool {
+    valid <==> (hosted_receipt_digest_rule(computed, observed, true) && hosted_command_receipts_rule(receipts, expected, true))
 }
 }
