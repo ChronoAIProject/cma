@@ -202,3 +202,173 @@ fn cold_home_recheck_uses_the_first_deadline() {
         assert_eq!(cold_home_recheck_budget(lease, deadline, now), expected);
     }
 }
+
+#[tokio::test]
+async fn cold_home_dispatch_keeps_original_receipt_and_effect() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
+
+    use cma_sandbox_ops::worker::{
+        cold_home_dispatch::complete_original_home_dispatch, home::ColdHomeStoreDispatch,
+    };
+    use layer3_adapter::{
+        AdapterError, HomePreparation, HomeProvisionReceipt, HomeVolumeAttachment,
+        HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, Result,
+    };
+
+    struct Storage {
+        verified: Mutex<Vec<HomeVolumeAttachment>>,
+        refuse: bool,
+    }
+    #[async_trait::async_trait]
+    impl HomeVolumeStore for Storage {
+        async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
+            panic!("Home dispatch must use its original request");
+        }
+
+        async fn prepare(&self, _: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+            panic!("only the supplied original preparation may be polled");
+        }
+
+        async fn verify(&self, home: &HomeVolumeAttachment) -> Result<()> {
+            self.verified.lock().unwrap().push(home.clone());
+            if self.refuse {
+                return Err(AdapterError::Unavailable(
+                    "original verification failed".into(),
+                ));
+            }
+            Ok(())
+        }
+
+        async fn remove(&self, _: &HomeVolumeRequest, _: Option<&HomeVolumeReceipt>) -> Result<()> {
+            panic!("Home dispatch does not release storage");
+        }
+    }
+
+    let home = super::home_retirement::attachment();
+    let scope = HomeVolumeScope::from_authority("fixture", &["owner-test"]).unwrap();
+    let ack: HomeProvisionReceipt = serde_json::from_value(serde_json::json!({
+        "provider_scope": scope,
+        "home": home,
+        "operation_id": "fixture-create",
+        "creation_resource_version": "2",
+        "creation_response_sha256": "a".repeat(64),
+    }))
+    .unwrap();
+    let original = ack.home().receipt.clone();
+    let storage = Storage {
+        verified: Mutex::default(),
+        refuse: false,
+    };
+
+    let posts = AtomicUsize::new(0);
+    let post = || async {
+        posts.fetch_add(1, Ordering::Relaxed);
+        Ok((original.clone(), Some(ack.clone())))
+    };
+    let finished = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::First,
+        HomePreparation::Create(Box::pin(post())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(finished, (original.clone(), Some(ack.clone())));
+    let observed = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::Observe,
+        HomePreparation::Existing(original.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(observed, (original.clone(), None));
+    let unresolved = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::Observe,
+        HomePreparation::Create(Box::pin(post())),
+    )
+    .await;
+    assert!(matches!(unresolved, Err(AdapterError::Unavailable(_))));
+    let equal = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::Accepted(Box::new(ack.clone())),
+        HomePreparation::Existing(original.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(equal, (original.clone(), Some(ack.clone())));
+    assert!(storage.verified.lock().unwrap().is_empty());
+
+    let mut changed = original.clone();
+    changed
+        .native_authority
+        .as_mut()
+        .unwrap()
+        .claim
+        .resource_version = "07".into();
+    let different = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::Accepted(Box::new(ack.clone())),
+        HomePreparation::Existing(changed),
+    )
+    .await
+    .unwrap();
+    assert_eq!(different, (original.clone(), Some(ack.clone())));
+    let no_observation = complete_original_home_dispatch(
+        &storage,
+        ColdHomeStoreDispatch::Accepted(Box::new(ack.clone())),
+        HomePreparation::Create(Box::pin(post())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(no_observation, (original.clone(), Some(ack.clone())));
+    assert_eq!(posts.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        *storage.verified.lock().unwrap(),
+        [home.clone(), home.clone()]
+    );
+
+    let failing = Storage {
+        verified: Mutex::default(),
+        refuse: true,
+    };
+    let mut missing_native = original;
+    missing_native.native_authority = None;
+    let refused = complete_original_home_dispatch(
+        &failing,
+        ColdHomeStoreDispatch::Accepted(Box::new(ack)),
+        HomePreparation::Existing(missing_native),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(AdapterError::Unavailable(message)) if message == "original verification failed")
+    );
+    assert_eq!(*failing.verified.lock().unwrap(), [home]);
+}
+
+#[test]
+fn cold_home_revision_keeps_the_later_timestamp() {
+    use cma_sandbox_ops::worker::cold_home_dispatch::advance_cold_home_revision;
+
+    for (previous, observed, expected) in [("a", "b", "b"), ("b", "a", "b"), ("b", "b", "b")] {
+        let mut revision = 9;
+        let mut timestamp = previous.to_owned();
+        let returned =
+            advance_cold_home_revision(&mut revision, &mut timestamp, || observed.into());
+        assert_eq!(returned, Some(9));
+        assert_eq!(revision, 10);
+        assert_eq!(timestamp, expected);
+    }
+    let mut exhausted = u64::MAX;
+    let mut timestamp = String::from("last");
+    assert_eq!(
+        advance_cold_home_revision(&mut exhausted, &mut timestamp, || panic!(
+            "no clock on exhausted revision"
+        )),
+        None
+    );
+    assert_eq!(exhausted, u64::MAX);
+    assert_eq!(timestamp, "last");
+}

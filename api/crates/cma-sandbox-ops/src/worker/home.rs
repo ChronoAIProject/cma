@@ -1,5 +1,5 @@
 //! Qualify a provider Home observation against its durable preimage.
-use std::future::Future;
+use std::{cmp::Ordering, future::Future};
 
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 
@@ -172,4 +172,55 @@ pub fn cold_home_recheck_budget(lease_until: i64, deadline: i64, now: i64) -> Op
     } else {
         Some(remaining as u64)
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeStoreDispatch<Ack> {
+    First,
+    Observe,
+    Accepted(Ack),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeReceiptAction<Ack> {
+    FinishOriginal,
+    ReadObserved,
+    KeepAccepted(Ack),
+}
+
+// Rule — Only First may finish preparation, Observe may only read the observation, and Accepted keeps its exact acknowledgement.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures cold_home_receipt_action_rule(dispatch, action)))]
+pub fn cold_home_receipt_action<Ack>(dispatch: ColdHomeStoreDispatch<Ack>) -> ColdHomeReceiptAction<Ack> {
+    match dispatch {
+        ColdHomeStoreDispatch::First => ColdHomeReceiptAction::FinishOriginal,
+        ColdHomeStoreDispatch::Observe => ColdHomeReceiptAction::ReadObserved,
+        ColdHomeStoreDispatch::Accepted(ack) => ColdHomeReceiptAction::KeepAccepted(ack),
+    }
+}
+
+// Rule — An accepted Home needs a provider check unless the exact typed comparison matches the observed receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(verify =>
+    requires observed matches Some(receipt) ==> equal.requires((receipt, accepted)),
+    ensures accepted_home_needs_provider_check_rule(observed, accepted, equal, verify),
+))]
+pub fn accepted_home_needs_provider_check<'a, Receipt, Equal>(
+    observed: Option<&'a Receipt>,
+    accepted: &'a Receipt,
+    equal: Equal,
+) -> bool
+where
+    Equal: FnOnce(&'a Receipt, &'a Receipt) -> bool,
+{
+    match observed {
+        Some(receipt) => !equal(receipt, accepted),
+        None => true,
+    }
+}
+
+// Rule — A progress write keeps the lexical maximum of the previous stamp and the clock sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(use_sample => ensures cold_home_progress_timestamp_rule(previous_order, use_sample)))]
+pub fn cold_home_progress_timestamp(previous_order: Ordering) -> bool {
+    !matches!(previous_order, Ordering::Greater)
 }

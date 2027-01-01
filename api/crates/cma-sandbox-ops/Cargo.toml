@@ -2334,6 +2334,22 @@ items = [
     "worker::home::cold_home_progress_release",
     "worker::home::cold_home_recheck_budget",
     "worker::home::write_cold_home_progress",
+    "worker::home::cold_home_receipt_action",
+    "worker::home::accepted_home_needs_provider_check",
+    "worker::home::cold_home_progress_timestamp",
+    "worker::home::ColdHomeStoreDispatch",
+    "worker::home::ColdHomeStoreDispatch::First",
+    "worker::home::ColdHomeStoreDispatch::Observe",
+    "worker::home::ColdHomeStoreDispatch::Accepted",
+    "worker::home::ColdHomeStoreDispatch::Accepted::0",
+    "worker::home::ColdHomeReceiptAction",
+    "worker::home::ColdHomeReceiptAction::FinishOriginal",
+    "worker::home::ColdHomeReceiptAction::ReadObserved",
+    "worker::home::ColdHomeReceiptAction::KeepAccepted",
+    "worker::home::ColdHomeReceiptAction::KeepAccepted::0",
+    "worker::cold_home_dispatch",
+    "worker::cold_home_dispatch::complete_original_home_dispatch",
+    "worker::cold_home_dispatch::advance_cold_home_revision",
 ]
 
 [[package.metadata.cma.does]]

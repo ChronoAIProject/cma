@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -197,3 +197,3 @@
+         ColdHomeStoreDispatch::First => ColdHomeReceiptAction::FinishOriginal,
+-        ColdHomeStoreDispatch::Observe => ColdHomeReceiptAction::ReadObserved,
++        ColdHomeStoreDispatch::Observe => ColdHomeReceiptAction::FinishOriginal,
+         ColdHomeStoreDispatch::Accepted(ack) => ColdHomeReceiptAction::KeepAccepted(ack),

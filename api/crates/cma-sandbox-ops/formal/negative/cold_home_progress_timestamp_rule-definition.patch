@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -71,3 +71,3 @@
+     &&& ((previous_order is Less || previous_order is Equal) ==> use_sample)
+-    &&& (previous_order is Greater ==> !use_sample)
++    &&& (previous_order is Greater ==> true)
+ }

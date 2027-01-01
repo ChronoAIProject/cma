@@ -1,6 +1,39 @@
 use cma_sandbox_ops::worker::home::*;
+use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_receipt_action_rule(raw: ColdHomeStoreDispatch<u64>) {
+    let first = cold_home_receipt_action(ColdHomeStoreDispatch::<u64>::First);
+    let replayed = cold_home_receipt_action(ColdHomeStoreDispatch::<u64>::Observe);
+    let accepted = cold_home_receipt_action(ColdHomeStoreDispatch::Accepted(91u64));
+    assert(first is FinishOriginal && replayed is ReadObserved && accepted == ColdHomeReceiptAction::KeepAccepted(91u64)); // checks cold_home_receipt_action_rule with check_cold_home_receipt_action_rule in home_worker::cold_home_dispatch_keeps_original_receipt_and_effect
+    let ghost original = raw;
+    let selected = cold_home_receipt_action(raw);
+    assert(original matches ColdHomeStoreDispatch::Accepted(ack) ==> selected == ColdHomeReceiptAction::KeepAccepted(ack));
+}
+
+pub fn check_accepted_home_needs_provider_check_rule<'a, T, Equal: FnOnce(&'a T, &'a T) -> bool>(
+    observed: Option<&'a T>, accepted: &'a T, equal: Equal,
+)
+    requires observed matches Some(receipt) ==> equal.requires((receipt, accepted)),
+{
+    let verify = accepted_home_needs_provider_check(observed, accepted, equal);
+    let ghost compatible = match observed {
+        Some(receipt) => equal.ensures((receipt, accepted), !verify),
+        None => verify,
+    };
+    assert(compatible); // checks accepted_home_needs_provider_check_rule with check_accepted_home_needs_provider_check_rule in home_worker::cold_home_dispatch_keeps_original_receipt_and_effect
+}
+
+pub fn check_cold_home_progress_timestamp_rule(observed: Ordering) {
+    let earlier = cold_home_progress_timestamp(Ordering::Less);
+    let same = cold_home_progress_timestamp(Ordering::Equal);
+    let later = cold_home_progress_timestamp(Ordering::Greater);
+    assert(earlier && same && !later); // checks cold_home_progress_timestamp_rule with check_cold_home_progress_timestamp_rule in home_worker::cold_home_revision_keeps_the_later_timestamp
+    let use_sample = cold_home_progress_timestamp(observed);
+    assert(use_sample <==> (observed is Less || observed is Equal));
+}
+
 pub fn check_cold_home_entry_rule(runtime: Option<&u64>) {
     let absent = cold_home_entry(None::<&u64>);
     let bound = cold_home_entry(Some(&71u64));

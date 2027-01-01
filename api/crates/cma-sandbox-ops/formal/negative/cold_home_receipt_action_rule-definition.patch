@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -56,3 +56,3 @@
+     &&& (action is FinishOriginal <==> dispatch is First)
+-    &&& (action is ReadObserved <==> dispatch is Observe)
++    &&& (action is ReadObserved ==> dispatch is Observe)
+     &&& (dispatch matches ColdHomeStoreDispatch::Accepted(ack) ==>

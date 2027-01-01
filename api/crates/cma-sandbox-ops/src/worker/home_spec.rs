@@ -49,4 +49,26 @@ pub open spec fn cold_home_recheck_budget_rule(
     &&& (remaining matches Some(ms) ==> ms as int <= i64::MAX as int
         && ms as int <= distance && (ms as int == distance || ms == i64::MAX as u64))
 }
+
+pub open spec fn cold_home_receipt_action_rule<Ack>(
+    dispatch: ColdHomeStoreDispatch<Ack>, action: ColdHomeReceiptAction<Ack>,
+) -> bool {
+    &&& (action is FinishOriginal <==> dispatch is First)
+    &&& (action is ReadObserved <==> dispatch is Observe)
+    &&& (dispatch matches ColdHomeStoreDispatch::Accepted(ack) ==>
+        action == ColdHomeReceiptAction::KeepAccepted(ack))
+}
+
+#[verifier::prophetic]
+pub open spec fn accepted_home_needs_provider_check_rule<'a, Receipt, Equal: FnOnce(&'a Receipt, &'a Receipt) -> bool>(
+    observed: Option<&'a Receipt>, accepted: &'a Receipt, equal: Equal, verify: bool,
+) -> bool {
+    &&& (observed is None ==> verify)
+    &&& (observed matches Some(receipt) ==> equal.ensures((receipt, accepted), !verify))
+}
+
+pub open spec fn cold_home_progress_timestamp_rule(previous_order: Ordering, use_sample: bool) -> bool {
+    &&& ((previous_order is Less || previous_order is Equal) ==> use_sample)
+    &&& (previous_order is Greater ==> !use_sample)
+}
 }
