@@ -577,3 +577,29 @@ async fn retained_revive_send_uses_the_verified_receiver_and_preserves_refusals(
         Err(RetainedEffectError::Adapter(AdapterError::AccessRevoked))
     ));
 }
+
+#[test]
+fn retained_position_serialization_preserves_the_dispatch_payload() {
+    use cma_sandbox_ops::worker::lifecycle::reopen_owned::RetainedAgentPosition;
+    use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
+
+    let mut position = RetainedAgentPosition {
+        id: AgentId("agent".into()),
+        owner: SubjectId("owner".into()),
+        workspace_id: WorkspaceId("workspace".into()),
+        worktree_id: WorktreeId("worktree".into()),
+        revision: 7,
+        conversation_id: "conversation".into(),
+        last_seq: 11,
+        runtime_generation: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&position).unwrap(),
+        r#"{"id":"agent","owner":"owner","workspace_id":"workspace","worktree_id":"worktree","revision":7,"conversation_id":"conversation","last_seq":11,"runtime_generation":null}"#,
+    );
+    position.runtime_generation = Some(23);
+    assert_eq!(
+        serde_json::to_string(&position).unwrap(),
+        r#"{"id":"agent","owner":"owner","workspace_id":"workspace","worktree_id":"worktree","revision":7,"conversation_id":"conversation","last_seq":11,"runtime_generation":23}"#,
+    );
+}

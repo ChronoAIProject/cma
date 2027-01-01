@@ -47,15 +47,16 @@ pub enum IssuanceState {
 }
 
 /// Durable no-resend custody for a managed credential obligation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CredentialIssuance {
     pub operation_id: String,
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub generation: u64,
     pub identity: IssuanceIdentity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub owner_authority: Option<RetirementAuthorityVersion>,
     pub original_holder: String,
     pub original_fence: u64,

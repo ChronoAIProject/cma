@@ -48,7 +48,7 @@ pub fn belongs_to_sandbox_reopen(sandbox: &Sandbox, runtime_operation: &str, fen
         })
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct RetainedAgentPosition {
     pub id: AgentId,
     pub owner: SubjectId,
@@ -58,6 +58,36 @@ pub struct RetainedAgentPosition {
     pub conversation_id: String,
     pub last_seq: u64,
     pub runtime_generation: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename = "RetainedAgentPosition")]
+struct RetainedAgentPositionWire<'a> {
+    id: &'a str,
+    owner: &'a str,
+    workspace_id: &'a str,
+    worktree_id: &'a str,
+    revision: u64,
+    conversation_id: &'a str,
+    last_seq: u64,
+    runtime_generation: Option<u64>,
+}
+
+impl Serialize for RetainedAgentPosition {
+    // formal: blocked — Serialize the unchanged ordered retained position fields. | serde::Serialize | Project the exact identifiers and retain field order and generation. | reopen::retained_position_serialization_preserves_the_dispatch_payload
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        RetainedAgentPositionWire {
+            id: self.id.as_str(),
+            owner: self.owner.as_str(),
+            workspace_id: self.workspace_id.as_str(),
+            worktree_id: self.worktree_id.as_str(),
+            revision: self.revision,
+            conversation_id: &self.conversation_id,
+            last_seq: self.last_seq,
+            runtime_generation: self.runtime_generation,
+        }
+        .serialize(serializer)
+    }
 }
 
 impl RetainedAgentPosition {
