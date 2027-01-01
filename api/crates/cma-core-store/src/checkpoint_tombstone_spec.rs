@@ -112,4 +112,25 @@ pub open spec fn tombstone_settlement_rule<T>(
     &&& settlement.fence.0@ == "deletion_fenced_at"@ && settlement.fence.1 == now
     &&& settlement.cleared@ == "next_attempt_at"@
 }
+
+use vstd::string::StringSliceAdditionalSpecFns;
+#[verifier::prophetic]
+pub open spec fn checkpoint_tombstone_accepted_rule<'a, B: FnOnce(usize) -> Option<&'a str>>(
+    version: i64, id: &str, key: &[u8], base: B, attempts: i64,
+    next_attempt_ms: Option<i64>, fenced_at_ms: Option<i64>, accepted: bool,
+) -> bool {
+    let named = checkpoint_tombstone_schema_rule(version, true)
+        && checkpoint_tombstone_id_rule(id.spec_bytes(), true)
+        && checkpoint_tombstone_object_name_rule(key@, Some(81usize));
+    if !named {
+        !accepted
+    } else {
+        exists |found: Option<&'a str>| #[trigger] base.ensures((81usize,), found) && match found {
+            Some(base) => accepted == (checkpoint_tombstone_key_rule(base, id, true)
+                && checkpoint_tombstone_schedule_rule(attempts, next_attempt_ms, fenced_at_ms, true)),
+            None => !accepted,
+        }
+    }
+}
+
 }

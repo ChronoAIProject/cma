@@ -1,10 +1,11 @@
 use cma_core_store::checkpoint_tombstone::{
-    checkpoint_tombstone_finalization_confirmed, checkpoint_tombstone_id_valid,
-    checkpoint_tombstone_key_matches, checkpoint_tombstone_manifest_removed,
-    checkpoint_tombstone_may_finalize, checkpoint_tombstone_next_attempt,
-    checkpoint_tombstone_object_name_offset, checkpoint_tombstone_reconciled,
-    checkpoint_tombstone_retry_time, checkpoint_tombstone_schedule_valid,
-    checkpoint_tombstone_schema_valid, due_tombstones, tombstone_settlement,
+    checkpoint_tombstone_accepted, checkpoint_tombstone_finalization_confirmed,
+    checkpoint_tombstone_id_valid, checkpoint_tombstone_key_matches,
+    checkpoint_tombstone_manifest_removed, checkpoint_tombstone_may_finalize,
+    checkpoint_tombstone_next_attempt, checkpoint_tombstone_object_name_offset,
+    checkpoint_tombstone_reconciled, checkpoint_tombstone_retry_time,
+    checkpoint_tombstone_schedule_valid, checkpoint_tombstone_schema_valid, due_tombstones,
+    tombstone_settlement,
 };
 
 #[test]
@@ -172,4 +173,45 @@ fn cleanup_page_and_settlement_name_only_the_due_observed_row() {
     assert_eq!(settlement.retry, ("next_attempt_at", Some(5)));
     assert_eq!(settlement.fence, ("deletion_fenced_at", 9));
     assert_eq!(settlement.cleared, "next_attempt_at");
+}
+
+#[test]
+fn a_stored_tombstone_needs_its_schema_its_own_key_and_one_schedule() {
+    let id = format!("cpa_{}", "a".repeat(32));
+    let other = format!("cpa_{}", "b".repeat(32));
+    let key = format!("cma/checkpoints/{}/{id}.cma", "b".repeat(64));
+    let base = format!("{id}.cma");
+    let accepted = |version, id: &str, key: &str, base: Option<&str>, next, fenced| {
+        checkpoint_tombstone_accepted(
+            version,
+            id,
+            key.as_bytes(),
+            |offset| {
+                assert_eq!(offset, 81);
+                base
+            },
+            0,
+            next,
+            fenced,
+        )
+    };
+    let found = Some(base.as_str());
+    assert!(accepted(1, &id, &key, found, Some(1), None));
+    assert!(accepted(1, &id, &key, found, None, Some(1)));
+    assert!(!accepted(2, &id, &key, found, Some(1), None));
+    assert!(!accepted(1, "cpa_short", &key, found, Some(1), None));
+    // A valid identity of another checkpoint does not fit this object.
+    assert!(!accepted(1, &other, &key, found, Some(1), None));
+    assert!(!accepted(1, &id, &key, None, Some(1), None));
+    assert!(!accepted(1, &id, &key, found, Some(1), Some(1)));
+    assert!(!accepted(1, &id, &key, found, None, None));
+    assert!(!checkpoint_tombstone_accepted(
+        1,
+        &id,
+        b"other/checkpoints/name",
+        |_| panic!("the name is decoded only inside the namespace"),
+        0,
+        Some(1),
+        None,
+    ));
 }

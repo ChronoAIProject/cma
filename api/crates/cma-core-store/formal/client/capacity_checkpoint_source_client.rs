@@ -1,5 +1,5 @@
 use cma_core_store::agent_capacity_recovery::checkpoint_source::{
-    recovery_checkpoint_required, recovery_checkpoint_turn_precedes,
+    recovery_checkpoint_proved, recovery_checkpoint_required, recovery_checkpoint_turn_precedes,
 };
 use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
@@ -19,6 +19,14 @@ fn turn_must_be_positive_and_earlier() {
     let equal = recovery_checkpoint_turn_precedes(9, 9);
     let later = recovery_checkpoint_turn_precedes(10, 9);
     assert(!missing && earlier && !equal && !later); // checks recovery_checkpoint_turn_rule with capacity_checkpoint_source_client::turn_must_be_positive_and_earlier in recovery_checkpoint_source::checkpoint_predecessor_requires_a_positive_earlier_turn
+}
+
+fn a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn() {
+    let all = recovery_checkpoint_proved(true, || -> (r: bool) ensures r { true }, 8, 9);
+    let anchor = recovery_checkpoint_proved(false, || -> (r: bool) ensures r { true }, 8, 9);
+    let agent = recovery_checkpoint_proved(true, || -> (r: bool) ensures !r { false }, 8, 9);
+    let turn = recovery_checkpoint_proved(true, || -> (r: bool) ensures r { true }, 9, 9);
+    assert(all && !anchor && !agent && !turn); // checks recovery_checkpoint_proved_rule with capacity_checkpoint_source_client::a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn in recovery_checkpoint_source::a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn
 }
 
 }

@@ -72,4 +72,33 @@ verus! {
         let mismatched_turn = recovery_result_log_matches(facts, ResultPhase::Completed, "agent", Some(3), RecoveryLogBatch::OneStatus(log));
         assert(!mismatched_turn); // checks recovery_result_log_result with result_rules_client::log in recovery_result::recovery_result_checks_the_exact_completion_log
     }
+
+    fn a_result_needs_two_digests_its_bounds_and_its_times(bytes: &[u8], short: &[u8], published_at: &str)
+        requires bytes@.len() == 32, short@.len() == 31, published_at.spec_bytes().len() <= 64,
+    {
+        let whole = RetainedDigest { generic: true, bytes };
+        let cut = RetainedDigest { generic: true, bytes: short };
+        let other = RetainedDigest { generic: false, bytes };
+        let facts = RecoveryResultFacts { revision: 12, through: 40, published_at };
+        let all = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let agent = recovery_result_accepted(cut, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let logs = recovery_result_accepted(whole, other, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let bounds = recovery_result_accepted(whole, whole, facts, 41, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let time = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is None { None }, ResultPhase::Completed, Some(published_at));
+        let completion = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, None);
+        assert(all && !agent && !logs && !bounds && !time && !completion); // checks recovery_result_accepted_rule with result_rules_client::a_result_needs_two_digests_its_bounds_and_its_times in recovery_result::a_stored_result_needs_both_digests_its_bounds_and_its_times
+    }
+
+    fn same_digest(left: &u8, right: &u8) -> (same: bool)
+        ensures same == (*left == *right)
+    { *left == *right }
+
+    fn a_publication_needs_its_digest_and_its_coordinates() {
+        let facts = RecoveryResultFacts { revision: 12, through: 40, published_at: "at" };
+        let publication = RecoveryPublication { expected_revision: 11, result_revision: 12, expected_seq: 39, last_seq: 40, appended_at: "at" };
+        let both = recovery_publication_accepted(&4u8, &4u8, same_digest, facts, publication, ResultPhase::Completed);
+        let digest = recovery_publication_accepted(&5u8, &4u8, same_digest, facts, publication, ResultPhase::Completed);
+        let count = recovery_publication_accepted(&4u8, &4u8, same_digest, facts, publication, ResultPhase::Admitted);
+        assert(both && !digest && !count); // checks recovery_publication_accepted_rule with result_rules_client::a_publication_needs_its_digest_and_its_coordinates in recovery_result::a_publication_needs_the_same_digest_and_the_same_coordinates
+    }
 }

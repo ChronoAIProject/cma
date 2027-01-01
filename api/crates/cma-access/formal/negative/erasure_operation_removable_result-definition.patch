@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -2091,3 +2091,3 @@
+     } else {
+-        out == Ok::<bool, E>(false)
++        out == Ok::<bool, E>(true)
+     }

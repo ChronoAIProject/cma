@@ -36,4 +36,28 @@ pub open spec fn recovery_result_log_result(facts: RecoveryResultFacts, phase: R
     result == (if phase is Completed { exact_completion } else { logs is Empty })
 }
 
+#[verifier::prophetic]
+pub open spec fn recovery_result_accepted_rule<T, P: FnOnce() -> Option<T>>(
+    agent: RetainedDigest, logs: RetainedDigest, facts: RecoveryResultFacts, failure_seq: u64,
+    published: P, phase: ResultPhase, completed_at: Option<&str>, result: bool,
+) -> bool {
+    let digests = (agent.generic, agent.bytes@.len()) == (true, 32nat) && (logs.generic, logs.bytes@.len()) == (true, 32nat);
+    if digests && recovery_result_bounds_result(facts, failure_seq, true) {
+        exists |time: Option<T>| #[trigger] published.ensures((), time)
+            && result == (time is Some
+                && recovery_result_completion_time_result(facts.published_at, phase, completed_at, true))
+    } else {
+        !result
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn recovery_publication_accepted_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T, computed: &'a T, equal: F, facts: RecoveryResultFacts,
+    publication: RecoveryPublication, phase: ResultPhase, result: bool,
+) -> bool {
+    exists |same: bool| #[trigger] equal.ensures((stored, computed), same)
+        && result == (same && recovery_result_publication_result(facts, publication, phase, true))
+}
+
 }

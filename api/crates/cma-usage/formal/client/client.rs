@@ -905,6 +905,7 @@ mod stored_receipt;
 mod stored_booking_day;
 mod stored_terminal;
 mod stored_outcomes;
+mod stored_holds;
 mod stored_applied;
 mod allocation_deadline;
 mod receipt_authority_client;

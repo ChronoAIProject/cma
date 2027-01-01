@@ -11,6 +11,7 @@ use cma_usage::{
 mod checkpoint_sweep;
 mod completeness_contract;
 mod report_query_validation;
+mod stored_certification;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

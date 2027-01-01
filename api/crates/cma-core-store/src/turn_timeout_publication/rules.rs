@@ -138,3 +138,36 @@ pub fn receipt_write(command: &str, revision: i64) -> ReceiptWrite<'_> {
         exists: false,
     }
 }
+
+/// The command settles only while its stored record is the one of the proof and no settlement marker exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires equal.requires((stored, expected)),
+    ensures turn_timeout_command_current_rule(stored, expected, equal, receipt, history_seal, result)
+))]
+pub fn command_current<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T,
+    expected: &'a T,
+    equal: F,
+    receipt: bool,
+    history_seal: bool,
+) -> bool {
+    equal(stored, expected) && command_open(receipt, history_seal)
+}
+
+/// A retained receipt confirms the settlement only when it is the expected one and its command has failed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires status.requires(()),
+    ensures turn_timeout_receipt_confirmed_rule(receipt, status, result)
+))]
+pub fn receipt_confirmed<
+    S: FnOnce() -> Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>,
+>(
+    receipt: bool,
+    status: S,
+) -> bool {
+    receipt
+        && matches!(
+            status(),
+            Some(cma_conversation_types::sandbox::agent_io::AgentResponseStatus::Failed)
+        )
+}

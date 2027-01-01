@@ -5,7 +5,7 @@ use cma_core_store::agent_capacity_recovery::{
         current_result_action, current_result_publication_matches, CurrentResultAction,
         ResultPosition,
     },
-    receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
+    receipt_binding::{recovery_digest_kept, recovery_receipt_bound, RecoveryBinding},
     receipt_read::{
         recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
         recovery_receipt_step, ReceiptReadFailure, ReceiptRequest,
@@ -152,7 +152,7 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
     }
 }
 
-// formal: blocked — Apply the recovery publication source and continuity checks after verifying the original request and result. | cross-crate state update | Each check is decided in the core store or in Layer 2. Their order and the shared refusal stay outside the tool. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
+// formal: blocked — Apply the recovery publication source and continuity checks after verifying the original request and result. | cross-crate state update | Core Store proves recovery_receipt_bound and recovery_digest_kept, and recovery_identity_matches refuses before the incarnation is hashed. Layer 2 validates the work and the admission before them. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
 fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
@@ -181,31 +181,40 @@ fn verify_binding(
         None => identity.key,
         Some(revision) => step_key(&identity.key, revision),
     };
-    if !recovery_identity_matches(
-        RecoveryIdentity {
-            agent: current.id.as_str(),
-            key: &current.creation_key,
-            fingerprint: &current.creation_fingerprint,
-        },
-        RecoveryIdentity {
-            agent: &latest.agent_id,
-            key: &work.request.creation_key,
-            fingerprint: &work.request.creation_fingerprint,
-        },
-    ) || !recovery_receipt_source_matches(
-        &latest.incarnation,
-        &latest.publication_key,
-        &incarnation(current),
-        &latest_key,
-    ) || !recovery_receipt_lineage_matches(
-        publication_values(admitted),
-        publication_values(latest),
-        work.request.failure_seq,
-        retained_position(stored),
-        current_position(current),
-    ) || (same_result_position(current, stored)
-        && stored.result.agent_digest != publication::result_digest(current)?)
-    {
+    let agent = RecoveryIdentity {
+        agent: current.id.as_str(),
+        key: &current.creation_key,
+        fingerprint: &current.creation_fingerprint,
+    };
+    let request = RecoveryIdentity {
+        agent: &latest.agent_id,
+        key: &work.request.creation_key,
+        fingerprint: &work.request.creation_fingerprint,
+    };
+    // The incarnation is hashed only for the original Agent.
+    if !recovery_identity_matches(agent, request) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let bound = recovery_receipt_bound(&RecoveryBinding {
+        agent,
+        request,
+        incarnation: (&latest.incarnation, &incarnation(current)),
+        key: (&latest.publication_key, &latest_key),
+        admitted: publication_values(admitted),
+        latest: publication_values(latest),
+        failure_seq: work.request.failure_seq,
+        retained: retained_position(stored),
+        current: current_position(current),
+    });
+    if !bound {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let kept = recovery_digest_kept(same_result_position(current, stored), || {
+        Ok::<_, SandboxStoreError>(
+            stored.result.agent_digest == publication::result_digest(current)?,
+        )
+    })?;
+    if !kept {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

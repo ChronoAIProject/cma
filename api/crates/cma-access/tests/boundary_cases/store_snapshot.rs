@@ -55,7 +55,10 @@ fn ancestry_reads_only_the_requested_lineage() {
     ] {
         let value = snapshot_ancestry(target, &rows).unwrap();
         assert_eq!((value.agent, value.worktree, value.workspace), expected);
-        assert_eq!((value.sandbox, value.assigned, value.policy), (&44, &55, &66));
+        assert_eq!(
+            (value.sandbox, value.assigned, value.policy),
+            (&44, &55, &66)
+        );
     }
     assert_eq!(
         snapshot_ancestry(&agent, &rows[..0]).unwrap_err(),
@@ -332,9 +335,15 @@ fn snapshot_layout_keeps_ancestry_receipt_and_shares_distinct() {
 
     let command = AgentCommandId("command".into());
     assert_eq!(snapshot_row_layout(None, 0), SnapshotRowLayout::NotFound);
-    assert_eq!(snapshot_row_layout(Some(&command), 0), SnapshotRowLayout::NotFound);
+    assert_eq!(
+        snapshot_row_layout(Some(&command), 0),
+        SnapshotRowLayout::NotFound
+    );
     assert_eq!(snapshot_row_layout(None, 5), SnapshotRowLayout::Corrupt);
-    assert_eq!(snapshot_row_layout(Some(&command), 6), SnapshotRowLayout::Corrupt);
+    assert_eq!(
+        snapshot_row_layout(Some(&command), 6),
+        SnapshotRowLayout::Corrupt
+    );
     for rows in [6, 7, 134, 135] {
         assert_eq!(
             snapshot_row_layout(None, rows),
@@ -374,4 +383,38 @@ fn observed_share_needs_row_sandbox_and_selector() {
     assert!(observed_share_applies(&sandbox, &selected, &scope));
     assert!(!observed_share_applies(&SandboxId("sbx-other".into()), &selected, &scope));
     assert!(!observed_share_applies(&sandbox, &other, &scope));
+}
+
+
+#[test]
+fn a_sandbox_row_keeps_its_rollback_receipt_only_under_the_exact_condition() {
+    let (_, stages) = plan(
+        &COLLECTIONS,
+        &ResourceTarget::Sandbox {
+            sandbox_id: SandboxId("sbx_1".into()),
+        },
+    );
+    let keep = doc! {"$and": [
+        {"$ne": [{"$ifNull": ["$record.lifecycle.runtime_update.request.failure", null]}, null]},
+        {"$eq": [{"$ifNull": ["$record.lifecycle.runtime_update.request.failed_at", null]}, null]},
+        {"$eq": [{"$ifNull": ["$record.lifecycle.runtime_update.request.completed_at", null]}, null]},
+        {"$eq": [{"$ifNull": ["$record.lifecycle.runtime_update.request.cancelled_at", null]}, null]},
+    ]};
+    let kept = |path: &str| doc! {"$cond": [keep.clone(), path, "$$REMOVE"]};
+    assert_eq!(
+        stages[1],
+        doc! {"$set": {
+            "warm_pool_v2_claim_guard": "$$REMOVE",
+            "op_terminal_result": kept("$op_terminal_result"),
+            "op_image_update_result": kept("$op_image_update_result"),
+            "op_image_update_target": kept("$op_image_update_target"),
+            "op_image_update_rollback": "$$REMOVE",
+            "op_image_update_target_dispatch": "$$REMOVE",
+            "op_committed_phase": kept("$op_committed_phase"),
+            "op_quiescence_target": "$$REMOVE",
+            "op_rollback_proof": "$$REMOVE",
+            "op_rollback_cause": "$$REMOVE",
+            "op_rollback_receiver_incarnation": "$$REMOVE",
+        }},
+    );
 }

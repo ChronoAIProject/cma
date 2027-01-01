@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/original_open_spec.rs
++++ b/src/agent_capacity_recovery/original_open_spec.rs
+@@ -24,4 +24,4 @@
+     allowed <==> {
+-        &&& crate::agent_capacity_recovery::result_rules::recovery_identity_result(agent, request, true)
+-        &&& recovery_original_open_rule(current, retained, current_conversation, expected_conversation, true)
++        ||| crate::agent_capacity_recovery::result_rules::recovery_identity_result(agent, request, true)
++        ||| recovery_original_open_rule(current, retained, current_conversation, expected_conversation, true)
+     }

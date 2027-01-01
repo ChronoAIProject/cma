@@ -8,4 +8,13 @@ pub open spec fn recovery_checkpoint_turn_rule(turn: u64, first_append: u64, val
     valid == (0 < turn && turn < first_append)
 }
 
+#[verifier::prophetic]
+pub open spec fn recovery_checkpoint_proved_rule<F: FnOnce() -> bool>(recorded: bool, matches_agent: F, turn: u64, first_append: u64, proved: bool) -> bool {
+    if recorded && recovery_checkpoint_turn_rule(turn, first_append, true) {
+        matches_agent.ensures((), proved)
+    } else {
+        !proved
+    }
+}
+
 }

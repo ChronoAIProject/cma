@@ -2,11 +2,11 @@
 use crate::startup_open_rules::{
     startup_attachment_fields, startup_checkout_failure_fields, startup_checkout_lease_allowed,
     startup_checkout_refusal_matches, startup_command_origin_valid, startup_legacy_skill_count,
-    startup_legacy_skill_fields, startup_open_target_matches, startup_record_skill,
-    startup_retained_bson_matches, startup_runtime_provenance, startup_skill_archive_matches,
-    startup_skill_count_matches, startup_skill_failure_fields, startup_skill_material,
-    startup_skill_material_agrees, StartupAttachmentError, StartupOpenTarget, StartupSkillArchive,
-    StartupSkillDisposition,
+    startup_legacy_skill_fields, startup_open_target_matches, startup_pin_replays,
+    startup_record_skill, startup_retained_bson_matches, startup_runtime_provenance,
+    startup_skill_archives_match, startup_skill_count_matches, startup_skill_failure_fields,
+    startup_skill_material, startup_skill_pin_accepted, StartupAttachmentError, StartupOpenTarget,
+    StartupSkillArchive, StartupSkillDisposition,
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::profiles::SkillRef;
@@ -132,7 +132,7 @@ pub fn record_skills(row: &Document) -> Option<&Bson> {
     })
 }
 
-// formal: core — Match the original authority, stored pin and exact runtime resources before replay. | BSON, OpenAgentCompletePayload and caller policy | Decode before comparing the freshly encoded evidence through startup_retained_bson_matches and checking the target. | startup_open_rules::startup_open_target_matches
+// formal: core — Match the original authority, stored pin and exact runtime resources before replay. | BSON, OpenAgentCompletePayload and caller policy | Decode before comparing the freshly encoded evidence through startup_retained_bson_matches and checking the target. Each answer is asked only after the one before it holds. | startup_open_rules::startup_pin_replays
 pub fn matches_new_skill_pin<E>(
     row: &Document,
     current: &Agent,
@@ -154,33 +154,43 @@ pub fn matches_new_skill_pin<E>(
         .lease
         .effect_keys(claim.agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    Ok(startup_retained_bson_matches(
+    let provenance = startup_retained_bson_matches(
         row.get("startup_open_provenance"),
         &record_bson(&provenance).map_err(SandboxStoreError::Corrupt)?,
         |observed, expected| observed == expected,
-    ) && startup_retained_bson_matches(
-        Some(pinned),
-        &record_bson(skills).map_err(SandboxStoreError::Corrupt)?,
-        |observed, expected| observed == expected,
-    ) && startup_open_target_matches(
-        StartupOpenTarget {
-            effect: expected_key.as_str(),
-            agent: claim.agent.id.as_str(),
-            workspace: &claim.workspace.name,
-            worktree: &claim.worktree.name,
-            base: claim.workspace.resolved_commit.as_deref(),
+    );
+    startup_pin_replays(
+        provenance,
+        || {
+            Ok(startup_retained_bson_matches(
+                Some(pinned),
+                &record_bson(skills).map_err(SandboxStoreError::Corrupt)?,
+                |observed, expected| observed == expected,
+            ))
         },
-        StartupOpenTarget {
-            effect: &payload.rt_op_id,
-            agent: payload.resources.agent_id.as_str(),
-            workspace: &payload.resources.worktree.workspace,
-            worktree: &payload.resources.worktree.name,
-            base: Some(&payload.resources.base),
+        || {
+            startup_open_target_matches(
+                StartupOpenTarget {
+                    effect: expected_key.as_str(),
+                    agent: claim.agent.id.as_str(),
+                    workspace: &claim.workspace.name,
+                    worktree: &claim.worktree.name,
+                    base: claim.workspace.resolved_commit.as_deref(),
+                },
+                StartupOpenTarget {
+                    effect: &payload.rt_op_id,
+                    agent: payload.resources.agent_id.as_str(),
+                    workspace: &payload.resources.worktree.workspace,
+                    worktree: &payload.resources.worktree.name,
+                    base: Some(&payload.resources.base),
+                },
+            )
         },
-    ) && resolved_skills(row, current, &payload, None, validate_selection).is_ok())
+        || resolved_skills(row, current, &payload, None, validate_selection),
+    )
 }
 
-// formal: core — Retain pin precedence, profile selection and exact runtime skills. | BSON, SkillRef, ResolvedAgentSkill and caller policy | Decode and reconstruct with the legacy count and field rules. Verify material agreement, caller policy, equal counts and ordered archive identity. | startup_open_rules::startup_skill_material
+// formal: core — Retain pin precedence, profile selection and exact runtime skills. | BSON, SkillRef, ResolvedAgentSkill and caller policy | Decode and reconstruct with the legacy count and field rules. Verify material agreement, caller policy, equal counts and ordered archive identity. startup_skill_material selects the pin. | startup_open_rules::startup_skill_pin_accepted
 pub fn resolved_skills<E>(
     row: &Document,
     agent: &Agent,
@@ -223,24 +233,36 @@ pub fn resolved_skills<E>(
             })
             .collect::<Result<Vec<_>, SandboxStoreError>>()?,
     };
-    if !startup_skill_material_agrees(supplied, retained, &material, |left, right| left == right)
-        || validate_selection(references, &material).is_err()
-        || !startup_skill_count_matches(material.len(), runtime_skills.len())
-        || material.iter().zip(runtime_skills).any(|(skill, runtime)| {
-            !startup_skill_archive_matches(
-                StartupSkillArchive {
-                    id: skill.id.as_str(),
-                    version: Some(&skill.version),
-                    archive_sha256: &skill.archive_sha256,
-                },
-                StartupSkillArchive {
-                    id: &runtime.id,
-                    version: runtime.version.as_deref(),
-                    archive_sha256: &runtime.archive_sha256,
-                },
-            )
-        })
-    {
+    let archives = || {
+        if !startup_skill_count_matches(material.len(), runtime_skills.len()) {
+            return false;
+        }
+        let selected: Vec<_> = material
+            .iter()
+            .map(|skill| StartupSkillArchive {
+                id: skill.id.as_str(),
+                version: Some(&skill.version),
+                archive_sha256: &skill.archive_sha256,
+            })
+            .collect();
+        let runtime: Vec<_> = runtime_skills
+            .iter()
+            .map(|skill| StartupSkillArchive {
+                id: &skill.id,
+                version: skill.version.as_deref(),
+                archive_sha256: &skill.archive_sha256,
+            })
+            .collect();
+        startup_skill_archives_match(&selected, &runtime)
+    };
+    if !startup_skill_pin_accepted(
+        supplied,
+        retained,
+        &material,
+        |left, right| left == right,
+        || validate_selection(references, &material),
+        archives,
+    ) {
         return Err(corrupt());
     }
     Ok(material)

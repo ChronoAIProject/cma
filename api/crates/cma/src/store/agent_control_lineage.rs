@@ -1,7 +1,7 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
 use cma_core_store::restart_ready_custody::{
-    retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
+    retained_runtime_home_matches, retained_runtime_matches, RetainedRuntime,
 };
 use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentRuntimeLineage, SandboxStoreError,
@@ -21,10 +21,10 @@ use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
 
-// formal: blocked — Match the retained runtime before asking the attachment codec for its Home identity. | attachment codec | Core Store proves retained_runtime_binding_matches and retained_runtime_home_matches. This function reads the binding and calls the codec only after the first match. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::owner_restart_dispatch_is_durable_and_cannot_be_retargeted
+// formal: blocked — Match the retained runtime before asking the attachment codec for its Home identity. | attachment codec | Core Store proves retained_runtime_matches and retained_runtime_home_matches. This function reads the binding and calls the codec only after the first match. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::owner_restart_dispatch_is_durable_and_cannot_be_retargeted
 pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
     let binding = sandbox.runtime.as_ref();
-    retained_runtime_binding_matches(
+    retained_runtime_matches(
         RetainedRuntime {
             sandbox: retained.sandbox_id.as_str(),
             generation: retained.generation,
@@ -33,15 +33,18 @@ pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntim
         sandbox.id.as_str(),
         binding.and_then(|binding| binding.provision_generation),
         binding.and_then(|binding| binding.boot_id.as_deref()),
-    ) && retained_runtime_home_matches(
-        &retained.home_identity,
-        sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_deref(),
+        || {
+            retained_runtime_home_matches(
+                &retained.home_identity,
+                sandbox
+                    .lifecycle
+                    .home
+                    .as_ref()
+                    .and_then(|home| home.attachment())
+                    .and_then(|home| home.identity().ok())
+                    .as_deref(),
+            )
+        },
     )
 }
 

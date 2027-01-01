@@ -3,14 +3,14 @@ use cma_core_store::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_capacity_recovery::{
         carrier_envelope::{
-            recovery_carrier_format_matches, recovery_carrier_identity_matches,
+            recovery_carrier_identity_matches, recovery_carrier_readable,
             recovery_carrier_size_fits, CARRIER_FORMAT_VERSION,
         },
         carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
         original_open::{
-            recovery_numbered_open_required, recovery_original_open_matches, RetainedOpenFields,
+            recovery_numbered_open_required, recovery_open_retained, RetainedOpenFields,
         },
-        result_rules::{recovery_identity_matches, RecoveryIdentity},
+        result_rules::RecoveryIdentity,
     },
 };
 use layer2_core::sandbox::{
@@ -95,14 +95,15 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
     )
 }
 
-// formal: blocked — Validate the format-2 carrier and restore only the captured Original Open receipt. | BSON | Core Store proves the carrier size, format and Original Open rules. This function decodes the document between those checks. | store::agent_capacity_recovery::records::tests::startup::numbered_open_roundtrips_the_exact_publication_through_the_frozen_carrier
+// formal: blocked — Validate the format-2 carrier and restore only the captured Original Open receipt. | BSON | Core Store proves recovery_carrier_readable, recovery_open_retained and recovery_carrier_identity_matches. This function decodes the document between those checks. | store::agent_capacity_recovery::records::tests::startup::numbered_open_roundtrips_the_exact_publication_through_the_frozen_carrier
 fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
     let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
         .len();
-    if !recovery_carrier_size_fits(encoded_bytes)
-        || !recovery_carrier_format_matches(document.get_i64("format_version").ok())
-    {
+    if !recovery_carrier_size_fits(encoded_bytes) {
+        return Err(invalid());
+    }
+    if !recovery_carrier_readable(encoded_bytes, document.get_i64("format_version").ok()) {
         return Err(invalid());
     }
     shape::validate(&document)?;
@@ -114,7 +115,7 @@ fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, Sandbox
     ) {
         // Only the Agent captured in this transaction can supply the missing startup proof.
         let open = current.work.original_open.as_ref().ok_or_else(invalid)?;
-        if !recovery_identity_matches(
+        if !recovery_open_retained(
             RecoveryIdentity {
                 agent: current.id.as_str(),
                 key: &current.creation_key,
@@ -125,7 +126,6 @@ fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, Sandbox
                 key: &target.creation_key,
                 fingerprint: &target.creation_fingerprint,
             },
-        ) || !recovery_original_open_matches(
             open_fields(open),
             open_fields(&target.original_open),
             current.conversation.conversation_id.as_deref(),

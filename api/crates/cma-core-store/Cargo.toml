@@ -235,6 +235,7 @@ items = [
     "restart_ready_custody::RestartReadyGuards::checkout",
     "restart_ready_custody::retained_runtime_binding_matches",
     "restart_ready_custody::retained_runtime_home_matches",
+    "restart_ready_custody::retained_runtime_matches",
     "restart_ready_custody::RestartParents",
     "restart_ready_custody::RestartParents::sandbox_status",
     "restart_ready_custody::RestartParents::workspace_status",
@@ -282,6 +283,9 @@ items = [
     "startup_open_rules::StartupAttachmentFields::conversation_id",
     "startup_open_rules::StartupAttachmentFields::conversation_generation",
     "startup_open_rules::startup_attachment_fields",
+    "startup_open_rules::startup_skill_archives_match",
+    "startup_open_rules::startup_skill_pin_accepted",
+    "startup_open_rules::startup_pin_replays",
     "startup_open_rules::StartupOpenTarget",
     "startup_open_rules::StartupOpenTarget::effect",
     "startup_open_rules::StartupOpenTarget::agent",
@@ -413,6 +417,7 @@ items = [
     "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Missing",
     "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Display",
     "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Unchanged",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_admitted",
 ]
 
 [[package.metadata.cma.does]]
@@ -929,6 +934,10 @@ items = [
     "turn_timeout_publication::rules::ReceiptWrite::exists",
     "turn_timeout_publication::rules::command_open",
     "turn_timeout_publication::rules::receipt_write",
+    "turn_timeout_publication::rules::command_current",
+    "turn_timeout_publication::rules::receipt_confirmed",
+    "turn_timeout_publication::command_row_current",
+    "turn_timeout_publication::receipt_confirmed",
 ]
 
 [[package.metadata.cma.does]]
@@ -1004,6 +1013,11 @@ items = [
     "agent_capacity_recovery::result_rules::RecoveryLogBatch::Empty",
     "agent_capacity_recovery::result_rules::RecoveryLogBatch::OneStatus",
     "agent_capacity_recovery::result_rules::RecoveryLogBatch::Other",
+    "agent_capacity_recovery::result_rules::RetainedDigest",
+    "agent_capacity_recovery::result_rules::RetainedDigest::generic",
+    "agent_capacity_recovery::result_rules::RetainedDigest::bytes",
+    "agent_capacity_recovery::result_rules::recovery_result_accepted",
+    "agent_capacity_recovery::result_rules::recovery_publication_accepted",
 ]
 
 [[package.metadata.cma.does]]
@@ -1029,6 +1043,18 @@ items = [
     "agent_capacity_recovery::receipt_binding",
     "agent_capacity_recovery::receipt_binding::recovery_receipt_source_matches",
     "agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::agent",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::request",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::incarnation",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::key",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::admitted",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::latest",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::failure_seq",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::retained",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::current",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_bound",
+    "agent_capacity_recovery::receipt_binding::recovery_digest_kept",
 ]
 
 [[package.metadata.cma.does]]
@@ -1081,6 +1107,7 @@ items = [
     "agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits",
     "agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches",
     "agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_readable",
 ]
 
 [[package.metadata.cma.does]]
@@ -1094,6 +1121,7 @@ items = [
     "agent_capacity_recovery::original_open::RetainedOpenFields::completed_at",
     "agent_capacity_recovery::original_open::recovery_numbered_open_required",
     "agent_capacity_recovery::original_open::recovery_original_open_matches",
+    "agent_capacity_recovery::original_open::recovery_open_retained",
 ]
 
 [[package.metadata.cma.does]]
@@ -1249,6 +1277,7 @@ items = [
     "agent_capacity_recovery::checkpoint_source",
     "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_required",
     "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_turn_precedes",
+    "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_proved",
 ]
 
 [[package.metadata.cma.does]]
@@ -1415,6 +1444,7 @@ items = [
     "checkpoint_tombstone::TombstoneSettlement::retry",
     "checkpoint_tombstone::due_tombstones",
     "checkpoint_tombstone::tombstone_settlement",
+    "checkpoint_tombstone::checkpoint_tombstone_accepted",
     "checkpoint_objects",
     "checkpoint_objects::tombstones",
     "checkpoint_objects::tombstones::CheckpointTombstoneIdentity",

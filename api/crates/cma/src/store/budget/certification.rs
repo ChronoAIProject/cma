@@ -1,11 +1,11 @@
 use cma_usage::budget::{
-    stored_applied::applied_booking,
+    stored_applied::applied_booking_holds,
     stored_booking_day::booking_day_check,
     stored_parent_rules::matches_certification_version,
     stored_receipt::{certified_units, StoredParent, StoredReceipt},
     stored_terminal::{
-        conflict_plan, pending_terminal, ConflictPlan, ConservativeBooking, DebitSource,
-        StoredDebit,
+        conflict_holds, conservative_booking_holds, pending_terminal, ConservativeBooking,
+        DebitSource, StoredDebit,
     },
 };
 use mongodb::bson::Document;
@@ -162,23 +162,22 @@ fn valid_booking(record: &TurnRecord, debit: StoredDebit, expected_units: u64) -
     check.matches(attributed_day, reservation.last_usage_at)
 }
 
+// formal: blocked — Supply the accounting day when the conservative booking rule asks for it. | Jiff time zone rules | Usage proves conservative_booking_holds. The time zone library supplies the accounting day. | store::budget::certification::tests::stored_certification_keeps_terminal_states
 fn check_conservative_booking(record: &TurnRecord, booking: ConservativeBooking) -> bool {
-    valid_booking(record, booking.debit, booking.expected_units) && booking.covers_observed()
+    conservative_booking_holds(&booking, |debit, units| valid_booking(record, debit, units))
 }
 
+// formal: blocked — Supply the accounting day when the conflict rule asks for it. | Jiff time zone rules | Usage proves conflict_holds. The time zone library supplies the accounting day. | store::budget::certification::tests::stored_certification_keeps_terminal_states
 fn conflict(record: &TurnRecord, final_units: u64, debit: Option<&OriginalDebit>) -> bool {
-    match conflict_plan(
+    conflict_holds(
         &record.reservation,
         final_units,
         debit.map(OriginalDebit::stored),
-    ) {
-        ConflictPlan::Refuse => false,
-        ConflictPlan::AcceptUnbooked => true,
-        ConflictPlan::CheckBooking(booking) => check_conservative_booking(record, booking),
-    }
+        |debit, units| valid_booking(record, debit, units),
+    )
 }
 
-// formal: blocked — Resolve the planned accounting day through Jiff and time before comparing the signed correction. | Jiff time zone rules | Usage proves applied_booking and AppliedBooking::matches_correction. The time zone library supplies the accounting day between them. | store::budget::inventory::certification_tests::v2::canonical_reader_preserves_each_v2_state
+// formal: blocked — Resolve the planned accounting day through Jiff and time before comparing the signed correction. | Jiff time zone rules | Usage proves applied_booking_holds. The time zone library supplies the accounting day when the rule asks for it. | store::budget::inventory::certification_tests::v2::canonical_reader_preserves_each_v2_state
 fn applied(
     record: &TurnRecord,
     final_units: u64,
@@ -186,16 +185,14 @@ fn applied(
     debit: &OriginalDebit,
     correction: i64,
 ) -> bool {
-    let Some(plan) = applied_booking(
+    applied_booking_holds(
         &record.reservation,
         final_units,
         calls,
         debit.stored(),
         correction,
-    ) else {
-        return false;
-    };
-    valid_booking(record, plan.debit, plan.expected_units) && plan.matches_correction()
+        |debit, units| valid_booking(record, debit, units),
+    )
 }
 
 impl CertificationV1 {

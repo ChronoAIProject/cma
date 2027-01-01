@@ -321,7 +321,7 @@ fn earliest_clock_deadline(retained: Option<SystemTime>, supplied: SystemTime) -
     )
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks, and single_membership_current reads them only for a unique match. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
@@ -339,7 +339,9 @@ fn membership<'a>(
             rules::MatchedMembership {
                 evidence,
                 single,
-                current: single && evidence.is_current(&context.credential, now),
+                current: rules::single_membership_current(single, || {
+                    evidence.is_current(&context.credential, now)
+                }),
                 observed_in_operation: rules::membership_in_operation(
                     match purpose {
                         AccessPurpose::Read => None,
@@ -354,4 +356,24 @@ fn membership<'a>(
         },
     );
     rules::resolve_membership(candidate, AccessError::RevalidationRequired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rules;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_repeated_membership_never_reads_the_clock() {
+        let reads = Cell::new(0);
+        let current = |answer| {
+            reads.set(reads.get() + 1);
+            answer
+        };
+        assert!(!rules::single_membership_current(false, || current(true)));
+        assert_eq!(reads.get(), 0);
+        assert!(rules::single_membership_current(true, || current(true)));
+        assert!(!rules::single_membership_current(true, || current(false)));
+        assert_eq!(reads.get(), 2);
+    }
 }

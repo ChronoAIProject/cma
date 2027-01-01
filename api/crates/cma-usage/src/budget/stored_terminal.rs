@@ -150,3 +150,55 @@ pub fn conflict_plan(
 /// Number of partitions in the persisted platform budget counter layout.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PLATFORM_COUNTER_COUNT: u16 = 16;
+
+/// A conservative booking holds only on its accounting day and when it covers the observed usage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires booked.requires((booking.debit, booking.expected_units)),
+    ensures conservative_booking_holds_rule(booking, booked, result),
+))]
+pub fn conservative_booking_holds<B: FnOnce(StoredDebit, u64) -> bool>(
+    booking: &ConservativeBooking,
+    booked: B,
+) -> bool {
+    booked(booking.debit, booking.expected_units) && booking.covers_observed()
+}
+
+/// A refused conflict holds without a booking before settlement, and only with a valid conservative booking after it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |debit: StoredDebit, units: u64| #[trigger] booked.requires((debit, units)),
+    ensures stored_conflict_holds_rule(reservation, final_units, debit, booked, result),
+))]
+pub fn conflict_holds<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation,
+    final_units: u64,
+    debit: Option<StoredDebit>,
+    booked: B,
+) -> bool {
+    match conflict_plan(reservation, final_units, debit) {
+        ConflictPlan::Refuse => false,
+        ConflictPlan::AcceptUnbooked => true,
+        ConflictPlan::CheckBooking(booking) => conservative_booking_holds(&booking, booked),
+    }
+}
+
+/// A version 2 conflict also needs a reservation that covers its observed usage and a certified receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        final_units.requires(()),
+        forall |debit: StoredDebit, units: u64| #[trigger] booked.requires((debit, units)),
+    ensures v2_conflict_holds_rule(reservation, final_units, debit, booked, result),
+))]
+pub fn v2_conflict_holds<U: FnOnce() -> Option<u64>, B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation,
+    final_units: U,
+    debit: Option<StoredDebit>,
+    booked: B,
+) -> bool {
+    if !v2_conflict_budget(reservation) {
+        return false;
+    }
+    match final_units() {
+        Some(units) => conflict_holds(reservation, units, debit, booked),
+        None => false,
+    }
+}

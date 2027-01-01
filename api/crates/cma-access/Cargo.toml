@@ -457,6 +457,15 @@ items = [
     "store_snapshot::snapshot_query_rows_allowed",
     "store_snapshot::snapshot_row_bounds",
     "store_snapshot::snapshot_row_layout",
+    "store_snapshot::RollbackReceiptPlan",
+    "store_snapshot::RollbackReceiptPlan::conditions",
+    "store_snapshot::RollbackReceiptPlan::retained",
+    "store_snapshot::rollback_receipt_plan",
+    "store_snapshot::StoredSelectorPlan",
+    "store_snapshot::StoredSelectorPlan::list_test",
+    "store_snapshot::StoredSelectorPlan::in_list",
+    "store_snapshot::StoredSelectorPlan::single",
+    "store_snapshot::stored_selector_plan",
 ]
 
 [[package.metadata.cma.does]]
@@ -560,6 +569,9 @@ items = [
     "execution_erasure::retained_grant_keys",
     "execution_erasure::retained_grant_pair",
     "execution_erasure::same_erasure_scope",
+    "execution_erasure::erasure_key_fields_supported",
+    "execution_erasure::erasure_member_removable",
+    "execution_erasure::erasure_operation_removable",
 ]
 
 [[package.metadata.cma.does]]

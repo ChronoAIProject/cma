@@ -3556,3 +3556,110 @@ pub fn opening_authorization<T>(
         OpeningAuthorization::Snapshot { require_local }
     }
 }
+
+/// The additive attribution is supported only when its field count and every one of its fields are.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_key_fields_result(fields@, out)))]
+pub fn erasure_key_fields_supported(fields: &[(&str, Option<&str>)]) -> bool {
+    if !erasure_key_count_supported(fields.len()) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= fields.len(),
+            forall |i: int| 0 <= i < index
+                ==> erasure_key_field_result((#[trigger] fields@[i]).0, fields@[i].1, true),
+        decreases fields.len() - index
+    ))]
+    while index < fields.len() {
+        let (name, value) = fields[index];
+        if !erasure_key_field_supported(name, value) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Operators and request fields that select a rolled back image update, and the receipt fields kept for it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RollbackReceiptPlan {
+    pub conditions: [(&'static str, &'static str); 4],
+    pub retained: [&'static str; 4],
+}
+
+// Rule — Keep the four receipt fields only for a failed request without any end time. Each operator compares its field with null.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures rollback_receipt_plan_result(out)))]
+pub fn rollback_receipt_plan() -> RollbackReceiptPlan {
+    RollbackReceiptPlan {
+        conditions: [
+            ("$ne", "$record.lifecycle.runtime_update.request.failure"),
+            ("$eq", "$record.lifecycle.runtime_update.request.failed_at"),
+            ("$eq", "$record.lifecycle.runtime_update.request.completed_at"),
+            ("$eq", "$record.lifecycle.runtime_update.request.cancelled_at"),
+        ],
+        retained: [
+            "op_terminal_result",
+            "op_image_update_result",
+            "op_image_update_target",
+            "op_committed_phase",
+        ],
+    }
+}
+
+/// Operators and operands that compare a stored selector holding one identifier or a list of them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredSelectorPlan<'a> {
+    pub list_test: (&'static str, &'a str),
+    pub in_list: (&'static str, [&'a str; 2]),
+    pub single: (&'static str, [&'a str; 2]),
+}
+
+// Rule — A stored list selects by membership and any other value by equality, so a malformed list still reaches the record reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures stored_selector_plan_result(field, expected, out)))]
+pub fn stored_selector_plan<'a>(field: &'a str, expected: &'a str) -> StoredSelectorPlan<'a> {
+    StoredSelectorPlan {
+        list_test: ("$isArray", field),
+        in_list: ("$in", [expected, field]),
+        single: ("$eq", [field, expected]),
+    }
+}
+
+/// A scanned member may be removed only with the scope of its family and a barrier operation that was scanned with it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_member_removable_result(stored, family, barrier, operations@, out)))]
+pub fn erasure_member_removable(
+    stored: &RetainedErasureKeys<'_>,
+    family: &RetainedErasureKeys<'_>,
+    barrier: Option<&str>,
+    operations: &[String],
+) -> bool {
+    same_erasure_scope(stored, family) && erasure_operation_observed(barrier, operations)
+}
+
+/// A scanned operation may be removed only with the origin of its family and the same scope. The scope is read only after the origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires scope.requires(()),
+    ensures erasure_operation_removable_result(operation, control, scope, out)
+))]
+pub fn erasure_operation_removable<E, S: FnOnce() -> Result<bool, E>>(
+    operation: &RevocationKeyV1,
+    control: &GrantFamilyKey,
+    scope: S,
+) -> Result<bool, E> {
+    if erasure_operation_has_origin(operation, control) {
+        scope()
+    } else {
+        Ok(false)
+    }
+}
+
+/// A membership is compared with the clocks only when it is the single match for its organization and credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires single ==> current.requires(()),
+    ensures single_membership_current_result(single, current, out)
+))]
+pub fn single_membership_current<F: FnOnce() -> bool>(single: bool, current: F) -> bool {
+    single && current()
+}

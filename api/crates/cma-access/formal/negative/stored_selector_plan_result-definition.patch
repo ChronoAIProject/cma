@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -2072,3 +2072,3 @@
+     &&& plan.in_list.1@[0]@ == expected@ && plan.in_list.1@[1]@ == field@
+-    &&& plan.single.0@ == "$eq"@
++    &&& plan.single.0@ == "$ne"@
+     &&& plan.single.1@[0]@ == field@ && plan.single.1@[1]@ == expected@

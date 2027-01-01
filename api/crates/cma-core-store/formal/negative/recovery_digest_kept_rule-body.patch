@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_binding.rs
++++ b/src/agent_capacity_recovery/receipt_binding.rs
+@@ -88,3 +88,3 @@
+     } else {
+-        Ok(true)
++        Ok(false)
+     }

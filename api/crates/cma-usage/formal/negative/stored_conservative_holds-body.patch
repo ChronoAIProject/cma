@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -162,3 +162,3 @@
+ ) -> bool {
+-    booked(booking.debit, booking.expected_units) && booking.covers_observed()
++    booked(booking.debit, booking.expected_units) || booking.covers_observed()
+ }
