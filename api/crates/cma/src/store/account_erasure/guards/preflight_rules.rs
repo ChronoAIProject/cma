@@ -33,16 +33,21 @@ pub enum SandboxPreflight {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures erasure_sandbox_preflight_rule(archive, remains, unfinished, next),
+    ensures erasure_sandbox_preflight_rule(prior_waiting, archive, remains, unfinished, next),
 ))]
-pub fn sandbox_preflight(archive: bool, remains: bool, unfinished: bool) -> SandboxPreflight {
+pub fn sandbox_preflight(
+    prior_waiting: bool,
+    archive: bool,
+    remains: bool,
+    unfinished: bool,
+) -> SandboxPreflight {
     if archive {
         SandboxPreflight::ArchiveHold
     } else if remains {
         SandboxPreflight::PhysicalHold
     } else {
         SandboxPreflight::InspectLease {
-            waiting: unfinished,
+            waiting: prior_waiting || unfinished,
         }
     }
 }
@@ -102,4 +107,33 @@ pub fn sandbox_delete_filter<C>(waiting: bool, claim: Option<C>) -> SandboxDelet
         Some(claim) => SandboxDeleteFilter::RequireClaim(claim),
         None => SandboxDeleteFilter::RequireUnclaimed,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreflightProgress {
+    pub waiting: bool,
+    pub has_more: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(progress =>
+    ensures erasure_preflight_progress_rule(waiting, has_more, missing_keys@, owner_settled, progress),
+))]
+pub fn preflight_progress(
+    waiting: bool,
+    has_more: bool,
+    missing_keys: &[String],
+    owner_settled: Option<bool>,
+) -> PreflightProgress {
+    let waiting = waiting || !missing_keys.is_empty() || owner_settled == Some(false);
+    PreflightProgress {
+        waiting,
+        has_more: has_more || waiting,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures erasure_pending_keys_rule(old(retained)@, discovered@, final(retained)@),
+))]
+pub fn append_pending_keys(retained: &mut Vec<String>, discovered: &[String]) {
+    retained.extend_from_slice(discovered);
 }

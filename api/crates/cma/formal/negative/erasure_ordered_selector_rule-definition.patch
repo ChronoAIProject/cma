@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -173,4 +173,3 @@
+             && selector_observes(query, #[trigger] rows[index])
+-            && rows[index].context == context
+-            && (forall |i: int| 0 <= i < index ==> !selector_observes(query, #[trigger] rows[i])),
++            && rows[index].context == context,
+         None => forall |i: int| 0 <= i < rows.len() ==> !selector_observes(query, #[trigger] rows[i]),

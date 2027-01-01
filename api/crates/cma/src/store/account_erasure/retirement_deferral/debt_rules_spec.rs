@@ -64,11 +64,16 @@ pub open spec fn erasure_supplements_complete_rule(
     complete == (outstanding =~= Set::<Seq<char>>::empty())
 }
 
-pub open spec fn erasure_supplemental_write_rule(prior: Option<bool>, write: SupplementalWrite) -> bool {
+pub open spec fn erasure_supplemental_write_rule(
+    prior: Option<&[bool]>, write: SupplementalWrite,
+) -> bool {
+    let complete = prior matches Some(fields)
+        && fields@.len() == 14
+        && (forall |i: int| 0 <= i < 14 ==> #[trigger] fields@[i]);
     match write {
         SupplementalWrite::Insert => prior is None,
-        SupplementalWrite::Reuse => prior == Some(true),
-        SupplementalWrite::Refuse => prior == Some(false),
+        SupplementalWrite::Reuse => complete,
+        SupplementalWrite::Refuse => prior is Some && !complete,
     }
 }
 

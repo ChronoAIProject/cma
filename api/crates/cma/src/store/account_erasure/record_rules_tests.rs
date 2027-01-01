@@ -1,5 +1,6 @@
 use super::record_rules::{
-    erasure_claim_plan, erasure_cohort, valid_claim_operations, ErasureClaimPlan, ErasureCohort,
+    erasure_claim_plan, erasure_cohort, valid_claim_operations, ClaimOperation, ErasureClaimPlan,
+    ErasureCohort,
 };
 
 #[test]
@@ -39,10 +40,21 @@ fn claim_operations_are_read_only_after_sandbox_claims_are_qualified() {
 
 #[test]
 fn the_claim_map_requires_exact_owners_and_valid_operations() {
-    assert!(valid_claim_operations(true, false));
-    assert!(!valid_claim_operations(false, false));
-    assert!(!valid_claim_operations(true, true));
-    assert!(!valid_claim_operations(false, true));
+    let owners = ["a", "b"];
+    let a = |valid_id| ClaimOperation {
+        owner: "a",
+        valid_id,
+    };
+    let b = |valid_id| ClaimOperation {
+        owner: "b",
+        valid_id,
+    };
+    assert!(valid_claim_operations(&owners, &[a(true), b(true)]));
+    assert!(!valid_claim_operations(&owners, &[a(false), b(true)]));
+    assert!(!valid_claim_operations(&owners, &[a(true), b(false)]));
+    assert!(!valid_claim_operations(&owners, &[b(true), a(true)]));
+    assert!(!valid_claim_operations(&owners, &[a(true)]));
+    assert!(valid_claim_operations(&[], &[]));
 }
 
 #[test]

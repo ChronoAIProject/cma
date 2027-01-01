@@ -67,3 +67,12 @@ fn each_remain_alone_blocks_the_removal() {
         assert_eq!((hold, read), (expected, reads));
     }
 }
+
+#[test]
+fn one_unreleased_home_is_enough_to_hold() {
+    use super::rules::unreleased_home;
+    assert!(!unreleased_home(&[]));
+    assert!(!unreleased_home(&[true, true]));
+    assert!(unreleased_home(&[false, true]));
+    assert!(unreleased_home(&[true, false]));
+}

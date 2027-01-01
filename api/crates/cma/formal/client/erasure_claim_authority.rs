@@ -5,11 +5,18 @@ use vstd::prelude::*;
 
 verus! {
 fn disabled_claims_preserve_existing_authority() {
-    let wait = claim_request(None, true);
-    let skip = claim_request(None, false);
-    let missing = claim_request(Some(None), true);
-    let read = claim_request(Some(Some("acd_expected")), false);
-    assert(wait is Wait && skip is Skip && missing is Missing && (read matches ClaimRequest::Read(id) && id@ == "acd_expected"@)); // checks erasure_claim_request_rule with disabled_claims_preserve_existing_authority in store::account_erasure::sandbox_claims::authority_tests::claim_route_holds_a_retained_claim_when_disabled
+    let first: &[bool] = &[true, false];
+    let last: &[bool] = &[false, true];
+    let clear: &[bool] = &[false, false];
+    let wait_first = claim_request(None, first);
+    let wait_last = claim_request(None, last);
+    let clear_rows = claim_request(None, clear);
+    let skip = claim_request(None, &[]);
+    let missing = claim_request(Some(None), last);
+    let read = claim_request(Some(Some("acd_expected")), first);
+    assert forall |i: int| 0 <= i < clear@.len() implies !#[trigger] clear@[i] by {}
+    assert(first@[0] && last@[1]);
+    assert(wait_first is Wait && wait_last is Wait && clear_rows is Skip && skip is Skip && missing is Missing && (read matches ClaimRequest::Read(id) && id@ == "acd_expected"@)); // checks erasure_claim_request_rule with disabled_claims_preserve_existing_authority in store::account_erasure::sandbox_claims::authority_tests::claim_route_holds_a_retained_claim_when_disabled
 }
 
 fn every_receipt_attribute_is_required() {

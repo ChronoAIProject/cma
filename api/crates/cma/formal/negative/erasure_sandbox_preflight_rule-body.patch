@@ -1,7 +1,7 @@
 --- a/src/store/account_erasure/guards/preflight_rules.rs
 +++ b/src/store/account_erasure/guards/preflight_rules.rs
-@@ -38,3 +38,3 @@
- pub fn sandbox_preflight(archive: bool, remains: bool, unfinished: bool) -> SandboxPreflight {
--    if archive {
-+    if archive && !remains {
-         SandboxPreflight::ArchiveHold
+@@ -49,3 +49,3 @@
+         SandboxPreflight::InspectLease {
+-            waiting: prior_waiting || unfinished,
++            waiting: unfinished,
+         }

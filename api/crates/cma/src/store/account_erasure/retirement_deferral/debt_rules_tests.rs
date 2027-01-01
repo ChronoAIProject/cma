@@ -110,16 +110,27 @@ fn exact_settled_receipts_clear_their_supplement_only_once() {
 #[test]
 fn a_supplement_uses_only_the_previous_envelope_or_an_observed_absence() {
     use super::debt_rules::{supplemental_write, SupplementalWrite};
+
     assert!(matches!(
         supplemental_write(None),
         SupplementalWrite::Insert
     ));
+    let matched = [true; 14];
     assert!(matches!(
-        supplemental_write(Some(true)),
+        supplemental_write(Some(&matched)),
         SupplementalWrite::Reuse
     ));
+    // Check a single mismatch at either end and at the owner and payload positions.
+    for index in [0, 6, 11, 13] {
+        let mut fields = matched;
+        fields[index] = false;
+        assert!(matches!(
+            supplemental_write(Some(&fields)),
+            SupplementalWrite::Refuse
+        ));
+    }
     assert!(matches!(
-        supplemental_write(Some(false)),
+        supplemental_write(Some(&matched[..13])),
         SupplementalWrite::Refuse
     ));
 }

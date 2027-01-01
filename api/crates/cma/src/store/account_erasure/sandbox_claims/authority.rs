@@ -13,16 +13,38 @@ pub enum ClaimRequest<'a> {
     Read(&'a str),
 }
 
-/// The outer option represents whether the claim route is enabled.
+/// The outer option records whether an operations map is present.
 #[cfg_attr(verus_keep_ghost, verus_spec(request =>
-    ensures erasure_claim_request_rule(operation, existing_claim, request),
+    ensures erasure_claim_request_rule(operation, retained@, request),
 ))]
-pub fn claim_request(operation: Option<Option<&str>>, existing_claim: bool) -> ClaimRequest<'_> {
+pub fn claim_request<'a>(
+    operation: Option<Option<&'a str>>,
+    retained: &[bool],
+) -> ClaimRequest<'a> {
     match operation {
-        None if existing_claim => ClaimRequest::Wait,
-        None => ClaimRequest::Skip,
         Some(None) => ClaimRequest::Missing,
         Some(Some(deletion)) => ClaimRequest::Read(deletion),
+        None => {
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant index <= retained.len(), operation is None,
+                    forall |i: int| 0 <= i < index ==> !#[trigger] retained@[i],
+                decreases retained.len() - index
+            ))]
+            while index < retained.len() {
+                if retained[index] {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(exists |i: int| 0 <= i < retained@.len() && #[trigger] retained@[i]) by {
+                            assert(retained@[index as int]);
+                        }
+                    }
+                    return ClaimRequest::Wait;
+                }
+                index += 1;
+            }
+            ClaimRequest::Skip
+        }
     }
 }
 

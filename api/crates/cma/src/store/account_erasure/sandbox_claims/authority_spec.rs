@@ -1,15 +1,14 @@
 verus! {
 
 pub open spec fn erasure_claim_request_rule(
-    operation: Option<Option<&str>>, existing_claim: bool, request: ClaimRequest,
+    operation: Option<Option<&str>>, retained: Seq<bool>, request: ClaimRequest,
 ) -> bool {
-    &&& (request is Skip) == (operation is None && !existing_claim)
-    &&& (request is Wait) == (operation is None && existing_claim)
-    &&& (request is Missing) == (operation == Some(None))
-    &&& (request is Read) == (operation matches Some(Some(_)))
-    &&& match request {
-        ClaimRequest::Read(id) => operation matches Some(Some(expected)) && id@ == expected@,
-        _ => true,
+    let existing_claim = exists |i: int| 0 <= i < retained.len() && #[trigger] retained[i];
+    match request {
+        ClaimRequest::Skip => operation is None && !existing_claim,
+        ClaimRequest::Wait => operation is None && existing_claim,
+        ClaimRequest::Missing => operation == Some(None),
+        ClaimRequest::Read(id) => operation == Some(Some(id)),
     }
 }
 

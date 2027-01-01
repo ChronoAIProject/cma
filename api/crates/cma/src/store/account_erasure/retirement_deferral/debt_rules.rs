@@ -191,10 +191,30 @@ pub enum SupplementalWrite {
 #[cfg_attr(verus_keep_ghost, verus_spec(write =>
     ensures erasure_supplemental_write_rule(prior, write),
 ))]
-pub fn supplemental_write(prior: Option<bool>) -> SupplementalWrite {
-    match prior {
-        None => SupplementalWrite::Insert,
-        Some(true) => SupplementalWrite::Reuse,
-        Some(false) => SupplementalWrite::Refuse,
+pub fn supplemental_write(prior: Option<&[bool]>) -> SupplementalWrite {
+    let Some(fields) = prior else {
+        return SupplementalWrite::Insert;
+    };
+    if fields.len() != 14 {
+        return SupplementalWrite::Refuse;
     }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(), fields.len() == 14, prior == Some(fields),
+            forall |i: int| 0 <= i < index ==> #[trigger] fields@[i],
+        decreases fields.len() - index
+    ))]
+    while index < fields.len() {
+        if !fields[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(exists |i: int| 0 <= i < 14 && !#[trigger] fields@[i]) by {
+                    assert(!fields@[index as int]);
+                }
+            }
+            return SupplementalWrite::Refuse;
+        }
+        index += 1;
+    }
+    SupplementalWrite::Reuse
 }

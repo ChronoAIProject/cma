@@ -86,9 +86,16 @@ fn retirement_waits_until_every_supplement_has_settled() {
 
 fn a_prior_envelope_must_match_before_reuse() {
     let absent = supplemental_write(None);
-    let exact = supplemental_write(Some(true));
-    let other = supplemental_write(Some(false));
-    assert(absent is Insert && exact is Reuse && other is Refuse); // checks erasure_supplemental_write_rule with a_prior_envelope_must_match_before_reuse in store::account_erasure::retirement_deferral::debt_rules_tests::a_supplement_uses_only_the_previous_envelope_or_an_observed_absence
+    let all: &[bool] = &[true; 14];
+    let first: &[bool] = &[false, true, true, true, true, true, true, true, true, true, true, true, true, true];
+    let last: &[bool] = &[true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+    let exact = supplemental_write(Some(all));
+    let wrong_first = supplemental_write(Some(first));
+    let wrong_last = supplemental_write(Some(last));
+    let missing = supplemental_write(Some(&[true; 13]));
+    assert forall |i: int| 0 <= i < 14 implies #[trigger] all@[i] by {}
+    assert(!first@[0] && !last@[13]);
+    assert(absent is Insert && exact is Reuse && wrong_first is Refuse && wrong_last is Refuse && missing is Refuse); // checks erasure_supplemental_write_rule with a_prior_envelope_must_match_before_reuse in store::account_erasure::retirement_deferral::debt_rules_tests::a_supplement_uses_only_the_previous_envelope_or_an_observed_absence
 }
 
 }

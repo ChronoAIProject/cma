@@ -5,14 +5,25 @@ use super::authority::{
 
 #[test]
 fn claim_route_holds_a_retained_claim_when_disabled() {
-    assert!(matches!(claim_request(None, true), ClaimRequest::Wait));
-    assert!(matches!(claim_request(None, false), ClaimRequest::Skip));
     assert!(matches!(
-        claim_request(Some(None), true),
+        claim_request(None, &[true, false]),
+        ClaimRequest::Wait
+    ));
+    assert!(matches!(
+        claim_request(None, &[false, true]),
+        ClaimRequest::Wait
+    ));
+    assert!(matches!(
+        claim_request(None, &[false, false]),
+        ClaimRequest::Skip
+    ));
+    assert!(matches!(claim_request(None, &[]), ClaimRequest::Skip));
+    assert!(matches!(
+        claim_request(Some(None), &[false, true]),
         ClaimRequest::Missing
     ));
     assert!(matches!(
-        claim_request(Some(Some("acd_expected")), false),
+        claim_request(Some(Some("acd_expected")), &[true]),
         ClaimRequest::Read("acd_expected")
     ));
 }

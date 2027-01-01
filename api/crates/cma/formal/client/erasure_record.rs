@@ -1,5 +1,5 @@
 use cma::store::account_erasure::record_rules::{
-    debt_page, erasure_batch_completion, erasure_claim_plan, erasure_cohort, namespace_progress, page_admission, page_progress, page_read, record_prerequisite, record_route, record_selector, restart_record_scan, valid_claim_operations, BatchFailure, DebtPage, NamespaceReceipt, RecordBatchCompletion, RecordRestart, SelectorClass,
+    debt_page, erasure_batch_completion, erasure_claim_plan, erasure_cohort, namespace_progress, page_admission, page_progress, page_read, record_prerequisite, record_route, record_selector, restart_record_scan, valid_claim_operations, BatchFailure, ClaimOperation, DebtPage, NamespaceReceipt, RecordBatchCompletion, RecordRestart, SelectorClass, SelectorObservation, SelectorQuery, first_selector_match,
 };
 use vstd::prelude::*;
 
@@ -24,10 +24,32 @@ fn a_claim_requires_qualification_before_operation_validation() {
 }
 
 fn a_claim_map_cannot_omit_an_owner_or_include_an_invalid_operation() {
-    let exact = valid_claim_operations(true, false);
-    let other_owner = valid_claim_operations(false, false);
-    let damaged = valid_claim_operations(true, true);
-    assert(exact && !other_owner && !damaged); // checks erasure_claim_operations_rule with a_claim_map_cannot_omit_an_owner_or_include_an_invalid_operation in store::account_erasure::record_rules_tests::the_claim_map_requires_exact_owners_and_valid_operations
+    let owners: &[&str] = &["a", "b"];
+    let valid: &[ClaimOperation] = &[
+        ClaimOperation { owner: "a", valid_id: true },
+        ClaimOperation { owner: "b", valid_id: true },
+    ];
+    let bad_first: &[ClaimOperation] = &[
+        ClaimOperation { owner: "a", valid_id: false },
+        ClaimOperation { owner: "b", valid_id: true },
+    ];
+    let bad_last: &[ClaimOperation] = &[
+        ClaimOperation { owner: "a", valid_id: true },
+        ClaimOperation { owner: "b", valid_id: false },
+    ];
+    let wrong_owner: &[ClaimOperation] = &[
+        ClaimOperation { owner: "a", valid_id: true },
+        ClaimOperation { owner: "c", valid_id: true },
+    ];
+    let exact = valid_claim_operations(owners, valid);
+    let first = valid_claim_operations(owners, bad_first);
+    let last = valid_claim_operations(owners, bad_last);
+    let other = valid_claim_operations(owners, wrong_owner);
+    let empty = valid_claim_operations(&[], &[]);
+    assert forall |i: int| 0 <= i < 2 implies #[trigger] valid@[i].owner@ == owners@[i]@
+        && valid@[i].valid_id by {}
+    assert(!bad_first@[0].valid_id && !bad_last@[1].valid_id && wrong_owner@[1].owner@ != owners@[1]@);
+    assert(exact && !first && !last && !other && empty); // checks erasure_claim_operations_rule with a_claim_map_cannot_omit_an_owner_or_include_an_invalid_operation in store::account_erasure::record_rules_tests::the_claim_map_requires_exact_owners_and_valid_operations
 }
 
 fn partial_progress_retains_the_cause_and_either_wait() {
@@ -136,4 +158,24 @@ fn only_deletion_may_use_a_selector_from_another_scan_pass() {
     assert(other.test_delete && !other.confirm_page && !other.test_reference && !other.test_absence && !other.attribute_hold && current.test_delete && current.confirm_page && current.test_reference && current.test_absence && current.attribute_hold && neutral.attribute_hold && !neutral.confirm_page && !neutral.test_delete); // checks erasure_record_selector_rule with only_deletion_may_use_a_selector_from_another_scan_pass in store::account_erasure::record_rules_tests::off_pass_rules_may_delete_but_cannot_confirm_redact_or_attribute
 }
 
+
+fn the_ordered_match_returns_the_first_eligible_context() {
+    let off = record_selector(&SelectorClass { indexed: true, destructive: true, reference: true, proven_absent: true }, false);
+    let current = record_selector(&SelectorClass { indexed: true, destructive: true, reference: true, proven_absent: true }, true);
+    let rows: &[SelectorObservation] = &[
+        SelectorObservation { selection: Some(off), context: 3, matched: true },
+        SelectorObservation { selection: Some(current), context: 4, matched: true },
+        SelectorObservation { selection: Some(current), context: 5, matched: true },
+    ];
+    let deletion = first_selector_match(SelectorQuery::Delete, rows);
+    let references = first_selector_match(SelectorQuery::Reference, rows);
+    let absence = first_selector_match(SelectorQuery::Absence, rows);
+    let hold = first_selector_match(SelectorQuery::HoldOwner, rows);
+    let remaining = first_selector_match(SelectorQuery::RemainingOwner, rows);
+    let empty = first_selector_match(SelectorQuery::Delete, &[]);
+    let off_only = &[SelectorObservation { selection: Some(off), context: 3, matched: true }];
+    let off_confirmation = first_selector_match(SelectorQuery::Confirm, off_only);
+    let current_confirmation = first_selector_match(SelectorQuery::Confirm, rows);
+    assert(deletion == Some(3) && references == Some(4) && absence == Some(4) && hold == Some(4) && remaining == Some(3) && empty is None && off_confirmation is None && current_confirmation == Some(4)); // checks erasure_ordered_selector_rule with the_ordered_match_returns_the_first_eligible_context in store::account_erasure::records::record_selector_tests::suggestions_include_the_indexed_author_and_unindexed_agent_without_losing_protection
+}
 }

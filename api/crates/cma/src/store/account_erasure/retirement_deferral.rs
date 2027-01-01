@@ -68,17 +68,21 @@ pub(in crate::store) enum PurgeError {
 pub(super) use rules::RemovalHold;
 
 /// Why the row of this Sandbox stays, or nothing when it may go.
+// formal: core — Project each retained Home and preserve archive ordering after the physical hold. | store::account_erasure::retirement_deferral::rules::removal_hold
 pub(super) fn removal_hold(row: &Document, sandbox: &Sandbox) -> Option<RemovalHold> {
     let lifecycle = &sandbox.lifecycle;
+    let current = lifecycle.home.as_ref().map(|home| home.released);
+    let superseded: Vec<_> = lifecycle
+        .superseded_homes
+        .iter()
+        .map(|home| home.home.released)
+        .collect();
     let remains = rules::Remains {
         retired: sandbox.status == SandboxStatus::Retired,
         runtime: sandbox.runtime.is_some(),
         suspended_runtime: lifecycle.suspended_runtime.is_some(),
-        home: lifecycle.home.iter().any(|home| !home.released),
-        superseded_home: lifecycle
-            .superseded_homes
-            .iter()
-            .any(|home| !home.home.released),
+        home: rules::unreleased_home(current.as_slice()),
+        superseded_home: rules::unreleased_home(&superseded),
     };
     rules::removal_hold(remains, || super::sandbox_claims::archive_holds(row))
 }
@@ -275,9 +279,10 @@ async fn schedule_supplement(
         .map(|prior| {
             envelope
                 .iter()
-                .all(|(field, value)| prior.get(field) == Some(value))
+                .map(|(field, value)| prior.get(field) == Some(value))
+                .collect::<Vec<_>>()
         });
-    match debt_rules::supplemental_write(prior) {
+    match debt_rules::supplemental_write(prior.as_deref()) {
         debt_rules::SupplementalWrite::Reuse => {}
         debt_rules::SupplementalWrite::Refuse => {
             return Err(invalid("supplemental retirement credential debt"));

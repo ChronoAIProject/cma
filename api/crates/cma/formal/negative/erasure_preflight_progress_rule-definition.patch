@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/preflight_rules_spec.rs
++++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
+@@ -49,3 +49,3 @@
+     let pending = waiting || missing_keys.len() != 0 || owner_settled == Some(false);
+-    &&& progress.waiting == pending
++    &&& progress.waiting ==> pending
+     &&& progress.has_more == (has_more || pending)

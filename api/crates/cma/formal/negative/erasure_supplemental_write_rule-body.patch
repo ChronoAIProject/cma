@@ -1,7 +1,8 @@
 --- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
 +++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
-@@ -197,3 +197,3 @@
-         Some(true) => SupplementalWrite::Reuse,
--        Some(false) => SupplementalWrite::Refuse,
-+        Some(false) => SupplementalWrite::Reuse,
+@@ -200,2 +200,5 @@
      }
++    if fields[0] {
++        return SupplementalWrite::Reuse;
++    }
+     let mut index = 0;

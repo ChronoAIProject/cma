@@ -9,12 +9,12 @@ pub open spec fn erasure_preflight_billing_rule(
 }
 
 pub open spec fn erasure_sandbox_preflight_rule(
-    archive: bool, remains: bool, unfinished: bool, next: SandboxPreflight,
+    prior_waiting: bool, archive: bool, remains: bool, unfinished: bool, next: SandboxPreflight,
 ) -> bool {
     match next {
         SandboxPreflight::ArchiveHold => archive,
         SandboxPreflight::PhysicalHold => !archive && remains,
-        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == unfinished,
+        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == (prior_waiting || unfinished),
     }
 }
 
@@ -39,6 +39,22 @@ pub open spec fn erasure_sandbox_filter_rule<C>(
         SandboxDeleteFilter::RequireClaim(exact) => !waiting && claim == Some(exact),
         SandboxDeleteFilter::RequireUnclaimed => !waiting && claim is None,
     }
+}
+
+
+pub open spec fn erasure_preflight_progress_rule(
+    waiting: bool, has_more: bool, missing_keys: Seq<String>, owner_settled: Option<bool>,
+    progress: PreflightProgress,
+) -> bool {
+    let pending = waiting || missing_keys.len() != 0 || owner_settled == Some(false);
+    &&& progress.waiting == pending
+    &&& progress.has_more == (has_more || pending)
+}
+
+pub open spec fn erasure_pending_keys_rule(
+    prior: Seq<String>, discovered: Seq<String>, retained: Seq<String>,
+) -> bool {
+    retained =~= prior + discovered
 }
 
 }

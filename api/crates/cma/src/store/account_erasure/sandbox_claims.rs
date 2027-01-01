@@ -60,9 +60,16 @@ pub(super) async fn confirm_page(
                 .get(subject.as_str())
                 .map(AccountDeletionId::as_str)
         });
-        let existing_claim =
-            operations.is_none() && context.sandboxes.iter().any(|row| row.contains_key(FIELD));
-        let expected = match authority::claim_request(operation, existing_claim) {
+        let retained = if operations.is_none() {
+            context
+                .sandboxes
+                .iter()
+                .map(|row| row.contains_key(FIELD))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let expected = match authority::claim_request(operation, &retained) {
             authority::ClaimRequest::Skip => continue,
             authority::ClaimRequest::Wait => return Ok(false),
             authority::ClaimRequest::Missing => {

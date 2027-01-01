@@ -1,6 +1,6 @@
 //! Verify that every remain of a retired Sandbox keeps its row by itself, and that it says why.
 use cma::store::account_erasure::retirement_deferral::rules::{
-    archive_is_readable, erasure_removal_rule, removal_hold, Remains, RemovalHold,
+    archive_is_readable, erasure_removal_rule, removal_hold, unreleased_home, Remains, RemovalHold,
 };
 use vstd::prelude::*;
 verus! {
@@ -31,5 +31,18 @@ proof fn a_removal_has_one_answer<A: FnOnce() -> bool>(
     ensures
         one == two,
 {
+}
+
+fn any_unreleased_home_keeps_the_row_in_either_order() {
+    let first: &[bool] = &[false, true];
+    let last: &[bool] = &[true, false];
+    let all: &[bool] = &[true, true];
+    let first_holds = unreleased_home(first);
+    let last_holds = unreleased_home(last);
+    let released = unreleased_home(all);
+    let empty = unreleased_home(&[]);
+    assert forall |i: int| 0 <= i < all@.len() implies #[trigger] all@[i] by {}
+    assert(!first@[0] && !last@[1]);
+    assert(first_holds && last_holds && !released && !empty); // checks erasure_home_release_rule with any_unreleased_home_keeps_the_row_in_either_order in store::account_erasure::retirement_deferral::rules_tests::one_unreleased_home_is_enough_to_hold
 }
 }

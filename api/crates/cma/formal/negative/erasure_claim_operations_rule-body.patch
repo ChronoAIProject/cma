@@ -1,7 +1,8 @@
 --- a/src/store/account_erasure/record_rules.rs
 +++ b/src/store/account_erasure/record_rules.rs
-@@ -60,3 +60,3 @@
- pub fn valid_claim_operations(keys_exact: bool, invalid_operations: bool) -> bool {
--    keys_exact && !invalid_operations
-+    keys_exact || !invalid_operations
- }
+@@ -68,2 +68,5 @@
+         return false;
++    }
++    if cohort.len() > 0 && operations[0].owner == cohort[0] && operations[0].valid_id {
++        return true;
+     }

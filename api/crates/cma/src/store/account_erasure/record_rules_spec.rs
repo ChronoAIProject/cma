@@ -23,9 +23,11 @@ pub open spec fn erasure_claim_plan_rule(
 }
 
 pub open spec fn erasure_claim_operations_rule(
-    keys_exact: bool, invalid_operations: bool, valid: bool,
+    cohort: Seq<&str>, operations: Seq<ClaimOperation<'_>>, valid: bool,
 ) -> bool {
-    valid == (keys_exact && !invalid_operations)
+    valid == (cohort.len() == operations.len()
+        && forall |i: int| 0 <= i < cohort.len()
+            ==> (#[trigger] operations[i]).owner@ == cohort[i]@ && operations[i].valid_id)
 }
 
 pub open spec fn erasure_batch_completion_rule<E>(
@@ -136,6 +138,37 @@ pub open spec fn erasure_record_selector_rule(
     &&& selection.attribute_hold == (selector.indexed == page_indexed)
     &&& selection.test_reference == (selector.reference && selector.indexed == page_indexed)
     &&& selection.test_absence == (selector.proven_absent && selector.indexed == page_indexed)
+}
+
+
+pub open spec fn selector_reads_spec(query: SelectorQuery, selector: Option<RecordSelector>) -> bool {
+    match selector {
+        None => query is RemainingOwner,
+        Some(selector) => match query {
+            SelectorQuery::Confirm => selector.confirm_page,
+            SelectorQuery::Absence => selector.test_absence,
+            SelectorQuery::Delete => selector.test_delete,
+            SelectorQuery::Reference => selector.test_reference,
+            SelectorQuery::HoldOwner => selector.attribute_hold,
+            SelectorQuery::RemainingOwner => true,
+        },
+    }
+}
+
+pub open spec fn selector_observes(query: SelectorQuery, row: SelectorObservation) -> bool {
+    selector_reads_spec(query, row.selection) && row.matched
+}
+
+pub open spec fn erasure_ordered_selector_rule(
+    query: SelectorQuery, rows: Seq<SelectorObservation>, found: Option<usize>,
+) -> bool {
+    match found {
+        Some(context) => exists |index: int| 0 <= index < rows.len()
+            && selector_observes(query, #[trigger] rows[index])
+            && rows[index].context == context
+            && (forall |i: int| 0 <= i < index ==> !selector_observes(query, #[trigger] rows[i])),
+        None => forall |i: int| 0 <= i < rows.len() ==> !selector_observes(query, #[trigger] rows[i]),
+    }
 }
 
 }

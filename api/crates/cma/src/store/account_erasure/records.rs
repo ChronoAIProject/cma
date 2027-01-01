@@ -6,11 +6,12 @@ use super::{
     guards, progress,
     record_rules::{
         debt_page, erasure_batch_completion, erasure_claim_plan, erasure_cohort,
-        namespace_progress, page_admission, page_progress, page_read, record_prerequisite,
-        record_route, record_selector, restart_record_scan, valid_claim_operations, BatchFailure,
-        DebtPage, ErasureClaimPlan, ErasureCohort, NamespaceReceipt, PageAdmission, PageRead,
-        RecordBatchCompletion, RecordPrerequisite, RecordRestart, RecordRoute, RecordSelector,
-        SelectorClass,
+        first_selector_match, namespace_progress, page_admission, page_progress, page_read,
+        record_prerequisite, record_route, record_selector, restart_record_scan,
+        valid_claim_operations, BatchFailure, ClaimOperation, DebtPage, ErasureClaimPlan,
+        ErasureCohort, NamespaceReceipt, PageAdmission, PageRead, RecordBatchCompletion,
+        RecordPrerequisite, RecordRestart, RecordRoute, RecordSelector, SelectorClass,
+        SelectorObservation, SelectorQuery,
     },
     selectors, *,
 };
@@ -49,11 +50,15 @@ pub(crate) async fn erase_records(
     let plan = match erasure_claim_plan(options.sandbox_claims, qualified, None) {
         ErasureClaimPlan::ReadOperations => {
             let valid = options.sandbox_claim_operations.is_some_and(|operations| {
-                let keys_exact = operations.keys().eq(cohort.iter());
-                let invalid = operations
-                    .values()
-                    .any(|id| !layer2_core::document_artifacts::valid_id(id.as_str(), "acd_"));
-                valid_claim_operations(keys_exact, invalid)
+                let owners: Vec<_> = cohort.iter().map(String::as_str).collect();
+                let observations: Vec<_> = operations
+                    .iter()
+                    .map(|(owner, id)| ClaimOperation {
+                        owner,
+                        valid_id: layer2_core::document_artifacts::valid_id(id.as_str(), "acd_"),
+                    })
+                    .collect();
+                valid_claim_operations(&owners, &observations)
             });
             erasure_claim_plan(options.sandbox_claims, qualified, Some(valid))
         }
@@ -309,9 +314,16 @@ async fn run(
                 return Ok(());
             }
         }
-        let destructive_or_reference = selectors
+        let confirmation: Vec<_> = selectors
             .iter()
-            .any(|(_, selection)| selection.confirm_page);
+            .map(|(_, selection)| SelectorObservation {
+                selection: Some(*selection),
+                matched: true,
+                context: 0,
+            })
+            .collect();
+        let destructive_or_reference =
+            first_selector_match(SelectorQuery::Confirm, &confirmation).is_some();
         if !confirmed_page(
             db,
             contexts,
@@ -327,39 +339,30 @@ async fn run(
         }
         let mut ids = vec![];
         for row in rows {
-            for (rule, selection) in &selectors {
-                if selection.test_absence {
-                    if let Some(context) = contexts
-                        .iter()
-                        .find(|context| batches::matches(entry, rule.erasure, row, context))
-                    {
-                        return Err(Error::blocked(
-                            &context.subject,
-                            ErasureBlock::UnsupportedResidue {
-                                collection: entry.collection.into(),
-                            },
-                        ));
-                    }
-                }
+            // Absence visits selectors before contexts.
+            let absence = SelectorQuery::Absence;
+            let observations = observed_selectors(absence, &selectors, entry, row, contexts);
+            if let Some(index) = first_selector_match(absence, &observations) {
+                return Err(Error::blocked(
+                    &contexts[index].subject,
+                    ErasureBlock::UnsupportedResidue {
+                        collection: entry.collection.into(),
+                    },
+                ));
             }
-            let destructive = selectors.iter().any(|(rule, selection)| {
-                selection.test_delete
-                    && contexts
-                        .iter()
-                        .any(|context| batches::matches(entry, rule.erasure, row, context))
-            });
+            let deletion = SelectorQuery::Delete;
+            let observations = observed_selectors(deletion, &selectors, entry, row, contexts);
+            let destructive = first_selector_match(deletion, &observations).is_some();
             let execution = super::resource_execution::managed(entry.collection);
             let qualified = options
                 .drain_qualification
                 .is_some_and(TransactionDrainQualification::allows_execution_erasure);
             let route = match record_route(destructive, execution, qualified, None) {
                 RecordRoute::ReadReferences => {
-                    let referenced = selectors.iter().any(|(rule, selection)| {
-                        selection.test_reference
-                            && contexts
-                                .iter()
-                                .any(|context| selectors::matches(rule.erasure, row, context))
-                    });
+                    let reference = SelectorQuery::Reference;
+                    let observations =
+                        observed_selectors(reference, &selectors, entry, row, contexts);
+                    let referenced = first_selector_match(reference, &observations).is_some();
                     record_route(destructive, execution, qualified, Some(referenced))
                 }
                 route => route,
@@ -383,17 +386,29 @@ async fn run(
                         _ => None,
                     };
                     if let Some(hold) = hold {
-                        let context = contexts
+                        // A pre-delete billing hold attributes the first context
+                        // using only selectors from the scan's current pass.
+                        let query = SelectorQuery::HoldOwner;
+                        let ownership: Vec<_> = contexts
                             .iter()
-                            .find(|context| {
-                                selectors
-                                    .iter()
-                                    .filter(|(_, selection)| selection.attribute_hold)
-                                    .any(|(rule, _)| {
-                                        batches::matches(entry, rule.erasure, row, context)
-                                    })
+                            .enumerate()
+                            .flat_map(|(index, context)| {
+                                selectors.iter().map(move |(rule, selection)| {
+                                    observe_selector(
+                                        query,
+                                        *selection,
+                                        entry,
+                                        rule.erasure,
+                                        row,
+                                        context,
+                                        index,
+                                    )
+                                })
                             })
+                            .collect();
+                        let index = first_selector_match(query, &ownership)
                             .ok_or(Error::InvalidRecord("billing subject"))?;
+                        let context = &contexts[index];
                         return Err(Error::blocked(&context.subject, hold));
                     }
                     ids.push(
@@ -462,6 +477,52 @@ async fn run(
         return Ok(());
     }
     Ok(())
+}
+
+// formal: core — Observe selector/context pairs in catalog order. | store::account_erasure::record_rules::first_selector_match
+fn observed_selectors(
+    query: SelectorQuery,
+    selectors: &[(&Rule, RecordSelector)],
+    entry: &catalog::Entry,
+    row: &Document,
+    contexts: &[Context],
+) -> Vec<SelectorObservation> {
+    selectors
+        .iter()
+        .flat_map(|(rule, selection)| {
+            contexts.iter().enumerate().map(move |(index, context)| {
+                observe_selector(query, *selection, entry, rule.erasure, row, context, index)
+            })
+        })
+        .collect()
+}
+
+// formal: core — The checked selector gates the read. Forward the applicable BSON probe and retain its context. | BSON selectors | Preserve protected membership and the original raw reference probe. | store::account_erasure::record_rules::first_selector_match
+fn observe_selector(
+    query: SelectorQuery,
+    selection: RecordSelector,
+    entry: &catalog::Entry,
+    rule: Erasure,
+    row: &Document,
+    context: &Context,
+    index: usize,
+) -> SelectorObservation {
+    let probe = SelectorObservation {
+        selection: Some(selection),
+        matched: true,
+        context: index,
+    };
+    if first_selector_match(query, &[probe]).is_none() {
+        return SelectorObservation {
+            matched: false,
+            ..probe
+        };
+    }
+    let matched = match query {
+        SelectorQuery::Reference => selectors::matches(rule, row, context),
+        _ => batches::matches(entry, rule, row, context),
+    };
+    SelectorObservation { matched, ..probe }
 }
 
 // formal: core — Project the catalog rule and feed its exact scan pass and selector class to the checked record route. | store::account_erasure::record_rules::record_selector
@@ -556,3 +617,7 @@ fn live_outbox_name_never_skips_its_claim_confirmation() {
     );
     assert!(matches!(action, PageAdmission::ReadConfirmation));
 }
+
+#[cfg(test)]
+#[path = "record_selector_tests.rs"]
+mod record_selector_tests;

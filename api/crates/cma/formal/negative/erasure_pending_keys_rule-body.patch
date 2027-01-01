@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/guards/preflight_rules.rs
++++ b/src/store/account_erasure/guards/preflight_rules.rs
+@@ -137,2 +137,3 @@
+ pub fn append_pending_keys(retained: &mut Vec<String>, discovered: &[String]) {
++    retained.clear();
+     retained.extend_from_slice(discovered);

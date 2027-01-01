@@ -145,8 +145,8 @@ pub(super) async fn preflight(
     batch: &mut Batch,
 ) -> Result<(), Error> {
     use preflight_rules::{
-        legacy_credentials, missing_legacy_key, sandbox_preflight, BillingReads,
-        LegacyCredentialProbe, SandboxPreflight,
+        append_pending_keys, legacy_credentials, missing_legacy_key, preflight_progress,
+        sandbox_preflight, BillingReads, LegacyCredentialProbe, SandboxPreflight,
     };
 
     for context in contexts {
@@ -198,7 +198,7 @@ pub(super) async fn preflight(
                     sandbox_waits(&sandbox, now),
                 )
             };
-            match sandbox_preflight(archive, remains, unfinished) {
+            match sandbox_preflight(batch.waiting, archive, remains, unfinished) {
                 SandboxPreflight::ArchiveHold => {
                     return Err(Error::blocked(
                         &context.subject,
@@ -216,7 +216,7 @@ pub(super) async fn preflight(
                         },
                     ));
                 }
-                SandboxPreflight::InspectLease { waiting } => batch.waiting |= waiting,
+                SandboxPreflight::InspectLease { waiting } => batch.waiting = waiting,
             }
             let lease =
                 retirement_lease(row).map_err(|error| error.attribute(target.subject.as_str()))?;
@@ -247,20 +247,23 @@ pub(super) async fn preflight(
                 )
                 .filter(|id| missing_legacy_key(id, &target.inventory.pending_key_ids))
                 .collect();
+            let keys: Vec<_> = keys.into_iter().collect();
             if !keys.is_empty() {
-                batch
-                    .pending_key_ids
-                    .entry(context.subject.clone())
-                    .or_default()
-                    .extend(keys);
-                batch.waiting = true;
+                append_pending_keys(
+                    batch
+                        .pending_key_ids
+                        .entry(context.subject.clone())
+                        .or_default(),
+                    &keys,
+                );
             }
+            batch.waiting = preflight_progress(batch.waiting, batch.has_more, &keys, None).waiting;
         }
-        if !check_owner_settlement(db, target.subject, context).await? {
-            batch.waiting = true;
-        }
+        let settled = check_owner_settlement(db, target.subject, context).await?;
+        batch.waiting =
+            preflight_progress(batch.waiting, batch.has_more, &[], Some(settled)).waiting;
     }
-    batch.has_more |= batch.waiting;
+    batch.has_more = preflight_progress(batch.waiting, batch.has_more, &[], None).has_more;
     Ok(())
 }
 

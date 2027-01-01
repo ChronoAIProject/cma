@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/preflight_rules.rs
++++ b/src/store/account_erasure/guards/preflight_rules.rs
+@@ -126,3 +126,3 @@
+ ) -> PreflightProgress {
+-    let waiting = waiting || !missing_keys.is_empty() || owner_settled == Some(false);
++    let waiting = waiting || !missing_keys.is_empty();
+     PreflightProgress {

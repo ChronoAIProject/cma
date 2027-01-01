@@ -119,3 +119,7 @@ store::account_erasure::retirement_deferral::debt_rules::supplemental_write	deci
 store::resource_access::execution::erasure::removal_rules::abort_removal	deciding	statement	Abort a refused execution deletion while preserving its original error.		verus	erasure_abort_removal_rule
 store::account_deletions::standing_query_rules::erasing_clauses	deciding	statement	Hold for an active marker, a non-completed status, or an array status.		verus	erasing_query_clauses_rule
 store::account_deletions::standing_query_rules::retirement_lookup	deciding	statement	Lookup the exact retained subject in the Account records and return at most one projected identity.		verus	retirement_erasing_lookup_rule
+store::account_erasure::guards::preflight_rules::preflight_progress	deciding	statement	Preserve waiting and continuation through later clear observations and include every pending key and unsettled owner.		verus	erasure_preflight_progress_rule
+store::account_erasure::guards::preflight_rules::append_pending_keys	deciding	statement	Preserve the existing pending key prefix and append the complete discovered suffix.		verus	erasure_pending_keys_rule
+store::account_erasure::retirement_deferral::rules::unreleased_home	deciding	statement	Observe every retained Home release and keep the row when any remains unreleased.		verus	erasure_home_release_rule
+store::account_erasure::record_rules::first_selector_match	deciding	statement	Return the responsible context of the first eligible matching selector in the supplied traversal order.		verus	erasure_ordered_selector_rule

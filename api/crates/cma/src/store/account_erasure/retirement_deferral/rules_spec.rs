@@ -28,4 +28,9 @@ pub open spec fn erasure_removal_rule<A: FnOnce() -> bool>(
     }
 }
 
+
+pub open spec fn erasure_home_release_rule(releases: Seq<bool>, unreleased: bool) -> bool {
+    unreleased == (exists |i: int| 0 <= i < releases.len() && !#[trigger] releases[i])
+}
+
 }

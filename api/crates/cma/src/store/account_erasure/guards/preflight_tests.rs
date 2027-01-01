@@ -14,14 +14,20 @@ fn billing_reads_only_visit_linked_sandboxes_before_usage() {
 fn the_archive_hold_precedes_physical_residue_and_waiting() {
     use super::preflight_rules::{sandbox_preflight, SandboxPreflight};
     use SandboxPreflight::{ArchiveHold, InspectLease, PhysicalHold};
-    assert!(matches!(sandbox_preflight(true, true, true), ArchiveHold));
-    assert!(matches!(sandbox_preflight(false, true, true), PhysicalHold));
     assert!(matches!(
-        sandbox_preflight(false, false, true),
+        sandbox_preflight(false, true, true, true),
+        ArchiveHold
+    ));
+    assert!(matches!(
+        sandbox_preflight(false, false, true, true),
+        PhysicalHold
+    ));
+    assert!(matches!(
+        sandbox_preflight(false, false, false, true),
         InspectLease { waiting: true }
     ));
     assert!(matches!(
-        sandbox_preflight(false, false, false),
+        sandbox_preflight(false, false, false, false),
         InspectLease { waiting: false }
     ));
 }
@@ -62,4 +68,30 @@ fn only_a_ready_sandbox_can_keep_its_exact_claim_filter() {
         sandbox_delete_filter::<u64>(false, None),
         RequireUnclaimed
     ));
+}
+
+#[test]
+fn existing_preflight_work_survives_a_later_clear_observation() {
+    use super::preflight_rules::{preflight_progress, sandbox_preflight, SandboxPreflight};
+    assert!(matches!(
+        sandbox_preflight(true, false, false, false),
+        SandboxPreflight::InspectLease { waiting: true }
+    ));
+    for result in [
+        preflight_progress(true, false, &[], Some(true)),
+        preflight_progress(false, false, &[String::from("pending")], None),
+        preflight_progress(false, false, &[], Some(false)),
+    ] {
+        assert!(result.waiting && result.has_more);
+    }
+    let clear = preflight_progress(false, true, &[], Some(true));
+    assert!(!clear.waiting && clear.has_more);
+}
+
+#[test]
+fn pending_key_append_preserves_prior_order() {
+    use super::preflight_rules::append_pending_keys;
+    let mut retained = vec!["prior".to_owned()];
+    append_pending_keys(&mut retained, &["first".to_owned(), "second".to_owned()]);
+    assert_eq!(retained, ["prior", "first", "second"]);
 }

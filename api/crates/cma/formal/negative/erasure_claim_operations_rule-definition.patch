@@ -2,6 +2,6 @@
 +++ b/src/store/account_erasure/record_rules_spec.rs
 @@ -27,3 +27,3 @@
  ) -> bool {
--    valid == (keys_exact && !invalid_operations)
-+    valid ==> (keys_exact && !invalid_operations)
- }
+-    valid == (cohort.len() == operations.len()
++    valid ==> (cohort.len() == operations.len()
+         && forall |i: int| 0 <= i < cohort.len()

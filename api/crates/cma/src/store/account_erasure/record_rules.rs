@@ -54,11 +54,34 @@ pub fn erasure_claim_plan(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimOperation<'a> {
+    pub owner: &'a str,
+    pub valid_id: bool,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures erasure_claim_operations_rule(keys_exact, invalid_operations, valid),
+    ensures erasure_claim_operations_rule(cohort@, operations@, valid),
 ))]
-pub fn valid_claim_operations(keys_exact: bool, invalid_operations: bool) -> bool {
-    keys_exact && !invalid_operations
+pub fn valid_claim_operations(cohort: &[&str], operations: &[ClaimOperation<'_>]) -> bool {
+    if cohort.len() != operations.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= cohort.len(),
+            cohort.len() == operations.len(),
+            forall |i: int| 0 <= i < index ==>
+                (#[trigger] operations@[i]).owner@ == cohort@[i]@ && operations@[i].valid_id,
+        decreases cohort.len() - index
+    ))]
+    while index < cohort.len() {
+        if operations[index].owner != cohort[index] || !operations[index].valid_id {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -320,6 +343,7 @@ pub struct SelectorClass {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct RecordSelector {
     pub confirm_page: bool,
     pub test_delete: bool,
@@ -340,4 +364,55 @@ pub fn record_selector(selector: &SelectorClass, page_indexed: bool) -> RecordSe
         test_reference: same_pass && selector.reference,
         test_absence: same_pass && selector.proven_absent,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SelectorQuery {
+    Confirm,
+    Absence,
+    Delete,
+    Reference,
+    HoldOwner,
+    RemainingOwner,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SelectorObservation {
+    pub selection: Option<RecordSelector>,
+    pub matched: bool,
+    pub context: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    ensures erasure_ordered_selector_rule(query, observations@, found),
+))]
+pub fn first_selector_match(
+    query: SelectorQuery,
+    observations: &[SelectorObservation],
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observations.len(),
+            forall |i: int| 0 <= i < index ==> !selector_observes(query, #[trigger] observations@[i]),
+        decreases observations.len() - index
+    ))]
+    while index < observations.len() {
+        let row = &observations[index];
+        let eligible = match (query, row.selection) {
+            (SelectorQuery::RemainingOwner, _) => true,
+            (SelectorQuery::Confirm, Some(selector)) => selector.confirm_page,
+            (SelectorQuery::Absence, Some(selector)) => selector.test_absence,
+            (SelectorQuery::Delete, Some(selector)) => selector.test_delete,
+            (SelectorQuery::Reference, Some(selector)) => selector.test_reference,
+            (SelectorQuery::HoldOwner, Some(selector)) => selector.attribute_hold,
+            (_, None) => false,
+        };
+        if eligible && row.matched {
+            return Some(row.context);
+        }
+        index += 1;
+    }
+    None
 }

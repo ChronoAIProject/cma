@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/guards/preflight_rules_spec.rs
++++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
+@@ -56,3 +56,4 @@
+ ) -> bool {
+-    retained =~= prior + discovered
++    retained.len() >= discovered.len()
++        && retained.skip((retained.len() - discovered.len()) as int) =~= discovered
+ }

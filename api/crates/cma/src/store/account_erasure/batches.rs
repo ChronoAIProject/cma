@@ -168,15 +168,20 @@ pub(super) async fn remove(
             _ => None,
         };
         if let RemainingRow::ReadOwner(reason) = remaining_row::<_, &str>(hold, None) {
-            let owner = contexts
+            use super::record_rules::{first_selector_match, SelectorObservation, SelectorQuery};
+            let observations: Vec<_> = contexts
                 .iter()
-                .find(|context| {
-                    entry
-                        .rules
-                        .iter()
-                        .any(|rule| matches(entry, rule.erasure, row, context))
+                .enumerate()
+                .flat_map(|(index, context)| {
+                    entry.rules.iter().map(move |rule| SelectorObservation {
+                        selection: None,
+                        matched: matches(entry, rule.erasure, row, context),
+                        context: index,
+                    })
                 })
-                .map(|context| context.subject.as_str());
+                .collect();
+            let owner = first_selector_match(SelectorQuery::RemainingOwner, &observations)
+                .map(|index| contexts[index].subject.as_str());
             if let RemainingRow::Block { owner, reason } = remaining_row(Some(reason), Some(owner))
             {
                 return Err(Error::blocked(owner, reason));

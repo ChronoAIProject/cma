@@ -725,3 +725,40 @@ async fn erasure_claim_wins_and_quarantine_defers_custody() {
     );
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn a_present_null_claim_waits_in_either_row_order_when_claims_are_off() {
+    let db = database().await;
+    let mut target = context::Context::default();
+    target.subject = "fixture-owner".into();
+    assert!(
+        sandbox_claims::confirm_page(&db, std::slice::from_mut(&mut target), None)
+            .await
+            .unwrap()
+    );
+    for rows in [
+        vec![doc! {FIELD: Bson::Null}, doc! {}],
+        vec![doc! {}, doc! {FIELD: Bson::Null}],
+    ] {
+        target.sandboxes = rows;
+        assert!(
+            !sandbox_claims::confirm_page(&db, std::slice::from_mut(&mut target), None)
+                .await
+                .unwrap()
+        );
+        assert!(matches!(
+            sandbox_claims::confirm_page(
+                &db,
+                std::slice::from_mut(&mut target),
+                Some(&BTreeMap::new())
+            )
+            .await,
+            Err(Error::Blocked(AttributedBlock {
+                reason: ErasureBlock::OwnerAuthorityUnavailable,
+                ..
+            }))
+        ));
+    }
+    db.drop().await.unwrap();
+}

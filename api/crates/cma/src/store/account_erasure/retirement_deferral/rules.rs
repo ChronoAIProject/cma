@@ -47,3 +47,23 @@ pub fn removal_hold<A: FnOnce() -> bool>(remains: Remains, archive: A) -> Option
         None
     }
 }
+
+/// Return whether any retained Home still needs release.
+#[cfg_attr(verus_keep_ghost, verus_spec(unreleased =>
+    ensures erasure_home_release_rule(releases@, unreleased),
+))]
+pub fn unreleased_home(releases: &[bool]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= releases.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] releases@[i],
+        decreases releases.len() - index
+    ))]
+    while index < releases.len() {
+        if !releases[index] {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
