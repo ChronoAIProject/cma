@@ -105,4 +105,17 @@ pub fn check_revive_home(kind: MajorOpKind, phase: OpExecPhase, lease: u64, home
     assert(exact); // checks revive_home_rule with home_recovery_client::check_revive_home in home_recovery_cases::only_the_held_executing_revive_uses_its_recorded_home
 }
 
+
+/// The same inputs have one answer.
+proof fn revive_holds_home_has_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H), same_lease: F, same_home: G, one: bool, other: bool,
+)
+    requires
+        revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, one),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, other),
+    ensures
+        one == other,
+{
+}
 } // verus!

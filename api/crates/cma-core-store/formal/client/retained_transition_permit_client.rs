@@ -1,3 +1,6 @@
+use cma_core_store::retained_provider_readback::transition_permit_rules::stored_permit_use_rule;
+use cma_core_store::retained_provider_readback::transition_permit_rules::StoredPermitUse;
+use cma_core_store::retained_provider_readback::rules::retained_comparison_single_answer;
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
     dispatch_open, permit_route_is, qualified_permit_route, retained_permit_request, retained_permit_route,
     stored_permit_use, PermitGeneration, PermitPurpose, PermitRuntime,
@@ -76,4 +79,19 @@ verus! {
             |current: u64, next: u64| -> (same: bool) ensures same == (current == next), { current == next });
         assert((compared is Replay) == (current == proposed) && (compared is Replace) == (current != proposed) && first is Reserve && none is Replay && forward is Replay && same is Replay && read is Replay && newer is Replace); // checks stored_permit_use_rule with retained_transition_permit_client::a_stored_forward_permit_never_changes in retained_revive_readback::a_stored_forward_permit_never_changes
     }
+
+/// The same inputs have one answer.
+proof fn stored_permit_use_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+    purpose: PermitPurpose, stored: Option<T>, proposed: Option<T>, same: F, one: StoredPermitUse, other: StoredPermitUse,
+)
+    requires
+        (stored, proposed) matches (Some(current), Some(next))
+        ==> (purpose is ReviveRollback ==> (same.requires((current, next))
+            && retained_comparison_single_answer(same, (current, next)))),
+        stored_permit_use_rule(purpose, stored, proposed, same, one),
+        stored_permit_use_rule(purpose, stored, proposed, same, other),
+    ensures
+        one == other,
+{
+}
 }

@@ -1,3 +1,6 @@
+use cma_core_store::retained_provider_readback::revive_readback_rules::{stored_target_rule, retained_row_binding};
+use cma_core_store::retained_provider_readback::revive_readback_rules::retained_row_counters_current;
+use cma_core_store::retained_provider_readback::rules::retained_comparison_single_answer;
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
     compared_lease, retained_custody, retained_read_guard, retained_row_matches, retained_target, stored_target_matches,
     RetainedCustody, RetainedReadGuard, RetainedTarget,
@@ -95,4 +98,34 @@ verus! {
             && (if lease_renews_rule(expected, current, true) { compared == Some(current) } else { compared == Some(expected) });
         assert(exact); // checks compared_lease_rule with retained_revive_readback_client::a_snapshot_takes_only_a_renewal in retained_revive_readback::a_snapshot_accepts_only_a_renewal_of_its_lease
     }
+
+/// The same inputs have one answer.
+proof fn stored_target_matches_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+    stored: Option<T>, requested: T, same: F, one: bool, other: bool,
+)
+    requires
+        stored matches Some(recorded) ==> (same.requires((recorded, requested))
+        && retained_comparison_single_answer(same, (recorded, requested))),
+        stored_target_rule(stored, requested, same, one),
+        stored_target_rule(stored, requested, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn retained_row_matches_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+    counters: (StoredCounter, StoredCounter), expected: (u32, u64), stored: Option<T>, requested: T, same: F, one: bool, other: bool,
+)
+    requires
+        stored matches Some(recorded) ==> (
+        retained_row_counters_current(counters, expected)
+        ==> (same.requires((recorded, requested))
+            && retained_comparison_single_answer(same, (recorded, requested)))),
+        retained_row_binding(counters, expected, stored, requested, same, one),
+        retained_row_binding(counters, expected, stored, requested, same, other),
+    ensures
+        one == other,
+{
+}
 }
