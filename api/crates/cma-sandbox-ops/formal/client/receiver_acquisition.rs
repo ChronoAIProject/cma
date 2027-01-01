@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -32,6 +32,16 @@ pub fn check_scoped_execution_counted_rule(outcome: Outcome) {
     assert(published && rolled_back && retry && quiescence && !stale && !superseded); // checks scoped_execution_counted_rule with receiver_acquisition::check_scoped_execution_counted_rule in receiver_incarnation::scoped_execution_releases_only_lost_or_failed_claims
     let counted = scoped_execution_counted(outcome);
     assert(!counted <==> (outcome is StaleFence || outcome is Superseded));
+}
+
+pub fn check_due_page_revision_current_rule(requested: u64, observed: Option<u64>) {
+    let same = due_page_revision_current(7, Some(7));
+    let missing = due_page_revision_current(7, None);
+    let earlier = due_page_revision_current(7, Some(6));
+    let later = due_page_revision_current(7, Some(8));
+    assert(same && !missing && !earlier && !later); // checks due_page_revision_current_rule with receiver_acquisition::check_due_page_revision_current_rule in receiver_incarnation::due_page_keeps_the_cursor_until_matching_readback
+    let current = due_page_revision_current(requested, observed);
+    assert(current <==> observed == Some(requested));
 }
 
 pub fn check_provider_unavailable_detail_rule(failure: ImageRecoveryFailure) {

@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -111,4 +111,4 @@
+ ) -> bool {
+     &&& (observed is None ==> !current)
+-    &&& (observed matches Some(revision) ==> (current <==> revision == requested))
++    &&& (observed matches Some(revision) ==> (current ==> revision == requested))
+ }

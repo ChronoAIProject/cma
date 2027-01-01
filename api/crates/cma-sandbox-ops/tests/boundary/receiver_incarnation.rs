@@ -66,6 +66,126 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn due_page_keeps_the_cursor_until_matching_readback() {
+    use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
+    use cma_sandbox_ops::worker::receiver_claim::read_scoped_due_page;
+    use std::{cell::RefCell, future::ready};
+
+    let cursor = |revision, after| ScopedCursor {
+        placement_revision: revision,
+        after,
+    };
+    let cases = [
+        (
+            None,
+            7,
+            Some(7),
+            Ok(Some((7, "next"))),
+            None,
+            Some((7, "old")),
+            &[][..],
+        ),
+        (
+            Some(6),
+            7,
+            Some(7),
+            Ok(Some((7, "next"))),
+            None,
+            Some((7, "old")),
+            &[][..],
+        ),
+        (
+            Some(7),
+            7,
+            Some(8),
+            Ok(Some((7, "next"))),
+            Some("old"),
+            Some((7, "old")),
+            &["read", "fresh"][..],
+        ),
+        (
+            Some(7),
+            7,
+            None,
+            Ok(Some((7, "next"))),
+            Some("old"),
+            Some((7, "old")),
+            &["read", "fresh"][..],
+        ),
+        (
+            Some(7),
+            7,
+            Some(7),
+            Err("Store unavailable"),
+            Some("old"),
+            Some((7, "old")),
+            &["read"][..],
+        ),
+        (
+            Some(7),
+            6,
+            Some(7),
+            Ok(Some((7, "next"))),
+            None,
+            Some((7, "next")),
+            &["read", "fresh"][..],
+        ),
+        (
+            Some(7),
+            7,
+            Some(7),
+            Ok(None),
+            Some("old"),
+            None,
+            &["read", "fresh"][..],
+        ),
+    ];
+    for (revision, stored, fresh, page, supplied, expected_cursor, order) in cases {
+        let mut saved = Some(cursor(stored, "old"));
+        let calls = RefCell::new(Vec::new());
+        let scope = revision.map(|placement_revision| WorkScope {
+            member_instance_id: "member-one",
+            protocol: 1,
+            buckets: &[11],
+            placement_revision,
+        });
+        let result = read_scoped_due_page(
+            scope.as_ref(),
+            7,
+            &mut saved,
+            |scope, after| {
+                calls.borrow_mut().push("read");
+                assert_eq!(scope.placement_revision, 7);
+                assert_eq!(after.map(|cursor| cursor.after), supplied);
+                ready(page.map(|next| DuePage::<SandboxId, _> {
+                    candidates: Vec::new(),
+                    next: next.map(|(revision, after)| cursor(revision, after)),
+                }))
+            },
+            || {
+                calls.borrow_mut().push("fresh");
+                fresh
+            },
+        )
+        .await;
+        let accepted = result.map(|page| page.is_some());
+        assert_eq!(
+            accepted,
+            if revision == Some(7) {
+                page.map(|_| fresh == Some(7))
+            } else {
+                Ok(false)
+            }
+        );
+        assert_eq!(
+            saved.map(|cursor| (cursor.placement_revision, cursor.after)),
+            expected_cursor
+        );
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn scoped_execution_releases_only_lost_or_failed_claims() {
     use cma_operation_runner::fenced_timeout::Outcome;
     use cma_sandbox_ops::worker::receiver_claim::settle_scoped_execution;

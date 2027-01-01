@@ -10,7 +10,7 @@ use cma_operation_runner::fenced_timeout::{
     retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
 use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
-use cma_sandbox_ops::worker::receiver_claim::settle_scoped_execution;
+use cma_sandbox_ops::worker::receiver_claim::{read_scoped_due_page, settle_scoped_execution};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -91,36 +91,23 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         // Share only discovery state across sweeps. Claims and effects run
         // independently once each sweep has reserved its page.
         let mut cursor = self.cursor.lock().await;
-        let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
-            return Ok(None);
-        };
-        let Some(scope) = view
-            .work_scope()
-            .filter(|scope| scope.placement_revision == revision)
-        else {
-            return Ok(None);
-        };
-        let after = cursor
-            .as_ref()
-            .filter(|cursor| scope.accepts_cursor(cursor));
-        let page = self
-            .store
-            .due_sandbox_operations(&scope, now_ms, after, super::WORK_BATCH_SIZE)
-            .await?;
-        if !routing
-            .snapshot(tokio::time::Instant::now())
-            .is_some_and(|view| {
-                view.work_scope()
-                    .is_some_and(|scope| scope.placement_revision == revision)
-            })
-        {
-            return Ok(None);
-        }
-        *cursor = page.next.as_ref().map(|next| ScopedCursor {
-            placement_revision: next.placement_revision,
-            after: next.after.clone(),
-        });
-        Ok(Some(page))
+        let view = routing.snapshot(tokio::time::Instant::now());
+        let scope = view.as_ref().and_then(|view| view.work_scope());
+        read_scoped_due_page(
+            scope.as_ref(),
+            revision,
+            &mut cursor,
+            |scope, after| async move {
+                self.store
+                    .due_sandbox_operations(scope, now_ms, after.as_ref(), super::WORK_BATCH_SIZE)
+                    .await
+            },
+            || {
+                let view = routing.snapshot(tokio::time::Instant::now())?;
+                view.work_scope().map(|scope| scope.placement_revision)
+            },
+        )
+        .await
     }
 
     async fn claim_in(

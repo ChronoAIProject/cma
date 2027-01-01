@@ -247,6 +247,12 @@ pub fn scoped_execution_counted(outcome: Outcome) -> bool {
     !matches!(outcome, Outcome::StaleFence | Outcome::Superseded)
 }
 
+// Rule — A due page belongs to the requested placement only at the exact current revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures due_page_revision_current_rule(requested, observed, current)))]
+pub fn due_page_revision_current(requested: u64, observed: Option<u64>) -> bool {
+    observed == Some(requested)
+}
+
 // Rule — Keep the exact reclaimed claim from Applied or Replayed and refuse every other result.
 #[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures reclaimed_receiver_rule(confirmation, claim)))]
 pub fn reclaimed_receiver<Claim>(confirmation: Confirmed<Claim>) -> Option<Claim> {

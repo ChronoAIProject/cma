@@ -106,6 +106,13 @@ pub open spec fn scoped_execution_counted_rule(outcome: Outcome, counted: bool) 
         || outcome is RetryScheduled || outcome is AwaitingQuiescence)
 }
 
+pub open spec fn due_page_revision_current_rule(
+    requested: u64, observed: Option<u64>, current: bool,
+) -> bool {
+    &&& (observed is None ==> !current)
+    &&& (observed matches Some(revision) ==> (current <==> revision == requested))
+}
+
 pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
     &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

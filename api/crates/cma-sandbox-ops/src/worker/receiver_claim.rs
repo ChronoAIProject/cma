@@ -3,14 +3,51 @@
 use std::future::Future;
 
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Outcome};
+use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
 use tokio::time::Instant;
 
 use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    scoped_execution_counted, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
+    due_page_revision_current, scoped_execution_counted, ObservedProviderEntry, ReceiverDispatch,
+    ReceiverDispatchSource,
 };
+
+// formal: blocked — Read with the original cursor only for a current scope and advance only after a fresh current revision. | Store future and live routing | due_page_revision_current, accepts_cursor | receiver_incarnation::due_page_keeps_the_cursor_until_matching_readback
+pub async fn read_scoped_due_page<'scope, Id, Key: Clone, Error, Read>(
+    scope: Option<&'scope WorkScope<'scope>>,
+    revision: u64,
+    cursor: &mut Option<ScopedCursor<Key>>,
+    read: impl FnOnce(&'scope WorkScope<'scope>, Option<ScopedCursor<Key>>) -> Read,
+    current_revision: impl FnOnce() -> Option<u64>,
+) -> Result<Option<DuePage<Id, Key>>, Error>
+where
+    Read: Future<Output = Result<DuePage<Id, Key>, Error>>,
+{
+    if !due_page_revision_current(revision, scope.map(|scope| scope.placement_revision)) {
+        return Ok(None);
+    }
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let after = cursor
+        .as_ref()
+        .filter(|cursor| scope.accepts_cursor(cursor))
+        .map(|cursor| ScopedCursor {
+            placement_revision: cursor.placement_revision,
+            after: cursor.after.clone(),
+        });
+    let page = read(scope, after).await?;
+    if !due_page_revision_current(revision, current_revision()) {
+        return Ok(None);
+    }
+    *cursor = page.next.as_ref().map(|next| ScopedCursor {
+        placement_revision: next.placement_revision,
+        after: next.after.clone(),
+    });
+    Ok(Some(page))
+}
 
 // formal: blocked — Finish execution before releasing a superseded or failed claim and retain the original error. | Store and provider futures | scoped_execution_counted | receiver_incarnation::scoped_execution_releases_only_lost_or_failed_claims
 pub async fn settle_scoped_execution<Error>(
