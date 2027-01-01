@@ -29,6 +29,18 @@ impl AgentEventStreamAuthorization {
             observing: None,
         }
     }
+    /// The Agent named by this already-issued read authority.
+    // formal: no decision — Borrow the original authorized Agent identity.
+    pub fn observation_agent_id(&self) -> &AgentId {
+        &self.id
+    }
+
+    /// The original subscriber assigned by the Agent reader.
+    // formal: no decision — Return the original optional subscriber identity.
+    pub fn observation_subscriber_id(&self) -> Option<u64> {
+        self.observing
+    }
+
     pub fn incarnation(&self) -> Option<&str> {
         self.held
             .snapshot

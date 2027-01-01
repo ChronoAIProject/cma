@@ -289,6 +289,8 @@ items = [
     "sandbox::AgentEventStreamAuthorization",
     "sandbox::AgentEventStreamAuthorization::can_review_external_approval",
     "sandbox::AgentEventStreamAuthorization::incarnation",
+    "sandbox::AgentEventStreamAuthorization::observation_agent_id",
+    "sandbox::AgentEventStreamAuthorization::observation_subscriber_id",
     "sandbox::AgentEventStreamAuthorization::includes_bound_response_tools",
     "sandbox::AgentEventStreamAuthorization::is_personal_owner",
     "sandbox::AgentEventStreamAuthorization::matches_request",
