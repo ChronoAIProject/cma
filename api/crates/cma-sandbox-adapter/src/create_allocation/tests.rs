@@ -1,7 +1,8 @@
 use super::*;
+use cma_runtime_wire::runtime::{RuntimeHandle, RuntimeImage};
 use crate::{
     native_home_types::{NativePoolBinding, NativePoolPodPolicy, NativePoolSpec},
-    HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, RuntimeHandle, RuntimeImage,
+    HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest,
 };
 
 fn rollback() -> CreateAllocationRollback {
