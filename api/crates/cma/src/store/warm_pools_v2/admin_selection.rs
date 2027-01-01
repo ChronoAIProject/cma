@@ -1,31 +1,35 @@
 //! An operator changes the serving slot directly. The lane, targets and receipt share one transaction.
 use super::{
     admin_txns::advanced_fence,
-    documents::{
-        decode_lane_release, decode_target, encode_target, signed_u64, PendingAdminSettlement,
-    },
+    documents::{decode_target, encode_target, PendingAdminSettlement},
     lease_ops::clear_pool_lease_and_advance_fence,
     types::{DisabledWarmPool, PoolReadyCount},
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, MongoWarmPoolV2Store,
     WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 use cma_pools::{
-    claim_cleanup_policy::pool_write_matched,
     operator_write::{
         existing_pool_agrees, replaced_pool_agrees, selected_configuration_agrees,
         selected_size_valid, selection_step, SelectionStep, ServingPool, StoredShape,
     },
-    selection::{
-        plan_operator_selection, plan_previous_pool, PreviousPoolAction, SelectedPoolShape,
-    },
+    selection::{plan_previous_pool, PreviousPoolAction, SelectedPoolShape},
+    PoolOperatorLaneError,
 };
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
 };
-use mongodb::{
-    bson::{doc, Bson},
-    ClientSession,
-};
+use mongodb::{bson::doc, ClientSession};
+
+impl From<PoolOperatorLaneError> for WarmPoolV2StoreError {
+    // formal: no decision — Preserve the original MongoDB error, invalid field, or superseded result.
+    fn from(error: PoolOperatorLaneError) -> Self {
+        match error {
+            PoolOperatorLaneError::Mongo(error) => Self::Mongo(error),
+            PoolOperatorLaneError::Invalid(field) => Self::Invalid(field),
+            PoolOperatorLaneError::Superseded => Self::Superseded,
+        }
+    }
+}
 
 impl MongoWarmPoolV2Store {
     // formal: blocked — Replace the selected pool of a lane in one transaction. | mongodb::ClientSession | cma_pools::operator_write::{selection_step, selected_configuration_agrees, existing_pool_agrees, replaced_pool_agrees} decide in this order, and plan_previous_pool chooses the pool that is switched off. | warm_pools_v2::tests::selectable_pool_tests::replacing_the_enabled_pool_disables_it_and_records_one_selection
@@ -221,18 +225,15 @@ impl MongoWarmPoolV2Store {
         Ok(Ok((row, disabled)))
     }
 
+    // formal: no decision — Use the original lane and session, mapping a missing lane to NotFound.
     pub(super) async fn admin_lane(
         &self,
         tx: &mut ClientSession,
         lane: WarmPoolLane,
     ) -> Result<LaneRelease, WarmPoolV2StoreError> {
-        let row = self
-            .lane_releases
-            .find_one(doc! {"_id":lane.as_str()})
-            .session(tx)
+        cma_pools::read_operator_lane(&self.lane_releases, tx, lane)
             .await?
-            .ok_or(WarmPoolV2StoreError::NotFound)?;
-        Ok(decode_lane_release(&row)?.release)
+            .ok_or(WarmPoolV2StoreError::NotFound)
     }
 
     // formal: blocked — Publish the selected pool on the read release sequence and drain a staged candidate. | mongodb::ClientSession | cma_pools::selection::plan_operator_selection names the values and the candidate. | warm_pools_v2::tests::selectable_pool_tests::a_selection_past_a_retired_generation_is_not_restaged_by_the_lane
@@ -245,14 +246,16 @@ impl MongoWarmPoolV2Store {
         replicas: u32,
         now: i64,
     ) -> Result<u64, WarmPoolV2StoreError> {
-        let selection = plan_operator_selection(lane, id, image, replicas)
-            .map_err(|_| WarmPoolV2StoreError::Invalid("release_seq"))?;
-        let updated = self.lane_releases.update_one(doc!{"_id":lane.lane.as_str(),"release_seq":signed_u64(lane.release_seq,"release_seq")?},
-            doc!{"$set":{"active_default_pool_id":selection.pool_id,"active_image":selection.image,"active_operator_replicas":i64::from(selection.replicas),
-                "release_seq":signed_u64(selection.release_seq,"release_seq")?,"candidate":Bson::Null,"updated_at_ms":now}}).session(&mut *tx).await?;
-        if !pool_write_matched(updated.matched_count) {
-            return Err(WarmPoolV2StoreError::Superseded);
-        }
+        let selection = cma_pools::publish_operator_lane(
+            &self.lane_releases,
+            tx,
+            lane,
+            id,
+            image,
+            replicas,
+            now,
+        )
+        .await?;
         // A CD worker racing this change must replan from the newly committed size and target.
         if let Some(candidate) = selection.drain_candidate {
             let raw = self

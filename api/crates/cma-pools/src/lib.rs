@@ -98,6 +98,7 @@ pub use pools_store::op_lease_bson::{
 pub use pools_store::op_lease_policy::{
     pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label, PoolOpLeaseFieldError,
 };
+pub use pools_store::operator_lane::{publish_operator_lane, read_operator_lane, PoolOperatorLaneError};
 pub use pools_store::pool_bson_fields_policy::{pool_signed_bson_field, pool_unsigned_bson_field};
 pub use pools_store::selected_lane::{selected_lane_filter, SelectedLaneKey};
 pub use pools_store::selected_lane_policy::{

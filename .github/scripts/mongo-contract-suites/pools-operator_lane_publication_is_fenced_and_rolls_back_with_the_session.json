@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "operator_lane_publication_is_fenced_and_rolls_back_with_the_session"
+}

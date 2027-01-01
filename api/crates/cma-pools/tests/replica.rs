@@ -631,3 +631,95 @@ async fn admin_receipt_commits_once_under_the_exact_scoped_key() {
     assert_eq!(claims.count_documents(doc! {}).await.unwrap(), 1);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn operator_lane_publication_is_fenced_and_rolls_back_with_the_session() {
+    use cma_pools::{publish_operator_lane, read_operator_lane, PoolOperatorLaneError};
+
+    let (client, db) = replica_database(&["lane_releases"]).await;
+    let lanes = db.collection::<Document>("lane_releases");
+    let old = doc! {
+        "_id": "agent", "status": "active", "shard_id": 157_i64,
+        "release_seq": 4_i64, "active_default_pool_id": "old-pool",
+        "active_image": "runtime-a", "active_operator_replicas": 3_i64,
+        "candidate": {
+            "pool_id": "candidate-pool", "release_seq": 8_i64,
+            "target_image": "runtime-b", "registered_at_ms": 100_i64,
+            "deadline_at_ms": 200_i64,
+        },
+        "prepared_fence": 7_i64,
+    };
+    lanes.insert_one(old.clone()).await.unwrap();
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    assert!(read_operator_lane(&lanes, &mut tx, WarmPoolLane::Machine)
+        .await
+        .unwrap()
+        .is_none());
+    let observed = read_operator_lane(&lanes, &mut tx, WarmPoolLane::Agent)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed.release_seq, 4);
+    assert_eq!(observed.active_default_pool_id.as_deref(), Some("old-pool"));
+    let published =
+        publish_operator_lane(&lanes, &mut tx, &observed, "new-pool", "runtime-a", 5, 130)
+            .await
+            .unwrap();
+    assert_eq!(published.release_seq, 9);
+    assert_eq!(published.drain_candidate, Some("candidate-pool"));
+    assert!(matches!(
+        publish_operator_lane(
+            &lanes,
+            &mut tx,
+            &observed,
+            "another-pool",
+            "runtime-a",
+            6,
+            131
+        )
+        .await,
+        Err(PoolOperatorLaneError::Superseded),
+    ));
+    let filter = doc! {"_id": "agent"};
+    let row = lanes
+        .find_one(filter.clone())
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("active_default_pool_id").unwrap(), "new-pool");
+    assert_eq!(row.get_str("active_image").unwrap(), "runtime-a");
+    assert_eq!(row.get_i64("active_operator_replicas").unwrap(), 5);
+    assert_eq!(row.get_i64("release_seq").unwrap(), 9);
+    assert_eq!(row.get_i64("prepared_fence").unwrap(), 7);
+    assert_eq!(row.get_i64("updated_at_ms").unwrap(), 130);
+    assert_eq!(row.get("candidate"), Some(&Bson::Null));
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(lanes.find_one(filter.clone()).await.unwrap(), Some(old));
+
+    tx.start_transaction().await.unwrap();
+    let published = publish_operator_lane(
+        &lanes,
+        &mut tx,
+        &observed,
+        "candidate-pool",
+        "runtime-b",
+        5,
+        132,
+    )
+    .await
+    .unwrap();
+    assert_eq!(published.release_seq, 9);
+    assert_eq!(published.drain_candidate, None);
+    tx.commit_transaction().await.unwrap();
+    let row = lanes.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(
+        row.get_str("active_default_pool_id").unwrap(),
+        "candidate-pool"
+    );
+    assert_eq!(row.get_str("active_image").unwrap(), "runtime-b");
+    assert_eq!(row.get_i64("release_seq").unwrap(), 9);
+    db.drop().await.unwrap();
+}

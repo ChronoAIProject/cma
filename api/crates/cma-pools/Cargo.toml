@@ -1408,6 +1408,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read and replace the operator's lane pointer under the caller's current transaction."
+items = [
+    "publish_operator_lane", "read_operator_lane", "PoolOperatorLaneError",
+    "PoolOperatorLaneError::Mongo", "PoolOperatorLaneError::Mongo::0",
+    "PoolOperatorLaneError::Invalid", "PoolOperatorLaneError::Invalid::0",
+    "PoolOperatorLaneError::Superseded",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Store the accepted and settled operator receipts for warm pool changes in the caller's transaction."
 items = [
     "encode_accepted_pool_admin_receipt", "encode_settled_pool_admin_receipt",
