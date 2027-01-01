@@ -43,6 +43,12 @@ pub fn pool_retained_binding_matches(
         && !uids.1.is_empty()
 }
 
+// Authorize only the original deterministic Claim name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_claim_name_rule(expected, observed, result)))]
+pub fn pool_claim_name_matches(expected: &str, observed: &str) -> bool {
+    expected == observed
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_byte_bound(bytes, result)))]
 pub fn pool_definition_fits(bytes: usize) -> bool {
     bytes <= 128 * 1024

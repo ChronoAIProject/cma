@@ -12,6 +12,7 @@ use cma_sandbox_adapter::{
         render_native_template_resource, NativeClaimResource, NativePoolResource, NativeTemplateNetwork,
         NativeTemplateRenderError, NativeTemplateResource,
     },
+    management_plan_policy::{pool_claim_name_matches, pool_retained_binding_matches},
     management_status_policy::native_pool_target_value,
     management_target_policy::{
         pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
@@ -370,6 +371,7 @@ pub(in crate::agent_sandbox) fn claim(
 
 /// Build the expected `SandboxClaim` for an already-persisted receipt, accepting either
 /// the legacy v1 claim name or the deterministic Warm Pool v2 claim name.
+// formal: blocked — Render the original Claim request and select its retained name. | Existing Kubernetes rendering and deterministic Claim name formation | Preserve the legacy Claim on a nonmatching observed name and replace its name only when the checked v2 name matches. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 pub(super) fn claim_for_receipt(
     config: &AgentSandboxConfig,
     receipt: &NativePoolClaim,
@@ -380,7 +382,7 @@ pub(super) fn claim_for_receipt(
         &receipt.request.home.sandbox_id,
         receipt.request.runtime_generation,
     );
-    if receipt.name == v2_name {
+    if pool_claim_name_matches(&v2_name, &receipt.name) {
         desired.metadata.name = Some(v2_name);
     }
     Ok(desired)
@@ -400,7 +402,7 @@ pub(super) fn claim_v2(
         &request.home.sandbox_id,
         request.runtime_generation,
     );
-    if fence.claim_name != expected_name {
+    if !pool_claim_name_matches(&expected_name, &fence.claim_name) {
         return Err(rejected(
             "native v2 claim name does not match deterministic claim key",
         ));
@@ -429,16 +431,24 @@ pub(super) fn claim_named(
     render_claim(config, request, &name, None)
 }
 
+// formal: blocked — Validate the retained request and rebuild its original binding identity. | Typed request validation and retained digest and naming | Preserve the original validation and digest failures, then check all three supplied identity fields and both validated UIDs. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 fn validate_claim_binding(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
 ) -> Result<()> {
     request.validate()?;
     let original_config = binding_config(config, &request.pool);
-    if request.pool.config_sha256 != recorded_digest(&original_config, &request.pool.spec)?
-        || request.pool.name != pool_name(&request.pool.config_sha256)
-        || request.pool.template_name != template_name(&request.pool.config_sha256)
-    {
+    let retained = &request.pool;
+    let digest = recorded_digest(&original_config, &retained.spec)?;
+    if !pool_retained_binding_matches(
+        (&retained.config_sha256, &retained.template_name, &retained.name),
+        (
+            &digest,
+            &template_name(&retained.config_sha256),
+            &pool_name(&retained.config_sha256),
+        ),
+        (&retained.template_uid, &retained.uid),
+    ) {
         return Err(rejected(
             "native pool binding belongs to another configuration",
         ));

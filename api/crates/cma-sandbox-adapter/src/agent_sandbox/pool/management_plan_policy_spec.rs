@@ -36,6 +36,10 @@ pub open spec fn pool_retained_binding_rule(
         || retained.2@ != expected.2@ || uids.0@.len() == 0 || uids.1@.len() == 0
 }
 
+pub open spec fn pool_claim_name_rule(expected: &str, observed: &str, result: bool) -> bool {
+    result <==> expected@ == observed@
+}
+
 pub open spec fn pool_definition_byte_bound(bytes: usize, result: bool) -> bool {
     !result <==> bytes > 131_072
 }

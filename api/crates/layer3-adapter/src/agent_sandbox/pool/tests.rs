@@ -391,6 +391,66 @@ async fn pool_can_scale_to_zero_after_seed_retirement_but_cannot_allocate_new_cl
 }
 
 #[tokio::test]
+async fn claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 1).await.unwrap().binding;
+    let request = request(binding);
+    let config = &fixture.client.config;
+    let retained = fixture.client.claim(&request).await.unwrap();
+    let original = model::claim(config, &request).unwrap();
+    let v2_name = home_origin::v2_claim_name(
+        &config.deployment,
+        &request.home.sandbox_id,
+        request.runtime_generation,
+    );
+
+    let mut receipt = retained.clone();
+    receipt.name = format!("{v2_name}-other");
+    assert_eq!(
+        serde_json::to_value(model::claim_for_receipt(config, &receipt).unwrap()).unwrap(),
+        serde_json::to_value(&original).unwrap()
+    );
+    receipt.name = v2_name.clone();
+    let mut expected_v2 = original;
+    expected_v2.metadata.name = Some(v2_name.clone());
+    assert_eq!(
+        serde_json::to_value(model::claim_for_receipt(config, &receipt).unwrap()).unwrap(),
+        serde_json::to_value(expected_v2).unwrap()
+    );
+
+    let mut fence = V2ClaimFence {
+        claim_name: v2_name.clone(),
+        op_id: "original-operation".into(),
+        op_fence: 7,
+        claim_key: "c".repeat(64),
+    };
+    assert_eq!(
+        model::claim_v2(config, &request, &fence).unwrap().metadata.name,
+        Some(v2_name)
+    );
+    fence.claim_name.push_str("-other");
+    assert_eq!(
+        model::claim_v2(config, &request, &fence).unwrap_err(),
+        rejected("native v2 claim name does not match deterministic claim key")
+    );
+
+    for field in ["digest", "pool", "template"] {
+        let mut changed = request.clone();
+        match field {
+            "digest" => changed.pool.config_sha256 = "c".repeat(64),
+            "pool" => changed.pool.name = "other-pool".into(),
+            "template" => changed.pool.template_name = "other-template".into(),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            model::claim(config, &changed).unwrap_err(),
+            rejected("native pool binding belongs to another configuration"),
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn claim_rejects_replaced_pool_or_claim_and_changed_admission_without_allocating_again() {
     for change in [
         "pool_uid",
