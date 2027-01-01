@@ -3,7 +3,7 @@
 @@ -195,5 +195,5 @@
              (Some(cleanup), Some(native)) => exists|same: bool|
                  #[trigger] same_request.ensures((&cleanup, &native), same)
--                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target is Err }),
+-                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target == Err::<Option<(N, C)>, ()>(()) }),
 +                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { true }),
-             (Some(_), None) => target is Err,
+             (Some(_), None) => target == Err::<Option<(N, C)>, ()>(()),
          }

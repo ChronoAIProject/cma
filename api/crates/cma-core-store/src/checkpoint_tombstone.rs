@@ -230,7 +230,7 @@ pub fn tombstone_settlement<'a, T>(
 
 /// A stored row names a deletable object only with the known schema, its own identity in the object key and one valid schedule.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires forall |offset: usize| #[trigger] base.requires((offset,)),
+    requires checkpoint_tombstone_named(version, id, key) ==> single_base_answer(base),
     ensures checkpoint_tombstone_accepted_rule(version, id, key, base, attempts, next_attempt_ms, fenced_at_ms, accepted)
 ))]
 pub fn checkpoint_tombstone_accepted<'a, B: FnOnce(usize) -> Option<&'a str>>(

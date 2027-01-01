@@ -56,16 +56,19 @@ fn check_home_backup_error_message() {
 
 fn check_home_backup_signed_counter(value: u64) {
     let refusal = || -> (error: u8) ensures error == 9 { 9 };
+    assert(refusal.ensures((), 9u8));
     let kept = home_backup_signed_counter(value, refusal);
-    let largest = home_backup_signed_counter(9_223_372_036_854_775_807, refusal);
+    let largest = home_backup_signed_counter(9_223_372_036_854_775_807,
+        || -> u8 requires false, { 9 });
     let refused = home_backup_signed_counter(9_223_372_036_854_775_808, refusal);
     assert((kept is Ok ==> kept->Ok_0 as int == value as int) && largest == Ok::<i64, u8>(i64::MAX) && refused == Err::<i64, u8>(9)); // checks home_backup_signed_counter_rule with check_home_backup_signed_counter in home_backup_codec::counters_keep_their_value_or_the_original_refusal
 }
 
 fn check_home_backup_stored_counter(stored: i64) {
     let refusal = || -> (error: u8) ensures error == 9 { 9 };
+    assert(refusal.ensures((), 9u8));
     let read = home_backup_stored_counter(stored, refusal);
-    let zero = home_backup_stored_counter(0, refusal);
+    let zero = home_backup_stored_counter(0, || -> u8 requires false, { 9 });
     let refused = home_backup_stored_counter(-1, refusal);
     assert((read is Ok ==> read->Ok_0 as int == stored as int) && zero == Ok::<u64, u8>(0) && refused == Err::<u64, u8>(9)); // checks home_backup_stored_counter_rule with check_home_backup_stored_counter in home_backup_codec::counters_keep_their_value_or_the_original_refusal
 }
@@ -194,6 +197,36 @@ fn check_stored_retention_class(name: &str) {
     let known = stored_retention_class("short");
     let any = stored_retention_class(name);
     assert(known == Some(HomeBackupRetentionClass::Short) && (any is Some ==> name@ == retention_class_text(any->Some_0)) && (any is None ==> name@ != "hourly"@)); // checks stored_retention_class_rule with check_stored_retention_class in home_backup_codec::stored_names_keep_both_forms_of_the_derived_reader
+}
+
+proof fn home_backup_signed_counter_has_unique_result<E, Refusal: FnOnce() -> E>(
+    value: u64,
+    refusal: Refusal,
+    one: Result<i64, E>,
+    other: Result<i64, E>,
+)
+    requires
+        home_backup_signed_counter_one_answer(value, refusal),
+        home_backup_signed_counter_rule(value, refusal, one),
+        home_backup_signed_counter_rule(value, refusal, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn home_backup_stored_counter_has_unique_result<E, Refusal: FnOnce() -> E>(
+    stored: i64,
+    refusal: Refusal,
+    one: Result<u64, E>,
+    other: Result<u64, E>,
+)
+    requires
+        home_backup_stored_counter_one_answer(stored, refusal),
+        home_backup_stored_counter_rule(stored, refusal, one),
+        home_backup_stored_counter_rule(stored, refusal, other),
+    ensures
+        one == other,
+{
 }
 
 }

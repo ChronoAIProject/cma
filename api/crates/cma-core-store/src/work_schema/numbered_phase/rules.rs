@@ -148,9 +148,7 @@ pub fn type_guard(field: &str, accepted: PhaseBsonTypes) -> PhaseTypeGuard<'_> {
 
 // Rule — One tag is a scalar operand. Several tags stay a list, even when the list is empty.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        forall|tag: &'static str| #[trigger] scalar.requires((tag,)),
-        forall|tags: &'static [&'static str]| #[trigger] list.requires((tags,)),
+    requires numbered_phase_operand_single_answer(accepted, scalar, list),
     ensures numbered_phase_operand_rule(accepted, scalar, list, result)
 ))]
 pub fn accepted_operand<T>(

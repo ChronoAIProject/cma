@@ -1,6 +1,6 @@
 --- a/src/home_backups/codec_rules.rs
 +++ b/src/home_backups/codec_rules.rs
-@@ -111,3 +111,3 @@
+@@ -108,3 +108,3 @@
      match unsigned_value(stored) {
 -        Some(counter) => Ok(counter),
 +        Some(_) => Ok(0),

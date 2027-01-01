@@ -1,6 +1,6 @@
 --- a/src/creation_evidence.rs
 +++ b/src/creation_evidence.rs
-@@ -277,3 +277,3 @@
+@@ -275,3 +275,3 @@
          None => LegacyWireEvidence::Malformed,
 -        Some(stored_deployment) if stored_deployment != deployment => LegacyWireEvidence::Conflict,
 +        Some(stored_deployment) if stored_deployment != deployment => LegacyWireEvidence::Malformed,

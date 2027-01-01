@@ -27,24 +27,44 @@ pub fn check_scaled_half_even_bits(bits: u64) {
             requires pow2(971) > u128::MAX;
     }
     assert(huge.is_none());
+}
 
+// The numbers of each example are worked out on their own, so that the proof does not depend on the order of the solver's steps.
+pub fn check_ties_round_to_even() {
     proof {
         use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_adds, pow2};
         lemma2_to64();
         lemma_pow2_adds(32, 16);
         lemma_pow2_adds(48, 2);
         lemma_pow2_adds(50, 1);
-        lemma_pow2_adds(1, 0);
         assert(pow2(51) == 2_251_799_813_685_248);
-        assert(pow2(0) == 1);
     }
-    let tie_down = scaled_half_even_bits(0x4004_0000_0000_0000, 1);
+    let low_bits = 0x4004_0000_0000_0000u64;
+    assert(low_bits as int / 4_503_599_627_370_496 % 2048 == 1024) by (compute);
+    assert(low_bits as int % 4_503_599_627_370_496 == 1_125_899_906_842_624) by (compute);
+    assert(5_629_499_534_213_120int * 1 == 5_629_499_534_213_120int) by (compute);
+    assert(5_629_499_534_213_120int / 2_251_799_813_685_248 == 2) by (compute);
+    assert(5_629_499_534_213_120int % 2_251_799_813_685_248 == 1_125_899_906_842_624) by (compute);
+    let tie_down = scaled_half_even_bits(low_bits, 1);
     assert(tie_down == Some(2));
-    let tie_up = scaled_half_even_bits(0x400c_0000_0000_0000, 1);
+    let high_bits = 0x400c_0000_0000_0000u64;
+    assert(high_bits as int / 4_503_599_627_370_496 % 2048 == 1024) by (compute);
+    assert(high_bits as int % 4_503_599_627_370_496 == 3_377_699_720_527_872) by (compute);
+    assert(7_881_299_347_898_368int * 1 == 7_881_299_347_898_368int) by (compute);
+    assert(7_881_299_347_898_368int / 2_251_799_813_685_248 == 3) by (compute);
+    assert(7_881_299_347_898_368int % 2_251_799_813_685_248 == 1_125_899_906_842_624) by (compute);
+    let tie_up = scaled_half_even_bits(high_bits, 1);
     assert(tie_up == Some(4));
+}
+
+pub fn check_whole_value_is_exact() {
+    proof { vstd::arithmetic::power2::lemma2_to64(); }
     let whole_bits = 0x4330_0000_0000_0001u64;
     assert(whole_bits as int / 4_503_599_627_370_496 % 2048 == 1075) by (compute);
     assert(whole_bits as int % 4_503_599_627_370_496 == 1) by (compute);
+    assert(4_503_599_627_370_497int * 3 == 13_510_798_882_111_491int) by (compute);
+    assert(13_510_798_882_111_491int * vstd::arithmetic::power2::pow2(0) == 13_510_798_882_111_491int) by (nonlinear_arith)
+        requires vstd::arithmetic::power2::pow2(0) == 1;
     let whole = scaled_half_even_bits(whole_bits, 3);
     assert(whole.is_some());
     assert(whole.unwrap() == 13_510_798_882_111_491);

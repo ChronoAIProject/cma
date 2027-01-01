@@ -1,6 +1,6 @@
 --- a/src/conversation_checkpoint_storage/rules_spec.rs
 +++ b/src/conversation_checkpoint_storage/rules_spec.rs
-@@ -167,3 +167,3 @@
+@@ -224,3 +224,3 @@
              && match validation {
 -                Err(error) => result == Err(error),
 +                Err(_) => result.is_err(),

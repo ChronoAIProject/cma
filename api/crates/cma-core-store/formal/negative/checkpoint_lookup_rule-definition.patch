@@ -1,6 +1,6 @@
 --- a/src/conversation_checkpoint_storage/rules_spec.rs
 +++ b/src/conversation_checkpoint_storage/rules_spec.rs
-@@ -91,3 +91,3 @@
+@@ -103,3 +103,3 @@
              CheckpointLookup::UseRow(found) => row == Some(found),
 -            CheckpointLookup::Absent => mode == CheckpointLookupMode::ReadSnapshot && row.is_none(),
 +            CheckpointLookup::Absent => row.is_none(),

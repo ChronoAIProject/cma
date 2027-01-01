@@ -1,6 +1,6 @@
 --- a/src/retirement_archive/model_rules.rs
 +++ b/src/retirement_archive/model_rules.rs
-@@ -17,3 +17,3 @@
+@@ -14,3 +14,3 @@
      match serialized {
 -        Some(bytes) => Some(digest(bytes)),
 +        Some(_) => None,

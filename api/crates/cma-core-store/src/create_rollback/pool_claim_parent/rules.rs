@@ -33,7 +33,7 @@ pub fn rollback_parent_preparation<'a, C, G>(
 
 /// Preserve a phase refusal or encode the original guard after a successful phase read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires phase.is_ok() ==> encode_guard.requires((guard,)),
+    requires prepare_rollback_documents_one_answer(phase, guard, encode_guard),
     ensures rollback_parent_documents_rule(phase, guard, encode_guard, result)
 ))]
 pub fn prepare_rollback_documents<G, E, D>(

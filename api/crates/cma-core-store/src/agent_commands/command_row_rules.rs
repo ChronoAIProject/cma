@@ -174,6 +174,7 @@ pub fn command_status_mirror_matches(stored: Option<&str>, projected: &str) -> b
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        exact_mirror_answers_once(expected, stored, equal),
     ensures command_exact_mirror_result(expected, stored, equal, result)
 ))]
 pub fn command_exact_mirror_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
@@ -227,6 +228,7 @@ pub fn reconcile_agent_id(id: &str) -> Option<&str> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |id: &'a str| #[trigger] shard_for.requires((id,)),
+        sandbox_shard_answers_once(outer, nested, shard_for),
     ensures reconcile_sandbox_identity_result(outer, nested, shard, shard_for, result)
 ))]
 pub fn reconcile_sandbox_identity<'a, F: Fn(&'a str) -> u16>(

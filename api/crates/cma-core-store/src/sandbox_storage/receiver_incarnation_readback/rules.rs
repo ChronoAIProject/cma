@@ -396,7 +396,7 @@ pub fn receiver_owner_read_plan(
 
 /// Rule — Preserve the first decode error and keep both successful reservation records in phase order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires executing.is_ok() ==> rollback.requires(()),
+    requires receiver_reservation_rollback_answer(executing, rollback),
     ensures receiver_reservation_pair_rule(executing, rollback, result)
 ))]
 pub fn read_receiver_reservation_pair<I, E>(
@@ -410,7 +410,7 @@ pub fn read_receiver_reservation_pair<I, E>(
 
 /// Rule — Validate only a present decoded receiver and preserve the exact refusal or validation result.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires decoded matches Ok(Some(record)) ==> validate.requires((record,)),
+    requires decoded_receiver_validation_answer(decoded, validate),
     ensures decoded_receiver_match_rule(decoded, validate, result)
 ))]
 pub fn match_decoded_receiver<I, E>(
@@ -425,7 +425,7 @@ pub fn match_decoded_receiver<I, E>(
 
 /// Rule — Refuse without reading when unauthorized and return the exact authorized read result.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires authorized ==> read.requires(()),
+    requires authorized_receiver_read_answer(authorized, read),
     ensures receiver_authorized_read_rule(authorized, read, result)
 ))]
 pub fn read_receiver_if_authorized<E>(
@@ -441,9 +441,7 @@ pub fn read_receiver_if_authorized<E>(
 
 /// Rule — Recheck same-fence custody and the exact target before choosing whether to read a binding.
 #[cfg_attr(verus_keep_ghost, verus_spec(action =>
-    requires
-        lease is SameFence ==> lease_matches.requires(()),
-        !(lease is Refuse) ==> target_matches.requires(()),
+    requires receiver_refresh_claim_answers(lease, lease_matches, target_matches),
     ensures receiver_refresh_claim_rule(lease, previous_epoch, current_epoch, lease_matches, target_matches, action)
 ))]
 pub fn receiver_refresh_claim_action(

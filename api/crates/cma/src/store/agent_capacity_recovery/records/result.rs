@@ -5,6 +5,9 @@ use cma_core_store::agent_capacity_recovery::result_rules::{
     recovery_result_log_matches, RecoveryIdentity, RecoveryLog, RecoveryLogBatch,
     RecoveryPublication, RecoveryResultFacts, ResultPhase, RetainedDigest,
 };
+use cma_core_store::agent_log_storage::{
+    publication_admission::fingerprint, rollout_slots::rules::slot_fingerprint_matches,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryWork},
     store::SandboxStoreError,
@@ -114,7 +117,7 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: blocked — Apply the exact completion log rule before validating the original digest. | cross-crate call | Core Store proves recovery_result_log_matches. This function maps an empty batch, one status row or any other batch to its input. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_completion_requires_exact_retained_status_event
+    // formal: blocked — Apply the exact completion log rule before validating the original digest. | cross-crate call | Core Store proves recovery_result_log_matches and slot_fingerprint_matches. This function maps an empty batch, one status row or any other batch to its input. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_completion_requires_exact_retained_status_event
     pub(in crate::store) fn require_logs(
         &self,
         work: &RecoveryWork,
@@ -143,7 +146,11 @@ impl ResultBinding {
             work.target.active_turn,
             observed,
         );
-        if !valid || self.logs_digest != publication::result_digest(&logs)? {
+        if !valid {
+            return Err(super::invalid());
+        }
+        let computed = publication::result_digest(&logs)?;
+        if !slot_fingerprint_matches(&fingerprint(&self.logs_digest), &fingerprint(&computed)) {
             return Err(super::invalid());
         }
         Ok(())

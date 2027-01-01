@@ -87,7 +87,7 @@ pub fn validate_checkpoint_capture_work(
     Ok(())
 }
 
-// formal: blocked — Check every pinned profile of a Ready Workspace against its Agents. | cross-crate call | Sandbox Domain proves profile_pins_pending. This function lists the pinned profiles and the position of each Agent. | sandbox::checkpoint_capture_tests::profile_capture_readiness_accepts_trigger_reuse_but_not_unrelated_agents
+// formal: blocked — Check every pinned profile of a Ready Workspace against its Agents. | cross-crate call | Sandbox Domain proves profile_pins_pending. This function lists the pinned profiles and the position of each Agent. | sandbox::checkpoint_capture::tests::profile_capture_readiness_accepts_trigger_reuse_but_not_unrelated_agents
 pub fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
     let pins: Vec<_> = workspace
         .profile

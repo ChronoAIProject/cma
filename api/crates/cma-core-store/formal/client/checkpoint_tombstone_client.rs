@@ -138,4 +138,26 @@ fn check_checkpoint_tombstone_accepted(id: &str, key: &[u8], base: &'static str,
     let twice = checkpoint_tombstone_accepted(1, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r == Some(base) { Some(base) }, 0, Some(1), Some(1));
     assert(own == (named && offset is Some) && !schema && !other && !unnamed && !twice); // checks checkpoint_tombstone_accepted_rule with checkpoint_tombstone_client::check_checkpoint_tombstone_accepted in checkpoint_tombstone::a_stored_tombstone_needs_its_schema_its_own_key_and_one_schedule
 }
+
+fn a_vague_object_name_is_no_answer(id: &str, key: &[u8], base: &'static str) {
+    let vague = |offset: usize| -> (r: Option<&'static str>) ensures r is Some || r is None { None };
+    assert(vague.ensures((81usize,), Some(base)) && vague.ensures((81usize,), None));
+    assert(!single_base_answer(vague));
+    let unread = checkpoint_tombstone_accepted(2, id, key, vague, 0, Some(1), None);
+    assert(!unread);
+}
+
+/// The same stored row has one answer.
+proof fn a_tombstone_has_one_answer<'a, B: FnOnce(usize) -> Option<&'a str>>(
+    version: i64, id: &str, key: &[u8], base: B, attempts: i64, next_ms: Option<i64>, fence_ms: Option<i64>, one: bool, other: bool,
+)
+    requires
+        checkpoint_tombstone_named(version, id, key) ==> single_base_answer(base),
+        checkpoint_tombstone_accepted_rule(version, id, key, base, attempts, next_ms, fence_ms, one),
+        checkpoint_tombstone_accepted_rule(version, id, key, base, attempts, next_ms, fence_ms, other),
+    ensures
+        one == other,
+{
+}
+
 }
