@@ -1,11 +1,58 @@
 //! Route capacity recovery through receipt-bound authority.
+use std::sync::Arc;
+
+use layer2_core::{
+    sandbox::agent_capacity_recovery::{
+        commands::{CapacityRecoveryCommands, RecoveryStatus},
+        ports::{CommitOutcome, RecoveryError},
+        state::{RecoveryRequest, RecoveryWork},
+    },
+    AgentId, Caller,
+};
+
 use super::AgentWorker;
+use crate::store::agent_capacity_recovery::RecoveryService;
 
 #[path = "capacity_recovery_ports.rs"]
 mod recovery;
 
-#[path = "recovery_commands.rs"]
-pub(crate) mod commands;
+struct AuthorizedRecoveryCommands {
+    service: Arc<RecoveryService>,
+    worker: Arc<AgentWorker>,
+}
+
+#[async_trait::async_trait]
+impl CapacityRecoveryCommands for AuthorizedRecoveryCommands {
+    // formal: no decision — Forward this Caller, Agent and optional request to the original authorized status service.
+    async fn status(
+        &self,
+        caller: &Caller,
+        agent_id: &AgentId,
+        request: Option<&RecoveryRequest>,
+    ) -> Result<RecoveryStatus, RecoveryError> {
+        self.service.status(caller, agent_id, request).await
+    }
+
+    // formal: no decision — Forward this Caller and request to the original transactional admission service.
+    async fn admit(
+        &self,
+        caller: &Caller,
+        request: &RecoveryRequest,
+    ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+        self.service.admit(caller, request).await
+    }
+
+    // formal: no decision — Forward this Caller and request to the original receipt-bound foreground worker.
+    async fn resume(
+        &self,
+        caller: &Caller,
+        request: &RecoveryRequest,
+    ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+        self.worker
+            .run_capacity_recovery(&self.service, caller, request)
+            .await
+    }
+}
 
 pub(crate) mod reconnect {
     use crate::store::agent_capacity_recovery::RecoveryService;
@@ -90,7 +137,10 @@ impl AgentWorker {
         dyn layer2_core::sandbox::agent_capacity_recovery::commands::CapacityRecoveryCommands,
     > {
         self.install_capacity_restart(service.clone());
-        std::sync::Arc::new(commands::AuthorizedRecoveryCommands::new(service, self))
+        Arc::new(AuthorizedRecoveryCommands {
+            service,
+            worker: self,
+        })
     }
 
     /// Background entry for an exact already-published recovery operation.
