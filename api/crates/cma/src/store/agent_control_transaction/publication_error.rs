@@ -52,7 +52,7 @@ impl PublicationError {
         }
     }
 
-    // formal: blocked — Preserve the log error exactly and map the two legacy refusals. | cross-crate call | Core Store proves log_failure. This function names each refusal for it and renders the answer as a log error. | store::sandbox_mongo_integration_tests::agent_transaction_tests::capacity_tests::mongo::deletion_count_ceiling_accepts_exactly_and_refuses_one_over
+    // formal: blocked — Preserve the log error exactly and map the two legacy refusals. | cross-crate call | Core Store proves log_failure. This function names each refusal for it and renders the answer as a log error. | store::agent_control_transaction::restart_publication::error::tests::control_refusals_and_storage_failures_keep_their_meaning
     pub(in crate::store) fn into_log(self) -> TransactionLogError {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
@@ -100,6 +100,30 @@ mod tests {
         assert!(matches!(
             PublicationError::from(driver).into_control(),
             ApplyError::Driver(error) if error.get_custom::<&str>() == Some(&"connection lost")
+        ));
+
+        // The log keeps its own names for both refusals and its storage failures unchanged.
+        assert!(matches!(
+            PublicationError::LegacyTurnUnsettled.into_log(),
+            TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
+        ));
+        assert!(matches!(
+            PublicationError::LegacyConflict.into_log(),
+            TransactionLogError::Domain(SandboxStoreError::Conflict)
+        ));
+        assert!(matches!(
+            PublicationError::from(SandboxStoreError::AgentLogCapacityExceeded).into_log(),
+            TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded)
+        ));
+        assert!(matches!(
+            PublicationError::from(SandboxStoreError::Corrupt("log row".into())).into_log(),
+            TransactionLogError::Domain(SandboxStoreError::Corrupt(detail)) if detail == "log row"
+        ));
+        let driver = TransactionLogError::Driver(mongodb::error::Error::custom("connection lost"));
+        assert!(matches!(
+            PublicationError::from(driver).into_log(),
+            TransactionLogError::Driver(error)
+                if error.get_custom::<&str>() == Some(&"connection lost")
         ));
     }
 }
