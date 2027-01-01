@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -125,1 +125,1 @@
+-    &&& (measured_index_same_certification_header_rule(left, right, true) ==> measured_index_single_answer(directory, same))
++    &&& ((measured_index_same_certification_header_rule(left, right, true) && same) ==> measured_index_single_answer(directory, same))

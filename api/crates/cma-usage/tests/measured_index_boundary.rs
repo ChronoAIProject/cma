@@ -659,3 +659,176 @@ fn indexed_writer_preserves_refusals_and_write_order() {
         ],
     );
 }
+
+
+#[test]
+fn measured_index_backfill_requires_a_confirmed_commit() {
+    use cma_usage::measured_index_backfill_rules::{
+        measured_index_backfill_committed, IndexedBackfillCommit,
+    };
+
+    let value = (17u64, true);
+    assert_eq!(measured_index_backfill_committed(IndexedBackfillCommit::Committed, value), Some(value));
+    assert_eq!(measured_index_backfill_committed(IndexedBackfillCommit::Retry, value), None);
+    assert_eq!(measured_index_backfill_committed(IndexedBackfillCommit::Unknown, value), None);
+    assert_eq!(measured_index_backfill_committed(IndexedBackfillCommit::Failed, value), None);
+}
+
+#[test]
+fn measured_index_backfill_refuses_a_missing_or_wrong_predecessor() {
+    use cma_usage::measured_index_backfill_rules::*;
+
+    assert_eq!(
+        measured_index_handoff(None, IndexedPredecessor::Missing),
+        IndexedHandoff::StartFirst,
+    );
+    assert_eq!(
+        measured_index_handoff(None, IndexedPredecessor::Legacy { ready: false }),
+        IndexedHandoff::Noop,
+    );
+    assert_eq!(
+        measured_index_handoff(Some("root-a"), IndexedPredecessor::Missing),
+        IndexedHandoff::Unavailable,
+    );
+    assert_eq!(
+        measured_index_handoff(Some("root-a"), IndexedPredecessor::Legacy { ready: false }),
+        IndexedHandoff::Unavailable,
+    );
+    assert_eq!(
+        measured_index_handoff(Some("root-a"), IndexedPredecessor::Legacy { ready: true }),
+        IndexedHandoff::CheckLegacy,
+    );
+    assert_eq!(
+        measured_index_handoff(
+            Some("root-a"),
+            IndexedPredecessor::Sharded { retained: Some("root-a") },
+        ),
+        IndexedHandoff::Noop,
+    );
+    assert_eq!(
+        measured_index_handoff(
+            Some("root-a"),
+            IndexedPredecessor::Sharded { retained: Some("root-b") },
+        ),
+        IndexedHandoff::Unavailable,
+    );
+    assert!(measured_index_backfill_predecessor_input(None));
+    assert!(measured_index_backfill_predecessor_input(Some(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )));
+    assert!(!measured_index_backfill_predecessor_input(Some("invalid")));
+    assert!(!measured_index_backfill_predecessor_input(Some(
+        "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )));
+    assert_eq!(measured_index_backfill_epoch(None), Some(1));
+    assert_eq!(measured_index_backfill_epoch(Some(14)), Some(15));
+    assert_eq!(measured_index_backfill_epoch(Some(u64::MAX)), None);
+    assert_eq!(measured_index_previous_epoch(14), Some(13));
+    assert_eq!(measured_index_previous_epoch(0), None);
+}
+
+#[test]
+fn measured_index_backfill_creates_shards_before_calendar_and_root() {
+    use cma_usage::measured_index_backfill_rules::{
+        measured_index_backfill_creation, IndexedBackfillCreation,
+    };
+
+    let mut expected: Vec<_> = (0..64).map(IndexedBackfillCreation::Shard).collect();
+    expected.extend([IndexedBackfillCreation::Calendar, IndexedBackfillCreation::PublishFirst]);
+    assert_eq!(measured_index_backfill_creation(64, false), expected);
+    expected[65] = IndexedBackfillCreation::Handoff;
+    assert_eq!(measured_index_backfill_creation(64, true), expected);
+}
+
+#[test]
+fn measured_index_backfill_keeps_progress_and_certifies_exactly_one_projection_per_source() {
+    use cma_usage::measured_index_backfill_rules::*;
+
+    assert_eq!(measured_index_backfill_page(32, true, None), IndexedBackfillPage::Done(32));
+    assert_eq!(measured_index_backfill_page(32, false, None), IndexedBackfillPage::ReadOriginals);
+    assert_eq!(measured_index_backfill_page(32, false, Some(0)), IndexedBackfillPage::Done(32));
+    assert_eq!(measured_index_backfill_page(32, false, Some(1)), IndexedBackfillPage::WritePage);
+    assert!(measured_index_certified_count(false, 32, 32));
+    assert!(!measured_index_certified_count(true, 32, 32));
+    assert!(!measured_index_certified_count(false, 31, 32));
+    assert!(!measured_index_certified_count(false, 33, 32));
+    assert_eq!(measured_index_backfill_cursor(None), IndexedBackfillCursor::Start);
+    assert_eq!(measured_index_backfill_cursor(Some("last row")), IndexedBackfillCursor::After("last row"));
+    assert_eq!(measured_index_retained_certificate(true, Some(9)), IndexedRetainedCertificate::Retain(9));
+    assert_eq!(measured_index_retained_certificate(false, Some(9)), IndexedRetainedCertificate::Build(Some(9)));
+    assert_eq!(measured_index_retained_certificate::<u64>(true, None), IndexedRetainedCertificate::Corrupt);
+}
+
+#[test]
+fn measured_index_certification_requires_the_exact_stream_and_predecessor() {
+    use cma_usage::measured_index_backfill_rules::*;
+
+    assert!(measured_index_certified_stream(false, 3, 3, "original", || "original".into()));
+    assert!(!measured_index_certified_stream(false, 3, 3, "original", || "different".into()));
+    assert!(!measured_index_certified_stream(true, 3, 3, "original", || {
+        panic!("an extra projection prevents finalizing its digest");
+    }));
+    assert!(!measured_index_certified_stream(false, 2, 3, "original", || {
+        panic!("an incorrect count prevents finalizing the digest");
+    }));
+
+    assert!(measured_index_certified_predecessor(4, 3, 3, 3, true, "floor", "floor"));
+    assert!(!measured_index_certified_predecessor(4, 3, 3, 3, false, "floor", "floor"));
+    assert!(!measured_index_certified_predecessor(4, 3, 2, 3, true, "floor", "floor"));
+    assert!(!measured_index_certified_predecessor(4, 3, 3, 2, true, "floor", "floor"));
+    assert!(!measured_index_certified_predecessor(4, 3, 3, 3, true, "floor", "other"));
+    assert!(!measured_index_certified_predecessor(0, 3, u64::MAX, 3, true, "floor", "floor"));
+    assert!(measured_index_certify_permitted_projection(Some(7), || true));
+    assert!(!measured_index_certify_permitted_projection(Some(7), || false));
+    assert!(!measured_index_certify_permitted_projection(None, || {
+        panic!("an unadmitted projection is not compared");
+    }));
+}
+
+#[test]
+fn measured_index_certification_replaces_only_the_exact_checked_root() {
+    use cma_usage::measured_index_backfill_rules::*;
+    use cma_usage::measured_index_generation_rules::{IndexedCertificate, IndexedGenerationEvidence};
+
+    let evidence = |cursor| IndexedGenerationEvidence {
+        generation: 2, revision: 7, writer_floor: "floor", predecessor: Some("first"),
+        cursor, backfilled: 3, ready: true,
+        certification: Some(IndexedCertificate { rows: 3, digest: "stream" }),
+    };
+    let checked = evidence(Some("current"));
+    let stale = evidence(Some("older"));
+    assert!(!measured_index_same_certification_root(&checked, &stale, || {
+        panic!("a stale root prevents directory comparison");
+    }));
+    let established = [("10", "day-zero"), ("11", "day-one")];
+    assert!(measured_index_same_certification_root(&checked, &checked, || {
+        measured_index_same_certification_directory(&established, &established)
+    }));
+    assert!(!measured_index_same_certification_root(&checked, &checked, || {
+        measured_index_same_certification_directory(&established, &[("10", "day-zero")])
+    }));
+    assert!(!measured_index_same_certification_root(&checked, &checked, || {
+        measured_index_same_certification_directory(&established, &[("10", "day-zero"), ("11", "old")])
+    }));
+}
+
+#[test]
+fn measured_index_certification_checks_scope_members_and_shard_totals() {
+    use cma_usage::measured_index_backfill_rules::*;
+
+    let directory = [("owner", ""), ("owner", "series")];
+    assert!(measured_index_same_certification_scope(&directory, &directory));
+    assert!(!measured_index_same_certification_scope(&[], &[]));
+    assert!(!measured_index_same_certification_scope(&[("owner", "")], &directory));
+    assert!(measured_index_nonempty_directory(1, 24));
+    assert!(measured_index_nonempty_directory(24, 24));
+    assert!(!measured_index_nonempty_directory(0, 24));
+    assert!(!measured_index_nonempty_directory(25, 24));
+
+    assert_eq!(measured_index_backfill_row_total(&[]), Some(0));
+    assert_eq!(measured_index_backfill_row_total(&[3, 7, 11]), Some(21));
+    assert_eq!(measured_index_backfill_row_total(&[u64::MAX, 1]), None);
+    assert!(measured_index_certified_shard_rows(3, 3, &[(0, None), (3, Some(3))]));
+    assert!(!measured_index_certified_shard_rows(3, 3, &[(0, Some(3)), (3, None)]));
+    assert!(!measured_index_certified_shard_rows(4, 3, &[(0, None), (3, Some(3))]));
+}

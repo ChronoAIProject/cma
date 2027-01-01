@@ -1,0 +1,7 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -325,2 +325,2 @@
+-    if backfilled != observed {
+-        return false;
++    if backfilled != observed {
++        return true;

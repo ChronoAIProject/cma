@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -169,1 +169,1 @@
+-    &&& (total matches Some(rows) ==> rows as int == measured_index_prefix_rows(counts@))
++    &&& (total matches Some(rows) ==> rows as int <= measured_index_prefix_rows(counts@))

@@ -1,0 +1,7 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -231,2 +231,2 @@
+-    if left.len() != right.len() {
+-        return false;
++    if left.len() != right.len() {
++        return true;

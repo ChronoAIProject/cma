@@ -7,6 +7,9 @@ pub mod reader;
 pub mod sharded_reader;
 mod sharded_writer;
 pub mod writer;
+pub mod backfill;
+mod sharded_backfill;
+mod sharded_certify;
 pub mod sharded_capacity;
 pub mod sharded_generation;
 

@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -174,1 +174,1 @@
+-        && same_outbox_text(Some(writer_floor), Some(previous_floor))
++

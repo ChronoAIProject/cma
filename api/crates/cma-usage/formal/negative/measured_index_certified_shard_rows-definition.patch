@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -179,1 +179,1 @@
+-    accepted == (backfilled == observed
++    accepted ==> (backfilled == observed

@@ -6,20 +6,15 @@ use crate::store::migrations::measured_index::{MANIFESTS, PROJECTIONS};
 pub(super) use cma_usage::measured_index::root_store::store_error;
 use cma_usage::measured_index::{
     model,
-    root_store::{self, ActiveGeneration, RootStore},
+    root_store::{self, RootStore},
     sharded_capacity, sharded_generation,
 };
 use mongodb::{ClientSession, Collection, Database};
-use serde::{de::DeserializeOwned, Serialize};
 
-#[path = "backfill.rs"]
-mod backfill;
+#[path = "backfill_ports.rs"]
+mod backfill_ports;
 #[path = "reader_ports.rs"]
 mod reader_ports;
-#[path = "sharded_backfill.rs"]
-mod sharded_backfill;
-#[path = "sharded_certify.rs"]
-mod sharded_certify;
 #[path = "writer_ports.rs"]
 mod writer_ports;
 
@@ -70,58 +65,6 @@ impl IndexedCustody {
         snapshot: bool,
     ) -> Result<model::Generation, TransactionError> {
         self.root_store().root(session, snapshot).await
-    }
-
-    // formal: blocked — MongoDB ClientSession and snapshot read concern supply the actual BSON to measured_index_select_generation. | sharded_index_handoff_reconciles_previous_custody_and_refuses_missing_membership
-    async fn active_generation(
-        &self,
-        session: &mut ClientSession,
-        snapshot: bool,
-    ) -> Result<ActiveGeneration, TransactionError> {
-        self.root_store().active_generation(session, snapshot).await
-    }
-
-    // formal: blocked — MongoDB ClientSession supplies the actual manifest row and original expected digest to measured_index_manifest_read. | indexed_custody_matches_exhaustive_and_refuses_missing_projection_before_freeze
-    async fn manifest<T: Serialize + DeserializeOwned + Default>(
-        &self,
-        id: &str,
-        generation: u64,
-        expected: Option<&str>,
-        snapshot: bool,
-        session: &mut ClientSession,
-    ) -> Result<T, TransactionError> {
-        self.root_store()
-            .manifest(id, generation, expected, snapshot, session)
-            .await
-    }
-
-    // formal: blocked — MongoDB ClientSession supplies the legacy manifest write to the Usage projection_matched rule. | indexed_capture_retries_from_a_fresh_snapshot_after_manifest_conflict
-    async fn replace_manifest<T: Serialize>(
-        &self,
-        id: &str,
-        generation: u64,
-        previous: Option<&str>,
-        value: &T,
-        session: &mut ClientSession,
-    ) -> Result<String, TransactionError> {
-        self.root_store()
-            .replace_manifest(id, generation, previous, value, session)
-            .await
-    }
-
-    // formal: blocked — MongoDB ClientSession supplies the versioned manifest write to the Usage projection_matched rule. | indexed_capture_retries_from_a_fresh_snapshot_after_manifest_conflict
-    async fn write_manifest<T: Serialize>(
-        &self,
-        id: &str,
-        generation: u64,
-        version: i64,
-        previous: Option<&str>,
-        value: &T,
-        session: &mut ClientSession,
-    ) -> Result<String, TransactionError> {
-        self.root_store()
-            .write_manifest(id, generation, version, previous, value, session)
-            .await
     }
 }
 

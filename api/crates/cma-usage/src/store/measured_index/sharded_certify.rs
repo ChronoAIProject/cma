@@ -1,11 +1,23 @@
 //! Independently certify source order, directory membership, and capacity.
 use super::{
+    backfill::{certified_scopes, IndexedBackfill, IndexedBackfillTransactions},
     model::{canonical_number, open, signed, Certification, Generation, Phase, Projection},
+    root_store::{store_error, TransactionError},
     sharded_capacity::SamplePartition,
     sharded_generation::{predecessor_id, ShardedGeneration},
-    store_error, CaptureError, IndexedCustody, TransactionError,
+    CaptureError,
 };
-use crate::store::measured_capture::decode;
+use crate::{
+    measured_index_backfill_rules::{
+        measured_index_backfill_row_total, measured_index_certified_predecessor,
+        measured_index_certified_shard_rows, measured_index_certified_stream,
+        measured_index_certify_permitted_projection, measured_index_nonempty_directory,
+        measured_index_previous_epoch, measured_index_retained_certificate,
+        IndexedRetainedCertificate,
+    },
+    measured_index_model_rules::{measured_index_same_projection, IndexedProjectionEvidence},
+    measured_index_writer_rules::measured_index_write_increment,
+};
 use mongodb::{bson::doc, options::ReadConcern, ClientSession};
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,14 +25,20 @@ use std::{
     time::Duration,
 };
 
-impl IndexedCustody {
+impl<T: IndexedBackfillTransactions> IndexedBackfill<'_, T> {
+    // formal: core — Reuse the actual retained certificate only when the sharded root is Ready. | measured_index_backfill_rules::measured_index_retained_certificate
     pub(super) async fn certify_sharded(
         &self,
-        root: ShardedGeneration,
+        mut root: ShardedGeneration,
         snapshot: &mut ClientSession,
     ) -> Result<Certification, CaptureError> {
-        if root.phase == Phase::Ready {
-            return root.certification.ok_or(CaptureError::Corrupt);
+        match measured_index_retained_certificate(
+            root.phase == Phase::Ready,
+            root.certification.take(),
+        ) {
+            IndexedRetainedCertificate::Build(original) => root.certification = original,
+            IndexedRetainedCertificate::Retain(certificate) => return Ok(certificate),
+            IndexedRetainedCertificate::Corrupt => return Err(CaptureError::Corrupt),
         }
         let certification = self
             .certify_sharded_rows(&root, snapshot)
@@ -32,12 +50,15 @@ impl IndexedCustody {
         self.finish_sharded(root, certification).await
     }
 
+    // formal: core — Require the exact scoped stream and the actual predecessor certificate lineage. | measured_index_backfill_rules::measured_index_certified_predecessor
     async fn certify_sharded_rows(
         &self,
         root: &ShardedGeneration,
         snapshot: &mut ClientSession,
     ) -> Result<Certification, TransactionError> {
         let mut originals = self
+            .writer
+            .reader
             .originals
             .find(doc! {})
             .sort(doc! {"_id": 1})
@@ -45,7 +66,7 @@ impl IndexedCustody {
             .max_time(Duration::from_secs(60))
             .session(&mut *snapshot)
             .await?;
-        let mut projections = self.projections
+        let mut projections = self.writer.reader.projections
             .find(doc! {"$or": [
                 {"generation": signed(root.generation)?},
                 {"_id": {"$gte": format!("{}:", root.generation), "$lt": format!("{};", root.generation)}},
@@ -64,42 +85,62 @@ impl IndexedCustody {
                 .await
                 .transpose()?
                 .ok_or(CaptureError::Corrupt)?;
-            let source = Projection::from_source(root.generation, &original, decode)?;
+            let source =
+                Projection::from_source(root.generation, &original, self.writer.reader.decode)?;
             let mut projected = Projection::decode(&row)?;
-            if projected.permit_segment.take().is_none() || source != projected {
+            if !measured_index_certify_permitted_projection(projected.permit_segment, || {
+                projected.permit_segment = None;
+                measured_index_same_projection(
+                    &IndexedProjectionEvidence::from(&source),
+                    &IndexedProjectionEvidence::from(&projected),
+                )
+            }) {
                 return Err(CaptureError::Corrupt.into());
             }
             expected.update(source.leaf()?.as_bytes());
             observed.update(projected.leaf()?.as_bytes());
-            count = count.checked_add(1).ok_or(CaptureError::Unavailable)?;
+            count = measured_index_write_increment(count).ok_or(CaptureError::Unavailable)?;
         }
         let ordered_sha256 = format!("{:x}", expected.finalize());
-        if projections
+        let trailing_projection = projections
             .next(&mut *snapshot)
             .await
             .transpose()?
-            .is_some()
-            || count != root.backfilled_rows
-            || ordered_sha256 != format!("{:x}", observed.finalize())
-        {
+            .is_some();
+        if !measured_index_certified_stream(
+            trailing_projection,
+            count,
+            root.backfilled_rows,
+            &ordered_sha256,
+            || format!("{:x}", observed.finalize()),
+        ) {
             return Err(CaptureError::Corrupt.into());
         }
         if let Some(predecessor) = &root.predecessor_sha256 {
             let id = predecessor_id(root.generation);
             let row = self
+                .writer
+                .reader
+                .roots
                 .manifests
                 .find_one(doc! {"_id": &id})
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut *snapshot)
                 .await?
                 .ok_or(CaptureError::Corrupt)?;
-            let previous: Generation = open(&row, &id, root.generation - 1, Some(predecessor))?;
+            let epoch =
+                measured_index_previous_epoch(root.generation).ok_or(CaptureError::Corrupt)?;
+            let previous: Generation = open(&row, &id, epoch, Some(predecessor))?;
             previous.validate()?;
-            if previous.phase != Phase::Ready
-                || previous.rows != count
-                || previous.generation != root.generation - 1
-                || previous.writer_floor_sha256 != root.writer_floor_sha256
-            {
+            if !measured_index_certified_predecessor(
+                root.generation,
+                count,
+                previous.generation,
+                previous.rows,
+                previous.phase == Phase::Ready,
+                &root.writer_floor_sha256,
+                &previous.writer_floor_sha256,
+            ) {
                 return Err(CaptureError::Corrupt.into());
             }
         }
@@ -109,12 +150,17 @@ impl IndexedCustody {
         })
     }
 
+    // formal: core — Require the actual retained scope and row counts for all sharded directories. | measured_index_backfill_rules::measured_index_certified_shard_rows
     async fn certify_sharded_directories(
         &self,
         root: &ShardedGeneration,
         snapshot: &mut ClientSession,
     ) -> Result<(), TransactionError> {
-        let roots = self.read_shard_roots(root, snapshot, &mut 0).await?;
+        let roots = self
+            .writer
+            .reader
+            .read_shard_roots(root, snapshot, &mut 0)
+            .await?;
         let days: BTreeSet<_> = roots
             .values()
             .flat_map(|shard| shard.days.keys())
@@ -123,6 +169,8 @@ impl IndexedCustody {
         let mut counts = BTreeMap::<u8, u64>::new();
         for day in days {
             let directories = self
+                .writer
+                .reader
                 .read_shard_days(root.generation, &roots, day, snapshot, &mut 0)
                 .await?;
             let hours: BTreeSet<_> = directories
@@ -132,6 +180,8 @@ impl IndexedCustody {
                 .collect::<Result<_, _>>()?;
             for hour in hours {
                 let directories = self
+                    .writer
+                    .reader
                     .read_shard_hour_documents(
                         root.generation,
                         hour,
@@ -147,6 +197,8 @@ impl IndexedCustody {
                 let mut scopes = BTreeMap::<u8, BTreeMap<String, BTreeSet<String>>>::new();
                 for series in series {
                     let rows = self
+                        .writer
+                        .reader
                         .read_shard_bucket(
                             root.generation,
                             hour,
@@ -157,14 +209,15 @@ impl IndexedCustody {
                             &mut (0, 0),
                         )
                         .await?;
-                    if rows.is_empty() {
+                    if !measured_index_nonempty_directory(rows.len(), usize::MAX) {
                         return Err(CaptureError::Corrupt.into());
                     }
                     for (point, _) in rows {
                         let shard =
                             SamplePartition::for_sample(&point.keys.physical_sample_id).preferred;
                         let count = counts.entry(shard).or_default();
-                        *count = count.checked_add(1).ok_or(CaptureError::Unavailable)?;
+                        *count = measured_index_write_increment(*count)
+                            .ok_or(CaptureError::Unavailable)?;
                         scopes
                             .entry(shard)
                             .or_default()
@@ -174,26 +227,23 @@ impl IndexedCustody {
                     }
                 }
                 for (shard, directory) in directories {
-                    if directory.scopes.is_empty()
-                        || scopes.remove(&shard).as_ref() != Some(&directory.scopes)
-                    {
+                    if !certified_scopes(scopes.remove(&shard).as_ref(), &directory.scopes) {
                         return Err(CaptureError::Corrupt.into());
                     }
                 }
-                if !scopes.is_empty() {
+                if measured_index_nonempty_directory(scopes.len(), usize::MAX) {
                     return Err(CaptureError::Corrupt.into());
                 }
             }
         }
-        let observed = counts
+        let count_values: Vec<_> = counts.values().copied().collect();
+        let observed =
+            measured_index_backfill_row_total(&count_values).ok_or(CaptureError::Unavailable)?;
+        let shard_rows: Vec<_> = roots
             .values()
-            .try_fold(0_u64, |count, add| count.checked_add(*add))
-            .ok_or(CaptureError::Unavailable)?;
-        if observed != root.backfilled_rows
-            || roots
-                .values()
-                .any(|root| counts.get(&root.shard).copied().unwrap_or_default() != root.rows)
-        {
+            .map(|root| (root.rows, counts.get(&root.shard).copied()))
+            .collect();
+        if !measured_index_certified_shard_rows(root.backfilled_rows, observed, &shard_rows) {
             return Err(CaptureError::Corrupt.into());
         }
         Ok(())

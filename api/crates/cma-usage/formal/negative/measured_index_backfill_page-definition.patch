@@ -1,0 +1,4 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -59,1 +59,0 @@
+-    &&& (step matches IndexedBackfillPage::Done(count) ==> count == rows)

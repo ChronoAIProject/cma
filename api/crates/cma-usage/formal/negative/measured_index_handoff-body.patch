@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -409,1 +409,1 @@
+-            if same_outbox_text(Some(digest), retained) => IndexedHandoff::Noop,
++            if retained.is_some() => IndexedHandoff::Noop,
