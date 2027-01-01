@@ -1,30 +1,59 @@
-use crate::store::agent_ownership::admission::{store_deadline, MemberPermit};
-use crate::store::agent_ownership::owner_from;
-use crate::store::transaction_terminal::{
-    run_admitted, with_member_permit, AdmittedTransaction, GuardedTerminal as _,
-};
-use layer2_core::agent_ownership::ReconciliationOwner;
-use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
-    CommandFailureCode, CommandLedgerError,
-};
-use layer2_core::sandbox::store::{Page, PageRequest};
-use mongodb::{bson::Document, ClientSession};
+//! The transactions of the command worker: reconcile, claim, renew, release, reject and refuse.
 
-use super::super::sandbox_mongo::{
-    commit_transaction, is_transient, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
-};
-use super::ApplyError;
-use crate::store::agent_log_segments::{
-    command_worker, terminal, transaction_scope::TransactionScope,
-};
-use cma_core_store::agent_commands::reconcile_telemetry::{self, Outcome, SettlementConfirmation};
+use std::future::Future;
 
-pub(in crate::store) enum Change {
-    Reconcile(layer2_core::ids::AgentCommandId),
+use cma_kit_mongo::transactions::is_transient;
+use layer2_core::{
+    agent_ownership::OwnershipLease,
+    diagnostic_context::DiagnosticContext,
+    ids::{AgentCommandId, AgentId},
+    sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, CommandClaim, CommandClaimRequest, CommandFailureCode,
+            CommandLane, CommandLedgerError,
+        },
+        store::{AgentConversationMutation, SandboxStoreError},
+        Agent,
+    },
+};
+use mongodb::{
+    bson::{doc, Document, Timestamp},
+    ClientSession,
+};
+
+use super::{
+    lane_records,
+    member_transactions::{MemberTransactions, OpenedSession},
+    reconcile_telemetry::{settled, transaction_started, Outcome, SettlementConfirmation},
+    reconciliation::{store_refusal, ReconciliationEffects},
+    worker_writes::HeldClaim,
+    ApplyError,
+};
+use crate::{
+    agent_log_segments::{terminal::Receipt, transaction_scope::TransactionScope},
+    sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
+    transaction_terminal::{
+        guarded::{run_admitted, GuardedSession, GuardedTerminal as _},
+        publication::{commit_transaction, CommitOutcome},
+    },
+    CoreStore,
+};
+
+mod page;
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{
+    next_worker_step, readback_source, worker_session, ChangeKind, NextWorkerStep, ReadbackSource,
+    WorkerEnd, WorkerSession,
+};
+
+/// What one transaction of the worker does with a command.
+pub enum Change {
+    Reconcile(AgentCommandId),
     Claim {
         request: CommandClaimRequest,
-        observed: Option<(layer2_core::ids::AgentCommandId, u64)>,
+        observed: Option<(AgentCommandId, u64)>,
     },
     Renew {
         claim: CommandClaim,
@@ -42,297 +71,93 @@ pub(in crate::store) enum Change {
     },
 }
 
-fn observed_owner(
-    document: &mongodb::bson::Document,
-    command: &AdmittedAgentCommand,
-) -> Option<ReconciliationOwner> {
-    let [row] = document.get_array("scan_owner").ok()?.as_slice() else {
-        return None;
-    };
-    let lease = owner_from(row.as_document()?).ok()?;
-    let now = document.get_datetime("scan_time").ok()?.timestamp_millis();
-    if lease.token.agent_id != command.receipt.envelope.agent_id || lease.expires_at_ms <= now {
-        return None;
-    }
-    Some(ReconciliationOwner {
-        token: lease.token,
-        remaining_ms: u64::try_from(lease.expires_at_ms.checked_sub(now)?).ok()?,
-    })
+pub type ChangeResult = (Option<AdmittedAgentCommand>, Option<Outcome>);
+
+/// A command that was never claimed, with the reason why it will not run.
+#[derive(Clone, Copy)]
+pub struct Refusal<'a> {
+    pub expected: &'a AdmittedAgentCommand,
+    pub revision: u64,
+    pub code: CommandFailureCode,
+    pub now: &'a str,
 }
 
-async fn record_malformed_park(
-    store: &MongoSandboxStore,
-    row: &Document,
-) -> Result<(), CommandLedgerError> {
-    use cma_core_store::agent_commands::reconciliation_park::MalformedDisposition;
+/// Steps of the worker whose owners are outside this crate.
+pub trait CommandWorkerEffects: MemberTransactions + ReconciliationEffects {
+    /// The member whose permission this execution needs, for any Agent.
+    fn current_member(&self) -> Option<String>;
 
-    match store
-        .core()
-        .record_malformed_reconciliation(row, super::reconcile_park::SOURCE)
-        .await?
-    {
-        MalformedDisposition::UnsupportedSchema => Outcome::UnsupportedEnvelope.record(),
-        MalformedDisposition::Unchanged => {}
-        MalformedDisposition::Recorded(block) => {
-            Outcome::Blocked(block).record();
-            block.log(row.get_str("_id").unwrap_or_default(), None);
-        }
-    }
-    Ok(())
+    /// Open a session for a write that never changes the member.
+    fn open_lease_session(
+        &self,
+    ) -> impl Future<Output = Result<OpenedSession, CommandLedgerError>> + Send + '_;
+
+    /// Apply the change, and end a rejected message in the log.
+    fn change_command<'a>(
+        &'a self,
+        change: &'a Change,
+        scope: &'a mut TransactionScope<'_>,
+    ) -> impl Future<Output = Result<(ChangeResult, Option<Receipt>), ApplyError>> + Send + 'a;
+
+    /// Refuse the command, and end its message in the log.
+    fn refuse_command<'a>(
+        &'a self,
+        refusal: Refusal<'a>,
+        scope: &'a mut TransactionScope<'_>,
+    ) -> impl Future<Output = Result<Option<Receipt>, ApplyError>> + Send + 'a;
+
+    /// Commit a conversation change in a transaction of its own.
+    fn commit_conversation(
+        &self,
+        mutation: AgentConversationMutation,
+    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send + '_;
+
+    /// Whether no row can match this scan now.
+    fn scan_is_empty(&self, pending: Document) -> impl Future<Output = bool> + Send + '_;
+
+    fn observe_scan(&self, empty: bool);
+
+    /// The lease in a row of the Agent's owner.
+    fn read_owner_lease(&self, row: &Document) -> Option<OwnershipLease>;
 }
 
-#[async_trait::async_trait]
-impl AgentCommandWorkerStore for MongoSandboxStore {
-    async fn command_reconcile_heads(
-        &self,
-        agent_ids: &[layer2_core::AgentId],
-    ) -> Result<Vec<layer2_core::sandbox::agent_io::CommandReconcileHead>, CommandLedgerError> {
-        self.core().read_command_reconcile_heads(agent_ids).await
-    }
+/// What one attempt leaves for the time after its permit is released.
+enum Attempt<T> {
+    Committed(T),
+    Ended(WorkerEnd, Option<CommandLedgerError>),
+    Unknown(T, Option<Receipt>, Option<Timestamp>),
+}
 
-    async fn reject_unclaimed_command(
-        &self,
-        id: &layer2_core::ids::AgentCommandId,
-        expected_revision: u64,
-        code: CommandFailureCode,
-        now: String,
-    ) -> Result<(), CommandLedgerError> {
-        use layer2_core::sandbox::agent_io::AgentCommandStore;
-        let command = self
-            .get_command(id)
-            .await?
-            .ok_or(CommandLedgerError::NotFound)?;
-        refuse_unclaimed(self, &command, expected_revision, code, now).await
-    }
-
-    async fn command_work_page(
-        &self,
-        page: &PageRequest,
-    ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
-        Ok(self.command_work_page_with_owners(page).await?.0)
-    }
-
-    async fn command_work_page_with_owners(
-        &self,
-        page: &PageRequest,
-    ) -> Result<(Page<AdmittedAgentCommand>, Option<Vec<ReconciliationOwner>>), CommandLedgerError>
-    {
-        use futures_util::TryStreamExt;
-        use mongodb::bson::doc;
-        PageRequest::new(page.limit, page.cursor.clone())
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        let mut filter = doc! {
-            "status": super::records::work_scan_status_filter(),
-            "_id": { "$type": "string" },
-            "$expr": { "$not": [super::reconcile_park::blocks_discovery()] },
-        };
-        if self
-            .empty_discovery
-            .empty(
-                super::super::empty_discovery::Kind::Commands,
-                &self.agent_commands,
-                filter.clone(),
-            )
-            .await
-        {
-            return Ok((
-                Page {
-                    items: Vec::new(),
-                    next: None,
-                },
-                None,
-            ));
-        }
-        if let Some(cursor) = &page.cursor {
-            filter.insert("_id", doc! { "$type": "string", "$gt": cursor });
-        }
-        let limit = i64::from(page.limit) + 1;
-        let hint = mongodb::options::Hint::Name("agent_command_work_scan".into());
-        let bound = std::time::Duration::from_secs(10);
-        // Only join the scanned page. The owner observation never grants
-        // execution and cannot hide a row or change the ledger cursor.
-        let joined = if self.agent_ownership.is_some() {
-            let owner_lookup = cma_operation_runner::owner_observation::COMMAND_SCAN_OWNER_LOOKUP
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), mongodb::bson::Bson::from(value)))
-                .collect::<mongodb::bson::Document>();
-            self.agent_commands
-                .aggregate([
-                    doc! {"$match": filter.clone()},
-                    doc! {"$sort": {"_id": 1}},
-                    doc! {"$limit": limit},
-                    // Malformed-row disposition compares the exact stored BSON.
-                    doc! {"$project": {"_id": 0, "command": "$$ROOT", "scan_time": "$$NOW"}},
-                    doc! {"$lookup": owner_lookup},
-                ])
-                .hint(hint.clone())
-                .max_time(bound)
-                .await
-                .ok()
-        } else {
-            None
-        };
-        let mut owners = joined.as_ref().map(|_| Vec::new());
-        let mut cursor = match joined {
-            Some(cursor) => cursor,
-            None => self
-                .agent_commands
-                .find(filter)
-                .sort(doc! { "_id": 1 })
-                .hint(hint)
-                .limit(limit)
-                .max_time(bound)
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?,
-        };
-        let mut items = Vec::new();
-        let mut examined = 0;
-        let mut last = page.cursor.clone();
-        let mut next = None;
-        while let Some(row) = cursor
-            .try_next()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-        {
-            if examined == page.limit {
-                next = last;
-                break;
-            }
-            examined += 1;
-            let document = if owners.is_some() {
-                row.get_document("command")
-                    .map_err(|_| CommandLedgerError::Corrupt)?
-            } else {
-                &row
-            };
-            let id = document
-                .get_str("_id")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
-            last = Some(id.to_owned());
-            match super::records::read(document) {
-                Ok(command)
-                    if super::reconcile_park::stop_response_recheck(document).is_none()
-                        || super::targeted_control::validate_retained_cancel(
-                            document, &command,
-                        )
-                        .is_ok() =>
-                {
-                    if let Some(owners) = &mut owners {
-                        if let Some(owner) = observed_owner(&row, &command) {
-                            owners.push(owner);
-                        }
-                    }
-                    items.push(command)
-                }
-                Ok(_) | Err(CommandLedgerError::Corrupt) => {
-                    record_malformed_park(self, document).await?
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        self.empty_discovery
-            .observed(super::super::empty_discovery::Kind::Commands, examined == 0);
-        let mut result = layer2_core::sandbox::agent_io::finish_command_work_page(items, page)?;
-        result.next = next;
-        Ok((result, owners))
-    }
-
-    async fn reconcile_command(
-        &self,
-        id: &layer2_core::ids::AgentCommandId,
-    ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        let ((command, outcome), transaction_attempt) =
-            transaction_observed(self, Change::Reconcile(id.clone())).await?;
-        if let Some(outcome) = outcome {
-            outcome.record();
-            match (outcome, command.as_ref()) {
-                (Outcome::Settled, Some(command)) => {
-                    command_reconcile::settled(
-                        id,
-                        transaction_attempt,
-                        command.status,
-                        SettlementConfirmation::CommitAcknowledged,
-                    );
-                }
-                (Outcome::Blocked(block), command) => block.log(
-                    id.as_str(),
-                    command.map(|row| row.receipt.envelope.agent_id.as_str()),
-                ),
-                _ => {}
-            }
-        }
-        command.ok_or(CommandLedgerError::NotFound)
-    }
-
-    async fn recover_ended_interrupt(
-        &self,
-        agent: &layer2_core::sandbox::Agent,
-    ) -> Result<bool, CommandLedgerError> {
-        use layer2_core::sandbox::store::{
-            AgentConversationMutation, AgentConversationStore, SandboxStoreError,
-        };
-        if self.agent_ownership.is_none() {
-            return Ok(false);
-        }
-        let Some(mutation) =
-            AgentConversationMutation::ended_interrupt(agent, layer2_core::now_rfc3339())
-        else {
-            return Ok(false);
-        };
-        match self.commit_agent_conversation(mutation).await {
-            Ok(_) => Ok(true),
-            Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => Ok(false),
-            Err(err) => Err(super::reconcile::domain_error(err)),
+impl Change {
+    // formal: no decision — Name the kind of this change for the rules.
+    fn kind(&self) -> ChangeKind {
+        match self {
+            Self::Reconcile(_) => ChangeKind::Reconcile,
+            Self::Claim { .. } => ChangeKind::Claim,
+            Self::Renew { .. } => ChangeKind::Renew,
+            Self::Release { .. } => ChangeKind::Release,
+            Self::Reject { .. } => ChangeKind::Reject,
         }
     }
+}
 
-    async fn interrupt_lane(
+impl CoreStore {
+    // formal: no decision — Claim the next command, or the one that was observed, in one transaction.
+    pub async fn claim_command(
         &self,
-        agent: &layer2_core::AgentId,
-    ) -> Result<Option<layer2_core::sandbox::agent_io::CommandLane>, CommandLedgerError> {
-        let lane = self
-            .agent_command_orders
-            .find_one(mongodb::bson::doc! { "_id": agent.as_str() })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .ok_or(CommandLedgerError::StaleClaim)?;
-        super::lane_records::read(&lane, agent.as_str()).map(Some)
-    }
-
-    async fn claim_next_command(
-        &self,
+        effects: &impl CommandWorkerEffects,
         request: CommandClaimRequest,
+        observed: Option<(AgentCommandId, u64)>,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         request.validate()?;
-        transaction(
-            self,
-            Change::Claim {
-                request,
-                observed: None,
-            },
-        )
-        .await
+        self.change(effects, Change::Claim { request, observed })
+            .await
     }
 
-    async fn claim_observed_command(
+    // formal: no decision — Check the new expiry as a claim and renew the held one.
+    pub async fn renew_claim(
         &self,
-        request: CommandClaimRequest,
-        command_id: &layer2_core::ids::AgentCommandId,
-        expected_revision: u64,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        request.validate()?;
-        transaction(
-            self,
-            Change::Claim {
-                request,
-                observed: Some((command_id.clone(), expected_revision)),
-            },
-        )
-        .await
-    }
-
-    async fn renew_command_claim(
-        &self,
+        effects: &impl CommandWorkerEffects,
         claim: &CommandClaim,
         now: String,
         expires_at: String,
@@ -344,268 +169,320 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             expires_at: expires_at.clone(),
         }
         .validate()?;
-        transaction(
-            self,
-            Change::Renew {
-                claim: claim.clone(),
-                now,
-                expires_at,
-            },
-        )
-        .await
-        .map(|_| ())
+        let claim = claim.clone();
+        let change = Change::Renew {
+            claim,
+            now,
+            expires_at,
+        };
+        self.change(effects, change).await.map(|_| ())
     }
 
-    async fn release_command_claim(
+    // formal: no decision — Release the held claim.
+    pub async fn release_claim(
         &self,
+        effects: &impl CommandWorkerEffects,
         claim: &CommandClaim,
         now: String,
     ) -> Result<(), CommandLedgerError> {
-        transaction(
-            self,
-            Change::Release {
-                claim: claim.clone(),
-                now,
-            },
-        )
-        .await
-        .map(|_| ())
+        let claim = claim.clone();
+        self.change(effects, Change::Release { claim, now })
+            .await
+            .map(|_| ())
     }
 
-    async fn reject_command(
+    // formal: no decision — Reject the command of the held claim; an answer without it is a stale claim.
+    pub async fn reject_claim(
         &self,
+        effects: &impl CommandWorkerEffects,
         claim: &CommandClaim,
         code: CommandFailureCode,
         now: String,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        transaction(
-            self,
-            Change::Reject {
-                claim: claim.clone(),
-                code,
-                now,
-            },
-        )
-        .await?
-        .ok_or(CommandLedgerError::StaleClaim)
-    }
-}
-
-async fn transaction(
-    store: &MongoSandboxStore,
-    change: Change,
-) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-    transaction_observed(store, change)
-        .await
-        .map(|((command, _), _)| command)
-}
-
-pub(in crate::store) type TransactionResult = (Option<AdmittedAgentCommand>, Option<Outcome>);
-
-async fn transaction_observed(
-    store: &MongoSandboxStore,
-    change: Change,
-) -> Result<(TransactionResult, usize), CommandLedgerError> {
-    enum Step {
-        Committed(TransactionResult),
-        Retry {
-            yield_now: bool,
-        },
-        Unknown(
-            TransactionResult,
-            Option<terminal::Receipt>,
-            Option<mongodb::bson::Timestamp>,
-        ),
+        let claim = claim.clone();
+        self.change(effects, Change::Reject { claim, now, code })
+            .await?
+            .ok_or(CommandLedgerError::StaleClaim)
     }
 
-    let reconciling = matches!(&change, Change::Reconcile(_));
-    let member = store.admitted_current_owner_member();
-    // Lease changes fence the sandbox, command and Agent lane. Only terminal
-    // projection can also write the member, which needs its shared permit.
-    let lease_only = matches!(
-        &change,
-        Change::Claim { .. } | Change::Renew { .. } | Change::Release { .. }
-    );
-    for attempt in 1..=TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = if lease_only && member.is_some() {
-            let session = tokio::time::timeout_at(store_deadline(), store.client.start_session())
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?
-                .map_err(|_| CommandLedgerError::Unavailable)?;
-            let session = crate::store::transaction_terminal::GuardedSession::from(session);
-            let guard = AdmittedTransaction::with_permit(None::<MemberPermit>, &session);
-            (session, Some(guard))
-        } else {
-            store
-                .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?
+    // formal: no decision — Reconcile one command in its own transaction, and count and log its outcome.
+    pub async fn reconcile_dispatched(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        id: &AgentCommandId,
+    ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
+        let ((command, outcome), attempt) = self
+            .change_in_transaction(effects, Change::Reconcile(id.clone()))
+            .await?;
+        if let Some(outcome) = outcome {
+            outcome.record();
+            match (outcome, command.as_ref()) {
+                (Outcome::Settled, Some(command)) => settled(
+                    id,
+                    attempt,
+                    command.status,
+                    SettlementConfirmation::CommitAcknowledged,
+                ),
+                (Outcome::Blocked(block), command) => block.log(
+                    id.as_str(),
+                    command.map(|row| row.receipt.envelope.agent_id.as_str()),
+                ),
+                _ => {}
+            }
+        }
+        command.ok_or(CommandLedgerError::NotFound)
+    }
+
+    // formal: no decision — Retire an expired Stop where Agents are owned. An Agent that changed recovers nothing, and every other refusal is passed forward.
+    pub async fn recover_ended_interrupt(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        if !effects.agents_are_owned() {
+            return Ok(false);
+        }
+        let now = layer2_core::now_rfc3339();
+        let Some(mutation) = AgentConversationMutation::ended_interrupt(agent, now) else {
+            return Ok(false);
         };
-        let step = run_admitted(admission, || async {
-            let mut scope = TransactionScope::start(&mut session)
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?;
-            if reconciling {
-                command_reconcile::transaction_started(attempt);
-            }
-            let applied = Box::pin(command_worker::worker(store, &change, &mut scope)).await;
-            let session = scope.release();
-            let (result, receipt) = match applied {
-                Ok(result) => result,
-                Err(ApplyError::Domain(CommandLedgerError::Conflict)) if reconciling => {
-                    let _ = session.abort_guarded().await;
-                    return Ok(Step::Retry { yield_now: true });
-                }
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    if is_transient(&error) {
-                        return Ok(Step::Retry { yield_now: true });
-                    }
-                    return Err(CommandLedgerError::Unavailable);
-                }
-            };
-            match commit_transaction(session).await {
-                CommitOutcome::Committed => Ok(Step::Committed(result)),
-                CommitOutcome::Retry(_) => Ok(Step::Retry { yield_now: false }),
-                CommitOutcome::Unknown(_) => {
-                    Ok(Step::Unknown(result, receipt, session.operation_time()))
-                }
-                CommitOutcome::Failed(_) => Err(CommandLedgerError::Unavailable),
-            }
-        })
-        .await?;
-        match step {
-            Step::Committed(result) => return Ok((result, attempt)),
-            Step::Retry { yield_now } => {
-                if yield_now {
-                    tokio::task::yield_now().await;
-                }
-            }
-            Step::Unknown(result, receipt, op_time) => {
-                if let (Some(command), Some(Outcome::Blocked(block))) = &result {
-                    if store
-                        .core()
-                        .confirmed_reconciliation_block(
-                            command.receipt.envelope.command_id.as_str(),
-                            *block,
-                            op_time,
-                        )
-                        .await?
-                    {
-                        return Ok((result, attempt));
-                    }
-                    return Err(CommandLedgerError::Unavailable);
-                }
-                if terminal::reconcile(store, receipt.as_ref(), op_time).await? {
-                    return Ok((result, attempt));
-                }
-                if let (Some(command), Some(Outcome::Settled)) = &result {
-                    Box::pin(
-                        store
-                            .core()
-                            .observe_command_settlement(command, attempt, op_time),
-                    )
-                    .await;
-                }
-                return Err(CommandLedgerError::Unavailable);
-            }
+        match effects.commit_conversation(mutation).await {
+            Ok(()) => Ok(true),
+            Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => Ok(false),
+            Err(error) => Err(store_refusal(error)),
         }
     }
-    Err(CommandLedgerError::Conflict)
-}
 
-async fn refuse_unclaimed(
-    store: &MongoSandboxStore,
-    expected: &AdmittedAgentCommand,
-    revision: u64,
-    code: CommandFailureCode,
-    now: String,
-) -> Result<(), CommandLedgerError> {
-    enum Step {
-        Committed,
-        Retry,
-        Unknown(Option<terminal::Receipt>, Option<mongodb::bson::Timestamp>),
-    }
-
-    let member = store.admitted_owner_member(&expected.receipt.envelope.agent_id);
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = store
-            .open_admitted_session(member.as_deref(), store_deadline(), "command_refuse")
+    // formal: no decision — Read the lane of an Agent; a missing one means a stale claim.
+    pub async fn interrupt_lane(&self, agent: &AgentId) -> Result<CommandLane, CommandLedgerError> {
+        let lane = self
+            .command_lanes()
+            .find_one(doc! { "_id": agent.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let step = with_member_permit(admission, async {
-            let mut scope = TransactionScope::start(&mut session)
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?;
-            let result = Box::pin(command_worker::refuse(
-                store,
-                expected,
-                revision,
-                code,
-                now.clone(),
-                &mut scope,
-            ))
-            .await;
-            let session = scope.release();
-            let receipt = match result {
-                Ok(receipt) => receipt,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    if is_transient(&error) {
-                        return Ok(Step::Retry);
-                    }
-                    return Err(CommandLedgerError::Unavailable);
+            .map_err(|_| CommandLedgerError::Unavailable)?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        lane_records::read(&lane, agent.as_str())
+    }
+
+    /// Apply one change on the caller's transaction.
+    // formal: no decision — Forward the change to its own writer.
+    pub async fn change_command_in_session(
+        &self,
+        effects: &impl ReconciliationEffects,
+        change: &Change,
+        session: &mut ClientSession,
+    ) -> Result<ChangeResult, ApplyError> {
+        let (claim, now, held) = match change {
+            Change::Reconcile(id) => {
+                let (command, outcome) = DiagnosticContext::current()
+                    .with_phase("command_reconcile")
+                    .scope(self.reconcile_command(effects, id, session))
+                    .await?;
+                return Ok((Some(command), Some(outcome)));
+            }
+            Change::Claim { request, observed } => {
+                let claimed = self
+                    .claim_next_command_in_session(effects, request, observed.as_ref(), session)
+                    .await?;
+                return Ok((claimed, None));
+            }
+            Change::Renew {
+                claim,
+                now,
+                expires_at,
+            } => (claim, now, HeldClaim::Renew { expires_at }),
+            Change::Release { claim, now } => (claim, now, HeldClaim::Release),
+            Change::Reject { claim, now, code } => (claim, now, HeldClaim::Reject { code: *code }),
+        };
+        let command = self
+            .change_held_claim(effects, claim, now, held, session)
+            .await?;
+        Ok((Some(command), None))
+    }
+
+    // formal: no decision — Keep the command of the change.
+    async fn change(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        change: Change,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        self.change_in_transaction(effects, change)
+            .await
+            .map(|((command, _), _)| command)
+    }
+
+    /// Lease changes fence the Sandbox, the command and the lane of the Agent.
+    /// Only the end of a message in the log can also write the member.
+    // formal: core — Run one change in its own transaction, under the permission that it needs, and start again only after an attempt that certainly wrote nothing. | MongoDB driver, member admission and command ledger | Ask for the member once. An unknown commit is read back after the permit is released, and a refusal is passed forward after the abort. Also decided by agent_commands::command_worker::rules::worker_session. | agent_commands::command_worker::rules::next_worker_step
+    async fn change_in_transaction(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        change: Change,
+    ) -> Result<(ChangeResult, usize), CommandLedgerError> {
+        let member = effects.current_member();
+        let opening = worker_session(change.kind(), member.is_some());
+        for attempt in 1..=TRANSACTION_ATTEMPTS {
+            let (mut session, admission) = match opening {
+                WorkerSession::WithoutPermit => effects.open_lease_session().await?,
+                WorkerSession::Admitted => {
+                    effects
+                        .open_session(member.as_deref(), "command_worker")
+                        .await?
                 }
             };
-            match commit_transaction(session).await {
-                CommitOutcome::Committed => Ok(Step::Committed),
-                CommitOutcome::Retry(_) => Ok(Step::Retry),
-                CommitOutcome::Unknown(_) => Ok(Step::Unknown(receipt, session.operation_time())),
-                CommitOutcome::Failed(_) => Err(CommandLedgerError::Unavailable),
-            }
-        })
-        .await?;
-        match step {
-            Step::Committed => return Ok(()),
-            Step::Retry => continue,
-            Step::Unknown(receipt, op_time) => {
-                if terminal::reconcile(store, receipt.as_ref(), op_time).await? {
-                    return Ok(());
+            let step = run_admitted(admission, || {
+                attempt_change(effects, &change, attempt, &mut session)
+            })
+            .await?;
+            let (end, result, refusal) = match step {
+                Attempt::Committed(result) => return Ok((result, attempt)),
+                Attempt::Ended(end, refusal) => (end, None, refusal),
+                Attempt::Unknown(result, receipt, at) => {
+                    let receipt = receipt.as_ref();
+                    let stored = self
+                        .change_is_stored(effects, &result, receipt, attempt, at)
+                        .await?;
+                    (WorkerEnd::CommitUnknown { stored }, Some(result), None)
                 }
-                return Err(CommandLedgerError::Unavailable);
+            };
+            let unavailable = CommandLedgerError::Unavailable;
+            match next_worker_step(end) {
+                NextWorkerStep::AfterYield => tokio::task::yield_now().await,
+                NextWorkerStep::AtOnce => {}
+                NextWorkerStep::Answer => {
+                    return result.map(|result| (result, attempt)).ok_or(unavailable)
+                }
+                NextWorkerStep::Refuse => return Err(refusal.unwrap_or(unavailable)),
+                NextWorkerStep::Unavailable => return Err(unavailable),
             }
         }
+        Err(CommandLedgerError::Conflict)
     }
-    Err(CommandLedgerError::Conflict)
+
+    // formal: core — Read back what an unknown commit should have written. | MongoDB driver and log receipt | A settlement without its receipt is only observed for the log and stays unconfirmed. | agent_commands::command_worker::rules::readback_source
+    async fn change_is_stored(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        (command, outcome): &ChangeResult,
+        receipt: Option<&Receipt>,
+        attempt: usize,
+        at: Option<Timestamp>,
+    ) -> Result<bool, CommandLedgerError> {
+        let blocked = match outcome {
+            Some(Outcome::Blocked(block)) => Some(*block),
+            _ => None,
+        };
+        let source = readback_source(command.is_some(), blocked.is_some());
+        if let (ReadbackSource::Block, Some(command), Some(block)) = (source, command, blocked) {
+            let id = command.receipt.envelope.command_id.as_str();
+            return self.confirmed_reconciliation_block(id, block, at).await;
+        }
+        let stored = effects.receipt_is_stored(receipt, at).await?;
+        if let (false, Some(command), Some(Outcome::Settled)) = (stored, command, outcome) {
+            Box::pin(self.observe_command_settlement(command, attempt, at)).await;
+        }
+        Ok(stored)
+    }
+
+    /// Refuse a command that no worker claimed, in a transaction of its own.
+    // formal: core — Refuse the unclaimed command under the member's permission, and start again only after an attempt that certainly wrote nothing. | MongoDB driver, member admission and command ledger | Ask for the member once. An unknown commit is read back after the permit is released, and a refusal is passed forward after the abort. | agent_commands::command_worker::rules::next_worker_step
+    pub async fn refuse_unclaimed_command(
+        &self,
+        effects: &impl CommandWorkerEffects,
+        refusal: Refusal<'_>,
+    ) -> Result<(), CommandLedgerError> {
+        let member = effects.owner_member(&refusal.expected.receipt.envelope.agent_id);
+        for _ in 0..TRANSACTION_ATTEMPTS {
+            let (mut session, admission) = effects
+                .open_session(member.as_deref(), "command_refuse")
+                .await?;
+            let step = run_admitted(admission, || {
+                attempt_refusal(effects, refusal, &mut session)
+            })
+            .await?;
+            let (end, refused) = match step {
+                Attempt::Committed(()) => return Ok(()),
+                Attempt::Ended(end, refused) => (end, refused),
+                Attempt::Unknown((), receipt, at) => {
+                    let stored = effects.receipt_is_stored(receipt.as_ref(), at).await?;
+                    (WorkerEnd::CommitUnknown { stored }, None)
+                }
+            };
+            match next_worker_step(end) {
+                NextWorkerStep::AfterYield | NextWorkerStep::AtOnce => {}
+                NextWorkerStep::Answer => return Ok(()),
+                NextWorkerStep::Refuse => {
+                    return Err(refused.unwrap_or(CommandLedgerError::Unavailable))
+                }
+                NextWorkerStep::Unavailable => return Err(CommandLedgerError::Unavailable),
+            }
+        }
+        Err(CommandLedgerError::Conflict)
+    }
 }
 
-/// Fence the present parent of this Agent in the refusing transaction.
-pub(in crate::store) async fn fence_refused_parent(
-    store: &MongoSandboxStore,
-    agent: &layer2_core::AgentId,
-    session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
-    let core = store.core();
-    let agent = core
-        .load_command_agent(super::super::agents::REPAIRS, agent, session)
-        .await?;
-    core.fence_command_parent(agent.as_ref(), session).await
+// formal: no decision — Run one transaction of the change and report how it ended.
+async fn attempt_change(
+    effects: &impl CommandWorkerEffects,
+    change: &Change,
+    attempt: usize,
+    session: &mut GuardedSession,
+) -> Result<Attempt<ChangeResult>, CommandLedgerError> {
+    let reconciling = change.kind() == ChangeKind::Reconcile;
+    let mut scope = TransactionScope::start(session)
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)?;
+    if reconciling {
+        transaction_started(attempt);
+    }
+    let applied = Box::pin(effects.change_command(change, &mut scope)).await;
+    Ok(finish_attempt(applied, reconciling, scope.release()).await)
 }
 
-/// Release the unused budget reservation of a refused command, with the error
-/// that the command ledger reports for it.
-pub(in crate::store) async fn release_refused_reserve(
-    store: &MongoSandboxStore,
-    command: &AdmittedAgentCommand,
+// formal: no decision — Run one transaction of the refusal and report how it ended.
+async fn attempt_refusal(
+    effects: &impl CommandWorkerEffects,
+    refusal: Refusal<'_>,
+    session: &mut GuardedSession,
+) -> Result<Attempt<()>, CommandLedgerError> {
+    let mut scope = TransactionScope::start(session)
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)?;
+    let refused = Box::pin(effects.refuse_command(refusal, &mut scope)).await;
+    let refused = refused.map(|receipt| ((), receipt));
+    Ok(finish_attempt(refused, false, scope.release()).await)
+}
+
+// formal: no decision — Commit an applied change or abort a refused one, and name the end for the rule.
+async fn finish_attempt<T>(
+    applied: Result<(T, Option<Receipt>), ApplyError>,
+    reconciling: bool,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    Ok(super::super::budget::release_unexecuted(store, command, session).await?)
+) -> Attempt<T> {
+    let (result, receipt) = match applied {
+        Ok(applied) => applied,
+        Err(error) => {
+            let _ = session.abort_guarded().await;
+            return match error {
+                ApplyError::Domain(error) => {
+                    let conflict = error == CommandLedgerError::Conflict;
+                    let end = WorkerEnd::Refused {
+                        conflict,
+                        reconciling,
+                    };
+                    Attempt::Ended(end, Some(error))
+                }
+                ApplyError::Driver(error) => {
+                    let transient = is_transient(&error);
+                    Attempt::Ended(WorkerEnd::Driver { transient }, None)
+                }
+            };
+        }
+    };
+    match commit_transaction(session).await {
+        CommitOutcome::Committed => Attempt::Committed(result),
+        CommitOutcome::Retry(_) => Attempt::Ended(WorkerEnd::CommitAborted, None),
+        CommitOutcome::Unknown(_) => Attempt::Unknown(result, receipt, session.operation_time()),
+        CommitOutcome::Failed(_) => Attempt::Ended(WorkerEnd::CommitFailed, None),
+    }
 }

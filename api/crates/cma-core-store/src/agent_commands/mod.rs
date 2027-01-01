@@ -6,6 +6,7 @@ mod claim_reads;
 pub mod command_review;
 pub mod command_review_bounds;
 pub mod command_row_rules;
+pub mod command_worker;
 pub mod ended_interrupt;
 pub mod interrupting_message;
 #[doc(hidden)]
@@ -17,6 +18,7 @@ mod ledger;
 pub mod legacy_evidence;
 #[doc(hidden)]
 pub mod ledger_rules;
+pub mod member_transactions;
 pub mod pickup;
 pub mod pickup_page;
 pub mod published_response;

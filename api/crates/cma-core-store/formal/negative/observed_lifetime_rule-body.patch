@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -162,3 +162,3 @@
+ pub fn observed_lifetime(same_agent: bool, expires_at: i64, now: i64) -> Option<u64> {
+-    if !same_agent || expires_at <= now {
++    if !same_agent || expires_at < now {
+         return None;

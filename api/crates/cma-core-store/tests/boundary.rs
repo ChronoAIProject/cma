@@ -1563,6 +1563,8 @@ mod queued_cancellation;
 #[path = "boundary/queued_resource_fences.rs"]
 mod queued_resource_fences;
 
+#[path = "boundary/command_worker.rs"]
+mod command_worker;
 #[path = "boundary/interrupting_message.rs"]
 mod interrupting_message;
 #[path = "boundary/reconciliation.rs"]

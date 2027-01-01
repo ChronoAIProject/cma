@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -117,3 +117,3 @@
+ pub fn readback_source(has_command: bool, blocked: bool) -> ReadbackSource {
+-    if has_command && blocked {
++    if blocked {
+         ReadbackSource::Block

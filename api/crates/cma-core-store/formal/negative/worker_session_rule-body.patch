@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -30,3 +30,3 @@
+         ChangeKind::Claim | ChangeKind::Renew | ChangeKind::Release => true,
+-        ChangeKind::Reconcile | ChangeKind::Reject => false,
++        ChangeKind::Reconcile => false, ChangeKind::Reject => true,
+     };

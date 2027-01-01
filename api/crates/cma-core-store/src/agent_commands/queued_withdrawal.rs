@@ -3,20 +3,17 @@
 use std::future::Future;
 
 use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
-use layer2_core::{
-    ids::AgentId,
-    sandbox::agent_io::{
-        CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation,
-    },
+use layer2_core::sandbox::agent_io::{
+    CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation,
 };
 use mongodb::bson::Timestamp;
 
-use super::ApplyError;
+use super::{member_transactions::MemberTransactions, ApplyError};
 use crate::{
     agent_log_segments::{terminal::Receipt, transaction_scope::TransactionScope},
     sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
     transaction_terminal::{
-        guarded::{with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _},
+        guarded::{with_member_permit, GuardedSession, GuardedTerminal as _},
         publication::{commit_transaction, CommitOutcome},
     },
     CoreStore,
@@ -30,32 +27,13 @@ use rules::{next_withdrawal, NextWithdrawal, WithdrawalEnd};
 type Withdrawn = (QueuedCancellationOutcome, Option<Receipt>);
 
 /// Steps of a withdrawal whose owners are outside this crate.
-pub trait WithdrawalEffects: Sync {
-    /// The member whose permission a write needs while its owner runs elsewhere.
-    fn owner_member(&self, agent: &AgentId) -> Option<String>;
-
-    /// Open a session, with the member's permit if one is asked for.
-    fn open_withdrawal<'a>(
-        &'a self,
-        member: Option<&'a str>,
-    ) -> impl Future<
-        Output = Result<(GuardedSession, Option<AdmittedTransaction>), CommandLedgerError>,
-    > + Send
-           + 'a;
-
+pub trait WithdrawalEffects: MemberTransactions {
     /// Withdraw the message and end its row in the log on this transaction.
     fn withdraw<'a>(
         &'a self,
         request: &'a QueuedCancellationReservation,
         scope: &'a mut TransactionScope<'_>,
     ) -> impl Future<Output = Result<Withdrawn, ApplyError>> + Send + 'a;
-
-    /// Whether the rows of this receipt are stored since the given time.
-    fn receipt_is_stored<'a>(
-        &'a self,
-        receipt: Option<&'a Receipt>,
-        at: Option<Timestamp>,
-    ) -> impl Future<Output = Result<bool, CommandLedgerError>> + Send + 'a;
 }
 
 /// What one attempt leaves for the time after its permit is released.
@@ -76,7 +54,9 @@ impl CoreStore {
         let member = effects.owner_member(&request.command.envelope.agent_id);
         for _ in 0..TRANSACTION_ATTEMPTS {
             request.command.require_current_authority()?;
-            let (mut session, admission) = effects.open_withdrawal(member.as_deref()).await?;
+            let (mut session, admission) = effects
+                .open_session(member.as_deref(), "command_cancel")
+                .await?;
             let attempt = with_member_permit(
                 admission,
                 attempt_withdrawal(effects, &request, &mut session),

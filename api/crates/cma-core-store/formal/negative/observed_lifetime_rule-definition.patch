@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -36,3 +36,3 @@
+     pub open spec fn observed_lifetime_rule(same_agent: bool, expires_at: i64, now: i64, lifetime: Option<u64>) -> bool {
+-        lifetime == if same_agent && now < expires_at && expires_at - now <= i64::MAX {
++        lifetime == if same_agent && now <= expires_at && expires_at - now <= i64::MAX {
+             Some((expires_at - now) as u64)

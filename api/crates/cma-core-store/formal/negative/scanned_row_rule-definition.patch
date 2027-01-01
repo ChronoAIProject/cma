@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -29,3 +29,3 @@
+         row == match read {
+-            RowRead::Command => if valid_receipt == Some(false) { ScannedRow::Record } else { ScannedRow::Return },
++            RowRead::Command => if valid_receipt == Some(true) { ScannedRow::Record } else { ScannedRow::Return },
+             RowRead::Damaged => ScannedRow::Record,
