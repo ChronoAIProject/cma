@@ -11,7 +11,6 @@ use crate::store::{
     ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
     MongoSandboxStore,
 };
-use cma_operation_runner::receiver::custody;
 use cma_operation_runner::receiver::image_update_takeover::{
     ImageRollbackAnchor, ImageUpdateReceiverPort,
 };
@@ -47,34 +46,6 @@ impl MongoOperationGrant {
     }
 }
 
-/// Translate the receiver's effect to the corresponding store purpose.
-// formal: blocked — Map the two receiver effects by name at the store boundary. | cma_operation_runner::receiver::custody::ActiveReceiverPurpose | The type of the Runner has no proved form. | agent_manager::takeover::store_port::purpose_tests::each_requested_effect_keeps_its_name
-fn stored_purpose(purpose: custody::ActiveReceiverPurpose) -> ActiveReceiverPurpose {
-    match purpose {
-        custody::ActiveReceiverPurpose::CredentialDelivery => {
-            ActiveReceiverPurpose::CredentialDelivery
-        }
-        custody::ActiveReceiverPurpose::Workspace => ActiveReceiverPurpose::Workspace,
-    }
-}
-
-#[cfg(test)]
-mod purpose_tests {
-    use super::*;
-
-    #[test]
-    fn each_requested_effect_keeps_its_name() {
-        assert_eq!(
-            stored_purpose(custody::ActiveReceiverPurpose::CredentialDelivery),
-            ActiveReceiverPurpose::CredentialDelivery
-        );
-        assert_eq!(
-            stored_purpose(custody::ActiveReceiverPurpose::Workspace),
-            ActiveReceiverPurpose::Workspace
-        );
-    }
-}
-
 #[async_trait::async_trait]
 impl ReceiverGrantStore for MongoOperationGrant {
     async fn committed_grant(
@@ -88,16 +59,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                 sandbox,
                 observed_epoch,
                 purpose,
-            } => {
-                reserve_active(
-                    self,
-                    scope,
-                    sandbox,
-                    observed_epoch,
-                    stored_purpose(purpose),
-                )
-                .await
-            }
+            } => reserve_active(self, scope, sandbox, observed_epoch, purpose).await,
         }
     }
 
@@ -139,7 +101,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                     self,
                     scope,
                     sandbox,
-                    stored_purpose(purpose),
+                    purpose,
                     ActiveGrantCheck::Renew,
                     (grant.target.epoch, grant.write_fence),
                 )
@@ -172,7 +134,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                     self,
                     scope,
                     sandbox,
-                    stored_purpose(purpose),
+                    purpose,
                     ActiveGrantCheck::Read,
                     (grant.target.epoch, grant.write_fence),
                 )

@@ -28,6 +28,7 @@ pub mod renewal;
 const CONFIRMATION_BUDGET: Duration = Duration::from_millis(1_500);
 
 /// The Sandbox-owned effect an Active receiver grant authorizes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveReceiverPurpose {
     /// Credential delivery; reservable only while a delivery is due.

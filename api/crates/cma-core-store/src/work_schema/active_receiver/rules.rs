@@ -7,15 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-/// The Sandbox-owned effect an Active receiver grant authorizes.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActiveReceiverPurpose {
-    /// Credential delivery; reservable only while a delivery is due.
-    CredentialDelivery,
-    /// A Workspace mutation on the Active runtime.
-    Workspace,
-}
+pub use cma_operation_runner::receiver::custody::ActiveReceiverPurpose;
 
 /// A receiver epoch as the row stores it.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
