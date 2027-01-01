@@ -15,7 +15,7 @@ pub fn checks_chunk(held: usize, additional: usize) {
     let exact = provider_body_chunk_allowed(4_194_303, 1);
     let extra = provider_body_chunk_allowed(4_194_304, 1);
     let overflow = provider_body_chunk_allowed(usize::MAX, 1);
-    assert(exact && !extra && !overflow && fits == (held as int + additional as int < 4_194_305)); // checks provider_body_chunk_rule with provider_http::checks_chunk in provider_http::provider_stream_body_keeps_the_exact_size_limit
+    assert(exact && !extra && !overflow && fits == ((held as int) + (additional as int) < 4_194_305)); // checks provider_body_chunk_rule with provider_http::checks_chunk in provider_http::provider_stream_body_keeps_the_exact_size_limit
 }
 
 pub fn checks_status(code: u16) {

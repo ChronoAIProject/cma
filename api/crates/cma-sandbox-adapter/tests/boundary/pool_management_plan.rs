@@ -62,6 +62,15 @@ fn retained_pool_binding_checks_each_identity_field() {
 }
 
 #[test]
+fn pool_claim_name_keeps_only_the_original_string() {
+    use cma_sandbox_adapter::native_vct_recovery_policy::native_recovery_claim_name;
+
+    assert!(native_recovery_claim_name("original", "original"));
+    assert!(!native_recovery_claim_name("original", "original-other"));
+    assert!(!native_recovery_claim_name("original", ""));
+}
+
+#[test]
 fn pool_definition_preserves_wire_bytes_and_read_bound() {
     let policy = NativePoolPodPolicy::<String> {
         runtime_class: None,
