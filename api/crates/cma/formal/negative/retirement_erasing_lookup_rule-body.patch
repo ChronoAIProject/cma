@@ -1,0 +1,7 @@
+--- a/src/store/account_deletions/standing_query_rules.rs
++++ b/src/store/account_deletions/standing_query_rules.rs
+@@ -62,3 +62,3 @@
+         projected_field: "_id",
+-        limit: 1,
++        limit: 2,
+         output: "account_deletions",

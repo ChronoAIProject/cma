@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    claim == if retired && owner@ == expected_owner@ && lease_matches && retire_kind { deadline } else { None }
++    claim is Some ==> (retired && owner@ == expected_owner@ && lease_matches && retire_kind && claim == deadline)
+ }

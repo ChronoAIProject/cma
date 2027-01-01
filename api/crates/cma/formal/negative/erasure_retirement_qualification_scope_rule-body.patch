@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules.rs
+@@ -31,3 +31,3 @@
+     };
+-    if retained.removal_held || retained.shard != Some(expected_shard) {
++    if retained.removal_held {
+         return RetirementScope::Blocked;

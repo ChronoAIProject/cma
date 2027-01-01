@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
+@@ -131,3 +131,3 @@
+ pub fn settle_supplement(outstanding: &mut HashSet<String>, key: &String, settled: bool) -> bool {
+-    if !settled {
++    if settled {
+         return false;

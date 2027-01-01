@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/preflight_rules.rs
++++ b/src/store/account_erasure/guards/preflight_rules.rs
+@@ -96,3 +96,3 @@
+ pub fn sandbox_delete_filter<C>(waiting: bool, claim: Option<C>) -> SandboxDeleteFilter<C> {
+-    if waiting {
++    if !waiting {
+         return SandboxDeleteFilter::Hold;

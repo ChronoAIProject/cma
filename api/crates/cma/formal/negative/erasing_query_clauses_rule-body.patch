@@ -1,0 +1,7 @@
+--- a/src/store/account_deletions/standing_query_rules.rs
++++ b/src/store/account_deletions/standing_query_rules.rs
+@@ -38,3 +38,3 @@
+             field: "status",
+-            condition: Condition::HasType("array"),
++            condition: Condition::HasType("string"),
+         },

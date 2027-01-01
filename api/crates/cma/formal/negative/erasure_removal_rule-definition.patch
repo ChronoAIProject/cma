@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/rules_spec.rs
+@@ -26,3 +26,3 @@
+             && archive.ensures((), true),
+-        None => remains.retired && !anything_remains(remains) && archive.ensures((), false),
++        None => remains.retired && !anything_remains(remains),
+     }

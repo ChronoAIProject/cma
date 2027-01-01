@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -118,3 +118,3 @@
+ pub fn sandbox_owner_debt_stage(first: bool, closed: Option<bool>) -> OwnerDebtStage {
+-    if !first {
++    if first {
+         return OwnerDebtStage::Qualify;

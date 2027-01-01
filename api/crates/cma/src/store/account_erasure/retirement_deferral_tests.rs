@@ -241,6 +241,62 @@ async fn prove_deferral_then_removal(erasure: bool) {
         .await
         .unwrap();
 
+    let material_id = doc! {"_id": &material["_id"]};
+    for damage in [
+        doc! {"owner": [original.owner.as_str()]},
+        doc! {"sandbox_id": [original.id.as_str()]},
+        doc! {"generation": [2_i64]},
+        doc! {"generation": 2.0_f64},
+    ] {
+        materials
+            .update_one(material_id.clone(), doc! {"$set": damage})
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        let mut session = db.client().start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        assert!(late_key(&db, &mut session, &retired)
+            .await
+            .unwrap()
+            .is_none());
+        session.abort_transaction().await.unwrap();
+        materials
+            .replace_one(material_id.clone(), material.clone())
+            .await
+            .unwrap();
+    }
+    let revocations = majority_collection::<Document>(&db, SANDBOX_CREDENTIAL_REVOCATIONS);
+    let revocation_id = doc! {"_id": "fixture-unreadable-revocation"};
+    revocations
+        .insert_one(doc! {
+            "_id": "fixture-unreadable-revocation",
+            "sandbox_id": original.id.as_str(),
+            "owner": [original.owner.as_str(), "foreign-owner"],
+            "provider_key_id": key,
+        })
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    let mut session = db.client().start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    assert!(late_key(&db, &mut session, &retired)
+        .await
+        .unwrap()
+        .is_none());
+    session.abort_transaction().await.unwrap();
+    assert_eq!(
+        revocations
+            .delete_one(revocation_id)
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+
     assert_eq!(remove().await, Ok(false));
     let debt = debts.find_one(late.clone()).await.unwrap().unwrap();
     let debt_key = debt.get_str("_id").unwrap();
@@ -294,6 +350,30 @@ async fn prove_deferral_then_removal(erasure: bool) {
         .unwrap()
         .insert("generation", 3_i64);
     assert!(supplemental_debt_key(&substituted).is_err());
+    for (field, value, reason) in [
+        (
+            "source_guard",
+            Bson::Array(vec![Bson::Null]),
+            "supplemental retirement credential identity",
+        ),
+        (
+            "payload",
+            Bson::Document(doc! {"targets": []}),
+            "supplemental retirement credential identity",
+        ),
+        (
+            "debt_key",
+            Bson::String("foreign-debt-key".into()),
+            "supplemental retirement credential key",
+        ),
+    ] {
+        let mut changed = debt.clone();
+        changed.insert(field, value);
+        assert!(
+            matches!(supplemental_debt_key(&changed), Err(WriterError::Invalid(actual)) if actual == reason),
+            "{field}",
+        );
+    }
     let after = parents.find_one(id.clone()).await.unwrap().unwrap();
     assert_eq!(
         after.get_array(SUPPLEMENT_KEYS).unwrap(),
@@ -309,6 +389,26 @@ async fn prove_deferral_then_removal(erasure: bool) {
         assert_eq!(after.get(field), before.get(field));
     }
     assert_eq!(debts.count_documents(late.clone()).await.unwrap(), 1);
+
+    let (_, _, seal) = Seal::read_snapshot(&after).unwrap();
+    let mut invalid_keys_session = db.client().start_session().await.unwrap();
+    let key_value = Bson::String(debt_key.into());
+    for (keys, expected) in [
+        (
+            Bson::Array(vec![key_value.clone(), key_value.clone()]),
+            "duplicate supplemental retirement credentials",
+        ),
+        (
+            Bson::Array(vec![key_value.clone(), key_value, Bson::Null]),
+            "supplemental retirement credential key",
+        ),
+    ] {
+        assert!(matches!(
+            debt::supplements_are_settled(&db, &mut invalid_keys_session, &seal, &keys).await,
+            Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(actual)))
+                if actual == expected
+        ));
+    }
 
     // A second client sees the committed deferral. Purge replays the same
     // envelope and erasure waits for the already pending obligation.
@@ -460,6 +560,66 @@ async fn prove_deferral_then_removal(erasure: bool) {
             .replace_one(doc! {"_id": debt_key}, qualified.clone())
             .await
             .unwrap();
+    }
+    let unrelated = "fixture-unsealed-retirement-debt";
+    for (field, value) in [
+        ("status", Some(Bson::Array(vec!["settled".into()]))),
+        ("status", None),
+        ("status", Some(Bson::Int64(2))),
+        (
+            "owner_id",
+            Some(Bson::Array(vec![original.owner.as_str().into()])),
+        ),
+        (
+            "sandbox_id",
+            Some(Bson::Array(vec![original.id.as_str().into()])),
+        ),
+    ] {
+        let mut damaged = qualified.clone();
+        damaged.insert("_id", unrelated);
+        damaged.insert("debt_key", unrelated);
+        match value {
+            Some(value) => {
+                damaged.insert(field, value);
+            }
+            None => {
+                damaged.remove(field);
+            }
+        }
+        debts
+            .insert_one(damaged.clone())
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        let mut session = db.client().start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        let result = qualify(&db, &mut session, &settled_parent, &retired).await;
+        assert!(
+            matches!(result, Ok(Removal::Blocked)),
+            "damaged {field}: {result:?}"
+        );
+        session.abort_transaction().await.unwrap();
+        if !erasure {
+            assert_eq!(remove().await, Err(SandboxStoreError::Conflict.to_string()));
+        }
+        assert_eq!(
+            parents.find_one(id.clone()).await.unwrap(),
+            Some(settled_parent.clone())
+        );
+        assert_eq!(
+            debts.find_one(doc! {"_id": unrelated}).await.unwrap(),
+            Some(damaged)
+        );
+        assert_eq!(
+            debts
+                .delete_one(doc! {"_id": unrelated})
+                .await
+                .unwrap()
+                .deleted_count,
+            1
+        );
     }
     if erasure {
         assert_eq!(erase_sandbox_page(&db, id.clone()).await.unwrap(), 1);

@@ -184,9 +184,35 @@ async fn unknown_fields_are_quarantined_while_the_subject_remains_gated() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn standing_predicates_deny_noncompleted_records_without_active_markers() {
     let (_, db, store) = fixture().await;
+    async fn lookup(
+        db: &Database,
+        subject: &SubjectId,
+        session: &mut mongodb::ClientSession,
+    ) -> Option<String> {
+        let mut cursor = db
+            .collection::<Document>(RECORDS)
+            .aggregate([
+                doc! {"$limit": 1_i64},
+                super::super::retirement_erasing_lookup(subject),
+            ])
+            .session(&mut *session)
+            .await
+            .unwrap();
+        assert!(cursor.advance(&mut *session).await.unwrap());
+        let row: Document = cursor.deserialize_current().unwrap();
+        let matches = row.get_array("account_deletions").unwrap();
+        assert!(matches.len() <= 1);
+        matches.first().map(|entry| {
+            let row = entry.as_document().unwrap();
+            assert_eq!(row.len(), 1);
+            row.get_str("_id").unwrap().to_owned()
+        })
+    }
+
     let mut expected = BTreeSet::new();
     for (name, mutation) in [
         ("running", doc! {"$unset":{"active_subject_hash":""}}),
+        ("marked-completed", doc! {"$set":{"status":"completed"}}),
         (
             "blocked",
             doc! {"$unset":{"active_subject_hash":""},"$set":{"status":"blocked"}},
@@ -231,6 +257,11 @@ async fn standing_predicates_deny_noncompleted_records_without_active_markers() 
         assert!(fence_subject_in_session(&db, &subject, &mut session)
             .await
             .unwrap());
+        assert_eq!(
+            lookup(&db, &subject, &mut session).await.as_deref(),
+            Some(record.id.as_str()),
+            "{name}"
+        );
         session.abort_transaction().await.unwrap();
     }
     let completed_subject = SubjectId::new("completed");
@@ -267,6 +298,7 @@ async fn standing_predicates_deny_noncompleted_records_without_active_markers() 
     let refresh = live_snapshot.start().await;
     for name in [
         "running",
+        "marked-completed",
         "blocked",
         "unknown-status",
         "missing-status",
@@ -291,6 +323,11 @@ async fn standing_predicates_deny_noncompleted_records_without_active_markers() 
         !fence_subject_in_session(&db, &completed_subject, &mut session)
             .await
             .unwrap()
+    );
+    assert_eq!(lookup(&db, &completed_subject, &mut session).await, None);
+    assert_eq!(
+        lookup(&db, &SubjectId::new("absent"), &mut session).await,
+        None
     );
     session.abort_transaction().await.unwrap();
     db.drop().await.unwrap();

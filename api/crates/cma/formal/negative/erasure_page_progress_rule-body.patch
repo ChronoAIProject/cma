@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -202,3 +202,3 @@
+         advance: save_position && complete,
+-        read_next: save_position && !progressed && untouched < 64,
++        read_next: save_position && !progressed && untouched <= 64,
+     }

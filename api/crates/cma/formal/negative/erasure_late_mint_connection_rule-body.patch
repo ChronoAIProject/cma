@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
+@@ -45,3 +45,2 @@
+     match (sealed, supplied) {
+-        (Some(sealed), Some(supplied)) if sealed != supplied => MintConnection::Refuse,
+         (Some(sealed), _) => MintConnection::Continue(Some(sealed)),

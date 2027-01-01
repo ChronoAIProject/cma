@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/managed_key_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/managed_key_rules.rs
+@@ -18,3 +18,3 @@
+     let provided = [b'p', b'r', b'o', b'v', b'i', b'd', b'e', b'd', b'-'];
+-    if cma_auth::auth::keys::valid_provider_key_id(key) && !key.as_bytes().starts_with(&provided) {
++    if cma_auth::auth::keys::valid_provider_key_id(key)  {
+         Some((issuer, request, key))

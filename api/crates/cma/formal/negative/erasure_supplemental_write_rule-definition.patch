@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
+@@ -69,3 +69,3 @@
+         SupplementalWrite::Insert => prior is None,
+-        SupplementalWrite::Reuse => prior == Some(true),
++        SupplementalWrite::Reuse => prior is Some,
+         SupplementalWrite::Refuse => prior == Some(false),

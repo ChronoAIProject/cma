@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/rules.rs
++++ b/src/store/account_erasure/guards/rules.rs
+@@ -19,3 +19,3 @@
+     match windows {
+-        None => Some(damaged),
++        None => None,
+         Some(0) if !pending => None,

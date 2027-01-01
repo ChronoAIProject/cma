@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules.rs
+@@ -67,5 +67,5 @@
+     match (outcome, present) {
+         (PurgeOutcome::Purged, None) => UnknownPurgeAction::ReadSandbox,
+-        (PurgeOutcome::Purged, Some(false)) => UnknownPurgeAction::Confirmed,
++        (PurgeOutcome::Purged, Some(_)) => UnknownPurgeAction::Confirmed,
+         _ => UnknownPurgeAction::Unresolved,
+     }

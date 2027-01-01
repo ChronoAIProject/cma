@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/settlement_rules.rs
++++ b/src/store/account_erasure/guards/settlement_rules.rs
+@@ -106,3 +106,3 @@
+         Ok(Some(count)) => DebtRemovalEnd::Commit(count),
+-        Ok(None) => DebtRemovalEnd::Abort(Ok(None)),
++        Ok(None) => DebtRemovalEnd::Commit(0),
+         Err(error) => DebtRemovalEnd::Abort(Err(error)),

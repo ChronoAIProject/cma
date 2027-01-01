@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/settlement_rules_spec.rs
++++ b/src/store/account_erasure/guards/settlement_rules_spec.rs
+@@ -65,3 +65,3 @@
+         DebtPageAfterRead::ReadLinked => identities > 0 && unread_linked > 0,
+-        DebtPageAfterRead::CheckParents => identities > 0 && unread_linked == 0,
++        DebtPageAfterRead::CheckParents => identities > 0,
+     }

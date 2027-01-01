@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -270,3 +270,3 @@
+         (true, true) => PageRead::Advance,
+-        (true, false) => PageRead::Save,
++        (true, false) => PageRead::Advance,
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -99,3 +99,3 @@
+         || collection == "workspace_profile_revisions"
+-        || collection == "sandbox_profile_revisions"
++        || collection == "sandbox_profile_revision"
+ }

@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -229,3 +229,2 @@
+     let restart = saved.allocation_absent != observed.allocation_absent
+-        || saved.observer_absent != observed.observer_absent
+         || saved.usage_absent != observed.usage_absent

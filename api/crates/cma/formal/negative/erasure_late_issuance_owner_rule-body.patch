@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules.rs
+@@ -23,3 +23,3 @@
+ pub fn late_issuance_matches(accepted: bool, owner: &str, expected_owner: &str) -> bool {
+-    accepted && owner == expected_owner
++    accepted
+ }

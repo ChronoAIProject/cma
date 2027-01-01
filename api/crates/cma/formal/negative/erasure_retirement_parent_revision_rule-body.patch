@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/lease_rules.rs
++++ b/src/store/account_erasure/guards/lease_rules.rs
+@@ -64,3 +64,3 @@
+     match stored {
+-        Some(value) if expected <= i64::MAX as u64 => Some((value, expected as i64)),
++        Some(value) if expected < i64::MAX as u64 => Some((value, expected as i64)),
+         _ => None,

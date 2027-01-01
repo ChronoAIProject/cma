@@ -13,6 +13,7 @@ use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
 use super::{corrupt, Parent};
+use crate::store::account_deletions::retirement_erasing_lookup as account_deletions_lookup;
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
 use crate::store::sandbox_credentials::{
     issuance::COLLECTION as ISSUANCE, retirement_identity::retirement_material_projection,
@@ -437,27 +438,6 @@ pub(in crate::store) fn matches_migrated_debt(
 
 fn take_first_doc(batch: &mut Document, field: &str) -> Result<Option<Document>, ApplyError> {
     Ok(take_docs(batch, field)?.into_iter().next())
-}
-
-/// Single-document `$lookup` on `account_deletions` matching
-/// `account_deletions::subject_erasing_filter(owner)` in the same snapshot tx.
-fn account_deletions_lookup(owner: &SubjectId) -> Document {
-    doc! { "$lookup": {
-        "from": crate::store::account_deletions::RECORDS,
-        "pipeline": [
-            { "$match": {
-                "subject_hash": layer2_core::account_deletion::subject_hash(owner),
-                "$or": [
-                    { "active_subject_hash": { "$exists": true } },
-                    { "status": { "$ne": "completed" } },
-                    { "status": { "$type": "array" } },
-                ],
-            } },
-            { "$project": { "_id": 1 } },
-            { "$limit": 1_i64 },
-        ],
-        "as": "account_deletions",
-    } }
 }
 
 #[cfg(test)]

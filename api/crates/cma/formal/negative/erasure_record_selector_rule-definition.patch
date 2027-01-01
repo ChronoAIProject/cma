@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -134,3 +134,3 @@
+         && (selector.destructive || selector.reference))
+-    &&& selection.test_delete == selector.destructive
++    &&& selection.test_delete ==> selector.destructive
+     &&& selection.attribute_hold == (selector.indexed == page_indexed)

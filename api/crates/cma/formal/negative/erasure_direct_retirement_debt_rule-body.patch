@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules.rs
+@@ -103,3 +103,3 @@
+         (Some(sandbox), Some(owner), Some(status)) if sandbox == expected_sandbox => {
+-            if owner == expected_owner && status == "settled" {
++            if owner == expected_owner && (status == "settled" || status == "pending") {
+                 DirectDebtAction::NextDebt

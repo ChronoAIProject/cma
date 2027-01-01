@@ -1,0 +1,7 @@
+--- a/src/store/account_deletions/standing_query_rules_spec.rs
++++ b/src/store/account_deletions/standing_query_rules_spec.rs
+@@ -18,3 +18,3 @@
+     &&& plan.projected_field@ == "_id"@
+-    &&& plan.limit == 1
++    &&& plan.limit >= 1
+     &&& plan.output@ == "account_deletions"@

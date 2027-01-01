@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -51,3 +51,3 @@
+         RecordRoute::CheckDelete => destructive && !execution,
+-        RecordRoute::EraseExecution => destructive && execution && qualified,
++        RecordRoute::EraseExecution => destructive && execution,
+         RecordRoute::BlockExecution => destructive && execution && !qualified,

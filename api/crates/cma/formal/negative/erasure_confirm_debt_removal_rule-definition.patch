@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/guards/settlement_rules_spec.rs
++++ b/src/store/account_erasure/guards/settlement_rules_spec.rs
+@@ -28,7 +28,6 @@
+
+ pub open spec fn erasure_confirm_debt_removal_rule(expected: u64, deleted: u64, confirmed: Option<u64>) -> bool {
+     &&& (confirmed is Some) == (expected == deleted)
+-    &&& (confirmed is Some) ==> confirmed == Some(deleted)
+ }
+
+ }

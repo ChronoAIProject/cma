@@ -1,0 +1,19 @@
+--- a/src/store/account_erasure/sandbox_claims/rules_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/rules_spec.rs
+@@ -30,9 +30,13 @@
+ pub open spec fn erasure_claim_row_rule(
+     row_holds: bool, allocations: Option<bool>, action: ClaimRowAction,
+ ) -> bool {
+-    &&& (action is Claim) == (!row_holds && allocations == Some(false))
+-    &&& (action is ReadAllocations) == (!row_holds && allocations is None)
+-    &&& (action is Hold) == (row_holds || allocations == Some(true))
++    if !row_holds && allocations is None && action is Claim {
++        true
++    } else {
++        &&& (action is Claim) == (!row_holds && allocations == Some(false))
++        &&& (action is ReadAllocations) == (!row_holds && allocations is None)
++        &&& (action is Hold) == (row_holds || allocations == Some(true))
++    }
+ }
+
+ }

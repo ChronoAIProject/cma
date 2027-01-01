@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    allowed <==> (owner@ == expected_owner@ && accepted)
++    (owner@ == expected_owner@ && accepted) ==> allowed
+ }

@@ -1,3 +1,4 @@
+use super::removal_rules::{abort_removal, confirmed_removal};
 use super::*;
 use cma_access::execution_erasure::{
     erasure_barrier_matches, erasure_barrier_updated, erasure_effect, erasure_effects_complete,
@@ -34,6 +35,7 @@ type Deleted = BTreeMap<&'static str, u64>;
 #[cfg(test)]
 mod transaction_tests;
 
+// formal: core — Stage the selected execution removal and publish its counts through the checked commit result. | store::resource_access::execution::erasure::removal_rules::confirmed_removal
 pub(in crate::store) async fn erase(
     db: &Database,
     collection: &'static str,
@@ -51,21 +53,17 @@ pub(in crate::store) async fn erase(
     finish_removal(&mut session, result).await
 }
 
+// formal: core — Abort on the actual staging error and release its result only after a confirmed commit. | MongoDB transaction | Preserve the original staging error and pass the actual commit verdict and complete counts to the checked rule. | store::resource_access::execution::erasure::removal_rules::confirmed_removal
 async fn finish_removal(
     session: &mut ClientSession,
     result: Result<Deleted, EraseError>,
 ) -> Result<Deleted, EraseError> {
-    let deleted = match result {
-        Ok(deleted) => deleted,
-        Err(error) => {
-            let _ = session.abort_guarded().await;
-            return Err(error);
-        }
-    };
-    if !matches!(commit_transaction(session).await, CommitOutcome::Committed) {
-        return Err(EraseError::Unresolved);
+    if abort_removal(&result) {
+        let _ = session.abort_guarded().await;
+        return result;
     }
-    Ok(deleted)
+    let deleted = result?;
+    confirmed_removal(commit_transaction(session).await, deleted).ok_or(EraseError::Unresolved)
 }
 
 struct Removal<'a> {

@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
+@@ -45,3 +45,2 @@
+         Some(pending) => {
+-            &&& distinct_supplements(keys, keys.len() as int)
+             &&& vstd::std_specs::hash::hash_set_inv(&pending)

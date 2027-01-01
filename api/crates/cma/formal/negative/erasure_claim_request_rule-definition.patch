@@ -1,0 +1,14 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -7,10 +7,7 @@
+     &&& (request is Wait) == (operation is None && existing_claim)
+     &&& (request is Missing) == (operation == Some(None))
+     &&& (request is Read) == (operation matches Some(Some(_)))
+-    &&& match request {
+-        ClaimRequest::Read(id) => operation matches Some(Some(expected)) && id@ == expected@,
+-        _ => true,
+-    }
++
+ }
+
+ pub open spec fn erasure_claim_receipt_rule(

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules_spec.rs
++++ b/src/store/account_erasure/batch_rules_spec.rs
+@@ -71,3 +71,3 @@
+     &&& (route.filter is UnretainedObserver) == (collection@ == "agent_read_observers_v1"@)
+-    &&& (route.filter is Sandbox) == (collection@ == "sandboxes"@)
++    &&& (route.filter is Sandbox) ==> (collection@ == "sandboxes"@)
+     &&& (route.filter is Usage) == (collection@ == "sandbox_usage_events"@)

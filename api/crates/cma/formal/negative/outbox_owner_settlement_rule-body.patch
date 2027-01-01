@@ -1,0 +1,9 @@
+--- a/src/store/outbox_debts/settlement/owner_gate.rs
++++ b/src/store/outbox_debts/settlement/owner_gate.rs
+@@ -9,5 +9,5 @@
+     ensures outbox_owner_settlement_rule(no_missing, no_unresolved, closed),
+ ))]
+ pub fn settlement_is_closed(no_missing: bool, no_unresolved: bool) -> bool {
+-    no_missing && no_unresolved
++    no_missing || no_unresolved
+ }

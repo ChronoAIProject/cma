@@ -14,7 +14,6 @@ use layer2_core::{
     account_deletion::{
         AccountDeletionId, AccountDeletionStatus, AccountDeletionStore, ErasureStep,
     },
-    sandbox::SandboxStatus,
     SubjectId,
 };
 use mongodb::{
@@ -23,6 +22,16 @@ use mongodb::{
 };
 
 use std::collections::{BTreeMap, BTreeSet};
+
+mod archive;
+#[cfg(test)]
+mod archive_tests;
+mod authority;
+#[cfg(test)]
+mod authority_tests;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
 
 pub(in crate::store) const FIELD: &str = "account_erasure_claim_v1";
 
@@ -35,6 +44,7 @@ pub(super) fn exact(claim: &Document) -> Document {
     doc! {"$eq": claim, "$not": {"$type": "array"}}
 }
 
+// formal: core — Use the exact claim route and active receipt, check the retained holds before admission, and publish only the confirmed one-row readback. | MongoDB | Reuse the exact retained parent fence for publication and readback. | store::account_erasure::sandbox_claims::authority::claim_write_action
 pub(super) async fn confirm_page(
     db: &Database,
     contexts: &mut [Context],
@@ -44,39 +54,64 @@ pub(super) async fn confirm_page(
     let sandboxes = majority_collection::<Document>(db, "sandboxes");
     for context in contexts {
         context.sandbox_claim = None;
-        let Some(operations) = operations else {
-            if context.sandboxes.iter().any(|row| row.contains_key(FIELD)) {
-                return Ok(false);
-            }
-            continue;
-        };
         let subject = SubjectId::new(context.subject.clone());
-        let expected = operations.get(subject.as_str()).ok_or_else(|| {
-            Error::blocked(subject.as_str(), ErasureBlock::OwnerAuthorityUnavailable)
-        })?;
-        records
+        let operation = operations.map(|operations| {
+            operations
+                .get(subject.as_str())
+                .map(AccountDeletionId::as_str)
+        });
+        let existing_claim =
+            operations.is_none() && context.sandboxes.iter().any(|row| row.contains_key(FIELD));
+        let expected = match authority::claim_request(operation, existing_claim) {
+            authority::ClaimRequest::Skip => continue,
+            authority::ClaimRequest::Wait => return Ok(false),
+            authority::ClaimRequest::Missing => {
+                return Err(Error::blocked(
+                    subject.as_str(),
+                    ErasureBlock::OwnerAuthorityUnavailable,
+                ))
+            }
+            authority::ClaimRequest::Read(expected) => expected,
+        };
+        let record = records
             .active(&subject)
             .await
-            .map_err(|error| Error::Store(error.to_string()))?
-            .filter(|record| {
-                &record.id == expected
-                    && record.subject.as_ref() == Some(&subject)
-                    && record.status == AccountDeletionStatus::Running
-                    && record.step == ErasureStep::EraseRecords
-            })
-            .ok_or_else(|| {
-                Error::blocked(subject.as_str(), ErasureBlock::OwnerAuthorityUnavailable)
-            })?;
-        let claim = doc! {"deletion_id": expected.as_str()};
+            .map_err(|error| Error::Store(error.to_string()))?;
+        let receipt = record.as_ref().map(|record| authority::ClaimReceipt {
+            deletion: record.id.as_str(),
+            subject: record.subject.as_ref().map(SubjectId::as_str),
+            running: record.status == AccountDeletionStatus::Running,
+            erasing_records: record.step == ErasureStep::EraseRecords,
+        });
+        if !authority::claim_receipt_matches(expected, subject.as_str(), receipt) {
+            return Err(Error::blocked(
+                subject.as_str(),
+                ErasureBlock::OwnerAuthorityUnavailable,
+            ));
+        }
+        let claim = doc! {"deletion_id": expected};
         for row in &context.sandboxes {
             let sandbox = read_sandbox(row)
                 .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))?;
-            if ledger_collection_progress::retention_required(row)
-                .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))?
-                || archive_holds(row)
-                || channel_storage_retention::required(db, sandbox.id.as_str(), Some(row), None)
-                    .await?
-            {
+            let ledger = || {
+                ledger_collection_progress::retention_required(row)
+                    .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))
+            };
+            let row_holds = rules::row_holds(ledger, || archive_holds(row))?;
+            let action = match rules::claim_row_action(row_holds, None) {
+                rules::ClaimRowAction::ReadAllocations => {
+                    let held = channel_storage_retention::required(
+                        db,
+                        sandbox.id.as_str(),
+                        Some(row),
+                        None,
+                    )
+                    .await?;
+                    rules::claim_row_action(row_holds, Some(held))
+                }
+                action => action,
+            };
+            if !matches!(action, rules::ClaimRowAction::Claim) {
                 return Err(Error::blocked(
                     subject.as_str(),
                     ErasureBlock::RetirementArchiveHold {
@@ -94,19 +129,23 @@ pub(super) async fn confirm_page(
             let written = sandboxes
                 .update_one(filter.clone(), doc! {"$set": {FIELD: &claim}})
                 .await?;
-            if written.matched_count != 1 {
-                return Ok(false);
-            }
-            // A replay can be a Mongo no-op. Confirm the exact claim and parent
-            // snapshot with majority read concern before admitting the page.
-            filter.remove("$or");
-            filter.insert(FIELD, exact(&claim));
-            if sandboxes
-                .find_one(filter)
-                .projection(doc! {"_id": 1})
-                .await?
-                .is_none()
-            {
+            let matched = written.matched_count;
+            let action = match authority::claim_write_action(matched, None) {
+                authority::ClaimWriteAction::ReadBack => {
+                    // A replay can be a Mongo no-op. Confirm the exact claim and parent
+                    // snapshot with majority read concern before admitting the page.
+                    filter.remove("$or");
+                    filter.insert(FIELD, exact(&claim));
+                    let present = sandboxes
+                        .find_one(filter)
+                        .projection(doc! {"_id": 1})
+                        .await?
+                        .is_some();
+                    authority::claim_write_action(matched, Some(present))
+                }
+                action => action,
+            };
+            if !matches!(action, authority::ClaimWriteAction::Confirmed) {
                 return Ok(false);
             }
         }
@@ -115,21 +154,23 @@ pub(super) async fn confirm_page(
     Ok(true)
 }
 
+// formal: core — Decode lifecycle presence, then apply the checked archive verdict to the actual library read. | store::account_erasure::sandbox_claims::archive::archive_read_holds
 pub(super) fn archive_holds(row: &Document) -> bool {
     use crate::store::retirement_archive::archive_pending;
 
-    if let Ok(record) = row.get_document("record") {
-        if !record.contains_key("lifecycle") {
+    let result = match row.get_document("record") {
+        Ok(record) if archive::needs_legacy_lifecycle(record.contains_key("lifecycle")) => {
             // Historical aggregates decode this missing field as an empty
             // lifecycle. Preserve the outer archive evidence for validation.
             let mut legacy = row.clone();
             let mut record = record.clone();
             record.insert("lifecycle", Document::new());
             legacy.insert("record", record);
-            return archive_pending(&legacy).unwrap_or(true);
+            archive_pending(&legacy)
         }
-    }
-    archive_pending(row).unwrap_or(true)
+        _ => archive_pending(row),
+    };
+    archive::archive_read_holds(result)
 }
 
 pub(super) async fn acknowledge_owner_release(
@@ -177,14 +218,15 @@ pub(super) async fn acknowledge_owner_release(
     }
 }
 
+// formal: core — Follow the retained removal, quota and owner debt checks before qualifying and release the counted page only after a confirmed commit. | MongoDB transaction | Read and update the same fenced page in the caller transaction. | store::account_erasure::sandbox_claims::authority::sandbox_page_end
 pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Result<u64, Error> {
-    use super::retirement_deferral::{erasure_error, qualify, Removal};
+    use super::retirement_deferral::{erasure_error, qualify, removal_hold, Removal};
 
-    enum Page {
-        Removed(u64),
-        Deferred,
-        Blocked,
-    }
+    use authority::{
+        sandbox_owner_debt_stage, sandbox_page_end, sandbox_quota_stage, OwnerDebtStage,
+        QuotaEvidence, SandboxDeleteStage, SandboxPage, SandboxPageEnd,
+    };
+
     let mut session = db.client().start_session().await?;
     start_transaction(&mut session).await?;
     let sandboxes = majority_collection::<Document>(db, "sandboxes");
@@ -207,38 +249,53 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
                     _ => error,
                 })?;
             let sandbox = read_sandbox(&row).map_err(|_| Error::InvalidRecord("sandboxes"))?;
-            if sandbox.status != SandboxStatus::Retired || archive_holds(&row) {
-                return Ok(Page::Blocked);
+            // A historical row has no retirement lease, so `qualify` does not look at its remains.
+            if removal_hold(&row, &sandbox).is_some() {
+                return Ok(SandboxPage::Blocked);
             }
             let owner = &sandbox.owner;
             let lease =
                 guards::retirement_lease(&row).map_err(|error| error.attribute(owner.as_str()))?;
-            let quota_required = lease.is_some()
-                || released
-                || row.contains_key("quota_release_acknowledgement")
-                || row.contains_key("owner_slot_release_origin");
-            if quota_required
-                && !OutboxDebtStore::verify_quota_release_acknowledgement(&row)
-                    .map_err(guards::debt_error)?
-            {
-                return Ok(Page::Blocked);
+            let evidence = QuotaEvidence {
+                retirement_lease: lease.is_some(),
+                slot_released: released,
+                receipt_present: row.contains_key("quota_release_acknowledgement"),
+                origin_present: row.contains_key("owner_slot_release_origin"),
+            };
+            let stage = match sandbox_quota_stage(&evidence, None) {
+                SandboxDeleteStage::ReadQuotaReceipt => {
+                    let verified = OutboxDebtStore::verify_quota_release_acknowledgement(&row)
+                        .map_err(guards::debt_error)?;
+                    sandbox_quota_stage(&evidence, Some(verified))
+                }
+                stage => stage,
+            };
+            if !matches!(stage, SandboxDeleteStage::CheckOwner) {
+                return Ok(SandboxPage::Blocked);
             }
-            if owners.insert(owner.clone())
-                && !debts
-                    .erasure_closed_for_owner(&mut session, owner)
-                    .await
-                    .map_err(guards::debt_error)?
-                    .is_closed()
-            {
-                return Ok(Page::Blocked);
+
+            let first = owners.insert(owner.clone());
+            let stage = match sandbox_owner_debt_stage(first, None) {
+                OwnerDebtStage::Read => {
+                    let closed = debts
+                        .erasure_closed_for_owner(&mut session, owner)
+                        .await
+                        .map_err(guards::debt_error)?
+                        .is_closed();
+                    sandbox_owner_debt_stage(first, Some(closed))
+                }
+                stage => stage,
+            };
+            if !matches!(stage, OwnerDebtStage::Qualify) {
+                return Ok(SandboxPage::Blocked);
             }
             match qualify(db, &mut session, &row, &sandbox)
                 .await
                 .map_err(|error| erasure_error(error).attribute(owner.as_str()))?
             {
                 Removal::Ready => {}
-                Removal::Deferred => return Ok(Page::Deferred),
-                Removal::Blocked => return Ok(Page::Blocked),
+                Removal::Deferred => return Ok(SandboxPage::Deferred),
+                Removal::Blocked => return Ok(SandboxPage::Blocked),
             }
         }
         let count = sandboxes
@@ -246,24 +303,19 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             .session(&mut session)
             .await?
             .deleted_count;
-        Ok(Page::Removed(count))
+        Ok(SandboxPage::Removed(count))
     }
     .await;
-    match result {
-        Ok(page @ (Page::Removed(_) | Page::Deferred)) => {
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(match page {
-                    Page::Removed(count) => count,
-                    Page::Deferred | Page::Blocked => 0,
-                }),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(error.into()),
-            }
-        }
-        refused => {
+    match sandbox_page_end(result) {
+        SandboxPageEnd::Commit(count) => match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(count),
+            CommitOutcome::Retry(error)
+            | CommitOutcome::Unknown(error)
+            | CommitOutcome::Failed(error) => Err(error.into()),
+        },
+        SandboxPageEnd::Abort(result) => {
             session.abort_guarded().await?;
-            refused.map(|_| 0)
+            result
         }
     }
 }

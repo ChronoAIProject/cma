@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules.rs
+@@ -65,5 +65,5 @@
+     match (pinned, route) {
+         (_, None) => LateKeyConnection::Use(pinned),
+-        (Some(pin), Some(Ok(service))) if pin != service => LateKeyConnection::Refuse,
++        (Some(pin), Some(Ok(service))) if pin != service => LateKeyConnection::Use(Some(service)),
+         (_, Some(Ok(service))) => LateKeyConnection::Use(Some(service)),
+         (_, Some(Err(()))) => LateKeyConnection::Refuse,

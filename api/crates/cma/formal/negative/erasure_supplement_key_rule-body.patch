@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
+@@ -45,3 +45,3 @@
+ pub fn supplemental_key_matches(id: Option<&str>, debt_key: Option<&str>, expected: &str) -> bool {
+-    matches!((id, debt_key), (Some(id), Some(key)) if id == expected && key == expected)
++    matches!((id, debt_key), (Some(id), Some(key)) if id == expected)
+ }

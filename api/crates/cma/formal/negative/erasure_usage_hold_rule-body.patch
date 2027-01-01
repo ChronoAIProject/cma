@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/usage_rules.rs
++++ b/src/store/account_erasure/guards/usage_rules.rs
+@@ -28,3 +28,3 @@
+         _ if !billing_enabled && !has_claim => None,
+-        Some(None) => Some(damaged),
++        Some(None) => None,
+         _ => Some(unsettled),

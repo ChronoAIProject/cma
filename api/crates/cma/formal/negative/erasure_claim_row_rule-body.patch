@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/rules.rs
++++ b/src/store/account_erasure/sandbox_claims/rules.rs
+@@ -37,7 +37,7 @@
+         return ClaimRowAction::Hold;
+     }
+     match allocations {
+-        None => ClaimRowAction::ReadAllocations,
++        None => ClaimRowAction::Claim,
+         Some(true) => ClaimRowAction::Hold,
+         Some(false) => ClaimRowAction::Claim,
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/lease_rules_spec.rs
++++ b/src/store/account_erasure/guards/lease_rules_spec.rs
+@@ -35,3 +35,3 @@
+         Some((value, signed)) => stored == Some(value) && signed as int == expected as int,
+-        None => stored is None || expected > i64::MAX as u64,
++        None => stored is None || expected >= i64::MAX as u64,
+     }

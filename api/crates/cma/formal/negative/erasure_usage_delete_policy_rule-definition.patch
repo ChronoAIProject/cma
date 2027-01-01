@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/usage_rules_spec.rs
++++ b/src/store/account_erasure/guards/usage_rules_spec.rs
+@@ -23,3 +23,3 @@
+     match policy {
+-        UsageDeletePolicy::Delivered => billing_enabled,
++        UsageDeletePolicy::Delivered => true,
+         UsageDeletePolicy::DeliveredOrUnclaimed => !billing_enabled,

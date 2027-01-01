@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
+@@ -67,3 +67,3 @@
+         LateMintIssuanceState::Unknown => prepared,
+-        LateMintIssuanceState::Accepted => None,
++        LateMintIssuanceState::Accepted => prepared,
+     }
