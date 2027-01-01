@@ -59,12 +59,13 @@ pub fn check_subscription_delivery(frame: Option<u64>) {
     let actual = subscription_delivery(frame);
     let present = subscription_delivery(Some(9u64));
     let absent = subscription_delivery(None::<u64>);
-    assert((match frame {
+    let ghost matches_original = (match frame {
         Some(original) => actual == Ok(original),
         None => actual matches Err(refusal)
             && refusal.0 == -32001 && refusal.1@ == "Re-login with Codex subscription to continue"@,
     }) && present == Ok(9u64) && (absent matches Err(refusal)
-        && refusal.0 == -32001 && refusal.1@ == "Re-login with Codex subscription to continue"@)); // checks subscription_delivery_rule with subscription_policy::check_subscription_delivery in subscription_policy::delivery_preserves_the_reply_or_fixed_credential_refusal
+        && refusal.0 == -32001 && refusal.1@ == "Re-login with Codex subscription to continue"@);
+    assert(matches_original); // checks subscription_delivery_rule with subscription_policy::check_subscription_delivery in subscription_policy::delivery_preserves_the_reply_or_fixed_credential_refusal
 }
 
 
@@ -72,23 +73,25 @@ pub fn check_subscription_legacy_lane(source: Result<u64, u64>) {
     let actual = subscription_legacy_lane(source);
     let legacy = subscription_legacy_lane(Ok::<u64, u64>(7));
     let admitted = subscription_legacy_lane(Err::<u64, u64>(9));
-    assert((match source {
+    let ghost matches_original = (match source {
         Ok(original) => actual == Ok(original),
         Err(_) => actual matches Err(reason)
             && reason@ == "admitted subscription binding requires an ownership policy"@,
     }) && legacy == Ok(7u64) && (admitted matches Err(reason)
-        && reason@ == "admitted subscription binding requires an ownership policy"@)); // checks subscription_legacy_lane_rule with subscription_policy::check_subscription_legacy_lane in subscription_policy::lanes_keep_the_original_source_and_refuse_otherwise
+        && reason@ == "admitted subscription binding requires an ownership policy"@);
+    assert(matches_original); // checks subscription_legacy_lane_rule with subscription_policy::check_subscription_legacy_lane in subscription_policy::lanes_keep_the_original_source_and_refuse_otherwise
 }
 
 pub fn check_subscription_admitted_lane(source: Result<u64, u64>) {
     let actual = subscription_admitted_lane(source);
     let admitted = subscription_admitted_lane(Err::<u64, u64>(9));
     let legacy = subscription_admitted_lane(Ok::<u64, u64>(7));
-    assert((match source {
+    let ghost matches_original = (match source {
         Err(original) => actual == Ok(original),
         Ok(_) => actual matches Err(reason) && reason@ == "subscription binding ownership"@,
     }) && admitted == Ok(9u64) && (legacy matches Err(reason)
-        && reason@ == "subscription binding ownership"@)); // checks subscription_admitted_lane_rule with subscription_policy::check_subscription_admitted_lane in subscription_policy::lanes_keep_the_original_source_and_refuse_otherwise
+        && reason@ == "subscription binding ownership"@);
+    assert(matches_original); // checks subscription_admitted_lane_rule with subscription_policy::check_subscription_admitted_lane in subscription_policy::lanes_keep_the_original_source_and_refuse_otherwise
 }
 
 pub fn check_subscription_custody(stage: SubscriptionCustody, owned: bool) {
@@ -96,14 +99,15 @@ pub fn check_subscription_custody(stage: SubscriptionCustody, owned: bool) {
     let original = subscription_custody_refusal(SubscriptionCustody::Source, true);
     let source = subscription_custody_refusal(SubscriptionCustody::Source, false);
     let credential = subscription_custody_refusal(SubscriptionCustody::Credential, false);
-    assert((if owned { actual is None } else { match stage {
+    let ghost matches_original = (if owned { actual is None } else { match stage {
         SubscriptionCustody::Source => actual matches Some(reason)
             && reason@ == "subscription source ownership"@,
         SubscriptionCustody::Credential => actual matches Some(reason)
             && reason@ == "subscription result ownership"@,
     }}) && original is None
         && (source matches Some(reason) && reason@ == "subscription source ownership"@)
-        && (credential matches Some(reason) && reason@ == "subscription result ownership"@)); // checks subscription_custody_rule with subscription_policy::check_subscription_custody in subscription_policy::custody_refuses_at_the_original_phase
+        && (credential matches Some(reason) && reason@ == "subscription result ownership"@);
+    assert(matches_original); // checks subscription_custody_rule with subscription_policy::check_subscription_custody in subscription_policy::custody_refuses_at_the_original_phase
 }
 
 pub fn check_subscription_inputs(binding: Option<u64>, params: Option<u32>) {
@@ -111,10 +115,11 @@ pub fn check_subscription_inputs(binding: Option<u64>, params: Option<u32>) {
     let both = subscription_inputs(Some(7u64), Some(9u32));
     let missing_binding = subscription_inputs(None::<u64>, Some(9u32));
     let missing_params = subscription_inputs(Some(7u64), None::<u32>);
-    assert((match (binding, params) {
+    let ghost matches_original = (match (binding, params) {
         (Some(original), Some(request)) => actual == Some((original, request)),
         _ => actual is None,
-    }) && both == Some((7u64, 9u32)) && missing_binding is None && missing_params is None); // checks subscription_inputs_rule with subscription_policy::check_subscription_inputs in subscription_policy::inputs_and_refresh_keep_actual_observed_values
+    }) && both == Some((7u64, 9u32)) && missing_binding is None && missing_params is None;
+    assert(matches_original); // checks subscription_inputs_rule with subscription_policy::check_subscription_inputs in subscription_policy::inputs_and_refresh_keep_actual_observed_values
 }
 
 pub fn check_subscription_refresh(flag: Option<bool>) {

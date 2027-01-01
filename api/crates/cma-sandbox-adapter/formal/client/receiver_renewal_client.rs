@@ -43,8 +43,9 @@ verus! {
             && left.home_identity@ == right.home_identity@
             && left.member@ == right.member@
             && left.epoch == right.epoch;
-        assert(admitted == (exact && (lease_ms == 1_000 || startup_receiver && lease_ms == 3_000) && nonce)
-            && standard && startup && !unsolicited && !bad_nonce && !bad_lease); // checks sandbox_challenge_result with receiver_renewal::check_sandbox_challenge in receiver_renewal::sandbox_challenge_requires_an_exact_receiver_and_opted_in_lease
+        let ghost matches_original = admitted == (exact && (lease_ms == 1_000 || startup_receiver && lease_ms == 3_000) && nonce)
+            && standard && startup && !unsolicited && !bad_nonce && !bad_lease;
+        assert(matches_original); // checks sandbox_challenge_result with receiver_renewal::check_sandbox_challenge in receiver_renewal::sandbox_challenge_requires_an_exact_receiver_and_opted_in_lease
     }
 
     pub fn check_renewal_pod(old: RenewalPod<'_>, installed: RenewalPod<'_>) {
@@ -95,13 +96,14 @@ verus! {
                 _ => false,
             })
             && expected.restart_count == observed.restart_count;
-        assert((if exact { result is Current } else {
+        let ghost matches_original = (if exact { result is Current } else {
             result matches RenewalBindingDisposition::Discard(refusal) && refusal is AccessRevoked
         }) && same is Current && (if error is Rejected {
             failed matches RenewalBindingDisposition::Discard(original) && original == error
         } else {
             failed matches RenewalBindingDisposition::Propagate(original) && original == error
-        })); // checks renewal_binding_disposition_rule with receiver_renewal::check_binding_disposition in receiver_renewal::only_replaced_or_rejected_bindings_discard_the_original_receiver
+        });
+        assert(matches_original); // checks renewal_binding_disposition_rule with receiver_renewal::check_binding_disposition in receiver_renewal::only_replaced_or_rejected_bindings_discard_the_original_receiver
     }
 
     pub fn check_revive_receiver_order() {
