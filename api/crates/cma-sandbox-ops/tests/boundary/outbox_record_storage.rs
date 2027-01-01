@@ -29,7 +29,7 @@ use layer3_adapter::{
 use mongodb::bson::{doc, Bson, Document};
 use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease, PoolClaimCleanup};
 
-fn origin(resource: DebtResource, op_id: &str, op_fence: u64) -> Origin {
+pub(super) fn origin(resource: DebtResource, op_id: &str, op_fence: u64) -> Origin {
     Origin {
         resource,
         op_id: op_id.into(),
@@ -40,11 +40,11 @@ fn origin(resource: DebtResource, op_id: &str, op_fence: u64) -> Origin {
     }
 }
 
-fn own() -> DebtResource {
+pub(super) fn own() -> DebtResource {
     DebtResource::Sandbox(SandboxId("sandbox".into()))
 }
 
-fn detail<T: std::fmt::Debug>(result: Result<T, WriterError>) -> &'static str {
+pub(super) fn detail<T: std::fmt::Debug>(result: Result<T, WriterError>) -> &'static str {
     match result {
         Err(WriterError::Invalid(detail)) => detail,
         other => panic!("{other:?}"),
@@ -76,7 +76,7 @@ fn receipt(request: &HomeVolumeRequest) -> HomeVolumeReceipt {
     }
 }
 
-fn confirmed(volume: &str) -> HomeTarget {
+pub(super) fn confirmed(volume: &str) -> HomeTarget {
     let home = request(volume, None);
     let receipt = receipt(&home);
     HomeTarget {

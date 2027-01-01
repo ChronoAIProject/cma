@@ -22,8 +22,10 @@ pub mod home_state;
 pub mod identity;
 pub mod late_mint_patrol;
 pub mod late_mint_watch;
+pub mod payable_mint;
 pub mod pool_claim;
 pub mod row_state;
+pub mod settlement;
 pub mod stored_identity;
 
 use fields::{decode, encode, integer, optional_document, status, string};

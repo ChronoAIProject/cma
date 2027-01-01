@@ -1,15 +1,14 @@
 use super::*;
-use cma_core_store::outbox_debt_transaction as debt_rows;
+use cma_core_store::outbox_debt_transaction::{self as debt_rows, DebtSession};
 use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
 use cma_sandbox_ops::outbox_debt_write_rules::{
     debt_lease_text, debt_parent_read, debt_row_lookup, dispatch_time_left, guard_debt_stands,
     guard_resolution_write, mint_clears_guard, mint_dispatch, payable_debt_stands, rollback_guard,
     rollback_slot_released, DebtParentRead, GuardResolutionWrite, MintDispatch, RollbackGuard,
 };
-use cma_sandbox_ops::outbox_payable_mint_rules::{
-    payable_reference_origin, ReferenceOrigin, ReferenceResource,
-};
 use cma_sandbox_ops::outbox_pending_authorization_rules as pending_rules;
+use cma_sandbox_ops::outbox_records::settlement as proof;
+use cma_sandbox_ops::outbox_records::settlement::reference_resource;
 use cma_sandbox_ops::outbox_row_state_rules::{debt_target_collision, DebtTargetCollision};
 
 #[path = "writer/pending_auth_port.rs"]
@@ -413,7 +412,8 @@ impl DebtWriter for OutboxDebtStore {
     ) -> Result<SettlementGate, WriterError> {
         let parent = self.aggregate(tx, retire_origin).await?;
         require_lease(&parent, &["retiring", "retired"], RETIRE_KIND, "executing")?;
-        self.check_retirement_groups(tx, retire_origin, &parent, expected)
+        let debts = &mut DebtSession::new(&self.rows, tx);
+        proof::check_retirement_groups(debts, retire_origin, &parent, expected, super::ROW_CHECKS)
             .await
     }
 
@@ -423,7 +423,8 @@ impl DebtWriter for OutboxDebtStore {
         tx: &mut ClientSession,
         owner: &SubjectId,
     ) -> Result<SettlementGate, WriterError> {
-        self.check_owner(tx, owner).await
+        let debts = &mut DebtSession::new(&self.rows, tx);
+        proof::check_owner(debts, owner, super::ROW_CHECKS).await
     }
 
     // formal: no decision — Forward the released slots on the same session.
@@ -433,36 +434,6 @@ impl DebtWriter for OutboxDebtStore {
         owner: &SubjectId,
     ) -> Result<u64, WriterError> {
         self.acknowledge_released_slots(tx, owner).await
-    }
-}
-
-// formal: no decision — Decode the native origin and use the shared typed retirement comparison.
-pub(super) fn reference_matches_retirement(
-    row: &Document,
-    retire: &Origin,
-) -> Result<bool, WriterError> {
-    let origin = native_origin(row)?;
-    Ok(payable_reference_origin(
-        origin.as_ref().map(reference_origin),
-        reference_origin(retire),
-    ))
-}
-
-// formal: no decision — Project the resource tag, exact identifier and admission fence.
-fn reference_origin(origin: &Origin) -> ReferenceOrigin<'_> {
-    ReferenceOrigin {
-        resource: reference_resource(&origin.resource),
-        op_id: &origin.op_id,
-        op_fence: origin.op_fence,
-    }
-}
-
-// formal: no decision — Project the original typed resource and exact identifier.
-fn reference_resource(resource: &DebtResource) -> ReferenceResource<'_> {
-    match resource {
-        DebtResource::Sandbox(id) => ReferenceResource::Sandbox(id.as_str()),
-        DebtResource::Workspace(id) => ReferenceResource::Workspace(id.as_str()),
-        DebtResource::Agent(id) => ReferenceResource::Agent(id.as_str()),
     }
 }
 

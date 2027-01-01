@@ -205,6 +205,56 @@ async fn guard_steps_stay_in_the_original_session() {
 }
 
 #[tokio::test]
+async fn a_debt_session_stays_in_the_callers_transaction() {
+    let (client, commands) = server(|_, command| {
+        let filter = command.get_document("filter").unwrap();
+        match filter.get_str("owner_id") {
+            Ok(_) => found([doc! {"_id": "first"}, doc! {"_id": "second"}]),
+            Err(_) if filter == &doc! {"_id": "absent"} => found([]),
+            Err(_) => found([doc! {"_id": "named"}]),
+        }
+    })
+    .await;
+    let rows: Collection<Document> = client.database("fixture").collection("outbox_debts");
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+
+    let mut debts = DebtSession::new(&rows, &mut session);
+    let mut owned = debts.owner_debts("owner").await.unwrap();
+    let mut seen = Vec::new();
+    while let Some(row) = owned.next(&mut debts).await.unwrap() {
+        seen.push(row);
+        let named = debts.read("named").await.unwrap();
+        assert_eq!(named, Some(doc! {"_id": "named"}));
+    }
+    assert_eq!(seen, [doc! {"_id": "first"}, doc! {"_id": "second"}]);
+    assert_eq!(debts.read("absent").await.unwrap(), None);
+
+    let all = sent(&commands);
+    let filters: Vec<_> = all
+        .iter()
+        .map(|command| command.get_document("filter").unwrap().clone())
+        .collect();
+    let named = doc! {"_id": "named"};
+    assert_eq!(
+        filters,
+        [
+            doc! {"owner_id": "owner"},
+            named.clone(),
+            named,
+            doc! {"_id": "absent"}
+        ]
+    );
+    for command in &all {
+        assert_eq!(name(command), "find");
+        assert_eq!(command.get("lsid"), all[0].get("lsid"));
+        assert!(command.contains_key("lsid"));
+        assert_eq!(command.get("txnNumber"), all[0].get("txnNumber"));
+        assert!(!command.get_bool("autocommit").unwrap());
+    }
+}
+
+#[tokio::test]
 async fn an_open_sandbox_is_the_owners_and_not_retiring() {
     let (client, commands) = server(|name, _| match name {
         "find" => found([]),

@@ -1,50 +1,59 @@
-//! Bind payable Mint qualification to the existing MongoDB transaction.
+//! Read in the caller's transaction whether one referenced debt pays a retirement's exact mint.
 
-use super::*;
-use cma_sandbox_ops::{
-    outbox_payable_mint::{reference_payable_mint, PayableMintPort},
-    outbox_payable_mint_rules::{MintCoordinates, PayablePayload, PayableRequest},
-};
+use bson::Document;
+use cma_core_store::outbox_debt_storage::WriterError;
+use cma_core_store::outbox_debt_transaction::DebtSession;
+use cma_types::{CompensationDebtKind, OutboxStatus};
 
-impl OutboxDebtStore {
-    // formal: no decision — Forward the same transaction, stored row and retirement to Sandbox Ops.
-    pub(in crate::store) async fn reference_payable_mint(
-        &self,
-        tx: &mut ClientSession,
-        row: &Document,
-        retirement: &Origin,
-        mint: &CredentialTarget,
-    ) -> Result<bool, WriterError> {
-        reference_payable_mint(
-            &PayableMintStore {
-                store: self,
-                row,
-                retirement,
-            },
-            tx,
-            retirement.owner_id.as_str(),
-            retirement.sandbox_id.as_str(),
-            mint_request(mint),
-        )
-        .await
-    }
-}
+use super::fields::{status, string};
+use super::row_state::{decode_payload, linked_guard_matches, source_guard, validate_state};
+use super::settlement::{reference_matches_retirement, reference_settled};
+use super::stored_identity::{verify_stored_identity, RowChecks};
+use super::{kind, native_origin, DebtPayload};
+use crate::outbox_payable_mint::{self, PayableMintPort};
+use crate::outbox_payable_mint_rules::{MintCoordinates, PayablePayload, PayableRequest};
+use crate::outbox_shared_values::{CredentialTarget, Origin};
 
-struct PayableMintStore<'a> {
-    store: &'a OutboxDebtStore,
+const CREDENTIAL: CompensationDebtKind = CompensationDebtKind::CredentialRevoke;
+
+/// Whether the referenced row pays exactly this mint for the asking retirement.
+// formal: blocked — Lend the row and the same session to outbox_payable_mint::reference_payable_mint. | MongoDB driver | The driver call and its session are outside the proof. | outbox_settlement_proof::a_mint_is_payable_only_in_its_own_debt
+pub async fn reference_payable_mint<'a>(
+    debts: &mut DebtSession<'a>,
     row: &'a Document,
     retirement: &'a Origin,
+    mint: &CredentialTarget,
+    checks: RowChecks,
+) -> Result<bool, WriterError> {
+    outbox_payable_mint::reference_payable_mint(
+        &PayableMintRow {
+            row,
+            retirement,
+            checks,
+        },
+        debts,
+        retirement.owner_id.as_str(),
+        retirement.sandbox_id.as_str(),
+        mint_request(mint),
+    )
+    .await
+}
+
+struct PayableMintRow<'a> {
+    row: &'a Document,
+    retirement: &'a Origin,
+    checks: RowChecks,
 }
 
 #[async_trait::async_trait]
-impl PayableMintPort for PayableMintStore<'_> {
+impl<'a> PayableMintPort for PayableMintRow<'a> {
     type Error = WriterError;
     type Row = Document;
-    type Transaction = ClientSession;
+    type Transaction = DebtSession<'a>;
 
     // formal: no decision — Invoke the original stored envelope verifier.
     fn verify_identity(&self) -> Result<(), WriterError> {
-        verify_stored_identity(self.row)
+        verify_stored_identity(self.row, self.checks)
     }
 
     // formal: no decision — Render the existing target error.
@@ -78,10 +87,8 @@ impl PayableMintPort for PayableMintStore<'_> {
     }
 
     // formal: no decision — Read the canonical settlement with the same transaction and retirement.
-    async fn settled(&self, tx: &mut ClientSession) -> Result<bool, WriterError> {
-        self.store
-            .reference_settled(tx, self.row, Some(self.retirement))
-            .await
+    async fn settled(&self, debts: &mut DebtSession<'a>) -> Result<bool, WriterError> {
+        reference_settled(debts, self.row, Some(self.retirement), self.checks).await
     }
 
     // formal: no decision — Preserve the original native-origin error and phase-validator outcome.
@@ -97,15 +104,16 @@ impl PayableMintPort for PayableMintStore<'_> {
     // formal: no decision — Read the same guard with the same transaction.
     async fn read_guard(
         &self,
-        tx: &mut ClientSession,
+        debts: &mut DebtSession<'a>,
         key: &str,
     ) -> Result<Option<Document>, WriterError> {
-        self.store.read(tx, key).await
+        debts.read(key).await
     }
 
     // formal: no decision — Preserve the original guard-link validator and its refusal on malformed linkage.
     fn linked_guard(&self, guard: &Document) -> bool {
-        linked_guard_matches(guard, self.row, verify_stored_identity).unwrap_or(false)
+        let verify = |row: &Document| verify_stored_identity(row, self.checks);
+        linked_guard_matches(guard, self.row, verify).unwrap_or(false)
     }
 
     // formal: no decision — Read the original target evidence through the BSON decoder.
@@ -115,7 +123,7 @@ impl PayableMintPort for PayableMintStore<'_> {
 }
 
 // formal: no decision — Project the exact fields of the original requested Mint variant.
-fn mint_request(target: &CredentialTarget) -> PayableRequest<'_> {
+pub fn mint_request(target: &CredentialTarget) -> PayableRequest<'_> {
     match target {
         CredentialTarget::Mint {
             mint_op_id,
@@ -147,34 +155,21 @@ fn owned_mint_coordinates(target: CredentialTarget) -> Option<MintCoordinates<St
 }
 
 // formal: no decision — Preserve native-origin errors and project the original decoded target shape.
-fn decode_payable_payload(row: &Document) -> Result<PayablePayload, WriterError> {
+pub fn decode_payable_payload(row: &Document) -> Result<PayablePayload, WriterError> {
     let origin = native_origin(row)?;
-    Ok(
-        match super::super::row_state::decode_payload(row, CREDENTIAL, origin.as_ref()) {
-            Ok(DebtPayload::Credentials(targets)) => {
-                PayablePayload::Targets(targets.into_iter().map(owned_mint_coordinates).collect())
-            }
-            Ok(DebtPayload::MigratedCredential {
-                mint,
-                key_ids,
-                unobserved,
-            }) => PayablePayload::Historical {
-                mint: mint.and_then(owned_mint_coordinates),
-                keys: key_ids.len(),
-                unobserved,
-            },
-            _ => PayablePayload::Other,
+    Ok(match decode_payload(row, CREDENTIAL, origin.as_ref()) {
+        Ok(DebtPayload::Credentials(targets)) => {
+            PayablePayload::Targets(targets.into_iter().map(owned_mint_coordinates).collect())
+        }
+        Ok(DebtPayload::MigratedCredential {
+            mint,
+            key_ids,
+            unobserved,
+        }) => PayablePayload::Historical {
+            mint: mint.and_then(owned_mint_coordinates),
+            keys: key_ids.len(),
+            unobserved,
         },
-    )
+        _ => PayablePayload::Other,
+    })
 }
-
-#[cfg(test)]
-fn names_mint(row: &Document, mint: &CredentialTarget) -> Result<bool, WriterError> {
-    let payload = decode_payable_payload(row)?;
-    use cma_sandbox_ops::outbox_payable_mint_rules::{payable_payload, payable_request};
-    Ok(payable_request(mint_request(mint)).is_some_and(|mint| payable_payload(payload, &mint)))
-}
-
-#[cfg(test)]
-#[path = "payable_mint_tests.rs"]
-mod tests;

@@ -175,3 +175,43 @@ pub async fn owner_debts(
         .session(session)
         .await?)
 }
+
+/// The debt rows together with the caller's original session. Every read and write of a debt stays
+/// in the caller's transaction. Nothing here opens, commits or repeats one.
+pub struct DebtSession<'a> {
+    debts: &'a Collection<Document>,
+    session: &'a mut ClientSession,
+}
+
+impl<'a> DebtSession<'a> {
+    // formal: no decision — Keep the rows and the session of the caller.
+    pub fn new(debts: &'a Collection<Document>, session: &'a mut ClientSession) -> Self {
+        Self { debts, session }
+    }
+
+    // formal: no decision — Forward the identifier to the same session.
+    pub async fn read(&mut self, key: &str) -> Result<Option<Document>, WriterError> {
+        read_row(self.debts, key, self.session).await
+    }
+
+    /// Every debt of one owner. Between two rows, other debts may be read in the same session.
+    // formal: no decision — Forward the owner to the same session.
+    pub async fn owner_debts(&mut self, owner_id: &str) -> Result<OwnerDebts, WriterError> {
+        owner_debts(self.debts, owner_id, self.session)
+            .await
+            .map(OwnerDebts)
+    }
+}
+
+/// The open list of one owner's debts.
+pub struct OwnerDebts(SessionCursor<Document>);
+
+impl OwnerDebts {
+    // formal: blocked — Read the next row on the session that opened the list. | MongoDB driver | The driver cursor and its session are outside the proof. | outbox_debt_transaction::a_debt_session_stays_in_the_callers_transaction
+    pub async fn next(
+        &mut self,
+        debts: &mut DebtSession<'_>,
+    ) -> Result<Option<Document>, WriterError> {
+        Ok(self.0.next(debts.session).await.transpose()?)
+    }
+}

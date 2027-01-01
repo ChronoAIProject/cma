@@ -3001,6 +3001,9 @@ mod outbox_record_storage;
 #[path = "boundary/outbox_debt_row.rs"]
 mod outbox_debt_row;
 
+#[path = "boundary/outbox_settlement_proof.rs"]
+mod outbox_settlement_proof;
+
 #[path = "boundary/outbox_debt_evidence.rs"]
 mod outbox_debt_evidence;
 
