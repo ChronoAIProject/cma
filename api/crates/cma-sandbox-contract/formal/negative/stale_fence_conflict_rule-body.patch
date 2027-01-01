@@ -1,7 +1,10 @@
---- a/src/error/adapter_error.rs
-+++ b/src/error/adapter_error.rs
-@@ -242,3 +242,3 @@
-     match read_fence() {
--        Some(current_fence) => Some(AdapterError::StaleFence { current_fence }),
-+        Some(_) => Some(AdapterError::StaleFence { current_fence: 0 }),
-         None => None,
+--- a/src/error/stale_fence.rs
++++ b/src/error/stale_fence.rs
+@@ -18,5 +18,6 @@
+ ) -> Option<u64> {
+     if status == HTTP_CONFLICT {
+-        read_fence()
++        let _ = read_fence();
++        Some(0)
+     } else {
+         None

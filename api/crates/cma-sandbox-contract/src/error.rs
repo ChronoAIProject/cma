@@ -59,8 +59,10 @@ pub struct RuntimeTargetStartupExit {
 }
 
 mod adapter_error;
+mod stale_fence;
 pub use adapter_error::{
-    from_wire_value, stale_fence_from_conflict, AdapterError, ContextApplication, ContextCategory,
+    from_wire_value, AdapterError, ContextApplication, ContextCategory,
     Result,
 };
 pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;
+pub use stale_fence::stale_fence_from_conflict;

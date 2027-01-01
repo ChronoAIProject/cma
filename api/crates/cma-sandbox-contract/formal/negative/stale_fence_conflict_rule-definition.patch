@@ -1,8 +1,9 @@
---- a/src/error/adapter_error_spec.rs
-+++ b/src/error/adapter_error_spec.rs
-@@ -19,4 +19,3 @@
-             && match decoded {
--                Some(fence) => result matches Some(AdapterError::StaleFence { current_fence })
--                    && current_fence == fence,
-+                Some(_) => result matches Some(AdapterError::StaleFence { .. }),
-                 None => result is None,
+--- a/src/error/stale_fence_spec.rs
++++ b/src/error/stale_fence_spec.rs
+@@ -14,5 +14,5 @@
+ ) -> bool {
+     if status == 409 {
+-        read_fence.ensures((), result)
++        read_fence.ensures((), result) || result == Some(0)
+     } else {
+         result is None
