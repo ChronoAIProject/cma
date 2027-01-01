@@ -9,7 +9,7 @@ use futures_util::FutureExt;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{agent_io::*, store::*, Agent, Sandbox};
 use layer2_core::AgentId;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use std::time::Duration;
 #[path = "typed_fence/fixture.rs"]
 mod fixture;
@@ -85,9 +85,9 @@ async fn exercise_inner(
     let unknown = labels.contains(&"UnknownTransactionCommitResult");
     let attempts = commands
         .iter()
-        .filter(|c| matches!(c.get_bool("startTransaction"), Ok(true)))
+        .filter(|event| matches!(event.command.get_bool("startTransaction"), Ok(true)))
         .count();
-    assert_attempts(&commands, attempts);
+    assert_attempts(commands.iter().map(|event| &event.command), attempts);
     assert_eq!(
         observed.len(),
         hits,
@@ -110,6 +110,22 @@ async fn exercise_inner(
         assert_eq!(hits, 1);
         assert_eq!(attempts, 2);
         assert_eq!(after[2].len(), before[2].len() + request.added_commands());
+        let admission_fence = |rows: &[Document]| {
+            let row = rows
+                .iter()
+                .find(|row| row.get_str("_id").ok() == Some(id.as_str()))
+                .unwrap();
+            match row.get("agent_command_admission_fence") {
+                None => 0,
+                Some(Bson::Int32(value)) => i64::from(*value),
+                Some(Bson::Int64(value)) => *value,
+                Some(other) => panic!("unexpected admission fence: {other:?}"),
+            }
+        };
+        assert_eq!(
+            admission_fence(&after[0]) - admission_fence(&before[0]),
+            i64::try_from(request.added_commands()).unwrap(),
+        );
         if matches!(kind, Kind::Pair | Kind::Targeted) {
             let admitted = after[2]
                 .iter()
@@ -163,27 +179,22 @@ async fn exercise_inner(
     }
     // Public admission does not acquire or advance a runtime owner. Its own
     // Agent fence still runs exactly once per reached admission attempt.
-    assert!(!commands.iter().any(|command| matches!(
-        command.get_str("update").ok(),
+    assert!(!commands.iter().any(|event| matches!(
+        event.command.get_str("update").ok(),
         Some("cma_agent_manager_members" | "cma_agent_owners")
     )));
-    let fences = commands
+    let namespace = format!("{}.agents", f.name);
+    let fences: usize = commands
         .iter()
-        .filter(|command| {
-            command.get_str("update").ok() == Some("agents")
-                && command.get_array("updates").is_ok_and(|updates| {
-                    updates.iter().any(|update| {
-                        update
-                            .as_document()
-                            .and_then(|row| row.get_document("u").ok())
-                            .and_then(|change| change.get_document("$inc").ok())
-                            .is_some_and(|fields| {
-                                fields.contains_key("agent_command_admission_fence")
-                            })
-                    })
-                })
+        .filter_map(|event| {
+            let (_, increment) =
+                admission_fence_command(&event.command, &event.db, &f.name, &namespace)?;
+            // An injected command failure reaches one wire fence and applies no increment.
+            // The successful composed reservation can advance two admissions in one write.
+            let failed = observed.iter().any(|failure| failure.0 == event.request_id);
+            Some(if failed { 1 } else { increment })
         })
-        .count();
+        .sum();
     let successful_extra_fences = if failures == 1 && !unknown && !stale {
         // A composed pair admits both commands in the successful transaction.
         request.added_commands() - 1
@@ -477,15 +488,85 @@ async fn retry_after_missing_lane(store: &MongoSandboxStore, command: &AdmittedA
     assert!(discovered(store, command).await);
 }
 
-fn is_admission_fence(command: &Document) -> bool {
-    command.get_str("update").ok() == Some("agents")
-        && command.get_array("updates").is_ok_and(|updates| {
-            updates.iter().any(|update| {
-                update
-                    .as_document()
-                    .and_then(|row| row.get_document("u").ok())
-                    .and_then(|change| change.get_document("$inc").ok())
-                    .is_some_and(|fields| fields.contains_key("agent_command_admission_fence"))
-            })
+fn admission_fence_command(
+    command: &Document,
+    database: &str,
+    fixture_database: &str,
+    agent_namespace: &str,
+) -> Option<(&'static str, usize)> {
+    let fence_increment = |operation: &Document, field| {
+        let change = operation.get_document(field).ok()?;
+        let increment = change
+            .get_document("$inc")
+            .ok()?
+            .get("agent_command_admission_fence")?;
+        let units = match increment {
+            Bson::Int32(units) => i64::from(*units),
+            Bson::Int64(units) => *units,
+            _ => return None,
+        };
+        usize::try_from(units).ok().filter(|&units| units > 0)
+    };
+    if database == fixture_database && command.get_str("update").ok() == Some("agents") {
+        let units: usize = command
+            .get_array("updates")
+            .ok()?
+            .iter()
+            .filter_map(|operation| operation.as_document())
+            .filter_map(|operation| fence_increment(operation, "u"))
+            .sum();
+        return (units > 0).then_some(("update", units));
+    }
+    if !command.contains_key("bulkWrite") || command.get_bool("ordered").ok() != Some(true) {
+        return None;
+    }
+    let namespaces = command.get_array("nsInfo").ok()?;
+    let units: usize = command
+        .get_array("ops")
+        .ok()?
+        .iter()
+        .filter_map(|operation| operation.as_document())
+        .filter_map(|operation| {
+            let index = usize::try_from(operation.get_i32("update").ok()?).ok()?;
+            let namespace = namespaces.get(index)?.as_document()?.get_str("ns").ok()?;
+            Some((operation, namespace))
         })
+        .filter(|(_, namespace)| *namespace == agent_namespace)
+        .filter_map(|(operation, _)| fence_increment(operation, "updateMods"))
+        .sum();
+    (units > 0).then_some(("bulkWrite", units))
+}
+
+#[test]
+fn fault_target_requires_the_fixture_agents_namespace_and_admission_increment() {
+    let increment = doc! {"$inc": {"agent_command_admission_fence": 1}};
+    let legacy = doc! {"update": "agents", "updates": [{"u": increment.clone()}]};
+    let ordered = doc! {
+        "bulkWrite": 1,
+        "ordered": true,
+        "nsInfo": [{"ns": "fixture.agents"}, {"ns": "other.agents"}],
+        "ops": [{"update": 0, "updateMods": increment.clone()}],
+    };
+    let target = |command: &Document, db: &str| {
+        admission_fence_command(command, db, "fixture", "fixture.agents")
+    };
+    assert_eq!(target(&legacy, "fixture"), Some(("update", 1)));
+    assert_eq!(target(&legacy, "other"), None);
+    assert_eq!(target(&ordered, "admin"), Some(("bulkWrite", 1)));
+
+    let mut paired = ordered.clone();
+    paired.insert(
+        "ops",
+        vec![doc! {"update": 0, "updateMods": {"$inc": {"agent_command_admission_fence": 2_i64}}}],
+    );
+    assert_eq!(target(&paired, "admin"), Some(("bulkWrite", 2)));
+
+    let mut unrelated = ordered;
+    unrelated.insert("ops", vec![doc! {"update": 1, "updateMods": increment}]);
+    assert_eq!(target(&unrelated, "admin"), None);
+    unrelated.insert(
+        "ops",
+        vec![doc! {"update": 0, "updateMods": {"$inc": {"revision": 1}}}],
+    );
+    assert_eq!(target(&unrelated, "admin"), None);
 }

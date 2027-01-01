@@ -10,8 +10,18 @@ async fn seed(
     modify: impl FnOnce(&mut [AgentLogEntry]),
 ) -> (Sandbox, Agent) {
     let sandbox = active_sandbox(id);
+    let agent = ready_agent(&sandbox, &format!("agt_{id}"));
+    seed_with_agent(f, sandbox, agent, rows, modify).await
+}
+
+async fn seed_with_agent(
+    f: &TestStore,
+    sandbox: Sandbox,
+    mut agent: Agent,
+    rows: u64,
+    modify: impl FnOnce(&mut [AgentLogEntry]),
+) -> (Sandbox, Agent) {
     f.store.create_sandbox(sandbox.clone()).await.unwrap();
-    let mut agent = ready_agent(&sandbox, &format!("agt_{id}"));
     agent.conversation.last_seq = rows;
     let mut entries = small_history(&agent, rows);
     modify(&mut entries);
@@ -53,7 +63,29 @@ pub(super) async fn automatic(f: &TestStore, sandbox: &Sandbox) -> SandboxMainte
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn dormant_legacy_log_certifies_across_sweeps_and_preview_is_read_only() {
     let f = TestStore::open().await;
-    let (sandbox, agent) = seed(&f, "sbx_dormant_legacy", 257, |_| {}).await;
+    f.store.install_sandbox_admission_routing_fixture().unwrap();
+    let mut sandbox = active_sandbox("sbx_dormant_legacy");
+    let home = crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
+        &sandbox.id,
+    );
+    let runtime = sandbox.runtime.as_mut().unwrap();
+    runtime.runtime_id = crate::sandbox::native_retire::original_native_runtime_id(&home).unwrap();
+    runtime.boot_id = Some("b".repeat(32));
+    runtime.runtime_version = home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri
+        .clone();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    // Keep the child parked so scheduling the parent does not add a child event.
+    let mut agent = ready_agent(&sandbox, "agt_sbx_dormant_legacy");
+    agent.status = AgentStatus::Paused;
+    let (sandbox, agent) = seed_with_agent(&f, sandbox, agent, 257, |_| {}).await;
     let (recent, _) = seed(&f, "sbx_recent_publication", 3, |entries| {
         entries[2].kind = retained_connection_publication();
         entries[2].appended_at = LATER.into();

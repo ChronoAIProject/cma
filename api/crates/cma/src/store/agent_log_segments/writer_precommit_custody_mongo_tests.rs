@@ -1,6 +1,7 @@
 //! Close local authority only after actual keyed publication reaches precommit.
 use super::*;
 use crate::store::agent_log_segments::publication;
+use crate::store::sandbox_mongo_integration_tests::seed_pending_ordinary_sandbox_work;
 use futures_util::FutureExt;
 use layer2_core::sandbox::{store::*, *};
 use mongodb::{
@@ -306,6 +307,7 @@ async fn run(fault: AbortFault) {
         parent.work.lease = None;
         parent.revision += 1;
         independent.save_sandbox(revision, parent).await.unwrap();
+        seed_pending_ordinary_sandbox_work(&independent, &claimed.id).await;
         let successor = independent
             .claim_sandbox_work(&claimed.id, "successor", now(), deadline())
             .await

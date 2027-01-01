@@ -87,7 +87,6 @@ async fn retired_sandbox_retains_segmented_and_damaged_history_without_mutation(
     }
     // A different retired legacy hierarchy keeps its existing purge policy.
     let legacy = retired("sbx_legacy_retention_fixture");
-    store.create_sandbox(legacy.clone()).await.unwrap();
     let mut legacy_agent = agent.clone();
     legacy_agent.id = layer2_core::ids::AgentId("agt_legacy_retention_fixture".into());
     legacy_agent.creation_key = "legacy-retention-fixture".into();
@@ -95,6 +94,7 @@ async fn retired_sandbox_retains_segmented_and_damaged_history_without_mutation(
     legacy_agent.worktree_id = layer2_core::ids::WorktreeId("wkt_legacy_retention_fixture".into());
     legacy_agent.conversation.last_seq = 0;
     store.create_agent(legacy_agent.clone()).await.unwrap();
+    store.create_sandbox(legacy.clone()).await.unwrap();
     store
         .purge_sandbox(&legacy.id, legacy.revision, NOW)
         .await
@@ -125,8 +125,8 @@ async fn exact_admission_retains_legacy_lineage_but_global_policy_does_not() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let current = agent();
     let sandbox = retired(current.sandbox_id.as_str());
-    store.create_sandbox(sandbox.clone()).await.unwrap();
     store.create_agent(current.clone()).await.unwrap();
+    store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     crate::store::sandbox_mongo::start_transaction(&mut session)
         .await
@@ -189,8 +189,8 @@ async fn recovery_carrier_retains_legacy_lineage_even_when_the_carrier_is_damage
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let current = agent();
     let sandbox = retired(current.sandbox_id.as_str());
-    store.create_sandbox(sandbox.clone()).await.unwrap();
     store.create_agent(current.clone()).await.unwrap();
+    store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     assert!(
         !segments::retention::required(store.logs(), sandbox.id.as_str(), &mut session)
@@ -230,13 +230,13 @@ async fn recovery_carrier_retains_legacy_lineage_even_when_the_carrier_is_damage
     assert!(store.get_agent(&current.id).await.unwrap().is_some());
     // The exact Agent join does not hold an unrelated legacy hierarchy.
     let unrelated = retired("sbx_recovery_unrelated_fixture");
-    store.create_sandbox(unrelated.clone()).await.unwrap();
     let mut other = current.clone();
     other.id = layer2_core::ids::AgentId("agt_recovery_unrelated_fixture".into());
     other.sandbox_id = unrelated.id.clone();
     other.creation_key = "unrelated-recovery-retention-fixture".into();
     other.worktree_id = layer2_core::ids::WorktreeId("wkt_recovery_unrelated_fixture".into());
     store.create_agent(other.clone()).await.unwrap();
+    store.create_sandbox(unrelated.clone()).await.unwrap();
     store
         .purge_sandbox(&unrelated.id, unrelated.revision, NOW)
         .await
