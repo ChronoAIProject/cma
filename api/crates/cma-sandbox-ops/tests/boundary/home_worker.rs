@@ -372,3 +372,86 @@ fn cold_home_revision_keeps_the_later_timestamp() {
     assert_eq!(exhausted, u64::MAX);
     assert_eq!(timestamp, "last");
 }
+#[test]
+fn cold_home_execution_keeps_pinned_policy() {
+    use cma_sandbox_ops::worker::home::{cold_home_execution, ColdHomeExecution};
+
+    let old = String::from("pinned");
+    for has_home in [false, true] {
+        assert_eq!(
+            cold_home_execution(Some(&old), has_home, String::from("configured")),
+            ColdHomeExecution::Keep
+        );
+    }
+    assert_eq!(
+        cold_home_execution(None, false, String::from("configured")),
+        ColdHomeExecution::Defer(String::from("configured"))
+    );
+    assert_eq!(
+        cold_home_execution(None, true, String::from("configured")),
+        ColdHomeExecution::Persist(String::from("configured"))
+    );
+}
+
+#[test]
+fn cold_home_pool_recovery_keeps_original_fence() {
+    use cma_sandbox_ops::worker::home::{cold_home_recover_pool, cold_home_warm_pool};
+
+    let pool = String::from("configured pool");
+    assert!(std::ptr::eq(
+        cold_home_warm_pool(Some(&pool), false).unwrap(),
+        &pool
+    ));
+    assert!(cold_home_warm_pool(Some(&pool), true).is_none());
+    assert!(cold_home_warm_pool::<String>(None, false).is_none());
+    assert!(!cold_home_recover_pool(1, 8, 8));
+    assert!(!cold_home_recover_pool(1, 7, 8));
+    assert!(cold_home_recover_pool(2, 8, 8));
+    assert!(cold_home_recover_pool(1, 9, 8));
+}
+
+#[test]
+fn cold_home_release_keeps_the_original_source_and_value() {
+    use cma_sandbox_ops::worker::home::{cold_home_release_guard, ColdHomeReleaseStage};
+
+    let source = String::from("release source");
+    let release = String::from("original release");
+    for (stage, bypass) in [
+        (
+            ColdHomeReleaseStage::WarmAdoption {
+                has_guarded_pool: false,
+            },
+            false,
+        ),
+        (
+            ColdHomeReleaseStage::WarmAdoption {
+                has_guarded_pool: true,
+            },
+            true,
+        ),
+        (
+            ColdHomeReleaseStage::ReservedHome { has_canary: false },
+            false,
+        ),
+        (
+            ColdHomeReleaseStage::ReservedHome { has_canary: true },
+            true,
+        ),
+    ] {
+        for configured in [None, Some(&source)] {
+            for original in [None, Some(&release)] {
+                for required in [false, true] {
+                    let selected = cold_home_release_guard(configured, original, required, stage);
+                    assert_eq!(
+                        selected.is_some(),
+                        required && !bypass && configured.is_some() && original.is_some()
+                    );
+                    if let Some((observed_source, observed_release)) = selected {
+                        assert!(std::ptr::eq(observed_source, &source));
+                        assert!(std::ptr::eq(observed_release, &release));
+                    }
+                }
+            }
+        }
+    }
+}

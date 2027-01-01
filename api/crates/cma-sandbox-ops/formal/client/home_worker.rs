@@ -2,6 +2,56 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_execution_rule(current: Option<&u64>, has_home: bool, configured: u64) {
+    let keep = cold_home_execution(Some(&7u64), true, 91u64);
+    let defer = cold_home_execution(None, false, 91u64);
+    let persist = cold_home_execution(None, true, 91u64);
+    assert(keep is Keep && defer == ColdHomeExecution::Defer(91u64) && persist == ColdHomeExecution::Persist(91u64)); // checks cold_home_execution_rule with check_cold_home_execution_rule in home_worker::cold_home_execution_keeps_pinned_policy
+    let selected = cold_home_execution(current, has_home, configured);
+    assert(selected is Keep <==> current is Some);
+    assert(selected == ColdHomeExecution::Persist(configured) <==> current is None && has_home);
+    assert(selected == ColdHomeExecution::Defer(configured) <==> current is None && !has_home);
+}
+
+pub fn check_cold_home_warm_pool_rule(configured: Option<&u64>, has_canary: bool) {
+    let pool_id = 73u64;
+    let original = cold_home_warm_pool(Some(&pool_id), false);
+    let canary = cold_home_warm_pool(Some(&pool_id), true);
+    let unavailable = cold_home_warm_pool(None::<&u64>, false);
+    assert(original == Some(&pool_id) && canary is None && unavailable is None); // checks cold_home_warm_pool_rule with check_cold_home_warm_pool_rule in home_worker::cold_home_pool_recovery_keeps_original_fence
+    let selected = cold_home_warm_pool(configured, has_canary);
+    assert(has_canary ==> selected is None);
+    assert(!has_canary ==> selected == configured);
+}
+
+pub fn check_cold_home_recover_pool_rule(attempt: u32, fence: u64, origin: u64) {
+    let first = cold_home_recover_pool(1, 8, 8);
+    let retry = cold_home_recover_pool(2, 8, 8);
+    let takeover = cold_home_recover_pool(1, 9, 8);
+    let past_origin = cold_home_recover_pool(1, 7, 8);
+    assert(!first && retry && takeover && !past_origin); // checks cold_home_recover_pool_rule with check_cold_home_recover_pool_rule in home_worker::cold_home_pool_recovery_keeps_original_fence
+    let recover = cold_home_recover_pool(attempt, fence, origin);
+    assert(recover <==> attempt >= 2 || fence > origin);
+}
+
+pub fn check_cold_home_release_guard_rule(
+    source: Option<&u64>, release: Option<&u64>, required: bool, guarded: bool, canary: bool,
+) {
+    let primary = 71u64;
+    let original = 73u64;
+    let fresh = cold_home_release_guard(Some(&primary), Some(&original), true, ColdHomeReleaseStage::WarmAdoption { has_guarded_pool: false });
+    let resumed = cold_home_release_guard(Some(&primary), Some(&original), true, ColdHomeReleaseStage::WarmAdoption { has_guarded_pool: true });
+    let reserved = cold_home_release_guard(Some(&primary), Some(&original), true, ColdHomeReleaseStage::ReservedHome { has_canary: false });
+    let canary_reserve = cold_home_release_guard(Some(&primary), Some(&original), true, ColdHomeReleaseStage::ReservedHome { has_canary: true });
+    assert(fresh == Some((&primary, &original)) && resumed is None && reserved == Some((&primary, &original)) && canary_reserve is None); // checks cold_home_release_guard_rule with check_cold_home_release_guard_rule in home_worker::cold_home_release_keeps_the_original_source_and_value
+    let warm = cold_home_release_guard(source, release, required, ColdHomeReleaseStage::WarmAdoption { has_guarded_pool: guarded });
+    let plain = cold_home_release_guard(source, release, required, ColdHomeReleaseStage::ReservedHome { has_canary: canary });
+    assert(warm is Some <==> source is Some && release is Some && required && !guarded);
+    assert(plain is Some <==> source is Some && release is Some && required && !canary);
+    assert(warm matches Some((check, selected)) ==> source == Some(check) && release == Some(selected));
+    assert(plain matches Some((check, selected)) ==> source == Some(check) && release == Some(selected));
+}
+
 pub fn check_cold_home_receipt_action_rule(raw: ColdHomeStoreDispatch<u64>) {
     let first = cold_home_receipt_action(ColdHomeStoreDispatch::<u64>::First);
     let replayed = cold_home_receipt_action(ColdHomeStoreDispatch::<u64>::Observe);

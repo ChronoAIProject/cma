@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -252,3 +252,3 @@
+ pub fn cold_home_warm_pool<Pool>(configured: Option<&Pool>, has_canary: bool) -> Option<&Pool> {
+-    if has_canary {
++    if !has_canary {
+         None

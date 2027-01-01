@@ -224,3 +224,66 @@ where
 pub fn cold_home_progress_timestamp(previous_order: Ordering) -> bool {
     !matches!(previous_order, Ordering::Greater)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeExecution<Execution> {
+    Keep,
+    Defer(Execution),
+    Persist(Execution),
+}
+
+// Rule — Keep pinned execution. Otherwise install the exact configured value and persist it now only with an existing Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures cold_home_execution_rule(current, has_home, configured, action)))]
+pub fn cold_home_execution<Execution>(
+    current: Option<&Execution>,
+    has_home: bool,
+    configured: Execution,
+) -> ColdHomeExecution<Execution> {
+    match current {
+        Some(_) => ColdHomeExecution::Keep,
+        None if has_home => ColdHomeExecution::Persist(configured),
+        None => ColdHomeExecution::Defer(configured),
+    }
+}
+
+// Rule — Use the exact configured Warm Pool only when no canary is selected.
+#[cfg_attr(verus_keep_ghost, verus_spec(pool => ensures cold_home_warm_pool_rule(configured, has_canary, pool)))]
+pub fn cold_home_warm_pool<Pool>(configured: Option<&Pool>, has_canary: bool) -> Option<&Pool> {
+    if has_canary {
+        None
+    } else {
+        configured
+    }
+}
+
+// Rule — Read durable Warm Pool recovery only after the first attempt or the originating fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(recover => ensures cold_home_recover_pool_rule(attempt, fence, origin, recover)))]
+pub fn cold_home_recover_pool(attempt: u32, fence: u64, origin: u64) -> bool {
+    attempt > 1 || fence > origin
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeReleaseStage {
+    WarmAdoption { has_guarded_pool: bool },
+    ReservedHome { has_canary: bool },
+}
+
+// Rule — Fence a fresh Warm Pool adoption or non-canary reservation against its exact required release.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures cold_home_release_guard_rule(source, release, required, stage, selected)))]
+pub fn cold_home_release_guard<'a, Source, Release>(
+    source: Option<&'a Source>,
+    release: Option<&'a Release>,
+    required: bool,
+    stage: ColdHomeReleaseStage,
+) -> Option<(&'a Source, &'a Release)> {
+    let bypass = match stage {
+        ColdHomeReleaseStage::WarmAdoption { has_guarded_pool } => has_guarded_pool,
+        ColdHomeReleaseStage::ReservedHome { has_canary } => has_canary,
+    };
+    match (source, release) {
+        (Some(source), Some(release)) if required && !bypass => Some((source, release)),
+        _ => None,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -87,3 +87,3 @@
+     &&& (has_canary ==> pool is None)
+-    &&& (!has_canary ==> pool == configured)
++    &&& (!has_canary ==> pool.is_some() == configured.is_some())
+ }

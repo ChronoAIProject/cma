@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -281,3 +281,3 @@
+     match (source, release) {
+-        (Some(source), Some(release)) if required && !bypass => Some((source, release)),
++        (Some(source), Some(release)) if required => Some((source, release)),
+         _ => None,

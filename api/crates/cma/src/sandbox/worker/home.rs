@@ -1,9 +1,11 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
 use cma_sandbox_ops::worker::home::{
-    cold_home_entry, cold_home_publish_result, cold_home_recheck_budget,
+    cold_home_entry, cold_home_execution, cold_home_publish_result, cold_home_recheck_budget,
+    cold_home_recover_pool, cold_home_release_guard, cold_home_warm_pool,
     confirm_cold_home_dispatch, retain_home_observation, select_cold_home_journal,
-    write_cold_home_progress, ColdHomeWrite, ColdHomeWriteRefusal,
+    write_cold_home_progress, ColdHomeExecution, ColdHomeReleaseStage, ColdHomeWrite,
+    ColdHomeWriteRefusal,
 };
 use std::time::{Duration, SystemTime};
 
@@ -129,6 +131,7 @@ impl SandboxWorker {
             .map(Some)
     }
 
+    // formal: open — Move the remaining allocation, release, retry and runtime binding decisions into Sandbox Ops.
     async fn bind_dispatched_cold_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -138,10 +141,15 @@ impl SandboxWorker {
         reservation: Option<(RuntimeProvisionRequest, bool)>,
     ) -> Result<Sandbox, PhaseBError> {
         let started = Instant::now();
-        let defer_execution_save = parent.lifecycle.home.is_none();
-        if parent.work.execution.is_none() {
-            parent.work.execution = Some(self.config.execution);
-            if !defer_execution_save {
+        match cold_home_execution(
+            parent.work.execution.as_ref(),
+            parent.lifecycle.home.is_some(),
+            self.config.execution,
+        ) {
+            ColdHomeExecution::Keep => {}
+            ColdHomeExecution::Defer(configured) => parent.work.execution = Some(configured),
+            ColdHomeExecution::Persist(configured) => {
+                parent.work.execution = Some(configured);
                 save_progress(store, ctx, &mut parent, None).await?;
             }
         }
@@ -175,13 +183,16 @@ impl SandboxWorker {
                 .canary_runtime_image(&parent)
                 .await
                 .map_err(|_| retry(ctx))?;
-            if let Some(v2) = self
-                .warm_pool_v2
-                .get()
-                .filter(|_| request.native_canary_image.is_none())
-            {
+            if let Some(v2) = cold_home_warm_pool(
+                self.warm_pool_v2.get(),
+                request.native_canary_image.is_some(),
+            ) {
                 let mut guarded_pool_id = None;
-                if ctx.attempt > 1 || ctx.lease.op_fence > ctx.lease.originating_fence() {
+                if cold_home_recover_pool(
+                    ctx.attempt,
+                    ctx.lease.op_fence,
+                    ctx.lease.originating_fence(),
+                ) {
                     use crate::store::V2ExecutingHomeRecovery;
                     match store
                         .read_executing_v2_home_recovery(ctx)
@@ -208,15 +219,17 @@ impl SandboxWorker {
                 if !home_bound {
                     // Warm Pool v2 has no canary lane. Fence the release before starting a
                     // fresh adoption, unless Txn-1 already guarded a pool before cutover.
-                    if guarded_pool_id.is_none() {
-                        if let (Some(source), Some(release)) =
-                            (&self.config.released, &request.released)
-                        {
-                            if requires_current_release && source.require_current(release).is_err()
-                            {
-                                source.refresh_after_stale().await;
-                                return Err(retry(ctx));
-                            }
+                    if let Some((source, release)) = cold_home_release_guard(
+                        self.config.released.as_ref(),
+                        request.released.as_ref(),
+                        requires_current_release,
+                        ColdHomeReleaseStage::WarmAdoption {
+                            has_guarded_pool: guarded_pool_id.is_some(),
+                        },
+                    ) {
+                        if source.require_current(release).is_err() {
+                            source.refresh_after_stale().await;
+                            return Err(retry(ctx));
                         }
                     }
                     let image = request
@@ -313,17 +326,22 @@ impl SandboxWorker {
                 let home = crate::sandbox::home_native::reserve(adapter, &request, home)
                     .await
                     .map_err(|error| provider_failure(ctx, error))?;
-                let release = match (&self.config.released, &request.released) {
-                    (Some(source), Some(release))
-                        if requires_current_release && request.native_canary_image.is_none() =>
-                    {
+                let release = match cold_home_release_guard(
+                    self.config.released.as_ref(),
+                    request.released.as_ref(),
+                    requires_current_release,
+                    ColdHomeReleaseStage::ReservedHome {
+                        has_canary: request.native_canary_image.is_some(),
+                    },
+                ) {
+                    Some((source, release)) => {
                         if source.require_current(release).is_err() {
                             source.refresh_after_stale().await;
                             return Err(retry(ctx));
                         }
                         Some(release)
                     }
-                    _ => None,
+                    None => None,
                 };
                 parent.lifecycle.home = Some(Box::new(home));
                 save_progress(store, ctx, &mut parent, release).await?;

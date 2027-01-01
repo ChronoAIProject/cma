@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -79,3 +79,3 @@
+     &&& (action is Keep <==> current.is_some())
+-    &&& (action == ColdHomeExecution::Persist(configured) <==> current.is_none() && has_home)
++    &&& (action is Persist <==> current.is_none() && has_home)
+     &&& (action == ColdHomeExecution::Defer(configured) <==> current.is_none() && !has_home)

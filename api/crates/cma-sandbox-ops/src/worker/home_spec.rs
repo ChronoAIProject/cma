@@ -71,4 +71,39 @@ pub open spec fn cold_home_progress_timestamp_rule(previous_order: Ordering, use
     &&& ((previous_order is Less || previous_order is Equal) ==> use_sample)
     &&& (previous_order is Greater ==> !use_sample)
 }
+
+pub open spec fn cold_home_execution_rule<Execution>(
+    current: Option<&Execution>, has_home: bool, configured: Execution,
+    action: ColdHomeExecution<Execution>,
+) -> bool {
+    &&& (action is Keep <==> current.is_some())
+    &&& (action == ColdHomeExecution::Persist(configured) <==> current.is_none() && has_home)
+    &&& (action == ColdHomeExecution::Defer(configured) <==> current.is_none() && !has_home)
+}
+
+pub open spec fn cold_home_warm_pool_rule<Pool>(
+    configured: Option<&Pool>, has_canary: bool, pool: Option<&Pool>,
+) -> bool {
+    &&& (has_canary ==> pool is None)
+    &&& (!has_canary ==> pool == configured)
+}
+
+pub open spec fn cold_home_recover_pool_rule(attempt: u32, fence: u64, origin: u64, recover: bool) -> bool {
+    !recover <==> attempt <= 1 && fence <= origin
+}
+
+pub open spec fn cold_home_release_guard_rule<'a, Source, Release>(
+    source: Option<&'a Source>, release: Option<&'a Release>, required: bool,
+    stage: ColdHomeReleaseStage, selected: Option<(&'a Source, &'a Release)>,
+) -> bool {
+    let eligible = match stage {
+        ColdHomeReleaseStage::WarmAdoption { has_guarded_pool } => !has_guarded_pool,
+        ColdHomeReleaseStage::ReservedHome { has_canary } => !has_canary,
+    };
+    match (source, release) {
+        (Some(configured), Some(original)) =>
+            if required && eligible { selected == Some((configured, original)) } else { selected is None },
+        _ => selected is None,
+    }
+}
 }

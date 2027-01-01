@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn cold_home_recover_pool_rule(attempt: u32, fence: u64, origin: u64, recover: bool) -> bool {
+-    !recover <==> attempt <= 1 && fence <= origin
++    attempt <= 1 && fence <= origin ==> !recover
+ }

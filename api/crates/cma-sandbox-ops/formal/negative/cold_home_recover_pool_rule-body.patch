@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -258,3 +258,3 @@
+ pub fn cold_home_recover_pool(attempt: u32, fence: u64, origin: u64) -> bool {
+-    attempt > 1 || fence > origin
++    attempt > 1 && fence > origin
+ }

@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -104,3 +104,3 @@
+         (Some(configured), Some(original)) =>
+-            if required && eligible { selected == Some((configured, original)) } else { selected is None },
++            if required && eligible { selected.is_some() } else { selected is None },
+         _ => selected is None,

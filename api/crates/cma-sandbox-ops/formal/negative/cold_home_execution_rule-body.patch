@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -244,3 +244,3 @@
+         Some(_) => ColdHomeExecution::Keep,
+-        None if has_home => ColdHomeExecution::Persist(configured),
++        None if !has_home => ColdHomeExecution::Persist(configured),
+         None => ColdHomeExecution::Defer(configured),
