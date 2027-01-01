@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_page_rules.rs
++++ b/src/agent_worker/connection_page_rules.rs
+@@ -37,3 +37,3 @@
+         if !row.scoped || row.observed_sandbox != row.routed_sandbox {
+-            return false;
++            return true;
+         }

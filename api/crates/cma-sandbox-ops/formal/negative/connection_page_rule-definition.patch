@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_page_rules_spec.rs
++++ b/src/agent_worker/connection_page_rules_spec.rs
+@@ -19,3 +19,3 @@
+     };
+-    admitted <==> scope && continuation
++    admitted ==> scope && continuation
+ }

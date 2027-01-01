@@ -847,3 +847,97 @@ fn connection_sweep_advances_only_after_an_original_order_visit() {
     assert_eq!(connection_visit_cursor("original", false, false), None);
     assert_eq!(connection_visit_cursor("original", true, false), None);
 }
+#[test]
+fn connection_page_checks_every_row_and_the_strict_cursor() {
+    use cma_sandbox_ops::agent_worker::connection_page_rules::{
+        connection_page_valid, ConnectionPageRow,
+    };
+
+    let rows = [
+        ConnectionPageRow {
+            scoped: true,
+            observed_sandbox: "one",
+            routed_sandbox: "one",
+        },
+        ConnectionPageRow {
+            scoped: true,
+            observed_sandbox: "two",
+            routed_sandbox: "two",
+        },
+    ];
+    assert!(connection_page_valid(
+        &rows,
+        2,
+        31,
+        Some(b"agent"),
+        Some((31, b"agent-successor"))
+    ));
+    assert!(connection_page_valid(&rows, 2, 31, Some(b"agent"), None));
+    assert!(connection_page_valid(
+        &rows,
+        2,
+        31,
+        None,
+        Some((31, b"first-agent"))
+    ));
+    assert!(!connection_page_valid(&rows, 1, 31, None, None));
+    assert!(!connection_page_valid(
+        &rows,
+        2,
+        31,
+        None,
+        Some((32, b"agent"))
+    ));
+    assert!(!connection_page_valid(
+        &rows,
+        2,
+        31,
+        Some(b"agent"),
+        Some((31, b"agent"))
+    ));
+    assert!(!connection_page_valid(
+        &rows,
+        2,
+        31,
+        Some(b"agent"),
+        Some((31, b"ag"))
+    ));
+    let foreign_then_local = [
+        ConnectionPageRow {
+            scoped: false,
+            observed_sandbox: "one",
+            routed_sandbox: "one",
+        },
+        ConnectionPageRow {
+            scoped: true,
+            observed_sandbox: "two",
+            routed_sandbox: "two",
+        },
+    ];
+    assert!(!connection_page_valid(
+        &foreign_then_local,
+        2,
+        31,
+        None,
+        None
+    ));
+    let local_then_foreign_parent = [
+        ConnectionPageRow {
+            scoped: true,
+            observed_sandbox: "one",
+            routed_sandbox: "one",
+        },
+        ConnectionPageRow {
+            scoped: true,
+            observed_sandbox: "other",
+            routed_sandbox: "two",
+        },
+    ];
+    assert!(!connection_page_valid(
+        &local_then_foreign_parent,
+        2,
+        31,
+        None,
+        None
+    ));
+}

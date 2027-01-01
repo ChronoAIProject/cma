@@ -20,12 +20,14 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
+    connection_page_rules::{connection_page_valid, ConnectionPageRow},
     connection_sweep_rules::{
         connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
     reconcile::{maintenance, visits},
 };
+use cma_sandbox_ops::worker::authority_rules::lifecycle_roster_fits;
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
@@ -174,6 +176,7 @@ impl AgentWorker {
         Ok(false)
     }
 
+    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted | retained_connection::connection_page_checks_every_row_and_the_strict_cursor
     async fn reconcile_page(
         &self,
         sweep: &mut ConnectionSweep,
@@ -193,17 +196,26 @@ impl AgentWorker {
             .store
             .live_agent_connections_in(scope, after.as_ref(), limit)
             .await?;
-        if page.candidates.len() > usize::from(limit)
-            || page.candidates.iter().any(|candidate| {
-                !scope.accepts(candidate) || candidate.sandbox_id != candidate.id.sandbox_id
-            })
-            || page.next.as_ref().is_some_and(|next| {
-                !scope.accepts_cursor(next)
-                    || after
-                        .as_ref()
-                        .is_some_and(|after| next.after <= after.after)
-            })
-        {
+        if !lifecycle_roster_fits(page.candidates.len(), usize::from(limit)) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Invalid scoped Agent connection page",
+            ));
+        }
+        let placed: Vec<_> = page.candidates.iter().map(|candidate| ConnectionPageRow {
+            scoped: scope.accepts(candidate),
+            observed_sandbox: candidate.id.sandbox_id.as_str(),
+            routed_sandbox: candidate.sandbox_id.as_str(),
+        }).collect();
+        if !connection_page_valid(
+            &placed,
+            limit,
+            scope.placement_revision,
+            after.as_ref().map(|cursor| cursor.after.as_str().as_bytes()),
+            page.next.as_ref().map(|cursor| (
+                cursor.placement_revision,
+                cursor.after.as_str().as_bytes(),
+            )),
+        ) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Invalid scoped Agent connection page",
             ));
