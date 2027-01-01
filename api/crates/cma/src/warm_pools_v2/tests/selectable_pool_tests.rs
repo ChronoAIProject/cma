@@ -319,18 +319,20 @@ async fn an_active_cold_pool_serves_before_a_newer_one() {
         .await;
     assert_eq!(other.unwrap(), next);
     // The selected default answers as soon as it is read. A damaged target after it is not decoded, without a default it is.
-    for (key, change) in [
-        (
-            "cold-1",
-            doc! {"status":"active", "mode":"lane_default", "target_replicas":1_i64},
-        ),
-        ("cold-9", doc! {"status":"damaged"}),
-    ] {
-        targets
-            .update_one(doc! {"_id":key}, doc! {"$set":change})
-            .await
-            .unwrap();
-    }
+    let selected = targets
+        .update_one(
+            doc! {"_id":"cold-1"},
+            doc! {"$set":{"status":"active", "mode":"lane_default", "target_replicas":1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(selected.matched_count, 1);
+    let malformed = targets
+        .update_one(doc! {"_id":"cold-9"}, doc! {"$set":{"status":"damaged"}})
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert_eq!(malformed.matched_count, 1);
     let releases = f.db.collection::<Document>(LANE_RELEASES);
     for (selected, serves) in [(Some("cold-1"), true), (None, false)] {
         let written = releases
