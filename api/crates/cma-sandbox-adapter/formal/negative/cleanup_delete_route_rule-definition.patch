@@ -1,7 +1,7 @@
 --- a/src/provider/client_policy_spec.rs
 +++ b/src/provider/client_policy_spec.rs
-@@ -19,3 +19,3 @@
-     route == match reclaimer {
--        Some(reclaimer) => CleanupDeleteRoute::Fenced(reclaimer, handle),
-+        Some(_) => CleanupDeleteRoute::Unfenced(handle),
-         None => CleanupDeleteRoute::Unfenced(handle),
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    &&& (route is Fenced) <==> (reclaimer is Some)
++    &&& (route is Fenced) ==> (reclaimer is Some)
+     &&& (route is Fenced) ==> route->Fenced_0 == reclaimer->Some_0 && route->Fenced_1 == handle

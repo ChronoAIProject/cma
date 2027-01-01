@@ -170,17 +170,29 @@ async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
     let client = SandboxClient::new(&fixture.base_url, "fixture-provider")
         .with_deferred_cleanup_authority(BatchSandboxReclaimer::namespaced(kube, "fixture"));
     let discovery = client.clone();
+    assert!(matches!(
+        SandboxClient::new(&fixture.base_url, "fixture-provider").finality_reclaimer(),
+        Err(crate::AdapterError::Unsupported(detail))
+            if detail == "fenced provider finality is not configured"
+    ));
     let proof = tokio::spawn({
         let client = client.clone();
         async move { client.verify_cleanup_authority().await }
     });
     observed.wait_for(|started| *started).await.unwrap();
+    assert!(matches!(
+        client.finality_reclaimer(),
+        Err(crate::AdapterError::Unavailable(detail))
+            if detail.contains("OpenSandbox cleanup authority verification is pending")
+    ));
     assert!(client.create(&provider_request()).await.is_err());
     assert!(discovery.endpoint("runtime-1", 8080).await.is_err());
     assert!(fixture.requests.lock().unwrap().is_empty());
 
     release.send_replace(true);
     proof.await.unwrap().unwrap();
+    assert_eq!(client.finality_reclaimer().unwrap().namespace(), "fixture");
+    assert_eq!(discovery.finality_reclaimer().unwrap().namespace(), "fixture");
     assert_eq!(
         client.create(&provider_request()).await.unwrap().id,
         "runtime-1"

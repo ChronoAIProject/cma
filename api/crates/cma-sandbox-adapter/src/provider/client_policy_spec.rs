@@ -3,10 +3,8 @@ verus! {
 pub open spec fn cleanup_preflight_rule<A, R>(
     authority: Option<A>, reclaimer: Option<R>, selection: Option<(A, R)>,
 ) -> bool {
-    selection == match (authority, reclaimer) {
-        (Some(authority), Some(reclaimer)) => Some((authority, reclaimer)),
-        _ => None,
-    }
+    &&& (selection is Some) <==> (authority is Some && reclaimer is Some)
+    &&& (selection is Some) ==> selection->Some_0 == (authority->Some_0, reclaimer->Some_0)
 }
 
 pub open spec fn cleanup_authority_rule(verification: Option<bool>, allowed: bool) -> bool {
@@ -16,10 +14,9 @@ pub open spec fn cleanup_authority_rule(verification: Option<bool>, allowed: boo
 pub open spec fn cleanup_delete_route_rule<R, H>(
     reclaimer: Option<R>, handle: H, route: CleanupDeleteRoute<R, H>,
 ) -> bool {
-    route == match reclaimer {
-        Some(reclaimer) => CleanupDeleteRoute::Fenced(reclaimer, handle),
-        None => CleanupDeleteRoute::Unfenced(handle),
-    }
+    &&& (route is Fenced) <==> (reclaimer is Some)
+    &&& (route is Fenced) ==> route->Fenced_0 == reclaimer->Some_0 && route->Fenced_1 == handle
+    &&& (route is Unfenced) ==> route->Unfenced_0 == handle
 }
 
 }

@@ -1,7 +1,7 @@
 --- a/src/provider/client_policy_spec.rs
 +++ b/src/provider/client_policy_spec.rs
-@@ -6,3 +6,3 @@
-     selection == match (authority, reclaimer) {
--        (Some(authority), Some(reclaimer)) => Some((authority, reclaimer)),
-+        (Some(_), Some(_)) => None,
-         _ => None,
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (selection is Some) <==> (authority is Some && reclaimer is Some)
++    &&& (selection is Some) ==> (authority is Some && reclaimer is Some)
+     &&& (selection is Some) ==> selection->Some_0 == (authority->Some_0, reclaimer->Some_0)
