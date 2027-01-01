@@ -2,6 +2,9 @@ pub use bson_values::rules::{
     finish_record_serialization, record_serialization_result, record_version, record_version_rule,
     stored_record, stored_record_rule, RecordRefusal, StoredRecordVersion,
 };
+pub use durability::rules::{
+    majority_collection_options, majority_collection_options_rule, MajorityCollectionOptions,
+};
 pub use guarded::rules::{
     guarded_additional_predicate, guarded_additional_predicate_rule, guarded_fence_read,
     guarded_fence_read_rule, guarded_generation_fields, guarded_generation_fields_rule,
@@ -19,10 +22,9 @@ pub use guarded::rules::{
     guarded_update_touches, guarded_update_touches_rule, guarded_write_matched,
     guarded_write_matched_rule, GuardedLeaseFilter, GuardedLifecycleRead, GuardedPreemptionWrite,
     GuardedUpdateOperator, ObservedLease,
+};
 pub use guarded_error_rules::{
     guarded_error_view, guarded_error_view_rule, GuardedErrorPayload, GuardedErrorView,
-pub use durability::rules::{
-    majority_collection_options, majority_collection_options_rule, MajorityCollectionOptions,
 };
 pub use retry::rules::{
     bit_at, retry_base_millis, retry_base_rule, retry_base_value, retry_delay_millis,
