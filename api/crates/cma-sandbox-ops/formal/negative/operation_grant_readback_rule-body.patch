@@ -1,5 +1,5 @@
 --- a/src/worker/receiver_acquisition_rules.rs
 +++ b/src/worker/receiver_acquisition_rules.rs
-@@ -273 +273 @@
+@@ -273,1 +273,1 @@
 -        OperationGrantRenewal::Mismatch => None,
 +        OperationGrantRenewal::Mismatch => Some(None),
