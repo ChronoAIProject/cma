@@ -98,7 +98,7 @@ pub enum LaunchReservation {
 }
 
 /// Rule — A saved Workspace must match its pin. It keeps its ID only while the operation keys stay the same. Without a saved Workspace the profile is read again.
-#[cfg_attr(verus_keep_ghost, verus_spec(reservation => ensures launch_reservation_rule(saved_pin_matches, same_keys, reservation)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(reservation => ensures launch_repair_reservation_rule(saved_pin_matches, same_keys, reservation)))]
 pub fn launch_reservation(saved_pin_matches: Option<bool>, same_keys: bool) -> LaunchReservation {
     match (saved_pin_matches, same_keys) {
         (None, _) => LaunchReservation::Reserve,

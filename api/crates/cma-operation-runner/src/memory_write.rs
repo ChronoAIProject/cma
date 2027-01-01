@@ -99,7 +99,10 @@ pub enum ComparedExpiry {
 
 /// Rule — Every recorded expiry must be readable. The stored one counts only when the same holder and fence extended it.
 #[cfg_attr(verus_keep_ghost, verus_spec(compared =>
-    requires forall|stamp: &str| #[trigger] readable.requires((stamp,)),
+    requires
+        forall|stamp: &str| #[trigger] readable.requires((stamp,)),
+        stored is Some ==> expiry_read_once(readable, stored->0.expiry),
+        expected is Some ==> expiry_read_once(readable, expected->0.expiry),
     ensures compared_expiry_result(stored, expected, readable, compared)
 ))]
 pub fn compared_expiry(

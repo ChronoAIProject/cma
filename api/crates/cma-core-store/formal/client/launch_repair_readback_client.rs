@@ -77,7 +77,7 @@ verus! {
         let renumbered = launch_reservation(Some(true), false);
         let foreign = launch_reservation(Some(false), true);
         let new = launch_reservation(None, true);
-        assert(kept is Retain && renumbered is Renumber && foreign is Refused && new is Reserve); // checks launch_reservation_rule with launch_repair_readback_client::a_saved_workspace_keeps_its_id_only_under_the_same_keys in launch_repair_readback::a_saved_workspace_keeps_its_id_only_under_the_same_keys
+        assert(kept is Retain && renumbered is Renumber && foreign is Refused && new is Reserve); // checks launch_repair_reservation_rule with launch_repair_readback_client::a_saved_workspace_keeps_its_id_only_under_the_same_keys in launch_repair_readback::a_saved_workspace_keeps_its_id_only_under_the_same_keys
     }
 
     pub fn every_possible_workspace_id_is_checked() {

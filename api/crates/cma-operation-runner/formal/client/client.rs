@@ -659,6 +659,21 @@ pub fn check_compared_expiry<'a>(stored: OrdinaryCustody<'a>, expected: Ordinary
     assert(exact); // checks compared_expiry_result with check_compared_expiry in writer::a_stored_expiry_counts_only_for_a_readable_renewal
 }
 
+/// The same records and the same reader have one answer.
+proof fn compared_expiry_has_one_answer<F: Fn(&str) -> bool>(
+    stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F,
+    one: ComparedExpiry, other: ComparedExpiry,
+)
+    requires
+        stored is Some ==> expiry_read_once(readable, stored->0.expiry),
+        expected is Some ==> expiry_read_once(readable, expected->0.expiry),
+        compared_expiry_result(stored, expected, readable, one),
+        compared_expiry_result(stored, expected, readable, other),
+    ensures
+        one == other,
+{
+}
+
 pub fn check_compared_custody(stored: u8, expected: Option<u32>) {
     let numbered = compared_custody(Some(stored), expected);
     let released = compared_custody(None::<u8>, expected);

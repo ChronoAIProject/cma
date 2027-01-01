@@ -35,6 +35,12 @@ pub open spec fn renewal_result(
         && !lexically_before(encode_utf8(actual.expiry@), encode_utf8(previous.expiry@)))
 }
 
+/// Reading this recorded expiry has one answer.
+#[verifier::prophetic]
+pub open spec fn expiry_read_once<F: Fn(&str) -> bool>(readable: F, stamp: &str) -> bool {
+    !(readable.ensures((stamp,), true) && readable.ensures((stamp,), false))
+}
+
 #[verifier::prophetic]
 pub open spec fn compared_expiry_result<F: Fn(&str) -> bool>(
     stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F,

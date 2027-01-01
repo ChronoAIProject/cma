@@ -1,6 +1,6 @@
 --- a/src/memory_write.rs
 +++ b/src/memory_write.rs
-@@ -88,3 +88,2 @@
+@@ -87,3 +87,2 @@
          && previous.fence == actual.fence
 -        && !numbered_expiry_first(previous.expiry.as_bytes(), actual.expiry.as_bytes())
  }

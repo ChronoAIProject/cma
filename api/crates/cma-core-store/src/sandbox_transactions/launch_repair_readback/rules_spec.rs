@@ -57,7 +57,7 @@ verus! {
         &&& (source matches LaunchPinSource::Reconstruct(reference) ==> first == Some(reference))
     }
 
-    pub open spec fn launch_reservation_rule(
+    pub open spec fn launch_repair_reservation_rule(
         saved_pin_matches: Option<bool>, same_keys: bool, reservation: LaunchReservation,
     ) -> bool {
         &&& ((reservation is Reserve) <==> (saved_pin_matches is None))
