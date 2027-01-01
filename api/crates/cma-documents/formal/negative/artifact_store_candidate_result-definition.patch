@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page_spec.rs
++++ b/src/agent_artifact_store_page_spec.rs
+@@ -33,3 +33,3 @@
+         id, cursor, result,
+-    )
++    ) || result
+ }

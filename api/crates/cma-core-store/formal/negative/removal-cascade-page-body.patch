@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules.rs
++++ b/src/workspace_removal_cascade/rules.rs
+@@ -145,3 +145,3 @@
+ pub fn another_page_follows(read: usize, limit: u16) -> bool {
+-    read == limit as usize
++    read >= limit as usize
+ }

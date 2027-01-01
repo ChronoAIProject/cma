@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules_spec.rs
++++ b/src/sealed_retirement_discovery/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn retirement_page_checkpoint_rule(scanned: u16, limit: u16, result: bool) -> bool {
+-    result <==> (limit as int - scanned as int == 0)
++    result <==> (limit as int - scanned as int >= 0)
+ }

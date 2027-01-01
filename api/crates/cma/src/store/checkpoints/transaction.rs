@@ -1,5 +1,6 @@
 //! Capture and publication share one transaction, including checkpoint metadata.
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_capacity_recovery::source::sandbox_uses_segments,
     agent_log_segments::transaction_scope::TransactionScope,

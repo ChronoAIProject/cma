@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -358,5 +358,5 @@
+         omit_id: ("_id", 0),
+         project_expiry: ("lease_expires_at", 1),
+-        through: ("lease_expires_at", "$lte", now),
++        through: ("lease_expires_at", "$lt", now),
+     }
+ }

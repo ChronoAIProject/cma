@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -89,3 +89,3 @@
+     match probe {
+-        CapacityProbe::Fits => CapacityAnswer::Conflict,
++        CapacityProbe::Fits => CapacityAnswer::Settle,
+         CapacityProbe::Exceeded => CapacityAnswer::Settle,

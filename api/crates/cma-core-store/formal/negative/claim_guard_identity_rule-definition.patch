@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
-@@ -4,3 +4,3 @@
+@@ -50,3 +50,3 @@
      ) -> bool {
 -        accepted == (
 +        accepted ==> (

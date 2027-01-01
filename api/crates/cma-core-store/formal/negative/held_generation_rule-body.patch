@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -65,3 +65,3 @@
+         Some(generation) => generation,
+-        None if high_water == 0 => 1,
++        None if high_water == 0 => 0,
+         None => high_water,

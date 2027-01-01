@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -33,3 +33,3 @@
+         && matches!(stored.updated_at, Some(updated) if updated == value.updated_at)
+-        && matches!(stored.work_ready_at, Some(ready) if ready == value.work_ready_at)
++        && matches!(stored.work_ready_at, Some(_))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn checkpoint_settlement_rule<G, P>(authority: &Authority<G, P>, closed: bool, settles: bool) -> bool {
+-    settles <==> closed && (authority is Live || authority is StaleTurn)
++    settles <==> (authority is Live || authority is StaleTurn)
+ }

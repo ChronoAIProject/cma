@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -28,3 +28,3 @@
+     &&& (collection == Some(ClaimedCollection::Sandboxes) <==> name@ == "sandboxes"@)
+-    &&& (collection == Some(ClaimedCollection::Workspaces) <==> name@ == "workspaces"@ && name@ != "sandboxes"@)
++    &&& (collection == Some(ClaimedCollection::Workspaces) ==> name@ == "workspaces"@ && name@ != "sandboxes"@)
+ }

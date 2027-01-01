@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use crate::store::outbox_debts::{
     verify_stored_identity, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
 };

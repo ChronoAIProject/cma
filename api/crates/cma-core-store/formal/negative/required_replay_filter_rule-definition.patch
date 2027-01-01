@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -205,3 +205,3 @@
+         &&& (filter is None ==> (result matches Err(reason)
+-            && reason@ == "manual origin has no replay identity"@))
++            && reason@.len() > 0))
+     }

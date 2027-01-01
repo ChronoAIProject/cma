@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -85,3 +85,3 @@
+             && same_incarnation.ensures((timeout, agent), false),
+-        Err(TurnPolicyRefusal::Invalid) => valid.ensures((timeout,), false),
++        Err(TurnPolicyRefusal::Invalid) => true,
+     }

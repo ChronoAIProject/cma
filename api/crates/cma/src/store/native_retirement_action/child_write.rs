@@ -109,30 +109,8 @@ pub(in crate::store) async fn fence_obligation(
     sandbox: &SandboxId,
     session: &mut ClientSession,
 ) -> Result<bool, mongodb::error::Error> {
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": sandbox.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                FIELD: { "$exists": false },
-                "retirement_seal": { "$exists": false },
-                "status": { "$nin": ["retiring", "retired"] },
-            }),
-            doc! { "$inc": { CHILD_WRITE_FENCE: 1_i64 } },
-        )
-        .session(&mut *session)
-        .await?;
-    if result.matched_count == 1 {
-        return Ok(true);
-    }
-    // The low-level Agent store also supports rows whose parent was already
-    // absent. Only absence in this transaction permits that legacy operation.
-    let parent = store
-        .sandboxes
-        .find_one(doc! { "_id": sandbox.as_str() })
-        .projection(doc! { "_id": 1 })
-        .session(session)
-        .await?;
-    Ok(parent.is_none())
+    store
+        .core()
+        .fence_retirement_obligation(sandbox.as_str(), session, crate::store::work_schema::query)
+        .await
 }

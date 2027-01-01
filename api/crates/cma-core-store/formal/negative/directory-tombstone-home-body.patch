@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn tombstone_home_matches(expected: &str, observed: &str) -> bool {
+-    expected == observed
++    expected != observed
+ }

@@ -8,6 +8,16 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_deliverable_status_wire(status: cma_conversation_domain::DeliverableStatus) {
+    use cma_conversation_domain::{deliverable_status_wire, DeliverableStatus::*};
+    let selected = deliverable_status_wire(status);
+    let retained = deliverable_status_wire(VersionChanged);
+    let failed = deliverable_status_wire(Unavailable);
+    let ghost fits = selected.0 < 9 && (selected.0 == 3) == (status is VersionChanged);
+    assert(fits && retained.0 == 3 && retained.1@ == "version_changed"@ && failed.0 == 8 && failed.1@ == "unavailable"@); // checks deliverable_status_wire_result with check_deliverable_status_wire in deliverable_status_keeps_every_wire_label
+}
+
+
 pub fn check_attachment_write_link(
     view_write: bool,
     share_id: &str,

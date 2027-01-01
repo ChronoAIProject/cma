@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules_spec.rs
++++ b/src/agent_log_storage/recovery_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn recovery_head_confirmation<R>(successor: Option<&R>, confirmed: bool) -> bool {
+-    confirmed <==> (successor is None)
++    confirmed ==> (successor is None)
+ }

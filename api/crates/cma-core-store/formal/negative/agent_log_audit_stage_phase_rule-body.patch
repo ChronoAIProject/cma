@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules.rs
++++ b/src/agent_log_segments/audit/progress_rules.rs
+@@ -258,3 +258,3 @@
+     match phase {
+-        Some(phase) => phase == "promoting",
++        Some(phase) => phase != "promoting",
+         None => false,

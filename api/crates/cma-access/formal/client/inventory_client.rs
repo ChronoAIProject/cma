@@ -1,5 +1,6 @@
 use cma_access::inventory_rules::{
-    inventory_grant, inventory_grants, inventory_needs_discovery, inventory_subjects,
+    inventory_checks_accepted, inventory_checks_answer_once, inventory_grant, inventory_grants,
+    inventory_needs_discovery, inventory_subjects, ordered_inventory_checks,
     require_inventory_pairs,
 };
 use cma_types::{resource_access::MembershipError, Capability};
@@ -36,6 +37,77 @@ pub fn check_ordered_inventory_checks(a: u64, b: u64) {
     assert(empty@.len() == 0);
     let accepted = require_inventory_pairs(empty, refuse_first);
     assert(accepted is Ok);
+}
+
+pub fn a_first_refusal_leaves_later_pairs_unread() {
+    let pairs: &[u64] = &[7, 8];
+    proof { assert(pairs@ =~= seq![7u64, 8u64]); }
+    let first_only = |index: usize, pair: &u64| -> (out: Result<(), u64>)
+        requires index == 0
+        ensures out == Err(*pair)
+    { Err(*pair) };
+    proof {
+        assert(!first_only.ensures((0usize, &pairs@[0]), Ok(())));
+        assert forall |i: usize| i < pairs@.len()
+            && #[trigger] inventory_checks_accepted(pairs, first_only, i as int)
+            implies i == 0 by {
+            if i != 0 {
+                assert(first_only.ensures((0usize, &pairs@[0]), Ok(())));
+            }
+        }
+    }
+    let refused = require_inventory_pairs(pairs, first_only);
+    assert(refused == Err(7));
+}
+
+proof fn require_inventory_pairs_has_one_answer<'a, T, E, F: Fn(usize, &'a T) -> Result<(), E>>(
+    pairs: &'a [T], check: F, one: Result<(), E>, other: Result<(), E>,
+)
+    requires
+        inventory_checks_answer_once(pairs, check),
+        ordered_inventory_checks(pairs, check, one),
+        ordered_inventory_checks(pairs, check, other),
+    ensures
+        one == other,
+{
+    match (one, other) {
+        (Ok(first), Ok(second)) => {
+            assert(one == Ok(first));
+            assert(other == Ok(second));
+            assert(first == ());
+            assert(second == ());
+        },
+        _ => {
+            let (first_result, second_result) = if one is Err { (one, other) } else { (other, one) };
+            assert(first_result is Err);
+            assert(ordered_inventory_checks(pairs, check, first_result));
+            assert(ordered_inventory_checks(pairs, check, second_result));
+            let error = first_result->Err_0;
+            let first = choose |i: usize| i < pairs@.len()
+                && #[trigger] check.ensures((i, &pairs@[i as int]), Err(error))
+                && inventory_checks_accepted(pairs, check, i as int);
+            if let Ok(()) = second_result {
+                assert(inventory_checks_accepted(pairs, check, pairs@.len() as int));
+                assert(check.ensures((first, &pairs@[first as int]), Ok(())));
+                assert(check.ensures((first, &pairs@[first as int]), Err(error)));
+            } else {
+                let alternative = second_result->Err_0;
+                let second = choose |i: usize| i < pairs@.len()
+                    && #[trigger] check.ensures((i, &pairs@[i as int]), Err(alternative))
+                    && inventory_checks_accepted(pairs, check, i as int);
+                if first < second {
+                    assert(check.ensures((first, &pairs@[first as int]), Ok(())));
+                    assert(check.ensures((first, &pairs@[first as int]), Err(error)));
+                } else if second < first {
+                    assert(check.ensures((second, &pairs@[second as int]), Ok(())));
+                    assert(check.ensures((second, &pairs@[second as int]), Err(alternative)));
+                } else {
+                    assert(check.ensures((first, &pairs@[first as int]), Err(error)));
+                    assert(check.ensures((first, &pairs@[first as int]), Err(alternative)));
+                }
+            }
+        }
+    }
 }
 
 pub fn check_inventory_lookup_source(explicit: Option<&str>) {

@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules.rs
++++ b/src/workspace_removal_cascade/rules.rs
+@@ -96,3 +96,3 @@
+         CustodyTerm::Operation,
+-        CustodyTerm::Fence,
++        CustodyTerm::Operation,
+         CustodyTerm::Member,

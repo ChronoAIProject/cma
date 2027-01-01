@@ -1,0 +1,6 @@
+--- a/src/creation_startup/rules_spec.rs
++++ b/src/creation_startup/rules_spec.rs
+@@ -25,3 +25,2 @@
+         &&& flags.held == (health is Held || health is Invalid)
+-        &&& flags.pending_hold == (health is Invalid)
+     }

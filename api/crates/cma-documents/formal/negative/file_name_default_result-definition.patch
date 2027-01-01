@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn file_name_default_result(blank: bool, name: &str, result: bool) -> bool {
+-    result == (blank || name@ == "."@ || name@ == ".."@)
++    result ==> (blank || name@ == "."@ || name@ == ".."@)
+ }

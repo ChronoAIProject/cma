@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -29,3 +29,3 @@
+     if live > 255 {
+-        255
++        0
+     } else {

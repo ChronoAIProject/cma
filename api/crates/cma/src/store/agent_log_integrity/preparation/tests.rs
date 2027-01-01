@@ -1,9 +1,9 @@
 use super::*;
 use crate::runtime_request_audit::tests::LogCapture;
-use crate::store::agent_log_integrity::metadata::parse_integrity;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, database, ready_agent,
 };
+use cma_core_store::agent_log_storage::parse_integrity;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use layer2_core::sandbox::AgentLogKind;
 use std::future::pending;

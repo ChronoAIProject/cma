@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -80,3 +80,3 @@
+     Ok(matches!(
+-        child_fence_step(FenceObservation::ParentPresent(parent.is_some())),
++        child_fence_step(FenceObservation::ParentPresent(false)),
+         FenceStep::Allow

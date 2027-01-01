@@ -1,0 +1,17 @@
+--- a/src/ids.rs
++++ b/src/ids.rs
+@@ -67,3 +67,3 @@
+     pub fn from_text(subject_text: String) -> Self {
+-        Self(subject_text)
++        Self(String::new())
+     }
+@@ -83,3 +83,3 @@
+     pub fn from_text(service_text: String) -> Self {
+-        Self(service_text)
++        Self(String::new())
+     }
+@@ -99,3 +99,3 @@
+     pub fn from_text(skill_text: String) -> Self {
+-        Self(skill_text)
++        Self(String::new())
+     }

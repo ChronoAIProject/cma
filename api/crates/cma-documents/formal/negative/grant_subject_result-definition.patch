@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -911,3 +911,3 @@
+ ) -> bool {
+-    result == if recipient_text_result(subject, caller, true) {
++    result == if !recipient_text_result(subject, caller, true) {
+         Ok(())
