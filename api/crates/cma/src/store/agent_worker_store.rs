@@ -35,11 +35,9 @@ fn work_claim_steps(store: &MongoSandboxStore) -> WorkClaimSteps<MongoSandboxSto
         readers: super::agent_failure_pacing::READERS,
         parking: store.agent_inspection_parking,
         adoption: store.segment_adoption_enabled,
+        // A store without these hints answers Proceed.
         hint_holds: |store, id| {
-            Box::pin(async move {
-                store.ownership_retry_hints_active()
-                    && store.preflight(id).await == AdvisoryDecision::Hold
-            })
+            Box::pin(async move { store.preflight(id).await == AdvisoryDecision::Hold })
         },
         recover_owner: |store, agent| Box::pin(store.recover_agent_work_owner(agent)),
         persist: |store, revision, agent| {
