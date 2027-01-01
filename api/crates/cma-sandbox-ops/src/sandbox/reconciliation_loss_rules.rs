@@ -211,3 +211,38 @@ pub fn reconciliation_confirmation<Error>(confirmed: bool, conflict: Error) -> R
         Err(conflict)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReconciliationEntry {
+    Refused,
+    Reuse,
+    Reset,
+}
+
+// Rule — A production sweep requires placement and retained progress is valid only at its exact revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures reconciliation_entry_rule(test_fixture, router_present, revision, retained, entry)))]
+pub fn reconciliation_entry(
+    test_fixture: bool,
+    router_present: bool,
+    revision: Option<u64>,
+    retained: Option<Option<u64>>,
+) -> ReconciliationEntry {
+    if revision.is_none() && (router_present || !test_fixture) {
+        ReconciliationEntry::Refused
+    } else if let Some(previous) = retained {
+        if previous == revision {
+            ReconciliationEntry::Reuse
+        } else {
+            ReconciliationEntry::Reset
+        }
+    } else {
+        ReconciliationEntry::Reuse
+    }
+}
+
+// Rule — The original scoped Authority page drains without a per-step deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(bounded => ensures reconciliation_step_deadline_rule(scoped, phase, bounded)))]
+pub fn reconciliation_step_deadline(scoped: bool, phase: crate::rules::Phase) -> bool {
+    !(scoped && matches!(phase, crate::rules::Phase::Authority))
+}

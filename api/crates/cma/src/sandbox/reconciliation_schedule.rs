@@ -2,9 +2,10 @@
 use super::*;
 use cma_sandbox_ops::sandbox::reconciliation_loss_observation::confirm_orphan_leader;
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
-    binding_page_action, reconciliation_orphan_fence, reconciliation_orphan_member,
-    reconciliation_placement_matches, reconciliation_rank_zero, reconciliation_unscoped_orphan,
-    BindingPageAction,
+    binding_page_action, reconciliation_entry, reconciliation_orphan_fence,
+    reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_rank_zero,
+    reconciliation_step_deadline, reconciliation_unscoped_orphan, BindingPageAction,
+    ReconciliationEntry,
 };
 use std::sync::Arc;
 
@@ -198,16 +199,19 @@ impl SandboxReconciler {
         }
         let mut progress = self.progress.lock().await;
         let placement = startup_placement.or_else(|| self.current_placement());
-        if placement.is_none() && (self.routing.is_some() || !cfg!(test)) {
-            *progress = None;
-            return Ok(false);
-        }
         let placement_revision = placement.as_ref().map(|view| view.placement_revision());
-        if progress
-            .as_ref()
-            .is_some_and(|progress| progress.placement_revision != placement_revision)
-        {
-            *progress = None;
+        match reconciliation_entry(
+            cfg!(test),
+            self.routing.is_some(),
+            placement_revision,
+            progress.as_ref().map(|progress| progress.placement_revision),
+        ) {
+            ReconciliationEntry::Refused => {
+                *progress = None;
+                return Ok(false);
+            }
+            ReconciliationEntry::Reset => *progress = None,
+            ReconciliationEntry::Reuse => {}
         }
         // Independent of sweep progress: a failing earlier phase must not hold
         // back platform spend transitions (contract §5.3).
@@ -293,7 +297,7 @@ impl SandboxReconciler {
                 *refresh_required = true;
             }
             attempt.start(current.phase);
-            let routed_binding_page = view.is_some() && current.phase == Phase::Authority;
+            let bounded = reconciliation_step_deadline(view.is_some(), current.phase);
             let fence = *orphan_fence;
             let step = async {
                 let run = Box::pin(current.step(self, now, view.as_deref(), fence, shutdown));
@@ -307,12 +311,12 @@ impl SandboxReconciler {
                     (None, _) => run.await,
                 }
             };
-            let result = if routed_binding_page {
+            let result = if bounded {
+                tokio::time::timeout(OPERATION, step).await
+            } else {
                 // Scoped adoption bounds admission and drains its admitted
                 // bindings. The ordinary per-item timeout would cancel that drain.
                 Ok(step.await)
-            } else {
-                tokio::time::timeout(OPERATION, step).await
             };
             match result {
                 Ok(Ok(items)) => attempt.record(items),

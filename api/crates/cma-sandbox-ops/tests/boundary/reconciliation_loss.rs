@@ -1869,3 +1869,56 @@ async fn orphan_confirmation_rereads_leader_only_after_success() {
         assert_eq!(effects.into_inner(), order);
     }
 }
+
+#[test]
+fn reconciliation_entry_requires_current_placement() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+        reconciliation_entry,
+        ReconciliationEntry::{Refused, Reset, Reuse},
+    };
+
+    for (test_fixture, router, revision, previous, action) in [
+        (false, false, None, None, Refused),
+        (true, true, None, Some(None), Refused),
+        (true, false, None, Some(None), Reuse),
+        (true, false, None, Some(Some(7)), Reset),
+        (false, true, Some(7), Some(None), Reset),
+        (false, true, Some(7), Some(Some(7)), Reuse),
+        (false, true, Some(7), Some(Some(8)), Reset),
+        (false, true, Some(7), None, Reuse),
+    ] {
+        assert_eq!(
+            reconciliation_entry(test_fixture, router, revision, previous),
+            action
+        );
+    }
+}
+
+#[test]
+fn only_scoped_authority_drains_without_a_step_deadline() {
+    use cma_sandbox_ops::{
+        rules::Phase, sandbox::reconciliation_loss_rules::reconciliation_step_deadline,
+    };
+
+    for phase in [
+        Phase::Inventory,
+        Phase::Authority,
+        Phase::OrphanInventory,
+        Phase::OrphanAuthority,
+        Phase::Runtimes,
+        Phase::HomeInventory,
+        Phase::PlatformSpend,
+        Phase::Policy,
+        Phase::Candidates,
+        Phase::Profiles,
+        Phase::ManualUpdate,
+        Phase::IdlePause,
+        Phase::Complete,
+    ] {
+        assert!(reconciliation_step_deadline(false, phase), "{phase:?}");
+        assert_eq!(
+            reconciliation_step_deadline(true, phase),
+            phase != Phase::Authority
+        );
+    }
+}

@@ -137,4 +137,24 @@ pub fn check_reconciliation_confirmation_rule() {
     assert(granted == Ok(()) && refused == Err("conflict")); // checks reconciliation_confirmation_rule with reconciliation_loss_client::check_reconciliation_confirmation_rule in reconciliation_loss::orphan_confirmation_rereads_leader_only_after_success
 }
 
+pub fn check_reconciliation_entry_rule() {
+    let production = reconciliation_entry(false, false, None, Some(None));
+    let routed_fixture = reconciliation_entry(true, true, None, Some(None));
+    let unscoped_fixture = reconciliation_entry(true, false, None, Some(None));
+    let exact = reconciliation_entry(false, true, Some(7), Some(Some(7)));
+    let stale = reconciliation_entry(false, true, Some(7), Some(Some(8)));
+    let unscoped_progress = reconciliation_entry(false, true, Some(7), Some(None));
+    let first = reconciliation_entry(false, true, Some(7), None);
+    assert(production == ReconciliationEntry::Refused && routed_fixture == ReconciliationEntry::Refused && unscoped_fixture == ReconciliationEntry::Reuse && exact == ReconciliationEntry::Reuse && stale == ReconciliationEntry::Reset && unscoped_progress == ReconciliationEntry::Reset && first == ReconciliationEntry::Reuse); // checks reconciliation_entry_rule with reconciliation_loss_client::check_reconciliation_entry_rule in reconciliation_loss::reconciliation_entry_requires_current_placement
+}
+
+pub fn check_reconciliation_step_deadline_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let scoped_authority = reconciliation_step_deadline(true, Phase::Authority);
+    let ordinary_authority = reconciliation_step_deadline(false, Phase::Authority);
+    let scoped_cleanup = reconciliation_step_deadline(true, Phase::OrphanAuthority);
+    assert(!scoped_authority && ordinary_authority && scoped_cleanup); // checks reconciliation_step_deadline_rule with reconciliation_loss_client::check_reconciliation_step_deadline_rule in reconciliation_loss::only_scoped_authority_drains_without_a_step_deadline
+}
+
 }

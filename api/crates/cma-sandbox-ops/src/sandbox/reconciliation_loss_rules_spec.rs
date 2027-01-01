@@ -123,4 +123,23 @@ pub open spec fn reconciliation_confirmation_rule<Error>(
     &&& (result == Err(conflict) <==> !confirmed)
 }
 
+pub open spec fn reconciliation_entry_rule(
+    test_fixture: bool, router_present: bool, revision: Option<u64>,
+    retained: Option<Option<u64>>, entry: ReconciliationEntry,
+) -> bool {
+    let admitted = revision is Some || (test_fixture && !router_present);
+    let stale = retained is Some && retained.unwrap() != revision;
+    match entry {
+        ReconciliationEntry::Refused => !admitted,
+        ReconciliationEntry::Reuse => admitted && !stale,
+        ReconciliationEntry::Reset => admitted && stale,
+    }
+}
+
+pub open spec fn reconciliation_step_deadline_rule(
+    scoped: bool, phase: crate::rules::Phase, bounded: bool,
+) -> bool {
+    !bounded <==> scoped && phase == crate::rules::Phase::Authority
+}
+
 }
