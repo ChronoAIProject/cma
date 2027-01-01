@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::{client, request};
+use crate::agent_sandbox::native::pool::runtime_tests::{client, request};
 use crate::{HomeVolumeAttachment, RuntimeHandle};
 const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 async fn setup() -> (Fixture, HomeVolumeAttachment, RuntimeHandle) {

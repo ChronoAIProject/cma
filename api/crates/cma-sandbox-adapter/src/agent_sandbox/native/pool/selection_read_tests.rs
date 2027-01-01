@@ -18,7 +18,7 @@ pub(super) fn spec() -> NativePoolSpec {
 
 pub(super) fn request(
     spec: &NativePoolSpec,
-) -> (crate::provider::ProviderSandboxRequest, HomeVolumeRequest) {
+) -> (crate::provider_model::ProviderSandboxRequest, HomeVolumeRequest) {
     let request = crate::hosted::HostedDeployment {
         image: spec.image.clone(),
         ..Default::default()
@@ -26,7 +26,7 @@ pub(super) fn request(
     .render(&crate::SandboxSpec {
         sandbox_id: "sbx_one".into(),
         created_by: Some("cma-test".into()),
-        capacity: crate::SandboxCapacity {
+        capacity: cma_sandbox_contract::runtime::SandboxCapacity {
             cpu_millis: spec.cpu_millis,
             memory_mib: spec.memory_mib,
         },
@@ -225,8 +225,8 @@ async fn native_selection_requires_v2_for_missing_ordinary_pool_with_reflector()
     let mut spec = spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     spec.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
-        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
     );
     let (request, home) = request(&spec);
     let before = fixture.state.lock().unwrap().calls.len();

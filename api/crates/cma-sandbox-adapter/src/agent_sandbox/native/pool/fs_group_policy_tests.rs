@@ -16,7 +16,7 @@ fn spec(mode: HomeVolumeMode) -> NativePoolSpec {
     spec.home.template_name.clear();
     spec.home.template_generation.clear();
     spec.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     spec
@@ -170,7 +170,7 @@ async fn new_default_skips_ready_old_pool_and_selects_its_exact_cold_then_warm_p
     .render(&crate::SandboxSpec {
         sandbox_id: "sbx_one".into(),
         created_by: Some("cma-test".into()),
-        capacity: crate::SandboxCapacity {
+        capacity: cma_sandbox_contract::runtime::SandboxCapacity {
             cpu_millis: spec.cpu_millis,
             memory_mib: spec.memory_mib,
         },

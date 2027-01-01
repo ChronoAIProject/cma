@@ -29,7 +29,7 @@ async fn adapter_and_router_adopt_with_home_and_keep_both_outer_home_proofs() {
     let mut expected = count();
     let claim = format!(
         "GET {}/sandboxclaims/{}",
-        crate::agent_sandbox::pool::fixture::prefix(),
+        crate::agent_sandbox::native::pool::fixture::prefix(),
         f.bound.claim.name
     );
     // CodexAdapter must still prove the persisted home graph before and after

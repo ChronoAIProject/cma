@@ -4,7 +4,7 @@ use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 pub(super) fn retained(
     generation: u64,
     name: Option<&str>,
-) -> (crate::provider::ProviderSandboxRequest, Value, Value) {
+) -> (crate::provider_model::ProviderSandboxRequest, Value, Value) {
     let mut request = super::super::tests::request();
     request
         .metadata
@@ -543,7 +543,7 @@ fn scoped_retained(
     name: Option<&str>,
     reaches: &str,
     model_service: &str,
-) -> (crate::provider::ProviderSandboxRequest, Value, Value) {
+) -> (crate::provider_model::ProviderSandboxRequest, Value, Value) {
     let (mut request, original, pvc) = retained(generation, name);
     request
         .env

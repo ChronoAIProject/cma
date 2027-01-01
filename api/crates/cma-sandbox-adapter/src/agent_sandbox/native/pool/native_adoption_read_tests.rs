@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::{
+use crate::agent_sandbox::native::pool::{
     fixture::prefix,
     read_fixture::{failure, Gate, Reads},
 };

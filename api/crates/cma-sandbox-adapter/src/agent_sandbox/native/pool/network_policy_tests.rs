@@ -1,5 +1,5 @@
 use super::{fixture::Fixture, home_tests, model, runtime_tests, tests, NativePoolPodPolicy};
-use crate::agent_sandbox::NativeTemplateNetworkPolicy;
+use crate::agent_sandbox::native::NativeTemplateNetworkPolicy;
 use serde_json::json;
 
 pub(super) fn policy(cidr: &str) -> NativeTemplateNetworkPolicy {
@@ -259,7 +259,7 @@ async fn changed_template_refuses_adoption_assignment_and_resume_before_any_writ
         match phase {
             "adopt" => assert!(fixture.client.adopt_home(&claim).await.is_err()),
             "assign" => {
-                let pod = crate::agent_sandbox::PodBinding {
+                let pod = crate::agent_sandbox::native::PodBinding {
                     sandbox_name: "warm-member".into(),
                     sandbox_uid: "member-uid".into(),
                     pod_name: "waiting-pod".into(),

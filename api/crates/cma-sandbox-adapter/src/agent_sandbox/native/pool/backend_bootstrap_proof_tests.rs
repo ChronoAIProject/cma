@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
-use crate::agent_sandbox::pool::{
+use crate::agent_sandbox::native::pool::runtime_tests::ready_for_assignment;
+use crate::agent_sandbox::native::pool::{
     fixture::prefix,
     read_fixture::{failure, Gate, Reads},
 };
@@ -129,7 +129,7 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
             overrides.insert(claim.clone(), failure(403));
         }
         let reads = Reads::new(&bound.fixture, overrides, gates.clone());
-        let client = crate::agent_sandbox::AgentSandboxClient::new(
+        let client = crate::agent_sandbox::native::AgentSandboxClient::new(
             reads.client.clone(),
             bound.fixture.client.config.clone(),
             "fixture",

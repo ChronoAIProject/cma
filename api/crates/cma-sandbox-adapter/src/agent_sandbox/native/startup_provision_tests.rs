@@ -1,6 +1,6 @@
 use super::*;
 use crate::hosted::{AgentSandboxBackend, HostedBackend, HostedControlTransport};
-use crate::wire::{RequestFrame, ResponseFrame};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 
 #[derive(Default)]
 struct Transport(Mutex<Vec<RuntimeHandle>>);
@@ -33,11 +33,11 @@ async fn startup_breaker_preserves_cold_create_delivery_and_read_timing() {
         let (mut request, _) = super::object();
         request.metadata.insert(
             "cma/runtime-contract".into(),
-            crate::RUNTIME_CONTRACT_VERSION.into(),
+            cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION.into(),
         );
         request.metadata.insert(
             "cma/image-sha256".into(),
-            crate::hosted::image_sha256(&request.image.uri),
+            crate::hosted_deployment::image_sha256(&request.image.uri),
         );
         request.metadata.insert(
             "cma/spec-sha256".into(),

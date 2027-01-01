@@ -8,7 +8,7 @@ async fn native_pool_write_preserves_first_reply_while_read_retries() {
     let fixture = Fixture::new().await;
     let mut config = kube::Config::new(format!("http://{}", fixture.address).parse().unwrap());
     config.default_retry = true;
-    let client = crate::agent_sandbox::connection::standard_client(config).unwrap();
+    let client = crate::agent_sandbox::native::connection::standard_client(config).unwrap();
     let path = format!("{}/sandboxclaims/fixture-claim", prefix());
     let write = format!("PATCH {path}");
     let read = format!("GET {path}");

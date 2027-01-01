@@ -275,7 +275,7 @@ async fn native_proof_context_rejects_changed_authority_before_status() {
                     .bound
                     .fixture
                     .edit("sandboxclaims", &fixture.bound.claim.name, |v| {
-                        v["metadata"]["annotations"][crate::agent_sandbox::NATIVE_HOME_ANNOTATION] =
+                        v["metadata"]["annotations"][crate::agent_sandbox::native::NATIVE_HOME_ANNOTATION] =
                             json!("{}")
                     })
             }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::read_fixture::Effects;
+use crate::agent_sandbox::native::pool::read_fixture::Effects;
 
 fn policy_paths(fixture: &Resume) -> [String; 2] {
     let pool = &fixture

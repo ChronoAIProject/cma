@@ -20,7 +20,7 @@ fn v2_spec() -> NativePoolSpec {
     s.home.template_name.clear();
     s.home.template_generation.clear();
     s.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     s

@@ -1,5 +1,5 @@
 use super::{fixture, Fixture, NativePoolClaim, MEMBER, NATIVE_HOME_ANNOTATION};
-use crate::{agent_sandbox::NativeClaimGuardReason, AdapterError};
+use crate::{agent_sandbox::native::NativeClaimGuardReason, AdapterError};
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde_json::Value;
 use std::time::{Duration, Instant};

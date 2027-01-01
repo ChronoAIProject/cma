@@ -130,7 +130,7 @@ async fn relay_readiness_retry_opens_new_container_after_acknowledged_restart() 
     let restarted = client.pod_binding(&handle).await.unwrap();
     assert_eq!(
         restarted,
-        crate::agent_sandbox::PodBinding {
+        crate::agent_sandbox::native::PodBinding {
             runtime_container_id: Some(format!("containerd://{:064x}", 1)),
             runtime_restart_count: Some(1),
             ..original
@@ -211,7 +211,7 @@ async fn relay_readiness_retry_stays_unavailable_until_startup_breaker_opens() {
     assert_eq!(failure.consecutive, 3);
     assert_eq!(
         failure.class,
-        crate::RuntimeStartupFailureClass::ExitedBeforeServing
+        cma_sandbox_contract::error::RuntimeStartupFailureClass::ExitedBeforeServing
     );
     assert_eq!(
         fixture

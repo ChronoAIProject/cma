@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    agent_sandbox::AgentSandboxClient,
+    agent_sandbox::native::AgentSandboxClient,
     codex::{CodexAdapter, CodexSandboxSpec},
     hosted::{AgentSandboxBackend, HostedControlTransport, HostedDeployment},
     wire::{RequestFrame, ResponseFrame},
@@ -124,12 +124,12 @@ async fn registering_a_native_image_requires_its_own_pinned_contract_and_bootstr
         match change {
             "unpinned" => image.uri = "registry.example/desktop:latest".into(),
             "contract" => {
-                image.labels.remove(crate::RUNTIME_CONTRACT_LABEL);
+                image.labels.remove(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL);
             }
             _ => {
                 image
                     .labels
-                    .remove(crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL);
+                    .remove(cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL);
             }
         }
         assert!(adapter(&fixture, headless.clone())
@@ -145,8 +145,8 @@ async fn canary_uses_zero_target_distinct_from_the_same_released_image() {
     let mut released = spec();
     released.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
     released.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
-        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
     );
     let pools = &fixture.client;
     let ordinary = pools.configure(&released, 2).await.unwrap();

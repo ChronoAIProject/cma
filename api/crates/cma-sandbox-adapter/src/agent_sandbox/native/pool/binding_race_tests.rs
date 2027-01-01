@@ -29,7 +29,7 @@ async fn binding_retry_repeats_native_authority_before_and_after_an_earlier_stat
                     "claim" => (
                         format!(
                             "{}/sandboxclaims/{}",
-                            crate::agent_sandbox::pool::fixture::prefix(),
+                            crate::agent_sandbox::native::pool::fixture::prefix(),
                             fixture.bound.claim.name
                         ),
                         "/metadata/uid",
@@ -57,7 +57,7 @@ async fn binding_retry_repeats_native_authority_before_and_after_an_earlier_stat
                     .unwrap() = value;
                 state.calls.clear();
             }
-            let result = crate::binding_diagnostics::scope(
+            let result = cma_sandbox_contract::binding_diagnostics::scope(
                 tokio::time::Instant::now() + std::time::Duration::from_secs(20),
                 fixture.backend.inspect_native_runtime(
                     &fixture.bound.runtime,

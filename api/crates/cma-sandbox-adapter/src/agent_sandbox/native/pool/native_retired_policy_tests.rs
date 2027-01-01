@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_sandbox::pool::network_policy_tests;
-use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
+use crate::agent_sandbox::native::pool::network_policy_tests;
+use crate::agent_sandbox::native::pool::runtime_tests::ready_for_assignment;
 
 #[path = "native_resume_delayed_policy_tests.rs"]
 mod delayed_policy_tests;
@@ -8,7 +8,7 @@ mod delayed_policy_tests;
 async fn fixture(network: bool) -> Resume {
     let mut fixture = Fixture::new().await;
     fixture.client.config.template_fs_group_change_policy =
-        Some(crate::agent_sandbox::NativeFsGroupChangePolicy::OnRootMismatch);
+        Some(crate::agent_sandbox::native::NativeFsGroupChangePolicy::OnRootMismatch);
     if network {
         fixture.client.config.template_network_policy =
             Some(network_policy_tests::policy("10.254.0.0/16"));
@@ -261,7 +261,7 @@ async fn retired_definitions_do_not_allow_replacement_of_retained_home_objects()
         let path = match part {
             "claim" => fixture.claim_path.as_str(),
             "member" => MEMBER,
-            _ => crate::agent_sandbox::pool::home_tests::VOLUME,
+            _ => crate::agent_sandbox::native::pool::home_tests::VOLUME,
         };
         let before = {
             let mut state = fixture.fixture.state.lock().unwrap();

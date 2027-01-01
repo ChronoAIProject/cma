@@ -373,8 +373,8 @@ fn page(items: Vec<serde_json::Value>, cursor: Option<&str>, version: &str) -> s
 fn inventory_error_preserves_provider_and_page_dispositions() {
     use super::management::pool_inventory_error;
     use crate::AdapterError::{AtCapacity, Rejected, Unavailable};
-    use cma_sandbox_adapter::claim_inventory_policy::InventoryPageError::*;
-    use cma_sandbox_adapter::management_inventory::PoolInventoryError;
+    use crate::claim_inventory_policy::InventoryPageError::*;
+    use crate::management_inventory::PoolInventoryError;
 
     let throttled: kube::core::Status = serde_json::from_value(json!({
         "status": "Failure", "code": 429, "reason": "TooManyRequests", "message": "test quota"
@@ -432,7 +432,7 @@ fn inventory_error_preserves_provider_and_page_dispositions() {
 fn pool_target_errors_preserve_original_refusals() {
     use super::management::pool_target_error;
     use crate::AdapterError::{AtCapacity, NativePoolConfigurationDrift, Rejected};
-    use cma_sandbox_adapter::{
+    use crate::{
         management_target::PoolTargetError, pool_model_verify::PoolVerificationError,
     };
 

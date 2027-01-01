@@ -22,7 +22,7 @@ async fn configured_for_retirement(fixture: &Fixture) -> NativePoolBinding {
     let mut spec = super::selection_read_tests::spec();
     spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
     spec.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     let config_sha256 = model::digest(&fixture.client.config, &spec).unwrap();

@@ -158,12 +158,12 @@ async fn prepared_status_requires_assignment_even_without_native_home_annotation
     let fixture = Fixture::new().await;
     assigned(&fixture).await;
     fixture.state.lock().unwrap().rows.get_mut(MEMBER).unwrap()["metadata"]["labels"]
-        [crate::agent_sandbox::OWNER_LABEL] = serde_json::json!(fixture.client.config.deployment);
+        [crate::agent_sandbox::native::OWNER_LABEL] = serde_json::json!(fixture.client.config.deployment);
     let handle = RuntimeHandle::new("agent-sandbox:warm-member:member-uid");
     let client = client(&fixture, false);
     let member = client.get(&handle).await.unwrap().unwrap();
     assert!(!kube::ResourceExt::annotations(&member)
-        .contains_key(crate::agent_sandbox::NATIVE_HOME_ANNOTATION));
+        .contains_key(crate::agent_sandbox::native::NATIVE_HOME_ANNOTATION));
     let transport = Arc::new(Transport {
         state: fixture.state.clone(),
         binds: Mutex::new(vec![]),

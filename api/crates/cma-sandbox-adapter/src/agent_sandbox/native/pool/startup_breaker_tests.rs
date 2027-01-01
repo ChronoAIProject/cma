@@ -360,7 +360,7 @@ async fn startup_breaker_fresh_resume_revive_and_upgrade_deliver_without_delay()
                 next.image.uri = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
                 next.metadata.insert(
                     "cma/image-sha256".into(),
-                    crate::hosted::image_sha256(&next.image.uri),
+                    crate::hosted_deployment::image_sha256(&next.image.uri),
                 );
                 next.metadata.remove("cma/spec-sha256");
                 next.metadata.insert(

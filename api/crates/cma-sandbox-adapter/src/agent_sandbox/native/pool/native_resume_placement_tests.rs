@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::request;
+use crate::agent_sandbox::native::pool::runtime_tests::request;
 use crate::agent_sandbox::{pods, resume_placement, AgentSandboxClient, OWNER_LABEL};
 use serde_json::Value;
 

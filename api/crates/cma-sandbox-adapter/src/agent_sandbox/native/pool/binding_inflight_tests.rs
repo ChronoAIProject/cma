@@ -98,7 +98,7 @@ fn mutation(fixture: &ReusedInspection, change: &str) -> (String, &'static str, 
         "claim_uid" => (
             format!(
                 "{}/sandboxclaims/{}",
-                crate::agent_sandbox::pool::fixture::prefix(),
+                crate::agent_sandbox::native::pool::fixture::prefix(),
                 fixture.bound.claim.name
             ),
             "/metadata/uid",
@@ -107,7 +107,7 @@ fn mutation(fixture: &ReusedInspection, change: &str) -> (String, &'static str, 
         "assignment" => (
             format!(
                 "{}/sandboxclaims/{}",
-                crate::agent_sandbox::pool::fixture::prefix(),
+                crate::agent_sandbox::native::pool::fixture::prefix(),
                 fixture.bound.claim.name
             ),
             "/status/sandbox/name",
@@ -201,7 +201,7 @@ async fn current_adoption_status_attempt_rejects_inflight_native_authority_chang
                 // the same reserved deadline scope; no earlier status is used.
                 let result = ProviderHostedControlTransport::with_status_hook(
                     hook,
-                    crate::binding_diagnostics::scope(
+                    cma_sandbox_contract::binding_diagnostics::scope(
                         tokio::time::Instant::now() + std::time::Duration::from_secs(20),
                         async {
                             fixture

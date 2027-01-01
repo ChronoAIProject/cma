@@ -69,13 +69,13 @@ pub(super) fn status_stack(
 
 #[test]
 fn native_pool_request_drops_a_valid_allocation_key_and_refuses_a_foreign_one() {
-    use crate::agent_sandbox::pool_runtime::{native_member_request, native_pool_request};
-    use crate::provider::ProviderSandboxRequest;
+    use crate::agent_sandbox::native::pool_runtime::{native_member_request, native_pool_request};
+    use crate::provider_model::ProviderSandboxRequest;
     use std::borrow::Cow;
 
     let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
     let deployment = HostedDeployment::default();
-    let mut provision = crate::agent_sandbox::model::direct_native_provision_request();
+    let mut provision = crate::agent_sandbox::native::model::direct_native_provision_request();
     let keyed = deployment.render_request(&provision).unwrap();
     provision.native_allocation_key = None;
     let keyless = deployment.render_request(&provision).unwrap();
@@ -110,9 +110,9 @@ fn native_pool_request_drops_a_valid_allocation_key_and_refuses_a_foreign_one() 
 
 #[tokio::test]
 async fn journaled_cold_create_first_patch_stamps_the_keyless_digest_adoption_proves() {
-    use crate::agent_sandbox::allocation_rollback::tests::Journal;
+    use crate::agent_sandbox::native::allocation_rollback::tests::Journal;
     use crate::create_allocation::{with_allocation_dispatch, CreateAllocation};
-    use crate::provider::ProviderSandboxRequest;
+    use crate::provider_model::ProviderSandboxRequest;
 
     let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
     let fresh = unadmitted(HomeVolumeMode::NativeVctEmptyV1).await;
@@ -149,7 +149,7 @@ async fn journaled_cold_create_first_patch_stamps_the_keyless_digest_adoption_pr
     let digest = crate::provider_request_digest(&keyless).unwrap();
     let annotations = first_admission_patch(&fresh.fixture);
     assert_eq!(
-        annotations[crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION],
+        annotations[crate::agent_sandbox::native::pool::RUNTIME_REQUEST_ANNOTATION],
         json!(digest)
     );
     let bound_digests = transport.native_digests.lock().unwrap().clone();
@@ -158,7 +158,7 @@ async fn journaled_cold_create_first_patch_stamps_the_keyless_digest_adoption_pr
 
     // The post-create adoption re-renders the runtime without the key and proves it.
     let inspected = adapter
-        .inspect_runtime_after(&adoption, &crate::InspectionAdmission::ready())
+        .inspect_runtime_after(&adoption, &cma_sandbox_contract::inspection_admission::InspectionAdmission::ready())
         .await
         .unwrap()
         .unwrap();

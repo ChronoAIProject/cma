@@ -48,8 +48,8 @@ fn assert_failure(result: kube::Result<Value>, expected: CreateDisposition) {
     trace.create_sent(ProviderWrite::PoolCreate);
     trace.create_answered(
         ProviderWrite::PoolCreate,
-        crate::agent_sandbox::create_outcome::outcome(
-            cma_sandbox_adapter::CreatePolicy::Pool,
+        crate::agent_sandbox::native::create_outcome::outcome(
+            crate::CreatePolicy::Pool,
             &result,
         ),
     );

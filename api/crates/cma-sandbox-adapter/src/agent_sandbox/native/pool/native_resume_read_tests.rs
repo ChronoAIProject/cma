@@ -1,10 +1,10 @@
 use super::*;
-use crate::agent_sandbox::pool::{
+use crate::agent_sandbox::native::pool::{
     fixture::prefix,
     read_fixture::{failure, Gate, Reads},
     runtime_tests::{client, request},
 };
-use crate::{agent_sandbox::AgentSandboxClient, provider::ProviderSandboxRequest, RuntimeHandle};
+use crate::{agent_sandbox::native::AgentSandboxClient, provider_model::ProviderSandboxRequest, RuntimeHandle};
 use std::{collections::BTreeMap, time::Duration};
 
 struct Resume {
@@ -23,7 +23,7 @@ impl Resume {
         let mut fixture = Fixture::new().await;
         if explicit {
             fixture.client.config.template_fs_group_change_policy =
-                Some(crate::agent_sandbox::NativeFsGroupChangePolicy::OnRootMismatch);
+                Some(crate::agent_sandbox::native::NativeFsGroupChangePolicy::OnRootMismatch);
         }
         let claim = assigned_spec(&fixture, &spec()).await;
         let home = adopted(&fixture, &claim).await;

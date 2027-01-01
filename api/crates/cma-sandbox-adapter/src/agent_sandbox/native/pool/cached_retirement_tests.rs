@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::{deliver, http_calls, prefix, reconciled_pool, Fixture};
 use crate::{
-    agent_sandbox::pool::{NativePoolControlV2, PoolReflectorCache, PoolRemovalStatus},
+    agent_sandbox::native::pool::{NativePoolControlV2, PoolReflectorCache, PoolRemovalStatus},
     AdapterError,
 };
 

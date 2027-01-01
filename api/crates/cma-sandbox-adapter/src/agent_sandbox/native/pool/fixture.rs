@@ -29,7 +29,7 @@ pub(super) struct State {
     /// Scripted replies to writes, by `METHOD path`, each used once.
     pub write_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
-    pub assignments: Vec<crate::runtime_bootstrap::RuntimeBootstrapRequest>,
+    pub assignments: Vec<cma_runtime_wire::runtime_bootstrap::RuntimeBootstrapRequest>,
     pub fail_exec: bool,
     pub inspection_output: Option<Value>,
     pub inspections: usize,

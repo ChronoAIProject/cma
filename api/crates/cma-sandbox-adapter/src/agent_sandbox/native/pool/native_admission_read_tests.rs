@@ -6,7 +6,7 @@ use super::{
     runtime_tests, tests, NativeFsGroupChangePolicy, NativePoolClaim,
 };
 use crate::{
-    agent_sandbox::AgentSandboxClient, provider::ProviderSandboxRequest, AdapterError,
+    agent_sandbox::native::AgentSandboxClient, provider_model::ProviderSandboxRequest, AdapterError,
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumeScope,
 };
 use serde_json::json;
@@ -37,7 +37,7 @@ impl Admission {
                 Some(NativeFsGroupChangePolicy::OnRootMismatch);
         }
         spec.image.labels.insert(
-            crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+            cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
             "2".into(),
         );
         let claim = assigned_spec_with_member(&fixture, &spec, cold_member).await;
@@ -174,8 +174,8 @@ async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
     ));
     assert_eq!(
         pre_bind_startup_error(2, Some(2), "original-pod", true, "2026-11-17T00:00:00Z").await,
-        AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
-            crate::RuntimeStartupFailureClass::ExitedBeforeServing,
+        AdapterError::RuntimeStartupHold(cma_sandbox_contract::error::RuntimeStartupFailure::new(
+            cma_sandbox_contract::error::RuntimeStartupFailureClass::ExitedBeforeServing,
             3,
         ))
     );

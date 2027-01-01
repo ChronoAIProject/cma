@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_sandbox::NativePoolClaim;
-use crate::provider::ProviderSandboxRequest;
+use crate::agent_sandbox::native::NativePoolClaim;
+use crate::provider_model::ProviderSandboxRequest;
 use serde_json::json;
 
 #[path = "nonexecuting_tests.rs"]
@@ -59,7 +59,7 @@ async fn unadmitted(mode: HomeVolumeMode) -> Unadmitted {
 fn start_unadmitted(fixture: &Fixture) {
     let mut state = fixture.state.lock().unwrap();
     let admitted = state.rows[MEMBER]["metadata"]["annotations"]
-        .get(crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION)
+        .get(crate::agent_sandbox::native::pool::RUNTIME_REQUEST_ANNOTATION)
         .is_some();
     assert!(!admitted, "member already carries runtime admission");
     state.calls.clear();
@@ -83,7 +83,7 @@ fn first_admission_patch(fixture: &Fixture) -> serde_json::Value {
         .into_iter()
         .find(|annotations| {
             annotations
-                .get(crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION)
+                .get(crate::agent_sandbox::native::pool::RUNTIME_REQUEST_ANNOTATION)
                 .is_some()
         })
         .expect("runtime admission PATCH")
@@ -141,7 +141,7 @@ async fn unadmitted_config(
         spec.image.uri = image.into();
     }
     spec.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     if spec.home.is_native_vct() {

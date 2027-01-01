@@ -26,7 +26,7 @@ fn v2_spec() -> NativePoolSpec {
     s.home.template_name.clear();
     s.home.template_generation.clear();
     s.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     s
@@ -41,7 +41,7 @@ fn static_netpol_digests_and_names_are_deterministic_and_dns_safe() {
     let unrestricted = unrestricted_isolation_profile_sha256();
     for sha in [&sha1, &sha2, &unrestricted] {
         assert_eq!(sha.len(), 64);
-        assert!(crate::provider_finality::digest(sha));
+        assert!(cma_runtime_wire::provider_finality::digest(sha));
     }
     assert_ne!(sha1, sha2);
     assert_ne!(sha1, unrestricted);

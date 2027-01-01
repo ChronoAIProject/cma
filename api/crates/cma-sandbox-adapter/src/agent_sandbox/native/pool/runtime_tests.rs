@@ -3,7 +3,7 @@ use super::{
     home_tests::{adopted, assigned, MEMBER, VOLUME},
 };
 use crate::{
-    agent_sandbox::AgentSandboxClient, hosted::HostedDeployment, provider::ProviderSandboxRequest,
+    agent_sandbox::native::AgentSandboxClient, hosted::HostedDeployment, provider_model::ProviderSandboxRequest,
     HomeVolumeAttachment, SandboxCapacity, SandboxSpec,
 };
 use serde_json::json;
@@ -20,14 +20,14 @@ pub(super) fn client(fixture: &Fixture, changed: bool) -> AgentSandboxClient {
 
 pub(super) async fn ready_for_assignment(
     client: &AgentSandboxClient,
-    runtime: &crate::RuntimeHandle,
+    runtime: &cma_runtime_wire::runtime::RuntimeHandle,
 ) -> (
     kube::api::DynamicObject,
     k8s_openapi::api::core::v1::Pod,
-    crate::agent_sandbox::PodBinding,
+    crate::agent_sandbox::native::PodBinding,
 ) {
     let (member, pod) = client.ready_runtime_pod(runtime).await.unwrap();
-    let binding = crate::agent_sandbox::model::runtime_pod_binding(&member, &pod).unwrap();
+    let binding = crate::agent_sandbox::native::model::runtime_pod_binding(&member, &pod).unwrap();
     (member, pod, binding)
 }
 

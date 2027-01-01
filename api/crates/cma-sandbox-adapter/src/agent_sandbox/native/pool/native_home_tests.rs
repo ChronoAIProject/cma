@@ -403,7 +403,7 @@ async fn cold_selection_creates_zero_pool_and_preserves_existing_target_without_
     .render(&crate::SandboxSpec {
         sandbox_id: "sbx_one".into(),
         created_by: Some("cma-test".into()),
-        capacity: crate::SandboxCapacity {
+        capacity: cma_sandbox_contract::runtime::SandboxCapacity {
             cpu_millis: spec.cpu_millis,
             memory_mib: spec.memory_mib,
         },
@@ -654,7 +654,7 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
     {
         let mut legacy_spec = submitted_gen2_spec.clone();
         legacy_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
-        let digest = crate::agent_sandbox::model::spec_digest(&legacy_spec).unwrap();
+        let digest = crate::agent_sandbox::native::model::spec_digest(&legacy_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["spec"]["podTemplate"]["spec"]["containers"] = original_containers.clone();
@@ -671,7 +671,7 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
         let mut legacy_spec = submitted_gen2_spec.clone();
         legacy_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
         legacy_spec["podTemplate"]["spec"]["initContainers"] = original_init.clone();
-        let digest = crate::agent_sandbox::model::spec_digest(&legacy_spec).unwrap();
+        let digest = crate::agent_sandbox::native::model::spec_digest(&legacy_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["spec"]["podTemplate"]["spec"]["initContainers"] = original_init.clone();
@@ -689,7 +689,7 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
         tampered_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
         tampered_spec["podTemplate"]["spec"]["containers"][0]["readinessProbe"] =
             json!({"exec": {"command": ["/bin/true"]}, "periodSeconds": 1});
-        let digest = crate::agent_sandbox::model::spec_digest(&tampered_spec).unwrap();
+        let digest = crate::agent_sandbox::native::model::spec_digest(&tampered_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["spec"]["podTemplate"]["spec"]["initContainers"] = json!([]);
@@ -708,7 +708,7 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
             "registry.example/runtime@sha256:{}",
             "e".repeat(64)
         ));
-        let digest = crate::agent_sandbox::model::spec_digest(&tampered_spec).unwrap();
+        let digest = crate::agent_sandbox::native::model::spec_digest(&tampered_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["spec"]["podTemplate"]["spec"]["containers"] = original_containers;
@@ -745,7 +745,7 @@ async fn native_pause_with_home_proves_graph_once_per_phase_without_pod_delete()
                 "uid": "live-pod-uid",
                 "resourceVersion": "5",
                 "labels": {
-                    crate::agent_sandbox::OWNER_LABEL: "cma-test",
+                    crate::agent_sandbox::native::OWNER_LABEL: "cma-test",
                     crate::agent_sandbox::pods::TRACKING_LABEL: crate::agent_sandbox::pods::name_hash("warm-member"),
                 },
                 "ownerReferences": [{
@@ -772,7 +772,7 @@ async fn native_pause_with_home_proves_graph_once_per_phase_without_pod_delete()
             &request,
             Some(&home),
             &"a".repeat(64),
-            crate::RuntimeTransitionAction::Suspend,
+            cma_sandbox_contract::runtime::RuntimeTransitionAction::Suspend,
         )
         .await
         .unwrap();
@@ -848,7 +848,7 @@ async fn native_pause_prepared_handoff_invalidates_on_fence_and_rejects_stale_pe
             &request,
             Some(&home),
             &"b".repeat(64),
-            crate::RuntimeTransitionAction::Suspend,
+            cma_sandbox_contract::runtime::RuntimeTransitionAction::Suspend,
         )
         .await
         .unwrap();

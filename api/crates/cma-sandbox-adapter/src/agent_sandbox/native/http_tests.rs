@@ -150,7 +150,7 @@ impl Fixture {
         }
     }
 }
-fn object() -> (crate::provider::ProviderSandboxRequest, Value) {
+fn object() -> (crate::provider_model::ProviderSandboxRequest, Value) {
     let mut request = super::tests::request();
     request.volumes.clear();
     let config = super::tests::config();

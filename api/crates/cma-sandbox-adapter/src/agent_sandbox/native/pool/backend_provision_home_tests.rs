@@ -66,7 +66,7 @@ async fn persisted_home_provision_removes_only_native_origin_discovery_reads() {
 #[tokio::test]
 async fn adapter_and_provider_router_preserve_home_and_both_home_verification_boundaries() {
     use crate::{
-        agent_sandbox::NativeHomeVolumes,
+        agent_sandbox::native::NativeHomeVolumes,
         codex::{CodexAdapter, CodexSandboxSpec},
         hosted::{HostedDeployment, RuntimeBackends},
     };
@@ -83,7 +83,7 @@ async fn adapter_and_provider_router_preserve_home_and_both_home_verification_bo
     // only the backend's redundant PVC/member discovery is removed.
     let claim_path = format!(
         "GET {}/sandboxclaims/{}",
-        crate::agent_sandbox::pool::fixture::prefix(),
+        crate::agent_sandbox::native::pool::fixture::prefix(),
         bound.claim.name
     );
     *expected.get_mut(&claim_path).unwrap() += 2;
@@ -159,7 +159,7 @@ async fn persisted_home_provision_starts_fresh_graph_without_serial_origin_disco
     let paths = [
         format!(
             "{}/sandboxclaims/{}",
-            crate::agent_sandbox::pool::fixture::prefix(),
+            crate::agent_sandbox::native::pool::fixture::prefix(),
             bound.claim.name
         ),
         MEMBER.into(),
@@ -318,9 +318,9 @@ async fn persisted_home_provision_checks_live_policy_and_post_assignment_home() 
 
 #[tokio::test]
 async fn first_member_patch_on_every_admission_route_stamps_the_keyless_request_digest() {
-    use crate::agent_sandbox::allocation_rollback::tests::Journal;
+    use crate::agent_sandbox::native::allocation_rollback::tests::Journal;
     use crate::create_allocation::{with_allocation_dispatch, CreateAllocation};
-    use crate::provider::ProviderSandboxRequest;
+    use crate::provider_model::ProviderSandboxRequest;
 
     let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
     let allocation = || CreateAllocation {
@@ -381,7 +381,7 @@ async fn first_member_patch_on_every_admission_route_stamps_the_keyless_request_
             // The first PATCH on the unadmitted member stamps the keyless request digest.
             let annotations = first_admission_patch(&fresh.fixture);
             assert_eq!(
-                annotations[crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION],
+                annotations[crate::agent_sandbox::native::pool::RUNTIME_REQUEST_ANNOTATION],
                 serde_json::json!(digest),
                 "{mode:?} {route}"
             );

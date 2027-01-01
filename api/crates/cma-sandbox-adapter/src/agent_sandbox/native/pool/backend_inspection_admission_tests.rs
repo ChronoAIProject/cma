@@ -1,7 +1,7 @@
 //! Parent admission can hide reads, never an assignment or status dispatch.
 use super::*;
-use crate::agent_sandbox::pool::read_fixture::{Effects, Gate};
-use crate::InspectionAdmission;
+use crate::agent_sandbox::native::pool::read_fixture::{Effects, Gate};
+use cma_sandbox_contract::inspection_admission::InspectionAdmission;
 use std::{collections::BTreeMap, time::Duration};
 
 struct ObservedTransport {

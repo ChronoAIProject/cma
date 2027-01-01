@@ -9,7 +9,7 @@ struct StreamState {
     gate: Semaphore,
     fault: AtomicUsize,
     replace_volume: AtomicBool,
-    owner: Mutex<Option<crate::owner_protocol::TransportOwner>>,
+    owner: Mutex<Option<cma_runtime_wire::owner_protocol::TransportOwner>>,
     owner_events: Mutex<Vec<&'static str>>,
     refuse_confirmation: AtomicBool,
 }
@@ -148,9 +148,9 @@ async fn serve(
             if action.ends_with("/manager-ownership/challenge") {
                 state.owner_events.lock().unwrap().push("challenge");
                 let body = serde_json::to_vec(&json!({
-                    "protocol": crate::owner_protocol::OWNER_PROTOCOL_VERSION,
+                    "protocol": cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION,
                     "nonce": uuid::Uuid::new_v4(),
-                    "valid_for_ms": crate::owner_protocol::RECEIVER_LEASE_MS,
+                    "valid_for_ms": cma_runtime_wire::owner_protocol::RECEIVER_LEASE_MS,
                 }))
                 .unwrap();
                 write_owner_response(&mut socket, &body).await;
@@ -158,14 +158,14 @@ async fn serve(
             }
             if action.ends_with("/manager-ownership/confirm") {
                 state.owner_events.lock().unwrap().push("confirm");
-                let confirmation: crate::owner_protocol::OwnerConfirmation =
+                let confirmation: cma_runtime_wire::owner_protocol::OwnerConfirmation =
                     serde_json::from_slice(&bytes).unwrap();
                 assert_eq!(confirmation.owner, owner);
                 let body = if state.refuse_confirmation.load(Ordering::SeqCst) {
                     serde_json::to_vec(&json!({"protocol": 0, "owner": owner})).unwrap()
                 } else {
                     serde_json::to_vec(&json!({
-                        "protocol": crate::owner_protocol::OWNER_PROTOCOL_VERSION,
+                        "protocol": cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION,
                         "owner": owner,
                     }))
                     .unwrap()
@@ -436,7 +436,7 @@ mod inflight;
 #[tokio::test]
 async fn pending_parent_never_sends_authenticated_status_on_reused_connection() {
     let mut fixture = fixture(true, true).await;
-    let (release, admission) = crate::InspectionAdmission::pending();
+    let (release, admission) = cma_sandbox_contract::inspection_admission::InspectionAdmission::pending();
     let adapter = fixture.adapter.clone();
     let request = fixture.adoption.clone();
     let task =

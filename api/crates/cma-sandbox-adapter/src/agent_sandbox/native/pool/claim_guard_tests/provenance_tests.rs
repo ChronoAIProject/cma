@@ -4,7 +4,7 @@ use super::super::{
     home_tests::VOLUME,
 };
 use super::{authority_tests, fixture, Fixture, NativePoolClaim, MEMBER};
-use crate::{agent_sandbox::NativeClaimGuardReason, AdapterError};
+use crate::{agent_sandbox::native::NativeClaimGuardReason, AdapterError};
 use std::{sync::atomic::Ordering, time::Duration};
 
 async fn entered(gate: &ResponseGate) {

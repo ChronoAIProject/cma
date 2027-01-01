@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
-use crate::agent_sandbox::pool::runtime_upgrade::UPGRADE_ANNOTATION;
+use crate::agent_sandbox::native::pool::runtime_tests::ready_for_assignment;
+use crate::agent_sandbox::native::pool::runtime_upgrade::UPGRADE_ANNOTATION;
 
 fn target(
     home: &crate::HomeVolumeAttachment,
@@ -11,7 +11,7 @@ fn target(
     next.image.uri = image.into();
     next.metadata.insert(
         "cma/image-sha256".into(),
-        crate::hosted::image_sha256(image),
+        crate::hosted_deployment::image_sha256(image),
     );
     resign(&mut next);
     next
@@ -494,7 +494,7 @@ async fn native_upgrade_supports_full_home_layout_without_changing_mounts_or_vct
     let mut full = spec();
     full.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
     full.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     let claim = assigned_spec(&fixture, &full).await;
@@ -623,7 +623,7 @@ mod retired_policy_tests;
 
 #[tokio::test]
 async fn native_upgrade_readback_requires_the_exact_member_and_upgrade_generation() {
-    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+    use crate::agent_sandbox::native::pool::runtime_upgrade::RuntimeUpgradeProof;
 
     let fixture = Resume::new().await;
     let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
@@ -639,7 +639,7 @@ async fn native_upgrade_readback_requires_the_exact_member_and_upgrade_generatio
 
     let mut changed_request = original.clone();
     changed_request["metadata"]["annotations"]
-        [crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION] = json!("changed-request");
+        [crate::agent_sandbox::native::pool::RUNTIME_REQUEST_ANNOTATION] = json!("changed-request");
     assert!(matches!(
         read(changed_request.clone()),
         Err(crate::AdapterError::Rejected(message))
@@ -673,7 +673,7 @@ async fn native_upgrade_readback_requires_the_exact_member_and_upgrade_generatio
 
 #[tokio::test]
 async fn native_upgrade_request_rechecks_only_the_exact_generation_digest() {
-    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+    use crate::agent_sandbox::native::pool::runtime_upgrade::RuntimeUpgradeProof;
 
     let fixture = Resume::new().await;
     let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
@@ -710,7 +710,7 @@ async fn native_upgrade_request_rechecks_only_the_exact_generation_digest() {
 
 #[tokio::test]
 async fn native_upgrade_readback_rejects_lineage_changes() {
-    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+    use crate::agent_sandbox::native::pool::runtime_upgrade::RuntimeUpgradeProof;
 
     let fixture = Resume::new().await;
     let origin = fixture.home.receipt.native_authority.as_deref().unwrap();

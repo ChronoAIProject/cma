@@ -2,17 +2,17 @@ use super::*;
 
 #[test]
 fn active_pool_validation_obeys_every_declared_runtime_version() {
-    use crate::runtime_versions::{
+    use cma_runtime_wire::runtime_versions::{
         RUNTIME_BOOTSTRAP_VERSION_LABEL, RUNTIME_CONTRACT_VERSION, RUNTIME_HOME_LAYOUT_VERSION,
     };
     let expected = [
-        (crate::RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION),
+        (cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION),
         (
-            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
+            cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
             RUNTIME_BOOTSTRAP_VERSION_LABEL,
         ),
         (
-            crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL,
+            cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL,
             RUNTIME_HOME_LAYOUT_VERSION,
         ),
     ];
@@ -37,7 +37,7 @@ fn full_home_spec() -> NativePoolSpec {
     let mut spec = spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     spec.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     spec
@@ -87,7 +87,7 @@ async fn full_home_template_requires_capable_image_and_uses_distinct_pool_identi
     );
     full.image
         .labels
-        .remove(crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL);
+        .remove(cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL);
     assert!(full.validate().is_err());
     let claim = assigned_spec(&fixture, &full_home_spec()).await;
     let template = fixture.row("sandboxtemplates", &claim.request.pool.template_name);

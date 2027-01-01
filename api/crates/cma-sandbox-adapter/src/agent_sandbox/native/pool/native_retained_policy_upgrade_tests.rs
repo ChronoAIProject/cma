@@ -1,6 +1,6 @@
 use crate::hosted::RetainedStartupPolicyRequest;
 use super::*;
-use crate::agent_sandbox::pool::runtime_upgrade::{
+use crate::agent_sandbox::native::pool::runtime_upgrade::{
     replace_image, RuntimeUpgradeProof, UPGRADE_ANNOTATION,
 };
 use crate::agent_sandbox::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
@@ -33,7 +33,7 @@ async fn dispatch(
 }
 
 async fn historical_fixture() -> Resume {
-    use crate::agent_sandbox::pool::{model, NATIVE_HOME_ANNOTATION};
+    use crate::agent_sandbox::native::pool::{model, NATIVE_HOME_ANNOTATION};
     use kube::ResourceExt as _;
 
     let mut fixture = Resume::new().await;
@@ -47,7 +47,7 @@ async fn historical_fixture() -> Resume {
     pool.spec
         .image
         .labels
-        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+        .insert(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL.into(), "3".into());
     let config = &fixture.fixture.client.config;
     let template = model::template(config, &pool.spec).unwrap();
     pool.config_sha256 = model::recorded_digest(config, &pool.spec).unwrap();
@@ -225,7 +225,7 @@ async fn assert_lost_reply_replays(
         let annotations = &member["metadata"]["annotations"];
         assert_eq!(
             annotations["cma/runtime-contract"],
-            crate::RUNTIME_CONTRACT_VERSION
+            cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION
         );
         assert_eq!(
             annotations["cma/native-runtime-request-sha256"],

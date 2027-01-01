@@ -1,6 +1,6 @@
 //! Runtime rendering overlaps reads without changing the live transition proof.
 use super::*;
-use crate::agent_sandbox::pool::{
+use crate::agent_sandbox::native::pool::{
     fixture::prefix,
     read_fixture::{failure, Gate, Reads},
     runtime_tests::request,
@@ -240,7 +240,7 @@ async fn native_runtime_render_fixture_preserves_the_original_ownership_graph() 
         .client
         .fixture_native_home(original.request.home, &spec)
         .unwrap();
-    let request = crate::agent_sandbox::pool::runtime_tests::request_with_spec(&home, 1, &spec);
+    let request = crate::agent_sandbox::native::pool::runtime_tests::request_with_spec(&home, 1, &spec);
     let (claim, member, pvc) = fixture
         .client
         .fixture_native_runtime_objects(&home, &request)
@@ -356,7 +356,7 @@ async fn native_runtime_render_refuses_changed_request_identity_and_environment(
 #[tokio::test]
 async fn native_runtime_render_legacy_observes_claim_before_storage() {
     let fixture = Fixture::new().await;
-    let legacy_spec = crate::agent_sandbox::pool::tests::spec();
+    let legacy_spec = crate::agent_sandbox::native::pool::tests::spec();
     let claim = assigned_spec(&fixture, &legacy_spec).await;
     let home = adopted(&fixture, &claim).await;
     let claim_row = fixture.row("sandboxclaims", &claim.name);

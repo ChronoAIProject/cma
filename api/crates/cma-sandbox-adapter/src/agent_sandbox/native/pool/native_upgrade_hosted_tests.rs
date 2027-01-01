@@ -35,8 +35,8 @@ impl HostedBackend for UpgradeBackend {
     async fn exchange(
         &self,
         _: &RuntimeHandle,
-        _: crate::wire::RequestFrame,
-    ) -> crate::Result<crate::wire::ResponseFrame> {
+        _: cma_runtime_wire::wire::RequestFrame,
+    ) -> crate::Result<cma_runtime_wire::wire::ResponseFrame> {
         panic!("upgrade has no direct control request")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
@@ -59,7 +59,7 @@ async fn native_upgrade_hosted_dispatch_pins_target_and_refuses_unrelated_or_unr
         backend.clone(),
         crate::codex::CodexSandboxSpec {
             deployment: HostedDeployment {
-                image: crate::RuntimeImage {
+                image: cma_runtime_wire::runtime::RuntimeImage {
                     uri: image('c'),
                     ..HostedDeployment::default().image
                 },
@@ -84,7 +84,7 @@ async fn native_upgrade_hosted_dispatch_pins_target_and_refuses_unrelated_or_unr
         runtime_image: Some(fixture.previous.image.uri.clone()),
         home_volume: Some(Box::new(fixture.home.clone())),
         created_by: Some("cma-test".into()),
-        capacity: crate::SandboxCapacity {
+        capacity: cma_sandbox_contract::runtime::SandboxCapacity {
             cpu_millis: pool.cpu_millis,
             memory_mib: pool.memory_mib,
         },

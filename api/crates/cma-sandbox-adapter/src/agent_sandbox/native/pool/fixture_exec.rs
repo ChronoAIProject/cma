@@ -1,4 +1,4 @@
-use crate::runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest};
+use cma_runtime_wire::runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Mutex;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -27,7 +27,7 @@ pub(super) async fn serve_relay(
     socket: impl AsyncRead + AsyncWrite + Unpin,
     state: &Mutex<super::fixture::State>,
 ) {
-    use crate::wire::{RequestFrame, ResponseFrame};
+    use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
     use serde_json::json;
 
     let mut is_python_fallback = false;
@@ -39,9 +39,9 @@ pub(super) async fn serve_relay(
             .filter(|(k, _)| k == "command")
             .map(|(_, v)| v.into_owned())
             .collect();
-        is_python_fallback = command == crate::runtime_control_relay::command();
+        is_python_fallback = command == cma_runtime_wire::runtime_control_relay::command();
         assert!(
-            command == crate::runtime_control_relay::native_command() || is_python_fallback,
+            command == cma_runtime_wire::runtime_control_relay::native_command() || is_python_fallback,
             "unexpected relay exec command: {command:?}"
         );
         response.headers_mut().insert(
@@ -211,7 +211,7 @@ pub(super) async fn serve(
             assert_eq!(&commands[..3], ["/usr/bin/python3", "-I", "-c"]);
             assert_eq!(
                 commands[3],
-                cma_sandbox_adapter::idle_bootstrap::IDLE_BOOTSTRAP_SCRIPT
+                crate::idle_bootstrap::IDLE_BOOTSTRAP_SCRIPT
             );
         } else {
             assert_eq!(

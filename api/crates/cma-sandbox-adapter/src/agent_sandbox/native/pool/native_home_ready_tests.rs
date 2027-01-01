@@ -73,8 +73,8 @@ async fn native_home_readiness_deadline_has_typed_timeout_without_replaying_effe
         matches!(
             error,
             crate::AdapterError::NativeClaimNotReady(
-                crate::agent_sandbox::NativeClaimGuardReason::Pending
-                    | crate::agent_sandbox::NativeClaimGuardReason::TimedOut
+                crate::agent_sandbox::native::NativeClaimGuardReason::Pending
+                    | crate::agent_sandbox::native::NativeClaimGuardReason::TimedOut
             )
         ),
         "{error:?}"
@@ -226,8 +226,8 @@ async fn native_home_requires_initializer_ready_before_returning_attachment() {
         matches!(
             refused,
             Err(crate::AdapterError::NativeClaimNotReady(
-                crate::agent_sandbox::NativeClaimGuardReason::Pending
-                    | crate::agent_sandbox::NativeClaimGuardReason::TimedOut
+                crate::agent_sandbox::native::NativeClaimGuardReason::Pending
+                    | crate::agent_sandbox::native::NativeClaimGuardReason::TimedOut
             ))
         ),
         "{refused:?}"

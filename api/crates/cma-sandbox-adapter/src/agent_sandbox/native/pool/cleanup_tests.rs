@@ -302,7 +302,7 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         owner_epoch: 2,
         write_fence: 2,
         action_key: "fixture-fence".into(),
-        original_runtime: Some(crate::RuntimeHandle(
+        original_runtime: Some(cma_runtime_wire::runtime::RuntimeHandle(
             "agent-sandbox:warm-member:member-uid".into(),
         )),
         native_claim: Some(Box::new(CreateAllocationClaim {

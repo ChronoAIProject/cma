@@ -132,7 +132,7 @@ async fn nonexecuting_proof_rejects_execution_uncertainty_and_foreign_authority(
                 "foreign_claim" => {
                     let path = format!(
                         "{}/sandboxclaims/{}",
-                        crate::agent_sandbox::pool::fixture::prefix(),
+                        crate::agent_sandbox::native::pool::fixture::prefix(),
                         bound.claim.name
                     );
                     state.rows.get_mut(&path).unwrap()["metadata"]["uid"] = json!("foreign");
@@ -318,8 +318,8 @@ async fn nonexecuting_inspection_shares_bounded_capacity_and_never_queues() {
             client
                 .runtime_capacity
                 .try_acquire(
-                    crate::agent_sandbox::RuntimePermitKind::Request,
-                    crate::agent_sandbox::RuntimeWorkloadClass::Control,
+                    crate::agent_sandbox::native::RuntimePermitKind::Request,
+                    crate::agent_sandbox::native::RuntimeWorkloadClass::Control,
                 )
                 .unwrap()
         })
@@ -351,7 +351,7 @@ impl crate::hosted::HostedAgentRuntime for NoAgentRuntime {
 
 #[tokio::test]
 async fn nonexecuting_hosted_observation_validates_request_and_original_home() {
-    use crate::agent_sandbox::NativeHomeVolumes;
+    use crate::agent_sandbox::native::NativeHomeVolumes;
     use crate::hosted::{HostedAdapter, HostedDeployment};
     let (bound, home) = crashed().await;
     let spec = super::super::super::tests::spec();

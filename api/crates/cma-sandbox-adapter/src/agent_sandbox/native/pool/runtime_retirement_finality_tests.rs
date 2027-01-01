@@ -8,7 +8,7 @@ async fn bound(
 ) -> (
     Fixture,
     HomeVolumeAttachment,
-    crate::provider::ProviderSandboxRequest,
+    crate::provider_model::ProviderSandboxRequest,
     RuntimeHandle,
 ) {
     let fixture = Fixture::new().await;
@@ -548,7 +548,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
             .unwrap();
         assert_eq!(
             pod,
-            crate::RetirementReceiverProbe::Unreachable(crate::RetirementPod::by_uid(
+            cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe::Unreachable(cma_sandbox_contract::runtime_retirement::RetirementPod::by_uid(
                 "original-pod".into()
             ))
         );
@@ -592,7 +592,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
             &handle,
             &request,
             &home,
-            Some(&crate::RetirementPod::by_uid("original-pod".into())),
+            Some(&cma_sandbox_contract::runtime_retirement::RetirementPod::by_uid("original-pod".into())),
         )
         .await
         .is_err());
@@ -611,7 +611,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
         .rows
         .get_mut(&pod_path)
         .unwrap()["metadata"]["uid"] = json!("original-pod");
-    let crate::RetirementReceiverProbe::Unreachable(proved) = transport
+    let cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe::Unreachable(proved) = transport
         .probe_retirement_receiver(&handle, &request, &home, &owner, None)
         .await
         .unwrap()

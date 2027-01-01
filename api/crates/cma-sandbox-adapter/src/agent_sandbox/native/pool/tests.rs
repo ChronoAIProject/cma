@@ -7,15 +7,15 @@ pub(in crate::agent_sandbox) fn spec() -> NativePoolSpec {
     NativePoolSpec {
         cold_canary: false,
         generation: 0,
-        image: crate::RuntimeImage {
+        image: cma_runtime_wire::runtime::RuntimeImage {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
                 (
-                    crate::RUNTIME_CONTRACT_LABEL.into(),
-                    crate::RUNTIME_CONTRACT_VERSION.into(),
+                    cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL.into(),
+                    cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION.into(),
                 ),
                 (
-                    crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+                    cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
                     "1".into(),
                 ),
             ]),
@@ -55,7 +55,7 @@ pub(super) fn request(binding: NativePoolBinding) -> NativePoolClaimRequest {
 async fn numbered_claim_refuses_missing_key_before_missing_provider_scope() {
     use std::sync::Arc;
 
-    use crate::agent_sandbox::allocation_rollback::tests::Journal;
+    use crate::agent_sandbox::native::allocation_rollback::tests::Journal;
     use crate::create_allocation::{with_allocation_dispatch, CreateAllocation};
 
     let fixture = Fixture::new().await;
@@ -152,7 +152,7 @@ fn sandbox_spec_comparison_accepts_kubernetes_canonicalization_only_for_defaults
 
 #[test]
 fn pool_spec_refuses_invalid_inputs_in_the_original_order() {
-    let admit: fn(&crate::RuntimeImage) -> crate::Result<()> = |_| Ok(());
+    let admit: fn(&cma_runtime_wire::runtime::RuntimeImage) -> crate::Result<()> = |_| Ok(());
     let mut original = spec();
     assert_eq!(
         original
@@ -175,8 +175,8 @@ fn pool_spec_refuses_invalid_inputs_in_the_original_order() {
         rejected("image does not support full /home initialization")
     );
     original.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
-        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
     );
     original
         .image
@@ -357,7 +357,7 @@ async fn pool_refuses_unverified_images_seed_replacements_foreign_objects_and_sp
     invalid
         .image
         .labels
-        .remove(crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL);
+        .remove(cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL);
     assert!(fixture.client.configure(&invalid, 1).await.is_err());
     assert!(fixture.client.configure(&spec(), 1001).await.is_err());
     assert!(fixture.state.lock().unwrap().calls.is_empty());
@@ -643,7 +643,7 @@ fn retained_pool_spec_keeps_historical_generation_encoding() {
 
 #[test]
 fn native_claim_errors_keep_the_existing_adapter_routes() {
-    use cma_sandbox_adapter::{
+    use crate::{
         native_claims::NativeClaimError, pool_model_verify::PoolVerificationError,
     };
 

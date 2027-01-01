@@ -15,7 +15,7 @@ async fn release_plan() -> (Fixture, NativePoolCleanup) {
         "apiVersion": "v1", "kind": "Pod",
         "spec": {
             "terminationGracePeriodSeconds": 30,
-            "containers": [{"name": "runtime", "command": [crate::DEFAULT_SUPERVISOR_PROGRAM]}]
+            "containers": [{"name": "runtime", "command": [cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM]}]
         },
         "metadata": {
             "name": "warm-member", "namespace": "cma-test",

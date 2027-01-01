@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::{fixture::prefix, read_fixture::Effects};
+use crate::agent_sandbox::native::pool::{fixture::prefix, read_fixture::Effects};
 use crate::{AgentFileReadReceipt, AgentFileReadRequest};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
@@ -16,7 +16,7 @@ impl HostedControlTransport for FileTransport {
     async fn exchange_bound_file_read(
         &self,
         _: &RuntimeHandle,
-        _: &crate::agent_sandbox::PodBinding,
+        _: &crate::agent_sandbox::native::PodBinding,
         _: &str,
         request: AgentFileReadRequest,
     ) -> Result<Option<ResponseFrame>> {
@@ -120,7 +120,7 @@ async fn checked_file_read_reuses_home_proof_and_refuses_changed_live_template()
 
     let phases = Arc::new(Mutex::new(Vec::new()));
     let recorded = phases.clone();
-    let result = crate::file_read_diagnostics::scope(
+    let result = cma_sandbox_contract::file_read_diagnostics::scope(
         move |stage, _, _| recorded.lock().unwrap().push(stage),
         fixture.read(),
     )
@@ -132,7 +132,7 @@ async fn checked_file_read_reuses_home_proof_and_refuses_changed_live_template()
     assert!(phases
         .lock()
         .unwrap()
-        .contains(&crate::file_read_diagnostics::Stage::ReadBindingReused));
+        .contains(&cma_sandbox_contract::file_read_diagnostics::Stage::ReadBindingReused));
 
     fixture
         .bound
@@ -177,7 +177,7 @@ async fn checked_file_read_refuses_live_claim_and_pvc_changes_on_the_same_boot()
 
 #[tokio::test]
 async fn checked_file_read_with_slow_binding_proof_does_not_dispatch() {
-    use crate::agent_sandbox::pool::read_fixture::Gate;
+    use crate::agent_sandbox::native::pool::read_fixture::Gate;
 
     let fixture = FileFixture::start().await;
     let gate = Gate::new();
@@ -201,7 +201,7 @@ async fn checked_file_read_with_slow_binding_proof_does_not_dispatch() {
 
 #[tokio::test]
 async fn cached_home_aging_out_during_validation_gets_one_fresh_proof_before_dispatch() {
-    use crate::agent_sandbox::pool::read_fixture::Gate;
+    use crate::agent_sandbox::native::pool::read_fixture::Gate;
 
     let fixture = FileFixture::start().await;
     tokio::time::pause();
@@ -218,7 +218,7 @@ async fn cached_home_aging_out_during_validation_gets_one_fresh_proof_before_dis
         tokio::time::advance(Duration::from_millis(100)).await;
         gate.respond();
     };
-    let read = crate::file_read_diagnostics::scope(
+    let read = cma_sandbox_contract::file_read_diagnostics::scope(
         move |stage, _, _| observed.lock().unwrap().push(stage),
         fixture.read(),
     );
@@ -227,7 +227,7 @@ async fn cached_home_aging_out_during_validation_gets_one_fresh_proof_before_dis
         .expect("a cache deadline must not fail a current home read")
         .is_some());
     let phases = phases.lock().unwrap();
-    use crate::file_read_diagnostics::Stage;
+    use cma_sandbox_contract::file_read_diagnostics::Stage;
     let proofs: Vec<_> = phases
         .iter()
         .filter(|s| matches!(s, Stage::ReadBinding | Stage::ReadBindingReused))

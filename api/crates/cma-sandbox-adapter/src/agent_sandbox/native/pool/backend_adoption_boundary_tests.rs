@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::read_fixture::Gate;
+use crate::agent_sandbox::native::pool::read_fixture::Gate;
 
 struct OnBind {
     inner: Arc<Transport>,
@@ -37,14 +37,14 @@ async fn persisted_home_adoption_rechecks_graph_and_policy_after_transport_bindi
         let path = match change {
             "claim" => format!(
                 "{}/sandboxclaims/{}",
-                crate::agent_sandbox::pool::fixture::prefix(),
+                crate::agent_sandbox::native::pool::fixture::prefix(),
                 bound.claim.name
             ),
             "member" => MEMBER.into(),
             "volume" => VOLUME.into(),
             "policy" => format!(
                 "{}/sandboxtemplates/{}",
-                crate::agent_sandbox::pool::fixture::prefix(),
+                crate::agent_sandbox::native::pool::fixture::prefix(),
                 bound.claim.request.pool.template_name
             ),
             _ => unreachable!(),
@@ -82,7 +82,7 @@ async fn persisted_home_adoption_waits_for_all_graph_proofs_and_cancels_without_
     let paths = [
         format!(
             "{}/sandboxclaims/{}",
-            crate::agent_sandbox::pool::fixture::prefix(),
+            crate::agent_sandbox::native::pool::fixture::prefix(),
             bound.claim.name
         ),
         MEMBER.into(),
