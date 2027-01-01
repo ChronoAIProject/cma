@@ -4,6 +4,7 @@ use cma_core_store::sandbox_transactions::lost_revive_rules::{
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::lost_revive_rules::{lost_revive_child_rule, revive_rollback_dispatch_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -56,5 +57,31 @@ verus! {
         let other = command_receipt_named(Some("d2"), "d1");
         let missing = command_receipt_named(None, "d1");
         assert(exact && !other && !missing); // checks command_receipt_named_rule with lost_revive_client::a_receipt_needs_its_exact_digest in lost_revive::a_receipt_needs_its_exact_digest
+    }
+
+    proof fn revive_rollback_dispatch_has_one_answer<L, F: FnOnce(L, L) -> bool>(
+        status: SandboxStatus, runtime: bool, in_flight: Option<L>, lease: L, same: F, runtime_lost: bool,
+        one: bool, other: bool,
+    )
+        requires
+            in_flight is Some ==> cma_core_store::rules::answers_one_result_for(same, in_flight->0, lease),
+            revive_rollback_dispatch_rule(status, runtime, in_flight, lease, same, runtime_lost, one),
+            revive_rollback_dispatch_rule(status, runtime, in_flight, lease, same, runtime_lost, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn lost_revive_child_has_one_answer<L, F: FnOnce(L, L) -> bool>(
+        parked: Option<L>, successor: L, same: F,
+        one: LostReviveChild<L>, other: LostReviveChild<L>,
+    )
+        requires
+            parked is Some ==> cma_core_store::rules::answers_one_result_for(same, parked->0, successor),
+            lost_revive_child_rule(parked, successor, same, one),
+            lost_revive_child_rule(parked, successor, same, other),
+        ensures
+            one == other,
+    {
     }
 }

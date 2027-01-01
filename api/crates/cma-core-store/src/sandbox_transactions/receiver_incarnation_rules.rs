@@ -73,7 +73,7 @@ pub enum ReceiverStep<R, B> {
 
 /// Rule — Replay the leg's own record, bind only its exact open reservation and reserve only without one.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires held matches Some(held) ==> held.1.bound matches Some(bound) ==> same_owner.requires((bound.owner,)),
+    requires held matches Some(held) ==> held.1.bound matches Some(bound) ==> crate::rules::answers_one_result_to(same_owner, bound.owner),
     ensures receiver_step_rule(held, proposed, boot, expected, current, same_owner, step)
 ))]
 pub fn receiver_step<R, B, O, E>(
@@ -225,7 +225,7 @@ pub struct ReceiverOperation<'a> {
 
 /// Rule — Admit only the held Sandbox operation with its own generation, a runtime and a valid Home.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires valid_home.requires((proposed.home_identity,)),
+    requires crate::rules::answers_one_result_to(valid_home, proposed.home_identity),
     ensures reservation_admitted_rule(operation, proposed, valid_home, admitted)
 ))]
 pub fn reservation_admitted<O>(
@@ -278,7 +278,7 @@ pub enum OwnerEpochRefusal<E> {
 
 /// Rule — Read the watermark only for the reserved receiver, then advance beyond it and honor the reserved floor.
 #[cfg_attr(verus_keep_ghost, verus_spec(epoch =>
-    requires observe.requires(()),
+    requires crate::rules::answers_one_result(observe),
     ensures owner_epoch_refusal_rule(reserved, boot, observe, epoch)
 ))]
 pub fn receiver_owner_epoch<O, E>(
@@ -328,7 +328,7 @@ pub fn receiver_receipt<B>(binding: Option<B>, predecessor: Option<i64>) -> Rece
 
 /// Rule — A stored binding is valid only for the Sandbox of its own row. The row is not read without one.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires bound is Some ==> row_id.requires(()),
+    requires bound is Some ==> crate::rules::answers_one_result_text(row_id),
     ensures bound_row_matches_rule(bound, row_id, matches)
 ))]
 pub fn bound_row_matches<'a, E>(

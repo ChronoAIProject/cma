@@ -9,6 +9,7 @@ use cma_kit_mongo::guarded::{FenceCheck, TransitionOutcome};
 use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::operation_phase_rules::{marker_admission_rule, update_parking_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -155,5 +156,33 @@ verus! {
         let later = refreshed_fence(5, 4);
         let earlier = refreshed_fence(3, 4);
         assert(same && !later && !earlier); // checks refreshed_fence_rule with operation_phase_client::a_successor_fence_serves_no_old_attempt in operation_phase::refreshed_custody_of_a_successor_is_not_reused
+    }
+
+    proof fn marker_admission_has_one_answer<A: FnOnce(RollbackCause) -> bool>(
+        recorded: Option<RollbackCause>, named: Option<RollbackCause>, applies: A,
+        one: MarkerAdmission, other: MarkerAdmission,
+    )
+        requires
+            recorded is Some ==> cma_core_store::rules::answers_one_result_to(applies, recorded->0),
+            recorded is None && named is Some ==> cma_core_store::rules::answers_one_result_to(applies, named->0),
+            marker_admission_rule(recorded, named, applies, one),
+            marker_admission_rule(recorded, named, applies, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn update_parking_has_one_answer<T, U, F, E, G: FnOnce() -> Result<U, E>, H: FnOnce(T, U) -> bool>(
+        admitted: Option<T>, retained: G, same: H, phase: Option<OpExecPhase>, failure: Option<Option<F>>,
+        one: Result<UpdateParking<F>, E>, other: Result<UpdateParking<F>, E>,
+    )
+        requires
+            admitted is Some ==> cma_core_store::rules::answers_one_result(retained),
+            forall|target: U| admitted is Some && #[trigger] retained.ensures((), Ok::<U, E>(target)) ==> cma_core_store::rules::answers_one_result_for(same, admitted->0, target),
+            update_parking_rule(admitted, retained, same, phase, failure, one),
+            update_parking_rule(admitted, retained, same, phase, failure, other),
+        ensures
+            one == other,
+    {
     }
 }

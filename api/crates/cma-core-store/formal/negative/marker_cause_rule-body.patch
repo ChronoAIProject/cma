@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_phase_rules.rs
 +++ b/src/sandbox_transactions/operation_phase_rules.rs
-@@ -104,5 +104,5 @@
+@@ -262,5 +262,5 @@
      match marker {
          Confirmed::Applied(marker) => Confirmed::Applied(marker.cause),
 -        Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),

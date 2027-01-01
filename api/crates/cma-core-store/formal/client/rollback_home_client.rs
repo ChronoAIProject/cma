@@ -5,6 +5,7 @@ use cma_core_store::create_rollback::rollback_home_rules::{
     RollbackHomeCustody, StoredDocument, StoredHome,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_core_store::create_rollback::rollback_home_rules::{detached_rollback_rule, rollback_marker_rule, rollback_original_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -70,5 +71,45 @@ verus! {
         let empty = rollback_marker_matches(RollbackHomeCustody::Missing, StoredDocument::<u64>::Missing, None, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
         let bound = rollback_marker_matches(RollbackHomeCustody::Bound, StoredDocument::<u64>::Other, None, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
         assert(pending == (marker == 1 || marker == 2) && !unsent && !malformed && !released && !stray && empty && bound); // checks rollback_marker_rule with rollback_home_client::a_pending_home_has_its_marker in rollback_home::a_rollback_keeps_the_home_that_its_row_proves
+    }
+
+    proof fn detached_rollback_matches_has_one_answer<A, M, R, F: FnOnce(A, A) -> bool, G: FnOnce(R, R) -> bool>(
+        stored: A, expected: A, request: Option<M>, home: Option<DetachedRollbackHome<R>>, receipt: R, same_authority: F, same_receipt: G,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same_authority, stored, expected),
+            home matches Some(failed) ==> failed.receipt matches Some(held) ==> cma_core_store::rules::answers_one_result_for(same_receipt, held, receipt),
+            detached_rollback_rule(stored, expected, request, home, receipt, same_authority, same_receipt, one),
+            detached_rollback_rule(stored, expected, request, home, receipt, same_authority, same_receipt, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn rollback_original_matches_has_one_answer<A, R, F: FnOnce(A, R) -> bool>(
+        original: Option<HomeDispatch<A>>, receipt: Option<R>, same_receipt: F,
+        one: bool, other: bool,
+    )
+        requires
+            original matches Some(HomeDispatch::Accepted(answer)) ==> receipt matches Some(held) ==> cma_core_store::rules::answers_one_result_for(same_receipt, answer, held),
+            rollback_original_rule(original, receipt, same_receipt, one),
+            rollback_original_rule(original, receipt, same_receipt, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn rollback_marker_matches_has_one_answer<D, F: Fn(D, D) -> bool>(
+        custody: RollbackHomeCustody, observed: StoredDocument<D>, expected: Option<(D, D)>, same: F,
+        one: bool, other: bool,
+    )
+        requires
+            observed matches StoredDocument::Document(marker) ==> expected matches Some((plain, single)) ==> cma_core_store::rules::answers_one_result_for(same, marker, plain) && cma_core_store::rules::answers_one_result_for(same, marker, single),
+            rollback_marker_rule(custody, observed, expected, same, one),
+            rollback_marker_rule(custody, observed, expected, same, other),
+        ensures
+            one == other,
+    {
     }
 }

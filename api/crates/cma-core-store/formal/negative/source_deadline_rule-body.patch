@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_batch_rules.rs
 +++ b/src/sandbox_transactions/image_update_batch_rules.rs
-@@ -206,5 +206,5 @@
+@@ -209,5 +209,5 @@
      match phase {
          OpExecPhase::Executing => Some(operation_deadline_at_ms),
 -        OpExecPhase::FencingRollback => None,

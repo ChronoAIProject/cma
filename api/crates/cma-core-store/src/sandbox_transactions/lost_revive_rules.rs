@@ -35,7 +35,7 @@ pub fn lost_revive_recoverable(
 
 /// Rule — Only the Revive in flight, for a lost runtime and without a new runtime, can roll back its dispatch.
 #[cfg_attr(verus_keep_ghost, verus_spec(rolls_back =>
-    requires in_flight is Some ==> same.requires((in_flight->0, lease)),
+    requires in_flight is Some ==> crate::rules::answers_one_result_for(same, in_flight->0, lease),
     ensures revive_rollback_dispatch_rule(status, runtime, in_flight, lease, same, runtime_lost, rolls_back)
 ))]
 pub fn revive_rollback_dispatch<L>(
@@ -66,7 +66,7 @@ pub enum LostReviveChild<L> {
 
 /// Rule — A child that already follows this Revive is kept. Exactly the other parked lease is replaced and a missing one is installed.
 #[cfg_attr(verus_keep_ghost, verus_spec(child =>
-    requires parked is Some ==> same.requires((parked->0, successor)),
+    requires parked is Some ==> crate::rules::answers_one_result_for(same, parked->0, successor),
     ensures lost_revive_child_rule(parked, successor, same, child)
 ))]
 pub fn lost_revive_child<L: Copy>(

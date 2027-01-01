@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -389,5 +389,5 @@
+@@ -395,5 +395,5 @@
  ) -> Result<RefreshStep, E> {
      if later_step() {
 -        return Ok(RefreshStep::Supersede);

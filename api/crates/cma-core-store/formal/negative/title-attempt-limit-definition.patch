@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -147,3 +147,3 @@
+@@ -307,3 +307,3 @@
          &&& ((exists |count: u32| result == Some(count) && count as int == raw)
 -            <==> 0 <= raw && raw <= max)
 +            ==> 0 <= raw && raw <= max)

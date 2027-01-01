@@ -7,6 +7,7 @@ use cma_core_store::sandbox_transactions::image_update_batch_rules::rollback_fie
 use cma_core_store::sandbox_transactions::recovery_pause_rules::{answered, one_answer};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::image_update_batch_rules::{anchor_follows_rule, batch_receiver_rule, leg_terms_rule, record_step_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -115,5 +116,59 @@ verus! {
         let timed = participant_admitted(&paused, None::<u8>, Some(1u8), sandbox_id, owner);
         let other = participant_admitted(&foreign, None::<u8>, None::<u8>, sandbox_id, owner);
         assert(settled && !turning && !timed && !other); // checks participant_rule with image_update_batch_client::only_a_settled_paused_agent_takes_part in image_update_batch::only_a_settled_paused_agent_takes_part
+    }
+
+    proof fn leg_terms_has_one_answer<E, F: FnOnce() -> Result<Option<LegTerms>, E>>(
+        phase: OpExecPhase, operation: LegTerms, reserved: F,
+        one: Result<Option<LegTerms>, E>, other: Result<Option<LegTerms>, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(reserved),
+            leg_terms_rule(phase, operation, reserved, one),
+            leg_terms_rule(phase, operation, reserved, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn batch_receiver_admitted_has_one_answer<B: FnOnce(&str) -> bool, D: FnOnce(&str) -> bool>(
+        receiver: &BatchReceiver<'_>, allowed: &AllowedReceiver<'_>, exact_boot: B, exact_payload: D,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_to(exact_boot, receiver.boot_id),
+            cma_core_store::rules::answers_one_result_to(exact_payload, receiver.payload_sha256),
+            batch_receiver_rule(receiver, allowed, exact_boot, exact_payload, one),
+            batch_receiver_rule(receiver, allowed, exact_boot, exact_payload, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn anchor_follows_target_has_one_answer<B, E, T: FnOnce() -> Result<Option<B>, E>, J: FnOnce(&B) -> Result<(), E>, S: FnOnce(&B) -> bool>(
+        phase: OpExecPhase, target: T, judge: J, same_boot: S,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(target),
+            forall|batch: B| #[trigger] target.ensures((), Ok::<Option<B>, E>(Some(batch))) ==> cma_core_store::rules::answers_one_result_to(judge, &batch) && cma_core_store::rules::answers_one_result_to(same_boot, &batch),
+            anchor_follows_rule(phase, target, judge, same_boot, one),
+            anchor_follows_rule(phase, target, judge, same_boot, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn record_step_has_one_answer<B, F: FnOnce(&B, &B) -> bool>(
+        stored: Option<&B>, proposed: &B, same: F,
+        one: RecordStep, other: RecordStep,
+    )
+        requires
+            stored matches Some(held) ==> cma_core_store::rules::answers_one_result_for(same, held, proposed),
+            record_step_rule(stored, proposed, same, one),
+            record_step_rule(stored, proposed, same, other),
+        ensures
+            one == other,
+    {
     }
 }

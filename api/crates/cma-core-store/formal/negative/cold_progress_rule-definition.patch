@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -119,5 +119,5 @@
+@@ -130,5 +130,5 @@
      match window {
          Some(operator) => cold_progress_is_valid(progress) && operator@ == "$lt"@,
 -        None => !cold_progress_is_valid(progress),

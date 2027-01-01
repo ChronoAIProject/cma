@@ -6,6 +6,7 @@ use cma_core_store::create_rollback::home_dispatch_rules::{
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_core_store::create_rollback::home_dispatch_rules::{failed_answer_accepted, retiring_answer_accepted};
+use cma_core_store::create_rollback::home_dispatch_rules::{home_answer_match_rule, home_answer_rule, home_marker_rule, original_send_rule, unanswered_home_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -117,5 +118,73 @@ verus! {
         let held = home_answer_write(false, true);
         let lost = home_answer_write(false, false);
         assert(written is Applied && held is Conflict && lost is Superseded); // checks home_answer_write_rule with home_dispatch_client::a_second_answer_conflicts_under_the_same_custody in home_dispatch::a_refused_answer_conflicts_only_under_its_custody
+    }
+
+    proof fn unanswered_home_has_one_answer<O, H, E, F: FnOnce() -> Result<(HomeAttachments, H), E>>(
+        origin: Option<O>, read_home: F,
+        one: Result<Option<H>, E>, other: Result<Option<H>, E>,
+    )
+        requires
+            origin is Some ==> cma_core_store::rules::answers_one_result(read_home),
+            unanswered_home_rule(origin, read_home, one),
+            unanswered_home_rule(origin, read_home, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn original_send_retained_has_one_answer<D, F: Fn(D, D) -> bool>(
+        dispatch: Option<D>, origin: Option<D>, single: D, same: F,
+        one: bool, other: bool,
+    )
+        requires
+            dispatch matches Some(stored) ==> cma_core_store::rules::answers_one_result_for(same, stored, single),
+            origin matches Some(stored) ==> cma_core_store::rules::answers_one_result_for(same, stored, single),
+            original_send_rule(dispatch, origin, single, same, one),
+            original_send_rule(dispatch, origin, single, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn home_marker_has_one_answer<D, F: Fn(D, D) -> bool>(
+        observed: Option<D>, plain: D, single: D, same: F,
+        one: HomeMarker, other: HomeMarker,
+    )
+        requires
+            observed matches Some(stored) ==> cma_core_store::rules::answers_one_result_for(same, stored, plain) && cma_core_store::rules::answers_one_result_for(same, stored, single),
+            home_marker_rule(observed, plain, single, same, one),
+            home_marker_rule(observed, plain, single, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn home_answer_matches_has_one_answer<R, S, F: FnOnce(R, R) -> bool, G: FnOnce(S, S) -> bool>(
+        answer: HomeAnswer<'_, R, S>, sent: SentHomeRequest<'_, R, S>, same_request: F, same_scope: G,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same_request, answer.request, sent.request),
+            sent.scope matches Some(scope) ==> cma_core_store::rules::answers_one_result_for(same_scope, scope, answer.provider_scope),
+            home_answer_match_rule(answer, sent, same_request, same_scope, one),
+            home_answer_match_rule(answer, sent, same_request, same_scope, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn home_answer_accepted_has_one_answer<R, S, F: FnOnce(R, R) -> bool, G: FnOnce(S, S) -> bool>(
+        custody: HomeAnswerCustody<'_>, answer: HomeAnswer<'_, R, S>, sent: SentHomeRequest<'_, R, S>, same_request: F, same_scope: G,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same_request, answer.request, sent.request),
+            sent.scope matches Some(scope) ==> cma_core_store::rules::answers_one_result_for(same_scope, scope, answer.provider_scope),
+            home_answer_rule(custody, answer, sent, same_request, same_scope, one),
+            home_answer_rule(custody, answer, sent, same_request, same_scope, other),
+        ensures
+            one == other,
+    {
     }
 }

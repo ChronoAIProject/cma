@@ -61,8 +61,8 @@ pub enum MarkerAdmission {
 
 /// Rule — The recorded cause wins over the named one and stays in its rollback phase. A new cause moves the executing operation, and only a new deadline waits for the clock. Either cause must apply to the operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(admission =>
-    requires recorded is Some ==> applies.requires((recorded->0,)),
-        recorded is None && named is Some ==> applies.requires((named->0,)),
+    requires recorded is Some ==> crate::rules::answers_one_result_to(applies, recorded->0),
+        recorded is None && named is Some ==> crate::rules::answers_one_result_to(applies, named->0),
     ensures marker_admission_rule(recorded, named, applies, admission)
 ))]
 pub fn marker_admission(
@@ -169,9 +169,9 @@ pub enum UpdateParking<F> {
 
 /// Rule — Only the admitted target of this operation is parked, and only until its rollback records a failure. The target is judged before the operation and its request.
 #[cfg_attr(verus_keep_ghost, verus_spec(parking =>
-    requires admitted is Some ==> retained.requires(()),
-        forall|target: U| admitted is Some && retained.ensures((), Ok::<U, E>(target))
-            ==> #[trigger] same.requires((admitted->0, target)),
+    requires admitted is Some ==> crate::rules::answers_one_result(retained),
+        forall|target: U| admitted is Some && #[trigger] retained.ensures((), Ok::<U, E>(target))
+            ==> crate::rules::answers_one_result_for(same, admitted->0, target),
     ensures update_parking_rule(admitted, retained, same, phase, failure, parking)
 ))]
 pub fn update_parking<T, U, F, E>(

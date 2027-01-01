@@ -211,7 +211,7 @@ pub fn launch_key_source<L>(predecessor: Option<L>) -> LaunchKeySource<L> {
 
 /// Rule — A Workspace is reserved only under its own key and with the exact profile that the Sandbox references. The profile is judged after the key.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires pinned ==> valid.requires((profile, reference)),
+    requires pinned ==> crate::rules::answers_one_result_for(valid, profile, reference),
     ensures launch_profile_admitted_rule(pinned, profile, reference, valid, admitted)
 ))]
 pub fn launch_profile_admitted<P, R>(

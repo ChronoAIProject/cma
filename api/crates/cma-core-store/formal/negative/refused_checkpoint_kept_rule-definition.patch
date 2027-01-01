@@ -1,6 +1,6 @@
 --- a/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
 +++ b/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
-@@ -56,5 +56,5 @@
+@@ -62,5 +62,5 @@
          (Some(stored), Some(refused)) => same.ensures((stored, refused), kept),
          (None, None) => kept,
 -        _ => !kept,

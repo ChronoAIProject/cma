@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_phase_rules.rs
 +++ b/src/sandbox_transactions/operation_phase_rules.rs
-@@ -62,5 +62,5 @@
+@@ -94,5 +94,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(parks => ensures marker_parks_update_rule(kind, parks)))]
  pub fn marker_parks_update(kind: MajorOpKind) -> bool {
 -    matches!(kind, MajorOpKind::UpdateSandboxImage)

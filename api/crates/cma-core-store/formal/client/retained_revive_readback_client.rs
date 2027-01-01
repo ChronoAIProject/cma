@@ -6,6 +6,7 @@ use cma_core_store::retained_provider_readback::revive_readback_rules::{
 use cma_operation_runner::fenced_timeout::QuiescenceTarget;
 use cma_sandbox_domain::lease::{lease_renews_rule, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::{status::WorktreeStatus, OpExecPhase};
+use cma_core_store::retained_provider_readback::revive_readback_rules::stored_target_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -95,5 +96,18 @@ verus! {
         let ghost exact = unleased is None && settled == Some(expected)
             && (if lease_renews_rule(expected, current, true) { compared == Some(current) } else { compared == Some(expected) });
         assert(exact); // checks compared_lease_rule with retained_revive_readback_client::a_snapshot_takes_only_a_renewal in retained_revive_readback::a_snapshot_accepts_only_a_renewal_of_its_lease
+    }
+
+    proof fn stored_target_matches_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+        stored: Option<T>, requested: T, same: F,
+        one: bool, other: bool,
+    )
+        requires
+            stored matches Some(recorded) ==> cma_core_store::rules::answers_one_result_for(same, recorded, requested),
+            stored_target_rule(stored, requested, same, one),
+            stored_target_rule(stored, requested, same, other),
+        ensures
+            one == other,
+    {
     }
 }

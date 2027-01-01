@@ -1,6 +1,6 @@
 --- a/src/lifecycle_transaction/reopen_refusal_rules.rs
 +++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
-@@ -26,5 +26,5 @@
+@@ -90,5 +90,5 @@
      match (records_owners, named) {
          (true, Some(true)) => RefusalOwnerFence::Fence,
 -        (false, None) => RefusalOwnerFence::Unowned,

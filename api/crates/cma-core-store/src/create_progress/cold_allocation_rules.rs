@@ -19,7 +19,7 @@ pub enum UnboundRoute {
 
 /// Rule — A rollback is confirmed on its own path, and only for a claimed Sandbox with a valid cold dispatch.
 #[cfg_attr(verus_keep_ghost, verus_spec(route =>
-    requires phase is FencingRollback && owner_epoch != 0 ==> dispatch_is_valid.requires(()),
+    requires phase is FencingRollback && owner_epoch != 0 ==> crate::rules::answers_one_result(dispatch_is_valid),
     ensures unbound_route_rule(phase, owner_epoch, dispatch_is_valid, route)
 ))]
 pub fn unbound_route(
@@ -135,7 +135,7 @@ pub enum ClaimFinality<U> {
 
 /// Rule — A claim is unsent only under a journaled dispatch with a current guard. A recorded refusal goes before a recorded claim.
 #[cfg_attr(verus_keep_ghost, verus_spec(finality =>
-    requires marker matches Some(stored) ==> same.requires((stored, journaled)),
+    requires marker matches Some(stored) ==> crate::rules::answers_one_result_for(same, stored, journaled),
     ensures claim_finality_rule(marker, journaled, same, pre_upgrade, post, finality)
 ))]
 pub fn claim_finality<'a, D>(
@@ -207,7 +207,7 @@ pub struct ClaimAbsence {
 
 /// Rule — A settled cleanup proves the absence of a claim that was never created. An observed claim needs the evidence of its own UID, an ambiguous one that of some UID.
 #[cfg_attr(verus_keep_ghost, verus_spec(absence =>
-    requires settlement matches GuardSettlement::Settled(evidence) ==> absent_uid.requires((evidence,)),
+    requires settlement matches GuardSettlement::Settled(evidence) ==> crate::rules::answers_one_result_text_to(absent_uid, evidence),
     ensures claim_absence_rule(settlement, finality, absent_uid, absence)
 ))]
 pub fn claim_absence<E>(

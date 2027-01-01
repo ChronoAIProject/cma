@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -404,4 +404,4 @@
+@@ -410,4 +410,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(usable => ensures permit_usable_rule(commit, usable)))]
  pub fn permit_usable(commit: PhaseResult) -> bool {
 -    matches!(commit, PhaseResult::Committed)

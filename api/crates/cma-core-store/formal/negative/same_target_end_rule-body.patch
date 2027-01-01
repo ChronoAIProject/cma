@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -151,5 +151,4 @@
+@@ -155,5 +155,4 @@
          || stored.runtime_id != proposed.runtime_id
          || stored.target_generation != proposed.target_generation
 -        || stored.suspended_generation != proposed.suspended_generation

@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_batch_rules.rs
 +++ b/src/sandbox_transactions/image_update_batch_rules.rs
-@@ -195,5 +195,5 @@
+@@ -198,5 +198,5 @@
                  RecordStep::Confirm
              } else {
 -                RecordStep::Supersede

@@ -20,8 +20,8 @@ pub enum PredecessorRefusal<E> {
 /// Rule — Only the expected record without other provider work is retired. Its retirement action is read last, so a malformed one never replaces an earlier conflict.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        same.requires((current, expected)),
-        same.ensures((current, expected), true) && !provision && !reuse_cleanup ==> retiring.requires(()),
+        crate::rules::answers_one_result_for(same, current, expected),
+        crate::rules::answers_yes(same, current, expected) && !provision && !reuse_cleanup ==> crate::rules::answers_one_result(retiring),
     ensures operator_predecessor_clear_rule(current, expected, same, provision, reuse_cleanup, retiring, result)
 ))]
 pub fn operator_predecessor_clear<P, E>(

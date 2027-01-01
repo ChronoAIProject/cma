@@ -23,8 +23,8 @@ pub struct RefusalOwner<'a> {
 
 /// Rule — Only a named owner of this Agent on a separate member needs an admission, and only while this session has none.
 #[cfg_attr(verus_keep_ghost, verus_spec(needed =>
-    requires owner matches Some(owner) ==> separate.requires((owner.member,))
-        && (separate.ensures((owner.member,), true) ==> admitted.requires((owner.member,))),
+    requires owner matches Some(owner) ==> crate::rules::answers_one_result_to(separate, owner.member)
+        && (member_separate(separate, owner.member) ==> crate::rules::answers_one_result_to(admitted, owner.member)),
     ensures refusal_member_needed_rule(owner, refused_agent, separate, admitted, needed)
 ))]
 pub fn refusal_member_needed<'a>(
@@ -54,7 +54,7 @@ pub enum RefusalLane<L, R> {
 
 /// Rule — A store with release lanes holds the captured release only when its version in the managed lane is the target of the admitted update.
 #[cfg_attr(verus_keep_ghost, verus_spec(lane =>
-    requires captured is Some && managed is Some ==> version.requires((managed->0, captured->0)),
+    requires captured is Some && managed is Some ==> crate::rules::answers_one_result_for(version, managed->0, captured->0),
     ensures refusal_lane_rule(records_lanes, captured, managed, version, target, lane)
 ))]
 pub fn refusal_lane<'a, L: Copy, R: Copy>(
@@ -107,7 +107,7 @@ pub fn refused_agent_unchanged(
 
 /// Rule — The Agent keeps exactly the checkpoint that it was refused with, or none on both sides.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
-    requires stored is Some && refused is Some ==> same.requires((stored->0, refused->0)),
+    requires stored is Some && refused is Some ==> crate::rules::answers_one_result_for(same, stored->0, refused->0),
     ensures refused_checkpoint_kept_rule(stored, refused, same, kept)
 ))]
 pub fn refused_checkpoint_kept<T>(

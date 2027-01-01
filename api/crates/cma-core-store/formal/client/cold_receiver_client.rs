@@ -5,6 +5,7 @@ use cma_core_store::create_rollback::cold_receiver_rules::{
 };
 use cma_core_store::create_rollback::home_dispatch_rules::HomeMarker;
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_core_store::create_rollback::cold_receiver_rules::{cold_receiver_rule, receiver_marker_rule, receiver_parent_rule, receiver_pool_rule};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -97,5 +98,58 @@ verus! {
         let ghost exact = missing == Ok::<bool, ()>(false) && single == Ok::<bool, ()>(true) && plain == Ok::<bool, ()>(true)
             && foreign is Err && unowned is Err && other is Err;
         assert(exact); // checks home_dispatch_rule with cold_receiver_client::a_sent_home_request_has_its_exact_marker in cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
+    }
+
+    proof fn receiver_marker_has_one_answer<D, F: Fn(D, D) -> bool>(
+        detached: bool, observed: Option<D>, plain: D, journaled: D, same: F,
+        one: ReceiverVerdict, other: ReceiverVerdict,
+    )
+        requires
+            observed matches Some(stored) ==> cma_core_store::rules::answers_one_result_for(same, stored, plain) && cma_core_store::rules::answers_one_result_for(same, stored, journaled),
+            receiver_marker_rule(detached, observed, plain, journaled, same, one),
+            receiver_marker_rule(detached, observed, plain, journaled, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn receiver_parent_has_one_answer<S, E, F: FnOnce() -> Result<S, E>, G: FnOnce() -> Result<(S, bool), E>>(
+        phase: OpExecPhase, read: F, read_rollback: G,
+        one: Result<S, E>, other: Result<S, E>,
+    )
+        requires
+            phase is Executing ==> cma_core_store::rules::answers_one_result(read),
+            phase is FencingRollback ==> cma_core_store::rules::answers_one_result(read_rollback),
+            receiver_parent_rule(phase, read, read_rollback, one),
+            receiver_parent_rule(phase, read, read_rollback, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn receiver_pool_matches_has_one_answer<Q, F: FnOnce(Q, Q) -> bool>(
+        pool: Option<ReceiverPool<'_, Q>>, origin: ReceiverClaim<'_, Q>, generation: u64, same_request: F,
+        one: bool, other: bool,
+    )
+        requires
+            pool matches Some(held) ==> held.claim matches Some(claim) ==> cma_core_store::rules::answers_one_result_for(same_request, claim.request, origin.request),
+            receiver_pool_rule(pool, origin, generation, same_request, one),
+            receiver_pool_rule(pool, origin, generation, same_request, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn cold_receiver_has_one_answer<Q, F: FnOnce(Q, Q) -> bool>(
+        detached: bool, home: Option<ReceiverHome<'_, Q>>, runtime: Option<ReceiverRuntime<'_>>, generation: u64, same_request: F,
+        one: ReceiverVerdict, other: ReceiverVerdict,
+    )
+        requires
+            home matches Some(home) ==> home.receipt matches Some(receipt) ==> receipt.origin matches Some(origin) ==> home.pool matches Some(held) ==> held.claim matches Some(claim) ==> cma_core_store::rules::answers_one_result_for(same_request, claim.request, origin.request),
+            cold_receiver_rule(detached, home, runtime, generation, same_request, one),
+            cold_receiver_rule(detached, home, runtime, generation, same_request, other),
+        ensures
+            one == other,
+    {
     }
 }

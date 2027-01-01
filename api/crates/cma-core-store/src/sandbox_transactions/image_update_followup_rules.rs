@@ -100,8 +100,8 @@ pub enum StageFailure<D> {
 
 /// Rule — A transaction that never started stays apart from a started one. Only the driver's own error can be transient, and a refusal keeps its name.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires staged matches Err(error) ==> transient.requires((error,)),
-        staged matches Ok(Err(StageFailure::Driver(error))) ==> transient.requires((error,)),
+    requires staged matches Err(error) ==> crate::rules::answers_one_result_to(transient, error),
+        staged matches Ok(Err(StageFailure::Driver(error))) ==> crate::rules::answers_one_result_to(transient, error),
     ensures staged_result_rule(staged, transient, result)
 ))]
 pub fn staged_result<S, D>(

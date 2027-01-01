@@ -120,7 +120,7 @@ pub fn lease_claim(holder: &str, member: &str) -> LeaseClaim {
 
 /// Rule — An operation without an owner epoch stays without one. The holder keeps its epoch. Another member starts above every reservation of the row.
 #[cfg_attr(verus_keep_ghost, verus_spec(claimed =>
-    requires held_epoch != 0 && member@ != holder@ ==> after_reservations.requires((epoch,)),
+    requires held_epoch != 0 && member@ != holder@ ==> crate::rules::answers_one_result_to(after_reservations, epoch),
     ensures claimed_epoch_rule(held_epoch, holder, member, epoch, after_reservations, claimed)
 ))]
 pub fn claimed_epoch<E>(
