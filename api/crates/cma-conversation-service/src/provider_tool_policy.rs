@@ -282,3 +282,26 @@ pub fn provider_response_headers_reflect(headers: &[(&[u8], &[u8])], credential:
     }
     false
 }
+
+// Rule — Refuse if any decoded string or object key contains the original credential text.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures provider_decoded_fields_reflect_rule(fields@, credential@, found)))]
+pub fn provider_decoded_fields_reflect(fields: &[&[u8]], credential: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index ==>
+                !provider_tool_decoded_credential_rule((#[trigger] fields@[i])@, credential@, true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        if provider_tool_decoded_credential(fields[index], credential) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(provider_tool_decoded_credential_rule(fields@[index as int]@, credential@, true));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}

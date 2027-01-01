@@ -128,4 +128,9 @@ pub open spec fn provider_response_headers_reflect_rule(headers: Seq<(&[u8], &[u
         && provider_header_reflects(#[trigger] headers[i], credential)
 }
 
+pub open spec fn provider_decoded_fields_reflect_rule(fields: Seq<&[u8]>, credential: Seq<u8>, found: bool) -> bool {
+    found <==> exists |i: int| 0 <= i < fields.len()
+        && provider_tool_decoded_credential_rule((#[trigger] fields[i])@, credential, true)
+}
+
 }

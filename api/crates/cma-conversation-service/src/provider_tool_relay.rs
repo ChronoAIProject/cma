@@ -5,7 +5,7 @@ use crate::provider_tool_policy::RESPONSE_BYTES;
 use crate::provider_tool_policy::{
     provider_response_headers_reflect, provider_tool_body, provider_tool_capability,
     provider_tool_credential_bytes,
-    provider_tool_decoded_credential, provider_tool_json_media, provider_tool_response_chunk,
+    provider_decoded_fields_reflect, provider_tool_json_media, provider_tool_response_chunk,
     provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
     provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
 };
@@ -199,11 +199,15 @@ async fn forward(
     ) {
         return refused();
     }
-    let headers: Vec<_> = remote.headers().iter()
-        .map(|(name, value)| (name.as_str().as_bytes(), value.as_bytes()))
-        .collect();
-    if provider_response_headers_reflect(&headers, credential.as_bytes()) {
-        return refused();
+    {
+        let response_headers: Vec<_> = remote
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.as_str().as_bytes(), value.as_bytes()))
+            .collect();
+        if provider_response_headers_reflect(&response_headers, credential.as_bytes()) {
+            return refused();
+        }
     }
     let mut bytes = Vec::new();
     loop {
@@ -239,18 +243,29 @@ async fn forward(
     response
 }
 
-// formal: core — Walk the foreign JSON value and apply the exact credential rule to each decoded string and object key. | provider_tool_policy::provider_tool_decoded_credential
+// formal: core — Apply the full-sequence credential rule to every decoded string and object key. | provider_tool_policy::provider_decoded_fields_reflect
 fn reflects(value: &serde_json::Value, credential: &[u8]) -> bool {
+    let mut fields = Vec::new();
+    collect_decoded_text(value, &mut fields);
+    provider_decoded_fields_reflect(&fields, credential)
+}
+
+// formal: no decision — Borrow every original string and object key in the JSON library's traversal order.
+fn collect_decoded_text<'a>(value: &'a serde_json::Value, fields: &mut Vec<&'a [u8]>) {
     match value {
-        serde_json::Value::String(value) => {
-            provider_tool_decoded_credential(value.as_bytes(), credential)
+        serde_json::Value::String(value) => fields.push(value.as_bytes()),
+        serde_json::Value::Array(values) => {
+            for value in values {
+                collect_decoded_text(value, fields);
+            }
         }
-        serde_json::Value::Array(values) => values.iter().any(|value| reflects(value, credential)),
-        serde_json::Value::Object(values) => values.iter().any(|(key, value)| {
-            provider_tool_decoded_credential(key.as_bytes(), credential)
-                || reflects(value, credential)
-        }),
-        _ => false,
+        serde_json::Value::Object(values) => {
+            for (key, value) in values {
+                fields.push(key.as_bytes());
+                collect_decoded_text(value, fields);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -131,3 +131,3 @@
+ pub open spec fn provider_decoded_fields_reflect_rule(fields: Seq<&[u8]>, credential: Seq<u8>, found: bool) -> bool {
+-    found <==> exists |i: int| 0 <= i < fields.len()
++    found ==> exists |i: int| 0 <= i < fields.len()
+         && provider_tool_decoded_credential_rule((#[trigger] fields[i])@, credential, true)

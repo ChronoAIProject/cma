@@ -273,6 +273,19 @@ fn decoded_reflection_keeps_empty_credential_behavior() {
     }
 }
 
+#[test]
+fn decoded_reflection_checks_later_array_values_and_nested_keys() {
+    for (json, expected) in [
+        (r#"["first", "issuer-secret"]"#, true),
+        (r#"["issuer-secret", "last"]"#, true),
+        (r#"{"first":[null,{"issuer-secret":false}]}"#, true),
+        (r#"{"first":[null,{"clean":"different"}]}"#, false),
+    ] {
+        let value = serde_json::from_str(json).unwrap();
+        assert_eq!(reflects(&value, SECRET.as_bytes()), expected, "{json}");
+    }
+}
+
 #[tokio::test]
 async fn relay_preserves_an_empty_upstream_body() {
     let (upstream, calls, task) = remote(7).await;

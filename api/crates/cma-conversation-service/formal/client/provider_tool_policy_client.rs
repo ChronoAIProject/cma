@@ -1,7 +1,8 @@
 use cma_conversation_service::provider_tool_policy::{
     provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
     provider_tool_decoded_credential, provider_tool_json_media,
-    provider_response_headers_reflect, provider_header_reflects, provider_tool_credential_bytes_rule,
+    provider_decoded_fields_reflect, provider_header_reflects, provider_response_headers_reflect,
+    provider_tool_credential_bytes_rule, provider_tool_decoded_credential_rule,
     provider_tool_response_chunk, provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
     provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
 };
@@ -200,6 +201,32 @@ pub fn every_response_header_name_and_value_is_examined() {
         };
     }
     assert(name && value && first && !absent && !empty_credential && !empty_headers); // checks provider_response_headers_reflect_rule with provider_tool_policy_client::every_response_header_name_and_value_is_examined in provider_tool_headers::every_response_header_name_and_value_is_examined
+}
+
+
+
+pub fn every_decoded_response_text_is_examined() {
+    let clean: &[u8] = &[b'a', b'b'];
+    let reflected: &[u8] = &[b'x', b'm', b'y'];
+    let marker: &[u8] = &[b'm'];
+    let tail: &[&[u8]] = &[clean, reflected];
+    let head: &[&[u8]] = &[reflected, clean];
+    let exact = provider_decoded_fields_reflect(tail, marker);
+    let reversed = provider_decoded_fields_reflect(head, marker);
+    let none = provider_decoded_fields_reflect(&[], &[]);
+    let empty_text = provider_decoded_fields_reflect(&[&[]], &[]);
+    proof {
+        assert(marker@.len() == 1);
+        assert(reflected@.len() == 3);
+        assert(exists |i: int| 0 <= i && i + marker@.len() <= reflected@.len()
+            && #[trigger] reflected@.subrange(i, i + marker@.len() as int) == marker@) by {
+            assert(reflected@.subrange(1, 1 + marker@.len() as int) =~= marker@);
+        }
+        assert(provider_tool_decoded_credential_rule(reflected@, marker@, true));
+        assert(tail@[1] == reflected);
+        assert(head@[0] == reflected);
+    }
+    assert(exact && reversed && !none && empty_text); // checks provider_decoded_fields_reflect_rule with provider_tool_policy_client::every_decoded_response_text_is_examined in provider_tool_decoded_fields_keep_empty_and_matching_text_distinct
 }
 
 }

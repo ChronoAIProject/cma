@@ -3287,3 +3287,14 @@ mod file_rename_rules;
 
 #[path = "boundary/provider_tool_headers.rs"]
 mod provider_tool_headers;
+
+
+#[test]
+fn provider_tool_decoded_fields_keep_empty_and_matching_text_distinct() {
+    use cma_conversation_service::provider_tool_policy::provider_decoded_fields_reflect;
+    assert!(provider_decoded_fields_reflect(&[b"clean", b"contains-marker-text"], b"marker"));
+    assert!(provider_decoded_fields_reflect(&[b"contains-marker-text", b"clean"], b"marker"));
+    assert!(!provider_decoded_fields_reflect(&[b"clean", b"different"], b"marker"));
+    assert!(!provider_decoded_fields_reflect(&[], b""));
+    assert!(provider_decoded_fields_reflect(&[b""], b""));
+}
