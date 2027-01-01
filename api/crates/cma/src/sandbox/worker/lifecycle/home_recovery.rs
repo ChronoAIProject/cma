@@ -132,12 +132,7 @@ impl SandboxWorker {
         }
 
         let previous = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        let successor = retained_revive_successor(sandbox, &previous, generation);
-        assert_eq!(
-            successor.spec.runtime_image.as_deref(),
-            Some(binding.runtime_version.as_str()),
-            "Op 7 must launch the recorded image",
-        );
+        let (previous, successor) = retained_revive_requests(sandbox, previous, generation);
         let adapter = &self.dependencies.adapter;
         // Fresh unlaunched claims already proved both permit and dispatch absent
         // in Mongo during `prove_stopped_without_revive_launch`.
@@ -369,6 +364,19 @@ fn rollback_scope_result(result: Result<bool, PhaseBError>) -> layer3_adapter::R
     }
 }
 
+fn retained_revive_requests(
+    sandbox: &Sandbox,
+    mut previous: RuntimeAdoptionRequest,
+    generation: u64,
+) -> (RuntimeAdoptionRequest, RuntimeAdoptionRequest) {
+    // The adapter compares both specs before Resume. Pin them to the image
+    // already selected by the retained binding and checked at admission.
+    let recorded_image = &previous.expected_image;
+    previous.spec.runtime_image.clone_from(recorded_image);
+    let successor = retained_revive_successor(sandbox, &previous, generation);
+    (previous, successor)
+}
+
 pub(super) fn retained_revive_successor(
     sandbox: &Sandbox,
     source: &RuntimeAdoptionRequest,
@@ -383,6 +391,33 @@ pub(super) fn retained_revive_successor(
         .map(ToString::to_string)
         .collect();
     successor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_revive_uses_recorded_image_without_profile_image() {
+        let mut sandbox = crate::store::MongoSandboxStore::retained_pause_fixture_sandbox();
+        sandbox.profile.content.runtime_image = None;
+        sandbox.profile.digest =
+            layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+        sandbox.lifecycle.home = None;
+        let binding = sandbox.runtime.as_ref().unwrap();
+        let original = retained_runtime_request(&sandbox, binding, "test").unwrap();
+        assert_eq!(original.spec.runtime_image, None);
+        let generation = original.generation + 1;
+
+        let (previous, successor) = retained_revive_requests(&sandbox, original, generation);
+
+        let image = Some(binding.runtime_version.as_str());
+        assert_eq!(successor.spec.runtime_image.as_deref(), image);
+        assert_eq!(previous.spec.runtime_image.as_deref(), image);
+        assert_eq!(successor.expected_image, previous.expected_image);
+        assert_eq!(successor.generation, generation);
+        assert_eq!(successor.handle, previous.handle);
+    }
 }
 
 impl SandboxWorker {
