@@ -1,0 +1,7 @@
+--- a/src/file_rename_rules_spec.rs
++++ b/src/file_rename_rules_spec.rs
+@@ -6,3 +6,3 @@
+     let configuration_allows_rename = enabled;
+-    allowed == configuration_allows_rename
++    allowed ==> configuration_allows_rename
+ }

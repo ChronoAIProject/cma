@@ -3369,3 +3369,15 @@ items = [
     "environment_service::AgentEnvironmentService::files",
     "environment_service::AgentEnvironmentService::environment",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the mounted File rename under the original authority and route."
+items = [
+    "file_rename",
+    "file_rename::rename",
+    "file_rename_rules",
+    "file_rename_rules::file_rename_enabled",
+    "file_rename_rules::RenameRejection",
+    "file_rename_rules::file_rename_rejection",
+]

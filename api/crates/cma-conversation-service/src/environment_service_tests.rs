@@ -348,3 +348,6 @@ async fn computer_environment_reports_authorized_scope_without_runtime_addresses
         .await
         .is_err());
 }
+
+#[path = "environment_service_tests/file_rename.rs"]
+mod file_rename;

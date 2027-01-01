@@ -457,15 +457,15 @@ async fn rename(
     body: Result<Json<RenameFileRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<FileRenameView>, FileProblem> {
     let Json(body) = body.map_err(|_| FileProblem(AgentFileError::Invalid))?;
-    let value = service
-        .rename(
-            &caller,
-            context(&resource),
-            credential(&resource),
-            &AgentId(id),
-            (&body.path, &body.new_path),
-        )
-        .await?;
+    let value = cma_conversation_service::file_rename::rename(
+        &service,
+        &caller,
+        context(&resource),
+        credential(&resource),
+        &AgentId(id),
+        (&body.path, &body.new_path),
+    )
+    .await?;
     Ok(Json(FileRenameView {
         path: value.path,
         new_path: value.new_path,

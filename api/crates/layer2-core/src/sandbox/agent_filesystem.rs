@@ -27,7 +27,8 @@ mod browser_effects;
 pub use browser_effects::{BrowserCallError, BrowserFileEffects, BrowserRuntime};
 mod read;
 mod read_check;
-mod rename;
+mod rename_effects;
+pub use rename_effects::{AuthorizedFileRename, FileRenameFault, PreparedFileRename, remaining_rename_rejection};
 mod scope;
 use scope::{public_path, require_home_mutation};
 mod write_target;
@@ -140,6 +141,17 @@ impl AgentFileService {
             .expect("configure runtime hydration before sharing file service")
             .runtime_hydrator = Some(hydrator);
         self
+    }
+
+    pub fn with_file_rename(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure file rename before sharing file service")
+            .rename_enabled = enabled;
+        self
+    }
+
+    pub fn file_rename_enabled(&self) -> bool {
+        self.rename_enabled
     }
 
     async fn hydrate_runtime(&self, sandbox: &Sandbox) -> Result<(), AgentFileError> {

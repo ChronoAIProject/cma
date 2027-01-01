@@ -3281,3 +3281,6 @@ mod browser_control_rules;
 mod browser_observation_rules;
 #[path = "boundary/environment_rules.rs"]
 mod environment_rules;
+
+#[path = "boundary/file_rename_rules.rs"]
+mod file_rename_rules;

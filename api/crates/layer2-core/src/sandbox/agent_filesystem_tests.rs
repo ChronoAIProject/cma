@@ -328,58 +328,6 @@ async fn owner_can_manage_files_and_cross_owner_has_no_access() {
 }
 
 #[tokio::test]
-async fn rename_checks_authority_then_validates_destination_before_source() {
-    let id = agent().id;
-    let stranger = context("stranger");
-    let overlong = "é".repeat(128);
-    let at_limit = format!("{}a", "é".repeat(127));
-    let lexical = "../outside";
-
-    for enabled in [false, true] {
-        let (files, _, owner) = fixture().await;
-        let files = files.with_file_rename(enabled);
-        assert!(matches!(
-            files
-                .rename(
-                    &stranger.caller,
-                    Some(&stranger),
-                    None,
-                    &id,
-                    (lexical, &overlong),
-                )
-                .await,
-            Err(AgentFileError::Access(ResourceAccessError::Access(
-                AccessError::NotFound
-            )))
-        ));
-
-        for (paths, enabled_error) in [
-            ((lexical, overlong.as_str()), AgentFileError::NameTooLong),
-            ((overlong.as_str(), lexical), AgentFileError::Invalid),
-            ((overlong.as_str(), "new"), AgentFileError::NameTooLong),
-            (("dir/old", "other/new"), AgentFileError::Invalid),
-            // Valid siblings reach the fixture adapter's default rename refusal.
-            (("old", at_limit.as_str()), AgentFileError::Unsupported),
-        ] {
-            let expected = if enabled {
-                enabled_error
-            } else {
-                AgentFileError::RenameDisabled
-            };
-            let error = files
-                .rename(&owner.caller, Some(&owner), None, &id, paths)
-                .await
-                .unwrap_err();
-            assert_eq!(
-                std::mem::discriminant(&error),
-                std::mem::discriminant(&expected),
-                "rename {paths:?} with enabled={enabled} returned {error:?}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
 async fn view_only_and_view_write_links_enforce_filesystem_capabilities_and_revocation() {
     for mode in [ShareMode::View, ShareMode::ViewWrite] {
         let (files, access, owner) = fixture().await;

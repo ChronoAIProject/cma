@@ -1,0 +1,7 @@
+--- a/src/file_rename_rules.rs
++++ b/src/file_rename_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn file_rename_enabled(enabled: bool) -> bool {
+-    let allowed = enabled;
++    let allowed = !enabled;
+     allowed
