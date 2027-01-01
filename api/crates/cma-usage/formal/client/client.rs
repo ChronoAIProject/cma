@@ -1008,3 +1008,6 @@ mod retained_report_view_client;
 mod scoped_report_reads_client;
 mod report_pressure_client;
 mod report_store_startup_client;
+mod inventory_budget_client;
+mod inventory_linkage_client;
+mod inventory_snapshot_client;

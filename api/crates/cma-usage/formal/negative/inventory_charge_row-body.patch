@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_budget.rs
++++ b/src/store/model_budget/inventory_budget.rs
+@@ -11,3 +11,3 @@
+     let total = used.checked_add(next)?;
+-    if total > limit {
++    if total >= limit {
+         return None;

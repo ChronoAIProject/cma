@@ -61,7 +61,7 @@ pub(super) use source::PlatformStopCache;
 pub(super) use stop_authority::fence_stop;
 pub(super) use turns::{settle_owner_stop, settle_runtime_loss};
 
-pub(super) const COLLECTION: &str = "model_budget_reservations";
+pub(super) use cma_usage::budget_inventory::TURN_COLLECTION as COLLECTION;
 
 use cma_usage::budget_parent::{TurnRecord, CERTIFICATION_FIELD};
 

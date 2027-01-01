@@ -204,6 +204,7 @@ mod store {
     pub mod mongo;
     pub mod billing_authority_format;
     pub mod budget_parent;
+    pub mod budget_inventory;
     pub mod budget_baseline;
     pub mod budget_cancellation;
     pub mod budget_counters;
@@ -281,6 +282,8 @@ pub use store::report_lifecycle;
 pub use store::report_work;
 #[cfg(feature = "reporting")]
 pub use store::report_inventory;
+#[cfg(feature = "reporting")]
+pub use store::budget_inventory;
 #[cfg(feature = "reporting")]
 pub use store::{usage_batch, usage_persistence, usage_record_codec, usage_save};
 #[cfg(feature = "reporting")]
@@ -367,3 +370,8 @@ pub use store::measured_lease as measured_lease_storage;
 
 #[cfg(feature = "reporting")]
 pub use store::measured_bridge as measured_bridge_storage;
+#[path = "store/model_budget/inventory_budget.rs"]
+pub mod inventory_budget;
+#[path = "store/model_budget/inventory_linkage.rs"]
+pub mod inventory_linkage;
+pub mod inventory_snapshot_rules;

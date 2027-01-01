@@ -1,0 +1,5 @@
+--- a/src/store/model_budget/inventory_linkage_spec.rs
++++ b/src/store/model_budget/inventory_linkage_spec.rs
+@@ -52,1 +52,1 @@
+-    visible <==> projects_agent(result)
++    projects_agent(result) ==> visible

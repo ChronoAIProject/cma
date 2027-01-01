@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules_spec.rs
++++ b/src/inventory_snapshot_rules_spec.rs
+@@ -42,1 +42,1 @@
+-        InventoryScanRow::Settled(count) => settled && count as int == previous as int + 1,
++        InventoryScanRow::Settled(count) => settled && (count as int == previous as int + 1 || count == previous),

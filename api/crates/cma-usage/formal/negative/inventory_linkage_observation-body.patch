@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage.rs
++++ b/src/store/model_budget/inventory_linkage.rs
+@@ -97,3 +97,3 @@
+             self,
+-            Self::Missing | Self::Quarantined | Self::Unreadable | Self::IdentityConflict
++            Self::Missing | Self::Quarantined | Self::Unreadable
+         )

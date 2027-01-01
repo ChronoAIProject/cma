@@ -6539,3 +6539,72 @@ items = [
     "report_store_startup_rules::report_bulk_update_allowed",
     "report_store_startup_rules::report_bulk_update_applied",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enforce model-budget inventory scan limits and cursor completion."
+items = [
+    "inventory_budget", "inventory_budget::charge_row", "inventory_budget::scan_progress",
+    "inventory_budget::ScanProgress", "inventory_budget::ScanProgress::Complete",
+    "inventory_budget::ScanProgress::Continue", "inventory_budget::ScanProgress::Limit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify observed Agent linkage for model-budget inventory reports."
+items = [
+    "inventory_linkage", "inventory_linkage::inventory_linkage",
+    "inventory_linkage::ParentLink", "inventory_linkage::ParentLink::agent",
+    "inventory_linkage::ParentLink::owner", "inventory_linkage::ParentLink::turn",
+    "inventory_linkage::ParentLink::generation", "inventory_linkage::AgentLink",
+    "inventory_linkage::AgentLink::agent", "inventory_linkage::AgentLink::owner",
+    "inventory_linkage::AgentLink::turn", "inventory_linkage::AgentLink::generation",
+    "inventory_linkage::AgentRead", "inventory_linkage::AgentRead::Missing",
+    "inventory_linkage::AgentRead::Quarantined", "inventory_linkage::AgentRead::Unreadable",
+    "inventory_linkage::AgentRead::Live", "inventory_linkage::AgentRead::Live::0",
+    "inventory_linkage::InventoryLink", "inventory_linkage::InventoryLink::Missing",
+    "inventory_linkage::InventoryLink::Quarantined", "inventory_linkage::InventoryLink::Unreadable",
+    "inventory_linkage::InventoryLink::IdentityConflict", "inventory_linkage::InventoryLink::NoActiveTurn",
+    "inventory_linkage::InventoryLink::DifferentActiveTurn", "inventory_linkage::InventoryLink::GenerationMissing",
+    "inventory_linkage::InventoryLink::GenerationChanged", "inventory_linkage::InventoryLink::MatchingActiveTurn",
+    "inventory_linkage::InventoryLink::tag", "inventory_linkage::InventoryLink::includes_observation",
+]
+
+[[package.metadata.cma.does]]
+description = "Read retained model-budget snapshots and preserve exact inventory evidence."
+items = [
+    "budget_inventory", "budget_inventory::read", "budget_inventory::digest",
+    "budget_inventory::exact_saved", "budget_inventory::linkage",
+    "budget_inventory::Result", "budget_inventory::INVALID", "budget_inventory::LIMIT",
+    "budget_inventory::READ", "budget_inventory::TURN_COLLECTION",
+    "budget_inventory::Scan", "budget_inventory::Scan::selected",
+    "budget_inventory::Scan::settled", "budget_inventory::Scan::rows",
+    "budget_inventory::Scan::outcomes", "budget_inventory::Scan::source_sha256",
+    "budget_inventory::Limits", "budget_inventory::Limits::page_size",
+    "budget_inventory::Limits::rows", "budget_inventory::Limits::pages",
+    "budget_inventory::Limits::source_bytes", "budget_inventory::Limits::output_bytes",
+    "budget_inventory::Limits::timeout",
+    "budget_inventory::ReadPorts", "budget_inventory::ReadPorts::decode_parent",
+    "budget_inventory::ReadPorts::decode_agent", "budget_inventory::ReadPorts::quarantine_field",
+    "budget_inventory::ReadPorts::after_page",
+    "budget_inventory::InventoryAgent", "budget_inventory::InventoryAgent::id",
+    "budget_inventory::InventoryAgent::owner", "budget_inventory::InventoryAgent::revision",
+    "budget_inventory::InventoryAgent::status", "budget_inventory::InventoryAgent::active_turn",
+    "budget_inventory::InventoryAgent::runtime_generation",
+    "budget_inventory::PageHook", "budget_inventory::PageHook::after_page",
+    "inventory_snapshot_rules",
+    "inventory_snapshot_rules::InventoryAgentSource",
+    "inventory_snapshot_rules::InventoryAgentSource::Missing",
+    "inventory_snapshot_rules::InventoryAgentSource::Quarantined",
+    "inventory_snapshot_rules::InventoryAgentSource::Decode",
+    "inventory_snapshot_rules::InventoryScanRow",
+    "inventory_snapshot_rules::InventoryScanRow::ReadAgent",
+    "inventory_snapshot_rules::InventoryScanRow::Settled",
+    "inventory_snapshot_rules::InventoryScanRow::Settled::0",
+    "inventory_snapshot_rules::InventoryScanRow::Limit",
+    "inventory_snapshot_rules::inventory_key_precedes",
+    "inventory_snapshot_rules::inventory_turn_key_allowed",
+    "inventory_snapshot_rules::inventory_agent_source",
+    "inventory_snapshot_rules::inventory_scan_row",
+    "inventory_snapshot_rules::inventory_decimal_number",
+]

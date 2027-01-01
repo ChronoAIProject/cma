@@ -1,0 +1,5 @@
+--- a/src/store/model_budget/inventory_linkage_spec.rs
++++ b/src/store/model_budget/inventory_linkage_spec.rs
+@@ -48,1 +48,1 @@
+-    tag@ == linkage_tag(result)
++    tag@ == linkage_tag(result) || result is MatchingActiveTurn

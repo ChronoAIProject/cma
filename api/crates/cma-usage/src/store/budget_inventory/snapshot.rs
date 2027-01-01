@@ -1,14 +1,18 @@
-use super::{digest, projection, Limits, Result, Value, INVALID, LIMIT, READ};
+use super::{digest, projection, Limits, ReadPorts, Result, INVALID, LIMIT, READ, TURN_COLLECTION};
+use crate::{
+    inventory_budget::{charge_row, scan_progress, ScanProgress},
+    inventory_snapshot_rules::{inventory_scan_row, inventory_turn_key_allowed, InventoryScanRow},
+};
 use mongodb::{
     bson::{doc, Document},
     options::{Collation, CollectionOptions, Hint, ReadConcern},
     ClientSession, Database,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
 
-pub(super) struct Scan {
+pub struct Scan {
     pub selected: usize,
     pub settled: usize,
     pub rows: Vec<Value>,
@@ -22,6 +26,7 @@ struct Budget {
     hash: Sha256,
 }
 impl Budget {
+    // formal: core — Charge the exact BSON byte count before feeding the original framed bytes to SHA-256. | inventory_budget::charge_row
     fn source(
         &mut self,
         name: &str,
@@ -34,10 +39,8 @@ impl Budget {
             .transpose()
             .map_err(|_| INVALID)?
             .unwrap_or_default();
-        self.source_bytes = self.source_bytes.checked_add(bytes.len()).ok_or(LIMIT)?;
-        if self.source_bytes > limits.source_bytes {
-            return Err(LIMIT);
-        }
+        self.source_bytes =
+            charge_row(self.source_bytes, bytes.len(), limits.source_bytes).ok_or(LIMIT)?;
         for part in [name.as_bytes(), id.as_bytes(), &bytes] {
             self.hash.update((part.len() as u64).to_be_bytes());
             self.hash.update(part);
@@ -46,11 +49,12 @@ impl Budget {
     }
 }
 
-pub(super) async fn read(
+// formal: core — Follow the proved scan progress after MongoDB returns rows or EOF, using the original session, collation and page hook. | inventory_budget::scan_progress
+pub async fn read(
     database: &Database,
     session: &mut ClientSession,
     limits: Limits,
-    #[cfg(test)] hook: &dyn super::PageHook,
+    ports: ReadPorts<'_>,
 ) -> Result<Scan> {
     let collection = |name| {
         database.collection_with_options::<Document>(
@@ -60,7 +64,7 @@ pub(super) async fn read(
                 .build(),
         )
     };
-    let mut cursor = collection(super::super::COLLECTION)
+    let mut cursor = collection(TURN_COLLECTION)
         .find(doc! {"_id": {"$gte": "turn:", "$lt": "turn;"}})
         .sort(doc! {"_id": 1})
         .collation(Collation::builder().locale("simple").build())
@@ -91,20 +95,21 @@ pub(super) async fn read(
                 break;
             };
             let document = document.map_err(|_| READ)?;
-            scan.selected += 1;
-            if scan.selected > limits.rows {
-                return Err(LIMIT);
-            }
+            scan.selected = charge_row(scan.selected, 1, limits.rows).ok_or(LIMIT)?;
             let id = document.get_str("_id").map_err(|_| INVALID)?;
-            if !id.starts_with("turn:") || last.as_deref().is_some_and(|prior| id <= prior) {
+            if !inventory_turn_key_allowed(id.as_bytes(), last.as_deref().map(str::as_bytes)) {
                 return Err(INVALID);
             }
-            let source = budget.source(super::super::COLLECTION, id, Some(&document), limits)?;
-            let saved = super::super::parent_view::read(&document).map_err(|_| INVALID)?;
+            let source = budget.source(TURN_COLLECTION, id, Some(&document), limits)?;
+            let saved = (ports.decode_parent)(&document).ok_or(INVALID)?;
             last = Some(id.to_owned());
-            if saved.reservation.settled {
-                scan.settled += 1;
-                continue;
+            match inventory_scan_row(saved.reservation.settled, scan.settled) {
+                InventoryScanRow::Settled(count) => {
+                    scan.settled = count;
+                    continue;
+                }
+                InventoryScanRow::ReadAgent => {}
+                InventoryScanRow::Limit => return Err(LIMIT),
             }
             let agent = collection("agents")
                 .find_one(doc! {"_id": saved.agent_id.as_str()})
@@ -116,27 +121,31 @@ pub(super) async fn read(
                 .map_err(|_| READ)?;
             let agent_source =
                 budget.source("agents", saved.agent_id.as_str(), agent.as_ref(), limits)?;
-            let (outcome, observed) = projection::linkage(&saved, agent.as_ref());
+            let (outcome, observed) = projection::linkage(
+                &saved,
+                agent.as_ref(),
+                ports.quarantine_field,
+                ports.decode_agent,
+            );
             let row = json!({"key": id, "saved": projection::exact_saved(&saved)?,
                 "linkage": outcome, "agent": observed, "record_sha256": source,
                 "agent_record_sha256": agent_source});
-            budget.output_bytes = budget
-                .output_bytes
-                .checked_add(serde_json::to_vec(&row).map_err(|_| INVALID)?.len())
-                .ok_or(LIMIT)?;
-            if budget.output_bytes > limits.output_bytes {
-                return Err(LIMIT);
-            }
+            let row_bytes = serde_json::to_vec(&row).map_err(|_| INVALID)?.len();
+            budget.output_bytes =
+                charge_row(budget.output_bytes, row_bytes, limits.output_bytes).ok_or(LIMIT)?;
             *scan.outcomes.entry(outcome).or_default() += 1;
             scan.rows.push(row);
         }
-        #[cfg(test)]
-        hook.after_page(page + 1).await?;
-        #[cfg(not(test))]
-        let _ = page;
-        if eof {
-            scan.source_sha256 = format!("{:x}", budget.hash.finalize());
-            return Ok(scan);
+        if let Some(hook) = ports.after_page {
+            hook.after_page(page + 1).await?;
+        }
+        match scan_progress(eof, page + 1, limits.pages) {
+            ScanProgress::Continue => {}
+            ScanProgress::Limit => return Err(LIMIT),
+            ScanProgress::Complete => {
+                scan.source_sha256 = format!("{:x}", budget.hash.finalize());
+                return Ok(scan);
+            }
         }
     }
     Err(LIMIT)

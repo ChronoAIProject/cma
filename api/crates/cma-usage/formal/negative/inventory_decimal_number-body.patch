@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules.rs
++++ b/src/inventory_snapshot_rules.rs
+@@ -95,1 +95,1 @@
+-        None => Err(()),
++        None => Ok(0),
