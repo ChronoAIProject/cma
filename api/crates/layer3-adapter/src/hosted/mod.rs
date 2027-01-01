@@ -149,7 +149,10 @@ pub use access_tools::{
     NumberedAccessToolOpen,
 };
 
-pub use cma_runtime_wire::hosted::acp_inbound::observed_permission_id;
+pub use cma_runtime_wire::hosted::acp_inbound::{
+    observed_permission_id, permission_id, permission_locator, valid_call, HostedPermissionLocator,
+    PERMISSION_LOCATOR_VERSION,
+};
 
 /// Trusted provider-rendered maintenance command; never user-supplied exec.
 /// The lifecycle adapter supplies authority for inspection or admitted recovery.

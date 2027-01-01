@@ -1,12 +1,12 @@
 //! Capture an exact queued control and the active prompt’s output journal.
-use cma_runtime_wire::hosted::acp_inbound::{
-    permission_id, valid_call, HostedPermissionLocator, PERMISSION_LOCATOR_VERSION,
-};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentCommand, AgentOwner, AgentResponseStatus};
 use layer2_core::sandbox::AgentLogKind;
 use layer3_adapter::{
-    hosted::{RetainedControlCheck, RetainedControlOutput},
+    hosted::{
+        permission_id, valid_call, HostedPermissionLocator, RetainedControlCheck,
+        RetainedControlOutput, PERMISSION_LOCATOR_VERSION,
+    },
     AdapterError, PermissionLocator,
 };
 use std::sync::Arc;

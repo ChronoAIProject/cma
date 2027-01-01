@@ -950,13 +950,13 @@ async fn closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
 async fn closed_input_rejoins_the_active_turn_for_its_queued_control() {
     use super::super::connection_contention_tests::with_heartbeat;
     use super::super::first_message_contention_tests::scoped_startup::Fixture;
-    use cma_runtime_wire::hosted::acp_inbound::{permission_id, permission_locator};
     use layer2_core::resource_access::ResourceAccessService;
     use layer2_core::sandbox::agent_io::{
         AgentCommand, AgentCommandService, AgentCommandStore, AgentCommandWorkerStore,
         CommandClaimRequest, CommandSubmission, CommandSubmissionSource,
     };
     use layer2_core::sandbox::AgentApprovalDecision;
+    use layer3_adapter::hosted::{permission_id, permission_locator};
     use layer3_adapter::{
         PermissionOption, PermissionOptionKind, PermissionRequest, RequestPermissionRequest,
         RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate, ToolCallUpdate,
