@@ -1519,7 +1519,19 @@ async fn stopped_source_precedes_replay_and_preserves_provider_refusals() {
             },
         )
         .await;
-        assert_eq!(observed, expected);
+        match (observed, expected) {
+            (
+                Ok(Entry::Enter { deadline, stopped }),
+                Ok(Entry::Enter {
+                    deadline: expected_deadline,
+                    stopped: expected_stopped,
+                }),
+            ) => assert_eq!((deadline, stopped), (expected_deadline, expected_stopped)),
+            (Ok(Entry::Refuse), Ok(Entry::Refuse))
+            | (Ok(Entry::ChallengeReceiver), Ok(Entry::ChallengeReceiver)) => {}
+            (Err(error), Err(expected)) => assert_eq!(error, expected),
+            _ => panic!("provider entry differed from the recorded route"),
+        }
         assert_eq!(calls.into_inner(), order);
     }
 }
