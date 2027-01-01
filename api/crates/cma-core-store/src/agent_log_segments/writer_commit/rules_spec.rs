@@ -58,6 +58,12 @@ pub open spec fn publication_rollover_request_rule<T>(
     asks == (adoption is None && capacity is Normal)
 }
 
+pub open spec fn publication_rollover_admission_rule<T>(
+    adoption: Option<&T>, capacity: AppendCapacity, needed: bool, admits: bool,
+) -> bool {
+    admits <==> needed && adoption is None && capacity is Normal
+}
+
 #[verifier::prophetic]
 pub open spec fn publication_recovery_rule<'a, C, F: Fn(&'a C, &'a C) -> bool>(
     change: &RecoveryChange<'a, C>, equal: F, preserved: bool,

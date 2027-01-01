@@ -1,8 +1,8 @@
 use cma_core_store::work_schema::writer_floor::{
     floor_document, floor_errors, observe_floor,
     rules::{
-        known_floor_ids, missing_floor, retention_reads_before_upsert, MissingFloor, ProtectedRows,
-        ProtectedRowsFound, StartupFloor, WriterFloor,
+        floor_is_kept, known_floor_ids, missing_floor, retention_reads_before_upsert, MissingFloor,
+        ProtectedRows, ProtectedRowsFound, StartupFloor, WriterFloor,
     },
 };
 use mongodb::bson::doc;
@@ -64,6 +64,15 @@ fn writer_floor_retention_keeps_the_same_session_read_plan() {
     assert!(retention_reads_before_upsert(
         WriterFloor::ManagedMachineOrigin
     ));
+    for (floor, kept) in [
+        (WriterFloor::Ordinary, true),
+        (WriterFloor::RuntimeMigration, false),
+        (WriterFloor::RuntimeImageOrigin, true),
+        (WriterFloor::ManagedMachineOrigin, true),
+    ] {
+        assert_eq!(floor_is_kept(floor, true), kept);
+        assert!(!floor_is_kept(floor, false));
+    }
 }
 
 #[test]

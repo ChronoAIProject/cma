@@ -25,4 +25,11 @@ verus! {
         let unbounded = row_fills_the_page(0, 0);
         assert(last && !first && single && !unbounded); // checks due_page_end_rule as due-page-end with workspace_due_page_client::a_short_page_ends_the_search in workspace_due_page::a_due_page_keeps_its_bounds_and_position
     }
+
+    pub fn only_a_search_from_the_start_ends_without_a_read(ready_at: &str, id: &str) {
+        let empty = search_is_empty(None, true);
+        let unknown = search_is_empty(None, false);
+        let later = search_is_empty(Some((ready_at, id)), true);
+        assert(empty && !unknown && !later); // checks due_page_empty_rule with workspace_due_page_client::only_a_search_from_the_start_ends_without_a_read in workspace_due_page::a_due_page_keeps_its_bounds_and_position
+    }
 }

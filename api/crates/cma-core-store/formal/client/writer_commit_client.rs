@@ -155,4 +155,12 @@ pub fn a_refused_recovery_names_its_format() {
         && segmented@ == "segmented storage recovery must preserve conversation state and remain non-ready"@);
 }
 
+pub fn a_rollover_needs_its_request_and_a_full_segment() {
+    let admitted = admits_rollover::<u8>(None, AppendCapacity::Normal, true);
+    let fits = admits_rollover::<u8>(None, AppendCapacity::Normal, false);
+    let stop = admits_rollover::<u8>(None, AppendCapacity::StopOrFailure, true);
+    let adopted = admits_rollover(Some(&1u8), AppendCapacity::Normal, true);
+    assert(admitted && !fits && !stop && !adopted); // checks publication_rollover_admission_rule with writer_commit_client::a_rollover_needs_its_request_and_a_full_segment in agent_log_writer_commit::only_a_stored_admission_gives_a_permission
+}
+
 }

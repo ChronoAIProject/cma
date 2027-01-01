@@ -152,3 +152,9 @@ pub fn missing_floor(floor: WriterFloor, found: ProtectedRowsFound) -> MissingFl
 pub fn retention_reads_before_upsert(floor: WriterFloor) -> bool {
     !matches!(floor, WriterFloor::RuntimeMigration)
 }
+
+/// Rule — Only a floor that is read first and was found needs no upsert.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures writer_floor_kept_rule(floor, found, kept)))]
+pub fn floor_is_kept(floor: WriterFloor, found: bool) -> bool {
+    retention_reads_before_upsert(floor) && found
+}

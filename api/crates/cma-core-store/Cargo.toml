@@ -3996,6 +3996,9 @@ items = [
     "sandbox_storage::runtime_selection::rules::fence_renewal_due",
     "sandbox_storage::runtime_selection::rules::route_wanted",
     "sandbox_storage::runtime_selection::rules::batch_is_full",
+    "sandbox_storage::runtime_selection::rules::cutover_recorded",
+    "sandbox_storage::runtime_selection::rules::route_missing",
+    "sandbox_storage::runtime_selection::rules::batch_pause",
 ]
 
 [[package.metadata.cma.does]]
@@ -4391,6 +4394,7 @@ items = [
     "work_schema::writer_floor::rules::ProtectedRowsFound::workspaces",
     "work_schema::writer_floor::rules::known_floor_ids",
     "work_schema::writer_floor::rules::missing_floor",
+    "work_schema::writer_floor::rules::floor_is_kept",
     "work_schema::writer_floor::floor_errors",
 ]
 
@@ -6125,6 +6129,7 @@ items = [
     "workspace_worker_store::due_page::rules::due_page_limit",
     "workspace_worker_store::due_page::rules::row_fills_the_page",
     "workspace_worker_store::due_page::rules::search_starts_over",
+    "workspace_worker_store::due_page::rules::search_is_empty",
 ]
 
 [[package.metadata.cma.does]]

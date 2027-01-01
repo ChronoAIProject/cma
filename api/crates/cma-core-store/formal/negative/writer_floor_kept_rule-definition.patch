@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules_spec.rs
++++ b/src/work_schema/writer_floor/rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn writer_floor_kept_rule(floor: WriterFloor, found: bool, kept: bool) -> bool {
+-    kept <==> found && !(floor is RuntimeMigration)
++    kept <==> found
+ }

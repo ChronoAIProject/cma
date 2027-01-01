@@ -85,4 +85,16 @@ pub open spec fn batch_is_full_rule(rows: usize, batch: u32, full: bool) -> bool
     full == (rows as int == batch as int)
 }
 
+pub open spec fn cutover_recorded_rule(routes: usize, retired: usize, recorded: bool) -> bool {
+    !recorded <==> routes == 0 && retired == 0
+}
+
+pub open spec fn route_missing_rule(allocate_new: bool, initialized: bool, running: bool, covered: bool, missing: bool) -> bool {
+    missing <==> !covered && !(allocate_new && initialized && !running)
+}
+
+pub open spec fn batch_pause_rule<T>(full: bool, pause: Option<T>, rest: Option<T>) -> bool {
+    rest == if full { pause } else { None::<T> }
+}
+
 }

@@ -1,6 +1,8 @@
 //! Which publication attests the current Agent, and for whom.
 use crate::{
-    agent_log_reader_rules::publication_witness_is_older,
+    agent_log_reader_rules::{
+        bounded_read_bytes, publication_witness_count, publication_witness_is_older,
+    },
     agent_log_segments::capture_point_context::PointFormat,
 };
 
@@ -49,4 +51,12 @@ pub fn proof_current<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     equal: F,
 ) -> bool {
     database.0 == database.1 && equal(agents.0, agents.1)
+}
+
+/// The newest receipt and one older witness are read, each within its byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    ensures publication_witness_row_rule(seen, bytes, limit, admitted),
+))]
+pub fn witness_row_admitted(seen: u8, bytes: usize, limit: usize) -> bool {
+    publication_witness_count(seen) && bounded_read_bytes(0, bytes, limit).is_some()
 }

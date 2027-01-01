@@ -58,4 +58,13 @@ verus! {
         let machine = retention_reads_before_upsert(WriterFloor::ManagedMachineOrigin);
         assert(ordinary && !migration && image && machine); // checks writer_floor_retention_rule as writer-floor-retention with writer_floor_client::only_migration_can_skip_the_original_read in writer_floor::writer_floor_retention_keeps_the_same_session_read_plan
     }
+
+    pub fn a_migration_floor_is_always_written() {
+        let ordinary = floor_is_kept(WriterFloor::Ordinary, true);
+        let image = floor_is_kept(WriterFloor::RuntimeImageOrigin, true);
+        let machine = floor_is_kept(WriterFloor::ManagedMachineOrigin, true);
+        let absent = floor_is_kept(WriterFloor::Ordinary, false);
+        let migration = floor_is_kept(WriterFloor::RuntimeMigration, true);
+        assert(ordinary && image && machine && !absent && !migration); // checks writer_floor_kept_rule with writer_floor_client::a_migration_floor_is_always_written in writer_floor::writer_floor_retention_keeps_the_same_session_read_plan
+    }
 }

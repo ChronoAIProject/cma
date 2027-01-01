@@ -36,8 +36,7 @@ pub async fn refusal<C, E>(
     let mut ids = Vec::new();
     let mut expected_rows = 0_u64;
     for agent in agents {
-        let live = agent.status.is_live();
-        if !legacy_log_source(live, live && captured(agent)) {
+        if !legacy_log_source(agent.status.is_live(), captured(agent)) {
             continue;
         }
         // A concurrent adoption must reach the format refusal before the legacy cap.

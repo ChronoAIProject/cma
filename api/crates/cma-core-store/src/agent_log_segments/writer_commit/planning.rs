@@ -1,9 +1,9 @@
 //! Assemble a publication only after the caller's capture context is certified.
 use super::{
     rules::{
-        asks_rollover, has_stored_source, is_turn_row, publication_continues, publication_route,
-        publication_source, queued_source_open, recovery_refusal, stored_exactly,
-        turn_evidence_current, turn_source, AgentPosition, CapturedBasis, Lineage,
+        admits_rollover, asks_rollover, has_stored_source, is_turn_row, publication_continues,
+        publication_route, publication_source, queued_source_open, recovery_refusal,
+        stored_exactly, turn_evidence_current, turn_source, AgentPosition, CapturedBasis, Lineage,
         PublicationRoute, QueuedSource, RecoveryChange, StoredTurn, TurnSource,
     },
     *,
@@ -276,7 +276,7 @@ pub(super) async fn assemble<A: Sync, P: ReadPort>(
 
 /// Rollover admission is serialized with the gate and consumed in the publication's
 /// transaction. Existing-segment appends require no new activation admission.
-// formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch first and use the gate on the caller's transaction. | agent_log_segments::writer_commit::rules::asks_rollover
+// formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch only for a publication that may roll over, and use the gate on the caller's transaction. Also decided by agent_log_segments::writer_commit::rules::asks_rollover. | agent_log_segments::writer_commit::rules::admits_rollover
 pub(super) async fn admit_rollover<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
@@ -284,13 +284,16 @@ pub(super) async fn admit_rollover<A: Sync, P: ReadPort>(
     input: &PublicationInput<'_>,
     adoption: Option<&(&BootstrapPlan, &Admission)>,
 ) -> Result<Option<Admission>, TransactionLogError> {
-    if !asks_rollover(adoption, input.capacity)
-        || !needs_normal_rollover(
+    let needed = if asks_rollover(adoption, input.capacity) {
+        needs_normal_rollover(
             captured.active_head(),
             input.logs,
             input.current.conversation.active_turn,
         )?
-    {
+    } else {
+        false
+    };
+    if !admits_rollover(adoption, input.capacity, needed) {
         return Ok(None);
     }
     writer_admission::admit_publication(
