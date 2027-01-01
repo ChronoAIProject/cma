@@ -36,7 +36,7 @@ use sha2::{Digest, Sha256};
 
 #[doc(hidden)]
 pub mod rules;
-use rules::{single_anchor, terminal_rows};
+use rules::{segment_route_evidence, single_anchor, terminal_rows};
 
 /// Both the preflight and final publication must prove the source from their
 /// own transaction. A status transition alone carries no failure identity.
@@ -107,12 +107,12 @@ pub fn failed_turn(kind: &AgentLogKind) -> Option<u64> {
 
 /// Dispatch hint only. The selected transaction still validates every envelope;
 /// concurrent adoption makes the legacy path refuse, never read a v2 lifetime.
-// formal: blocked — Ask for one Agent of this Sandbox with a segmented format or another schema version than the first. | MongoDB driver and BSON | The boundary case compares the whole filter and both answers. | recovery_source::a_sandbox_with_one_segmented_agent_uses_segments
+// formal: core — Use the segmented route only for a returned row of the exact Sandbox with a format or a non-legacy schema. | MongoDB driver and BSON | Apply the original filter before judging the returned fields. | agent_capacity_recovery::source::rules::segment_route_evidence
 pub async fn sandbox_uses_segments<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     id: &SandboxId,
 ) -> Result<bool, TransactionLogError> {
-    store
+    let row = store
         .agents
         .find_one(doc! {
             "sandbox_id": id.as_str(),
@@ -121,9 +121,30 @@ pub async fn sandbox_uses_segments<A: Sync, P: ReadPort>(
                 {"document_schema_version": {"$ne": 1_i64}},
             ],
         })
+        .projection(
+            doc! {"sandbox_id": 1_i32, "agent_log_format": 1_i32, "document_schema_version": 1_i32},
+        )
         .await
-        .map(|row| row.is_some())
-        .map_err(TransactionLogError::Driver)
+        .map_err(TransactionLogError::Driver)?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let legacy = match row.get("document_schema_version") {
+        Some(mongodb::bson::Bson::Int32(version)) => *version == 1,
+        Some(mongodb::bson::Bson::Int64(version)) => *version == 1,
+        Some(mongodb::bson::Bson::Double(version)) => *version == 1.0,
+        _ => false,
+    };
+    if segment_route_evidence(
+        id.as_str(),
+        row.get_str("sandbox_id").ok(),
+        row.contains_key("agent_log_format"),
+        legacy,
+    ) {
+        Ok(true)
+    } else {
+        Err(SandboxStoreError::Corrupt("invalid segmented recovery route evidence".into()).into())
+    }
 }
 
 /// The caller already owns a transaction. A segmented capture failure is never

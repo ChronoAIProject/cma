@@ -14,4 +14,9 @@ pub open spec fn recovery_terminal_rows_rule(rows: usize, found: Option<(usize, 
     }
 }
 
+
+pub open spec fn segment_route_predicate(asked: &str, sandbox: Option<&str>, format_present: bool, legacy_schema: bool, needed: bool) -> bool {
+    needed <==> (sandbox matches Some(sandbox) && sandbox@ == asked@ && (legacy_schema ==> format_present))
+}
+
 } // verus!

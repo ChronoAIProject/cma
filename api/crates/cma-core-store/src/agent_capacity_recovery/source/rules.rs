@@ -23,3 +23,17 @@ pub fn terminal_rows(rows: usize) -> Option<(usize, usize)> {
         None
     }
 }
+
+// Rule — Evidence for the named Sandbox requires segments with a stored format or a newer schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures segment_route_predicate(asked, sandbox, format_present, legacy_schema, accepted)))]
+pub fn segment_route_evidence(
+    asked: &str,
+    sandbox: Option<&str>,
+    format_present: bool,
+    legacy_schema: bool,
+) -> bool {
+    match sandbox {
+        Some(sandbox) => sandbox == asked && (format_present || !legacy_schema),
+        None => false,
+    }
+}

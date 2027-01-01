@@ -8,4 +8,17 @@ pub open spec fn recovery_retained_step_rule<T>(stored: Option<T>, phase: Option
     }
 }
 
+
+pub open spec fn recovery_publication_predicate(agent: &str, incarnation: &str, stored_agent: Option<&str>, stored_incarnation: Option<&str>, key: Option<&[u8]>, prefix: &[u8], matching: bool) -> bool {
+    matching <==> {
+        &&& stored_agent matches Some(a) && a@ == agent@
+        &&& stored_incarnation matches Some(c) && c@ == incarnation@
+        &&& match key {
+            Some(k) => k@.len() >= prefix@.len()
+                && (forall |i: int| 0 <= i < prefix@.len() ==> #[trigger] k@[i] == prefix@[i]),
+            None => false,
+        }
+    }
+}
+
 } // verus!
