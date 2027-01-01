@@ -66,6 +66,11 @@ pub fn profile_parent_guard() -> [&'static str; 7] {
     ]
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_guard_rule(result)))]
+pub fn profile_revision_guard() -> [&'static str; 3] {
+    ["_id", "profile_id", "record"]
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures profile_parent_rule(target, owner, fenced, fenced_at, retained_aggregate, retained_revision, draft, result),
 ))]

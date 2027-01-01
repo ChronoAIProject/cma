@@ -1,8 +1,8 @@
 //! Retire retained immutable pins and physically remove unused authoring data.
 use super::{
     profile_parent_rules::{
-        profile_changed, profile_parent, profile_parent_guard, profile_target, ProfileParentAction,
-        ProfileTarget,
+        profile_changed, profile_parent, profile_parent_guard, profile_revision_guard,
+        profile_target, ProfileParentAction, ProfileTarget,
     },
     references::Redaction,
     Error,
@@ -120,18 +120,15 @@ pub(super) async fn apply(
                     .unwrap()
                     .insert("record.availability.warmup_enabled", false);
             }
-            let changed = profiles.update_one(exact_parent(&parent), update).await?;
+            let changed = profiles.update_one(exact_parent(&parent)?, update).await?;
             return Ok(if profile_changed(changed.modified_count) {
                 Redaction::Updated
             } else {
                 Redaction::Conflict
             });
         }
-        ProfileParentAction::DeleteAggregate => exact_parent(&parent),
-        ProfileParentAction::DeleteRevision => doc! {
-            "_id":row.get("_id").cloned().ok_or(Error::InvalidRecord("Profile revision identity"))?,
-            "record":row.get("record").cloned().ok_or(Error::InvalidRecord("Profile revision content"))?,
-        },
+        ProfileParentAction::DeleteAggregate => exact_parent(&parent)?,
+        ProfileParentAction::DeleteRevision => exact_revision(row)?,
     };
     let records = majority_collection::<Document>(db, collection);
     Ok(
@@ -163,13 +160,32 @@ fn profile_parent_action(
     )
 }
 
-// formal: core — Assemble the snapshot guard fields named by the checked parent plan. | BSON | Read the same parent snapshot for every field. | store::account_erasure::profile_parent_rules::profile_parent_guard
-fn exact_parent(row: &Document) -> Document {
-    let mut filter = doc! {};
-    for field in profile_parent_guard() {
-        filter.insert(field, row.get(field).cloned().unwrap_or(Bson::Null));
+// formal: core — Bind every checked parent guard field to the same stored snapshot. | MongoDB server | Keep the identity index and compare each read field's actual BSON type and value or absence. | store::account_erasure::profile_parent_rules::profile_parent_guard
+fn exact_parent(row: &Document) -> Result<Document, Error> {
+    let id = row
+        .get("_id")
+        .ok_or(Error::InvalidRecord("Profile identity"))?;
+    Ok(exact_profile_snapshot(row, id, &profile_parent_guard()))
+}
+
+// formal: core — Keep a revision delete bound to the stored identity, Profile and revision record. | MongoDB server | Compare each checked field's BSON type and value or absence before deleting. | store::account_erasure::profile_parent_rules::profile_revision_guard
+fn exact_revision(row: &Document) -> Result<Document, Error> {
+    let id = row
+        .get("_id")
+        .ok_or(Error::InvalidRecord("Profile revision identity"))?;
+    if !row.contains_key("record") {
+        return Err(Error::InvalidRecord("Profile revision content"));
     }
-    filter
+    Ok(exact_profile_snapshot(row, id, &profile_revision_guard()))
+}
+
+// formal: core — Render the checked snapshot fields with the shared exact BSON comparator. | MongoDB server | Apply the exact type and value comparison to every stored field passed by the guard. | store::account_erasure::profile_parent_rules::profile_parent_guard
+fn exact_profile_snapshot(row: &Document, id: &Bson, fields: &[&str]) -> Document {
+    let comparisons: Vec<_> = fields
+        .iter()
+        .map(|field| super::guards::as_read(field, row.get(*field)))
+        .collect();
+    doc! {"_id":id,"$expr":{"$and":comparisons}}
 }
 
 #[cfg(test)]
@@ -236,4 +252,135 @@ fn profile_parent_routes_actual_owner_fence_and_retained_identity() {
         ],
     );
     assert!(!profile_changed(0) && profile_changed(1) && !profile_changed(2));
+}
+
+#[cfg(test)]
+#[test]
+fn profile_snapshot_guards_include_the_exact_fence_and_revision_content() {
+    let parent = doc! {"_id":"sbp_parent","owner":"subject","account_erasure_fenced":true};
+    let revision =
+        doc! {"_id":"sbp_parent:0000000001","profile_id":"sbp_parent","record":{"name":"draft"}};
+    assert_eq!(
+        exact_parent(&parent).unwrap(),
+        doc! {
+            "_id":"sbp_parent","$expr":{"$and":profile_parent_guard().map(|field|
+                super::guards::as_read(field, parent.get(field))
+            ).to_vec()},
+        }
+    );
+    assert_eq!(
+        exact_revision(&revision).unwrap(),
+        doc! {
+            "_id":"sbp_parent:0000000001","$expr":{"$and":profile_revision_guard().map(|field|
+                super::guards::as_read(field, revision.get(field))
+            ).to_vec()},
+        }
+    );
+    assert_eq!(profile_revision_guard(), ["_id", "profile_id", "record"]);
+    assert!(exact_revision(&doc! {"_id":"sbp_parent:0000000001"}).is_err());
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn profile_write_snapshot_refuses_array_replacements_and_foreign_revisions() {
+    let db = super::tests::database().await;
+    let profiles = majority_collection::<Document>(&db, "sandbox_profiles");
+    let revisions = majority_collection::<Document>(&db, "sandbox_profile_revisions");
+    let original = doc! {
+        "_id":"sbp_parent","owner":"subject","draft_version":4_i64,
+        "account_erasure_fenced":true,
+        "account_erasure_fenced_at":mongodb::bson::DateTime::from_millis(9),
+    };
+    profiles.insert_one(original.clone()).await.unwrap();
+    let parent_guard = exact_parent(&original).unwrap();
+    assert_eq!(
+        profiles
+            .count_documents(parent_guard.clone())
+            .await
+            .unwrap(),
+        1
+    );
+    profiles
+        .update_one(
+            doc! {"_id":"sbp_parent"},
+            doc! {"$set":{"owner":["subject"]}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        profiles
+            .count_documents(doc! {"owner":"subject"})
+            .await
+            .unwrap(),
+        1
+    );
+    let replaced = profiles
+        .update_one(
+            parent_guard.clone(),
+            doc! {"$set":{"name":"should not be written"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.matched_count, 0);
+    assert_eq!(
+        profiles
+            .delete_one(parent_guard)
+            .await
+            .unwrap()
+            .deleted_count,
+        0
+    );
+
+    let content = doc! {"profile_id":"sbp_parent","revision":1_i64,"content":{}};
+    let revision = doc! {"_id":"sbp_parent:0000000001","profile_id":"sbp_parent","record":&content};
+    revisions.insert_one(revision.clone()).await.unwrap();
+    let revision_guard = exact_revision(&revision).unwrap();
+    assert_eq!(
+        revisions
+            .count_documents(revision_guard.clone())
+            .await
+            .unwrap(),
+        1
+    );
+    revisions
+        .update_one(
+            doc! {"_id":"sbp_parent:0000000001"},
+            doc! {"$set":{"record":[&content]}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        revisions
+            .count_documents(doc! {"record":&content})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        revisions
+            .delete_one(revision_guard.clone())
+            .await
+            .unwrap()
+            .deleted_count,
+        0
+    );
+    revisions
+        .update_one(
+            doc! {"_id":"sbp_parent:0000000001"},
+            doc! {"$set":{"record":&content,"profile_id":"sbp_alternate"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        revisions
+            .delete_one(revision_guard)
+            .await
+            .unwrap()
+            .deleted_count,
+        0
+    );
+    assert_eq!(profiles.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(revisions.count_documents(doc! {}).await.unwrap(), 1);
+    db.drop().await.unwrap();
 }

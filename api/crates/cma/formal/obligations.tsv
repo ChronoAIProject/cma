@@ -186,3 +186,4 @@ store::account_erasure::profile_parent_rules::profile_target	deciding	statement	
 store::account_erasure::profile_parent_rules::profile_parent_guard	deciding	statement	Retain the observed identity, owner, revisions, publication fence and erasure fence fields.		verus	profile_parent_guard_rule
 store::account_erasure::profile_parent_rules::profile_parent	deciding	statement	Require current ownership and both fence fields before deciding whether to retain or delete a Profile row.		verus	profile_parent_rule
 store::account_erasure::profile_parent_rules::profile_changed	deciding	statement	Report only the one confirmed Profile mutation as success.		verus	profile_changed_rule
+store::account_erasure::profile_parent_rules::profile_revision_guard	deciding	statement	Keep the original revision identity, Profile and record in the revision guard.		verus	profile_revision_guard_rule

@@ -1,5 +1,5 @@
 use cma::store::account_erasure::profile_parent_rules::{
-    profile_changed, profile_parent, profile_parent_guard, profile_target, ProfileParentAction,
+    profile_changed, profile_parent, profile_parent_guard, profile_revision_guard, profile_target, ProfileParentAction,
     ProfileTarget,
 };
 use vstd::prelude::*;
@@ -37,6 +37,12 @@ fn profile_parent_reports_exactly_one_confirmed_effect() {
     let one = profile_changed(1);
     let multiple = profile_changed(2);
     assert(!empty && one && !multiple); // checks profile_changed_rule with profile_parent_reports_exactly_one_confirmed_effect in store::account_erasure::profile_refs::profile_parent_routes_actual_owner_fence_and_retained_identity
+}
+
+
+fn exact_revision_guard_keeps_the_profile_identity_and_stored_record() {
+    let fields = profile_revision_guard();
+    assert(fields@[0]@ == "_id"@ && fields@[1]@ == "profile_id"@ && fields@[2]@ == "record"@); // checks profile_revision_guard_rule with exact_revision_guard_keeps_the_profile_identity_and_stored_record in store::account_erasure::profile_refs::profile_snapshot_guards_include_the_exact_fence_and_revision_content
 }
 
 }

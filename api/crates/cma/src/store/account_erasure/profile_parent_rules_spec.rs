@@ -28,6 +28,10 @@ pub open spec fn profile_parent_guard_rule(fields: [&str; 7]) -> bool {
     &&& fields@[6]@ == "account_erasure_fenced_at"@
 }
 
+pub open spec fn profile_revision_guard_rule(fields: [&str; 3]) -> bool {
+    fields@[0]@ == "_id"@ && fields@[1]@ == "profile_id"@ && fields@[2]@ == "record"@
+}
+
 pub open spec fn profile_parent_rule(
     target: ProfileTarget<'_>, owner: Option<(&str, &str)>, fenced: Option<bool>, fenced_at: bool,
     retained_aggregate: Option<(&str, &str)>, retained_revision: Option<(&str, &str)>,
