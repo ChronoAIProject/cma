@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/open_send_rules.rs
++++ b/src/sandbox/store/open_send_rules.rs
+@@ -108,5 +108,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures awaits_proof_rule(state, waits)))]
+ pub fn awaits_proof(state: SendState) -> bool {
+-    matches!(state, SendState::Fenced | SendState::Unclear)
++    matches!(state, SendState::Fenced | SendState::Received)
+ }
+ 

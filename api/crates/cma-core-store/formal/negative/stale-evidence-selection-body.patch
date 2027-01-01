@@ -1,7 +1,7 @@
 --- a/src/stale_turns/evidence/rules.rs
 +++ b/src/stale_turns/evidence/rules.rs
-@@ -145,3 +145,3 @@
-     let cancels_turn = match row.cancelled_turn {
--        Some(turn) => turn == row.turn,
-+        Some(turn) => turn <= row.turn,
-         None => false,
+@@ -156,3 +156,3 @@
+     if row.kind == "message" {
+-        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && fenced) || unclear {
++        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && (fenced || unclear)) {
+             ProbeSelection::Response

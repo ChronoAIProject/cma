@@ -5,13 +5,16 @@ use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
         agent_io::{AdmittedAgentCommand, CommandDispatch},
-        store::{AgentMessageSnapshot, SandboxStoreError, StaleTurnSettlement},
-        Agent, AgentOperationKind, Sandbox,
+        store::{
+            open_send_rules::SendState, AgentMessageSnapshot, SandboxStoreError,
+            StaleTurnSettlement,
+        },
+        Agent, AgentOperationDelivery, AgentOperationKind, Sandbox,
     },
     seconds_from_rfc3339, AgentId,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{deserialize_from_bson, doc, Bson, DateTime, Document},
     options::{Hint, ReadConcern},
     ClientSession, Collection,
 };
@@ -30,8 +33,9 @@ pub mod rules;
 use rules::{
     agent_hold, checkpoint_hold, history_hold, hold_name, key_is_usable, newest_delivery,
     other_control_hold, other_controls_plan, parent_hold, probe_selection, quiet_turn,
-    response_hold, stop_check, AgentEvidence, CheckpointEvidence, HoldReason, ParentEvidence,
-    ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow, TurnIdentity, TurnQuiet,
+    response_hold, stop_check, unconfirmed_turn, AgentEvidence, CheckpointEvidence, HoldReason,
+    OpenSend, ParentEvidence, ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow,
+    TurnIdentity, TurnQuiet,
 };
 
 pub const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
@@ -114,19 +118,21 @@ impl Candidate {
         })
     }
 
-    // formal: core — Hold a row before any investigation. | BSON Document | Read the status and the newest delivery of the work record. Also decided by stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::early_hold
-    pub fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
-        let work = row
-            .get_document("record")
+    /// The state of the row's own send. A delivery that cannot be read counts as closed.
+    // formal: blocked — Decode the stored delivery of a row and hand it to the shared rule. | BSON decoder | A value that cannot be read counts as closed, so nothing is asked about it. | stale_turns::evidence::tests::an_unacknowledged_dispatch_can_seek_proof_only_with_terminal_reconciliation
+    pub fn send_state(row: &Document) -> SendState {
+        row.get_document("record")
+            .and_then(|record| record.get_document("work"))
             .ok()
-            .and_then(|record| record.get_document("work").ok());
-        rules::early_hold(
-            row.get_str("status").ok(),
-            work.is_some(),
-            work.and_then(delivery),
-            terminal_enabled,
-        )
-        .map(hold_name)
+            .and_then(delivery)
+            .and_then(|stored| deserialize_from_bson::<AgentOperationDelivery>(stored.into()).ok())
+            .map_or(SendState::Closed, AgentOperationDelivery::send_state)
+    }
+
+    // formal: core — Hold a row before any investigation. | BSON Document | Read the status and the state of the send. Also decided by stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::early_hold
+    pub fn early_hold(row: &Document, can_ask: bool) -> Option<&'static str> {
+        let send = open_send(Self::send_state(row));
+        rules::early_hold(row.get_str("status").ok(), send, can_ask).map(hold_name)
     }
 
     // formal: no decision — Name the exact turn of this candidate.
@@ -147,6 +153,17 @@ fn dispatch_identity(dispatch: &CommandDispatch) -> TurnIdentity<'_> {
         agent: dispatch.claim.agent_id.as_str(),
         turn: dispatch.turn_sequence,
         generation: dispatch.runtime_generation,
+    }
+}
+
+// formal: blocked — Name the state of a send for the rules. | Layer 2 send state | The type has no specification in this crate. | stale_turn_evidence::every_send_state_keeps_its_name_and_answer
+#[doc(hidden)]
+pub fn open_send(state: SendState) -> OpenSend {
+    match state {
+        SendState::Fenced => OpenSend::Fenced,
+        SendState::Unclear => OpenSend::Unclear,
+        SendState::Received => OpenSend::Received,
+        SendState::Closed => OpenSend::Closed,
     }
 }
 
@@ -278,11 +295,15 @@ impl<Target> EvidenceStore<'_, Target> {
         if let StopCheck::Hold(reason) = next {
             return Ok(Observation::held(reason));
         }
+        // An owner's Stop can wait for this send. It has not reached the runtime
+        // and must not hold back the question that can end the turn.
+        let awaiting_input = StaleTurnSettlement::awaiting_input(&agent, &command);
         let pending_control = self
             .agent_commands
             .find_one(other_controls(
                 &candidate.agent,
                 candidate.interrupt.as_ref(),
+                unconfirmed_turn(read_existing_seal, awaiting_input, Some(candidate.turn)),
             ))
             .projection(doc! {"_id": 0, "found": {"$literal": true}})
             .read_concern(ReadConcern::snapshot())
@@ -359,11 +380,16 @@ impl<Target> EvidenceStore<'_, Target> {
             Ok(age) => age,
             Err(reason) => return Ok(Observation::Hold(reason)),
         };
+        let operation = conversation
+            .operation
+            .as_ref()
+            .map(|operation| open_send(operation.state.send_state()));
         let quiet = quiet_turn(
             age,
             candidate.interrupt.is_some(),
             read_existing_seal,
-            StaleTurnSettlement::awaiting_input(&agent, &command),
+            awaiting_input,
+            operation,
             retained,
         );
         let TurnQuiet::Quiet { prewrite_only } = quiet else {
@@ -386,9 +412,15 @@ impl<Target> EvidenceStore<'_, Target> {
     }
 }
 
-// formal: core — Select every other open control of the Agent, except the stop under investigation. | BSON Document | Write the proved statuses and exceptions. | stale_turns::evidence::rules::other_controls_plan
-pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
-    let plan = other_controls_plan(stop.is_some());
+/// Find a control that may still act on this Agent. `unconfirmed_turn` leaves
+/// out a Stop of that turn as long as it has no dispatch of its own.
+// formal: core — Select every other open control of the Agent, except the stop under investigation and one that waits for the unconfirmed send. | BSON Document | Write the proved statuses and exceptions. A null condition also matches a missing field. | stale_turns::evidence::rules::other_controls_plan
+pub fn other_controls(
+    agent: &AgentId,
+    stop: Option<&AgentCommandId>,
+    unconfirmed_turn: Option<u64>,
+) -> Document {
+    let plan = other_controls_plan(stop.is_some(), unconfirmed_turn);
     let mut query = doc! {
         "agent_id": agent.as_str(),
         "status": {"$in": plan.open.to_vec()},
@@ -396,6 +428,14 @@ pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Documen
     };
     if let Some(id) = stop.filter(|_| plan.except_stop) {
         query.insert("_id", doc! {"$ne": id.as_str()});
+    }
+    if let Some(stop) = plan.except_waiting {
+        let waiting = doc! {
+            "record.receipt.envelope.command.type": stop.kind,
+            "record.target_turn": stop.turn,
+            "record.work.dispatch": Bson::Null,
+        };
+        query.insert("$nor", vec![waiting]);
     }
     query
 }
@@ -460,6 +500,8 @@ mod tests {
         let pending = row("message", "dispatch_fenced", 21);
         assert!(Candidate::from_row(&pending, now(STOP_GRACE_SECONDS - 1)).is_none());
         assert!(Candidate::from_row(&pending, probe).is_some());
+        let unclear = row("message", "recovery_required", 21);
+        assert!(Candidate::from_row(&unclear, now(0)).is_some());
         stop.remove("turn_cancel");
         assert!(Candidate::from_row(&stop, probe).is_none());
     }
@@ -486,7 +528,19 @@ mod tests {
             Candidate::early_hold(&projected("waiting_action", "dispatch_fenced"), true),
             Some("approval_pending")
         );
-        for state in ["recovery_required", "pre_write_failed", "runtime_lost"] {
+        let unclear = projected("in_progress", "recovery_required");
+        assert_eq!(Candidate::early_hold(&unclear, true), None);
+        assert_eq!(
+            Candidate::early_hold(&unclear, false),
+            Some("delivery_uncertain")
+        );
+        assert_eq!(Candidate::send_state(&unclear), SendState::Unclear);
+        let received = projected("in_progress", "write_confirmed");
+        assert_eq!(Candidate::early_hold(&received, false), None);
+        for unreadable in [doc! {}, projected("in_progress", "unknown value")] {
+            assert_eq!(Candidate::send_state(&unreadable), SendState::Closed);
+        }
+        for state in ["pre_write_failed", "runtime_lost", "unknown value"] {
             assert_eq!(
                 Candidate::early_hold(&projected("in_progress", state), true),
                 Some("delivery_uncertain")

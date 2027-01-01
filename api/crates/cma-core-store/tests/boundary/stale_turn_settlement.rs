@@ -5,6 +5,7 @@ use cma_core_store::agent_log_codec::{log_document, log_event, turn::LogEvent};
 use cma_core_store::agent_log_segments::{TransactionLogError, FORMAT};
 use cma_core_store::compared::rules::Compared;
 use cma_core_store::conversation_checkpoint_storage::FIELD;
+use cma_core_store::stale_turns::evidence::other_controls;
 use cma_core_store::stale_turns::proof_budget::ProofBudget;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
 use cma_core_store::work_publication;
@@ -20,7 +21,8 @@ use layer2_core::sandbox::{
     ExternalApprovalResolution, RuntimeBinding, Sandbox, SandboxStatus, TypedFailure,
 };
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
-use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION};
+use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION, UNWRITTEN_VERSION};
+use layer3_adapter::RuntimeOutputSource;
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::{Client, Collection};
 use std::cell::Cell;
@@ -154,6 +156,35 @@ fn proof(stopped: bool) -> StaleTurnSettlement {
         stop,
     )
     .unwrap()
+}
+
+/// A settlement of a send that the runtime never received.
+fn unreceived() -> StaleTurnSettlement {
+    let output = RuntimeOutputSource {
+        stream_id: "66666666-6666-4666-8666-666666666666".into(),
+        cursor: 3,
+        native_conversation_id: CONVERSATION.into(),
+        payload_sha256: "d".repeat(64),
+    };
+    let mut snapshot = AgentMessageSnapshot {
+        agent: agent(false),
+        checkpoint: Some(checkpoint()),
+    };
+    let operation = snapshot.agent.conversation.operation.as_mut().unwrap();
+    operation.state = AgentOperationDelivery::DispatchFenced;
+    operation.write_confirmed_at = None;
+    snapshot.checkpoint.as_mut().unwrap().output = Some(output.clone());
+    let mut command = command();
+    command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::DispatchFenced;
+    let target = StaleTurnSettlement::target(&snapshot, &sandbox(), &command, &token()).unwrap();
+    let seal = StaleTurnSeal {
+        version: UNWRITTEN_VERSION,
+        prompt_id: target.prompt().as_str().to_owned(),
+        target,
+        stop_receipt_id: "verified-stop".into(),
+        output: SealedOutput::Through { source: output },
+    };
+    StaleTurnSettlement::prepare(snapshot, sandbox(), command, token(), seal, NOW.into()).unwrap()
 }
 
 /// The event that ends the turn of this proof.
@@ -624,6 +655,50 @@ async fn a_segmented_log_is_sized_before_it_is_written() {
             unavailable(result, "proof byte budget");
             assert_eq!(fixture.calls(), ["lock", "size", "unlock"]);
         }
+    }
+}
+
+/// The filter of the search for another open control.
+fn searched_controls(server: &Server) -> Document {
+    let commands = take(server);
+    let mut searches = commands.iter().filter_map(|command| {
+        let filter = command.get_document("filter").ok()?;
+        filter.contains_key("status").then(|| filter.clone())
+    });
+    let search = searches.next().unwrap();
+    assert!(searches.next().is_none());
+    search
+}
+
+#[tokio::test]
+async fn only_an_unreceived_send_looks_past_a_stop_that_waits_for_it() {
+    let unreceived = unreceived();
+    assert!(unreceived.never_received());
+    for (proof, looks_past) in [
+        (proof(false), false),
+        (proof(true), false),
+        (unreceived, true),
+    ] {
+        let stopped = proof.interrupt().is_some();
+        let fixture = Fixture::new().await;
+        let command = records::document(proof.command()).unwrap();
+        fixture.find("agent_commands", bounded(command.clone()));
+        fixture.find("agent_commands", bounded(command));
+        fixture.find("sandboxes", bounded(sandbox_row(&sandbox())));
+        if stopped {
+            fixture.find("agent_commands", bounded(doc! {"_id": STOP}));
+        }
+        // Another open control still ends the settlement.
+        fixture.find("agent_commands", page(vec![doc! {"found": true}]));
+        let result = fixture.settle(&proof).await;
+        assert_eq!(result, Err(SandboxStoreError::Conflict));
+        let expected = other_controls(
+            &proof.snapshot().agent.id,
+            proof.interrupt(),
+            looks_past.then_some(11),
+        );
+        assert_eq!(expected.contains_key("$nor"), looks_past);
+        assert_eq!(searched_controls(&fixture.server), expected);
     }
 }
 

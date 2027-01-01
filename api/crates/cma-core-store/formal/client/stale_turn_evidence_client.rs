@@ -1,5 +1,6 @@
 use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 use cma_core_store::stale_turns::evidence::rules::*;
+use cma_core_store::workspaces::rules::StoredCell;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 use vstd::prelude::*;
 
@@ -18,33 +19,33 @@ verus! {
             reveal_strlit("interrupt");
             reveal_strlit("dispatch_fenced");
             reveal_strlit("write_confirmed");
+            reveal_strlit("recovery_required");
         }
         let message = ProbeRow { kind: "message", age: 15, delivery: Some("dispatch_fenced"), ..row };
         let fenced = probe_selection(message);
         let early = probe_selection(ProbeRow { age: 14, ..message });
         let confirmed = probe_selection(ProbeRow { age: 899, delivery: Some("write_confirmed"), ..message });
         let idle = probe_selection(ProbeRow { age: 900, delivery: None, ..message });
+        let unclear = probe_selection(ProbeRow { age: 0, delivery: Some("recovery_required"), ..message });
         let stop = ProbeRow { kind: "interrupt", age: 15, delivery: Some("write_confirmed"), status: Some("in_progress"), turn: 21, cancelled_turn: Some(21), target: Some(response), ..row };
         let exact = probe_selection(stop);
         let other = probe_selection(ProbeRow { cancelled_turn: Some(20), ..stop });
         let absent = probe_selection(ProbeRow { target: None, ..stop });
-        assert(fenced is Response && early is Ignore && confirmed is Ignore && idle is Response && (exact == ProbeSelection::Stop { response } <==> response@ != row.id@) && other is Ignore && absent is Ignore); // checks probe_selection_rule as stale-evidence-selection with stale_turn_evidence_client::only_a_due_message_or_exact_stop_is_probed in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
+        let ended = probe_selection(ProbeRow { delivery: Some("recovery_required"), ..stop });
+        assert(fenced is Response && early is Ignore && confirmed is Ignore && idle is Response && unclear is Response && ended is Ignore && (exact == ProbeSelection::Stop { response } <==> response@ != row.id@) && other is Ignore && absent is Ignore); // checks probe_selection_rule as stale-evidence-selection with stale_turn_evidence_client::only_a_due_message_or_exact_stop_is_probed in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
     pub fn an_unacknowledged_write_needs_the_terminal_reconciliation(terminal: bool) {
         proof {
             reveal_strlit("waiting_action");
             reveal_strlit("in_progress");
-            reveal_strlit("dispatch_fenced");
-            reveal_strlit("write_confirmed");
-            reveal_strlit("execution_observed");
         }
-        let approval = early_hold(Some("waiting_action"), false, None, terminal);
-        let confirmed = early_hold(Some("in_progress"), true, Some("write_confirmed"), terminal);
-        let fenced = early_hold(Some("in_progress"), true, Some("dispatch_fenced"), terminal);
-        let missing = early_hold(None, true, None, terminal);
-        let workless = early_hold(None, false, None, terminal);
-        assert(approval == Some(HoldReason::ApprovalPending) && confirmed is None && (fenced is None <==> terminal) && missing == Some(HoldReason::DeliveryUncertain) && workless is None); // checks early_hold_rule as stale-evidence-early with stale_turn_evidence_client::an_unacknowledged_write_needs_the_terminal_reconciliation in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
+        let approval = early_hold(Some("waiting_action"), OpenSend::Received, terminal);
+        let confirmed = early_hold(Some("in_progress"), OpenSend::Received, terminal);
+        let fenced = early_hold(Some("in_progress"), OpenSend::Fenced, terminal);
+        let unclear = early_hold(None, OpenSend::Unclear, terminal);
+        let closed = early_hold(None, OpenSend::Closed, terminal);
+        assert(approval == Some(HoldReason::ApprovalPending) && confirmed is None && (fenced is None <==> terminal) && (unclear is None <==> terminal) && closed == Some(HoldReason::DeliveryUncertain)); // checks early_hold_rule as stale-evidence-early with stale_turn_evidence_client::an_unacknowledged_write_needs_the_terminal_reconciliation in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
     pub fn only_the_open_message_of_the_dispatch_goes_on(candidate: TurnIdentity<'_>, agent: &str) {
@@ -97,13 +98,14 @@ verus! {
 
     pub fn a_short_wait_needs_a_stop_or_unacknowledged_input(terminal: bool) {
         let sealed = CheckpointEvidence { matches_agent: true, assembling: false, sealed: true };
-        let idle = quiet_turn(900, false, false, false, None);
-        let stop = quiet_turn(0, true, false, false, None);
-        let input = quiet_turn(15, false, terminal, true, Some(sealed));
-        let early = quiet_turn(14, false, terminal, true, Some(sealed));
-        let open = quiet_turn(899, false, terminal, true, Some(CheckpointEvidence { assembling: true, ..sealed }));
-        let answered = quiet_turn(899, false, terminal, false, Some(sealed));
-        assert(idle == TurnQuiet::Quiet { prewrite_only: false } && stop == idle && (terminal ==> input == TurnQuiet::Quiet { prewrite_only: true }) && (!terminal ==> input is Progressing) && early is Progressing && open is Progressing && answered is Progressing); // checks quiet_turn_rule as stale-evidence-quiet with stale_turn_evidence_client::a_short_wait_needs_a_stop_or_unacknowledged_input in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
+        let idle = quiet_turn(900, false, false, false, None, None);
+        let stop = quiet_turn(0, true, false, false, None, None);
+        let input = quiet_turn(15, false, terminal, true, Some(OpenSend::Fenced), Some(sealed));
+        let early = quiet_turn(14, false, terminal, true, Some(OpenSend::Fenced), Some(sealed));
+        let ended = quiet_turn(0, false, terminal, true, Some(OpenSend::Unclear), Some(sealed));
+        let open = quiet_turn(899, false, terminal, true, Some(OpenSend::Unclear), Some(CheckpointEvidence { assembling: true, ..sealed }));
+        let answered = quiet_turn(899, false, terminal, false, Some(OpenSend::Unclear), Some(sealed));
+        assert(idle == TurnQuiet::Quiet { prewrite_only: false } && stop == idle && (terminal ==> input == TurnQuiet::Quiet { prewrite_only: true }) && (!terminal ==> input is Progressing) && ended == input && early is Progressing && open is Progressing && answered is Progressing); // checks quiet_turn_rule as stale-evidence-quiet with stale_turn_evidence_client::a_short_wait_needs_a_stop_or_unacknowledged_input in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
     pub fn a_hold_keeps_its_reported_reason() {
@@ -130,13 +132,23 @@ verus! {
         assert(free is Passed && unsealed == StopCheck::Hold(HoldReason::AgentControlPending) && unread is ReadControl && missing == StopCheck::Hold(HoldReason::IdentityChanged) && other == StopCheck::Hold(HoldReason::AgentControlPending) && exact is Passed); // checks stop_check_rule as stale-evidence-stop with stale_turn_evidence_client::only_the_exact_stop_under_a_seal_passes in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
     }
 
+    pub fn only_an_unreceived_send_looks_past_its_stop(turn: u64) {
+        let asked = unconfirmed_turn(true, true, Some(turn));
+        let observed = unconfirmed_turn(false, true, Some(turn));
+        let received = unconfirmed_turn(true, false, Some(turn));
+        let idle = unconfirmed_turn(true, true, None);
+        assert(asked == Some(turn) && observed is None && received is None && idle is None); // checks unconfirmed_turn_rule as stale-evidence-unconfirmed with stale_turn_evidence_client::only_an_unreceived_send_looks_past_its_stop in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+    }
+
     pub fn a_message_and_the_stop_itself_are_no_other_control() {
-        let plan = other_controls_plan(true);
-        let without = other_controls_plan(false);
+        let plan = other_controls_plan(true, None);
+        let without = other_controls_plan(false, None);
+        let asking = other_controls_plan(false, Some(21));
+        let beyond = other_controls_plan(false, Some(u64::MAX));
         proof { reveal_strlit("message"); reveal_strlit("interrupt"); }
         assert("message"@.len() == 7 && "interrupt"@.len() == 9);
-        let ghost stop = StoredControl { status: QueriedText::One("queued"@), kind: QueriedText::One("interrupt"@), is_stop: true };
-        assert(!control_is_selected(plan, stop) && control_is_selected(without, stop) && control_is_selected(plan, StoredControl { is_stop: false, ..stop }) && control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::NoText, ..stop }) && !control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::One("message"@), ..stop }) && control_is_selected(without, StoredControl { status: QueriedText::Many(set!["queued"@]), ..stop }) && !control_is_selected(without, StoredControl { kind: QueriedText::Many(set!["interrupt"@, "message"@]), ..stop })); // checks other_controls_rule as stale-evidence-controls with stale_turn_evidence_client::a_message_and_the_stop_itself_are_no_other_control in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+        let ghost stop = StoredControl { status: QueriedText::One("queued"@), kind: QueriedText::One("interrupt"@), is_stop: true, target_turn: StoredCell::One(21), without_dispatch: true };
+        assert(!control_is_selected(plan, stop) && control_is_selected(without, stop) && control_is_selected(plan, StoredControl { is_stop: false, ..stop }) && control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::NoText, ..stop }) && !control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::One("message"@), ..stop }) && control_is_selected(without, StoredControl { status: QueriedText::Many(set!["queued"@]), ..stop }) && !control_is_selected(without, StoredControl { kind: QueriedText::Many(set!["interrupt"@, "message"@]), ..stop }) && !control_is_selected(asking, stop) && control_is_selected(asking, StoredControl { target_turn: StoredCell::One(22), ..stop }) && control_is_selected(asking, StoredControl { without_dispatch: false, ..stop }) && control_is_selected(asking, StoredControl { kind: QueriedText::NoText, ..stop }) && control_is_selected(beyond, stop)); // checks other_controls_rule as stale-evidence-controls with stale_turn_evidence_client::a_message_and_the_stop_itself_are_no_other_control in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
     }
 
     pub fn another_open_control_holds() {

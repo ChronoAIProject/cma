@@ -20,7 +20,7 @@ use mongodb::{
 };
 
 use super::{
-    evidence::{other_controls, MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
+    evidence::{other_controls, rules::unconfirmed_turn, MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
     positive, progress,
     proof_budget::ProofBudget,
     ScanError,
@@ -221,7 +221,7 @@ impl<C: Sync> SettlementStore<'_, C> {
         }
     }
 
-    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::settlement::rules::settled_revision, worktrees::rules::cas_matched_one. | stale_turns::settlement::rules::source_is_unsettled
+    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::settlement::rules::settled_revision, stale_turns::evidence::rules::unconfirmed_turn, worktrees::rules::cas_matched_one. | stale_turns::settlement::rules::source_is_unsettled
     async fn apply(
         &self,
         proof: &StaleTurnSettlement,
@@ -275,10 +275,12 @@ impl<C: Sync> SettlementStore<'_, C> {
                 return Err(CONFLICT);
             }
         }
+        let active = agent.conversation.active_turn;
+        let unconfirmed = unconfirmed_turn(true, proof.never_received(), active);
         let pending = scope
             .find_projected(
                 self.agent_commands,
-                other_controls(&agent.id, proof.interrupt()),
+                other_controls(&agent.id, proof.interrupt(), unconfirmed),
                 doc! {"_id": 0, "found": {"$literal": true}},
             )
             .await

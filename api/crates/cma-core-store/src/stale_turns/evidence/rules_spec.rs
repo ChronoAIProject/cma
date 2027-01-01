@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn holds_text(stored: Option<&str>, value: Seq<char>) -> bool {
@@ -9,7 +10,9 @@ pub open spec fn probe_key_rule(bytes: usize, usable: bool) -> bool {
 }
 
 pub open spec fn message_is_due(row: ProbeRow<'_>) -> bool {
-    row.age >= 900 || (row.age >= 15 && holds_text(row.delivery, "dispatch_fenced"@))
+    ||| row.age >= 900
+    ||| row.age >= 15 && holds_text(row.delivery, "dispatch_fenced"@)
+    ||| holds_text(row.delivery, "recovery_required"@)
 }
 
 pub open spec fn stop_is_due(row: ProbeRow<'_>) -> bool {
@@ -27,13 +30,12 @@ pub open spec fn probe_selection_rule(row: ProbeRow<'_>, selection: ProbeSelecti
 }
 
 pub open spec fn early_hold_rule(
-    status: Option<&str>, work_stored: bool, delivery: Option<&str>, terminal_enabled: bool, hold: Option<HoldReason>,
+    status: Option<&str>, send: OpenSend, can_ask: bool, hold: Option<HoldReason>,
 ) -> bool {
-    let probed = holds_text(delivery, "write_confirmed"@) || holds_text(delivery, "execution_observed"@)
-        || (holds_text(delivery, "dispatch_fenced"@) && terminal_enabled);
+    let probed = send is Received || (can_ask && !(send is Closed));
     hold == if holds_text(status, "waiting_action"@) {
         Some(HoldReason::ApprovalPending)
-    } else if !work_stored || probed {
+    } else if probed {
         None
     } else {
         Some(HoldReason::DeliveryUncertain)
@@ -115,9 +117,9 @@ pub open spec fn history_hold_rule(turn: u64, head: u64, maximum: u64, hold: Opt
 }
 
 pub open spec fn input_is_unacknowledged(
-    age: u64, for_terminal: bool, awaiting_input: bool, checkpoint: Option<CheckpointEvidence>,
+    age: u64, for_terminal: bool, awaiting_input: bool, operation: Option<OpenSend>, checkpoint: Option<CheckpointEvidence>,
 ) -> bool {
-    &&& age >= 15
+    &&& (age >= 15 || operation == Some(OpenSend::Unclear))
     &&& for_terminal
     &&& awaiting_input
     &&& (checkpoint matches Some(retained) && retained.sealed && !retained.assembling)
@@ -125,11 +127,11 @@ pub open spec fn input_is_unacknowledged(
 
 pub open spec fn quiet_turn_rule(
     age: u64, stop_requested: bool, for_terminal: bool, awaiting_input: bool,
-    checkpoint: Option<CheckpointEvidence>, quiet: TurnQuiet,
+    operation: Option<OpenSend>, checkpoint: Option<CheckpointEvidence>, quiet: TurnQuiet,
 ) -> bool {
     quiet == if age >= 900 || stop_requested {
         TurnQuiet::Quiet { prewrite_only: false }
-    } else if input_is_unacknowledged(age, for_terminal, awaiting_input, checkpoint) {
+    } else if input_is_unacknowledged(age, for_terminal, awaiting_input, operation, checkpoint) {
         TurnQuiet::Quiet { prewrite_only: true }
     } else {
         TurnQuiet::Progressing
@@ -165,6 +167,10 @@ pub open spec fn stop_check_rule(requested: bool, seal_exists: bool, row: StopRo
     })
 }
 
+pub open spec fn unconfirmed_turn_rule(for_terminal: bool, not_received: bool, turn: Option<u64>, looks_past: Option<u64>) -> bool {
+    looks_past == if for_terminal && not_received { turn } else { None }
+}
+
 /// A stored field as a query reads it.
 pub enum QueriedText {
     /// Missing, null or a value of another type.
@@ -188,6 +194,17 @@ pub struct StoredControl {
     pub status: QueriedText,
     pub kind: QueriedText,
     pub is_stop: bool,
+    /// The turn that the control targets. A missing field is an empty list.
+    pub target_turn: StoredCell,
+    /// The dispatch is missing, null or a list with a null.
+    pub without_dispatch: bool,
+}
+
+/// A Stop of this turn that was never sent itself.
+pub open spec fn waits_for_turn(control: StoredControl, turn: int) -> bool {
+    &&& query_finds(control.kind, "interrupt"@)
+    &&& cell_matches(control.target_turn, turn)
+    &&& control.without_dispatch
 }
 
 pub open spec fn control_is_selected(plan: OtherControls, control: StoredControl) -> bool {
@@ -195,14 +212,17 @@ pub open spec fn control_is_selected(plan: OtherControls, control: StoredControl
         || query_finds(control.status, plan.open@[2]@))
     &&& !query_finds(control.kind, plan.except_kind@)
     &&& !(plan.except_stop && control.is_stop)
+    &&& !(plan.except_waiting is Some && query_finds(control.kind, plan.except_waiting->0.kind@)
+        && cell_matches(control.target_turn, plan.except_waiting->0.turn as int) && control.without_dispatch)
 }
 
-pub open spec fn other_controls_rule(stop_requested: bool, plan: OtherControls) -> bool {
+pub open spec fn other_controls_rule(stop_requested: bool, unconfirmed_turn: Option<u64>, plan: OtherControls) -> bool {
     forall |control: StoredControl| #[trigger] control_is_selected(plan, control) <==> {
         &&& (query_finds(control.status, "waiting_action"@) || query_finds(control.status, "in_progress"@)
             || query_finds(control.status, "queued"@))
         &&& !query_finds(control.kind, "message"@)
         &&& (control.is_stop ==> !stop_requested)
+        &&& !(unconfirmed_turn is Some && unconfirmed_turn->0 <= i64::MAX && waits_for_turn(control, unconfirmed_turn->0 as int))
     }
 }
 

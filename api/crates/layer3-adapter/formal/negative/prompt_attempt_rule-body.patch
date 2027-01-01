@@ -1,0 +1,9 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -76,5 +76,5 @@
+     match permission {
+         AttachPermission::Settled | AttachPermission::Confirmed => PromptAttempt::Begin,
+-        AttachPermission::Unconfirmed => PromptAttempt::NotWritten,
++        AttachPermission::Unconfirmed => PromptAttempt::Begin,
+     }
+ }

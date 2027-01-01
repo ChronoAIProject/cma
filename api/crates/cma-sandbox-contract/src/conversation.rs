@@ -97,6 +97,9 @@ pub enum ConversationInput {
         reasoning_effort: crate::ReasoningEffort,
         permission: crate::PermissionLevel,
     },
+    /// Confirm the recorded permission that the attachment left open because a
+    /// turn was running. Nothing is written when none is open.
+    ConfirmPermission,
     Prompt(Vec<ContentBlock>),
     /// Inject input into the current native turn without starting another prompt.
     Steer(Vec<ContentBlock>),
