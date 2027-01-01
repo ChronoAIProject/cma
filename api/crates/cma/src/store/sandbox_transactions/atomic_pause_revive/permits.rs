@@ -252,6 +252,17 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Replayed(None));
             };
             validate(permit)?;
+            if permit.action == RuntimeTransitionAction::Resume
+                && expected.is_runtime_loss_revive(&ctx.lease)
+                && stopped.is_none()
+                && crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                    self, &mut session, expected,
+                ).await?
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                    "Workspace predecessor observation is pending".into(),
+                )));
+            }
             let encoded =
                 bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;
             let mut fields = doc! {field: encoded};

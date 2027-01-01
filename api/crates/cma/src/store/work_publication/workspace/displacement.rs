@@ -103,6 +103,40 @@ pub(in crate::store) async fn retain_pause(
     retain_stop(store, session, parent, stop).await
 }
 
+// formal: blocked — Detect a Preparing Workspace pinned to this stopped Runtime before a fresh Resume. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+pub(in crate::store) async fn needs_runtime_loss_evidence(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    parent: &Sandbox,
+) -> Result<bool, LifecycleError> {
+    let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
+    let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
+    let home = parent.retained_home_recovery().ok_or_else(conflict)?;
+    let generation = signed(
+        binding.provision_generation.ok_or_else(conflict)?,
+        "Workspace predecessor generation",
+    )
+    .map_err(|error| LifecycleError::Domain(SandboxStoreError::Corrupt(error)))?;
+    Ok(store
+        .workspaces
+        .find_one(doc! {
+            "sandbox_id": parent.id.as_str(),
+            "owner": parent.owner.as_str(),
+            "status": "preparing",
+            "op_lease.op_kind": "create_workspace",
+            "workspace_effect_target.runtime": &binding.runtime_id,
+            "workspace_effect_target.generation": generation,
+            "workspace_effect_target.boot": binding.boot_id.as_deref().ok_or_else(conflict)?,
+            "workspace_effect_target.home": &home.home_identity,
+            (STOP): {"$exists": false},
+        })
+        .projection(doc! {"_id": 1})
+        .session(session)
+        .await
+        .map_err(LifecycleError::Driver)?
+        .is_some())
+}
+
 // formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn retain_runtime_loss(
     store: &MongoSandboxStore,
