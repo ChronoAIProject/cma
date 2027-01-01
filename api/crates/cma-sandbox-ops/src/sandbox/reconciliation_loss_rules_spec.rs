@@ -59,4 +59,27 @@ pub open spec fn completed_loss_revision_rule<Cursor>(
     &&& completed.is_some() ==> completed.unwrap() == placement_revision
 }
 
+
+pub open spec fn binding_page_action_rule<Cursor>(
+    page: &StartupPage<Cursor>, retries: u8, orphan_fence: Option<u64>,
+    action: &BindingPageAction<Cursor>,
+) -> bool {
+    use crate::rules::Phase;
+
+    let attempts = if retries == u8::MAX { u8::MAX as int } else { retries as int + 1 };
+    match action {
+        BindingPageAction::Settled { next, phase } =>
+            (page matches StartupPage::Settled { next: original } && *next == *original)
+            && (phase is None <==> next is Some)
+            && (phase == &Some(Phase::OrphanInventory) <==> next is None && orphan_fence is Some)
+            && (phase == &Some(Phase::PlatformSpend) <==> next is None && orphan_fence is None),
+        BindingPageAction::Retry { attempts: observed } =>
+            page is Retry && attempts < 3 && *observed as int == attempts,
+        BindingPageAction::Exhausted { attempts: observed, phase } =>
+            page is Retry && attempts >= 3 && *observed as int == attempts
+                && *phase == Phase::PlatformSpend,
+        BindingPageAction::AuthorityLost => page is AuthorityLost,
+    }
+}
+
 }

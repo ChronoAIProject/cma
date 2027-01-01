@@ -93,3 +93,58 @@ pub fn completed_loss_revision<Cursor>(
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_AUTHORITY_PAGE_RETRIES: u8 = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingPageAction<Cursor> {
+    Settled {
+        next: Option<Cursor>,
+        phase: Option<crate::rules::Phase>,
+    },
+    Retry {
+        attempts: u8,
+    },
+    Exhausted {
+        attempts: u8,
+        phase: crate::rules::Phase,
+    },
+    AuthorityLost,
+}
+
+// Rule — Advance the original settled cursor, spend one bounded retry, or hold all progress when authority is lost.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures binding_page_action_rule(&page, retries, orphan_fence, &action)))]
+pub fn binding_page_action<Cursor>(
+    page: StartupPage<Cursor>,
+    retries: u8,
+    orphan_fence: Option<u64>,
+) -> BindingPageAction<Cursor> {
+    use crate::rules::Phase;
+
+    match page {
+        StartupPage::Settled { next } => {
+            let phase = if next.is_some() {
+                None
+            } else if orphan_fence.is_some() {
+                Some(Phase::OrphanInventory)
+            } else {
+                Some(Phase::PlatformSpend)
+            };
+            BindingPageAction::Settled { next, phase }
+        }
+        StartupPage::Retry => {
+            let attempts = retries.saturating_add(1);
+            if attempts < MAX_AUTHORITY_PAGE_RETRIES {
+                BindingPageAction::Retry { attempts }
+            } else {
+                BindingPageAction::Exhausted {
+                    attempts,
+                    phase: Phase::PlatformSpend,
+                }
+            }
+        }
+        StartupPage::AuthorityLost => BindingPageAction::AuthorityLost,
+    }
+}

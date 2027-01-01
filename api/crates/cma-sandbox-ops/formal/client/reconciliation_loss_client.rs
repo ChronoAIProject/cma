@@ -72,4 +72,18 @@ pub fn check_completed_loss_revision_rule() {
     assert(lost.is_none());
 }
 
+
+pub fn check_binding_page_action_rule(cursor: u64) {
+    use cma_sandbox_ops::rules::Phase;
+
+    let continuation = binding_page_action(StartupPage::Settled { next: Some(cursor) }, 2, Some(7));
+    let leader = binding_page_action::<u64>(StartupPage::Settled { next: None }, 2, Some(7));
+    let follower = binding_page_action::<u64>(StartupPage::Settled { next: None }, 2, None);
+    let next = binding_page_action::<u64>(StartupPage::Retry, 1, Some(7));
+    let final_attempt = binding_page_action::<u64>(StartupPage::Retry, 2, Some(7));
+    let overflow = binding_page_action::<u64>(StartupPage::Retry, u8::MAX, Some(7));
+    let lost = binding_page_action::<u64>(StartupPage::AuthorityLost, 2, Some(7));
+    assert(continuation == (BindingPageAction::Settled { next: Some(cursor), phase: None }) && leader == (BindingPageAction::Settled { next: None, phase: Some(Phase::OrphanInventory) }) && follower == (BindingPageAction::Settled { next: None, phase: Some(Phase::PlatformSpend) }) && next == (BindingPageAction::Retry { attempts: 2 }) && final_attempt == (BindingPageAction::Exhausted { attempts: 3, phase: Phase::PlatformSpend }) && overflow == (BindingPageAction::Exhausted { attempts: u8::MAX, phase: Phase::PlatformSpend }) && lost == BindingPageAction::AuthorityLost); // checks binding_page_action_rule with reconciliation_loss_client::check_binding_page_action_rule in reconciliation_loss::binding_page_updates_keep_exact_cursor_and_retry_limit
+}
+
 }

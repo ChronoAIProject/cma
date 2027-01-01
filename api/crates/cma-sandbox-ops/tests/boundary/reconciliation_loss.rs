@@ -1737,3 +1737,57 @@ fn startup_publication_preserves_readiness_and_the_original_boot() {
     assert_eq!(written.updated_at, layer2_core::rfc3339_at(now));
     assert_eq!(written.runtime.unwrap().boot_id, Some(status.boot_id));
 }
+
+#[test]
+fn binding_page_updates_keep_exact_cursor_and_retry_limit() {
+    use cma_sandbox_ops::{
+        rules::Phase,
+        sandbox::reconciliation_loss_rules::{binding_page_action, BindingPageAction},
+    };
+    let exact = ScopedCursor {
+        placement_revision: 9,
+        after: "original".to_owned(),
+    };
+    assert_eq!(
+        binding_page_action(
+            StartupPage::Settled {
+                next: Some(exact.clone())
+            },
+            2,
+            Some(7)
+        ),
+        BindingPageAction::Settled {
+            next: Some(exact),
+            phase: None
+        },
+    );
+    for (fence, phase) in [
+        (Some(0), Phase::OrphanInventory),
+        (None, Phase::PlatformSpend),
+    ] {
+        assert_eq!(
+            binding_page_action::<u64>(StartupPage::Settled { next: None }, 2, fence),
+            BindingPageAction::Settled {
+                next: None,
+                phase: Some(phase)
+            },
+        );
+    }
+    assert_eq!(
+        binding_page_action::<u64>(StartupPage::Retry, 1, Some(7)),
+        BindingPageAction::Retry { attempts: 2 }
+    );
+    for (previous, expected) in [(2, 3), (u8::MAX, u8::MAX)] {
+        assert_eq!(
+            binding_page_action::<u64>(StartupPage::Retry, previous, Some(7)),
+            BindingPageAction::Exhausted {
+                attempts: expected,
+                phase: Phase::PlatformSpend
+            },
+        );
+    }
+    assert_eq!(
+        binding_page_action::<u64>(StartupPage::AuthorityLost, 2, Some(7)),
+        BindingPageAction::AuthorityLost
+    );
+}

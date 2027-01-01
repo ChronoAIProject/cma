@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -80,1 +80,1 @@
+-                && *phase == Phase::PlatformSpend,
++                ,

@@ -30,7 +30,8 @@ use tokio::time::Instant;
 // fresh ownership checks + cleanup. Only the read-only fleet listing is retained.
 const SLICE: Duration = Duration::from_secs(20);
 const OPERATION: Duration = Duration::from_secs(5);
-const MAX_AUTHORITY_PAGE_RETRIES: u8 = 3;
+#[cfg(test)]
+use cma_sandbox_ops::sandbox::reconciliation_loss_rules::MAX_AUTHORITY_PAGE_RETRIES;
 
 #[derive(Default)]
 pub(super) struct Progress {

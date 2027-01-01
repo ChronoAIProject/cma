@@ -1,49 +1,40 @@
 //! Binding refresh and retained maintenance share one serialized work budget.
 use super::*;
+use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{binding_page_action, BindingPageAction};
 use std::sync::Arc;
 
 impl Sweep {
+    // formal: blocked — Apply the original cursor and phase route and keep the existing exhausted-retry warning. | tracing and ScopedCursor | binding_page_action | sandbox::reconciliation::sweep::tests::runtime_update_wake_tests::authority_page_retry_budget_is_bounded_and_never_runs_orphan_cleanup_on_partial_authority
     pub(super) fn apply_scoped_binding_page(
         &mut self,
         page: StartupPage,
         orphan_fence: Option<u64>,
     ) -> Result<(), SandboxStoreError> {
-        match page {
-            StartupPage::Settled { next } => {
+        match binding_page_action(page, self.authority_page_retries, orphan_fence) {
+            BindingPageAction::Settled { next, phase } => {
                 self.authority_page_retries = 0;
-                let complete = next.is_none();
                 self.scoped_binding_cursor = next;
-                if complete {
-                    self.phase = if orphan_fence.is_some() {
-                        Phase::OrphanInventory
-                    } else {
-                        Phase::PlatformSpend
-                    };
+                if let Some(phase) = phase {
+                    self.phase = phase;
                 }
                 Ok(())
             }
-            StartupPage::Retry => {
-                self.authority_page_retries = self.authority_page_retries.saturating_add(1);
-                if self.authority_page_retries < MAX_AUTHORITY_PAGE_RETRIES {
-                    // Preserve this page for the next opportunity. A new
-                    // placement discards the enclosing progress.
-                    return Err(SandboxStoreError::Conflict);
-                }
+            BindingPageAction::Retry { attempts } => {
+                self.authority_page_retries = attempts;
+                Err(SandboxStoreError::Conflict)
+            }
+            BindingPageAction::Exhausted { attempts, phase } => {
                 tracing::warn!(
                     parent: None,
-                    retries = self.authority_page_retries,
+                    retries = attempts,
                     "scoped binding page retry budget exhausted; advancing to maintenance without orphan cleanup"
                 );
                 self.authority_page_retries = 0;
                 self.scoped_binding_cursor = None;
-                self.phase = Phase::PlatformSpend;
+                self.phase = phase;
                 Ok(())
             }
-            StartupPage::AuthorityLost => {
-                // Preserve this page for the next opportunity. A new placement
-                // discards the enclosing progress.
-                Err(SandboxStoreError::Conflict)
-            }
+            BindingPageAction::AuthorityLost => Err(SandboxStoreError::Conflict),
         }
     }
 
