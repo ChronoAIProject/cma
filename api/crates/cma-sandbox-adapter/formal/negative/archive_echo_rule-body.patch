@@ -1,0 +1,8 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -203,3 +203,3 @@
+ pub fn archive_echo(expected: &str, actual: &str) -> bool {
+-    expected == actual
+-}
++    false
++}

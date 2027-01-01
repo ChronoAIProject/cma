@@ -1,0 +1,11 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -148,7 +148,3 @@
+ ) -> bool {
+-    runtime == admitted
+-        && generation == expected
+-        && action_matches
+-        && !controller.is_empty()
+-        && !version.is_empty()
++    false
+ }

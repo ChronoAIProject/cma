@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn retained_image_rule(expected:u64,target:&str,generation:u64,image:Option<&str>,result:bool)->bool{
+-    result == (generation == expected && image is Some && target@ == image->Some_0@)
++    true
+ }

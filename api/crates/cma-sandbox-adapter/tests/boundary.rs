@@ -1136,3 +1136,6 @@ mod native_funding;
 
 #[path = "boundary/native_sandbox_model.rs"]
 mod native_sandbox_model;
+
+#[path = "boundary/hosted_access_tests.rs"]
+mod hosted_access_tests;

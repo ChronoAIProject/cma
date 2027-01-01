@@ -1,0 +1,10 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -194,6 +194,3 @@
+ pub fn retained_image(expected: u64, target: &str, generation: u64, image: Option<&str>) -> bool {
+-    match image {
+-        Some(actual) => generation == expected && actual == target,
+-        None => false,
+-    }
++    false
+ }

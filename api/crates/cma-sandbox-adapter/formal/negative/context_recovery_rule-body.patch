@@ -1,0 +1,10 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -90,6 +90,3 @@
+ pub fn context_recovery(sequence: Option<u64>, prompt: bool) -> bool {
+-    match sequence {
+-        None => true,
+-        Some(seq) => seq != 0 && !prompt,
+-    }
++    false
+ }

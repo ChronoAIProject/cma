@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -170,3 +170,3 @@
+ pub fn retirement_target(requested: &str, receiver: &str) -> bool {
+-    requested == receiver
++    false
+ }

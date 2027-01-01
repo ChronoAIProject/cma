@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -84,3 +84,3 @@
+ pub fn restart_lineage(expected: (&str, &str), actual: (&str, &str)) -> bool {
+-    expected.0 == actual.0 && expected.1 == actual.1
++    false
+ }

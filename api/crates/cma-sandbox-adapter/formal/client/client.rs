@@ -685,3 +685,4 @@ mod reflector_watch;
 mod native_funding;
 mod native_sandbox_model;
 mod native_pool_discovery;
+mod hosted_access;

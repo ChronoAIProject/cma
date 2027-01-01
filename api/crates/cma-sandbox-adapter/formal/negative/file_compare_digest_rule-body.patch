@@ -1,0 +1,14 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -53,10 +53,3 @@
+ pub fn write_digest(expected: Option<&str>) -> bool {
+-    let Some(text) = expected else {
+-        return true;
+-    };
+-    let bytes = text.as_bytes();
+-    bytes.len() == 64 && bytes.iter().all(
+-        #[cfg_attr(verus_keep_ghost, verus_spec(accepted: bool => ensures accepted == file_hex(*byte)))]
+-        |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte) || (b'A'..=b'F').contains(byte)
+-    )
++    false
+ }
