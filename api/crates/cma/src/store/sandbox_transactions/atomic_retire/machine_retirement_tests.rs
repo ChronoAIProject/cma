@@ -79,7 +79,7 @@ fn retires_active_machine_with_its_original_admission_profile() {
     )
     .unwrap();
     let taken_over = create.take_over("replacement".into(), now_ms + 1).unwrap();
-    let guard = super::stored_guard(super::takeover_guards::create_guard(&taken_over, &active));
+    let guard = super::takeover_guards::create_guard(&taken_over, &active);
     let original_keys =
         layer2_core::DeterministicKeyTree::new(active.id.as_str(), "create-machine", 1);
     assert_eq!(guard.origin.sandbox_id, active.id);

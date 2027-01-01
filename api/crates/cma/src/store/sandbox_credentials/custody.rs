@@ -160,15 +160,15 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
 }
 
 use crate::store::outbox_debts::{
-    CredentialTarget, DebtCandidate, DebtPayload, SealedCredentialAuthority, WriterError,
+    validate_sealed_credential_authority, CredentialTarget, DebtCandidate, DebtPayload,
+    SealedCredentialAuthority, WriterError,
 };
 use crate::store::sandbox_transactions::atomic_retire::Seal;
 use cma_core_store::retired_credentials::{
     settlement::{
-        named_credentials, CarriedCredentials, RetiredCredential, RetiredCredentials, RetiredDebt,
+        named_credentials, retired_credential, CarriedCredentials, RetiredCredentials, RetiredDebt,
         SuppliedCredential, SuppliedCredentials,
     },
-    settlement_rules::{RetiredTarget, SealedMint},
     RetiredCredentialError,
 };
 use layer2_core::sandbox::Sandbox;
@@ -184,14 +184,15 @@ pub(crate) async fn finalize_retired_credential_custody(
     let sandbox_id = SandboxId(debt.sandbox_id.clone());
     let targets = named_credentials(debt.kind, carried_targets(&debt.payload), |targets| {
         authority.map(|sealed| {
-            let fits = sealed.validate(&debt.owner_id, &sandbox_id, targets);
+            let fits =
+                validate_sealed_credential_authority(sealed, &debt.owner_id, &sandbox_id, targets);
             fits.is_ok()
         })
     })
     .map_err(retirement_writer_error)?;
     let credentials: Vec<_> = targets
         .iter()
-        .map(|target| retired_credential(target, authority))
+        .map(|target| retired_credential(target, authority, valid_provider_key_id))
         .collect();
     RetiredCredentials {
         sandboxes: database.collection("sandboxes"),
@@ -245,51 +246,6 @@ fn carried_targets(payload: &DebtPayload) -> CarriedCredentials<'_, CredentialTa
             unobserved: *unobserved,
         },
         _ => CarriedCredentials::Other,
-    }
-}
-
-fn retired_credential<'a>(
-    target: &'a CredentialTarget,
-    authority: Option<&'a SealedCredentialAuthority>,
-) -> RetiredCredential<'a> {
-    let lineage =
-        authority.and_then(|sealed| sealed.targets.iter().find(|entry| &entry.target == target));
-    let (named, key) = match target {
-        CredentialTarget::Mint {
-            mint_op_id,
-            provider_identity,
-            request_digest,
-        } => (
-            RetiredTarget::Mint {
-                operation: mint_op_id,
-                issuer: provider_identity,
-                digest: request_digest,
-            },
-            None,
-        ),
-        CredentialTarget::Key {
-            provider_identity,
-            provider_key_id,
-        } => (
-            RetiredTarget::Key {
-                issuer: provider_identity,
-                valid: valid_provider_key_id(provider_key_id),
-            },
-            Some(provider_key_id.as_str()),
-        ),
-    };
-    RetiredCredential {
-        target: named,
-        key,
-        sealed: lineage
-            .and_then(|entry| entry.issuance.as_ref())
-            .map(|issuance| SealedMint {
-                operation: &issuance.mint_op_id,
-                digest: &issuance.request_digest,
-                generation: issuance.generation,
-            }),
-        connection_ref: lineage.and_then(|entry| entry.connection_ref.as_deref()),
-        grant: lineage.and_then(|entry| entry.original_grant),
     }
 }
 

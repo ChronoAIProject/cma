@@ -4,10 +4,8 @@ use crate::sandbox::worker::credential_rotation::{
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance};
-use crate::store::outbox_debts::{
-    DebtWriter, DispatchReservation, OutboxDebtStore, PreparedMintIdentity, WriterError,
-};
-use crate::store::sandbox_transactions::{stored_guard, ApplyError, ReviveIssuanceDisposition};
+use crate::store::outbox_debts::{DebtWriter, OutboxDebtStore, PreparedMintIdentity};
+use crate::store::sandbox_transactions::{ApplyError, ReviveIssuanceDisposition};
 use crate::store::work_schema::credential_maintenance::{
     active_grant_filter, write_active_credential,
 };
@@ -15,7 +13,8 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionPhase};
 pub(in crate::store) use cma_core_store::credential_issuance::record::decode;
 use cma_core_store::credential_issuance::{
     admission::{
-        guarded_write, AdmittedIssuance, AdmittedIssuances, IssuanceOwners, IssuedCredential,
+        dispatch_reserved, guarded_write, AdmittedIssuance, AdmittedIssuances, IssuanceOwners,
+        IssuedCredential,
     },
     issued::{CredentialVault, IssuedCredentials, OpenedCredential, SealedCredential},
     record::{unavailable, IssuanceWriteError},
@@ -93,27 +92,11 @@ impl IssuanceOwners for IssuanceRecords<'_> {
         prepared: &recorded::PreparedMintIdentity,
         session: &mut ClientSession,
     ) -> Result<bool, IssuanceWriteError> {
-        let prepared = PreparedMintIdentity {
-            provider_identity: prepared.provider_identity.clone(),
-            request_digest: prepared.request_digest.clone(),
-        };
-        reserved(
+        dispatch_reserved(
             OutboxDebtStore::new(&self.database)
-                .record_mint_dispatch_intent(session, &stored_guard(guard.clone()), &prepared)
+                .record_mint_dispatch_intent(session, guard, prepared)
                 .await,
         )
-    }
-}
-
-/// A guard that is already reserved or that another operation took refuses the request.
-// formal: blocked — Keep the driver error apart from a refusal and from a damaged guard. | MongoDB driver error | The debt owner decides who holds the guard. This function only names its answers. | store::sandbox_credentials::issuance_record::tests::only_a_free_guard_admits_the_request
-fn reserved(answer: Result<DispatchReservation, WriterError>) -> Result<bool, IssuanceWriteError> {
-    match answer {
-        Ok(DispatchReservation::Reserved) => Ok(true),
-        Ok(DispatchReservation::Existing)
-        | Err(WriterError::StaleFence | WriterError::Superseded) => Ok(false),
-        Err(WriterError::Mongo(error)) => Err(IssuanceWriteError::Driver(error)),
-        Err(error) => Err(unavailable(error).into()),
     }
 }
 
@@ -258,50 +241,8 @@ impl MongoSandboxCredentialStore {
         ctx: &OperationContext,
         authority: &SandboxCredentialAuthority,
     ) -> Result<PreparedMintIdentity, ApplyError> {
-        let request = self
-            .issued_credentials(&SealedCredentials(self))
+        self.issued_credentials(&SealedCredentials(self))
             .of_create(session, sandbox, ctx, authority)
-            .await?;
-        Ok(PreparedMintIdentity {
-            provider_identity: request.provider_identity,
-            request_digest: request.request_digest,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_free_guard_admits_the_request() {
-        assert!(matches!(
-            reserved(Ok(DispatchReservation::Reserved)),
-            Ok(true)
-        ));
-        for refused in [
-            Ok(DispatchReservation::Existing),
-            Err(WriterError::StaleFence),
-            Err(WriterError::Superseded),
-        ] {
-            assert!(matches!(reserved(refused), Ok(false)));
-        }
-        let driver = mongodb::error::Error::custom("connection closed");
-        assert!(matches!(
-            reserved(Err(WriterError::Mongo(driver))),
-            Err(IssuanceWriteError::Driver(_))
-        ));
-        for error in [
-            WriterError::Invalid("payload"),
-            WriterError::Missing,
-            WriterError::DuplicateConflict,
-        ] {
-            let text = error.to_string();
-            assert!(matches!(
-                reserved(Err(error)),
-                Err(IssuanceWriteError::Custody(CredentialCustodyError::Unavailable(detail)))
-                    if detail == text
-            ));
-        }
+            .await
     }
 }
