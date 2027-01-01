@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -135,3 +135,3 @@
+ ) -> bool {
+-    valid == (slot@ == observed_slot@ && boot@ == observed_boot@)
++    valid ==> (slot@ == observed_slot@ && boot@ == observed_boot@)
+ }

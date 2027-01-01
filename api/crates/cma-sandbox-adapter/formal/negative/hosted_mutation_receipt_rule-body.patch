@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    expected_fence == actual_fence && expected_id == actual_id
++    expected_fence <= actual_fence && expected_id == actual_id
+ }

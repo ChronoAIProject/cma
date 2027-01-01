@@ -1,5 +1,16 @@
 use sha2::{Digest as _, Sha256};
 
+use super::control_correlation_policy::{
+    file_read_receipt_matches, hosted_browser_control_refs_match, hosted_browser_observation_context_matches,
+    hosted_browser_receiver_matches, hosted_file_list_entry_matches, hosted_file_list_receipt_matches,
+    hosted_file_mutation_paths_match, hosted_receipt_digest_matches, hosted_file_write_size_matches,
+    hosted_mutation_receipt_matches, hosted_prepared_session_matches,
+    hosted_resource_stall_valid,
+    hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_base_matches,
+    hosted_resource_operation_matches, hosted_resource_slot_matches, hosted_stop_receipt_matches,
+    hosted_transport_workspace_identity_matches, hosted_transport_workspace_source_matches,
+    prepared_slot_workspace_matches, HostedReopenOutcome, HostedWorkspaceSource,
+};
 use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_runtime_wire::{
@@ -13,6 +24,7 @@ use crate::prepared_agent_resources::{validate_receipt, worktree_branch_operatio
 
 use cma_runtime_wire::wire::v4;
 
+// formal: open — Join the original receipt tag, configured Home presence and exact resource refusal.
 pub fn validate_mutation_home(
     handle: &RuntimeHandle,
     test_home: Option<&str>,
@@ -48,6 +60,7 @@ pub fn validate_mutation_home(
     }
 }
 
+// formal: open — After authority and operation correlation, require the complete variant-specific receipt.
 pub fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
@@ -91,9 +104,12 @@ pub fn validate_mutation(
             (response.authority_fence, response.receipt.rt_op_id.as_str())
         }
     };
-    if expected_fence != actual_fence
-        || expected_operation != actual_operation
-        || !mutation_evidence_matches(request, receipt)
+    if !hosted_mutation_receipt_matches(
+        expected_fence,
+        expected_operation,
+        actual_fence,
+        actual_operation,
+    ) || !mutation_evidence_matches(request, receipt)
     {
         return Err(WireValueError::Rejected(
             "runtime returned an uncorrelated v4 mutation receipt".into(),
@@ -102,14 +118,16 @@ pub fn validate_mutation(
     Ok(())
 }
 
+// formal: open — Bind the exact computed request digest and complete command receipt disposition.
 pub fn prepared_install_evidence_matches(
     plan: &v4::CommandPlan,
     receipt: &v4::BootstrapPreparedRuntimeReceipt,
 ) -> bool {
-    receipt.install_request_sha256 == prepared_install_sha256(plan)
+    hosted_receipt_digest_matches(&prepared_install_sha256(plan), &receipt.install_request_sha256)
         && hosted_command_receipts_match(&receipt.install_commands, plan.commands.len())
 }
 
+// formal: open — Prove the original command plan hash framing, including bounds and ordered lengths.
 pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
     // Match the durable install intent's versioned hash of the plan and bounds.
     let mut digest = Sha256::new();
@@ -133,6 +151,7 @@ pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
     format!("{:x}", digest.finalize())
 }
 
+// formal: open — Check the complete matching mutation variant and ordered receipt fields.
 fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationReceipt) -> bool {
     match (request, receipt) {
         (HostedMutation::Bootstrap(request), HostedMutationReceipt::Bootstrap(response)) => {
@@ -160,7 +179,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
         (
             HostedMutation::RemoveWorkspace(request),
             HostedMutationReceipt::RemoveWorkspace(response),
-        ) => request.request.workspace_id == response.receipt.workspace_id,
+        ) => prepared_slot_workspace_matches(&request.request.workspace_id, &response.receipt.workspace_id),
         (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => {
             let receipt = &response.receipt;
             resources_match(
@@ -170,27 +189,34 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
             ) && validate_session(&receipt.conversation_id.0).is_ok()
         }
         (HostedMutation::PurgeSlot(request), HostedMutationReceipt::PurgeSlot(response)) => {
-            request.request.slot == response.receipt.slot
+            hosted_resource_slot_matches(request.request.slot.as_str(), response.receipt.slot.as_str())
         }
         (
             HostedMutation::RestoreAndReopen(request),
             HostedMutationReceipt::RestoreAndReopen(response),
         ) => {
-            let plans = &request.request.agents;
-            let outcomes = &response.receipt.agents;
-            let mut seen = std::collections::BTreeSet::new();
-            plans.len() == outcomes.len()
-                && plans.iter().zip(outcomes).all(|(plan, outcome)| {
-                    seen.insert(&plan.agent_id)
-                        && match outcome {
-                            v4::AgentReopenOutcome::Reopened(reopened) => {
-                                reopened_matches(plan, reopened)
-                            }
-                            v4::AgentReopenOutcome::AgentFault(fault) => {
-                                fault.agent_id == plan.agent_id && !fault.code.is_empty()
-                            }
-                        }
+            let plans: Vec<_> = request
+                .request
+                .agents
+                .iter()
+                .map(|plan| (plan.agent_id.as_str(), plan.conversation_id.0.as_ref()))
+                .collect();
+            let outcomes: Vec<_> = response
+                .receipt
+                .agents
+                .iter()
+                .map(|outcome| match outcome {
+                    v4::AgentReopenOutcome::Reopened(reopened) => (
+                        reopened.agent_id.as_str(),
+                        HostedReopenOutcome::Reopened(reopened.conversation_id.0.as_ref()),
+                    ),
+                    v4::AgentReopenOutcome::AgentFault(fault) => (
+                        fault.agent_id.as_str(),
+                        HostedReopenOutcome::Fault(&fault.code),
+                    ),
                 })
+                .collect();
+            hosted_reopen_batch_matches(&plans, &outcomes)
         }
         (
             HostedMutation::PrepareResources(request),
@@ -200,16 +226,21 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 &request.request.resources,
                 &response.receipt.resources,
                 None,
-            ) && request.request.conversation_id == response.receipt.conversation_id
-                && validate_session(&response.receipt.conversation_id.0)
-                    .is_ok()
-                && !response.receipt.output_stream_id.is_nil()
+            ) && hosted_prepared_session_matches(
+                request.request.conversation_id.0.as_ref(),
+                response.receipt.conversation_id.0.as_ref(),
+                response.receipt.output_stream_id.as_bytes(),
+            )
         }
         (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {
             reopened_matches(&request.request.agent, &response.receipt.reopened)
         }
         (HostedMutation::Stop(request), HostedMutationReceipt::Stop(response)) => {
-            request.request.slot == response.receipt.slot && response.receipt.live_processes == 0
+            hosted_stop_receipt_matches(
+                request.request.slot.as_str(),
+                response.receipt.slot.as_str(),
+                response.receipt.live_processes,
+            )
         }
         (HostedMutation::InstallSkill(request), HostedMutationReceipt::InstallSkill(response)) => {
             response.receipt.installed.matches(&request.request.install)
@@ -222,37 +253,44 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
     }
 }
 
+// formal: blocked — std::path::Path provides the absolute path observation.
+// Uses hosted_transport_workspace_identity_matches, hosted_git_revision_id_valid
+// and hosted_transport_workspace_source_matches on the original fields.
+// formal: open — Join the exact Workspace identity, absolute path, commit and source observation.
 fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspace) -> bool {
-    workspace.workspace_id == plan.workspace_id
-        && workspace.name == plan.name
-        && std::path::Path::new(&workspace.path).is_absolute()
-        && hosted_git_revision_id_valid(workspace.resolved_commit.as_bytes())
-        && match &plan.source {
-            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => workspace
-                .source_commit
-                .as_deref()
-                .is_some_and(|commit| hosted_git_revision_id_valid(commit.as_bytes())),
-            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                workspace.source_commit.as_ref() == Some(commit)
-            }
-            _ => workspace.source_commit.is_none(),
+    let source = match &plan.source {
+        cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => HostedWorkspaceSource::Snapshot,
+        cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            HostedWorkspaceSource::PublicSnapshot(commit)
         }
+        cma_runtime_wire::workspace::WorkspaceSource::Init | cma_runtime_wire::workspace::WorkspaceSource::Clone { .. } => {
+            HostedWorkspaceSource::None
+        }
+    };
+    hosted_transport_workspace_identity_matches(
+        &plan.workspace_id, &plan.name, &workspace.workspace_id, &workspace.name,
+    ) && std::path::Path::new(&workspace.path).is_absolute()
+        && hosted_git_revision_id_valid(workspace.resolved_commit.as_bytes())
+        && hosted_transport_workspace_source_matches(source, workspace.source_commit.as_deref())
 }
 
+// formal: blocked — std::path::Path supplies absolute path and component suffix observations.
+// hosted_resource_slot_matches, hosted_resource_operation_matches and hosted_resource_base_matches
+// use the original identities and the verified Worktree branch observation.
+// formal: open — Join the exact resource paths, Agent slot, branch and Git base.
 fn resources_match(
     plan: &v4::AgentResourcePlan,
     resources: &v4::PreparedAgentResources,
     creation_operation: Option<&str>,
 ) -> bool {
-    resources.agent_id == plan.agent_id
+    hosted_resource_slot_matches(plan.agent_id.as_str(), resources.agent_id.as_str())
         && std::path::Path::new(&resources.worktree_path).is_absolute()
         && std::path::Path::new(&resources.home).is_absolute()
-        && worktree_branch_operation(&plan.worktree.name, &resources.branch)
-            .is_some_and(|operation| {
-                creation_operation.is_none_or(|expected| expected == operation)
-            })
-        && hosted_git_revision_id_valid(resources.base_commit.as_bytes())
-        && (!hosted_git_revision_id_valid(plan.base.as_bytes()) || resources.base_commit == plan.base)
+        && hosted_resource_operation_matches(
+            creation_operation,
+            worktree_branch_operation(&plan.worktree.name, &resources.branch),
+        )
+        && hosted_resource_base_matches(&plan.base, &resources.base_commit)
         && std::path::Path::new(&resources.worktree_path).ends_with(
             std::path::Path::new(&plan.worktree.workspace)
                 .join(".worktrees")
@@ -265,81 +303,77 @@ fn resources_match(
         )
 }
 
+// formal: core — Compare the original Agent and conversation with the reopened receipt. | hosted::control_correlation_policy::hosted_reopen_receipt_matches
 fn reopened_matches(plan: &v4::ReopenAgent, reopened: &v4::Reopened) -> bool {
-    plan.agent_id == reopened.agent_id && plan.conversation_id == reopened.conversation_id
+    hosted_reopen_receipt_matches(
+        plan.agent_id.as_str(),
+        reopened.agent_id.as_str(),
+        plan.conversation_id.0.as_ref(),
+        HostedReopenOutcome::Reopened(reopened.conversation_id.0.as_ref()),
+    )
 }
 
+// formal: open — Join exact operation and variant-specific reply validation before constructing the refusal.
 pub fn validate(request: &RequestFrame, response: &ResponseFrame) -> Result<(), WireValueError> {
     let correlated = match (request, response) {
         (RequestFrame::BrowserControl(request), ResponseFrame::BrowserControl(receipt)) => {
-            request.agent_id == receipt.agent_id
-                && request.boot_id == receipt.boot_id
-                && request
-                    .context_id
-                    .as_ref()
-                    .is_none_or(|value| *value == receipt.context_id)
-                && receipt.control.operation_id == request.operation_id
-                && uuid::Uuid::parse_str(&receipt.context_id).is_ok()
+            hosted_browser_receiver_matches(
+                request.agent_id.as_str(), &request.boot_id, receipt.agent_id.as_str(), &receipt.boot_id,
+            ) && hosted_browser_control_refs_match(
+                request.context_id.as_deref(), &receipt.context_id,
+                request.operation_id.as_deref(), receipt.control.operation_id.as_deref(),
+            ) && uuid::Uuid::parse_str(&receipt.context_id).is_ok()
                 && receipt.control.valid()
         }
         (RequestFrame::Browser(request), ResponseFrame::Browser(receipt)) => {
-            request.agent_id == receipt.agent_id
-                && request.boot_id == receipt.boot_id
-                && receipt.observation.valid()
-                && request.context_id.as_ref().is_none_or(|context| {
-                    receipt.observation.context_id.as_ref() == Some(context)
-                        || (receipt.observation.frame.is_none()
-                            && matches!(
-                                receipt.observation.state,
-                                cma_runtime_wire::browser::BrowserState::Paused
-                                    | cma_runtime_wire::browser::BrowserState::NotEnabled
-                                    | cma_runtime_wire::browser::BrowserState::Unsupported
-                            ))
-                })
+            hosted_browser_receiver_matches(
+                request.agent_id.as_str(), &request.boot_id, receipt.agent_id.as_str(), &receipt.boot_id,
+            ) && receipt.observation.valid()
+                && hosted_browser_observation_context_matches(
+                    request.context_id.as_deref(), receipt.observation.context_id.as_deref(),
+                    receipt.observation.state, receipt.observation.frame.is_some(),
+                )
         }
         (
             RequestFrame::UploadAgentAttachment(upload),
             ResponseFrame::UploadAgentAttachment(receipt),
         ) => receipt.validate_for(&upload.request).is_ok(),
         (RequestFrame::ListAgentFiles(request), ResponseFrame::ListAgentFiles(receipt)) => {
-            receipt.path == request.path
-                && receipt.entries.len() <= cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES
-                && receipt.entries.iter().all(|entry| {
-                    cma_runtime_wire::agent_filesystem::valid_path(&entry.path)
-                        && !entry.name.is_empty()
-                        && !entry.name.contains('/')
-                        && entry.name != "."
-                        && entry.name != ".."
-                        && entry.path
-                            == if request.path.is_empty() {
-                                entry.name.clone()
-                            } else {
-                                format!("{}/{}", request.path, entry.name)
-                            }
-                })
+            hosted_file_list_receipt_matches(
+                &request.path, &receipt.path, receipt.entries.len(), cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES,
+            ) && receipt.entries.iter().all(|entry| {
+                cma_runtime_wire::agent_filesystem::valid_path(&entry.path)
+                    && hosted_file_list_entry_matches(
+                        request.path.as_bytes(), entry.name.as_bytes(), entry.path.as_bytes(),
+                    )
+            })
         }
         (RequestFrame::ReadAgentFile(request), ResponseFrame::ReadAgentFile(receipt)) => {
-            receipt.path == request.path
-                && receipt.size_bytes <= request.max_bytes
+            file_read_receipt_matches(&request.path, &receipt.path, request.max_bytes, receipt.size_bytes)
                 && receipt.content().is_ok()
         }
         (RequestFrame::WriteAgentFile(request), ResponseFrame::WriteAgentFile(receipt)) => {
-            receipt.path == request.path
-                && receipt.size_bytes <= cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES
-                && valid_sha256(&receipt.sha256)
+            file_read_receipt_matches(
+                &request.path, &receipt.path, cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES, receipt.size_bytes,
+            ) && valid_sha256(&receipt.sha256)
                 && request.content().is_ok_and(|bytes| {
-                    receipt.size_bytes == bytes.len() as u64
-                        && receipt.sha256 == format!("{:x}", Sha256::digest(bytes))
+                    let decoded_size = bytes.len() as u64;
+                    hosted_file_write_size_matches(decoded_size, receipt.size_bytes)
+                        && hosted_receipt_digest_matches(
+                            &format!("{:x}", Sha256::digest(bytes)), &receipt.sha256,
+                        )
                 })
         }
         (RequestFrame::RenameAgentFile(request), ResponseFrame::RenameAgentFile(receipt)) => {
-            receipt.path == request.path && receipt.new_path == request.new_path
+            hosted_file_mutation_paths_match(
+                &request.path, &receipt.path, Some((&request.new_path, &receipt.new_path)),
+            )
         }
         (RequestFrame::DeleteAgentFile(request), ResponseFrame::DeleteAgentFile(receipt)) => {
-            receipt.path == request.path
+            hosted_file_mutation_paths_match(&request.path, &receipt.path, None)
         }
         (RequestFrame::CacheSkillArchive(request), ResponseFrame::CacheSkillArchive { sha256 }) => {
-            sha256 == &request.sha256
+            hosted_receipt_digest_matches(&request.sha256, sha256)
         }
         (RequestFrame::ToolProxyStatus(request), ResponseFrame::ToolProxyStatus(receipt)) => {
             receipt.validate_for(request).is_ok()
@@ -351,10 +385,12 @@ pub fn validate(request: &RequestFrame, response: &ResponseFrame) -> Result<(), 
             RequestFrame::PreparedAgentStatus(request),
             ResponseFrame::PreparedAgentStatus(receipt),
         ) => receipt.validate_for(request).is_ok(),
-        (RequestFrame::Resources, ResponseFrame::Resources(reading)) => reading
-            .stall_permille
-            .is_none_or(|permille| permille <= 1_000),
-        (_, ResponseFrame::Failure(failure)) => failure.operation == request.operation(),
+        (RequestFrame::Resources, ResponseFrame::Resources(reading)) => {
+            hosted_resource_stall_valid(reading.stall_permille)
+        }
+        (_, ResponseFrame::Failure(failure)) => {
+            super::exchange_policy::exchange_reply_matches(request.operation(), Some(failure.operation))
+        }
         _ => false,
     };
     if correlated {

@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -261,3 +261,3 @@
+ ) -> bool {
+-    if plans.len() != replies.len() {
++    if plans.len() != replies.len() || plans.len() == 0 {
+         return false;

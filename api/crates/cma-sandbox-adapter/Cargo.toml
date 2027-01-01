@@ -1131,6 +1131,193 @@ items = [
     "startup_timing_policy::startup_cancelled",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render provider requests from the exact deployment and Sandbox inputs and preserve recorded identities."
+items = [
+    "hosted_deployment",
+    "hosted_deployment::DeploymentRef",
+    "hosted_deployment::DeploymentRef::image",
+    "hosted_deployment::DeploymentRef::upstream_base_url",
+    "hosted_deployment::DeploymentRef::upstream_wire_api",
+    "hosted_deployment::DeploymentRef::platform_base_url",
+    "hosted_deployment::DeploymentRef::default_timeout_seconds",
+    "hosted_deployment::DeploymentRef::render_runtime",
+    "hosted_deployment::DeploymentSpecRef",
+    "hosted_deployment::DeploymentSpecRef::sandbox_id",
+    "hosted_deployment::DeploymentSpecRef::capacity",
+    "hosted_deployment::DeploymentSpecRef::runtime_image",
+    "hosted_deployment::DeploymentSpecRef::environment",
+    "hosted_deployment::DeploymentSpecRef::reaches",
+    "hosted_deployment::DeploymentSpecRef::own_credential",
+    "hosted_deployment::DeploymentSpecRef::home_directory",
+    "hosted_deployment::DeploymentSpecRef::supervisor_program",
+    "hosted_deployment::DeploymentSpecRef::timeout_seconds",
+    "hosted_deployment::DeploymentSpecRef::created_by",
+    "hosted_deployment::DeploymentSpecRef::has_home_volume",
+    "hosted_deployment::DeploymentSpecRef::tool_proxy_url",
+    "hosted_deployment::DeploymentError",
+    "hosted_deployment::DeploymentError::Rejected",
+    "hosted_deployment::DeploymentError::Rejected::0",
+    "hosted_deployment::DeploymentError::Provider",
+    "hosted_deployment::DeploymentError::Provider::0",
+    "hosted_deployment::DeploymentError::Wire",
+    "hosted_deployment::DeploymentError::Wire::0",
+    "hosted_deployment::ProviderIdentity",
+    "hosted_deployment::SANDBOX_METADATA",
+    "hosted_deployment::CONTROL_PLANE_METADATA",
+    "hosted_deployment::SPEC_FINGERPRINT_METADATA",
+    "hosted_deployment::RUNTIME_GENERATION_METADATA",
+    "hosted_deployment::RUNTIME_IMAGE_METADATA",
+    "hosted_deployment::RUNTIME_CONTRACT_METADATA",
+    "hosted_deployment::MODEL_PROXY_BASE_URL",
+    "hosted_deployment::NYXID_PROXY_BASE_URL",
+    "hosted_deployment::PLACEHOLDER_CREDENTIAL",
+    "hosted_deployment::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES",
+    "hosted_deployment::image_sha256",
+    "hosted_deployment::scoped_model_base_url",
+    "hosted_deployment::validate_runtime_image",
+    "hosted_deployment::provider_request_fingerprint",
+    "hosted_deployment::provider_request_identity",
+    "hosted_deployment::provider_metadata_identity",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recover the exact recorded predecessor and render the admitted successor generation."
+items = [
+    "hosted_deployment_request",
+    "hosted_deployment_request::JOURNAL_RECOVERY",
+    "hosted_deployment_request::retained_predecessor_for_digest",
+    "hosted_deployment_request::retained_startup_policy_successor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the immutable image reference, generation and resource limits used during deployment."
+items = [
+    "deployment_policy",
+    "deployment_policy::ImageReference",
+    "deployment_policy::ImageReference::MissingDigest",
+    "deployment_policy::ImageReference::Invalid",
+    "deployment_policy::ImageReference::Valid",
+    "deployment_policy::oci_name_byte",
+    "deployment_policy::oci_name_edge",
+    "deployment_policy::oci_digest_byte",
+    "deployment_policy::oci_reference_valid",
+    "deployment_policy::image_reference",
+    "deployment_policy::positive_generation",
+    "deployment_policy::positive_capacity",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Hosted provider route inputs and the original Codex restart and stop evidence."
+items = [
+    "hosted_backend_policy",
+    "hosted_backend_policy::MutationStamp",
+    "hosted_backend_policy::MutationStamp::fence",
+    "hosted_backend_policy::MutationStamp::operation",
+    "hosted_backend_policy::MutationStamp::slot",
+    "hosted_backend_policy::restart_receipt",
+    "hosted_backend_policy::stop_receipt",
+    "hosted_backend_policy::scoped_home_routes_missing",
+    "hosted_backend_policy::funded_deadline",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Correlate Hosted provider receipts with the original control request."
+items = [
+    "hosted_control_correlation",
+    "hosted_control_correlation::validate_mutation_home",
+    "hosted_control_correlation::validate_mutation",
+    "hosted_control_correlation::prepared_install_evidence_matches",
+    "hosted_control_correlation::prepared_install_sha256",
+    "hosted_control_correlation::validate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the exact field, order and limit decisions for Hosted provider receipts."
+items = [
+    "hosted_control_correlation_policy",
+    "hosted_control_correlation_policy::file_read_receipt_matches",
+    "hosted_control_correlation_policy::hosted_mutation_receipt_matches",
+    "hosted_control_correlation_policy::prepared_slot_workspace_matches",
+    "hosted_control_correlation_policy::hosted_reopen_outcome_matches",
+    "hosted_control_correlation_policy::hosted_stop_receipt_matches",
+    "hosted_control_correlation_policy::hosted_reopen_receipt_matches",
+    "hosted_control_correlation_policy::hosted_transport_workspace_identity_matches",
+    "hosted_control_correlation_policy::hosted_transport_workspace_source_matches",
+    "hosted_control_correlation_policy::hosted_resource_slot_matches",
+    "hosted_control_correlation_policy::hosted_resource_operation_matches",
+    "hosted_control_correlation_policy::hosted_resource_base_matches",
+    "hosted_control_correlation_policy::hosted_file_mutation_paths_match",
+    "hosted_control_correlation_policy::hosted_file_list_receipt_matches",
+    "hosted_control_correlation_policy::hosted_file_list_entry_matches",
+    "hosted_control_correlation_policy::hosted_file_write_size_matches",
+    "hosted_control_correlation_policy::hosted_receipt_digest_matches",
+    "hosted_control_correlation_policy::hosted_browser_receiver_matches",
+    "hosted_control_correlation_policy::hosted_browser_control_refs_match",
+    "hosted_control_correlation_policy::hosted_browser_observation_context_matches",
+    "hosted_control_correlation_policy::hosted_resource_stall_valid",
+    "hosted_control_correlation_policy::hosted_reopen_batch_matches",
+    "hosted_control_correlation_policy::hosted_prepared_session_matches",
+    "hosted_control_correlation_policy::HostedReopenOutcome",
+    "hosted_control_correlation_policy::HostedReopenOutcome::Reopened",
+    "hosted_control_correlation_policy::HostedReopenOutcome::Reopened::0",
+    "hosted_control_correlation_policy::HostedReopenOutcome::Fault",
+    "hosted_control_correlation_policy::HostedReopenOutcome::Fault::0",
+    "hosted_control_correlation_policy::HostedWorkspaceSource",
+    "hosted_control_correlation_policy::HostedWorkspaceSource::PublicSnapshot",
+    "hosted_control_correlation_policy::HostedWorkspaceSource::PublicSnapshot::0",
+    "hosted_control_correlation_policy::HostedWorkspaceSource::Snapshot",
+    "hosted_control_correlation_policy::HostedWorkspaceSource::None",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the original managed model route and classify reserved and malformed environment entries."
+items = [
+    "deployment_route_policy",
+    "deployment_route_policy::ModelRoute",
+    "deployment_route_policy::ModelRoute::Keep",
+    "deployment_route_policy::ModelRoute::Public",
+    "deployment_route_policy::ModelRoute::Private",
+    "deployment_route_policy::EnvironmentEntry",
+    "deployment_route_policy::EnvironmentEntry::Reserved",
+    "deployment_route_policy::EnvironmentEntry::Invalid",
+    "deployment_route_policy::EnvironmentEntry::Allowed",
+    "deployment_route_policy::model_route",
+    "deployment_route_policy::environment_entry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select original admitted release and provider startup compatibility inputs."
+items = [
+    "retained_deployment_policy",
+    "retained_deployment_policy::RetainedRoute",
+    "retained_deployment_policy::RetainedRoute::ObserveDigest",
+    "retained_deployment_policy::RetainedRoute::Exact",
+    "retained_deployment_policy::RetainedRoute::Historical",
+    "retained_deployment_policy::RetainedRoute::Refused",
+    "retained_deployment_policy::retained_request_route",
+    "retained_deployment_policy::retained_upgrade_ready",
+    "retained_deployment_policy::released_image_to_apply",
+    "retained_deployment_policy::historical_policy_order",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the exact retained provider labels and canonical positive generation."
+items = [
+    "deployment_metadata_policy",
+    "deployment_metadata_policy::metadata_text_valid",
+    "deployment_metadata_policy::metadata_generation",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

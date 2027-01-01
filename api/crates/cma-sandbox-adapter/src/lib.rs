@@ -242,3 +242,7 @@ pub use hosted::control_correlation as hosted_control_correlation;
 pub use hosted::backend_policy as hosted_backend_policy;
 
 pub use hosted::deployment_request as hosted_deployment_request;
+pub use hosted::control_correlation_policy as hosted_control_correlation_policy;
+pub use hosted::deployment_route_policy;
+pub use hosted::retained_deployment_policy;
+pub use hosted::deployment_metadata_policy;

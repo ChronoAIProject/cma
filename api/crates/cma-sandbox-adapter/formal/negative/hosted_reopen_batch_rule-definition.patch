@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -181,3 +181,3 @@
+ ) -> bool {
+-    valid == (plans.len() == replies.len()
++    !valid && plans.len() == 0 && replies.len() == 0 || valid == (plans.len() == replies.len()
+         && hosted_reopen_slots_unique(plans, plans.len() as int)

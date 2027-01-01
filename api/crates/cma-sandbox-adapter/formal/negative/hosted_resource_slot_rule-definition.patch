@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn hosted_resource_slot_rule(requested: &str, observed: &str, valid: bool) -> bool {
+-    valid == (requested@ == observed@)
++    valid ==> (requested@ == observed@)
+ }

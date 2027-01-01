@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -64,3 +64,3 @@
+     match recorded {
+-        Some(_) => None,
++        Some(_) => released,
+         None => released,

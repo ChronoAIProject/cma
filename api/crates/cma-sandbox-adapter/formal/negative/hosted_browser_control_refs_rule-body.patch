@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -225,3 +225,3 @@
+     (match context {
+-        Some(expected) => expected == observed_context,
++        Some(expected) => expected != observed_context,
+         None => true,

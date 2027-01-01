@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -154,3 +154,3 @@
+     let no_active_frame = !has_frame && (state is Paused || state is NotEnabled || state is Unsupported);
+-    valid == (same_context || no_active_frame)
++    valid ==> (same_context || no_active_frame)
+ }

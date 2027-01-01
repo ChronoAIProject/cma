@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -93,3 +93,3 @@
+ ) -> bool {
+-    valid == (requested@ == observed@
++    valid ==> (requested@ == observed@
+         && (destination is Some ==> (destination->0).0@ == (destination->0).1@))

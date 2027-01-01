@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -72,3 +72,3 @@
+ pub fn historical_policy_order() -> [Option<&'static str>; 3] {
+-    [None, Some("false"), Some("true")]
++    [None, Some("true"), Some("false")]
+ }

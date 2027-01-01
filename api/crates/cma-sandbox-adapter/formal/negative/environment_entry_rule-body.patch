@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -52,3 +52,3 @@
+     if already_present || name.starts_with(b"CHRONO_") || name.starts_with(b"NYXID_") {
+-        return EnvironmentEntry::Reserved;
++        return EnvironmentEntry::Invalid;
+     }

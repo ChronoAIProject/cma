@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -148,3 +148,3 @@
+         && match destination {
+-            Some((expected, actual)) => expected == actual,
++            Some((expected, actual)) => expected != actual,
+             None => true,

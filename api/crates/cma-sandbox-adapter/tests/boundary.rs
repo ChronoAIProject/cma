@@ -1145,3 +1145,15 @@ mod deployment_policy;
 
 #[path = "boundary/backend_policy.rs"]
 mod backend_policy;
+
+#[path = "boundary/control_correlation_policy.rs"]
+mod control_correlation_policy;
+
+#[path = "boundary/deployment_route_policy.rs"]
+mod deployment_route_policy;
+
+#[path = "boundary/retained_deployment_policy.rs"]
+mod retained_deployment_policy;
+
+#[path = "boundary/deployment_metadata_policy.rs"]
+mod deployment_metadata_policy;

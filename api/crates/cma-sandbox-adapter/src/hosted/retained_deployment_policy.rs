@@ -1,0 +1,74 @@
+use cma_runtime_wire::valid_home_identity;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("retained_deployment_policy_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedRoute {
+    ObserveDigest,
+    Exact,
+    Historical,
+    Refused,
+}
+
+/// Preserve the current request first, with historical fallback only when
+/// it is permitted by the recorded contract.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures retained_request_route_rule(recorded, observed_contract, current_contract, digest, expected, route)))]
+pub fn retained_request_route(
+    recorded: Option<&str>, observed_contract: &str, current_contract: &str,
+    digest: Option<&str>, expected: &str,
+) -> RetainedRoute {
+    let current = (observed_contract == "3" || observed_contract == current_contract)
+        && match recorded {
+            None => true,
+            Some(recorded) => recorded == observed_contract,
+        };
+    if current {
+        match digest {
+            None => return RetainedRoute::ObserveDigest,
+            Some(actual) if actual == expected => return RetainedRoute::Exact,
+            Some(_) => {}
+        }
+    }
+    match recorded {
+        None | Some("3") => RetainedRoute::Historical,
+        Some(_) => RetainedRoute::Refused,
+    }
+}
+
+/// Validate the real retained generation, Home identity and both recorded
+/// generation strings together before changing provider fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_upgrade_ready_rule(previous, next, volume_count, home, environment_generation, metadata_generation, valid)))]
+pub fn retained_upgrade_ready(
+    previous: u64, next: u64, volume_count: usize, home: Option<&str>,
+    environment_generation: Option<&str>, metadata_generation: Option<&str>,
+) -> bool {
+    if next <= previous || volume_count == 0 {
+        return false;
+    }
+    let Some(home) = home else { return false; };
+    valid_home_identity(home)
+        && match (environment_generation, metadata_generation) {
+            (None, None) => true,
+            (Some(environment), Some(metadata)) => environment == metadata,
+            _ => false,
+        }
+}
+
+/// A recorded image wins. Only a missing recorded image can borrow a release.
+#[cfg_attr(verus_keep_ghost, verus_spec(chosen => ensures released_image_to_apply_rule(recorded, released, chosen)))]
+pub fn released_image_to_apply<'a>(recorded: Option<&str>, released: Option<&'a str>) -> Option<&'a str> {
+    match recorded {
+        Some(_) => None,
+        None => released,
+    }
+}
+
+/// Select the original three retained policy representations in compatibility order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_policy_order_rule(result)))]
+pub fn historical_policy_order() -> [Option<&'static str>; 3] {
+    [None, Some("false"), Some("true")]
+}

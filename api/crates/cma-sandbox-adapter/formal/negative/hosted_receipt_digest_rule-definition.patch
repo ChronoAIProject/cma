@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -129,3 +129,3 @@
+ pub open spec fn hosted_receipt_digest_rule(computed: &str, observed: &str, valid: bool) -> bool {
+-    valid == (computed@ == observed@)
++    valid ==> (computed@ == observed@)
+ }

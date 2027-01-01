@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn metadata_text_valid(text: &str, bound: usize) -> bool {
+-    text.len() <= bound && identifier(text)
++    text.len() < bound && identifier(text)
+ }

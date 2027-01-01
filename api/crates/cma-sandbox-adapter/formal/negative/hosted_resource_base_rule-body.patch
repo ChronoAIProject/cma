@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -136,3 +136,3 @@
+     }
+-    valid
++    !valid
+ }

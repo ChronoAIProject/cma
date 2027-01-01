@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -57,3 +57,3 @@
+         HostedWorkspaceSource::PublicSnapshot(requested) =>
+-            valid == (observed is Some && requested@ == observed->0@),
++            valid ==> (observed is Some && requested@ == observed->0@),
+         HostedWorkspaceSource::Snapshot => match observed {

@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    id == observed_id && name == observed_name
++    id == observed_id || name == observed_name
+ }

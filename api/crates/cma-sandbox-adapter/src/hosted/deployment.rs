@@ -24,6 +24,8 @@ pub const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
 pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
 pub use super::provider_identity::ProviderIdentity;
+use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
+use super::deployment_metadata_policy::{metadata_text_valid, metadata_generation};
 
 /// Borrow the public deployment configuration without moving caller ownership.
 pub struct DeploymentRef<'a> {
@@ -162,18 +164,15 @@ impl DeploymentRef<'_> {
             env.insert("CHRONO_TOOL_PROXY_URL".into(), endpoint.clone());
         }
         for (name, value) in spec.environment {
-            if env.contains_key(name) || name.starts_with("CHRONO_") || name.starts_with("NYXID_") {
-                return Err(DeploymentError::Rejected(format!(
+            match environment_entry(env.contains_key(name), name.as_bytes(), value.as_bytes()) {
+                EnvironmentEntry::Reserved => return Err(DeploymentError::Rejected(format!(
                     "sandbox environment may not override reserved variable {name}"
-                )).into());
-            }
-            if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0')
-            {
-                return Err(DeploymentError::Rejected(format!(
+                )).into()),
+                EnvironmentEntry::Invalid => return Err(DeploymentError::Rejected(format!(
                     "sandbox environment variable {name:?} is invalid"
-                )).into());
+                )).into()),
+                EnvironmentEntry::Allowed => { env.insert(name.clone(), value.clone()); }
             }
-            env.insert(name.clone(), value.clone());
         }
 
         let mut metadata = BTreeMap::from([
@@ -230,23 +229,10 @@ pub fn scoped_model_base_url(
     ) else {
         return configured.to_owned();
     };
-    if upstream.origin() != platform.origin()
-        || !matches!(
-            upstream.path(),
-            "/api/v1/proxy/s/chrono-llm" | "/api/v1/proxy/s/chrono-llm-public"
-        )
-    {
-        return configured.to_owned();
-    }
-    // Service scope is pinned with a Sandbox's credential. Older homes
-    // must still revive with their original LLM route after the deployment
-    // default switches to the public service. Prefer public for new scopes.
-    let service = if reaches.iter().any(|service| service == "chrono-llm-public") {
-        "chrono-llm-public"
-    } else if reaches.iter().any(|service| service == "chrono-llm") {
-        "chrono-llm"
-    } else {
-        return configured.to_owned();
+    let service = match model_route(upstream.origin() == platform.origin(), upstream.path(), reaches) {
+        ModelRoute::Public => "chrono-llm-public",
+        ModelRoute::Private => "chrono-llm",
+        ModelRoute::Keep => return configured.to_owned(),
     };
     upstream.set_path(&format!("/api/v1/proxy/s/{service}"));
     upstream.to_string()
@@ -336,9 +322,7 @@ pub fn provider_metadata_identity(
     metadata: &BTreeMap<String, String>,
 ) -> DeploymentResult<ProviderIdentity> {
     let sandbox_id = required_metadata(metadata, SANDBOX_METADATA, "sandbox identity")?;
-    if sandbox_id.trim() != sandbox_id
-        || sandbox_id.len() > 256
-        || sandbox_id.chars().any(char::is_control)
+    if !metadata_text_valid(sandbox_id, 256)
     {
         return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid sandbox identity".into(),
@@ -349,26 +333,21 @@ pub fn provider_metadata_identity(
         SPEC_FINGERPRINT_METADATA,
         "specification identity",
     )?;
-    if spec_fingerprint.len() != 43
-        || !spec_fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    if !cma_runtime_wire::valid_home_identity(spec_fingerprint)
     {
         return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid specification identity".into(),
         ));
     }
     let image = required_metadata(metadata, RUNTIME_IMAGE_METADATA, "image identity")?;
-    if !sha256_fingerprint(image) {
+    if !cma_runtime_wire::valid_home_identity(image) {
         return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid image identity".into(),
         ));
     }
     let runtime_contract =
         required_metadata(metadata, RUNTIME_CONTRACT_METADATA, "runtime contract")?;
-    if runtime_contract.trim() != runtime_contract
-        || runtime_contract.len() > 64
-        || runtime_contract.chars().any(char::is_control)
+    if !metadata_text_valid(runtime_contract, 64)
     {
         return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid runtime contract".into(),
@@ -385,15 +364,9 @@ pub fn provider_metadata_identity(
 
 fn required_generation(metadata: &BTreeMap<String, String>) -> DeploymentResult<u64> {
     let value = required_metadata(metadata, RUNTIME_GENERATION_METADATA, "runtime generation")?;
-    let generation = value.parse::<u64>().map_err(|_| {
+    metadata_generation(value.as_bytes()).ok_or_else(|| {
         DeploymentError::Rejected("provider runtime generation is not canonical".into())
-    })?;
-    if generation == 0 || generation.to_string() != *value {
-        return Err(DeploymentError::Rejected(
-            "provider runtime generation is not canonical".into(),
-        ));
-    }
-    Ok(generation)
+    })
 }
 
 fn required_metadata<'a>(
@@ -403,15 +376,8 @@ fn required_metadata<'a>(
 ) -> DeploymentResult<&'a String> {
     metadata
         .get(name)
-        .filter(|value| !value.trim().is_empty())
+        .filter(|value| cma_runtime_wire::has_non_whitespace(value))
         .ok_or_else(|| DeploymentError::Rejected(format!("provider sandbox has no {description}")))
-}
-
-fn sha256_fingerprint(value: &str) -> bool {
-    value.len() == 43
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn hash_strings(digest: &mut Sha256, values: &[String]) {
@@ -439,10 +405,7 @@ fn hash_length(digest: &mut Sha256, length: usize) {
 }
 
 fn validate_spec(spec: &DeploymentSpecRef<'_>) -> DeploymentResult<()> {
-    if spec.sandbox_id.trim().is_empty()
-        || spec.sandbox_id.trim() != spec.sandbox_id
-        || spec.sandbox_id.len() > 256
-        || spec.sandbox_id.chars().any(char::is_control)
+    if !metadata_text_valid(spec.sandbox_id, 256)
     {
         return Err(DeploymentError::Rejected("sandbox id is invalid".into()));
     }

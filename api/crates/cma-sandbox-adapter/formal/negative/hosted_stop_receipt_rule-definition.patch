@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    valid == (requested@ == observed@ && live_processes == 0)
++    valid ==> (requested@ == observed@ && live_processes == 0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy_spec.rs
++++ b/src/hosted/retained_deployment_policy_spec.rs
+@@ -41,3 +41,3 @@
+     &&& result@[0] is None
+-    &&& result@[1] is Some && result@[1]->0@ == "false"@
++    &&& result@[1] is Some
+     &&& result@[2] is Some && result@[2]->0@ == "true"@

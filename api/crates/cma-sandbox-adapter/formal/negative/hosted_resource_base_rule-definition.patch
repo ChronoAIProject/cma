@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -80,3 +80,3 @@
+     hosted_git_revision_id_rule(requested.spec_bytes(), requested_object)
+-        && valid == (requested_object ==> requested@ == observed@)
++        && (valid ==> (requested_object ==> requested@ == observed@))
+ }

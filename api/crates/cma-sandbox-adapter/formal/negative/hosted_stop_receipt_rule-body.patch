@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -69,3 +69,3 @@
+ pub fn hosted_stop_receipt_matches(requested: &str, observed: &str, live_processes: u32) -> bool {
+-    requested == observed && live_processes == 0
++    requested == observed && live_processes <= 1
+ }

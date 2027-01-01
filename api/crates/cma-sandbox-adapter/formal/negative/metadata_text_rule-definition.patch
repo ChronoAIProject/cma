@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn metadata_text_rule(text: &str, bound: usize, valid: bool) -> bool {
+-    valid <==> (text.spec_bytes().len() <= bound && provider_finality_identifier_rule(text@))
++    valid ==> (text.spec_bytes().len() <= bound && provider_finality_identifier_rule(text@))
+ }

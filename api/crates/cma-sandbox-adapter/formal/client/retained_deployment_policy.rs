@@ -1,0 +1,31 @@
+use cma_sandbox_adapter::retained_deployment_policy::*;
+use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+pub fn check_retained_request_route() {
+    let first = retained_request_route(None, "4", "4", None, "stored");
+    let failed = retained_request_route(Some("4"), "4", "4", Some("other"), "stored");
+    assert(first == RetainedRoute::ObserveDigest && failed == RetainedRoute::Refused); // checks retained_request_route_rule with check_retained_request_route in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
+}
+
+pub fn check_retained_upgrade_ready(home: &str)
+    requires cma_runtime_wire::runtime_status::home_identity_rule(home.spec_bytes()),
+{
+    let ready = retained_upgrade_ready(1, 2, 1, Some(home), Some("1"), Some("1"));
+    let same = retained_upgrade_ready(1, 1, 1, Some(home), Some("1"), Some("1"));
+    let missing = retained_upgrade_ready(1, 2, 1, None, Some("1"), Some("1"));
+    assert(ready && !same && !missing); // checks retained_upgrade_ready_rule with check_retained_upgrade_ready in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
+}
+
+pub fn check_released_image_to_apply() {
+    let missing = released_image_to_apply(None, Some("release"));
+    let present = released_image_to_apply(Some("recorded"), Some("release"));
+    assert(missing == Some("release") && present is None); // checks released_image_to_apply_rule with check_released_image_to_apply in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
+}
+
+pub fn check_historical_policy_order() {
+    let ordered = historical_policy_order();
+    assert(ordered[0] is None && ordered[1] == Some("false") && ordered[2] == Some("true")); // checks historical_policy_order_rule with check_historical_policy_order in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
+}
+}

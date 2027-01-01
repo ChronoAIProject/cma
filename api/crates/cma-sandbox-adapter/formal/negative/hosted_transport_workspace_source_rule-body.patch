@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -97,3 +97,3 @@
+     match (source, observed) {
+-        (HostedWorkspaceSource::PublicSnapshot(requested), Some(actual)) => requested == actual,
++        (HostedWorkspaceSource::PublicSnapshot(requested), Some(actual)) => requested != actual,
+         (HostedWorkspaceSource::Snapshot, Some(actual)) =>

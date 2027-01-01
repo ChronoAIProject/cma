@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -31,3 +31,3 @@
+         if service == "chrono-llm-public" {
+-            return ModelRoute::Public;
++            return ModelRoute::Private;
+         }

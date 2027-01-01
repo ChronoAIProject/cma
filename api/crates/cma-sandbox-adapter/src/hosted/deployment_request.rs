@@ -2,6 +2,7 @@
 use crate::provider_model::ProviderSandboxRequest;
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
+use super::retained_deployment_policy::{historical_policy_order, retained_request_route, retained_upgrade_ready, RetainedRoute};
 use super::deployment::{
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     DeploymentError, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA,
@@ -19,16 +20,21 @@ pub fn retained_predecessor_for_digest(
         digest: &str,
     ) -> Result<ProviderSandboxRequest, DeploymentError> {
         let identity = provider_request_identity(request)?;
-        if matches!(
-            identity.runtime_contract.as_str(),
-            HISTORICAL_RUNTIME_CONTRACT | RUNTIME_CONTRACT_VERSION
-        ) && recorded_contract.is_none_or(|contract| contract == identity.runtime_contract)
-            && provider_request_digest(request)? == digest
-        {
+        let decide = |observed_digest| retained_request_route(
+            recorded_contract, &identity.runtime_contract, RUNTIME_CONTRACT_VERSION, observed_digest, digest,
+        );
+        let initial = decide(None);
+        let route = if initial == RetainedRoute::ObserveDigest {
+            let actual_digest = provider_request_digest(request)?;
+            decide(Some(&actual_digest))
+        } else {
+            initial
+        };
+        if route == RetainedRoute::Exact {
             return Ok(request.clone());
         }
 
-        if recorded_contract.is_none_or(|contract| contract == HISTORICAL_RUNTIME_CONTRACT) {
+        if route == RetainedRoute::Historical {
             let mut historical = request.clone();
             historical.metadata.insert(
                 RUNTIME_CONTRACT_METADATA.into(),
@@ -37,7 +43,7 @@ pub fn retained_predecessor_for_digest(
             historical
                 .env
                 .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
-            for policy in [None, Some("false"), Some("true")] {
+            for policy in historical_policy_order() {
                 match policy {
                     Some(policy) => historical
                         .env
@@ -67,14 +73,12 @@ pub fn retained_startup_policy_successor(
         validate_runtime_image(&request.image.uri)?;
         validate_runtime_image(image)?;
         let predecessor = provider_request_identity(request)?;
-        if generation <= predecessor.generation
-            || request.volumes.is_empty()
-            || request
-                .metadata
-                .get("cma/home-identity")
-                .is_none_or(|identity| !cma_runtime_wire::valid_home_identity(identity))
-            || request.env.get(RUNTIME_GENERATION) != request.metadata.get(RUNTIME_GENERATION_METADATA)
-        {
+        if !retained_upgrade_ready(
+            predecessor.generation, generation, request.volumes.len(),
+            request.metadata.get("cma/home-identity").map(String::as_str),
+            request.env.get(RUNTIME_GENERATION).map(String::as_str),
+            request.metadata.get(RUNTIME_GENERATION_METADATA).map(String::as_str),
+        ) {
             return Err(DeploymentError::Rejected(
                 "retained startup policy requires an exact home and a reserved successor generation"
                     .into(),
@@ -137,13 +141,16 @@ const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 
 impl RuntimeProvisionRequest {
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
-        match (&self.spec.runtime_image, &self.released) {
-            (None, Some(released)) => {
+        let image = cma_sandbox_adapter::retained_deployment_policy::released_image_to_apply(
+            self.spec.runtime_image.as_deref(), self.released.as_ref().map(|released| released.agent.as_str()),
+        );
+        match image {
+            Some(image) => {
                 let mut spec = self.spec.clone();
-                spec.runtime_image = Some(released.agent.clone());
+                spec.runtime_image = Some(image.to_owned());
                 Cow::Owned(spec)
             }
-            _ => Cow::Borrowed(&self.spec),
+            None => Cow::Borrowed(&self.spec),
         }
     }
 }

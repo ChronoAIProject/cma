@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn prepared_slot_workspace_rule(workspace: &str, retained: &str, result: bool) -> bool {
+-    result == (workspace@ == retained@)
++    result ==> (workspace@ == retained@)
+ }

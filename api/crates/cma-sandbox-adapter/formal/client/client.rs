@@ -690,3 +690,7 @@ mod startup_timing;
 
 mod deployment_policy;
 mod backend_policy;
+mod control_correlation_policy;
+mod deployment_route_policy;
+mod retained_deployment_policy;
+mod deployment_metadata_policy;

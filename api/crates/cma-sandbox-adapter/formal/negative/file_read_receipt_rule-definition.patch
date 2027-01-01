@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    result == (requested_path@ == returned_path@ && returned_bytes <= maximum_bytes)
++    result ==> (requested_path@ == returned_path@ && returned_bytes <= maximum_bytes)
+ }

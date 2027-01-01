@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    result == (expected_fence == actual_fence && expected_id@ == actual_id@)
++    result ==> (expected_fence == actual_fence && expected_id@ == actual_id@)
+ }
