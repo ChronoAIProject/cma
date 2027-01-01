@@ -3,8 +3,9 @@ use crate::ingress_budget::{
     AdmittedWatchSender, AllocationPlan, ClassBounds, IngressBudget, IngressClass,
     IngressOwnershipPolicy,
 };
-use crate::conversation_output::{
-    ConversationInput, ConversationInputSender, ConversationSendOutcome,
+use crate::conversation::ConversationInput;
+use crate::conversation_channel::{
+    ConversationInputSender, ConversationSendOutcome,
     ConversationSettingsSupport,
 };
 use std::{sync::Arc, time::Duration};

@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admission_rules.rs
++++ b/src/ingress_budget/admission_rules.rs
+@@ -38,3 +38,3 @@
+     let next = active.checked_add(1)?;
+-    if next <= maximum {
++    if next < maximum {
+         Some(next)

@@ -1,0 +1,7 @@
+--- a/src/runtime_output_rules.rs
++++ b/src/runtime_output_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn ack_identity_fits(stream_bytes: usize, conversation_bytes: usize, payload_id_bytes: usize) -> bool {
+-    stream_bytes <= 36 && conversation_bytes <= 1024 && payload_id_bytes <= 64
++    stream_bytes <= 36 && conversation_bytes <= 1024 && payload_id_bytes < 64
+ }

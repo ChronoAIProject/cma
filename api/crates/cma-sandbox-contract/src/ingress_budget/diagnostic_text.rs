@@ -64,3 +64,12 @@ pub fn add_text_bytes(current: usize, chunk: usize) -> Option<usize> {
 pub fn text_chunk_fits(length: usize, capacity: usize, chunk: usize) -> bool {
     length <= capacity && chunk <= capacity - length
 }
+
+// Rule — Return the exact formatted diagnostic or an empty string if formatting refused it.
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures diagnostic_or_empty_rule(&formatted, &text)))]
+pub fn diagnostic_or_empty<Error>(formatted: Result<String, Error>) -> String {
+    match formatted {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    }
+}

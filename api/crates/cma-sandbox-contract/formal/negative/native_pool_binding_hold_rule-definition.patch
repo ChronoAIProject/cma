@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error_spec.rs
++++ b/src/error/adapter_error_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_pool_binding_hold_rule(error: &AdapterError, result: bool) -> bool {
+-    result <==> (error is NativePoolConfigurationDrift || error is NativePoolDefinitionAbsent)
++    !(error is NativePoolDefinitionAbsent) ==> (result <==> error is NativePoolConfigurationDrift)
+ }

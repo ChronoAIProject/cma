@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admitted_error_spec.rs
++++ b/src/ingress_budget/admitted_error_spec.rs
+@@ -17,3 +17,3 @@
+     match error {
+-        AdmittedError::Adapter(owner) => result == Some(owner),
++        AdmittedError::Adapter(_) => true,
+         _ => result is None,

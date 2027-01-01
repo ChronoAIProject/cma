@@ -3,10 +3,16 @@
 use std::sync::RwLock;
 use tokio::sync::{watch, Notify};
 
+use super::watch_layout::{watch_backing_bytes, WatchLayout};
 use super::{
     AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, IngressWorkScope,
     ReservationBundle,
 };
+
+#[cfg(target_vendor = "apple")]
+const WATCH_LOCK_BACKING_BYTES: usize = 9 * size_of::<libc::pthread_mutex_t>();
+#[cfg(not(target_vendor = "apple"))]
+const WATCH_LOCK_BACKING_BYTES: usize = 0;
 
 #[derive(Debug)]
 pub struct AdmittedWatchSender<T: Copy> {
@@ -21,36 +27,25 @@ pub struct AdmittedWatchReceiver<T: Copy> {
 }
 
 impl<T: Copy> AdmittedWatchSender<T> {
+    // formal: core — Charge the original Tokio watch and reservation layouts before allocating. | Tokio and platform layouts | Pass the actual size and alignment values through the proved total. | ingress_budget::watch_layout::watch_backing_bytes
     pub fn allocation_plan() -> Result<AllocationPlan, AdmissionRefusal> {
-        if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "unsupported watch platform layout",
-            });
-        }
-        // Tokio 1.53.3 Shared<T>: RwLock<T>, state, two reference counters,
-        // eight receiver Notifies and one sender Notify. Include BigNotify's
-        // optional index, the Arc counters, per-field and tail/header padding.
-        // Rust 1.96.1 Apple Notify mutexes lazily box pthread_mutex_t. Initialize
-        // them before publishing handles so concurrent first use cannot race to
-        // allocate duplicate boxes. Linux's futex locks need no backing boxes.
-        #[cfg(target_vendor = "apple")]
-        let lock_backing = 9 * size_of::<libc::pthread_mutex_t>();
-        #[cfg(not(target_vendor = "apple"))]
-        let lock_backing = 0;
-        AllocationPlan::checked(
-            "watch backing storage",
-            &[
-                size_of::<RwLock<T>>(),
-                align_of::<RwLock<T>>() - 1,
-                9 * (size_of::<Notify>() + align_of::<Notify>() - 1),
-                6 * (size_of::<usize>() + align_of::<usize>() - 1),
-                align_of::<RwLock<T>>() + align_of::<Notify>(),
-                lock_backing,
-                size_of::<ReservationBundle>()
-                    + 2 * size_of::<usize>()
-                    + align_of::<ReservationBundle>(),
-            ],
-        )
+        // Tokio 1.53.3 Shared<T> includes eight receiver Notifies and one sender
+        // Notify. Apple Notify mutexes lazily box pthread_mutex_t; Linux is inline.
+        let bytes = watch_backing_bytes(
+            cfg!(any(target_os = "linux", target_vendor = "apple")),
+            WatchLayout {
+                value_size: size_of::<RwLock<T>>(),
+                value_align: align_of::<RwLock<T>>(),
+                notify_size: size_of::<Notify>(),
+                notify_align: align_of::<Notify>(),
+                word_size: size_of::<usize>(),
+                word_align: align_of::<usize>(),
+                lock_backing: WATCH_LOCK_BACKING_BYTES,
+                reservation_size: size_of::<ReservationBundle>(),
+                reservation_align: align_of::<ReservationBundle>(),
+            },
+        )?;
+        AllocationPlan::checked("watch backing storage", &[bytes])
     }
 
     pub fn channel(

@@ -13,24 +13,29 @@ pub mod agent_sandbox {
 pub mod agent_provider;
 pub mod assigned_home;
 pub mod binding_diagnostics;
+#[cfg(test)]
+mod allocation_probe;
+
 pub mod codex {
     pub mod connections;
     pub mod deliverable_output;
 }
-#[cfg(test)]
-mod allocation_probe;
-
 pub mod conversation;
 pub mod conversation_channel;
+pub mod conversation_delivery_rules;
 pub mod conversation_output;
-pub use conversation::ConversationInput;
-pub use conversation_observation::{ConversationMetadata, ConversationUsage};
+use conversation::ConversationInput;
+use conversation_observation::{ConversationMetadata, ConversationUsage};
 pub use conversation_output::ConversationUpdate;
-pub use cma_runtime_wire::prompt_identity::PromptIdentity;
-pub use error::{AdapterError, Result, RuntimeContractMismatch};
+use cma_runtime_wire::prompt_identity::PromptIdentity;
+use error::{AdapterError, Result};
+#[cfg(test)]
+use error::RuntimeContractMismatch;
 pub mod runtime_output;
 pub mod runtime_output_ack_error;
+pub mod runtime_output_rules;
 pub mod runtime_output_update;
+pub mod terminal_observation;
 pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;
 pub mod conversation_observation;

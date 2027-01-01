@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> (same_root && exact_attachment)
++    result ==> (same_root && exact_attachment)
+ }

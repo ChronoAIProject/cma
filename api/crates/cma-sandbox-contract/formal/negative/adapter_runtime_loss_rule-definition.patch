@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error_spec.rs
++++ b/src/error/adapter_error_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn adapter_runtime_loss_rule(error: &AdapterError, result: bool) -> bool {
+-    result <==> (error is Unavailable || error is RuntimeStartupHold)
++    result ==> (error is Unavailable || error is RuntimeStartupHold)
+ }

@@ -2,6 +2,9 @@
 
 use std::{fmt, ops::Deref, sync::Arc};
 
+use super::custody_rules::{
+    exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
+};
 use super::{
     custody::SharedCustody, AdmissionRefusal, AggregateReservation, AllocationPlan, IngressBudget,
 };
@@ -19,23 +22,31 @@ pub struct ReservationBundle {
 }
 
 impl ReservationBundle {
+    // formal: core — Observe the exact original root and any required attached owner in the existing order. | ingress_budget::custody_rules::required_custody
     pub(super) fn belongs_to(&self, root: &IngressBudget) -> bool {
-        Arc::ptr_eq(self.reservation.root.semaphore(), &root.0)
-            && root.3.as_ref().is_none_or(|expected| {
+        let same_root = Arc::ptr_eq(self.reservation.root.semaphore(), &root.0);
+        let required_match = if same_root {
+            root.3.as_ref().map(|expected| {
                 self.reservation
                     .attachment
                     .as_ref()
                     .is_some_and(|actual| SharedCustody::ptr_eq(actual, expected))
             })
+        } else {
+            None
+        };
+        required_custody(same_root, required_match)
     }
 
+    // formal: core — Observe the exact root and both slots without looking at attachments under a different root. | ingress_budget::custody_rules::exact_custody_domain
     pub(super) fn shares_custody_domain(&self, root: &IngressBudget) -> bool {
-        Arc::ptr_eq(self.reservation.root.semaphore(), &root.0)
-            && match (&self.reservation.attachment, &root.3) {
-                (None, None) => true,
-                (Some(actual), Some(expected)) => SharedCustody::ptr_eq(actual, expected),
-                _ => false,
-            }
+        let same_root = Arc::ptr_eq(self.reservation.root.semaphore(), &root.0);
+        let exact_attachment = same_root && match (&self.reservation.attachment, &root.3) {
+            (None, None) => true,
+            (Some(actual), Some(expected)) => SharedCustody::ptr_eq(actual, expected),
+            _ => false,
+        };
+        exact_custody_domain(same_root, exact_attachment)
     }
 
     pub(super) fn shares_root(&self, other: &Self) -> bool {
@@ -45,20 +56,28 @@ impl ReservationBundle {
         )
     }
 
+    // formal: core — Transfer only the live source slot selected by the exact original ownership rule. | ingress_budget::custody_rules::retained_custody_action
     pub(super) fn retain_attachment_from(&mut self, source: &Self) -> bool {
-        if !self.shares_root(source) {
-            return false;
-        }
-        match (
-            &mut self.reservation.attachment,
-            &source.reservation.attachment,
-        ) {
-            (Some(target), Some(source)) => SharedCustody::ptr_eq(target, source),
-            (target @ None, source) => {
-                *target = source.clone();
+        let same_root = self.shares_root(source);
+        let slots = if same_root {
+            match (&self.reservation.attachment, &source.reservation.attachment) {
+                (Some(target), Some(source)) => Attachments::Both {
+                    same: SharedCustody::ptr_eq(target, source),
+                },
+                (None, _) => Attachments::TargetMissing,
+                (Some(_), None) => Attachments::SourceMissing,
+            }
+        } else {
+            // The rule ignores attachment observations under a foreign root.
+            Attachments::SourceMissing
+        };
+        match retained_custody_action(same_root, slots) {
+            Retention::Refuse => false,
+            Retention::Keep => true,
+            Retention::Copy => {
+                self.reservation.attachment = source.reservation.attachment.clone();
                 true
             }
-            (Some(_), None) => true,
         }
     }
 
@@ -216,6 +235,7 @@ impl<T: ?Sized> SharedOwned<T> {
 }
 
 impl<T: ?Sized> Clone for SharedOwned<T> {
+    // formal: no decision — Clone the original payload Arc and original custody owner.
     fn clone(&self) -> Self {
         Self {
             value: self.value.clone(),
@@ -226,6 +246,7 @@ impl<T: ?Sized> Clone for SharedOwned<T> {
 
 impl<T: ?Sized> Deref for SharedOwned<T> {
     type Target = T;
+    // formal: no decision — Borrow the payload from the original live Arc.
     fn deref(&self) -> &T {
         &self.value
     }

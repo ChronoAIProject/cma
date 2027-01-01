@@ -61,72 +61,33 @@ impl From<AdmissionRefusal> for AdapterError {
     }
 }
 
-/// Admission refusal needs no heap storage. Runtime errors retain their owner
-/// through classification, cloning and the final caller's result lifetime.
-#[derive(Clone, Debug)]
-pub enum AdmittedError {
-    Refused(AdmissionRefusal),
-    Unavailable(&'static str),
-    Unsupported(&'static str),
-    Adapter(SharedOwned<AdapterError>),
-}
+/// Runtime errors keep the original counted payload through their final consumer.
+pub type AdmittedError = super::admitted_error::AdmittedError<SharedOwned<AdapterError>>;
 
-impl AdmittedError {
-    pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {
-        match self {
-            Self::Adapter(error) => error.belongs_to(policy),
-            Self::Refused(_) | Self::Unavailable(_) | Self::Unsupported(_) => true,
-        }
+impl super::admitted_error::AdmittedErrorOwner for SharedOwned<AdapterError> {
+    type Error = AdapterError;
+    type Policy = super::IngressOwnershipPolicy;
+
+    // formal: no decision — Borrow the same counted error through its strong owner.
+    fn error(&self) -> &AdapterError {
+        self
     }
 
-    pub fn as_adapter(&self) -> Option<&AdapterError> {
-        match self {
-            Self::Adapter(error) => Some(error),
-            Self::Refused(_) | Self::Unavailable(_) | Self::Unsupported(_) => None,
-        }
+    // formal: no decision — Apply the original counted owner's policy comparison.
+    fn belongs_to(&self, policy: &Self::Policy) -> bool {
+        self.belongs_to(policy)
     }
 
-    pub fn refusal(&self) -> Option<AdmissionRefusal> {
-        match self {
-            Self::Refused(refusal) => Some(*refusal),
-            Self::Adapter(_) | Self::Unavailable(_) | Self::Unsupported(_) => None,
-        }
-    }
-
-    pub fn requested_bytes(&self) -> usize {
-        match self {
-            Self::Refused(_) | Self::Unavailable(_) | Self::Unsupported(_) => 0,
-            Self::Adapter(error) => error.requested_bytes(),
-        }
-    }
-}
-
-impl From<AdmissionRefusal> for AdmittedError {
-    fn from(refusal: AdmissionRefusal) -> Self {
-        Self::Refused(refusal)
+    // formal: no decision — Read the original owner's reserved bytes.
+    fn requested_bytes(&self) -> usize {
+        self.requested_bytes()
     }
 }
 
 impl From<SharedOwned<AdapterError>> for AdmittedError {
+    // formal: no decision — Preserve the exact supplied counted owner.
     fn from(error: SharedOwned<AdapterError>) -> Self {
         Self::Adapter(error)
-    }
-}
-
-impl fmt::Display for AdmittedError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Refused(refusal) => refusal.fmt(f),
-            Self::Unavailable(detail) => write!(f, "runtime unavailable: {detail}"),
-            Self::Unsupported(detail) => write!(f, "runtime capability is not supported: {detail}"),
-            Self::Adapter(error) => fmt::Display::fmt(&**error, f),
-        }
-    }
-}
-
-impl std::error::Error for AdmittedError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.as_adapter().map(|error| error as _)
     }
 }
 

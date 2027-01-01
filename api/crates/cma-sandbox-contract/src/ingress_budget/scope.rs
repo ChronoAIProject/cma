@@ -2,15 +2,13 @@
 
 use std::{future::Future, ops::Deref, sync::Arc};
 
-use super::{custody::SharedCustody, ReservationBundle};
+use super::{custody::SharedCustody, custody_rules::exact_scope_transfer, ReservationBundle};
 
 #[cfg(test)]
 mod owned_future {
     use super::*;
 
-    mod tests {
-        include!("scope_future_tests.rs");
-    }
+    mod tests;
 }
 
 tokio::task_local! {
@@ -23,23 +21,27 @@ pub struct IngressWorkScope {
 }
 
 impl IngressWorkScope {
+    // formal: no decision — Initialize the payload once and retain its original scope.
     pub fn initialize_owned<T>(&self, initialize: impl FnOnce() -> T) -> OwnedWork<T> {
         OwnedWork {
             value: initialize(),
             scope: Some(self.clone()),
         }
     }
+    // formal: no decision — Read the original active task-local scope.
     pub fn current() -> Option<Self> {
         CURRENT.try_with(Clone::clone).ok()
     }
 
     /// Include this Arc and every overlapping child/result in the admitted plan.
+    // formal: no decision — Store the original reservation in its scope owner.
     pub fn new(storage: ReservationBundle) -> Self {
         Self {
             storage: SharedCustody::new(storage),
         }
     }
 
+    // formal: no decision — Read the original scope's reserved bytes.
     pub fn requested_bytes(&self) -> usize {
         self.storage.requested_bytes()
     }
@@ -132,7 +134,8 @@ pub struct OwnedWork<T> {
 
 impl OwnedWork<super::AdmittedError> {
     /// The error itself retains its source owner, independently of this scope.
-    pub fn into_admitted_error(self) -> super::AdmittedError {
+    // formal: no decision — Return the same admitted error with its separate original owner.
+    pub(crate) fn into_admitted_error(self) -> super::AdmittedError {
         self.value
     }
 }
@@ -141,22 +144,24 @@ impl<T> OwnedWork<T> {
     /// Return into the exact active scope that already retains this storage.
     /// Callers must keep escaping results in that scope's owned envelope. A
     /// shared process root alone is not sufficient custody for this transfer.
+    // formal: core — Observe both actual task-local owners and transfer only through the exact matching scope. | ingress_budget::custody_rules::exact_scope_transfer
     pub fn into_current(self) -> Result<T, Self> {
         let current = IngressWorkScope::current();
-        let permitted = match (&self.scope, &current) {
+        let observed = match (&self.scope, &current) {
             (Some(owner), Some(receiver)) => {
-                SharedCustody::ptr_eq(&owner.storage, &receiver.storage)
+                Some(SharedCustody::ptr_eq(&owner.storage, &receiver.storage))
             }
-            (None, None) => true,
-            _ => false,
+            (None, None) => Some(true),
+            _ => None,
         };
-        if permitted {
+        if exact_scope_transfer(observed) {
             Ok(self.value)
         } else {
             Err(self)
         }
     }
 
+    // formal: no decision — Retain the exact original scope when present.
     pub fn work_scope(&self) -> Option<IngressWorkScope> {
         self.scope.clone()
     }
@@ -243,6 +248,7 @@ impl<F: Future> OwnedWork<F> {
 
 impl<T> Deref for OwnedWork<T> {
     type Target = T;
+    // formal: no decision — Borrow the original scope-owned payload.
     fn deref(&self) -> &T {
         &self.value
     }

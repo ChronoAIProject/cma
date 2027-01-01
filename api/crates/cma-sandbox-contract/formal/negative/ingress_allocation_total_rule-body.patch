@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -57,3 +57,3 @@
+     }
+-    if total <= u32::MAX as usize {
++    if total < u32::MAX as usize {
+         Some(total)

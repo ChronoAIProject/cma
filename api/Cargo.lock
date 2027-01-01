@@ -1050,8 +1050,9 @@ dependencies = [
  "similar",
  "thiserror 2.0.21",
  "tokio",
- "tracking-allocator",
  "tracing",
+ "tracing-subscriber",
+ "tracking-allocator",
  "uuid",
 ]
 

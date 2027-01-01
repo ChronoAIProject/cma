@@ -1,4 +1,4 @@
-use super::diagnostic_text::{format_within_capacity, measure};
+use super::diagnostic_text::{diagnostic_or_empty, format_within_capacity, measure};
 use std::{fmt, future::Future};
 
 use super::{
@@ -150,11 +150,12 @@ pub fn make(
 /// An established outcome (including uncertain writes) cannot become a different
 /// category because its diagnostic was refused. Never fall back to remote text
 /// at a redaction boundary; an empty diagnostic preserves only the outcome.
+// formal: core — Route the original formatted diagnostic or the exact empty fallback. | Tokio task-local formatting | Call the original category constructor with the selected text. | ingress_budget::diagnostic_text::diagnostic_or_empty
 pub fn make_preserving_category(
     category: fn(String) -> AdapterError,
     detail: fmt::Arguments<'_>,
 ) -> AdapterError {
-    category(format_detail(detail).unwrap_or_default())
+    category(diagnostic_or_empty(format_detail(detail)))
 }
 
 /// Fixed runtime failures keep their category even when text cannot be admitted.

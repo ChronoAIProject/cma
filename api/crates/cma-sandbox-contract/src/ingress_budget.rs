@@ -7,6 +7,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 
 mod attachment;
+pub mod admission_rules;
+pub mod admitted_error;
 mod classes;
 pub type SharedComponentOwned<T> =
     component::SharedComponentOwned<T, IngressReservation>;
@@ -15,6 +17,7 @@ use scope_future::map_owned;
 
 pub mod component;
 pub mod custody;
+pub mod custody_rules;
 pub mod diagnostic_text;
 pub mod scope_future;
 pub mod diagnostic;
@@ -22,38 +25,12 @@ pub mod failure;
 pub mod observation;
 pub mod operation;
 pub mod ownership;
-#[path = "ingress_budget/root_storage.rs"]
-mod bootstrap_storage;
-
-pub mod root_storage {
-    use super::{sizing::shared_allocation_bytes, BudgetPolicy, Semaphore};
-
-    pub use super::bootstrap_storage::*;
-
-    // formal: core — Pass the actual root and platform lock layouts to checked storage accounting. | cma_sandbox_contract::ingress_budget::root_storage::Bootstrap::checked
-    pub(super) fn bootstrap() -> Bootstrap {
-        Bootstrap::checked(
-            shared_allocation_bytes::<Semaphore>(),
-            shared_allocation_bytes::<BudgetPolicy>(),
-            lazy_lock_bytes(),
-        )
-        .expect("fixed ingress root layouts fit in usize")
-    }
-
-    // The supported opt-in targets are checked by classes::storage_bytes.
-    // Rust 1.96.1 Apple mutexes allocate pthread backing lazily; Linux is inline.
-    // formal: no decision — Read the platform lock's layout allowance.
-    pub(super) fn lazy_lock_bytes() -> usize {
-        #[cfg(target_vendor = "apple")]
-        let bytes = size_of::<libc::pthread_mutex_t>();
-        #[cfg(not(target_vendor = "apple"))]
-        let bytes = 0;
-        bytes
-    }
-}
+pub mod root_storage;
 pub mod scope;
 pub mod sizing;
+pub mod sizing_rules;
 pub mod watch;
+pub mod watch_layout;
 
 pub use crate::conversation_channel::admitted::{
     AdmittedConversationChannel, AdmittedConversationInputReceiver,
@@ -101,11 +78,14 @@ impl IngressOwnershipPolicy {
     }
 
     /// Construct the opt-in policy with fixed, allocation-free refusals.
+    // formal: core — Apply the exact root gate before installing any class pools. | ingress_budget::admission_rules::policy_root_admitted
     pub fn new_admitted(
         root: IngressBudget,
         bounds: ClassBounds,
     ) -> Result<Self, AdmissionRefusal> {
-        if root.2.is_some() || root.3.is_some() || bounds.total_bytes() != root.1.capacity {
+        if !admission_rules::policy_root_admitted(
+            root.2.is_some(), root.3.is_some(), bounds.total_bytes(), root.1.capacity,
+        ) {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "class policy root",
             });

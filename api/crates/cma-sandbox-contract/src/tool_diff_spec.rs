@@ -5,7 +5,7 @@ pub open spec fn diff_char_boundary(input: Seq<u8>, end: int) -> bool {
 }
 
 pub open spec fn diff_append_rule(input: Seq<u8>, written: usize, plan: DiffAppend) -> bool {
-    let quota = max(0, 16384 - (written as int));
+    let quota = vstd::math::max(0, 16384 - (written as int));
     &&& plan.bytes <= input.len()
     &&& plan.bytes <= quota
     &&& diff_char_boundary(input, plan.bytes as int)

@@ -193,7 +193,7 @@ async fn admitted_open_refuses_a_subscription_from_another_attachment() {
             .unwrap(),
         )
         .unwrap()
-        .initialize(|| crate::ingress_budget::source_erasure::HostedPayload(NeverSubscription));
+        .initialize(|| crate::hosted::source_ownership::HostedPayload(NeverSubscription));
     let binding = AdmittedSubscriptionBinding::new(
         first.policy(),
         source.into(),

@@ -1,4 +1,4 @@
-use crate::ingress_budget::source_erasure::HostedPayload;
+use crate::hosted::source_ownership::HostedPayload;
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::hosted::acp::ingress::fixture::fixture;

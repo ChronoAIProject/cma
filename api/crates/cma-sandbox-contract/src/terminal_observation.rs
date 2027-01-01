@@ -132,7 +132,8 @@ impl Correlation {
         }
     }
 
-    pub(crate) fn retained_terminal(update: &ConversationUpdate) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn retained_terminal(update: &ConversationUpdate) -> Option<Self> {
         Self::terminal(update)
     }
 }
@@ -276,10 +277,10 @@ pub fn active() -> Option<&'static Observer> {
 #[cfg(test)]
 #[test]
 fn terminal_replay_requires_a_prompt_or_a_retained_source() {
-    use crate::{PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+    use agent_client_protocol_schema::v1::{PromptResponse, StopReason as TurnStopReason};
+    use crate::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
 
-    let terminal =
-        ConversationUpdate::TurnEnded(PromptResponse::new(crate::TurnStopReason::EndTurn));
+    let terminal = ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn));
     assert_eq!(Correlation::terminal(&terminal), None);
     let (ack, _receiver) = tokio::sync::mpsc::channel(1);
     let source = |stream: &str, cursor| RuntimeOutputSource {

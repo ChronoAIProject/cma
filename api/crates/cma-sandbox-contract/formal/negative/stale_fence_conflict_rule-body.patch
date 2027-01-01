@@ -1,0 +1,10 @@
+--- a/src/error/stale_fence.rs
++++ b/src/error/stale_fence.rs
+@@ -18,5 +18,6 @@
+ ) -> Option<u64> {
+     if status == HTTP_CONFLICT {
+-        read_fence()
++        let _ = read_fence();
++        Some(0)
+     } else {
+         None

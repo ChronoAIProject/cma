@@ -1,0 +1,9 @@
+--- a/src/error/stale_fence_spec.rs
++++ b/src/error/stale_fence_spec.rs
+@@ -14,5 +14,5 @@
+ ) -> bool {
+     if status == 409 {
+-        read_fence.ensures((), result)
++        read_fence.ensures((), result) || result == Some(0)
+     } else {
+         result is None

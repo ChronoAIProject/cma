@@ -1,0 +1,7 @@
+--- a/src/error/startup_equality_spec.rs
++++ b/src/error/startup_equality_spec.rs
+@@ -17,3 +17,3 @@
+     if class == other_class && consecutive == other_consecutive {
+-        same_probe.ensures((), result)
++        same_probe.ensures((), result) || result
+     } else {

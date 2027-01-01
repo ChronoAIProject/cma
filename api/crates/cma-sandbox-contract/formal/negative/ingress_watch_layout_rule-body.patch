@@ -1,0 +1,11 @@
+--- a/src/ingress_budget/watch_layout.rs
++++ b/src/ingress_budget/watch_layout.rs
+@@ -49,7 +49,7 @@
+     let custody = layout.reservation_size as u128
+         + 2 * layout.word_size as u128
+         + layout.reservation_align as u128;
+-    let bytes = value + notifies + counters + padding + layout.lock_backing as u128 + custody;
++    let bytes = value + notifies + counters + padding + custody;
+     if bytes > u32::MAX as u128 {
+         return Err(invalid);
+     }

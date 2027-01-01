@@ -43,10 +43,12 @@ impl RuntimeOutputUpdate {
         )
     }
 
+    // formal: no decision — Retain the supplied payload and its existing admission.
     pub fn from_admitted(update: crate::ingress_budget::SharedOwned<ConversationUpdate>) -> Self {
         Self(Storage::Admitted(update))
     }
 
+    // formal: no decision — Store the original payload and component reservation in their existing Arcs.
     pub fn accounted(
         update: ConversationUpdate,
         storage: crate::ingress_budget::IngressReservation,
@@ -59,6 +61,7 @@ impl RuntimeOutputUpdate {
 }
 
 impl From<Box<ConversationUpdate>> for RuntimeOutputUpdate {
+    // formal: no decision — Retain the supplied box without reallocating its payload.
     fn from(update: Box<ConversationUpdate>) -> Self {
         Self(Storage::Owned(update))
     }
@@ -78,6 +81,7 @@ impl Deref for RuntimeOutputUpdate {
 }
 
 impl fmt::Debug for RuntimeOutputUpdate {
+    // formal: no decision — Forward the borrowed original update to its formatter.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.deref().fmt(formatter)
     }

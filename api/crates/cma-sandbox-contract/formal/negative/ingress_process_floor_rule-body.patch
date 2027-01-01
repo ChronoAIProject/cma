@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -24,3 +24,3 @@
+     let reserved = metadata.checked_add(control)?.checked_add(transformation)?;
+-    if reserved < total {
++    if reserved <= total {
+         Some(metadata)

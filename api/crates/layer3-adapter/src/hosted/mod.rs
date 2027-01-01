@@ -3,6 +3,7 @@
 #[path = "acp_port.rs"]
 mod acp;
 pub use acp::ingress::conversation_bounds;
+mod source_ownership;
 #[path = "acp_context_refresh_caller.rs"]
 mod acp_context_refresh;
 mod acp_correlation {

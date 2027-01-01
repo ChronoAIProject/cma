@@ -218,3 +218,112 @@ async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal()
         AdapterError::Unavailable("after: original".into())
     );
 }
+
+#[test]
+fn adapter_failure_classifications_use_exact_error_variants_and_text() {
+    use cma_sandbox_contract::error::{AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+    let exact = AdapterError::NATIVE_HOME_IDENTITY_REFUSAL;
+    assert!(AdapterError::Rejected(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Unavailable(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Rejected(format!("{exact} ")).is_native_home_identity_refusal());
+
+    assert!(
+        AdapterError::NativePoolDefinitionAbsent { pool: false, template: true }
+            .is_native_pool_binding_hold()
+    );
+    assert!(AdapterError::NativePoolConfigurationDrift.is_native_pool_binding_hold());
+    assert!(!AdapterError::NativePoolBindingUidMismatch.is_native_pool_binding_hold());
+
+    assert!(AdapterError::Unavailable("runtime lost".into()).is_runtime_loss());
+    assert!(AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+        RuntimeStartupFailureClass::Terminated,
+        3,
+    )).is_runtime_loss());
+    assert!(!AdapterError::Rejected("runtime lost".into()).is_runtime_loss());
+    assert_eq!(
+        AdapterError::AtCapacity("original".into()).context("observed"),
+        AdapterError::AtCapacity("observed: original".into()),
+    );
+    assert_eq!(AdapterError::AccessRevoked.context("observed"), AdapterError::AccessRevoked);
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Unavailable("wire".into())),
+        AdapterError::Unavailable("wire".into()),
+    );
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Rejected("wire".into())),
+        AdapterError::Rejected("wire".into()),
+    );
+}
+
+#[test]
+fn conflict_reports_only_the_exact_decoded_fence() {
+    use cma_sandbox_contract::error::{stale_fence_from_conflict, AdapterError};
+    use http::StatusCode;
+
+    let fence = br#"{"code":"stale_fence","current_fence":29}"#;
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, fence),
+        Some(AdapterError::StaleFence { current_fence: 29 }),
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::UNPROCESSABLE_ENTITY, fence),
+        None,
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, b"invalid JSON"),
+        None,
+    );
+
+    let not_read = stale_fence_from_conflict(StatusCode::UNPROCESSABLE_ENTITY.as_u16(), || {
+        panic!("the non-conflict body must stay unread")
+    });
+    assert_eq!(not_read, None);
+}
+
+#[test]
+fn startup_failure_equality_checks_the_original_probe() {
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use cma_sandbox_contract::error::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    let probe = RuntimeStartupProbe {
+        runtime: RuntimeHandle("fixture-runtime".into()),
+        sandbox_id: "fixture-sandbox".into(),
+        generation: 2,
+        next_probe_at: tokio::time::Instant::now(),
+    };
+    let failure = RuntimeStartupFailure::new(RuntimeStartupFailureClass::Terminated, 3);
+    let registered = failure.clone().with_probe(probe.clone());
+    assert_eq!(registered, registered.clone());
+    assert_ne!(registered, failure);
+    assert_ne!(
+        registered,
+        failure.clone().with_probe(RuntimeStartupProbe {
+            next_probe_at: probe.next_probe_at + std::time::Duration::from_secs(1),
+            ..probe.clone()
+        }),
+    );
+    assert_ne!(
+        registered,
+        failure.with_probe(RuntimeStartupProbe { generation: 3, ..probe.clone() }),
+    );
+    assert_ne!(
+        registered,
+        RuntimeStartupFailure::new(RuntimeStartupFailureClass::OutOfMemory, 3).with_probe(probe),
+    );
+}
+
+#[test]
+fn metrics_adapter_errors_keep_the_category_and_diagnostic() {
+    use cma_sandbox_contract::error::AdapterError;
+    use cma_sandbox_contract::sandbox_metrics::MetricsExportError;
+
+    assert_eq!(
+        AdapterError::from(MetricsExportError::InvalidSelection),
+        AdapterError::Rejected("invalid bounded monitoring selection".into()),
+    );
+    assert_eq!(
+        AdapterError::from(MetricsExportError::InvalidResponse),
+        AdapterError::Unavailable("monitoring response is incomplete, ambiguous or invalid".into()),
+    );
+}

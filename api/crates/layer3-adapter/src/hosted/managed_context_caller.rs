@@ -1,6 +1,6 @@
 //! Existing supervisor file operations bound to one Agent's retained home.
 use super::acp::shared::Shared;
-use crate::ingress_budget::source_erasure::HostedOwned;
+use crate::hosted::source_ownership::HostedOwned;
 
 type HostedShared<T> = cma_sandbox_adapter::hosted_acp_shared::Shared<T, HostedOwned<T>>;
 use crate::ingress_budget::diagnostic::text;
