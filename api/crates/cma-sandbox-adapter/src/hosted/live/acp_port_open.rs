@@ -80,6 +80,7 @@ impl Bridge {
         .await
     }
 
+    // formal: blocked — Open the original legacy attachment with the caller’s relay policy. | WebSocket split and Tokio relay | Forward the subscription and reply-loss policy through Legacy with no ingress owner. | hosted::live::acp::ingress::compatibility_tests::independent_legacy_flags_preserve_rpc_errors_receipts_and_ack_order
     pub(in crate::hosted::live) async fn open_with_relay_policy(
         stream: Socket,
         expected_agent: &str,
@@ -112,6 +113,7 @@ impl Bridge {
             reason = "admitted transport composition is supplied by the transport package"
         )
     )]
+    // formal: blocked — Require a single ingress root before admitting attachment work. | Socket, subscription, refresh ownership and allocation plans | Check subscription and context owners before polling the socket, then reserve the work scope before handing settings to the admitted opener. | hosted::live::acp::output::component_tests::admitted_open_refuses_a_subscription_from_another_attachment
     pub(in crate::hosted::live) async fn open_admitted(
         stream: ingress::OwnedSocket,
         expected_agent: &str,
@@ -178,6 +180,7 @@ impl Bridge {
             .await
     }
 
+    // formal: blocked — Publish a bridge only after the original ready checks, handshake and output activation. | Typed workspace, native transport, quotas, Tokio tasks and provider RPCs | Retain ready and stream checks before constructing the bridge. Register cleanup before the handshake. Disarm only after identity custody and channel construction succeed. | hosted::live::acp::tests::output_tests::cancelling_open_closes_its_reader_and_relay_before_retained_output_can_stall
     async fn open_inner<M: channel::Mode>(
         stream: ingress::BridgeSocket,
         expected_agent: &str,

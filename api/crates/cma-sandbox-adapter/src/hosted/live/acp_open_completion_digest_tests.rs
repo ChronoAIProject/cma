@@ -168,3 +168,24 @@ fn isolated_digest_allocation_contract() {
     assert_eq!(probe.live(), 0);
     root.assert_idle();
 }
+
+#[test]
+fn canonical_binding_reorders_object_fields_but_keeps_the_workspace_and_server_order() {
+    let first = json!({"name":"alpha","headers":[{"value":"one","name":"test"}]});
+    let second = json!({"name":"beta","headers":[]});
+    let sorted = json!({"headers":[{"name":"test","value":"one"}],"name":"alpha"});
+    let (root, policy) = policy();
+    for owner in [None, Some(&policy)] {
+        let ordered = [first.clone(), second.clone()];
+        let digest = binding_digest_with_policy("/work", &ordered, owner).unwrap();
+        let same = binding_digest_with_policy("/work", &[sorted.clone(), second.clone()], owner)
+            .unwrap();
+        assert_eq!(&*digest, &*same);
+        let moved = binding_digest_with_policy("/other", &ordered, owner).unwrap();
+        assert_ne!(&*digest, &*moved);
+        let reversed = binding_digest_with_policy("/work", &[second.clone(), first.clone()], owner)
+            .unwrap();
+        assert_ne!(&*digest, &*reversed);
+    }
+    root.assert_idle();
+}

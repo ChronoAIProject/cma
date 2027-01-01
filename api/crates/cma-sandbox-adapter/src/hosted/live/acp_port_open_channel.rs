@@ -34,6 +34,7 @@ impl Mode for Legacy {
     type Channel = ConversationChannel;
     type Handle = Arc<Bridge>;
 
+    // formal: no decision — Put the original legacy bridge into its one shared transport handle.
     fn own(
         bridge: Bridge,
         _policy: Option<&IngressOwnershipPolicy>,
@@ -41,6 +42,7 @@ impl Mode for Legacy {
         Ok(Arc::new(bridge))
     }
 
+    // formal: blocked — Submit each legacy input to the bridge paired with its original relay. | Tokio input sender and mutable socket | Clone the same two live owners into the bounded writer and preserve its existing capacity. | hosted::live::acp::ingress::compatibility_tests::independent_legacy_flags_preserve_rpc_errors_receipts_and_ack_order
     async fn input(bridge: &Arc<Bridge>, updates: &UpdateRelay) -> crate::Result<Self::Input> {
         let writer = Arc::clone(bridge);
         let writer_updates = updates.clone();
@@ -52,6 +54,7 @@ impl Mode for Legacy {
         .with_settings_support(bridge.clone()))
     }
 
+    // formal: no decision — Carry the existing input and owned conversation ID into the legacy channel fields.
     fn finish(
         input: Self::Input,
         identity: String,
@@ -71,6 +74,7 @@ impl Mode for Admitted {
     type Channel = AdmittedConversationChannel;
     type Handle = SharedOwned<Bridge>;
 
+    // formal: blocked — Keep the shared bridge bound to its admitted attachment. | Shared allocation and ingress ownership | Refuse absent or foreign budget roots before reserving the actual Bridge allocation. Charge through the final owner. | hosted::live::acp::channel::owner_tests::outer_bridge_custody_survives_clone_and_releases_on_unwind
     fn own(
         bridge: Bridge,
         policy: Option<&IngressOwnershipPolicy>,
@@ -99,6 +103,7 @@ impl Mode for Admitted {
             .initialize(|| bridge))
     }
 
+    // formal: blocked — Dispatch each admitted input with its original control or data credits. | Admitted channel storage, observer and Tokio input receiver | Derive control from acp_open_channel::control on the received value and keep the claimed operation storage alive through drive_admitted. | hosted::live::acp::ingress::error_tests::admitted_writer_returns_owned_bridge_failure_without_runtime_effects
     async fn input(bridge: &Self::Handle, updates: &UpdateRelay) -> crate::Result<Self::Input> {
         let policy = bridge.ingress.clone().ok_or_else(|| {
             make(
@@ -136,6 +141,7 @@ impl Mode for Admitted {
         Ok(input)
     }
 
+    // formal: blocked — Publish only a channel with retained identity storage. | Reservation bundle and admitted input sender | Refuse absent storage before channel construction. Transfer the exact identity and reservation together. | hosted::live::acp::ingress::startup_tests::admitted_open_preserves_ready_startup_order_and_commit_before_ack
     fn finish(
         input: Self::Input,
         identity: String,

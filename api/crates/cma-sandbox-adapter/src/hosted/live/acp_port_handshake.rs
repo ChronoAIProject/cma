@@ -16,6 +16,7 @@ use errors::{protected_setup_failure, unconfirmed_setup, validate_settings};
 use crate::acp_handshake::{self as native, Greeting};
 
 impl Bridge {
+    // formal: blocked — Preserve the setup phase and original error category across protected startup. | Native permission descriptors, RPC failure and bounded diagnostic | Apply the protected mapping only when a provider, access or channel binding is present. Keep the original error otherwise. | hosted::live::acp_handshake::errors::error_tests::actual_handshake_settings_preserve_the_original_error
     pub(super) async fn handshake(
         &self,
         resume: Option<String>,
@@ -430,6 +431,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Confirm the provider response to the actual initialize call. | Timed RPC and retained response decoding | Use the history idle window only for a resumed session. Pass the original handshake reply and exact provider evidence to greeting. | hosted::live::acp::tests::initialize_tests::provider_must_explicitly_prove_its_existing_initialize_response
     async fn greet(
         &self,
         params: serde_json::Value,
