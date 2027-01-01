@@ -4,7 +4,6 @@
  pub open spec fn workspace_removal_lineage_rule(id: &str, recorded: &str, matches: bool) -> bool {
 -    matches <==> id@ == recorded@
 -}
--}
 +    matches ==> id@ == recorded@
-+}
+ }
 +}

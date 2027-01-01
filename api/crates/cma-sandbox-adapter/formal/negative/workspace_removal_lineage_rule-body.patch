@@ -3,6 +3,5 @@
 @@ -468,3 +468,3 @@
  pub fn workspace_removal_lineage_matches(id: &str, recorded: &str) -> bool {
 -    id == recorded
--}
 +    id != recorded
-+}
+ }
