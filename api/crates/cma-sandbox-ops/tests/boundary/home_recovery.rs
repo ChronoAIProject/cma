@@ -461,6 +461,7 @@ async fn revive_provider_preserves_original_effect_order() {
         (true, false, &["inspect"][..]),
     ] {
         let (sandbox, ctx, mut adapter) = setup();
+        assert!(sandbox.profile.content.runtime_image.is_none());
         adapter.inspect_foreign = foreign;
         adapter.include_inline_status = inline;
         let adapter = &adapter;
@@ -472,6 +473,7 @@ async fn revive_provider_preserves_original_effect_order() {
             2,
             Some(90),
             |source, successor| async move {
+                assert_eq!(successor.spec.runtime_image.as_deref(), Some("image-v1"));
                 let dispatch = ("runtime-old".into(), "b".repeat(32));
                 let observed = source
                     .inspect_dispatched(adapter, &successor, &dispatch)

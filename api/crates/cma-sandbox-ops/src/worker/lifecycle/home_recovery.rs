@@ -222,10 +222,10 @@ where
         .lifecycle
         .suspended_runtime
         .as_deref()
-        .filter(|binding| {
-            select_recorded_image(Some(binding.runtime_version.as_str()), admitted_image).is_some()
-        })
         .ok_or_else(|| AdapterError::Rejected("Op 7 retained image changed".into()))?;
+    let recorded_image =
+        select_recorded_image(Some(binding.runtime_version.as_str()), admitted_image)
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained image changed".into()))?;
     let home = sandbox
         .retained_home_recovery()
         .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
@@ -240,12 +240,8 @@ where
     }
 
     let previous = retained_runtime_request(sandbox, binding, deployment)?;
-    let successor = retained_revive_successor(sandbox, &previous, generation);
-    assert_eq!(
-        successor.spec.runtime_image.as_deref(),
-        Some(binding.runtime_version.as_str()),
-        "Op 7 must launch the recorded image",
-    );
+    let mut successor = retained_revive_successor(sandbox, &previous, generation);
+    successor.spec.runtime_image = Some(recorded_image.to_owned());
     let source = ReviveSource {
         sandbox: sandbox.id.to_string(),
         previous,
