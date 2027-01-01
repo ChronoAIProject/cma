@@ -125,7 +125,7 @@ async fn last_entry(
     Ok(selected.then_some(entry))
 }
 
-// formal: blocked — Name each task-evidence event and group the other event kinds. | Layer 2 event variants | selected_task_entry judges the names. | agent_task_status::every_event_keeps_its_own_turn
+// formal: blocked — Name each task-evidence event and group the other event kinds. | Layer 2 event variants | selected_task_entry judges the names. | agent_task_status::every_event_maps_to_its_task_tag
 fn task_kind(event: &AgentLogKind) -> TaskEvent {
     match event {
         AgentLogKind::Created { .. } => TaskEvent::Created,
@@ -209,4 +209,36 @@ fn active_start_filter(id: &AgentId, turn: u64, head: u64) -> Result<Document, S
 // formal: blocked — Keep the text of the driver error. | MongoDB error text | The driver formats its own error. | agent_task_status::an_unreadable_answer_keeps_its_own_error
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[cfg(test)]
+#[path = "../tests/boundary/agent_log_events.rs"]
+mod task_event_fixtures;
+
+#[cfg(test)]
+#[test]
+fn every_event_maps_to_its_task_tag() {
+    task_event_fixtures::assert_names(
+        |event| {
+            match task_kind(event) {
+                TaskEvent::Created => "created",
+                TaskEvent::Started => "started",
+                TaskEvent::Completed => "completed",
+                TaskEvent::Failed => "failed",
+                TaskEvent::Interrupted => "interrupted",
+                TaskEvent::Gap => "gap",
+                TaskEvent::Other => "other",
+            }
+            .to_owned()
+        },
+        &[
+            ("Created", "created"),
+            ("TurnStarted", "started"),
+            ("TurnCompleted", "completed"),
+            ("TurnFailed", "failed"),
+            ("TurnInterrupted", "interrupted"),
+            ("ConversationGap", "gap"),
+        ],
+        "other",
+    );
 }

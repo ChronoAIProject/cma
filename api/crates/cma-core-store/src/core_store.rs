@@ -60,7 +60,7 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, AGENTS)
     }
 
-    // formal: blocked — Construct the existing majority handle for the reuse bindings of Agent admissions. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
+    // formal: blocked — Construct the existing majority handle for the reuse bindings of Agent admissions. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | admission_records::a_reused_agent_is_found_through_its_binding
     pub(crate) fn reuse_binding_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, "agent_reuse_bindings")
     }
