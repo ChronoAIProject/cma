@@ -3898,8 +3898,6 @@ items = [
     "sandbox::agent_filesystem::AuthorizedFileRename::prepare_source",
     "sandbox::agent_filesystem::PreparedFileRename",
     "sandbox::agent_filesystem::PreparedFileRename::send",
-    "sandbox::agent_filesystem::PreparedFileRename::valid_paths",
-    "sandbox::agent_filesystem::AuthorizedFileRename::validate_destination",
     "sandbox::agent_filesystem::FileRenameFault",
     "sandbox::agent_filesystem::remaining_rename_rejection",
     "sandbox::agent_filesystem::AgentFileService::with_computer_recovery",

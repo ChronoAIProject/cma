@@ -26,12 +26,7 @@ pub async fn rename(
         return Err(AgentFileError::RenameDisabled);
     }
 
-    authorized.validate_destination(new_path)?;
     let request = authorized.prepare_source(path, new_path)?;
-    if !request.valid_paths() {
-        return Err(AgentFileError::Invalid);
-    }
-
     request.send().await.map_err(rename_fault)
 }
 

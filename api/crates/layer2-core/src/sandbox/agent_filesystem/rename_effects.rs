@@ -54,17 +54,13 @@ impl AgentFileService {
 }
 
 impl<'a> AuthorizedFileRename<'a> {
-    // formal: core — Apply the existing public mutation path validator for this Agent. | public_path
-    pub fn validate_destination(&self, destination: &str) -> Result<(), AgentFileError> {
-        public_path(self.id, destination, true)
-    }
-
-    // formal: core — Build from the same mounted home and preserve the original owner scope. | runtime_request
+    // formal: core — Validate the destination before the mounted source, then preserve the exact request from the original owner scope. | runtime_request
     pub fn prepare_source(
         self,
         path: &str,
         destination: &str,
     ) -> Result<PreparedFileRename<'a>, AgentFileError> {
+        public_path(self.id, destination, true)?;
         let request = runtime_request(
             &self.authorized.snapshot.lineage.sandbox,
             self.id,
@@ -100,13 +96,11 @@ impl<'a> AuthorizedFileRename<'a> {
 }
 
 impl PreparedFileRename<'_> {
-    // formal: core — Apply the Wire sibling and name validation to this exact request. | cma_runtime_wire::AgentFileRenameRequest::valid_paths
-    pub fn valid_paths(&self) -> bool {
-        self.request.valid_paths()
-    }
-
-    // formal: core — Revalidate before hydration and send, and only revalidate again after success. | AgentFileService::finish
+    // formal: core — Validate the exact Wire request, then revalidate before hydration and send and only again after success. | AgentFileRenameRequest::valid_paths, AgentFileService::finish
     pub async fn send(self) -> Result<AgentFileRenameReceipt, FileRenameFault> {
+        if !self.request.valid_paths() {
+            return Err(FileRenameFault::File(AgentFileError::Invalid));
+        }
         self.authority
             .revalidate()
             .await
