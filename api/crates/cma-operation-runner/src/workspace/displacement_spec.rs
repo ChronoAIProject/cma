@@ -38,4 +38,10 @@ pub open spec fn workspace_displacement_rule(
     }
 }
 
+pub open spec fn workspace_resume_stop_rule(
+    resume: bool, runtime_loss: bool, evidence: bool, pinned: bool, result: bool,
+) -> bool {
+    if evidence || !pinned || !runtime_loss || !resume { !result } else { result }
+}
+
 }

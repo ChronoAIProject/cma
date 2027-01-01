@@ -60,3 +60,14 @@ pub fn workspace_displacement(
     }
     WorkspaceDisplacement::WaitForStop
 }
+
+/// Rule — A fresh detached Runtime Resume needs a physical stop record when an initialization is pinned to its predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_resume_stop_rule(resume, runtime_loss, evidence, pinned, result)))]
+pub fn resume_needs_workspace_stop(
+    resume: bool,
+    runtime_loss: bool,
+    evidence: bool,
+    pinned: bool,
+) -> bool {
+    resume && runtime_loss && !evidence && pinned
+}

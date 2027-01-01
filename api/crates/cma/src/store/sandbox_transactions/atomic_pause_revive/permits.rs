@@ -252,12 +252,16 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Replayed(None));
             };
             validate(permit)?;
-            if permit.action == RuntimeTransitionAction::Resume
-                && expected.is_runtime_loss_revive(&ctx.lease)
-                && stopped.is_none()
-                && crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
-                    self, &mut session, expected,
-                ).await?
+            use cma_operation_runner::workspace::displacement::resume_needs_workspace_stop;
+            let resume = permit.action == RuntimeTransitionAction::Resume;
+            let runtime_loss = expected.is_runtime_loss_revive(&ctx.lease);
+            let has_evidence = stopped.is_some();
+            if resume_needs_workspace_stop(resume, runtime_loss, has_evidence, true)
+                && resume_needs_workspace_stop(resume, runtime_loss, has_evidence,
+                    crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                        self, &mut session, expected,
+                    ).await?,
+                )
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
                     "Workspace predecessor observation is pending".into(),

@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    resume && runtime_loss && !evidence && pinned
++    resume && runtime_loss && !evidence
+ }

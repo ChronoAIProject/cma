@@ -74,3 +74,13 @@ fn displaced_create_uses_only_the_exact_old_runtime() {
         );
     }
 }
+
+#[test]
+fn only_missing_stop_for_a_pinned_runtime_loss_resume_defers() {
+    use cma_operation_runner::workspace::displacement::resume_needs_workspace_stop;
+    assert!(resume_needs_workspace_stop(true, true, false, true));
+    assert!(!resume_needs_workspace_stop(true, true, true, true));
+    assert!(!resume_needs_workspace_stop(true, true, false, false));
+    assert!(!resume_needs_workspace_stop(false, true, false, true));
+    assert!(!resume_needs_workspace_stop(true, false, false, true));
+}
