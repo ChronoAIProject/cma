@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/work_claim/rules_spec.rs
 +++ b/src/agent_worker_store/work_claim/rules_spec.rs
-@@ -55,3 +55,3 @@
+@@ -59,3 +59,3 @@
              ClaimEnd::Again => conflicts.ensures((&error,), true),
 -            ClaimEnd::Failed(kept) => kept == error && conflicts.ensures((&error,), false),
 +            ClaimEnd::Failed(kept) => kept == error,

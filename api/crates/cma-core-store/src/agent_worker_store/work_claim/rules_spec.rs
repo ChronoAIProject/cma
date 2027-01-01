@@ -16,6 +16,10 @@ pub open spec fn work_startup_row_rule(operation: Option<&str>, starts: bool) ->
     starts <==> (operation matches Some(operation) && operation@ == "start_agent"@)
 }
 
+pub open spec fn work_parked_rule(named: bool, active: bool, holds: bool) -> bool {
+    holds <==> active && named
+}
+
 pub open spec fn work_retired_adoption_rule(retired: bool, adoption: bool, again: bool) -> bool {
     again <==> retired && adoption
 }

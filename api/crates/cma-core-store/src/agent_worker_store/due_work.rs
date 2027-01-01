@@ -21,7 +21,9 @@ use crate::{
 };
 
 pub mod rules;
-use rules::{discovery_reader, search_unrestricted, DiscoveryReader, StartupReach};
+use rules::{
+    discovery_reader, search_is_empty, search_unrestricted, DiscoveryReader, StartupReach,
+};
 
 /// The time for one search among the Agents of this instance, while retry hints are active.
 const OWNED_SEARCH: Duration = Duration::from_secs(2);
@@ -73,7 +75,7 @@ pub fn startup_reach(filter: StartupWorkFilter<'_>) -> StartupReach {
 }
 
 /// Find Agents with due work, each with the filter of the caller applied before the limit.
-// formal: core — Use and renew the hint about an empty collection only for a search that leaves no Agent out. | MongoDB driver and clock | Check the limit, then search among the owned Agents or all of them. Also decided by agent_worker_store::due_work::rules::discovery_reader, workspace_worker_store::due_page::rules::due_page_limit. | agent_worker_store::due_work::rules::search_unrestricted
+// formal: core — Use and renew the hint about an empty collection only for a search that leaves no Agent out. | MongoDB driver and clock | Check the limit, then search among the owned Agents or all of them. Also decided by agent_worker_store::due_work::rules::search_is_empty, agent_worker_store::due_work::rules::discovery_reader, workspace_worker_store::due_page::rules::due_page_limit. | agent_worker_store::due_work::rules::search_unrestricted
 pub async fn due_agent_work<S: Sync, C: Send>(
     source: &DueWorkSource<'_, S, C>,
     now: &str,
@@ -82,9 +84,15 @@ pub async fn due_agent_work<S: Sync, C: Send>(
 ) -> Result<Vec<AgentId>, SandboxStoreError> {
     let limit = due_page_limit(limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
     let cooldowns = filter.acquisition_cooldowns.is_some();
-    let unrestricted = search_unrestricted(startup_reach(filter.startup), cooldowns);
+    let reach = startup_reach(filter.startup);
+    let unrestricted = search_unrestricted(reach, cooldowns);
     let store = source.store;
-    if unrestricted && (source.known_empty)(store).await {
+    let known_empty = if unrestricted {
+        (source.known_empty)(store).await
+    } else {
+        false
+    };
+    if search_is_empty(reach, cooldowns, known_empty) {
         return Ok(Vec::new());
     }
     let ids = match discovery_reader(source.owned, source.hints_active) {

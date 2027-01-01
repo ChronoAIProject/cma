@@ -163,6 +163,33 @@ async fn only_a_search_for_every_agent_uses_the_hint() {
 }
 
 #[tokio::test]
+async fn only_a_known_empty_collection_ends_the_search() {
+    for reach in [
+        StartupReach::Every,
+        StartupReach::Without,
+        StartupReach::One,
+    ] {
+        for (cooldowns, known) in [(false, true), (false, false), (true, true), (true, false)] {
+            let ends = reach == StartupReach::Every && !cooldowns && known;
+            assert_eq!(search_is_empty(reach, cooldowns, known), ends);
+        }
+    }
+    // A search that leaves a startup out neither asks for the hint nor ends with it.
+    let (none, held) = (BTreeSet::new(), BTreeSet::from([SandboxId("held".into())]));
+    let filter = AgentWorkDiscovery::new(&none, StartupWorkFilter::Exclude(&held));
+    let peer = peer(true, vec![doc! {"_id": "agent-a"}]).await;
+    let core = peer.store();
+    let application = Application {
+        known_empty: true,
+        ..Application::default()
+    };
+    let source = source(&application, &core, None, false);
+    let found = due_agent_work(&source, NOW, 7, filter).await;
+    assert_eq!(found, Ok(ids(&["agent-a"])));
+    assert!(application.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_known_empty_collection_is_not_searched() {
     let none = BTreeSet::new();
     let filter = AgentWorkDiscovery::new(&none, StartupWorkFilter::All);

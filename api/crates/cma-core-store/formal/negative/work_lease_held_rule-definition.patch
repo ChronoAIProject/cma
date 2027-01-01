@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/work_claim/rules_spec.rs
 +++ b/src/agent_worker_store/work_claim/rules_spec.rs
-@@ -31,3 +31,3 @@
+@@ -35,3 +35,3 @@
          } else {
 -            later.ensures((until, now), false)
 +            true
