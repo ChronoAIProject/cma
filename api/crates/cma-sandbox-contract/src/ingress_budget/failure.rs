@@ -37,6 +37,15 @@ impl AdmissionRefusal {
     }
 }
 
+// Rule — Keep the acquired owner or return the original static refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reservation_result_rule(reservation, refusal, result)))]
+pub fn reservation_result<R>(reservation: Option<R>, refusal: AdmissionRefusal) -> Result<R, AdmissionRefusal> {
+    match reservation {
+        Some(owner) => Ok(owner),
+        None => Err(refusal),
+    }
+}
+
 impl fmt::Display for AdmissionRefusal {
     // formal: core — Write the exact refusal text and original phase through the formatter. | ingress_budget::failure::AdmissionRefusal::display_parts
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

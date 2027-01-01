@@ -6,7 +6,8 @@ use super::custody_rules::{
     exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
 };
 use super::{
-    custody::{same_custody_address, SharedCustody}, AdmissionRefusal, AggregateReservation,
+    custody::{same_custody_address, SharedCustody}, failure::reservation_result, AdmissionRefusal,
+    AggregateReservation,
     AllocationPlan, IngressBudget,
 };
 
@@ -89,6 +90,7 @@ impl ReservationBundle {
         }
     }
 
+    // formal: core — Convert the original admission refusal after emitting its debug event. | tracing | Convert errors only after the original admission returns. | ingress_budget::failure::reservation_result
     pub(super) fn try_acquire(budget: &IngressBudget, plan: AllocationPlan) -> crate::Result<Self> {
         Self::try_admit(budget, plan).map_err(|refusal| {
             tracing::debug!(phase = plan.phase(), "ingress allocation admission refused");
@@ -96,16 +98,15 @@ impl ReservationBundle {
         })
     }
 
+    // formal: core — Preserve the actual acquired reservation or its original capacity refusal. | Tokio semaphore | Observe acquisition before selecting its result. | ingress_budget::failure::reservation_result
     pub(super) fn try_admit(
         budget: &IngressBudget,
         plan: AllocationPlan,
     ) -> Result<Self, AdmissionRefusal> {
-        let reservation =
-            budget
-                .try_reserve(plan.requested_bytes())
-                .ok_or(AdmissionRefusal::AtCapacity {
-                    phase: plan.phase(),
-                })?;
+        let reservation = reservation_result(
+            budget.try_reserve(plan.requested_bytes()),
+            AdmissionRefusal::AtCapacity { phase: plan.phase() },
+        )?;
         Ok(Self {
             extensions: extension::Extensions::default(),
             reservation,
@@ -137,15 +138,16 @@ impl ReservationBundle {
     }
 
     /// Transfer a proven sub-plan without briefly returning its capacity.
+    // formal: core — Forward the actual split reservation and translate its exact refusal. | ingress_budget::failure::reservation_result
     pub fn split(&mut self, plan: AllocationPlan) -> crate::Result<Self> {
         self.split_admitted(plan).map_err(Into::into)
     }
 
+    // formal: core — Preserve the actual split reservation or the original invalid-plan refusal. | Tokio semaphore | Observe the result after the original ordered permit split. | ingress_budget::failure::reservation_result
     pub fn split_admitted(&mut self, plan: AllocationPlan) -> Result<Self, AdmissionRefusal> {
-        let reservation = self.reservation.split(plan.requested_bytes()).ok_or(
-            AdmissionRefusal::InvalidPlan {
-                phase: plan.phase(),
-            },
+        let reservation = reservation_result(
+            self.reservation.split(plan.requested_bytes()),
+            AdmissionRefusal::InvalidPlan { phase: plan.phase() },
         )?;
         Ok(Self {
             extensions: extension::Extensions::default(),

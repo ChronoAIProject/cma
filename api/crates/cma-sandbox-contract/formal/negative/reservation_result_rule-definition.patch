@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -23,3 +23,3 @@
+         Some(owner) => result == Ok(owner),
+-        None => result == Err(refusal),
++        None => result is Err,
+     }

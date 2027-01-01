@@ -16,4 +16,13 @@ pub open spec fn ingress_refusal_display_rule(
     }
 }
 
+pub open spec fn reservation_result_rule<R>(
+    reservation: Option<R>, refusal: AdmissionRefusal, result: Result<R, AdmissionRefusal>,
+) -> bool {
+    match reservation {
+        Some(owner) => result == Ok(owner),
+        None => result == Err(refusal),
+    }
+}
+
 }
