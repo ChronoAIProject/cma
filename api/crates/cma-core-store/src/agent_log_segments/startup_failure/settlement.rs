@@ -51,7 +51,7 @@ struct ReservePurge<'a, A> {
     reservation: &'a Document,
 }
 
-impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReservePurge<'_, A> {
+impl<A: Sync, P: ReadPort + 'static> StartupStep<A, P> for ReservePurge<'_, A> {
     type Output = Confirmed<Document>;
 
     // formal: core — Reserve the Purge in this transaction. | MongoDB driver | The whole answer comes from the reservation. | agent_log_segments::startup_failure::attempt::rules::with_value
@@ -74,7 +74,7 @@ struct ReadReservation<'a, A> {
     sent: &'a Document,
 }
 
-impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadReservation<'_, A> {
+impl<A: Sync, P: ReadPort + 'static> StartupStep<A, P> for ReadReservation<'_, A> {
     type Output = Option<Confirmed<ReservedPurge>>;
 
     // formal: core — Find the reservation in this transaction. | MongoDB driver | The whole answer comes from the reservation. | agent_log_segments::startup_failure::reservation::rules::reservation_kept
@@ -90,7 +90,7 @@ impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadReservation<'_, A> {
 
 impl StartupCustody<'_> {
     // formal: core — Reserve the Purge of this rollback and return what may be sent. | tokio clock and MongoDB driver | A claim of another operation is refused before any session is opened. | agent_log_segments::startup_failure::attempt::rules::reserved_answer
-    pub async fn reserve_purge<A: Sync, P: ReadPort>(
+    pub async fn reserve_purge<A: Sync, P: ReadPort + 'static>(
         &self,
         store: &A,
         sessions: &WriteSessions<A, P, Document, ReservedPurge>,
@@ -131,7 +131,7 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Return the Purge of a reservation whose commit stayed unknown. | tokio clock and MongoDB driver | An operation that ended reads nothing. | agent_log_segments::startup_failure::attempt::rules::reserved_read
-    pub async fn reconcile_reservation<A: Sync, P: ReadPort>(
+    pub async fn reconcile_reservation<A: Sync, P: ReadPort + 'static>(
         &self,
         store: &A,
         sessions: &ReadSessions<A, P, ReservedPurge>,
@@ -160,7 +160,7 @@ struct PublishFailure<'a, A> {
     reservation: &'a Document,
 }
 
-impl<A: Sync, P: ReadPort> StartupStep<A, P> for PublishFailure<'_, A> {
+impl<A: Sync, P: ReadPort + 'static> StartupStep<A, P> for PublishFailure<'_, A> {
     type Output = Confirmed<()>;
 
     // formal: core — Publish the failure in this transaction. | MongoDB driver | The whole answer comes from the last guarded write. | sandbox_transactions::operation_phase_rules::confirmed_transition
@@ -180,7 +180,7 @@ struct ReadFailure<'a, A> {
     reservation: &'a Document,
 }
 
-impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadFailure<'_, A> {
+impl<A: Sync, P: ReadPort + 'static> StartupStep<A, P> for ReadFailure<'_, A> {
     type Output = Option<Confirmed<()>>;
 
     // formal: core — Find the published failure in this transaction. | MongoDB driver | The whole answer comes from the receipt and its rows. | agent_log_segments::startup_failure::projection::rules::receipt_fits
@@ -200,7 +200,7 @@ impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadFailure<'_, A> {
 
 impl FailedStartup<'_> {
     // formal: core — End the startup with its proof and its cause. | tokio clock and MongoDB driver | A proof of another operation is refused before any session is opened. | agent_log_segments::startup_failure::attempt::rules::failed_answer
-    pub async fn publish<A: Sync, P: ReadPort>(
+    pub async fn publish<A: Sync, P: ReadPort + 'static>(
         &self,
         store: &A,
         sessions: &WriteSessions<A, P, (), ()>,
@@ -249,7 +249,7 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Answer for a failure that may be stored already. | tokio clock and MongoDB driver | An operation that ended reads nothing. | agent_log_segments::startup_failure::attempt::rules::failed_read
-    async fn reconcile<A: Sync, P: ReadPort>(
+    async fn reconcile<A: Sync, P: ReadPort + 'static>(
         &self,
         store: &A,
         sessions: &ReadSessions<A, P, ()>,
@@ -382,7 +382,7 @@ struct HoldStartup<'a, A> {
     retry_not_before_ms: i64,
 }
 
-impl<A: Sync, P: ReadPort> StartupStep<A, P> for HoldStartup<'_, A> {
+impl<A: Sync, P: ReadPort + 'static> StartupStep<A, P> for HoldStartup<'_, A> {
     type Output = Confirmed<Document>;
 
     // formal: core — Hold the startup in this transaction. | MongoDB driver | The whole answer comes from the hold. | agent_log_segments::startup_failure::reservation::rules::hold_step
@@ -433,7 +433,7 @@ impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadHold<'_> {
 
 impl StartupCustody<'_> {
     // formal: core — Hold the running startup until its next attempt. | tokio clock and MongoDB driver | The admission of a hold names its own rule, hold_admitted. A hold is committed without another look at the scope. | agent_log_segments::startup_failure::attempt::rules::held_answer
-    pub async fn schedule_hold<A: Sync, P: ReadPort>(
+    pub async fn schedule_hold<A: Sync, P: ReadPort + 'static>(
         &self,
         store: &A,
         sessions: &WriteSessions<A, P, Document, ()>,
