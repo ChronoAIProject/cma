@@ -1841,6 +1841,8 @@ items = [
     "receiver_failure::capture",
     "receiver_failure::capture_attempt",
     "receiver_failure::observe",
+    "recovery_diagnostics",
+    "reopen_diagnostics",
     "runtime_request_audit",
     "runtime_request_audit::STARTUP_MARKER",
     "runtime_request_audit::TARGET",
