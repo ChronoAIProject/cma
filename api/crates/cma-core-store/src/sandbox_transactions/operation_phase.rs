@@ -7,11 +7,14 @@ use super::operation_phase_rules::{
     FirstRevision, MarkerAdmission, MarkerReadback, MarkerWrite, Parking, ParkingRow,
     RetryAdmission,
 };
-use super::phase_write::{finish_readback, unavailable, PhaseWrite, TransactionMeasurement};
+use super::phase_write::{
+    finish_readback, store_error, unavailable, PhaseWrite, TransactionMeasurement,
+};
 use super::ApplyError;
 use crate::guarded::{
     check_fence, transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use crate::retained_provider_readback::revive_readback::executing_before_deadline;
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
@@ -115,17 +118,14 @@ pub fn value<T: serde::Serialize>(item: &T) -> Result<Bson, SandboxStoreError> {
     bson::serialize_to_bson(item).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-// formal: no decision — Keep the text of the driver error and name an invalid guarded write as corrupt.
+// formal: no decision — Translate the error as every other write of this store does.
 pub fn guarded_error(error: GuardedWriteError) -> SandboxStoreError {
-    match error {
-        GuardedWriteError::Mongo(error) => unavailable(error),
-        GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
-    }
+    store_error(error.into())
 }
 
-// formal: no decision — Require the stored deadline in the future of the database clock, or in its past.
-fn deadline_guard(comparison: &str) -> [Document; 1] {
-    [doc! { "$expr": { comparison: [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }]
+// formal: blocked — Hold only from the stored deadline on. | MongoDB aggregation expression and server clock | The server compares with its own time. The phase filter names the whole lease beside it. | server_conditions::a_time_condition_ends_at_its_exact_time
+pub fn from_deadline_on() -> Document {
+    doc! { "$expr": { "$gte": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }
 }
 
 impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
@@ -208,7 +208,7 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
             .filters(ctx, plan.phase, true)
             .map_err(ApplyError::Domain)?;
         if plan.awaits_deadline {
-            predicate.insert("$and", deadline_guard("$gte"));
+            predicate.insert("$and", [from_deadline_on()]);
         }
         let parked = |row: &Document| self.store.prepare_rollback_marker(row, ctx, plan.cause);
         let parking = match parking_row(ctx.lease.op_kind, row) {
@@ -330,7 +330,7 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         let mut predicate = self
             .filters(ctx, OpExecPhase::Executing, true)
             .map_err(ApplyError::Domain)?;
-        predicate.insert("$and", deadline_guard("$lt"));
+        predicate.insert("$and", [executing_before_deadline()]);
         self.write_phase_where_in_session(
             ctx,
             session,

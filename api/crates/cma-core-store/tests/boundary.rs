@@ -715,17 +715,17 @@ mod cleanup_admission;
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
 
-#[path = "boundary/pause_suspend_source.rs"]
-mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
 #[path = "boundary/pause_store_intake.rs"]
 mod pause_store_intake;
+#[path = "boundary/pause_suspend_source.rs"]
+mod pause_suspend_source;
 
-#[path = "boundary/retained_revive_readback.rs"]
-mod retained_revive_readback;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
+#[path = "boundary/retained_revive_readback.rs"]
+mod retained_revive_readback;
 
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
@@ -1364,8 +1364,6 @@ mod agent_log_legacy_append;
 mod agent_log_legacy_audit;
 #[path = "boundary/agent_log_legacy_proof.rs"]
 mod agent_log_legacy_proof;
-#[path = "boundary/legacy_prefix_admission.rs"]
-mod legacy_prefix_admission;
 #[path = "boundary/agent_log_legacy_transcript.rs"]
 mod agent_log_legacy_transcript;
 #[path = "boundary/agent_log_ordinary.rs"]
@@ -1388,6 +1386,8 @@ mod agent_log_terminal;
 mod agent_log_window;
 #[path = "boundary/agent_log_writer_commit.rs"]
 mod agent_log_writer_commit;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;
 
 #[path = "boundary/task_audit.rs"]
 mod task_audit;
@@ -1554,8 +1554,6 @@ mod agent_displaced_lease;
 mod agent_due_work;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
-#[path = "boundary/inspection_parking.rs"]
-mod inspection_parking;
 #[path = "boundary/agent_lifecycle_startup.rs"]
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_log_bson_views.rs"]
@@ -1628,6 +1626,8 @@ mod history_log;
 mod image_update_admission;
 #[path = "boundary/image_update_permit.rs"]
 mod image_update_permit;
+#[path = "boundary/inspection_parking.rs"]
+mod inspection_parking;
 #[path = "boundary/inspection_settlement.rs"]
 mod inspection_settlement;
 #[path = "boundary/launch_repair_receipt.rs"]
@@ -1644,6 +1644,8 @@ mod ownership_hold;
 mod pending_adoption;
 #[path = "boundary/pending_interrupt_pickup.rs"]
 mod pending_interrupt_pickup;
+#[path = "boundary/publication_apply.rs"]
+mod publication_apply;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
 #[path = "boundary/publication_history.rs"]
@@ -1660,12 +1662,14 @@ mod publication_step;
 mod publication_write;
 #[path = "boundary/receiver_pause.rs"]
 mod receiver_pause;
-#[path = "boundary/publication_apply.rs"]
-mod publication_apply;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]
 mod recovery_observations;
+#[path = "boundary/restart_admission.rs"]
+mod restart_admission;
+#[path = "boundary/restart_attempt.rs"]
+mod restart_attempt;
 #[path = "boundary/restart_dispatch.rs"]
 mod restart_dispatch;
 #[path = "boundary/restart_dispatch_record.rs"]
@@ -1674,10 +1678,6 @@ mod restart_dispatch_record;
 mod restart_pin;
 #[path = "boundary/restart_plan.rs"]
 mod restart_plan;
-#[path = "boundary/restart_admission.rs"]
-mod restart_admission;
-#[path = "boundary/restart_attempt.rs"]
-mod restart_attempt;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]
@@ -1863,6 +1863,8 @@ mod sandbox_operation_completion;
 mod sandbox_recovery_pause;
 #[path = "boundary/scripted_server.rs"]
 mod scripted_server;
+#[path = "boundary/server_conditions.rs"]
+mod server_conditions;
 #[path = "boundary/stale_turns.rs"]
 mod stale_turns;
 #[path = "boundary/stored_enum.rs"]
@@ -1880,7 +1882,6 @@ mod unanswered_reads;
 
 #[path = "boundary/stop_receipt.rs"]
 mod stop_receipt;
-
 
 #[path = "boundary/startup_failure_custody.rs"]
 mod startup_failure_custody;

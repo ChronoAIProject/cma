@@ -48,6 +48,8 @@ pub mod operator_retirement_rules;
 #[doc(hidden)]
 pub mod pause_publication;
 #[doc(hidden)]
+pub mod pause_roster;
+#[doc(hidden)]
 pub mod pause_source;
 pub mod phase_write;
 #[doc(hidden)]
@@ -65,8 +67,6 @@ pub mod stop_receipt_rules;
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;
-#[doc(hidden)]
-pub mod pause_roster;
 mod workspace_ready;
 
 #[derive(Debug)]
@@ -76,7 +76,7 @@ pub enum ApplyError {
 }
 
 impl From<GuardedWriteError> for ApplyError {
-    // formal: no decision — Keep the driver error and name an invalid guarded write as corrupt.
+    // formal: blocked — Keep the driver error and name an invalid guarded write as corrupt. | Guarded write error with a MongoDB driver payload | Each of the two categories keeps its own text. | phase_write::an_error_keeps_its_kind_and_its_text
     fn from(error: GuardedWriteError) -> Self {
         match error {
             GuardedWriteError::Mongo(error) => Self::Driver(error),
@@ -95,7 +95,7 @@ pub(crate) fn corrupt(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }
 impl From<EventAppendError> for ApplyError {
-    // formal: no decision — Keep the refusal and the driver error of the event write as they are.
+    // formal: blocked — Keep the refusal and the driver error of the event write as they are. | Sandbox event error with a MongoDB driver payload | Each of the two categories keeps its payload. | phase_write::an_error_keeps_its_kind_and_its_text
     fn from(error: EventAppendError) -> Self {
         match error {
             EventAppendError::Domain(error) => Self::Domain(error),

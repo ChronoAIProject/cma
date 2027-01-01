@@ -159,7 +159,7 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
     }
 }
 
-// formal: no decision — Construct the fixed filter for either tombstone form of one Sandbox.
+// formal: blocked — Find a tombstone that names this Sandbox in any stored form. | MongoDB query filter | Each of the three forms stops the removal alone. | lifecycle_execution::cleanup::tests::removal_evidence_is_found_in_every_stored_form
 fn removal_tombstones(sandbox: &str) -> Document {
     doc! {"$or":[
         {"sandbox_id": sandbox},
@@ -168,7 +168,7 @@ fn removal_tombstones(sandbox: &str) -> Document {
     ]}
 }
 
-// formal: no decision — Construct the fixed filter for a child of one Sandbox under removal.
+// formal: blocked — Find a child of this Sandbox whose own removal is open. | MongoDB query filter | Both forms of the parent and both admissions count. | lifecycle_execution::cleanup::tests::removal_evidence_is_found_in_every_stored_form
 fn children_under_removal(sandbox: &str) -> Document {
     doc! {"$and":[
         {"$or":[

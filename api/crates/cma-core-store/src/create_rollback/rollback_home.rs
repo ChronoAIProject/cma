@@ -49,7 +49,7 @@ pub fn confirm_rollback_replay(
 
 impl CreateRollbackState {
     /// The answer of a rollback that needs no transaction.
-    // formal: no decision — Rename each settled state.
+    // formal: blocked — Name the answer of each settled state. | cross-crate type Confirmed | Only a state that continues needs a transaction. | rollback_home::an_uncertain_rollback_is_confirmed_from_its_row
     pub fn settled(self) -> Option<Confirmed<()>> {
         match self {
             Self::Continue => None,
@@ -119,7 +119,7 @@ pub fn verify_rollback_home(
     ))
 }
 
-// formal: no decision — Name the stored BSON type of one field.
+// formal: blocked — Name the stored BSON type of one field. | BSON Document | Decided by create_rollback::rollback_home_rules::rollback_authority_route from this name. | rollback_home::a_rollback_keeps_the_home_that_its_row_proves
 fn stored_document<'a>(row: &'a Document, field: &str) -> StoredDocument<&'a Document> {
     match row.get(field) {
         None => StoredDocument::Missing,

@@ -139,7 +139,7 @@ pub fn observe_write<T>(written: &Result<Confirmed<T>, ApplyError>) -> PhaseResu
     )
 }
 
-// formal: no decision — Borrow the error of the driver.
+// formal: blocked — Borrow the error of the driver. | Store error with a MongoDB driver payload | A refusal of the store has none. | phase_write::every_result_has_one_continuation
 pub(super) fn driver_error(error: &ApplyError) -> Option<&mongodb::error::Error> {
     match error {
         ApplyError::Driver(error) => Some(error),
@@ -147,7 +147,7 @@ pub(super) fn driver_error(error: &ApplyError) -> Option<&mongodb::error::Error>
     }
 }
 
-// formal: no decision — Name the result of the commit.
+// formal: blocked — Name the result of the commit. | Mongo kit commit outcome with a driver payload | Decided by sandbox_transactions::phase_write_rules::phase_next from this name. | phase_write::every_result_has_one_continuation
 pub fn observe_commit(committed: &CommitOutcome) -> PhaseResult {
     match committed {
         CommitOutcome::Committed => PhaseResult::Committed,
@@ -182,8 +182,8 @@ pub async fn abort_attempt<M: TransactionMeasurement>(
     result
 }
 
-// formal: no decision — Return the store error or the text of the driver error.
-pub(super) fn store_error(error: ApplyError) -> SandboxStoreError {
+// formal: blocked — Return the store error or the text of the driver error. | Store error with a MongoDB driver payload | Each of the two categories keeps its own text. | phase_write::an_error_keeps_its_kind_and_its_text
+pub fn store_error(error: ApplyError) -> SandboxStoreError {
     match error {
         ApplyError::Domain(error) => error,
         ApplyError::Driver(error) => unavailable(error),

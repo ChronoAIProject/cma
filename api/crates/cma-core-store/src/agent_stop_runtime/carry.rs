@@ -31,7 +31,7 @@ use crate::{
         rules::{required_value, stop_source},
         OwnerStopAcknowledgement, StopParts, OWNER_STOP_ACKNOWLEDGEMENT, ROLLBACK_STOP_FINALITY,
     },
-    retained_revive_agents::{retained_agents, RetainedReviveAgentReadError},
+    retained_revive_agents::retained_agents,
     sandbox_transactions::ApplyError,
     worktrees::rules::cas_matched_one,
     CoreStore,
@@ -90,7 +90,7 @@ pub async fn carry_owner_stop_closure<R: Clone + DeserializeOwned>(
     let agents = core.agents();
     let rows = retained_agents(scope, &agents, stopped_rows(current))
         .await
-        .map_err(read_failure)?;
+        .map_err(ApplyError::from)?;
     for row in rows {
         let agent = (readers.agent)(&row).map_err(ApplyError::Domain)?;
         if !slot_kept(&closed(&agent), reopen_slots.contains(&agent.id)) {
@@ -118,14 +118,6 @@ fn stopped_rows(sandbox: &Sandbox) -> Document {
             {(OWNER_STOP_ACKNOWLEDGEMENT): {"$exists": true}},
             {(ROLLBACK_STOP_FINALITY): {"$exists": true}},
         ],
-    }
-}
-
-// formal: blocked — Keep the category of a failed page read. | Layer 2 store error and MongoDB driver error | Both categories keep their own error. | stop_runtime::a_failed_page_read_keeps_its_category
-fn read_failure(error: RetainedReviveAgentReadError) -> ApplyError {
-    match error {
-        RetainedReviveAgentReadError::Domain(error) => ApplyError::Domain(error),
-        RetainedReviveAgentReadError::Driver(error) => ApplyError::Driver(error),
     }
 }
 

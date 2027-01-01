@@ -1,4 +1,4 @@
-use super::{take_doc, take_docs};
+use super::{group_by_field, index_by_field, take_doc, take_docs};
 use crate::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, oid::ObjectId, Bson, DateTime, Document, Timestamp};
@@ -69,5 +69,34 @@ fn only_a_list_of_documents_is_taken_out_of_the_batch() {
         let mut batch = doc! {"rows": [{"_id": "one"}, other.clone()]};
         let invalid = "invalid retirement prefetch rows";
         assert_eq!(message(take_docs(&mut batch, "rows")), invalid, "{other}");
+    }
+}
+
+#[test]
+fn a_row_without_its_key_is_corrupt() {
+    let row = |key: &str, mark: i32| doc! {"key": key, "mark": mark};
+    let indexed = index_by_field(vec![row("a", 1), row("b", 2)], "key").unwrap();
+    assert_eq!(indexed.len(), 2);
+    assert_eq!(indexed["b"], row("b", 2));
+    let grouped = group_by_field(vec![row("a", 1), row("b", 2), row("a", 3)], "key").unwrap();
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped["a"], [row("a", 1), row("a", 3)]);
+
+    let text = |value: &Bson| matches!(value, Bson::String(_));
+    let mut refused = vec![doc! {"mark": 1}];
+    refused.extend(
+        others()
+            .into_iter()
+            .filter(|value| !text(value))
+            .map(|value| doc! {"key": value}),
+    );
+    for bad in refused {
+        let rows = || vec![row("a", 1), bad.clone()];
+        for found in [
+            message(index_by_field(rows(), "key")),
+            message(group_by_field(rows(), "key")),
+        ] {
+            assert_eq!(found, "invalid retirement prefetch key key", "{bad}");
+        }
     }
 }

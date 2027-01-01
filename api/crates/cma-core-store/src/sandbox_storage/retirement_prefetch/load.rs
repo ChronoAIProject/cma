@@ -421,33 +421,35 @@ fn lookup(pipeline: &mut Vec<Document>, from: &str, subpipeline: Vec<Document>, 
     }});
 }
 
-// formal: no decision — Key the rows by a stored string field. A row without it is corrupt.
+/// The key of a prefetched row.
+// formal: blocked — Refuse a row whose key is missing or not text. | BSON Document | The refusal names the field. | sandbox_storage::retirement_prefetch::load::tests::a_row_without_its_key_is_corrupt
+fn row_key(row: &Document, field: &str) -> Result<String, ApplyError> {
+    row.get_str(field)
+        .map(str::to_owned)
+        .map_err(|_| corrupt(format!("invalid retirement prefetch key {field}")))
+}
+
+// formal: no decision — Key the rows by a stored string field.
 fn index_by_field(
     rows: Vec<Document>,
     field: &str,
 ) -> Result<HashMap<String, Document>, ApplyError> {
     let mut map = HashMap::with_capacity(rows.len());
     for row in rows {
-        let key = row
-            .get_str(field)
-            .map_err(|_| corrupt(format!("invalid retirement prefetch key {field}")))?
-            .to_owned();
+        let key = row_key(&row, field)?;
         map.insert(key, row);
     }
     Ok(map)
 }
 
-// formal: no decision — Group the rows by a stored string field. A row without it is corrupt.
+// formal: no decision — Group the rows by a stored string field.
 fn group_by_field(
     rows: Vec<Document>,
     field: &str,
 ) -> Result<HashMap<String, Vec<Document>>, ApplyError> {
     let mut map: HashMap<String, Vec<Document>> = HashMap::new();
     for row in rows {
-        let key = row
-            .get_str(field)
-            .map_err(|_| corrupt(format!("invalid retirement prefetch key {field}")))?
-            .to_owned();
+        let key = row_key(&row, field)?;
         map.entry(key).or_default().push(row);
     }
     Ok(map)

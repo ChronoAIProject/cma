@@ -60,7 +60,7 @@ fn type_name(value: Option<Bson>) -> &'static str {
     }
 }
 
-/// Evaluate the few aggregation operators that the receipt uses.
+/// Evaluate the few aggregation operators that the receipt and the time conditions use.
 fn evaluated(row: &Document, term: &Bson) -> Option<Bson> {
     let term = match term {
         Bson::String(path) if path.starts_with('$') => return stored(row, &path[1..]),
@@ -81,6 +81,9 @@ fn evaluated(row: &Document, term: &Bson) -> Option<Bson> {
             (left, right) => (left.is_none() && right.is_none()).into(),
         },
         "$gte" => (number(&pair(0)?)? >= number(&pair(1)?)?).into(),
+        "$gt" => (number(&pair(0)?)? > number(&pair(1)?)?).into(),
+        "$lt" => (number(&pair(0)?)? < number(&pair(1)?)?).into(),
+        "$toLong" => evaluated(row, argument)?,
         "$in" => {
             let (value, list) = (pair(0)?, pair(1)?);
             let list = list.as_array().unwrap();
@@ -95,7 +98,7 @@ fn evaluated(row: &Document, term: &Bson) -> Option<Bson> {
     })
 }
 
-fn selects(filter: &Document, row: &Document) -> bool {
+pub(super) fn selects(filter: &Document, row: &Document) -> bool {
     filter.iter().all(|(field, value)| {
         if field == "$expr" {
             return evaluated(row, value) == Some(Bson::Boolean(true));

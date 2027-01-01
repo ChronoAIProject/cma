@@ -28,13 +28,13 @@ pub const ACTIVE_RESTART_STREAM: &str = "control_restart_stream_v1";
 pub const ACTIVE_RESTART_RELAY_PREDECESSOR: &str = "control_restart_relay_predecessor";
 
 /// The numbered lease of an Agent ends after the time of the server.
-// formal: no decision — Compare the end of the lease on the server.
+// formal: blocked — Hold the lease only before its end. | MongoDB aggregation expression and server clock | The server compares with its own time, and a row without a lease never holds. | server_conditions::a_time_condition_ends_at_its_exact_time
 pub fn live_lease_expression() -> Document {
     doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
 }
 
 /// The numbered lease and the deadline of a Restart end after the time of the server.
-// formal: no decision — Compare the end of the lease and the deadline on the server.
+// formal: blocked — Hold a Restart only before the end of its lease and before its deadline. | MongoDB aggregation expression and server clock | The server compares both with its own time. | server_conditions::a_time_condition_ends_at_its_exact_time
 pub fn live_restart_expression() -> Document {
     doc! {"$and": [
         live_lease_expression(),

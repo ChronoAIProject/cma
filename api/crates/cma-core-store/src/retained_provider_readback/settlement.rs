@@ -1,9 +1,9 @@
 //! Commit one staged retained write, or confirm it after an unknown commit.
 
-use super::revive_readback::{db_unavailable, domain_error};
+use super::revive_readback::db_unavailable;
 use super::settlement_rules::{settled_commit, staged_write, SettledCommit, StagedWrite};
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
-use crate::sandbox_transactions::ApplyError;
+use crate::sandbox_transactions::{phase_write::store_error, ApplyError};
 use crate::transaction_terminal::{publication::commit_transaction, GuardedTerminal as _};
 use cma_operation_runner::fenced_timeout::Confirmed;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -22,7 +22,7 @@ pub async fn settle_retained_write<T>(
         StagedWrite::Commit(value) => value,
         StagedWrite::Abort(kept) => {
             session.abort_guarded().await.map_err(db_unavailable)?;
-            return kept.map_err(domain_error);
+            return kept.map_err(store_error);
         }
     };
     match settled_commit(commit_transaction(session).await) {

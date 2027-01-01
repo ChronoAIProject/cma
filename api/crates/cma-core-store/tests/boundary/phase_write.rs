@@ -1,7 +1,11 @@
 use super::image_update_followup::driver_error;
 use super::retained_revive_readback::{revive, unreachable_session, unreachable_store};
+use super::store_errors;
+use cma_core_store::guarded::GuardedWriteError;
+use cma_core_store::retained_revive_agents::RetainedReviveAgentReadError;
+use cma_core_store::sandbox_storage::event_append::EventAppendError;
 use cma_core_store::sandbox_transactions::phase_write::{
-    abort_attempt, finish_readback, observe_commit, observe_write, PhaseWrite,
+    abort_attempt, finish_readback, observe_commit, observe_write, store_error, PhaseWrite,
     TransactionMeasurement,
 };
 use cma_core_store::sandbox_transactions::phase_write_rules::{
@@ -120,6 +124,39 @@ fn every_result_has_one_continuation() {
     }
     for (transient, next) in [(true, PhaseNext::Retry), (false, PhaseNext::Refuse)] {
         assert_eq!(phase_next(PhaseResult::StartFailed { transient }), next);
+    }
+}
+
+#[test]
+fn an_error_keeps_its_kind_and_its_text() {
+    let driver = || store_errors::driver_error("driver");
+    let text = driver().to_string();
+    for error in [
+        ApplyError::from(GuardedWriteError::Mongo(driver())),
+        ApplyError::from(EventAppendError::Driver(driver())),
+        ApplyError::from(RetainedReviveAgentReadError::Driver(driver())),
+        ApplyError::Driver(driver()),
+    ] {
+        assert!(matches!(&error, ApplyError::Driver(error) if error.to_string() == text));
+        assert!(
+            matches!(store_error(error), SandboxStoreError::Unavailable(found) if found == text)
+        );
+    }
+    let invalid = ApplyError::from(GuardedWriteError::Invalid("row".into()));
+    assert!(matches!(store_error(invalid), SandboxStoreError::Corrupt(found) if found == "row"));
+    let refusals = store_errors::every_store_error;
+    for (((name, event), (_, page)), (_, plain)) in
+        refusals().into_iter().zip(refusals()).zip(refusals())
+    {
+        let named = format!("{plain:?}");
+        for error in [
+            ApplyError::from(EventAppendError::Domain(event)),
+            ApplyError::from(RetainedReviveAgentReadError::Domain(page)),
+            ApplyError::Domain(plain),
+        ] {
+            assert!(matches!(error, ApplyError::Domain(_)), "{name}");
+            assert_eq!(format!("{:?}", store_error(error)), named);
+        }
     }
 }
 

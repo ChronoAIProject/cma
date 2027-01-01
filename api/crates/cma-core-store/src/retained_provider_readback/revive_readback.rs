@@ -10,8 +10,8 @@ use super::{
     provider_row_matches_target, read_provider_row, verified_revive_source, ReviveBatchDispatch,
     ReviveCredentialRenewal,
 };
-use crate::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
-use crate::sandbox_transactions::ApplyError;
+use crate::retained_revive_agents::read_paused_agents;
+use crate::sandbox_transactions::{phase_write::store_error, ApplyError};
 use crate::transaction_terminal::{publication::start_transaction, GuardedTerminal as _};
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::worktrees::read_worktree;
@@ -49,7 +49,7 @@ pub struct RetainedReviveInputs {
     pub credential_renewal: Option<u64>,
 }
 
-// formal: no decision — Return the fixed server-time comparison with the stored deadline.
+// formal: blocked — Hold an operation only before its stored deadline. | MongoDB aggregation expression and server clock | The server compares with its own time, and a row without a deadline never holds. | server_conditions::a_time_condition_ends_at_its_exact_time
 pub fn executing_before_deadline() -> Document {
     doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }
 }
@@ -57,14 +57,6 @@ pub fn executing_before_deadline() -> Document {
 // formal: no decision — Keep the driver's message in the existing unavailable error.
 pub(super) fn db_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
-}
-
-// formal: no decision — Return the original error of either source.
-pub(super) fn domain_error(error: ApplyError) -> SandboxStoreError {
-    match error {
-        ApplyError::Domain(error) => error,
-        ApplyError::Driver(error) => db_unavailable(error),
-    }
 }
 
 // formal: no decision — Construct the existing conflict.
@@ -309,7 +301,7 @@ impl CoreStore {
         }
         .await;
         session.abort_guarded().await.map_err(db_unavailable)?;
-        captured.map_err(domain_error)
+        captured.map_err(store_error)
     }
 
     /// Read the paused Agents of this Sandbox on the caller's transaction.
@@ -328,10 +320,7 @@ impl CoreStore {
             |row| records.decode_agent(row),
         )
         .await
-        .map_err(|error| match error {
-            RetainedReviveAgentReadError::Domain(error) => ApplyError::Domain(error),
-            RetainedReviveAgentReadError::Driver(error) => ApplyError::Driver(error),
-        })
+        .map_err(ApplyError::from)
     }
 }
 

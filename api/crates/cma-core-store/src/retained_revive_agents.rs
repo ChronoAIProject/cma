@@ -12,6 +12,7 @@ use mongodb::{
 };
 
 use crate::agent_log_segments::transaction_scope::TransactionScope;
+use crate::sandbox_transactions::ApplyError;
 
 mod retained_page;
 mod roster;
@@ -36,6 +37,16 @@ pub(crate) const CAPACITY: u32 = {
 pub enum RetainedReviveAgentReadError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<RetainedReviveAgentReadError> for ApplyError {
+    // formal: blocked — Keep the category of a failed page read. | Layer 2 store error and MongoDB driver error | Both categories keep their own error. | phase_write::an_error_keeps_its_kind_and_its_text
+    fn from(error: RetainedReviveAgentReadError) -> Self {
+        match error {
+            RetainedReviveAgentReadError::Domain(error) => Self::Domain(error),
+            RetainedReviveAgentReadError::Driver(error) => Self::Driver(error),
+        }
+    }
 }
 
 /// Read through the caller's current transaction with its collection schema and page limits.
