@@ -19,6 +19,7 @@ macro_rules! hosted_backend {
                     }
                 }
             )*
+            // formal: no decision — Return the original unconditional unsupported watermark response.
             async fn read_sandbox_owner_watermark(
                 &self,
                 _handle: &RuntimeHandle,
@@ -27,6 +28,7 @@ macro_rules! hosted_backend {
                 Err(crate::AdapterError::Unsupported("Sandbox ownership watermark is unavailable".into()))
             }
 
+            // formal: no decision — Return the original unconditional absent prepared-revive scope.
             async fn prepare_revive_receiver(
                 &self,
                 _handle: &RuntimeHandle,
@@ -35,6 +37,7 @@ macro_rules! hosted_backend {
                 Ok(None)
             }
 
+            // formal: no decision — Return the original unconditional unsupported challenge response.
             async fn challenge_sandbox_owner(
                 &self,
                 _handle: &RuntimeHandle,
@@ -43,6 +46,7 @@ macro_rules! hosted_backend {
                 Err(crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
             }
 
+            // formal: no decision — Return the original unconditional unsupported confirmation response.
             async fn confirm_sandbox_owner(
                 &self,
                 _handle: &RuntimeHandle,
@@ -53,6 +57,7 @@ macro_rules! hosted_backend {
 
             /// Observe one persisted runtime handle via a named provider GET without
             /// issuing any fleet inventory LIST.
+            // formal: no decision — Return the original unconditional unsupported observation response.
             async fn observe_runtime(
                 &self,
                 _handle: &RuntimeHandle,
@@ -63,6 +68,7 @@ macro_rules! hosted_backend {
             }
 
             /// Resolve the original provider for a fenced transition.
+            // formal: no decision — Return the original unconditional absence of transition authority.
             fn transition_backend(&self, _handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
                 Err(crate::AdapterError::Rejected(
                     "runtime has no provider transition authority".into(),
@@ -70,9 +76,11 @@ macro_rules! hosted_backend {
             }
             /// Whether this backend proves the live native-VCT Claim/Sandbox/PVC graph
             /// directly inside its `*_with_home` transition and suspension entrypoints.
+            // formal: no decision — Preserve the fixed false default native Home guarantee.
             fn verifies_native_home_in_transitions(&self, _handle: &RuntimeHandle) -> bool {
                 false
             }
+            // formal: no decision — Forward the exact original handle, request, operation and action through the selected transition backend.
             async fn prepare_runtime_transition(
                 &self,
                 handle: &RuntimeHandle,
@@ -84,6 +92,7 @@ macro_rules! hosted_backend {
                     .prepare_runtime_transition(handle, request, operation_id, action)
                     .await
             }
+            // formal: no decision — Forward the original transition request to the default transition adapter.
             async fn prepare_runtime_transition_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -95,6 +104,7 @@ macro_rules! hosted_backend {
                 self.prepare_runtime_transition(handle, request, operation_id, action)
                     .await
             }
+            // formal: no decision — Forward the original handle, request and permit to the resolved backend.
             async fn suspend_with_permit(
                 &self,
                 handle: &RuntimeHandle,
@@ -105,6 +115,7 @@ macro_rules! hosted_backend {
                     .suspend_with_permit(handle, request, permit)
                     .await
             }
+            // formal: no decision — Preserve the default forwarding of the original handle, request and permit.
             async fn suspend_with_permit_and_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -114,6 +125,7 @@ macro_rules! hosted_backend {
             ) -> Result<()> {
                 self.suspend_with_permit(handle, request, permit).await
             }
+            // formal: no decision — Preserve the default forwarding of the original handle and request.
             async fn suspend_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -122,6 +134,7 @@ macro_rules! hosted_backend {
             ) -> Result<()> {
                 self.suspend(handle, request).await
             }
+            // formal: no decision — Preserve the default forwarding of the original handle, request and retirement indicator.
             async fn verify_suspended_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -146,6 +159,7 @@ macro_rules! hosted_backend {
                     .resume_with_permit(handle, previous, next, home, permit)
                     .await
             }
+            // formal: no decision — Resolve the original transition provider and pass the exact permit.
             async fn fence_runtime_transition(
                 &self,
                 handle: &RuntimeHandle,
@@ -155,6 +169,7 @@ macro_rules! hosted_backend {
                     .fence_runtime_transition(handle, permit)
                     .await
             }
+            // formal: no decision — Preserve the original empty default effect.
             async fn release_idle_transport(&self, _handle: &RuntimeHandle) {}
             $($methods)*
         }
@@ -182,9 +197,11 @@ macro_rules! native_hosted_backend {
 
         #[async_trait::async_trait]
         impl HostedBackend for AgentSandboxBackend {
+            // formal: no decision — Preserve the fixed true native Home guarantee.
             fn verifies_native_home_in_transitions(&self, _handle: &RuntimeHandle) -> bool {
                 true
             }
+            // formal: no decision — Relay the original provider observation or its absence, with the same conversion and errors.
             async fn observe_runtime(
                 &self,
                 handle: &RuntimeHandle,
@@ -194,6 +211,7 @@ macro_rules! native_hosted_backend {
                 };
                 observation(&object).map(Some)
             }
+            // formal: no decision — Forward the original native transition request and operation to the client.
             async fn prepare_runtime_transition(
                 &self,
                 handle: &RuntimeHandle,
@@ -205,6 +223,7 @@ macro_rules! native_hosted_backend {
                     .prepare_transition(handle, request, operation_id, action)
                     .await
             }
+            // formal: no decision — Forward the original request, Home and operation to the native client.
             async fn prepare_runtime_transition_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -217,6 +236,7 @@ macro_rules! native_hosted_backend {
                     .prepare_transition_with_home(handle, request, home, operation_id, action)
                     .await
             }
+            // formal: no decision — Keep the original native suspend, assignment removal and transport retirement order.
             async fn suspend_with_permit(
                 &self,
                 handle: &RuntimeHandle,
@@ -229,6 +249,7 @@ macro_rules! native_hosted_backend {
                 self.forget_assignment(handle);
                 self.transport.retire(handle).await
             }
+            // formal: no decision — Keep the original Home-aware suspend, assignment removal and transport retirement order.
             async fn suspend_with_permit_and_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -242,6 +263,7 @@ macro_rules! native_hosted_backend {
                 self.forget_assignment(handle);
                 self.transport.retire(handle).await
             }
+            // formal: no decision — Forget the original assignment before invoking native suspend and retiring transport.
             async fn suspend_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -269,6 +291,7 @@ macro_rules! native_hosted_backend {
                     .verify_suspended_with_home(handle, request, home)
                     .await
             }
+            // formal: no decision — Forward the original permit and Home, then call the original successful-resume continuation.
             async fn resume_with_permit(
                 &self,
                 handle: &RuntimeHandle,
@@ -282,6 +305,7 @@ macro_rules! native_hosted_backend {
                     .await?;
                 self.finish_resume(handle, next, binding::Readiness::Revive).await
             }
+            // formal: no decision — Forward the exact handle and permit to the native fencing port.
             async fn fence_runtime_transition(
                 &self,
                 handle: &RuntimeHandle,
@@ -289,6 +313,7 @@ macro_rules! native_hosted_backend {
             ) -> Result<()> {
                 self.client.fence_transition(handle, permit).await
             }
+            // formal: no decision — Forward the exact idle transport release to the native transport.
             async fn release_idle_transport(&self, handle: &RuntimeHandle) {
                 self.transport.release_idle_transport(handle).await;
             }
@@ -307,6 +332,7 @@ macro_rules! routing_hosted_backend {
                     .is_ok_and(|backend| backend.verifies_native_home_in_transitions(handle))
             }
 
+            // formal: no decision — Forward the original handle to its resolved provider observation port.
             async fn observe_runtime(
                 &self,
                 handle: &RuntimeHandle,
@@ -314,6 +340,7 @@ macro_rules! routing_hosted_backend {
                 self.for_handle(handle)?.observe_runtime(handle).await
             }
 
+            // formal: no decision — Return the original stored-handle backend directly.
             fn transition_backend(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
                 self.for_handle(handle)
             }
@@ -347,6 +374,7 @@ macro_rules! routing_hosted_backend {
                     .suspend_with_permit_and_home(handle, request, home, permit)
                     .await
             }
+            // formal: no decision — Forward the original handle and request to the resolved backend.
             async fn suspend(
                 &self,
                 handle: &RuntimeHandle,
@@ -367,6 +395,7 @@ macro_rules! routing_hosted_backend {
                     .suspend_with_home(handle, request, home)
                     .await
             }
+            // formal: no decision — Forward the original handle, request and retirement indicator to the resolved backend.
             async fn verify_suspended(
                 &self,
                 handle: &RuntimeHandle,
@@ -391,6 +420,7 @@ macro_rules! routing_hosted_backend {
                     .verify_suspended_with_home(handle, request, home, for_retirement)
                     .await
             }
+            // formal: no decision — Forward the original handle and both requests to the resolved backend.
             async fn resume(
                 &self,
                 handle: &RuntimeHandle,
@@ -401,6 +431,7 @@ macro_rules! routing_hosted_backend {
                     .resume(handle, previous, next)
                     .await
             }
+            // formal: no decision — Forward the original handle, both requests and the Home to the resolved backend.
             async fn resume_with_home(
                 &self,
                 handle: &RuntimeHandle,
