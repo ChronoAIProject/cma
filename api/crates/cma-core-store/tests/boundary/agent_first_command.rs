@@ -952,6 +952,14 @@ async fn the_agent_names_the_hold_of_its_command() {
     assert_eq!(stored_hold(&Bson::Null), StoredHold::Null);
     assert_eq!(stored_hold(&"key".into()), StoredHold::Key("key"));
     assert_eq!(stored_hold(&Bson::Int32(1)), StoredHold::Other);
+    for (kind, value) in super::bson_values::every_value() {
+        let form = match kind {
+            "Null" => StoredHold::Null,
+            "String" => StoredHold::Key("1"),
+            _ => StoredHold::Other,
+        };
+        assert_eq!(stored_hold(&value), form, "{kind}");
+    }
     let own = Admitted::owner();
     let free = own
         .set("startup_command_hold", Bson::Null)

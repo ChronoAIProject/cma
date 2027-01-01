@@ -208,6 +208,10 @@ async fn only_the_queued_first_message_is_a_reuse() {
         content: "answer".into(),
     };
     assert_eq!(message_change(&answer), None);
+    for (name, event) in super::agent_log_events::every_event() {
+        let changes = name == "FirstMessageChanged";
+        assert_eq!(message_change(&event).is_some(), changes, "{name}");
+    }
     let mut others = vec![queued(1), answer];
     for state in [
         FirstMessageDelivery::DispatchFenced,

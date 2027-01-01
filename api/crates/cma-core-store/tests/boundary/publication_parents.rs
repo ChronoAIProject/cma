@@ -521,7 +521,11 @@ async fn a_binding_holds_both_of_its_parents() {
         let answer =
             fence_workspace_binding(&store, &agent, &mutation, read_sandbox, &mut session).await;
         assert_eq!(domain(answer), SandboxStoreError::NotFound);
-        assert!(written(&peer.sent()).is_empty());
+        // The Sandbox is read before the Workspace, and the first missing parent ends the reads.
+        let sent = peer.sent();
+        let reads: Vec<_> = sent.iter().flat_map(|sent| sent.get_str("find")).collect();
+        assert_eq!(reads, PARENTS[..=missing]);
+        assert!(written(&sent).is_empty());
     }
 }
 

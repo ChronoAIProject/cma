@@ -328,6 +328,14 @@ async fn a_log_position_has_one_stored_form() {
         let (answer, _) = answered(&claim, (&current, &row), stored.clone()).await;
         assert_eq!(answer.unwrap(), Answer::Unresolved, "{field}");
     }
+    // No other type is a position, and no other number is this one.
+    for (kind, value) in super::bson_values::every_value() {
+        for field in ["claim_log_head", "source_log_head"] {
+            let row = with(&row, field, Some(value.clone()));
+            let (answer, _) = answered(&claim, (&current, &row), stored.clone()).await;
+            assert_eq!(answer.unwrap(), Answer::Unresolved, "{field} {kind}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -234,6 +234,14 @@ async fn a_receiver_is_the_claimed_one_only_in_the_same_form() {
             assert_eq!(same_receiver(*form, *claimed), known && form == claimed);
         }
     }
+    for (kind, value) in super::bson_values::every_value() {
+        let form = match kind {
+            "Null" => StoredEpoch::Null,
+            "Int64" => StoredEpoch::Number(3),
+            _ => StoredEpoch::Other,
+        };
+        assert_eq!(stored_epoch(Some(&value)), form, "{kind}");
+    }
     // A row of the server with another receiver ends the read before its parents.
     let claim = startup();
     for epoch in [None, Some(Bson::Int64(4))] {
