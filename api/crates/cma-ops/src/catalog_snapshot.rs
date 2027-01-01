@@ -66,7 +66,7 @@ pub trait CatalogSnapshotBackend: Sync {
 /// A test may observe a completed page before the snapshot continues.
 #[async_trait::async_trait]
 pub trait PageHook: Send + Sync {
-    // formal: no decision — A default page observer returns success without adding an effect.
+    // formal: blocked — The async-trait default returns success for the original collection and page without adding an effect. | catalog_snapshot_boundary::default_page_observer_completes_without_an_effect
     async fn after_page(&self, _collection: &str, _page: usize) -> Result<()> {
         Ok(())
     }
