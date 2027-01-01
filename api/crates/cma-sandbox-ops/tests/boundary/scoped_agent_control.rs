@@ -1369,3 +1369,204 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
         assert_eq!(*port.calls.lock().unwrap(), calls, "{kind}");
     }
 }
+
+#[tokio::test]
+async fn control_store_claim_preserves_original_fields_and_lazy_read() {
+    use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::agent_worker::control_claim::claim_agent_control;
+    use layer2_core::sandbox::{store::SandboxStoreError, AgentStatus, Worktree, WorktreeStatus};
+
+    let waiting = claim_agent_control(Some(17), async {
+        panic!("workspace wait must skip the Agent control claim");
+    })
+    .await
+    .unwrap();
+    assert!(waiting.is_none());
+    assert!(claim_agent_control(None, async { Ok(None) })
+        .await
+        .unwrap()
+        .is_none());
+
+    let (sandbox, runtime) = super::runtime_authority_fixture();
+    let mut agent = super::retained_agent_fixture::agent_fixture();
+    agent.sandbox_id = sandbox.id.clone();
+    agent.work.attempts = 3;
+    let workspace = super::worker_custody::workspace_fixture(&sandbox);
+    let tree = Worktree {
+        id: agent.worktree_id.clone(),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: agent.owner.clone(),
+        name: "wt-1".into(),
+        path: "path".into(),
+        branch: "branch".into(),
+        base_commit: "base".into(),
+        status: WorktreeStatus::Ready,
+        agent_id: Some(agent.id.clone()),
+        revision: 1,
+    };
+    let lease = ActiveOpLease::successor(
+        None,
+        "control".into(),
+        MajorOpKind::StopAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let inputs = |sandbox| {
+        (
+            agent.clone(),
+            sandbox,
+            workspace.clone(),
+            tree.clone(),
+            lease.clone(),
+            AgentStatus::Stopping,
+            9,
+        )
+    };
+    let claimed = claim_agent_control(None, async { Ok(Some(inputs(sandbox.clone()))) })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.context.sandbox_id, sandbox.id);
+    assert_eq!(
+        claimed.context.resource,
+        OperationResource::Agent(agent.id.to_string())
+    );
+    assert_eq!(claimed.context.owner_epoch, 9);
+    assert_eq!(claimed.context.runtime_generation, runtime.generation);
+    assert_eq!(claimed.context.attempt, 3);
+    assert_eq!(claimed.context.lease, lease);
+    assert_eq!(
+        claimed.context.quiescence_target,
+        QuiescenceTarget::AgentSlot {
+            runtime_id: sandbox.runtime.as_ref().unwrap().runtime_id.clone(),
+            boot_id: runtime.boot_id,
+            slot: agent.id.to_string(),
+            authority_fence: lease.op_fence,
+        }
+    );
+    assert_eq!(claimed.status, AgentStatus::Stopping);
+    assert_eq!(claimed.owner, agent.owner);
+    assert_eq!(claimed.workspace_id, workspace.id);
+    assert_eq!(claimed.worktree_id, tree.id);
+    assert_eq!(claimed.worktree.workspace, workspace.name);
+    assert_eq!(claimed.worktree.name, tree.name);
+    assert_eq!(claimed.home_identity, runtime.home_identity);
+
+    let mut invalid_runtime = sandbox.clone();
+    invalid_runtime
+        .runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(0);
+    let mut missing_home = sandbox;
+    missing_home.lifecycle.home = None;
+    for bad in [invalid_runtime, missing_home] {
+        let result = claim_agent_control(None, async { Ok(Some(inputs(bad))) }).await;
+        assert!(matches!(
+            result,
+            Err(SandboxStoreError::InvalidTransaction(
+                "Agent control claim lacks a retained runtime"
+            ))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn control_store_confirmation_reads_only_the_original_owner() {
+    use std::cell::Cell;
+
+    use cma_operation_runner::fenced_timeout::{
+        Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::agent_worker::control_claim::confirm_agent_control;
+    use layer2_core::{agent_ownership::OwnershipToken, AgentId, SandboxId};
+
+    let owner = OwnershipToken {
+        agent_id: AgentId("agent".into()),
+        instance_id: "member".into(),
+        epoch: 7,
+        protocol: 1,
+    };
+    let mut operation = OperationContext {
+        sandbox_id: SandboxId("sandbox".into()),
+        resource: OperationResource::Agent("agent".into()),
+        lease: ActiveOpLease::successor(
+            None,
+            "control".into(),
+            MajorOpKind::DeleteAgent,
+            "member".into(),
+            1,
+        )
+        .unwrap(),
+        owner_epoch: 7,
+        runtime_generation: 3,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: "runtime".into(),
+            boot_id: "boot".into(),
+            slot: "agent".into(),
+            authority_fence: 1,
+        },
+    };
+    let count = &Cell::new(0);
+    let owner_id = &owner.agent_id;
+    let result = confirm_agent_control(
+        &operation,
+        || {
+            assert_eq!(count.replace(1), 0);
+            Some(owner.clone())
+        },
+        |id| async move {
+            assert_eq!(count.replace(2), 1);
+            assert_eq!(&id, owner_id);
+            Ok(true)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result, Confirmed::Applied(()));
+    assert_eq!(count.get(), 2);
+
+    for observed in [
+        None,
+        Some(OwnershipToken {
+            agent_id: AgentId("other".into()),
+            ..owner.clone()
+        }),
+        Some(OwnershipToken {
+            instance_id: "other".into(),
+            ..owner.clone()
+        }),
+        Some(OwnershipToken {
+            epoch: 8,
+            ..owner.clone()
+        }),
+    ] {
+        let outcome = confirm_agent_control(
+            &operation,
+            || observed,
+            |_| async { panic!("wrong owner read custody") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, Confirmed::StaleFence);
+    }
+
+    let outcome = confirm_agent_control(&operation, || Some(owner), |_| async { Ok(false) })
+        .await
+        .unwrap();
+    assert_eq!(outcome, Confirmed::Superseded);
+    operation.resource = OperationResource::Sandbox;
+    let outcome = confirm_agent_control(
+        &operation,
+        || panic!("foreign resource read task-local Agent owner"),
+        |_| async { panic!("foreign resource read custody") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, Confirmed::Superseded);
+}

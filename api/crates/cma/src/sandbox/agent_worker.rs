@@ -28,7 +28,7 @@ pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 #[path = "agent_worker"]
 mod cleanup {
-    #[path = "cleanup_process.rs"]
+    #[path = "control_ports.rs"]
     mod process;
 }
 #[cfg(test)]
