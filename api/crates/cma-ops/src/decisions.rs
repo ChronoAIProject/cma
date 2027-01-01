@@ -476,6 +476,7 @@ pub fn scan_merge_history(history: &mut HashSet<String>, accepted: HashMap<Strin
         let ghost original = history.deep_view();
         let ghost page = accepted;
     }
+    history.reserve(accepted.len());
     let mut entries = accepted.into_iter();
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
