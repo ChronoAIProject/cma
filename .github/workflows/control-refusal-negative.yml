@@ -1,0 +1,63 @@
+name: CMA control refusal negative test
+
+on:
+  push:
+    branches: [proof/7052-control-refusal-negative]
+
+permissions:
+  contents: read
+
+jobs:
+  wrong-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Prepare Backend capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo "::warning::Backend capacity preparation unavailable"
+      - name: Read pinned Rust toolchain
+        id: toolchain
+        run: |
+          python3 -c 'import os, tomllib; config = tomllib.load(open("api/rust-toolchain.toml", "rb")); open(os.environ["GITHUB_OUTPUT"], "a").write("channel=" + config["toolchain"]["channel"] + "\n")'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: api
+          save-if: "false"
+      - name: Check the exact wrong legacy conflict result
+        working-directory: api
+        shell: bash
+        run: |
+          test_name=store::agent_control_transaction::restart_publication::error::tests::control_refusals_and_storage_failures_keep_their_meaning
+          log="$RUNNER_TEMP/cma-control-refusal.log"
+          git show --no-patch --format='source %H tree %T'
+          set +e
+          cargo test --locked -p cma --bin cma "$test_name" -- --exact --test-threads=1 --nocapture 2>&1 | tee "$log"
+          receipts=("${PIPESTATUS[@]}")
+          set -e
+          if [[ "${receipts[1]}" != 0 ]]; then
+            exit "${receipts[1]}"
+          fi
+          if [[ "${receipts[0]}" == 0 ]]; then
+            echo "::error::The wrong legacy conflict result did not fail the test"
+            exit 1
+          fi
+          grep -Fx "running 1 test" "$log"
+          grep -F "test $test_name ... FAILED" "$log"
+          grep -F "store/agent_control_transaction/publication_error.rs:87:" "$log"
+          grep -F "left: RestartTurnUnsettled" "$log"
+          grep -F "right: Conflict" "$log"
+      - name: Upload the test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cma-control-refusal-negative
+          path: "${{ runner.temp }}/cma-control-refusal.log"
+          if-no-files-found: error
