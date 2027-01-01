@@ -8,10 +8,10 @@ use crate::{AgentSlot, RuntimeHandle};
 use cma_sandbox_adapter::hosted_subscription_owner;
 pub use hosted_subscription_owner::HostedSubscriptionCredential;
 
-#[path = "subscriptions_reply.rs"]
+#[path = "subscriptions_reply_caller.rs"]
 mod reply;
 
-#[path = "subscriptions_binding.rs"]
+#[path = "subscriptions_binding_caller.rs"]
 mod binding;
 pub(super) use binding::{AdmittedSubscriptionBinding, SubscriptionBinding};
 

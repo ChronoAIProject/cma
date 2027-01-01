@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn subscription_request_allowed_rule(object: bool, call: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> (object && call == Some(true))
++    allowed ==> (object && call == Some(true))
+ }

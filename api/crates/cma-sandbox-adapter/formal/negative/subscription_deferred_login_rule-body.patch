@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn subscription_deferred_login(pinned: bool, legacy: bool) -> bool {
+-    pinned && legacy
++    pinned || legacy
+ }

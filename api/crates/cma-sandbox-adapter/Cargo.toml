@@ -4423,3 +4423,8 @@ items = [
     "hosted_subscription_policy", "hosted_subscription_policy::subscription_account_allowed",
     "hosted_subscription_policy::subscription_warm_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original subscription login binding and borrowed credentials."
+items = ["hosted_subscription_binding", "hosted_subscription_reply"]

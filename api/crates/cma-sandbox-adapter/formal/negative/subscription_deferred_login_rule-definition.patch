@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn subscription_deferred_login_rule(pinned: bool, legacy: bool, allowed: bool) -> bool {
+-    allowed <==> (pinned && legacy)
++    allowed ==> (pinned && legacy)
+ }

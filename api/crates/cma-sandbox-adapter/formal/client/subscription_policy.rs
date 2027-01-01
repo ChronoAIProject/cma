@@ -20,4 +20,39 @@ pub fn warm(refresh: bool, previous: bool) {
     assert(actual == (!refresh && !previous) && warm && !refreshed && !retained); // checks subscription_warm_rule with subscription_policy::warm in subscription_policy::exact_account_and_warm_boundaries
 }
 
+
+pub fn check_subscription_deferred_login(pinned: bool, legacy: bool) {
+    let actual = subscription_deferred_login(pinned, legacy);
+    let yes = subscription_deferred_login(true,true); let no = subscription_deferred_login(true,false); let unpinned = subscription_deferred_login(false,true);
+    assert(actual == (pinned && legacy) && yes && !no && !unpinned); // checks subscription_deferred_login_rule with subscription_policy::check_subscription_deferred_login in subscription_policy::subscription_deferred_login_boundaries
+}
+
+
+pub fn check_subscription_login_credential_allowed(value: Option<(usize, usize)>) {
+    let actual = subscription_login_credential_allowed(value);
+    let yes = subscription_login_credential_allowed(Some((1,1))); let none = subscription_login_credential_allowed(None); let no = subscription_login_credential_allowed(Some((1,0))); let empty = subscription_login_credential_allowed(Some((0,1)));
+    assert(actual == (match value { Some((token, account)) => token != 0 && account != 0, None => false }) && yes && !none && !no && !empty); // checks subscription_login_credential_allowed_rule with subscription_policy::check_subscription_login_credential_allowed in subscription_policy::subscription_login_credential_allowed_boundaries
+}
+
+
+pub fn check_subscription_login_reply_allowed(error: bool, object: Option<bool>) {
+    let actual = subscription_login_reply_allowed(error, object);
+    let yes = subscription_login_reply_allowed(false,Some(true)); let no = subscription_login_reply_allowed(true,Some(true)); let absent = subscription_login_reply_allowed(false,None);
+    assert(actual == (!error && object == Some(true)) && yes && !no && !absent); // checks subscription_login_reply_allowed_rule with subscription_policy::check_subscription_login_reply_allowed in subscription_policy::subscription_login_reply_allowed_boundaries
+}
+
+
+pub fn check_subscription_binding_owned(binding: bool, source: Option<bool>) {
+    let actual = subscription_binding_owned(binding, source);
+    let yes = subscription_binding_owned(true,Some(true)); let no = subscription_binding_owned(true,Some(false)); let foreign = subscription_binding_owned(false,Some(true));
+    assert(actual == (binding && source == Some(true)) && yes && !no && !foreign); // checks subscription_binding_owned_rule with subscription_policy::check_subscription_binding_owned in subscription_policy::subscription_binding_owned_boundaries
+}
+
+
+pub fn check_subscription_request_allowed(object: bool, call: Option<bool>) {
+    let actual = subscription_request_allowed(object, call);
+    let yes = subscription_request_allowed(true,Some(true)); let no = subscription_request_allowed(true,Some(false)); let malformed = subscription_request_allowed(false,Some(true));
+    assert(actual == (object && call == Some(true)) && yes && !no && !malformed); // checks subscription_request_allowed_rule with subscription_policy::check_subscription_request_allowed in subscription_policy::subscription_request_allowed_boundaries
+}
+
 }

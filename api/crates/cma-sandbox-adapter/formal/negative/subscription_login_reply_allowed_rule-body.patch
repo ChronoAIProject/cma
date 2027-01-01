@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn subscription_login_reply_allowed(error: bool, object: Option<bool>) -> bool {
+-    !error && matches!(object, Some(true))
++    matches!(object, Some(true))
+ }

@@ -208,3 +208,6 @@ pub mod acp_watch_policy;
 
 pub mod subscriptions;
 pub mod subscription_policy;
+
+pub mod subscriptions_binding;
+pub mod subscriptions_reply;

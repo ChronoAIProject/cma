@@ -306,3 +306,5 @@ pub use hosted::permission_state as hosted_permission_state;
 pub use hosted::{acp_watch as hosted_acp_watch, acp_watch_policy as hosted_acp_watch_policy};
 
 pub use hosted::{subscriptions as hosted_subscription_owner, subscription_policy as hosted_subscription_policy};
+
+pub use hosted::{subscriptions_binding as hosted_subscription_binding, subscriptions_reply as hosted_subscription_reply};
