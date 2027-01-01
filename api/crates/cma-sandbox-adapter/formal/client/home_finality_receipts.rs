@@ -12,6 +12,13 @@ pub fn check_home_finality_scope(original: &str, configured: &str) {
     assert(same && !foreign);
 }
 
+pub fn check_home_delete_authority(original: &str, configured: &str, operation_id: &str) {
+    let scope_matches = home_finality_scope(original, configured);
+    let operation_is_valid = cma_runtime_wire::provider_finality::identifier(operation_id);
+    let allowed = home_delete_authority(original, configured, operation_id);
+    assert(allowed == (scope_matches && operation_is_valid)); // checks home_delete_authority_rule with check_home_delete_authority in home_delete_checks_scope_and_operation_before_provider_io
+}
+
 pub fn check_home_delete_fence(
     recorded: HomeClaimFields<'_>, observed: HomeClaimFields<'_>,
     deleting: bool, version: Option<&str>,

@@ -2596,6 +2596,7 @@ items = [
     "home_delete_policy::home_claim_absence",
     "home_delete_policy::home_delete_fence",
     "home_delete_policy::home_finality_scope",
+    "home_delete_policy::home_delete_authority",
     "home_finality_receipts",
     "home_finality_receipts::HomeDeleteAcknowledgement",
     "home_finality_receipts::HomeDeleteAcknowledgement::resource_version",

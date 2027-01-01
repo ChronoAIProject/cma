@@ -4,6 +4,13 @@ pub open spec fn home_finality_scope_rule(original: &str, configured: &str, matc
     matched <==> original@ == configured@
 }
 
+pub open spec fn home_delete_authority_rule(
+    original: &str, configured: &str, operation_id: &str, allowed: bool,
+) -> bool {
+    allowed == (original@ == configured@
+        && cma_runtime_wire::provider_finality::provider_finality_identifier_rule(operation_id@))
+}
+
 pub open spec fn home_claim_key(fields: HomeClaimFields) -> (Seq<char>, Seq<char>, Seq<char>, Seq<char>) {
     (fields.volume_id@, fields.request_digest@, fields.reference@, fields.generation@)
 }

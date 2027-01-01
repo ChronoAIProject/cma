@@ -26,6 +26,14 @@ pub fn home_finality_scope(original: &str, configured: &str) -> bool {
     original == configured
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures home_delete_authority_rule(
+    original, configured, operation_id, allowed
+)))]
+pub fn home_delete_authority(original: &str, configured: &str, operation_id: &str) -> bool {
+    let scope_matches = home_finality_scope(original, configured);
+    scope_matches && cma_runtime_wire::provider_finality::identifier(operation_id)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures home_delete_fence_rule(
     recorded, observed, deleting, version, fence
 )))]

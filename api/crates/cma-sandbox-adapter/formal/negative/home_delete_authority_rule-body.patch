@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy.rs
++++ b/src/provider/home_delete_policy.rs
+@@ -33,3 +33,3 @@
+     let scope_matches = home_finality_scope(original, configured);
+-    scope_matches && cma_runtime_wire::provider_finality::identifier(operation_id)
++    scope_matches || cma_runtime_wire::provider_finality::identifier(operation_id)
+ }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt};
 use cma_sandbox_adapter::{
-    home_delete_policy::{home_claim_absence, home_finality_scope, HomeClaimFields},
+    home_delete_policy::{home_claim_absence, home_delete_authority, home_finality_scope, HomeClaimFields},
     home_finality_receipts::{delete_original_home_claim, HomeDeleteRequestError},
 };
 
@@ -13,9 +13,11 @@ impl PersistentHomeVolumes {
         operation_id: &str,
     ) -> Result<HomeDeleteReceipt> {
         original.validate()?;
-        if !home_finality_scope(original.provider_scope().as_str(), self.scope.as_str())
-            || !crate::provider_finality::identifier(operation_id)
-        {
+        if !home_delete_authority(
+            original.provider_scope().as_str(),
+            self.scope.as_str(),
+            operation_id,
+        ) {
             return Err(invalid());
         }
         let home = original.home();

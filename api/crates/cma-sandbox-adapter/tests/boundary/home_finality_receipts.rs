@@ -1,6 +1,6 @@
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_sandbox_adapter::{
-    home_delete_policy::{home_claim_absence, home_finality_scope, HomeClaimFields},
+    home_delete_policy::{home_claim_absence, home_delete_authority, home_finality_scope, HomeClaimFields},
     home_finality_receipts::{delete_original_home_claim, HomeDeleteRequestError},
 };
 use http::{Method, Request, Response};
@@ -15,6 +15,18 @@ use std::{
     },
 };
 use tower::service_fn;
+
+#[test]
+fn home_delete_checks_scope_and_operation_before_provider_io() {
+    let valid = "x".repeat(512);
+    let long = "x".repeat(513);
+    assert!(home_delete_authority("home", "home", &valid));
+    assert!(!home_delete_authority("home", "foreign", &valid));
+    for invalid in ["", " leading-space", long.as_str()] {
+        assert!(!home_delete_authority("home", "home", invalid));
+        assert!(!home_delete_authority("home", "foreign", invalid));
+    }
+}
 
 #[tokio::test]
 async fn home_delete_fence_qualifies_the_actual_kubernetes_request() {

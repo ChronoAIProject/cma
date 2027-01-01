@@ -134,6 +134,24 @@ async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_auth
 }
 
 #[tokio::test]
+async fn original_home_delete_refuses_foreign_scope_or_invalid_operation_before_io() {
+    let fixture = serve(Vec::new()).await;
+    let original = original(&fixture.store);
+    let mut foreign = original.clone();
+    foreign.provider_scope = crate::HomeVolumeScope::from_authority("direct-pvc", &["foreign"])
+        .unwrap();
+    foreign.validate().unwrap();
+    for (pin, operation_id) in [(&original, " leading-space"), (&foreign, "delete-original-home")] {
+        assert!(matches!(
+            fixture.store.delete_original_home(pin, operation_id).await,
+            Err(AdapterError::Rejected(message))
+                if message == "original home deletion identity is unavailable or changed"
+        ));
+    }
+    assert!(fixture.finish().await.is_empty());
+}
+
+#[tokio::test]
 async fn original_home_delete_refuses_an_unfenced_or_releasing_claim_before_delete() {
     let empty_version = claim("", "original-claim-uid");
     let mut missing_version = empty_version.clone();
