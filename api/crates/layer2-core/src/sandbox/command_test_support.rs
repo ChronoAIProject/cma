@@ -8,7 +8,6 @@ use super::{
     *,
 };
 use crate::resource_access::*;
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::{
     profiles::{
         AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess, PermissionLevel,

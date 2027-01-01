@@ -5,8 +5,8 @@ use crate::rfc3339_at;
 use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
 
 use super::{
-    validate_command_reservation, AgentCommand, AgentCommandPolicy as _, AgentInputOrder,
-    CommandLedgerError, CommandReservation,
+    validate_command_reservation, AgentCommand, AgentInputOrder, CommandLedgerError,
+    CommandReservation,
 };
 
 /// What a caller must be allowed to do for a command.

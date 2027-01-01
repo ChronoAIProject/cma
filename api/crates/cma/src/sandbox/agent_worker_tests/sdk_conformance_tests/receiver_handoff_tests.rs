@@ -81,8 +81,6 @@ async fn claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
 
 #[tokio::test]
 async fn queued_message_recovers_closed_writer_without_binding_twice() {
-    use cma_core_store::agent_command_store::AgentCommandStore;
-
     let owners = Arc::new(MemoryOwnershipStore::default());
     let coordinator =
         OwnershipCoordinator::register(owners.clone(), member("closed-writer-manager"))

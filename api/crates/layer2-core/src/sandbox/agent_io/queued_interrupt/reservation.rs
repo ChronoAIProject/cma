@@ -7,7 +7,6 @@ use super::{
     active_for_queued_interrupt, fingerprint, priority_message, AdmittedQueuedInterrupt,
     QueuedInterruptBinding,
 };
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::sandbox::Agent;
 use sha2::{Digest, Sha256};
 

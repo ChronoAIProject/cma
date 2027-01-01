@@ -298,7 +298,6 @@ async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
 
 #[tokio::test]
 async fn worker_dispatches_the_original_command_released_by_ready() {
-    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::store::AgentStartupPublication;
 
     let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
