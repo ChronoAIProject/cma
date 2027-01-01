@@ -54,7 +54,7 @@ impl<'a> JobFields<'a> {
         }
     }
 
-    // formal: core — Borrow the original Home policy fields and the checked mode tag. | cma_sandbox_adapter::home_export_job_shape::home_claim_mode_tag
+    // formal: blocked — Borrow the original Home policy fields and the checked mode tag. | Sandbox Adapter home_policy_fields | Preserve every field and the three exact retained mode tags. | provider::home_volumes::export_authority_fields::raw_home_modes_keep_exact_tags
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
         self.0.extend(home_policy_fields(policy));
     }

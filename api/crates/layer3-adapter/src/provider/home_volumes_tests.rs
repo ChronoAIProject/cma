@@ -29,6 +29,9 @@ async fn home_allocation_scope_tracks_configured_authority_namespace_and_control
     ] {
         assert_ne!(original, changed);
     }
+    for (namespace, controller) in [("cma.test", "deployment"), ("cma-test", "-deployment")] {
+        assert!(identity::validate_scope(namespace, controller).is_err());
+    }
     let encoded = serde_json::to_string(&original).unwrap();
     assert!(!encoded.contains("127.0.0.1") && !encoded.contains("cma-test"));
 }
@@ -271,6 +274,16 @@ async fn concurrent_or_ambiguous_creation_reconciles_only_the_same_request() {
 
 #[tokio::test]
 async fn changed_or_unready_template_never_allocates_a_volume() {
+    let mut policy = request().policy;
+    assert!(identity::validate_policy(&policy).is_ok());
+    policy.storage_class = "invalid.storage".into();
+    assert!(identity::validate_policy(&policy).is_err());
+    policy = request().policy;
+    policy.template_name = "Invalid-template".into();
+    assert!(identity::validate_policy(&policy).is_err());
+    policy = request().policy;
+    policy.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
+    assert!(identity::validate_policy(&policy).is_err());
     for (path, value) in [
         ("/metadata/uid", json!("another-generation")),
         ("/status/readyToUse", json!(false)),
