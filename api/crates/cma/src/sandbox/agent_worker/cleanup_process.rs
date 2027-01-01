@@ -27,13 +27,13 @@ use layer3_adapter::{
 
 use cma_sandbox_ops::agent_worker::{
     control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
-    restart_rules::restart_remaining_ms,
     scoped_control_rules::{
-        scoped_agent_control_claim_matches, scoped_agent_control_slot_matches,
-        scoped_control_claim_read, scoped_control_claim_runtime, scoped_control_confirmation,
-        scoped_control_retained_binding, scoped_restart_route, stop_delete_cutoff,
+        scoped_agent_control_claim_matches, scoped_control_claim_read,
+        scoped_control_claim_runtime, scoped_control_confirmation, scoped_control_retained_binding,
+        scoped_restart_route, scoped_stop_delete_admission, scoped_stop_delete_budget,
         stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
-        AgentControlTarget, ScopedAgentControlRoute, ScopedControlConfirmation, StopDeleteParent,
+        AgentControlTarget, ScopedAgentControlRoute, ScopedControlConfirmation,
+        ScopedStopDeleteAdmission, StopDeleteParent,
     },
 };
 
@@ -191,7 +191,7 @@ impl AgentWorker {
             OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
             RESTART_AGENT_ROLLBACK_HEADROOM_MS,
         };
-        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer2_core::sandbox::lifecycle::MajorOpKind;
         use layer3_adapter::wire::v4::{
             MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
@@ -280,32 +280,29 @@ impl AgentWorker {
             ScopedAgentControlRoute::ReadRestartClock => return Err(ExecError::InvalidDeadline),
         }
 
-        let &QuiescenceTarget::AgentSlot {
-            ref runtime_id,
-            ref boot_id,
-            ref slot,
+        let QuiescenceTarget::AgentSlot {
+            runtime_id,
+            boot_id,
+            slot,
             authority_fence,
         } = &operation.quiescence_target
         else {
             return Err(ExecError::MismatchedProof);
         };
-        if !scoped_agent_control_slot_matches(
-            slot,
+        // The parent reads and runtime inspection share Stop's receiver lease.
+        let tracked = match scoped_stop_delete_admission(
+            lease.op_kind,
+            lease.phase,
             id.as_str(),
             lease.op_fence,
-            authority_fence,
-            lease.phase == OpExecPhase::Executing,
+            Some((slot, *authority_fence)),
         ) {
-            return Err(ExecError::MismatchedProof);
-        }
-        // The parent reads and runtime inspection share Stop's receiver lease.
-        let tracked = if lease.op_kind == MajorOpKind::StopAgent {
-            match self.track_control_lease(&agent, lease) {
+            ScopedStopDeleteAdmission::TrackStop => match self.track_control_lease(&agent, lease) {
                 Ok(claim) => claim,
                 Err(()) => return Ok(Outcome::StaleFence),
-            }
-        } else {
-            None
+            },
+            ScopedStopDeleteAdmission::Delete => None,
+            ScopedStopDeleteAdmission::Refuse => return Err(ExecError::MismatchedProof),
         };
         let context = constructed(|| self.control_context(&agent, lease))
             .await
@@ -369,16 +366,14 @@ impl AgentWorker {
         // Stop and Delete still owe receiver finality after their initial
         // execution budget. Bound each reconciliation attempt by its custody.
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let cutoff = stop_delete_cutoff(
+        let Some(remaining_ms) = scoped_stop_delete_budget(
             tracked.is_some(),
             now_ms,
             lease.deadline_at_ms,
             current.lease_until_ms,
-        );
-        let remaining_ms = restart_remaining_ms(cutoff, now_ms);
-        if remaining_ms == 0 {
+        ) else {
             return Ok(Outcome::AwaitingQuiescence);
-        }
+        };
         self.dependencies.registry.fence(
             &id,
             agent.conversation.runtime_generation,

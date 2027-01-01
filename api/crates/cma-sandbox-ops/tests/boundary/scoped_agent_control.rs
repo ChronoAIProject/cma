@@ -870,3 +870,64 @@ async fn control_retry_preserves_custody_and_tail_order() {
         }
     }
 }
+
+#[test]
+fn stop_delete_admission_requires_exact_executing_slot() {
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::{
+        scoped_stop_delete_admission, ScopedStopDeleteAdmission::*,
+    };
+
+    for (kind, allowed) in [
+        (MajorOpKind::StopAgent, TrackStop),
+        (MajorOpKind::DeleteAgent, Delete),
+        (MajorOpKind::RestartAgent, Refuse),
+    ] {
+        assert_eq!(
+            scoped_stop_delete_admission(
+                kind,
+                OpExecPhase::Executing,
+                "agent",
+                7,
+                Some(("agent", 7)),
+            ),
+            allowed
+        );
+        for slot in [
+            None,
+            Some(("other", 7)),
+            Some(("agent", 6)),
+            Some(("agent", 8)),
+        ] {
+            assert_eq!(
+                scoped_stop_delete_admission(kind, OpExecPhase::Executing, "agent", 7, slot),
+                Refuse
+            );
+        }
+        assert_eq!(
+            scoped_stop_delete_admission(
+                kind,
+                OpExecPhase::FencingRollback,
+                "agent",
+                7,
+                Some(("agent", 7)),
+            ),
+            Refuse
+        );
+    }
+}
+
+#[test]
+fn stop_delete_budget_switches_to_confirmed_custody() {
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::scoped_stop_delete_budget;
+
+    assert_eq!(scoped_stop_delete_budget(true, 9, 10, 20), Some(1));
+    assert_eq!(scoped_stop_delete_budget(true, 10, 10, 20), Some(10));
+    assert_eq!(scoped_stop_delete_budget(false, 9, 10, 20), Some(11));
+    assert_eq!(scoped_stop_delete_budget(true, 20, 10, 20), None);
+    assert_eq!(scoped_stop_delete_budget(false, 21, 10, 20), None);
+    assert_eq!(
+        scoped_stop_delete_budget(false, i64::MIN, 0, i64::MAX),
+        Some(i64::MAX as u64)
+    );
+}

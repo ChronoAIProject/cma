@@ -143,4 +143,33 @@ pub open spec fn scoped_control_confirmation_rule(
     &&& (result is Applied) <==> (owned && store == Some(true))
 }
 
+pub open spec fn scoped_stop_delete_admission_rule(
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    phase: cma_sandbox_domain::lease::OpExecPhase,
+    agent: &str,
+    fence: u64,
+    slot: Option<(&str, u64)>,
+    result: ScopedStopDeleteAdmission,
+) -> bool {
+    let matched = (slot matches Some((id, observed_fence))
+        && id@ == agent@
+        && observed_fence == fence)
+        && phase is Executing;
+    &&& (result is TrackStop) <==> (matched && kind is StopAgent)
+    &&& (result is Delete) <==> (matched && kind is DeleteAgent)
+    &&& (result is Refuse) <==> (!matched || (!(kind is StopAgent) && !(kind is DeleteAgent)))
+}
+
+pub open spec fn scoped_stop_delete_budget_rule(
+    tracked: bool, now: i64, original: i64, confirmed: i64, result: Option<u64>,
+) -> bool {
+    let deadline = if tracked && now < original { original } else { confirmed };
+    let remaining = deadline as int - now as int;
+    match result {
+        None => remaining <= 0,
+        Some(ms) => remaining > 0 && ms as int ==
+            if remaining > i64::MAX as int { i64::MAX as int } else { remaining },
+    }
+}
+
 }

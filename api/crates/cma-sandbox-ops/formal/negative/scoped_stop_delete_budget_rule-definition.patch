@@ -1,0 +1,8 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -169,4 +169,3 @@
+         None => remaining <= 0,
+-        Some(ms) => remaining > 0 && ms as int ==
+-            if remaining > i64::MAX as int { i64::MAX as int } else { remaining },
++        Some(ms) => remaining > 0 && (ms as int == (if remaining > i64::MAX as int { i64::MAX as int } else { remaining }) || ms == 1),
+     }

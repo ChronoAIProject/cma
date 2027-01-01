@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -332,3 +332,3 @@
+ ) -> Option<u64> {
+-    let cutoff = stop_delete_cutoff(tracked, now, original, confirmed);
++    let cutoff = stop_delete_cutoff(tracked, now, original, original);
+     let remaining = super::restart_rules::restart_remaining_ms(cutoff, now);

@@ -283,3 +283,58 @@ pub fn scoped_control_confirmation<'a>(
         Some(false) => ScopedControlConfirmation::Superseded,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedStopDeleteAdmission {
+    Refuse,
+    TrackStop,
+    Delete,
+}
+
+// Rule — An executing Stop or Delete must address the original Agent slot and exact authority fence. Only Stop tracks the receiver lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_stop_delete_admission_rule(kind, phase, agent, fence, slot, result)))]
+pub fn scoped_stop_delete_admission(
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    phase: cma_sandbox_domain::lease::OpExecPhase,
+    agent: &str,
+    fence: u64,
+    slot: Option<(&str, u64)>,
+) -> ScopedStopDeleteAdmission {
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+    let Some((slot, evidence_fence)) = slot else {
+        return ScopedStopDeleteAdmission::Refuse;
+    };
+    if !scoped_agent_control_slot_matches(
+        slot,
+        agent,
+        fence,
+        evidence_fence,
+        matches!(phase, OpExecPhase::Executing),
+    ) {
+        return ScopedStopDeleteAdmission::Refuse;
+    }
+    match kind {
+        MajorOpKind::StopAgent => ScopedStopDeleteAdmission::TrackStop,
+        MajorOpKind::DeleteAgent => ScopedStopDeleteAdmission::Delete,
+        _ => ScopedStopDeleteAdmission::Refuse,
+    }
+}
+
+// Rule — Use the original tracked execution window until its cutoff, then use confirmed custody. A zero window supplies no dispatch budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_stop_delete_budget_rule(tracked, now, original, confirmed, result)))]
+pub fn scoped_stop_delete_budget(
+    tracked: bool,
+    now: i64,
+    original: i64,
+    confirmed: i64,
+) -> Option<u64> {
+    let cutoff = stop_delete_cutoff(tracked, now, original, confirmed);
+    let remaining = super::restart_rules::restart_remaining_ms(cutoff, now);
+    if remaining == 0 {
+        None
+    } else {
+        Some(remaining)
+    }
+}

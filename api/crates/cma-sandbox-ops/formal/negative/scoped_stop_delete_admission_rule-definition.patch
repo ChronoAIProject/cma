@@ -1,0 +1,9 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -157,4 +157,4 @@
+         && phase is Executing;
+-    &&& (result is TrackStop) <==> (matched && kind is StopAgent)
+-    &&& (result is Delete) <==> (matched && kind is DeleteAgent)
++    &&& (result is TrackStop) ==> (matched && kind is StopAgent)
++    &&& (matched && kind is DeleteAgent) ==> (result is Delete)
+     &&& (result is Refuse) <==> (!matched || (!(kind is StopAgent) && !(kind is DeleteAgent)))

@@ -217,3 +217,42 @@ pub fn check_scoped_control_confirmation_rule() {
 }
 
 }
+
+verus! {
+
+pub fn check_scoped_stop_delete_admission_rule() {
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+    let stop = scoped_stop_delete_admission(
+        MajorOpKind::StopAgent, OpExecPhase::Executing, "agent", 7, Some(("agent", 7)),
+    );
+    let delete = scoped_stop_delete_admission(
+        MajorOpKind::DeleteAgent, OpExecPhase::Executing, "agent", 7, Some(("agent", 7)),
+    );
+    let wrong_fence = scoped_stop_delete_admission(
+        MajorOpKind::StopAgent, OpExecPhase::Executing, "agent", 7, Some(("agent", 6)),
+    );
+    let wrong_phase = scoped_stop_delete_admission(
+        MajorOpKind::DeleteAgent, OpExecPhase::FencingRollback, "agent", 7, Some(("agent", 7)),
+    );
+    let unrelated = scoped_stop_delete_admission(
+        MajorOpKind::RestartAgent, OpExecPhase::Executing, "agent", 7, Some(("agent", 7)),
+    );
+    let wrong_slot = scoped_stop_delete_admission(
+        MajorOpKind::StopAgent, OpExecPhase::Executing, "agent", 7, Some(("other", 7)),
+    );
+    let ghost expected = stop is TrackStop && delete is Delete && wrong_fence is Refuse
+        && wrong_phase is Refuse && unrelated is Refuse && wrong_slot is Refuse;
+    assert(expected); // checks scoped_stop_delete_admission_rule with check_scoped_stop_delete_admission_rule in scoped_agent_control::stop_delete_admission_requires_exact_executing_slot
+}
+
+pub fn check_scoped_stop_delete_budget_rule() {
+    let tracked = scoped_stop_delete_budget(true, 9, 10, 20);
+    let untracked = scoped_stop_delete_budget(false, 9, 10, 20);
+    let receiver = scoped_stop_delete_budget(true, 10, 10, 20);
+    let expired = scoped_stop_delete_budget(true, 20, 10, 20);
+    let saturated = scoped_stop_delete_budget(false, i64::MIN, 0, i64::MAX);
+    assert(tracked == Some(1) && untracked == Some(11) && receiver == Some(10) && expired.is_none() && saturated == Some(i64::MAX as u64)); // checks scoped_stop_delete_budget_rule with check_scoped_stop_delete_budget_rule in scoped_agent_control::stop_delete_budget_switches_to_confirmed_custody
+}
+
+}

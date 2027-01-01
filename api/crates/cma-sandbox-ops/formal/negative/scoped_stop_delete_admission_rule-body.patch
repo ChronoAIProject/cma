@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -318,3 +318,3 @@
+     match kind {
+-        MajorOpKind::StopAgent => ScopedStopDeleteAdmission::TrackStop,
++        MajorOpKind::StopAgent => ScopedStopDeleteAdmission::Delete,
+         MajorOpKind::DeleteAgent => ScopedStopDeleteAdmission::Delete,
