@@ -25,6 +25,7 @@ pub(in crate::store) mod erase_source_log;
 mod execution_scope_rules;
 pub(crate) mod executor;
 pub(in crate::store) use executor::recheck_records_checkpoint;
+mod executor_checkpoint_rules;
 mod guards;
 mod identity_activity;
 mod identity_refs;

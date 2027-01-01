@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/executor_checkpoint_rules_spec.rs
++++ b/src/store/account_erasure/executor_checkpoint_rules_spec.rs
+@@ -19,3 +19,3 @@
+             CheckpointResume::Unavailable =>
+-                revision.is_none() || revision->Some_0 < 0 || (claimed as int) <= (revision->Some_0 as int) ||
++                revision.is_none() || revision->Some_0 < 0 || (claimed as int) <= (revision->Some_0 as int) + 1 ||
+                 payload.is_none(),

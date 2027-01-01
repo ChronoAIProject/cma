@@ -1,6 +1,9 @@
 //! The receipt's durable effect progress, committed with its receipt transition.
 use super::super::{
     barrier_rules::{drain_window_matches, DrainWindow, DrainWindowEvidence},
+    executor_checkpoint_rules::{
+        checkpoint_read, checkpoint_resume, CheckpointRead, CheckpointResume,
+    },
     Cursor, DrainReceipt,
 };
 use super::unavailable;
@@ -101,31 +104,39 @@ pub(in crate::store) fn recheck_records_checkpoint(
 
 /// The last checkpoint committed before this claim. Its receipt revision must
 /// precede the claimed one: the claim itself is a later receipt write.
+// formal: core — Read and resume only an earlier durable checkpoint for this receipt. | MongoDB | Use the checked majority-read plan and forward the observed row and current claim revision to the resume rule. | store::account_erasure::executor_checkpoint_rules::checkpoint_resume
 pub(super) async fn load(
     db: &Database,
     deletion: &AccountDeletion,
 ) -> Result<Checkpoint, ErasureFailure> {
+    let plan = checkpoint_read(deletion.id.as_str());
+    let (field, id) = plan.receipt;
     let row = db
         .collection::<Document>(PROGRESS)
-        .find_one(doc! {"_id": deletion.id.as_str()})
+        .find_one(doc! {(field): id})
         .read_concern(ReadConcern::majority())
         .await
         .map_err(|_| unavailable())?;
-    let Some(row) = row else {
-        return Ok(Checkpoint::default());
-    };
-    let committed = row
-        .get_i64("receipt_revision")
-        .ok()
-        .and_then(|revision| u64::try_from(revision).ok())
-        .ok_or_else(unavailable)?;
-    if committed >= deletion.revision {
-        return Err(unavailable());
+    resume_row(&plan, row.as_ref(), deletion.revision)
+}
+
+// formal: core — Decode only the payload chosen by the checked resume rule. | BSON | Preserve row absence separately from a present row with a malformed revision or payload. | store::account_erasure::executor_checkpoint_rules::checkpoint_resume
+fn resume_row(
+    plan: &CheckpointRead<'_>,
+    row: Option<&Document>,
+    claimed: u64,
+) -> Result<Checkpoint, ErasureFailure> {
+    let observed = row.map(|row| {
+        (
+            row.get_i64(plan.revision_field).ok(),
+            row.get_str(plan.payload_field).ok(),
+        )
+    });
+    match checkpoint_resume(observed, claimed) {
+        CheckpointResume::Empty => Ok(Checkpoint::default()),
+        CheckpointResume::Unavailable => Err(unavailable()),
+        CheckpointResume::Decode(encoded) => Checkpoint::decode(encoded).ok_or_else(unavailable),
     }
-    row.get_str("checkpoint")
-        .ok()
-        .and_then(Checkpoint::decode)
-        .ok_or_else(unavailable)
 }
 
 #[cfg(test)]
@@ -133,6 +144,37 @@ mod tests {
     use super::*;
     use crate::store::account_erasure::qualification_record::Identity;
     use mongodb::bson::DateTime;
+
+    #[test]
+    fn executor_checkpoint_requires_a_predecessor() {
+        let plan = checkpoint_read("fixture-receipt");
+        assert_eq!(plan.receipt, ("_id", "fixture-receipt"));
+        assert!(resume_row(&plan, None, 7).unwrap().counts.is_empty());
+        let saved = Checkpoint {
+            counts: BTreeMap::from([("fixture-collection".into(), 5)]),
+            ..Checkpoint::default()
+        };
+        let encoded = saved.encode().0;
+        let row = doc! {"receipt_revision": 6_i64, "checkpoint": &encoded};
+        assert_eq!(
+            resume_row(&plan, Some(&row), 7).unwrap().counts,
+            saved.counts
+        );
+        for refused in [
+            doc! {"receipt_revision": 6_i32, "checkpoint": &encoded},
+            doc! {"receipt_revision": -1_i64, "checkpoint": &encoded},
+            doc! {"receipt_revision": 7_i64, "checkpoint": &encoded},
+            doc! {"receipt_revision": 8_i64, "checkpoint": &encoded},
+            doc! {"checkpoint": &encoded},
+            doc! {"receipt_revision": 6_i64},
+            doc! {"receipt_revision": 6_i64, "checkpoint": "*"},
+        ] {
+            assert_eq!(
+                resume_row(&plan, Some(&refused), 7).unwrap_err(),
+                unavailable()
+            );
+        }
+    }
 
     #[test]
     fn saved_qualification_requires_every_field() {

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/executor_checkpoint_rules.rs
++++ b/src/store/account_erasure/executor_checkpoint_rules.rs
+@@ -19,3 +19,3 @@
+     CheckpointRead {
+-        receipt: ("_id", receipt),
++        receipt: ("id", receipt),
+         revision_field: "receipt_revision",

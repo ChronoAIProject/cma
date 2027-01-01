@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/executor_checkpoint_rules_spec.rs
++++ b/src/store/account_erasure/executor_checkpoint_rules_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (result.receipt.0@, result.receipt.1@) == ("_id"@, receipt@)
+-    &&& result.revision_field@ == "receipt_revision"@
++    &&& result.revision_field@.len() > 0
+     &&& result.payload_field@ == "checkpoint"@
