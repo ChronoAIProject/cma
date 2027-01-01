@@ -11,7 +11,7 @@ use cma_core_store::agent_lifecycle_operations::writes::{
 use mongodb::bson::Document;
 
 impl LifecycleLease {
-    // formal: core — Project the numeric fence from the verified claim identity. | claim_fence
+    // formal: core — Read the numeric fence of this lease token. | store::creation_outcomes::publication::claim_rules::claim_fence
     pub(crate) fn diagnostic_fence(&self) -> Option<u64> {
         claim_fence(&self.token)
     }
