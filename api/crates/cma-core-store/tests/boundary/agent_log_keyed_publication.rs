@@ -265,7 +265,8 @@ async fn a_failed_start_releases_only_a_known_abort() {
         (labelled(&[UNKNOWN, TRANSIENT]).await, "unavailable", false),
     ] {
         let (ended, trace) = settle(Server::new(true), async |claimed, _| {
-            let session = claimed.store.base.client.start_session().await.unwrap();
+            let client = &claimed.store.application.base.client;
+            let session = client.start_session().await.unwrap();
             claimed.failed_start(session, error).await
         })
         .await;

@@ -257,7 +257,8 @@ impl Case {
                 revive: |_, _, _, _| panic!("an active Sandbox is not revived"),
                 append_event: |store, session, sandbox, at, kind| {
                     Box::pin(async move {
-                        let read = fixture(store, "event").find_one(doc! {}).session(session);
+                        let rows = fixture(store, "event");
+                        let read = rows.find_one(doc! {}).session(session);
                         read.await.map_err(EventAppendError::Driver)?;
                         Ok(SandboxEvent {
                             sandbox_id: sandbox.clone(),
@@ -269,7 +270,8 @@ impl Case {
                 },
                 record_saved: |store, session, _, _| {
                     Box::pin(async move {
-                        let read = fixture(store, "usage").find_one(doc! {}).session(session);
+                        let rows = fixture(store, "usage");
+                        let read = rows.find_one(doc! {}).session(session);
                         read.await.map(|_| ()).map_err(EventAppendError::Driver)
                     })
                 },
