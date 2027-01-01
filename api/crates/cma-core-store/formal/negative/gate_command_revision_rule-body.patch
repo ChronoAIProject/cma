@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules.rs
++++ b/src/agent_log_segments/writer_control/rules.rs
+@@ -92,3 +92,3 @@
+ pub fn gate_revision(revision: i64, text: &str, canonical: &str) -> Option<i64> {
+-    if revision >= 0 && revision < i64::MAX && text == canonical {
++    if revision >= 0 && revision <= i64::MAX && text == canonical {
+         Some(revision)

@@ -11,6 +11,7 @@ use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn strict_desktop_evidence_distinguishes_expiry_from_missing_proof() {
     let (client, name, bypass) = database().await;
+    bypass.install_sandbox_admission_routing_fixture().unwrap();
     let store = bypass.clone().with_strict_inactivity_session_evidence(true);
     let (_, policy) = policy_tests::enable(&client, &name).await;
     for case in [
@@ -183,6 +184,7 @@ async fn strict_desktop_evidence_distinguishes_expiry_from_missing_proof() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn strict_operator_rechecks_exclusive_lease_against_mongo_time() {
     let (client, name, store) = database().await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let store = store.with_strict_inactivity_session_evidence(true);
     let (_, policy) = policy_tests::enable(&client, &name).await;
     let (sandbox, _) = fixture(&store, "sbx_time_skew").await;

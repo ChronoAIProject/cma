@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules_spec.rs
++++ b/src/work_lease_update/rules_spec.rs
+@@ -7,3 +7,3 @@
+     result <==> (lifecycle && (work matches Some(fields)
+-        && !fields.authority_protocol && !fields.historical_step))
++        && (!fields.authority_protocol || fields.authority_protocol) && !fields.historical_step))
+ }

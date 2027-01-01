@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -149,3 +149,3 @@
+ pub fn audited_position(sequence: u64) -> Option<u64> {
+-    if sequence > 0 {
++    if sequence > 1 {
+         Some(sequence)

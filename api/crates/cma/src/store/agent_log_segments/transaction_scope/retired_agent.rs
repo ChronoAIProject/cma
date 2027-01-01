@@ -12,8 +12,39 @@ use crate::store::{
 use layer2_core::sandbox::Agent;
 use mongodb::bson::Document;
 
-impl TransactionScope<'_> {
-    pub(in crate::store) async fn publish_legacy_retirement(
+/// The Agent writes of a parent retirement.
+pub(in crate::store) trait RetiredAgentScope {
+    async fn publish_legacy_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        row: &Document,
+        retirement: RetirementPublication<'_>,
+    ) -> Result<(u64, u64), ApplyError>;
+
+    async fn record_agent_retirement_settlement(
+        &mut self,
+        store: &MongoSandboxStore,
+        next: &Agent,
+        lease: &Document,
+        fence: u64,
+    ) -> Result<(), ApplyError>;
+
+    async fn execute_retirement_batch(
+        &mut self,
+        store: &MongoSandboxStore,
+        batch: RetirementWriteBatch,
+    ) -> Result<(), ApplyError>;
+
+    async fn settle_retired_agents_batch(
+        &mut self,
+        store: &MongoSandboxStore,
+        settlements: &[OwnedAgentSettlement],
+        at: &str,
+    ) -> Result<(), ApplyError>;
+}
+
+impl RetiredAgentScope for TransactionScope<'_> {
+    async fn publish_legacy_retirement(
         &mut self,
         store: &MongoSandboxStore,
         row: &Document,
@@ -21,14 +52,14 @@ impl TransactionScope<'_> {
     ) -> Result<(u64, u64), ApplyError> {
         crate::store::native_retirement_action::publish_legacy_agent_retirement(
             store,
-            self.session,
+            self.session(),
             row,
             retirement,
         )
         .await
     }
 
-    pub(in crate::store) async fn record_agent_retirement_settlement(
+    async fn record_agent_retirement_settlement(
         &mut self,
         store: &MongoSandboxStore,
         next: &Agent,
@@ -37,7 +68,7 @@ impl TransactionScope<'_> {
     ) -> Result<(), ApplyError> {
         crate::store::native_retirement_action::record_agent_retirement_settlement(
             store,
-            self.session,
+            self.session(),
             next,
             lease,
             fence,
@@ -45,20 +76,20 @@ impl TransactionScope<'_> {
         .await
     }
 
-    pub(in crate::store) async fn execute_retirement_batch(
+    async fn execute_retirement_batch(
         &mut self,
         store: &MongoSandboxStore,
         batch: RetirementWriteBatch,
     ) -> Result<(), ApplyError> {
-        batch.execute(&store.client, self.session).await
+        batch.execute(&store.client, self.session()).await
     }
 
-    pub(in crate::store) async fn settle_retired_agents_batch(
+    async fn settle_retired_agents_batch(
         &mut self,
         store: &MongoSandboxStore,
         settlements: &[OwnedAgentSettlement],
         at: &str,
     ) -> Result<(), ApplyError> {
-        settle_owned_agents(store, self.session, settlements, at, None).await
+        settle_owned_agents(store, self.session(), settlements, at, None).await
     }
 }

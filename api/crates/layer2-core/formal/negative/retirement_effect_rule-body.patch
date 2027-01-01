@@ -1,0 +1,9 @@
+--- a/src/sandbox/retirement_debt_rules.rs
++++ b/src/sandbox/retirement_debt_rules.rs
+@@ -14,5 +14,5 @@
+         AgentEffect::OpenConversation => true,
+         AgentEffect::CloseProcess => false,
+-        AgentEffect::RemoveHome => false,
++        AgentEffect::RemoveHome => true,
+         AgentEffect::RemoveWorktree => false,
+     }

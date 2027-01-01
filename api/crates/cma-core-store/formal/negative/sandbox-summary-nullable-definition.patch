@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules_spec.rs
++++ b/src/sandbox_summary_projection/rules_spec.rs
+@@ -20,3 +20,3 @@
+     result <==> (
+-        (expected is None && stored is Null)
++        (expected is None && (stored is Null || stored is Unusable))
+         || (expected matches Some(want) && stored matches SummaryMirror::Text(value) && value@ == want@)

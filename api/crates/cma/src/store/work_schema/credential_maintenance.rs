@@ -5,12 +5,17 @@ use crate::sandbox::worker::credential_rotation::{
 };
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{sandbox_mongo, MongoSandboxStore};
+use crate::store::{
+    sandbox_mongo::{self, signed},
+    MongoSandboxStore,
+};
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
-use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind};
-use mongodb::ClientSession;
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus,
+};
+use mongodb::{bson::doc, ClientSession};
 
 mod renewal;
 pub(in crate::store) use renewal::{

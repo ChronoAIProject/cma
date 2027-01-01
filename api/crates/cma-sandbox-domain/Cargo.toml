@@ -447,7 +447,9 @@ items = [
     "lease::ActiveOpLease::reacquire_expired",
     "lease::ActiveOpLease::renew",
     "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::is_admission_successor",
     "lease::ActiveOpLease::take_over",
     "lease::MajorOpKind",
     "lease::MajorOpKind::ClaimPreparedSandbox",
@@ -879,6 +881,63 @@ text = "Validate a connection identifier and require its selected service to bel
 items = [
     "connection_scope",
     "connection_scope::connection_matches_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare retained runtime custody and validate boot identity without changing the persisted binding."
+items = [
+    "runtime_binding",
+    "runtime_binding::RuntimeBinding",
+    "runtime_binding::RuntimeBinding::valid_boot_id",
+    "runtime_binding::RuntimeBinding::same_environment",
+    "runtime_binding::same_runtime_binding",
+    "runtime_binding::runtime_generation_successor_allowed",
+    "runtime_binding::RuntimeBinding::boot_id",
+    "runtime_binding::RuntimeBinding::bound_at",
+    "runtime_binding::RuntimeBinding::provision_generation",
+    "runtime_binding::RuntimeBinding::runtime_id",
+    "runtime_binding::RuntimeBinding::runtime_version",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original attachment, retained generation and optional pause notice."
+items = [
+    "home_recovery",
+    "home_recovery::home_recovery_valid",
+    "home_recovery::resume_notice_valid",
+    "home_recovery::retained_runtime",
+    "home_recovery::revive_holds_home",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which numbered operation a Sandbox state still holds."
+items = ["sandbox_operation", "sandbox_operation::operation_owns_work"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
 ]
 
 [[package.metadata.cma.does]]

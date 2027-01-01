@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules.rs
++++ b/src/agent_log_segments/current_publication/rules.rs
+@@ -60,3 +60,3 @@
+ pub fn witness_row_admitted(seen: u8, bytes: usize, limit: usize) -> bool {
+-    publication_witness_count(seen) && bounded_read_bytes(0, bytes, limit).is_some()
++    publication_witness_count(seen) || bounded_read_bytes(0, bytes, limit).is_some()
+ }

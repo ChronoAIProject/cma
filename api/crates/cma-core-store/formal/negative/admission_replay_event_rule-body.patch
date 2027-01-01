@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -171,5 +171,5 @@
+ pub fn admission_replay_event<E>(replayed_id: &str, created: Option<(&str, E)>) -> Option<E> {
+     match created {
+-        Some((id, event)) if id == replayed_id => Some(event),
++        Some((id, event)) if id != replayed_id => Some(event),
+         _ => None,
+     }

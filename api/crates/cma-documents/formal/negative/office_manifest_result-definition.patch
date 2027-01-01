@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn office_manifest_result(parsed: Option<()>, matched: Option<OfficeDeclaration>, result: bool) -> bool {
+-    result == (parsed is Some && matched is Some)
++    (parsed is Some && matched is Some) ==> result
+ }

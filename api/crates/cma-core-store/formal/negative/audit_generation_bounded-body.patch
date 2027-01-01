@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules.rs
++++ b/src/agent_log_segments/audit/progress_rules.rs
+@@ -234,3 +234,3 @@
+     let bytes = generation.as_bytes().len();
+-    bytes != 0 && bytes <= GENERATION_BYTES
++    bytes <= GENERATION_BYTES
+ }

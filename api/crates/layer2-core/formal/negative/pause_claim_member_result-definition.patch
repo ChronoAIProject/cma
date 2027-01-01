@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn pause_claim_member_result(member: &str, result: bool) -> bool {
+-    result == (member@.len() > 0)
++    member@.len() > 0 ==> result
+ }

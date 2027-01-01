@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules.rs
++++ b/src/sandbox_control_storage/preparation/rules.rs
+@@ -21,3 +21,3 @@
+         missing: ("preparation", "$exists", false),
+-        expiry: ("$expr", "$lte", "$preparation.until", "$$NOW"),
++        expiry: ("$expr", "$lt", "$preparation.until", "$$NOW"),
+     }

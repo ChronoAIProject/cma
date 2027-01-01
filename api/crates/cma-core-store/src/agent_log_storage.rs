@@ -10,30 +10,46 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
-use crate::{agent_log_reader_rules::audit_batch_acknowledged, agent_log_segments::EVIDENCE};
+use crate::{
+    agent_log_reader_rules::{audit_reply_complete, ReplyCount, ReplyErrors},
+    agent_log_segments::EVIDENCE,
+};
 
+pub mod activation_telemetry;
+pub mod append_readback;
+pub mod complete_scan;
 pub mod inactivity;
+pub mod legacy_append;
 mod legacy_integrity;
 #[doc(hidden)]
 pub mod legacy_integrity_rules;
-#[doc(hidden)]
 pub mod legacy_proof;
+pub mod metadata;
 pub mod publication_admission;
 #[doc(hidden)]
 pub mod publication_read_plan;
 #[doc(hidden)]
 pub mod read_plan;
+pub mod recovery;
 #[doc(hidden)]
 pub mod retention_plan;
 pub mod rollout_slots;
+pub mod scan;
+pub mod scan_options;
+pub mod scan_telemetry;
+pub mod semantic_audit;
 pub mod staged_evidence;
+pub mod summary;
 #[doc(hidden)]
 pub mod write_plan;
+#[doc(hidden)]
+pub use legacy_integrity::stored_hash;
 pub use legacy_integrity::{
     legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,
     LegacyQuarantine, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES,
     QUARANTINE_FIELD,
 };
+use retention_plan::ObservedSchema;
 pub use write_plan::AGENT_LOG_GATES;
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
@@ -47,7 +63,7 @@ pub async fn retention_required(
     sandbox_id: &str,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<bool> {
-    use retention_plan::{ObservedSchema, ScanStep};
+    use retention_plan::ScanStep;
 
     let scan = retention_plan::scan(sandbox_id);
     let [format, incarnation, head_revision] = scan.markers;
@@ -62,12 +78,7 @@ pub async fn retention_required(
             cursor.stream(&mut *session).try_next().await?
         };
         let observed = row.as_ref().map(|row| {
-            let schema = match row.get(scan.schema) {
-                None => ObservedSchema::Missing,
-                Some(Bson::Int32(version)) => ObservedSchema::Int32(*version),
-                Some(Bson::Int64(version)) => ObservedSchema::Int64(*version),
-                Some(_) => ObservedSchema::Other,
-            };
+            let schema = observed_schema(row.get(scan.schema));
             let markers = (
                 row.contains_key(format),
                 row.contains_key(incarnation),
@@ -150,25 +161,15 @@ pub async fn write_audit_evidence(
 }
 
 /// Parse the update receipt before letting the enclosing transaction commit.
-// formal: core — Accept only the expected count and a clean batch receipt. | BSON boundary | Read the original count and error fields. | agent_log_reader_rules::audit_batch_acknowledged
+// formal: core — Accept only the expected count and a clean batch receipt. | BSON boundary | Read the count and the error fields by their type. | agent_log_reader_rules::audit_reply_complete
 pub fn require_complete_audit_batch(
     reply: &Document,
     expected: usize,
 ) -> Result<(), SandboxStoreError> {
-    let observed = match reply.get("n") {
-        Some(Bson::Int32(count)) => i64::from(*count),
-        Some(Bson::Int64(count)) => *count,
-        _ => -1,
-    };
-    let no_errors = match reply.get("writeErrors") {
-        None => true,
-        Some(Bson::Array(errors)) => errors.is_empty(),
-        _ => false,
-    };
-    if !audit_batch_acknowledged(
-        observed,
-        expected as i64,
-        no_errors,
+    if !audit_reply_complete(
+        reply_count(reply.get("n")),
+        expected,
+        reply_errors(reply.get("writeErrors")),
         reply.contains_key("writeConcernError"),
     ) {
         return Err(SandboxStoreError::Unavailable(
@@ -176,6 +177,38 @@ pub fn require_complete_audit_batch(
         ));
     }
     Ok(())
+}
+
+#[doc(hidden)]
+// formal: blocked — Name the count of a reply by its BSON type. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
+pub fn reply_count(stored: Option<&Bson>) -> ReplyCount {
+    match stored {
+        None => ReplyCount::Missing,
+        Some(Bson::Int32(count)) => ReplyCount::Int32(*count),
+        Some(Bson::Int64(count)) => ReplyCount::Int64(*count),
+        Some(_) => ReplyCount::Other,
+    }
+}
+
+#[doc(hidden)]
+// formal: blocked — Name the write errors of a reply by their BSON type and count them. | BSON value type | Decided by audit_reply_complete from this view. | agent_log_bson_views::an_audit_reply_keeps_the_type_of_its_count_and_errors
+pub fn reply_errors(stored: Option<&Bson>) -> ReplyErrors {
+    match stored {
+        None => ReplyErrors::Missing,
+        Some(Bson::Array(errors)) => ReplyErrors::List(errors.len()),
+        Some(_) => ReplyErrors::Other,
+    }
+}
+
+#[doc(hidden)]
+// formal: blocked — Name the stored schema version by its BSON type. | BSON value type | Decided by retention_plan::probe_agent from this view. | agent_log_bson_views::a_schema_version_keeps_its_type_and_value
+pub fn observed_schema(stored: Option<&Bson>) -> ObservedSchema {
+    match stored {
+        None => ObservedSchema::Missing,
+        Some(Bson::Int32(version)) => ObservedSchema::Int32(*version),
+        Some(Bson::Int64(version)) => ObservedSchema::Int64(*version),
+        Some(_) => ObservedSchema::Other,
+    }
 }
 
 /// Read an Agent aggregate or original log row by stored identity.

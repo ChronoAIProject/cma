@@ -105,7 +105,7 @@ pub(super) async fn apply(
     }
     if let AgentCommand::AnswerApproval { approval_id, .. } = &request.command.envelope.command {
         let projected = crate::store::agent_log_segments::ordinary::approval(
-            store,
+            store.logs(),
             &agent,
             approval_id,
             session,

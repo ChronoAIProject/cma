@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/stored_rules_spec.rs
++++ b/src/agent_log_segments/active_proof/stored_rules_spec.rs
+@@ -25,3 +25,3 @@
+     &&& grant.actions@[0]@ == "find"@ && grant.actions@[1]@ == "insert"@
+-    &&& grant.actions@[2]@ == "update"@ && grant.actions@[3]@ == "remove"@
++    &&& grant.actions@[2]@ == "update"@
+     &&& grant.actions@[4]@ == "listIndexes"@

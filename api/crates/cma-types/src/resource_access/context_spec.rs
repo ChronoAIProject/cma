@@ -15,4 +15,8 @@ pub open spec fn credential_validation(context: &CredentialContext, result: Resu
         Err(MembershipError::InvalidEvidence)
     }
 }
+
+pub open spec fn delegated_input_text(grant_id: &str, result: &String) -> bool {
+    result@ == "cma-delegated-custody\0"@ + grant_id@
+}
 }

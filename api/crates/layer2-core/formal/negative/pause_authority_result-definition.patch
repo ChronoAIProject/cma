@@ -1,0 +1,13 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -21,4 +21,8 @@
+ ) -> bool {
+-    result <==> (pause_lineage(current) == pause_lineage(original)
+-        && pause_target(current_target) == pause_target(admitted_target))
++    (result ==> pause_lineage(current) == pause_lineage(original)
++        && current_target.runtime@ == admitted_target.runtime@
++        && current_target.generation == admitted_target.generation
++        && current_target.home@ == admitted_target.home@)
++        && ((pause_lineage(current) == pause_lineage(original)
++            && pause_target(current_target) == pause_target(admitted_target)) ==> result)
+ }

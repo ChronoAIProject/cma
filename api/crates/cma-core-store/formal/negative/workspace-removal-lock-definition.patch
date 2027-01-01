@@ -1,0 +1,6 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -64,3 +64,2 @@
+             &&& cell_matches(row(VictimField::Status), observed(VictimField::Status))
+-            &&& cell_matches(row(VictimField::Revision), observed(VictimField::Revision))
+         }

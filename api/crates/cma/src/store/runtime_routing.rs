@@ -3,7 +3,7 @@ use layer3_adapter::{hosted::RuntimeRoutingStore, AdapterError};
 use mongodb::{
     bson::{doc, Bson, Document},
     error::Error,
-    options::{ClientOptions, Hint, ReturnDocument},
+    options::{ClientOptions, ReturnDocument},
     Client, Collection, Database,
 };
 use std::{sync::Arc, time::Duration};
@@ -18,17 +18,18 @@ use super::{
     transaction_terminal::GuardedTerminal as _,
 };
 
-mod reconciliation;
-mod route;
-mod startup;
+use cma_core_store::sandbox_storage::{
+    runtime_cutover::{self, record_initialization},
+    runtime_route::{self as route, Backend, RouteKey},
+    runtime_selection::{
+        route_target,
+        rules::{routing_start, RoutingStart},
+        RetainedRoutes, RouteHost, COLLECTION, VERIFY_LIMIT,
+    },
+};
 
-use route::{Backend, RouteKey};
-
-const COLLECTION: &str = "runtime_backend_routes";
-const RECONCILE_BATCH: u32 = 16;
 const RECONCILE_INTERVAL: Duration = Duration::from_millis(100);
 const RECONCILE_RETRY: Duration = Duration::from_secs(5);
-const VERIFY_LIMIT: Duration = Duration::from_secs(2);
 const LEGACY_CHOICE_REQUIRED: &str =
     "a retained Sandbox has no durable provider choice; first deploy this version with opensandbox allocation before switching providers";
 pub(crate) struct MongoRuntimeRouting {
@@ -38,6 +39,50 @@ pub(crate) struct MongoRuntimeRouting {
     legacy_backfill_pending: bool,
 }
 impl MongoRuntimeRouting {
+    #[cfg(test)]
+    pub(crate) const CUTOVER_BATCH: u32 =
+        cma_core_store::sandbox_storage::runtime_selection::rules::CUTOVER_BATCH;
+
+    fn routes(&self) -> RetainedRoutes<'_, Self> {
+        RetainedRoutes {
+            rows: &self.rows,
+            sandboxes: &self.sandboxes,
+            deployment: &self.deployment,
+            schema: super::sandboxes::SCHEMA,
+            quarantine_field: super::sandbox_quarantine::FIELD,
+            host: self,
+        }
+    }
+
+    pub(in crate::store) async fn cutover_prepared(
+        db: &Database,
+        deployment: &str,
+    ) -> Result<bool, String> {
+        Self::for_database(db, deployment)
+            .routes()
+            .initialized()
+            .await
+    }
+
+    pub(crate) async fn prepare_native_cutover(
+        db: &Database,
+        deployment: &str,
+    ) -> Result<(), String> {
+        let store = Self::for_database(db, deployment);
+        runtime_cutover::prepare_native_cutover(&store.routes()).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn prepare_predecessor_routes(
+        db: &Database,
+        deployment: &str,
+    ) -> Result<(), String> {
+        Self::for_database(db, deployment)
+            .routes()
+            .reconcile_rows(false, None)
+            .await
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(
         db: &Database,
@@ -61,11 +106,12 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
     ) -> Result<Arc<Self>, String> {
         let mut store = Self::for_database(db, deployment);
-        let initialized = store.initialized().await?;
-        if allocate_new && !initialized {
+        let initialized = store.routes().initialized().await?;
+        let start = routing_start(allocate_new, initialized);
+        if start == RoutingStart::Refuse {
             return Err(LEGACY_CHOICE_REQUIRED.into());
         }
-        store.legacy_backfill_pending = !allocate_new && !initialized;
+        store.legacy_backfill_pending = start == RoutingStart::Backfill;
         Ok(Arc::new(store))
     }
 
@@ -79,32 +125,6 @@ impl MongoRuntimeRouting {
             sandboxes: super::durability::majority_collection(db, "sandboxes"),
             deployment: deployment.into(),
             legacy_backfill_pending: false,
-        }
-    }
-
-    fn initialization_key(&self) -> Document {
-        doc! {"_id": format!("provider-routing-initialized:{}", self.deployment)}
-    }
-
-    async fn initialized(&self) -> Result<bool, String> {
-        let marker = self
-            .rows
-            .find_one(self.initialization_key())
-            .max_time(VERIFY_LIMIT)
-            .await
-            .map_err(|error| startup_io(&error, "cannot read provider routing migration"))?;
-        match marker {
-            Some(row)
-                if row.get_i64("document_schema_version").ok() == Some(1)
-                    && row.get_str("deployment").ok() == Some(self.deployment.as_str()) =>
-            {
-                Ok(true)
-            }
-            Some(_) => {
-                Dependency::record_startup_io(false);
-                Err("invalid provider routing migration receipt".into())
-            }
-            None => Ok(false),
         }
     }
 
@@ -153,8 +173,9 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
         pause: Option<Duration>,
     ) -> Result<(), String> {
-        self.reconcile_retained_rows(allocate_new, pause).await?;
-        self.record_initialization().await
+        let routes = self.routes();
+        routes.reconcile_rows(allocate_new, pause).await?;
+        record_initialization(&routes).await
     }
 
     async fn recorded(&self, key: &RouteKey<'_>) -> layer3_adapter::Result<Option<Backend>> {
@@ -203,56 +224,6 @@ impl MongoRuntimeRouting {
                     startup_io(&error, "retained runtime authority is unavailable").into(),
                 )
             })
-    }
-
-    async fn reconcile_sandbox(
-        &self,
-        id: &str,
-        native: bool,
-        initialized: bool,
-    ) -> Result<(), String> {
-        for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(source) = self
-                .read_source(id)
-                .await
-                .map_err(|error| error.to_string())?
-            else {
-                return Ok(());
-            };
-            if super::sandbox_quarantine::contains(&source) {
-                return Ok(());
-            }
-            let sandbox =
-                super::sandboxes::read_sandbox(&source).map_err(|error| error.to_string())?;
-            let Some((generation, backend)) =
-                reconciliation::route_target(&sandbox, native, initialized)
-            else {
-                return Ok(());
-            };
-            let key = RouteKey::new(&self.deployment, id, generation)
-                .map_err(|error| error.to_string())?;
-            if self
-                .recorded(&key)
-                .await
-                .map_err(|error| error.to_string())?
-                .is_some()
-            {
-                return Ok(());
-            }
-            let backend = backend.ok_or_else(|| {
-                Dependency::record_startup_io(false);
-                LEGACY_CHOICE_REQUIRED
-            })?;
-            let persisted = self
-                .persist_fenced(&key, backend, &source)
-                .await
-                .map_err(|error| error.to_string())?;
-            if persisted.is_some() {
-                return Ok(());
-            }
-        }
-        Dependency::record_startup_io(true);
-        Err("retained runtime authority kept changing".into())
     }
 
     async fn persist_fenced(
@@ -345,39 +316,74 @@ impl MongoRuntimeRouting {
         .await
         .map_err(route_io)
     }
+}
 
-    async fn allocation_choice(
+#[async_trait::async_trait]
+impl RouteHost for MongoRuntimeRouting {
+    fn observe(&self, error: &Error, ambiguous_write: bool) -> bool {
+        Dependency::observe_bounded_startup_io(error, ambiguous_write)
+    }
+
+    fn record(&self, retryable: bool) {
+        Dependency::record_startup_io(retryable);
+    }
+
+    async fn quarantine(
         &self,
-        source: &Document,
-        generation: u64,
-        default: Backend,
-    ) -> layer3_adapter::Result<Backend> {
-        let current = super::sandboxes::read_sandbox(source).map_err(|_| {
-            AdapterError::Unavailable("retained runtime authority is unreadable".into())
-        })?;
-        let high_water = current.lifecycle.runtime_generation_high_water.max(1);
-        let mut backend = current.runtime.as_ref().and_then(|runtime| {
-            (runtime.provision_generation.unwrap_or(high_water) == generation)
-                .then(|| Backend::from_runtime_id(&runtime.runtime_id))
-        });
-        if backend.is_none() && generation < high_water {
-            return Err(AdapterError::Rejected(
-                "runtime generation has been superseded".into(),
-            ));
-        }
-        if backend.is_none()
-            && self.legacy_backfill_pending
-            && generation == high_water
-            && !self
-                .initialized()
+        row: Document,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, String> {
+        super::sandbox_quarantine::retained(&self.sandboxes, row).await
+    }
+
+    async fn reconcile_sandbox(
+        &self,
+        id: &str,
+        native: bool,
+        initialized: bool,
+    ) -> Result<(), String> {
+        for _ in 0..TRANSACTION_ATTEMPTS {
+            let Some(source) = self
+                .read_source(id)
                 .await
-                .map_err(AdapterError::Unavailable)?
-        {
-            backend = Some(Backend::Opensandbox);
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok(());
+            };
+            if super::sandbox_quarantine::contains(&source) {
+                return Ok(());
+            }
+            let sandbox =
+                super::sandboxes::read_sandbox(&source).map_err(|error| error.to_string())?;
+            let Some((generation, backend)) = route_target(&sandbox, native, initialized) else {
+                return Ok(());
+            };
+            let key = RouteKey::new(&self.deployment, id, generation)
+                .map_err(|error| error.to_string())?;
+            if self
+                .recorded(&key)
+                .await
+                .map_err(|error| error.to_string())?
+                .is_some()
+            {
+                return Ok(());
+            }
+            let backend = backend.ok_or_else(|| {
+                Dependency::record_startup_io(false);
+                LEGACY_CHOICE_REQUIRED
+            })?;
+            let persisted = self
+                .persist_fenced(&key, backend, &source)
+                .await
+                .map_err(|error| error.to_string())?;
+            if persisted.is_some() {
+                return Ok(());
+            }
         }
-        Ok(backend.unwrap_or(default))
+        Dependency::record_startup_io(true);
+        Err("retained runtime authority kept changing".into())
     }
 }
+
 #[async_trait::async_trait]
 impl RuntimeRoutingStore for MongoRuntimeRouting {
     async fn preview(
@@ -395,7 +401,8 @@ impl RuntimeRoutingStore for MongoRuntimeRouting {
         };
         let default = Backend::from_allocation_choice(default_new);
         Ok(Some(
-            self.allocation_choice(&source, generation, default)
+            self.routes()
+                .allocation_choice(&source, generation, default, self.legacy_backfill_pending)
                 .await?
                 .is_agent_sandbox(),
         ))
@@ -416,7 +423,10 @@ impl RuntimeRoutingStore for MongoRuntimeRouting {
             let Some(source) = self.read_source(sandbox).await? else {
                 return self.persist(&key, default).await;
             };
-            let backend = self.allocation_choice(&source, generation, default).await?;
+            let backend = self
+                .routes()
+                .allocation_choice(&source, generation, default, self.legacy_backfill_pending)
+                .await?;
             if let Some(selected) = self.persist_fenced(&key, backend, &source).await? {
                 return Ok(selected);
             }

@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/conversation/retirement/rules.rs
++++ b/src/agent_log_segments/conversation/retirement/rules.rs
+@@ -49,3 +49,2 @@
+             entry.agent == facts.agent
+-                && entry.sequence == facts.head
+                 && matches!(entry.event, LogEvent::Deleted)

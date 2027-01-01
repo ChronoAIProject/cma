@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -118,3 +118,3 @@
+ pub fn key_is_usable(bytes: usize) -> bool {
+-    0 < bytes && bytes <= MAX_KEY_BYTES
++    0 < bytes && bytes < MAX_KEY_BYTES
+ }

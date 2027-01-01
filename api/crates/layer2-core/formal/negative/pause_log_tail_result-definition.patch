@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs_spec.rs
+@@ -14,3 +14,3 @@
+         Some(sequence) => agrees && sequence == recorded,
+-        None => !agrees,
++        None => true,
+     }

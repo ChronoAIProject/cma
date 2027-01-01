@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn receiver_generation_rule(evidence: ReceiverEvidence<'_>, generation: Option<u64>) -> bool {
+-    &&& (generation is Some <==> {
++    &&& (generation is Some ==> {
+         &&& evidence.status is Active

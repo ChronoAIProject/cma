@@ -1,0 +1,8 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -87,4 +87,4 @@
+     forall |row: StoredRow, read: spec_fn(LockTerm) -> int|
+-        #[trigger] five_selected(terms, row, read) <==> {
++        #[trigger] five_selected(terms, row, read) ==> {
+             &&& versioned_row(row, read)
+             &&& !row.fields.contains("owned_workspace_cleanup_admission_v1"@)

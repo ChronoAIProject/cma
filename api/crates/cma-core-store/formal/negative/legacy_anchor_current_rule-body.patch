@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -197,3 +197,3 @@
+     match stored {
+-        Some((head, revision)) => head == captured.0 && revision == captured.1,
++        Some((head, revision)) => head == captured.0 && revision <= captured.1,
+         None => false,

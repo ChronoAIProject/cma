@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn claim_inspection_rule(marker: InspectionMarker<'_>, held: bool) -> bool {
+-    held <==> {
++    held ==> {
+         &&& marker.operation is Some && marker.parked_operation is Some

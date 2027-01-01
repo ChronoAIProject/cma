@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -13,3 +13,3 @@
+     own == (LOG_FIELD_PREFIX@.len() <= name.len()
+-        && forall |i: int| 0 <= i < LOG_FIELD_PREFIX@.len() ==> #[trigger] LOG_FIELD_PREFIX@[i] == name[i])
++        && forall |i: int| 0 < i < LOG_FIELD_PREFIX@.len() ==> #[trigger] LOG_FIELD_PREFIX@[i] == name[i])
+ }

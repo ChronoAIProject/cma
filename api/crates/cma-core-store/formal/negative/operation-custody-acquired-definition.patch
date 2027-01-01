@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn acquired_lease_rule(stored: NumberedLease<'_>, acquired: NumberedLease<'_>, same: bool) -> bool {
+-    same <==> {
++    same ==> {
+         &&& stored.operation@ == acquired.operation@

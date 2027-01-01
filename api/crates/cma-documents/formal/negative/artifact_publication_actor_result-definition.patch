@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -8,3 +8,3 @@
+         (ResourceActor::Api { subject, delegation_id }, ArtifactPublicationActor::Api { subject: text, delegated }) =>
+-            text@ == subject.0@ && delegated == delegation_id.is_some(),
++            text@ == subject.0@,
+         (ResourceActor::Trigger { .. } | ResourceActor::Channel { .. }, ArtifactPublicationActor::Other) => true,

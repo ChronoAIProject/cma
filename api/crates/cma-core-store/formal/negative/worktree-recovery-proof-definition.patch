@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -175,3 +175,3 @@
+     } else {
+-        proved == Ok::<bool, E>(false)
++        proved is Ok || proved is Err
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -193,3 +193,3 @@
+         (Some(pending), Some(requested)) => pending == requested,
+-        (Some(_), None) => false,
++        (Some(_), None) => true,
+         (None, _) => true,

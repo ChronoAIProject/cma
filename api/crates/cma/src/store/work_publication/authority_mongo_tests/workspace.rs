@@ -67,16 +67,7 @@ async fn workspace_reused_renewal_fences_again_after_known_abort() {
 
 async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_fence: bool) {
     let f = Fixture::new().await;
-    let parent = sandbox("sbx_workspace_renewal");
-    f.independent.create_sandbox(parent.clone()).await.unwrap();
-    let child = workspace(&parent);
-    f.independent.create_workspace(child.clone()).await.unwrap();
-    let claimed = f
-        .independent
-        .claim_workspace_work(&child.id, "worker", MINUTE.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    let (parent, claimed) = known_abort::claimed_workspace(&f, "sbx_workspace_renewal").await;
     let authority = WorkAuthority::new(
         ClaimedWork::Workspace(Box::new(claimed.clone())),
         Instant::now(),
@@ -122,7 +113,7 @@ async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_
     .await;
     f.clear().await;
     let starts = f.starts();
-    let stored = f.independent.get_workspace(&child.id).await.unwrap();
+    let stored = f.independent.get_workspace(&claimed.id).await.unwrap();
     f.drop_database().await;
 
     assert_fresh_transactions(&starts, 2);

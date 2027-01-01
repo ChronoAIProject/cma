@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules_spec.rs
++++ b/src/sandbox_storage/event_rules_spec.rs
+@@ -13,3 +13,3 @@
+         &&& (stored matches Some(actual) ==> (exists |same: bool| #[trigger] same_event.ensures((&actual, expected), same)
+-            && result == if same { Ok(Some(actual)) } else { Err(SnapshotEventConflict) }))
++            && (same ==> result == Ok(Some(actual)))))
+     }

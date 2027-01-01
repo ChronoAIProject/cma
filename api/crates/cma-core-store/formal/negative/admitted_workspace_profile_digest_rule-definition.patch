@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -13,3 +13,3 @@
+     pub open spec fn admitted_workspace_profile_digest_rule(stored: &str, computed: Option<&str>, valid: bool) -> bool {
+-        valid <==> (computed matches Some(digest) && digest@ == stored@)
++        valid ==> (computed matches Some(digest) && digest@ == stored@)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn legacy_proof_disclosure_rule(bounded: bool, result: ProofResult, disclosure: &Disclosure) -> bool {
+-    &&& disclosure.summary == (bounded && result is Proved)
++    &&& disclosure.summary ==> bounded
+     &&& disclosure.scan == if bounded && result is Proved { Some(ScanNote::Avoided) }

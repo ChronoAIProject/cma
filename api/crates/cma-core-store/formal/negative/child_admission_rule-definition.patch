@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -15,3 +15,3 @@
+         ChildAdmission::Reuse => executes_revive(revive) && compatible && own,
+-        ChildAdmission::Admit => executes_revive(revive) && compatible && !own && replaceable,
++        ChildAdmission::Admit => executes_revive(revive) && compatible && !own,
+         ChildAdmission::Refuse => !executes_revive(revive) || !compatible || (!own && !replaceable),

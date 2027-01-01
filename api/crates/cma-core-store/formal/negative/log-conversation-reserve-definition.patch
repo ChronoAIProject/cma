@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn conversation_reserve_rule(settlement: bool, spliced: bool, capacity: AppendCapacity) -> bool {
+-    &&& (capacity is Normal <==> !settlement && !spliced)
++    &&& (capacity is Normal ==> !settlement && !spliced)
+     &&& !(capacity is Delete)

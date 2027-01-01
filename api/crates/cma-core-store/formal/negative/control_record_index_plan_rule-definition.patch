@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules_spec.rs
++++ b/src/sandbox_control_storage/records/rules_spec.rs
+@@ -90,3 +90,3 @@
+         &&& plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == schema
+-        &&& plan.sandbox.0@ == "sandbox_id"@ && plan.sandbox.1@ == sandbox@
++        &&& plan.sandbox.0@ == "sandbox_id"@
+         &&& plan.scope.0@ == "scope"@ && plan.scope.1@ == scope@

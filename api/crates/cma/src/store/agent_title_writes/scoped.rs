@@ -104,7 +104,7 @@ pub(super) async fn apply(
         appended_at: mutation.set_at().into(),
     };
     let recorded = writer_commit::publish_existing(
-        store,
+        store.logs(),
         scope,
         PublicationInput {
             operation: &operation,
