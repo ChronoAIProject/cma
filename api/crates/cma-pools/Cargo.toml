@@ -1637,3 +1637,10 @@ items = [
     "desired_release::DesiredReleasePlan::Present::image",
     "desired_release::DesiredReleasePlan::Present::defaults",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the cold target's recorded owner and whether the committed target should wake its member."
+items = [
+    "cold_provision", "cold_provision::cold_provision_owner", "cold_provision::cold_target_needs_wake",
+]

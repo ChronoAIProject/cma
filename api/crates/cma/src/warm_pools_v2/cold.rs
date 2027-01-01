@@ -6,9 +6,12 @@
 //! it. The pool drains itself after its idle TTL.
 use std::sync::Arc;
 
-use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
+use cma_pools::{
+    cold_generation::{cold_generation_step, ColdGenerationStep},
+    cold_provision::{cold_provision_owner, cold_target_needs_wake},
+};
 use layer2_core::warm_pool::{
-    pool_shard_id, WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
+    pool_shard_id, WarmPoolLane, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use layer3_adapter::agent_sandbox::NativePoolSpec;
 use tokio::time::Instant;
@@ -48,7 +51,7 @@ impl ColdPools {
     }
 
     /// Record the shape's cold target and wake its owner unless it already serves.
-    // formal: blocked — Resolve the first accepted cold shape and wake its owner when needed. | provider and store ports | cold_generation_step decides from the actual stored candidate and unchanged provider generation. The existing owner lookup and write keep their original ordering. | warm_pools_v2::tests::reconciler_tests::an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retires
+    // formal: blocked — Resolve the first accepted cold shape and wake its owner when needed. | provider and store ports | cold_generation_step decides from the actual stored candidate and unchanged provider generation. cold_provision_owner uses the live shard lookup and cold_target_needs_wake checks the returned status after the store call. | warm_pools_v2::tests::reconciler_tests::an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retires
     pub(crate) async fn ensure(
         &self,
         spec: &NativePoolSpec,
@@ -84,11 +87,11 @@ impl ColdPools {
             }
         }
         let pool_id = planned.configuration.config_sha256.as_str();
-        let owner_member = self
+        let owner = self
             .shards
             .as_ref()
-            .and_then(|shards| shards.owner_of(pool_shard_id(pool_id)))
-            .unwrap_or_else(|| member.to_owned());
+            .and_then(|shards| shards.owner_of(pool_shard_id(pool_id)));
+        let owner_member = cold_provision_owner(owner, member);
         let record = self
             .store
             .ensure_cold_target(&ColdTargetRequest {
@@ -101,7 +104,7 @@ impl ColdPools {
                 now_ms,
             })
             .await?;
-        if record.target.status != WarmPoolStatus::Active {
+        if cold_target_needs_wake(record.target.status) {
             self.wake.pool_committed(&record.target.pool_id);
         }
         Ok(record)

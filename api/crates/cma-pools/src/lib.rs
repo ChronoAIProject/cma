@@ -11,6 +11,7 @@ pub mod claim_cleanup_policy;
 pub mod cold_activation;
 pub mod cold_activation_policy;
 pub mod cold_generation;
+pub mod cold_provision;
 pub mod desired_release;
 mod claim_custody_policy;
 pub use warm_pool::lease::custody;

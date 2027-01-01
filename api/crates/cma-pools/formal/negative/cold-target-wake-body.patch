@@ -1,0 +1,7 @@
+--- a/src/cold_provision.rs
++++ b/src/cold_provision.rs
+@@ -21,3 +21,3 @@
+ pub fn cold_target_needs_wake(status: WarmPoolStatus) -> bool {
+-    !matches!(status, WarmPoolStatus::Active)
++    !matches!(status, WarmPoolStatus::Preparing)
+ }

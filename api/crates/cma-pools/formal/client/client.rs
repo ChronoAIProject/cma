@@ -106,6 +106,8 @@ use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
 
 use cma_pools::desired_release::{desired_release_plan, inventory_capacity, DesiredReleasePlan};
 
+use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -388,6 +390,21 @@ pub fn check_inventory_capacity(selected: u64, default: u64) {
     let retained = inventory_capacity(Some(selected), default);
     let missing = inventory_capacity(None, default);
     assert(zero == 0 && retained == selected && missing == default); // checks inventory_capacity_rule as release-inventory-capacity with check_inventory_capacity in desired_release::desired_release_keeps_exact_images_and_capacity_precedence
+}
+
+pub fn check_cold_provision_owner(owner: String, fallback: &str) {
+    let ghost owner_view = owner@;
+    let routed = cold_provision_owner(Some(owner), fallback);
+    let missing = cold_provision_owner(None, fallback);
+    let empty = cold_provision_owner(Some(String::new()), fallback);
+    assert(routed@ == owner_view && missing@ == fallback@ && empty@.len() == 0); // checks cold_provision_owner_rule as cold-provision-owner with check_cold_provision_owner in cold_provision::cold_provision_keeps_the_router_owner_and_exact_wake
+}
+
+pub fn check_cold_target_wake() {
+    let active = cold_target_needs_wake(WarmPoolStatus::Active);
+    let preparing = cold_target_needs_wake(WarmPoolStatus::Preparing);
+    let retired = cold_target_needs_wake(WarmPoolStatus::Retired);
+    assert(!active && preparing && retired); // checks cold_target_wake_rule as cold-target-wake with check_cold_target_wake in cold_provision::cold_provision_keeps_the_router_owner_and_exact_wake
 }
 
 pub fn check_cold_target_active() {
