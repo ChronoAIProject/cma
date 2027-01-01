@@ -3,9 +3,7 @@
 use super::config_validation::endpoint_parts;
 use crate::config_token_order::sorted_unique_config_tokens;
 use crate::domain_config_decision::nonempty_setting;
-use crate::gateway_config_decision::gateway_origin_end;
-use crate::process_endpoint_decision::https_endpoint_valid;
-use crate::provider_relay_decision::{relay_bindings_valid, relay_endpoints_valid};
+use crate::provider_relay_decision::relay_target_valid;
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +25,7 @@ impl ProviderToolRelay {
     }
 }
 
-// formal: blocked — Decode the setting and parse its URL, then apply relay_endpoints_valid, relay_bindings_valid and sorted_unique_config_tokens. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: blocked — Decode the setting and parse the URL, apply the proved relay target rule, then return the sorted unique bindings. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     public_origin: &str,
@@ -46,15 +44,14 @@ pub fn parse(
         public_origin,
     )?;
     let from = url::Url::parse(&config.from_endpoint).map_err(|_| invalid())?;
-    if !https_endpoint_valid(&endpoint_parts(&from))
-        || !relay_endpoints_valid(
-            &config.from_endpoint,
-            from.as_str(),
-            &config.upstream,
-            &origin.as_bytes()[..gateway_origin_end(origin.as_bytes())],
-        )
-        || !relay_bindings_valid(&config.bindings)
-    {
+    if !relay_target_valid(
+        &endpoint_parts(&from),
+        &config.from_endpoint,
+        from.as_str(),
+        &config.upstream,
+        origin.as_bytes(),
+        &config.bindings,
+    ) {
         return Err(invalid());
     }
     let bindings: Vec<_> = config.bindings.iter().map(String::as_str).collect();
