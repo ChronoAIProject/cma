@@ -1033,7 +1033,7 @@ include!("retirement.rs");
 include!("home_retirement_client.rs");
 
 include!("prepared_create.rs");
-include!("direct_open.rs");
+include!("direct_open_client.rs");
 
 #[path = "unpublished_recovery_client.rs"]
 mod unpublished_recovery;
