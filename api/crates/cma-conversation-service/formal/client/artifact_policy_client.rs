@@ -99,4 +99,16 @@ pub fn text_labels_keep_their_wire_spelling() {
     assert(original@ == ""@ && transcript@ == "\n\nTranscript:\n"@ && excerpt@ == "\n\nText excerpt:\n"@); // checks supplement_label_rule with text_labels_keep_their_wire_spelling in artifact_policy_preserves_format_and_derived_text_limits
 }
 
+pub fn supplement_keeps_fields_and_text_in_order(
+    name: &str, path: &str, media_type: &str, size: &str, source_digest: &str, derived_text: &str,
+) {
+    let rendered = render_supplement(SupplementRender {
+        kind: MediaContinuationKind::Transcript, name, path, media_type, size, source_digest, derived_text,
+    });
+    let ghost expected = "Attachment available: "@ + name@ + "\nPath: "@ + path@
+        + "\nMedia type: "@ + media_type@ + "\nSize: "@ + size@
+        + " bytes\nSource SHA-256: "@ + source_digest@ + "\n\nTranscript:\n"@ + derived_text@;
+    assert(rendered@ =~= expected); // checks render_supplement_rule with supplement_keeps_fields_and_text_in_order in rendered_supplement_keeps_the_original_byte_order
+}
+
 } // verus!

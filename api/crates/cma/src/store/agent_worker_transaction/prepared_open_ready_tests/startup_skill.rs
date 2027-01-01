@@ -2,8 +2,8 @@ use super::*;
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::profiles::{SkillRef, SkillSource};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::{
-    AgentOperationService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
     AgentRuntimeTarget,
 };
 use layer2_core::{AgentId, Authorization, Caller, Capability, SkillId};

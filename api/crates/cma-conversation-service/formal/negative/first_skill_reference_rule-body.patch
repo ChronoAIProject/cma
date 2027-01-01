@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules.rs
++++ b/src/service_skill/rules.rs
+@@ -41,3 +41,3 @@
+         let reference = history[index];
+-        if reference.id == id {
++        if reference.id != id {
+             return Some(reference);

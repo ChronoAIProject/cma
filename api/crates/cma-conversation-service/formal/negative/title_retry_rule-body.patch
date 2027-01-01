@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -91,3 +91,3 @@
+         } => TitleRetry::Settle,
+-        _ if attempts >= 3 => TitleRetry::Settle,
++        _ if attempts > 3 => TitleRetry::Settle,
+         _ => TitleRetry::Readback,

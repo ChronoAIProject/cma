@@ -1,0 +1,7 @@
+--- a/src/agent_settings_validation_spec.rs
++++ b/src/agent_settings_validation_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn agent_settings_model_rule(model: &str, valid: bool) -> bool {
+-    valid == agent_settings_model_text(model@)
++    valid == agent_settings_model_text(model@) || valid
+ }

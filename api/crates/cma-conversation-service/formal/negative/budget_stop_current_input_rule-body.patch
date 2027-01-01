@@ -1,0 +1,7 @@
+--- a/src/live_budget_stop_policy.rs
++++ b/src/live_budget_stop_policy.rs
+@@ -65,3 +65,3 @@
+     if budget_stop_scope(agent, generation, stop) {
+-        read()
++        None
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    accepted <==> sender@ == member@ && now_ms < expires_at_ms && !draining
++    accepted ==> sender@ == member@ && now_ms < expires_at_ms && !draining
+ }

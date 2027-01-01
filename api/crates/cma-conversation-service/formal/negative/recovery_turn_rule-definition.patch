@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -8,3 +8,3 @@
+     match result {
+-        RecoveryTurn::ResetWorking(turn) => status is Working && turn == previous_turn,
++        RecoveryTurn::ResetWorking(_) => status is Working,
+         RecoveryTurn::ResetReady => status is Ready,

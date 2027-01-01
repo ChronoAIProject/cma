@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -177,3 +177,3 @@
+     match (source, completed) {
+-        (_, false) => AgentTitleOutcome::Skipped,
++        (_, false) => AgentTitleOutcome::Generated,
+         (TitlePublication::Generated, true) => AgentTitleOutcome::Generated,

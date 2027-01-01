@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -67,5 +67,5 @@
+     match read {
+         ObservationRead::Peer => peer is Some,
+-        ObservationRead::Public => peer is None,
++        ObservationRead::Public => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/command_failure_code.rs
++++ b/src/command_failure_code.rs
+@@ -62,3 +62,3 @@
+             | Self::PlatformBudgetExhausted
+-            | Self::SessionCapacityUnavailable => Self::ExecutionFailed,
++            => Self::ExecutionFailed,
+             code => code,

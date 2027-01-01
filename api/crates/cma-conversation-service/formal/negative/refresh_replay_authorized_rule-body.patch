@@ -1,0 +1,6 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -310,3 +310,2 @@
+         || !matches!(activity.status, AgentStatus::Ready)
+-        || activity.stop_requested
+         || !activity.work_settled

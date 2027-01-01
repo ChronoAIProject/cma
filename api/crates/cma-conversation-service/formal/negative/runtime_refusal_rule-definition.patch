@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -20,3 +20,3 @@
+     &&& (result == RuntimeRefusal::ResolveFunded(detail)) <==> funded
+-    &&& (result == RuntimeRefusal::PreWrite(detail)) <==> !funded
++    &&& (result is PreWrite) <==> !funded
+ }

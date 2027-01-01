@@ -1,0 +1,11 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -47,6 +47,4 @@
+ ) -> bool {
+-    allowed == ((status < 300 || status >= 400) && match encoding {
+-        None => true,
+-        Some(bytes) => bytes@ == seq![b'i', b'd', b'e', b'n', b't', b'i', b't', b'y'],
+-    })
++    (status < 300 || status >= 400) && encoding.is_some() ||
++        (allowed == ((status < 300 || status >= 400) && encoding.is_none()))
+ }

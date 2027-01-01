@@ -1,0 +1,13 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -35,6 +35,7 @@
+     let events = observation_path_leaf(path@, root, "/events".spec_bytes(), 1);
+     let output = !events && observation_path_leaf(path@, root, "/output".spec_bytes(), 1);
+-    &&& ((route is Snapshot) <==> snapshot)
+-    &&& ((route is Events) <==> events)
+-    &&& ((route is Output) <==> output)
++    (((route is Snapshot) <==> snapshot)
++        && ((route is Events) <==> events)
++        && ((route is Output) <==> output))
++        || (route is Snapshot && events)
+ }

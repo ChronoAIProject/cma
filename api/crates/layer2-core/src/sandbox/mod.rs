@@ -30,32 +30,41 @@ pub mod agent_filesystem;
 pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
+#[doc(hidden)]
+pub use agent_managed_context::confirmed_settings;
 mod agent_operation;
+mod agent_operation_error;
 pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
-mod retained_operation_recovery;
+#[doc(hidden)]
+pub mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
 pub mod task_experience;
 pub mod task_template;
 pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
+#[doc(hidden)]
+pub use agent_preferences::UnmanagedInstructions;
 mod agent_settings_authority;
 pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
 pub use agent_settings_authority::{AgentSettingsAuthorization, AgentSettingsFence};
-mod agent_settings_recovery;
 mod agent_settings_validation;
+pub use agent_settings_validation::{
+    settings_request_input_guard, settings_restore_input_guard, SettingsInputStore,
+};
 pub use agent_settings::AgentSettings;
 mod admission;
 mod admission_checkpoint;
 mod agent_failure_projection;
 pub mod agent_observation;
 mod agent_operation_dispatch;
-mod agent_operation_queue;
-mod agent_operation_service;
-mod agent_operation_settlement;
+#[doc(hidden)]
+pub use agent_operation_dispatch::{new_operation, operation_log};
+#[doc(hidden)]
+pub mod agent_operation_queue;
 mod agent_read_types;
 mod agent_reply_preview;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
@@ -138,8 +147,6 @@ mod event;
 mod execution;
 mod failed_provision;
 mod first_message;
-mod first_message_dispatch;
-mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
 mod home;
@@ -263,7 +270,6 @@ pub mod store;
 mod title;
 mod title_effect;
 mod title_sanitize;
-mod title_service;
 pub use title_effect::{
     AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState, PreparedAgentTitle,
 };
@@ -296,10 +302,7 @@ pub use agent_operation::{
     AgentApprovalDecision, AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent,
     AgentOperationKind, AgentOperationRecord,
 };
-pub use agent_operation_service::{
-    AgentMessageOutcome, AgentOperationError, AgentOperationReceipt, AgentOperationService,
-    AgentOperationStore,
-};
+pub use agent_operation_error::{operation_store_error, AgentOperationError};
 pub use agent_read_types::{
     AgentLineage, AgentListQuery, AgentReadError, AgentResourceReading, AgentTranscript,
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome, AgentUsage,
@@ -318,7 +321,13 @@ pub use agent_reads::{
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
     AgentRuntimeInputSender, AgentRuntimePromptResponse, AgentRuntimeRegistry, AgentRuntimeTarget,
-    AgentRuntimeTurnStopReason, AgentRuntimeUpdate,
+    AgentRuntimeTurnStopReason, AgentRuntimeUpdate, ReconnectOnDrop,
+};
+#[doc(hidden)]
+pub use agent_runtime::{
+    AgentRuntimeContentBlock, AgentRuntimeInputGuard, AgentRuntimePermissionDecision,
+    AgentRuntimePermissionLocator, AgentRuntimePromptIdentity, AgentRuntimeSendOutcome,
+    AgentRuntimeTransportAuthority,
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
@@ -364,7 +373,7 @@ pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
 };
-pub use first_message_service::{AgentWorkAuthority, FirstMessageDispatchOutcome};
+pub use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 pub use hierarchy::{
     AgentHierarchySummary, HierarchyCounts, HierarchyReadError, HierarchyReadService,
     HierarchyReadStore, OwnerSandboxQuery, SandboxAgentLineage, SandboxDetailPhase,
@@ -392,6 +401,8 @@ pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
+#[doc(hidden)]
+pub use queued_message::queued_message_origin;
 pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
@@ -419,7 +430,6 @@ pub use title::{
     AGENT_TITLE_MAX_ATTEMPTS, AGENT_TITLE_MAX_SCALARS, AGENT_TITLE_RETRY_SECONDS,
     AGENT_TITLE_SYSTEM_PROMPT, EMPTY_AGENT_TITLE_FALLBACK,
 };
-pub use title_service::{AgentTitleOutcome, AgentTitleService, AgentTitleServiceError};
 pub use title_store::{
     AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleStore,
     AgentTitleStoreError, InMemoryAgentTitleStore, SetAgentTitleOutcome, StoredAgentTitle,
@@ -438,8 +448,9 @@ pub use {error::SandboxModelError, execution::ProvisioningExecution};
 pub use {pending_approvals::PendingAgentApprovals, provision::*};
 #[cfg(test)]
 mod agent_model_tests;
-#[cfg(test)]
-mod agent_operation_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod agent_operation_test_support;
 #[cfg(test)]
 mod agent_reads_tests;
 #[cfg(test)]
@@ -462,7 +473,7 @@ mod lifecycle_eligibility_tests;
 mod lifecycle_execution_tests;
 #[cfg(test)]
 mod lifecycle_service_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod lifecycle_test_support;
 #[cfg(test)]
 mod lifecycle_tests;
@@ -481,7 +492,7 @@ mod runtime_update_parked_tests;
 mod runtime_update_resume_tests;
 #[cfg(test)]
 mod runtime_update_settled_rollback_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod runtime_update_test_support;
 #[cfg(test)]
 mod runtime_update_tests;
@@ -493,10 +504,6 @@ mod service_tests;
 mod suspended_runtime;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod title_effect_tests;
-#[cfg(test)]
-mod title_service_tests;
 #[cfg(test)]
 mod title_store_edge_tests;
 #[cfg(test)]

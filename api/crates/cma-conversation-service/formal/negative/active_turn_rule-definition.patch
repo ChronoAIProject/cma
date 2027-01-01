@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+         ActiveTurn::RefuseStatus => !admitted,
+-        ActiveTurn::NoTurn => admitted && (turn is None || turn == Some(0u64)),
++        ActiveTurn::NoTurn => !admitted || (turn is None || turn == Some(0u64)),
+         ActiveTurn::Current(sequence) => admitted && sequence > 0 && turn == Some(sequence),

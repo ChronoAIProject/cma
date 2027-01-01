@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn preview_size_rule(bytes: usize, accepted: bool) -> bool {
+-    accepted <==> bytes <= 3072
++    accepted ==> bytes <= 3072
+ }

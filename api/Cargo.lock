@@ -551,6 +551,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-conversation-service",
  "cma-runtime-policy",
  "cma-trigger",
  "cma-types",
@@ -669,7 +670,9 @@ dependencies = [
 name = "cma-conversation-domain"
 version = "0.1.0"
 dependencies = [
+ "cma-sandbox-domain",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -677,15 +680,31 @@ name = "cma-conversation-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "cma-conversation-domain",
+ "cma-conversation-types",
  "cma-kit-http",
  "cma-sandbox-domain",
+ "cma-types",
+ "cma-usage",
+ "futures-util",
+ "http-body-util",
  "layer2-core",
+ "layer3-adapter",
+ "metrics",
  "reqwest",
  "ring",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -879,6 +898,7 @@ dependencies = [
  "cma-runtime-policy",
  "cma-runtime-wire",
  "cma-sandbox-contract",
+ "cma-sandbox-domain",
  "cma-types",
  "futures-util",
  "jiff",
@@ -1022,9 +1042,11 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
  "cma-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -2942,6 +2964,7 @@ dependencies = [
  "cma-api-conversation",
  "cma-api-rest",
  "cma-api-tools",
+ "cma-conversation-service",
  "cma-effective-config",
  "cma-runtime-policy",
  "cma-trigger",

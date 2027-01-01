@@ -1,0 +1,7 @@
+--- a/src/forward.rs
++++ b/src/forward.rs
+@@ -18,3 +18,3 @@
+ pub fn response_field(name: &str) -> bool {
+-    name != "connection"
++    name == "connection"
+         && name != "transfer-encoding"

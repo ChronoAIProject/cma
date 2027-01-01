@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        Some(guard) => !queued && guard == parent,
++        Some(_) => !queued,
+         None => queued,

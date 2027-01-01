@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -33,3 +33,3 @@
+     if version != "2.0" {
+-        None
++        Some(false)
+     } else if method == "tools/call" {

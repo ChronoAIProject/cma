@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -68,5 +68,5 @@
+     let submit = exact_observation_path(path@, "/api/v2/responses".spec_bytes())
+         || observation_agent_leaf_rule(path, ObservationAgentLeaf::Responses);
+-    eligible <==> (method@ == "GET"@ && (agui_events || read))
++    eligible ==> (method@ == "GET"@ && (agui_events || read))
+         || (method@ == "POST"@ && (agui_run || (!binding && submit)))
+ }

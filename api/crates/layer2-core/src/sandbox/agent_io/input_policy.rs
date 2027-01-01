@@ -86,7 +86,8 @@ impl AgentInputPolicy for AgentInput {
 
 /// Current runtime dispatch accepts text. Refuse attachments explicitly;
 /// silently dropping them would change both the prompt and its fingerprint.
-pub(super) fn into_text(input: AgentInput) -> Result<String, AgentOperationError> {
+#[doc(hidden)]
+pub fn into_text(input: AgentInput) -> Result<String, AgentOperationError> {
     let canonical = input.canonical()?;
     let mut text = String::new();
     for item in canonical.content {

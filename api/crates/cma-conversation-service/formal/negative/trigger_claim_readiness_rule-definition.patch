@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -142,3 +142,3 @@
+         TriggerClaimReadiness::Ready => observed is Ok,
+-        TriggerClaimReadiness::Retry => observed == Err(None),
++        TriggerClaimReadiness::Retry => observed is Err,
+         TriggerClaimReadiness::Reject(code) => observed == Err(Some(code)),

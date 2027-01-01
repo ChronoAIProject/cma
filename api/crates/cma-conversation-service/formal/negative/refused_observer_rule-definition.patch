@@ -1,0 +1,7 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn refused_observer_rule(mixed: bool, observation: bool, result: bool) -> bool {
+-    result <==> observation && !mixed
++    result ==> observation && !mixed
+ }

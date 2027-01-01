@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -12,3 +12,3 @@
+ pub fn title_holder(holder: &str) -> bool {
+-    holder.as_bytes().len() <= 256 && holder.chars().any(
++    holder.as_bytes().len() <= 255 && holder.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]

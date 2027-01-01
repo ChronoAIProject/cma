@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -43,4 +43,4 @@
+
+ pub open spec fn maintenance_request_capacity_rule(limit: usize, encoded: usize, fits: bool) -> bool {
+-    fits <==> encoded <= limit
++    fits ==> encoded <= limit
+ }

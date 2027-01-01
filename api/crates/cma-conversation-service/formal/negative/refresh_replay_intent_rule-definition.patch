@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn refresh_replay_intent_rule(expected: RefreshReplayIntent<'_>, observed: RefreshReplayIntent<'_>, result: bool) -> bool {
+-    result <==> refresh_intent_fields_match(expected, observed)
++    result ==> refresh_intent_fields_match(expected, observed)
+         && refresh_prior_matches(expected.prior_guidance, observed.prior_guidance)

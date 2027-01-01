@@ -1,0 +1,7 @@
+--- a/src/agent_operation/admission_spec.rs
++++ b/src/agent_operation/admission_spec.rs
+@@ -24,3 +24,3 @@
+         Ok((retained, selected)) => operation_approval_id_spelling(id)
+-            && retained@ == id && *selected == decision,
++            && retained@ == id,
+         Err(SandboxModelError::InvalidValue { field }) =>

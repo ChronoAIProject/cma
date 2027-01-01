@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -77,3 +77,3 @@
+ pub fn live_recovery_watermark(generation: u64, fence: u64, watermark: Option<(u64, u64, bool)>) -> bool {
+-    matches!(watermark, Some((current_generation, current_fence, false))
++    matches!(watermark, Some((current_generation, current_fence, _))
+         if current_generation == generation && current_fence == fence)

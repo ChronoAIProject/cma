@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed <==> active < concurrency
++    allowed ==> active < concurrency

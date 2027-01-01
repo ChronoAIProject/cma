@@ -38,6 +38,35 @@ pub fn writer_cannot_replace_receipt_path() {
     assert(same && !wrong); // checks exact_attachment_receipt_rule with writer_cannot_replace_receipt_path in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
+pub fn upload_authority_keeps_the_resource_error(original: u64) {
+    let transient = media_upload_authority_failure::<u64>(UploadAuthorityFailure::CustodyUnavailable);
+    let denied = media_upload_authority_failure::<u64>(UploadAuthorityFailure::CustodyRefused);
+    let retained = media_upload_authority_failure(UploadAuthorityFailure::Resource(original));
+    assert(transient is Unavailable && denied is Forbidden && retained == UploadAuthorityRoute::Resource(original)); // checks media_upload_authority_rule with upload_authority_keeps_the_resource_error in media_upload_authority_preserves_custody_and_resource_errors
+}
+
+pub fn supplement_distinguishes_conflict_and_preserves_resource(original: u64) {
+    let same_key_other_input =
+        media_supplement_admission_failure::<u64>(SupplementAdmissionFailure::LedgerIdempotencyConflict);
+    let queue_full =
+        media_supplement_admission_failure::<u64>(SupplementAdmissionFailure::LedgerQueueFull);
+    let returned = media_supplement_admission_failure(SupplementAdmissionFailure::Resource(original));
+    assert(same_key_other_input is Conflict && queue_full is Unavailable && returned == SupplementAdmissionRoute::Resource(original)); // checks media_supplement_admission_rule with supplement_distinguishes_conflict_and_preserves_resource in media_supplement_keeps_the_admission_failure_class
+}
+
+pub fn pending_upload_or_exact_receipt(
+    expected: AttachmentReceiptFields,
+    observed: AttachmentReceiptFields,
+) {
+    let pending = retained_upload_receipt_is_valid(None);
+    let exact = retained_upload_receipt_is_valid(Some((expected, expected)));
+    let mismatched = retained_upload_receipt_is_valid(Some((expected, AttachmentReceiptFields {
+        path: observed.path,
+        ..expected
+    })));
+    assert(pending && exact && (mismatched <==> expected.path@ == observed.path@)); // checks retained_upload_receipt_rule with pending_upload_or_exact_receipt in retained_upload_receipt_accepts_pending_or_exact
+}
+
 pub fn upload_parent_keeps_the_original_revision() {
     let expected = UploadParentBinding { fingerprint: "parent", agent: "agt_a", binding_generation: 7 };
     let correct = ObservedParentBinding { fingerprint: "parent", agent: "agt_a", binding_generation: Some(7) };

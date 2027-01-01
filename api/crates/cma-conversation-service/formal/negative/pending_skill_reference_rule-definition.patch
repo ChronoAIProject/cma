@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules_spec.rs
++++ b/src/service_skill/rules_spec.rs
+@@ -17,3 +17,3 @@
+     } else {
+-        result is None
++        result is None || latest is Some && result == Some(latest->Some_0.0)
+     }

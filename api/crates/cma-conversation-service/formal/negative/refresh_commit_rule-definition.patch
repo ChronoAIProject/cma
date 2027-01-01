@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match result {
+-        RefreshCommit::Dispatch => admission is Ok,
++        RefreshCommit::Dispatch => admission is Ok || admission == Err(RefreshAdmission::Conflict),
+         RefreshCommit::Retry => admission == Err(RefreshAdmission::Conflict),

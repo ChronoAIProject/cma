@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery_spec.rs
++++ b/src/agent_operation_delivery_spec.rs
+@@ -6,5 +6,5 @@
+     allowed: bool,
+ ) -> bool {
+-    allowed <==> match action {
++    (allowed || (action is FailOrRequireRecovery && state is DispatchFenced)) <==> match action {
+         OperationDeliveryAction::FailOrRequireRecovery => state is DispatchFenced,
+         OperationDeliveryAction::ObserveExecution =>

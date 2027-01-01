@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -15,1 +15,1 @@
+-    active < concurrency || matches!(active_interrupts, Some(count) if count < concurrency / 2)
++    active < concurrency || matches!(active_interrupts, Some(count) if count <= concurrency / 2)

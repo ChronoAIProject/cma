@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -50,3 +50,3 @@
+     match result {
+-        RevivalSourceRoute::Ordinary => !continuation,
++        RevivalSourceRoute::Ordinary => !continuation || guard is None,
+         RevivalSourceRoute::Check(source) => continuation && guard == Some(source),

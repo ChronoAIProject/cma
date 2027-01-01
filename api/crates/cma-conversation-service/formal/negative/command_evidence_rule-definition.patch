@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -4,3 +4,3 @@
+     let unsupported = evidence is Some && authority is None;
+-    &&& result is Ok <==> !unsupported
++    &&& result is Err ==> unsupported
+     &&& result is Err ==> if kind is ExternalEvent {

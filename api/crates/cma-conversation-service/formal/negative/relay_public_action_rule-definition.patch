@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -129,3 +129,3 @@
+         RelayPublicAction::NonFile(non_file) => match non_file {
+-            RelayPublicNonFile::PreferencesOrSettings => operation is Preferences || operation is Settings,
++            RelayPublicNonFile::PreferencesOrSettings => true,
+             RelayPublicNonFile::Models => operation is Models,

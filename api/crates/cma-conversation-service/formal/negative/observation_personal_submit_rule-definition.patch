@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -135,3 +135,3 @@
+     if observation_personal_candidate(method, path) {
+-        read_personal.ensures((), durable)
++        read_personal.ensures((), durable) || durable
+     } else {

@@ -1,0 +1,9 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -70,4 +70,4 @@
+     let (name, generation, fence, fenced) = watermark;
+-    result <==> fenced && (generation, fence) == (expected.1, expected.2)
+-        && name is Some && name->Some_0@ == expected.0@
++    let same = fenced && (generation, fence) == (expected.1, expected.2);
++    (result ==> same) && (same && name is Some && name->Some_0@ == expected.0@ ==> result)
+ }

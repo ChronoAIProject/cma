@@ -3,7 +3,7 @@ use layer2_core::budget::BudgetError;
 use layer2_core::sandbox::{AgentConversationError, AgentMessageAssembly, AgentUpdateOutcome};
 use layer2_core::AgentId;
 use layer3_adapter::{ConversationSendOutcome, ConversationUpdate};
-use std::sync::Mutex;
+use std::{sync::Mutex, time::Duration};
 
 struct Recorder(Mutex<Result<Option<BudgetStop>, AgentConversationError>>);
 #[async_trait::async_trait]

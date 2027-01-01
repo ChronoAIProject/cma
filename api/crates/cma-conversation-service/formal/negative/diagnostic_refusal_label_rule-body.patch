@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics.rs
++++ b/src/relay_diagnostics.rs
+@@ -68,3 +68,3 @@
+             Self::OwnerMemberUnavailable => "owner_member_unavailable",
+-            Self::AuthorityChanged(_) => "authority_changed",
++            Self::AuthorityChanged(_) => "owner_missing",
+             Self::PeerSignature => "peer_signature",

@@ -45,8 +45,7 @@ impl Default for MemoryOwnershipStore {
 }
 
 impl MemoryOwnershipStore {
-    #[cfg(test)]
-    pub(crate) fn reconciliation_reads(&self) -> usize {
+    pub fn reconciliation_reads(&self) -> usize {
         self.state.lock().unwrap().reconciliation_reads
     }
 

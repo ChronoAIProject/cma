@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        MessageRoute::Submit => order is Append || order is InterruptAfterTurn,
++        MessageRoute::Submit => order is Append || order is InterruptAfterTurn || order is AfterLatestTurn,
+         MessageRoute::Linear(predecessor) => order == AgentInputOrder::AfterTurn { turn_sequence: predecessor },

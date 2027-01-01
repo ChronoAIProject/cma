@@ -1,0 +1,7 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn trace_alias_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> (1 <= bytes@.len() <= 128 && forall|i: int| 0 <= i < bytes@.len() ==> trace_alias_octet(#[trigger] bytes@[i]))
++    result ==> (1 <= bytes@.len() <= 128 && forall|i: int| 0 <= i < bytes@.len() ==> trace_alias_octet(#[trigger] bytes@[i]))
+ }

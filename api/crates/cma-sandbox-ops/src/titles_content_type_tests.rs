@@ -46,18 +46,14 @@ async fn title_proxy_accepts_only_unambiguous_utf8_json() {
             generate_title(&generator, DEPLOYMENT_MODEL, BEARER, "Review costs", "Done").await;
         server.abort();
         if accepted {
-            assert_eq!(
-                outcome,
-                Ok(AgentTitleOutcome::Generated),
-                "{content_types:?}"
-            );
             let title = stored.expect("the provider title is persisted");
+            assert_eq!(outcome, Ok(title.title.clone()), "{content_types:?}");
             assert_eq!(title.source, AgentTitleSource::Generated);
             assert_eq!(title.title.as_str(), "Orchard Budget Review");
         } else {
             assert_eq!(
                 outcome,
-                Err(AgentTitleServiceError::GenerationUnavailable),
+                Err(AgentTitleGenerationError::unavailable()),
                 "{content_types:?}"
             );
             assert!(stored.is_none());

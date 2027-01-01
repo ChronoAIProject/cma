@@ -1,0 +1,9 @@
+--- a/src/agent_log_fleet_policy.rs
++++ b/src/agent_log_fleet_policy.rs
+@@ -82,5 +82,5 @@
+     if percent == 0 {
+         FleetPercentage::Disabled
+-    } else if percent <= 100 {
++    } else if percent < 100 {
+         FleetPercentage::Enabled
+     } else {

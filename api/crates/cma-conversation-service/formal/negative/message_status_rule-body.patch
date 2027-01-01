@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -23,3 +23,3 @@
+     match status {
+-        AgentStatus::Ready => Some(MessageStatus::Ready),
++        AgentStatus::Ready => None,
+         AgentStatus::Paused => Some(MessageStatus::Paused),

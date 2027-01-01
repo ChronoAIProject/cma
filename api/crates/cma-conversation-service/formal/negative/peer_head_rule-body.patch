@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -58,3 +58,3 @@
+     if count == 0 {
+-        PeerHead::Legacy
++        PeerHead::Decode
+     } else if status == 200 && negotiated_read(count, version) {

@@ -1,0 +1,7 @@
+--- a/src/file_write_spec.rs
++++ b/src/file_write_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn conditional_edit_rule(directory: bool, digest: Option<&[u8]>, result: bool) -> bool {
+-    result <==> !directory && digest is Some && edit_digits(digest->Some_0@)
++    result ==> !directory && digest is Some && edit_digits(digest->Some_0@)
+ }

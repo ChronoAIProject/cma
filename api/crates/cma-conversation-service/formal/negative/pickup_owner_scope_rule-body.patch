@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -42,1 +42,1 @@
+-        Some(_) => PickupOwnerScope::Unavailable,
++        Some(_) => PickupOwnerScope::Unscoped,

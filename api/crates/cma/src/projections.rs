@@ -9,8 +9,9 @@ use layer1_public::rest::{
 };
 use layer2_core::profiles::{AgentProfileStore, ProfileUseRecorder, SandboxProfileStore};
 use layer2_core::sandbox::store::{AgentReadStore, AgentServiceStore, SandboxSessionStore};
+use cma_conversation_service::{AgentOperationService, AgentOperationStore};
 use layer2_core::sandbox::{
-    AgentContextService, AgentOperationService, AgentOperationStore, AgentReadService,
+    AgentContextService, AgentReadService,
     AgentRuntimeRegistry, AgentService, AgentUpdateRecorder, Sandbox, SandboxResourceReadError,
     SandboxResourceReader, SandboxResourceReading,
 };

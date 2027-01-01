@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -204,2 +204,2 @@
+-    text.push_str(input.media_type);
++    text.push_str(input.path);
+     text.push_str("\nSize: ");

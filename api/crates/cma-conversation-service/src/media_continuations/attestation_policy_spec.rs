@@ -11,6 +11,19 @@ pub open spec fn parent_binding_rule(requested: &str, granted: &str, result: boo
     &&& requested@ == granted@ ==> result
 }
 
+pub open spec fn exact_media_binding_grant_rule<Proof>(
+    requested: &str,
+    granted: Option<(&str, &Proof)>,
+    proof: Option<&Proof>,
+) -> bool {
+    match granted {
+        None => proof is None,
+        Some((id, original)) => {
+            if id@ == requested@ { proof == Some(original) } else { proof is None }
+        }
+    }
+}
+
 pub open spec fn exact_observed_text(observed: Option<&str>, expected: &str) -> bool {
     match observed { Some(actual) => actual@ == expected@, None => false }
 }

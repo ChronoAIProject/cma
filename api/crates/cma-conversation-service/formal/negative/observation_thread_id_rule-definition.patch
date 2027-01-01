@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -105,5 +105,5 @@
+     match thread {
+         Some(selected) => threads@.len() == 1 && *selected == threads@[0],
+-        None => threads@.len() != 1,
++        None => true,
+     }
+ }

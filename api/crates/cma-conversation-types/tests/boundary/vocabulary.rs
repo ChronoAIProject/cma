@@ -346,3 +346,31 @@ impl Serializer for SerdeName {
         Err(serde::ser::Error::custom("unexpected newtype variant"))
     }
 }
+
+#[test]
+fn first_message_origin_preserves_actor_and_source_rules() {
+    use cma_conversation_types::sandbox::agent_io::is_first_message as first_message_origin;
+    use cma_types::{resource_access::ResourceActor, LaunchId, SubjectId};
+
+    let subject = SubjectId::new("example-owner");
+    let actors = [
+        (ResourceActor::Human { subject: subject.clone() }, false),
+        (ResourceActor::Api { subject: subject.clone(), delegation_id: None }, false),
+        (ResourceActor::Trigger { subject, launch_id: LaunchId("lch_example".into()) }, true),
+        (ResourceActor::Channel {
+            bridge_id: "bridge".into(), grant_id: "grant".into(), platform: "channel".into(),
+            chat_id: "chat".into(), sender_id: "sender".into(),
+        }, false),
+    ];
+    for (actor, trigger_actor) in actors {
+        for (source, expected) in [
+            (AgentSourceKind::UserInterface, trigger_actor),
+            (AgentSourceKind::Api, trigger_actor),
+            (AgentSourceKind::Trigger, true),
+            (AgentSourceKind::Onboarding, true),
+            (AgentSourceKind::Channel, trigger_actor),
+        ] {
+            assert_eq!(first_message_origin(&actor, source), expected, "{actor:?} {source:?}");
+        }
+    }
+}

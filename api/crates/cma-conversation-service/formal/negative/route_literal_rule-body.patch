@@ -1,0 +1,7 @@
+--- a/src/file_write.rs
++++ b/src/file_write.rs
+@@ -24,3 +24,3 @@
+ pub fn route_literal(path: &[u8], token: &[u8], start: usize) -> bool {
+-    if start > path.len() || token.len() > path.len() - start {
++    if start > path.len() || token.len() >= path.len() - start {
+         return false;

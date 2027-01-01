@@ -1,0 +1,7 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -15,3 +15,3 @@
+     let child = id is Some && id->Some_0@.len() > 0 && operation is Some;
+-    &&& (result is Events <==> absolute && verb@ == "GET"@ && collection@ == "responses"@ && child && operation->Some_0@ == "events"@)
++    &&& (result is Events ==> absolute && verb@ == "GET"@ && collection@ == "responses"@ && child && operation->Some_0@ == "events"@)
+     &&& (result is Submit <==> absolute && verb@ == "POST"@ && (

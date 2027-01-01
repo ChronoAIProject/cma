@@ -1,0 +1,7 @@
+--- a/src/public_streams_spec.rs
++++ b/src/public_streams_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn charge_stream_rule(method: &str, template: Option<&str>, result: bool) -> bool {
+-    result <==> template is Some && {
++    result ==> template is Some && {
+         let selected = template->Some_0;

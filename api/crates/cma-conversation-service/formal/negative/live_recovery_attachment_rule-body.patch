@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -69,3 +69,3 @@
+         && expected.fence == retained.fence
+-        && expected.nonce == retained.nonce
++        && expected.nonce != retained.nonce
+ }

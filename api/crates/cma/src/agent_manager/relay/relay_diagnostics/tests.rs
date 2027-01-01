@@ -3,10 +3,14 @@ use crate::agent_manager::relay::public_access::{
     fixture::{auth, context, fixture, router_with_policy},
     PublicAuthorization, PublicRefusal, PublicRequest,
 };
-use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
+use axum::http::{Method, StatusCode};
+use cma_conversation_service::relay_diagnostics::Surface;
+use layer2_core::{
+    diagnostic_context::DiagnosticContext, sandbox::agent_filesystem::FileWriteTarget,
+};
 use std::{
     io::Write,
-    sync::{atomic::Ordering, Mutex},
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 use tower::ServiceExt as _;
 use tracing::instrument::WithSubscriber as _;
@@ -53,11 +57,7 @@ fn file_refusal_identifies_only_the_failed_authority_check() {
     let log = Log::default();
     tracing::dispatcher::with_default(&log.dispatch(), || {
         for surface in [Surface::FileRead, Surface::FileWrite] {
-            let mut diagnostic = RelayDiagnostic {
-                surface,
-                request_hash: "opaque-request-hash".into(),
-                hop_hash: None,
-            };
+            let mut diagnostic = RelayDiagnostic::new(surface, "opaque-request-hash".into());
             diagnostic.correlate_hop(b"synthetic-hop");
             diagnostic.record(Refusal::AuthorityChanged(AuthorityCheck::VerifiedFileOwner));
             diagnostic.record(Refusal::PeerTransport);
@@ -92,7 +92,7 @@ fn skills_refusal_logs_opaque_correlation_and_typed_reason() {
             phase: "request",
         };
         context.sync_scope(|| {
-            let mut diagnostic = RelayDiagnostic::from_request(&request).unwrap();
+            let mut diagnostic = from_request(&request).unwrap();
             diagnostic.correlate_hop(b"synthetic-hop");
             diagnostic.record(Refusal::OwnerMissing);
             diagnostic.record(Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken));
@@ -137,7 +137,7 @@ fn control_refusal_records_only_503_with_opaque_request_context() {
             phase: "request",
         }
         .sync_scope(|| {
-            let diagnostic = RelayDiagnostic::from_request(&request);
+            let diagnostic = from_request(&request);
             let refused = super::super::http::unavailable_with(
                 diagnostic.as_ref(),
                 Refusal::CoordinatorNotReady,
@@ -170,7 +170,7 @@ fn control_refusal_records_only_503_with_opaque_request_context() {
 
 #[test]
 fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
-    use super::super::{call_failure, maintenance::control_unavailable};
+    use super::super::maintenance::{call_failure_response, control_unavailable};
     use layer3_adapter::{agent_sandbox::*, AdapterError};
     let log = Log::default();
     let request = Request::builder()
@@ -178,11 +178,11 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
         .uri("/internal/agent-manager/v1/control/agt-test")
         .body(axum::body::Body::empty())
         .unwrap();
-    let mut diagnostic = RelayDiagnostic::from_request(&request).unwrap();
+    let mut diagnostic = from_request(&request).unwrap();
     diagnostic.correlate_hop(b"control-proof");
-    assert!(diagnostic.hop_hash.is_none());
+    assert!(diagnostic.hop_hash().is_none());
     tracing::dispatcher::with_default(&log.dispatch(), || {
-        let capacity = call_failure::response(
+        let capacity = call_failure_response(
             RuntimeCapacityFailure {
                 kind: RuntimePermitKind::Request,
                 class: RuntimeWorkloadClass::Control,
@@ -197,12 +197,12 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
         for response in [
             control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage)),
             control_unavailable(Refusal::ControlTransportMissing),
-            call_failure::response(
+            call_failure_response(
                 AdapterError::Unavailable("synthetic-detail".into()),
                 Refusal::ControlExchangeFailed,
             ),
             control_unavailable(Refusal::ControlExchangeDeadline),
-            call_failure::response(
+            call_failure_response(
                 AdapterError::Rejected("synthetic-detail".into()),
                 Refusal::ControlBindingUnavailable,
             ),

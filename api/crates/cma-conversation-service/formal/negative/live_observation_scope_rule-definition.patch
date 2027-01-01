@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn live_observation_scope_rule(requested: &str, observed: Option<&str>, allowed: bool) -> bool {
+-    allowed <==> (observed matches Some(agent) && agent@ == requested@)
++    allowed ==> (observed matches Some(agent) && agent@ == requested@)
+ }

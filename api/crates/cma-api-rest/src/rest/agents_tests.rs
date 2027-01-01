@@ -36,8 +36,9 @@ use layer2_core::profiles::{AgentProfile, ProfileVisibility};
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore,
 };
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentOperationService, AgentReadService, AgentRuntimeConnection,
+    Agent, AgentLogKind, AgentReadService, AgentRuntimeConnection,
     AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
     AgentStopReason, Sandbox, SandboxResourceReadError, SandboxResourceReader,
     SandboxResourceReading, SandboxStatus, Workspace, Worktree, WorktreeStatus,

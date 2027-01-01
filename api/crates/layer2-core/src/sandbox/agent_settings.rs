@@ -3,17 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::profiles::{PermissionLevel, ThinkingEffort};
-use crate::{now_rfc3339, AgentId, Caller, RuntimeCapability};
-
-use super::agent_operation_dispatch::{
-    new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
-    PreparedAgentOperation,
-};
-use super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
-use super::{
-    Agent, AgentOperationError, AgentOperationIntent, AgentOperationService, AgentStatus,
-    SandboxModelError,
-};
+use super::{Agent, SandboxModelError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,24 +16,12 @@ pub struct AgentSettings {
 }
 
 impl AgentSettings {
+    // formal: core — Preserve the model and optional prompt and return the exact validation result. | cma_sandbox_domain::agent_settings_validation::validate_agent_settings
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || self.model.trim() != self.model
-            || self.model.chars().any(char::is_control)
-        {
-            return Err(SandboxModelError::invalid_value("agent.settings.model"));
-        }
-        if self
-            .system_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.len() > 32 * 1024 || prompt.contains('\0'))
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.settings.system_prompt",
-            ));
-        }
-        Ok(())
+        cma_sandbox_domain::agent_settings_validation::validate_agent_settings(
+            &self.model,
+            self.system_prompt.as_deref(),
+        )
     }
 
     pub fn runtime_input(&self) -> layer3_adapter::ConversationInput {
@@ -96,174 +74,5 @@ impl Agent {
                 RecoveryAction::ReplaySettings
             )
         })
-    }
-}
-
-impl AgentOperationService {
-    /// Apply an absolute configuration while the conversation is idle. The
-    /// dispatch fence and desired settings become durable before the first RPC.
-    pub async fn update_settings(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        settings: AgentSettings,
-    ) -> Result<Agent, AgentOperationError> {
-        self.update_settings_inner(caller, id, settings, None).await
-    }
-
-    pub(super) async fn update_settings_with_revision(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        settings: AgentSettings,
-        expected_revision: u64,
-    ) -> Result<Agent, AgentOperationError> {
-        self.update_settings_inner(caller, id, settings, Some(expected_revision))
-            .await
-    }
-
-    async fn update_settings_inner(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        settings: AgentSettings,
-        expected_revision: Option<u64>,
-    ) -> Result<Agent, AgentOperationError> {
-        self.require_owner_authority(caller)?;
-        settings
-            .validate()
-            .map_err(|error| AgentOperationError::InvalidRequest(error.to_string()))?;
-        for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
-            let mut settings = settings.clone();
-            if settings.system_prompt.is_none() {
-                settings.system_prompt = current.settings().system_prompt;
-            }
-            self.validate_preferences_revision(&current)?;
-            if expected_revision
-                .is_some_and(|revision| revision != current.conversation.preferences.revision)
-            {
-                return Err(AgentOperationError::PreferencesRevisionMismatch);
-            }
-            if !current.work.is_settled()
-                || current.status != AgentStatus::Ready
-                || current.conversation.active_turn.is_some()
-                || current
-                    .conversation
-                    .queued_messages
-                    .iter()
-                    .any(|message| message.state != super::QueuedMessageState::Delivered)
-            {
-                return Err(AgentOperationError::StatusConflict {
-                    status: current.status,
-                });
-            }
-            self.require_first_message_settled(&current)?;
-            self.require_dispatch_available(&current)?;
-            current
-                .capabilities
-                .require([RuntimeCapability::Conversation])
-                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
-            if current.settings() == settings {
-                return Ok(current);
-            }
-            let (parent, queues) = self.parent_admission(&current, parent_snapshot).await?;
-            if queues {
-                return Err(AgentOperationError::StatusConflict {
-                    status: current.status,
-                });
-            }
-            let target = runtime_target(&current)?;
-            let required = vec![RuntimeCapability::Conversation];
-            let connection = self
-                .runtimes
-                .resolve_for_settings(&target)
-                .await
-                .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
-            connection
-                .capabilities
-                .require(required.iter().copied())
-                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
-            if settings.system_prompt != current.settings().system_prompt
-                && !self.system_prompt_supported(&current).await
-            {
-                return Err(AgentOperationError::InvalidRequest(
-                    "Update this Sandbox runtime when idle before changing Agent instructions"
-                        .into(),
-                ));
-            }
-            let at = now_rfc3339();
-            let sequence = next_sequence(current.conversation.last_seq)?;
-            let previous = current.conversation.settings.clone();
-            let mut next = current.clone();
-            next.conversation.settings = Some(settings.clone());
-            if settings.system_prompt != current.settings().system_prompt {
-                next.conversation.preferences.revision = current
-                    .conversation
-                    .preferences
-                    .revision
-                    .checked_add(1)
-                    .ok_or_else(|| {
-                        AgentOperationError::Corrupt("preferences revision overflow".into())
-                    })?;
-            }
-            let operation = new_operation(
-                sequence,
-                &target,
-                sequence,
-                AgentOperationIntent::UpdateSettings {
-                    settings: settings.clone(),
-                    previous: previous.clone(),
-                },
-                &at,
-            )?;
-            next.conversation.operation = Some(operation.clone());
-            let logs = vec![operation_log(&next, sequence)?];
-            let mut recovery =
-                super::agent_runtime::ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
-            recovery.writer = Some(connection.input);
-            recovery.awaiting_admission = Some(Box::new(super::agent_runtime::SettingsAdmission {
-                store: self.store.clone(),
-                operation,
-            }));
-            match self
-                .commit_admission(&current, next, logs, at, parent)
-                .await
-            {
-                Ok(_) => {
-                    recovery.awaiting_admission = None;
-                    let result = self
-                        .dispatch_with_recovery(
-                            PreparedAgentOperation {
-                                target,
-                                operation_sequence: sequence,
-                                turn_sequence: sequence,
-                                required,
-                                input: settings.runtime_input(),
-                                rollback: PreWriteRollback::Settings(previous),
-                                queued_message_sequence: None,
-                            },
-                            None,
-                            Some(&mut recovery),
-                        )
-                        .await;
-                    recovery.armed = matches!(
-                        result,
-                        Err(AgentOperationError::DeliveryAmbiguous { .. }
-                            | AgentOperationError::OutcomeUnavailable(_))
-                    );
-                    return result.map(|receipt| receipt.agent);
-                }
-                Err(AgentOperationError::Conflict) => {
-                    recovery.armed = false;
-                    continue;
-                }
-                Err(error) => {
-                    recovery.armed = matches!(error, AgentOperationError::Unavailable(_));
-                    return Err(error);
-                }
-            }
-        }
-        Err(AgentOperationError::ConfigurationAdmissionConflict)
     }
 }

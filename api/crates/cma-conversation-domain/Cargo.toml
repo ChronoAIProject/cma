@@ -6,7 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cma-sandbox-domain = { workspace = true }
 serde = { workspace = true }
+thiserror = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -14,6 +16,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 [[test]]
 name = "boundary"
 path = "tests/attachment_authority.rs"
+
+[[test]]
+name = "command_preparation_error"
+path = "tests/command_preparation_error.rs"
 
 [package.metadata.cma]
 side = "agent-manager"
@@ -62,6 +68,52 @@ items = [
     "checkpoint::finish_checkpoint_turn",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a queued message whose dispatch was never settled can be recovered."
+items = [
+    "queued_dispatch_recovery",
+    "queued_dispatch_recovery::DispatchOperation",
+    "queued_dispatch_recovery::DispatchOperation::fenced",
+    "queued_dispatch_recovery::DispatchOperation::fenced_at",
+    "queued_dispatch_recovery::DispatchOperation::fenced_seconds",
+    "queued_dispatch_recovery::DispatchOperation::in_active_turn",
+    "queued_dispatch_recovery::DispatchOperation::payload_sha256",
+    "queued_dispatch_recovery::QueuedDispatch",
+    "queued_dispatch_recovery::QueuedDispatch::fenced",
+    "queued_dispatch_recovery::QueuedDispatch::fenced_at",
+    "queued_dispatch_recovery::QueuedDispatch::first_unsettled",
+    "queued_dispatch_recovery::QueuedDispatch::payload_sha256",
+    "queued_dispatch_recovery::QueuedDispatchRecovery",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Absent",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Conflict",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::InvalidFence",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::InvalidObservation",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Recover",
+    "queued_dispatch_recovery::queued_dispatch_recovery",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry command readiness and the exact preparation refusal across the worker and service boundary."
+items = [
+    "command_preparation_error",
+    "command_preparation_error::CommandPreparationError",
+    "command_preparation_error::CommandPreparationError::AuthorityUnavailable",
+    "command_preparation_error::CommandPreparationError::StateChanged",
+    "command_preparation_error::CommandPreparationError::DependencyUnavailable",
+    "command_preparation_error::CommandPreparationError::TimedOut",
+    "command_preparation_error::CommandPreparationError::Rejected",
+    "command_readiness",
+    "command_readiness::CommandReadiness",
+    "command_readiness::CommandReadiness::Ready",
+    "command_readiness::CommandReadiness::NeedsPreparation",
+    "command_readiness::CommandReadiness::Retry",
+    "command_readiness::CommandReadiness::WaitingForActiveTurn",
+    "command_readiness::CommandReadiness::WaitingForAttachment",
+    "command_readiness::CommandReadiness::Reject",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
@@ -76,8 +128,8 @@ text = "Keep log parsing, timestamp validation, checkpoint storage and store err
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only layer2-core calls these rules directly."
-crates = ["layer2-core"]
+text = "Use the conversation rules and typed preparation refusal from their serving callers."
+crates = ["layer2-core", "cma-conversation-service"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

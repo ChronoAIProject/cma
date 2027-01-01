@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -249,3 +249,3 @@
+     match admitted_turn {
+-        Some(turn) => Some((conversation, generation, turn)),
++        Some(turn) => Some((conversation, turn, generation)),
+         None => None,

@@ -1,0 +1,7 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn trace_operation_rule(submit: bool, result: &'static str) -> bool {
+-    (submit ==> result@ == "response_submit"@) && (!submit ==> result@ == "response_events"@)
++    (submit ==> result@ == "response_submit"@) && (!submit ==> true)
+ }

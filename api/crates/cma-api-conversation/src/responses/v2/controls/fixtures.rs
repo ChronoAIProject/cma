@@ -5,13 +5,14 @@ use axum::{
     http::{Method, Request},
     Router,
 };
+use cma_conversation_service::AgentOperationService;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     resource_access::ResourcePolicyFence,
     sandbox::{
         agent_io::*,
         store::{AgentStore, SandboxMutationGuard, SandboxStore},
-        AgentOperationService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
+        AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry,
         AgentRuntimeTarget,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability,

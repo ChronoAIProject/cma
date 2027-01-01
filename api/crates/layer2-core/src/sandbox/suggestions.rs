@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -7,11 +8,68 @@ use super::{agent_io::AnswerContext, AgentReadError, AgentReadService};
 use crate::{AgentId, Caller, SubjectId};
 
 mod context;
-mod generation;
 mod quality;
 pub use context::work_is_current;
 pub use context::{authority_digest, work_from_turn, SuggestionContext, MAX_CONTEXT_EVENTS};
-pub use generation::*;
+pub use quality::candidates;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionUsage {
+    pub model: Option<String>,
+    pub input_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cost: Option<ReportedSuggestionCost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportedSuggestionCost {
+    pub amount: String,
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionFailure {
+    Unavailable,
+    Timeout,
+    InvalidResponse,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionObservation {
+    pub elapsed_ms: u64,
+    pub usage: SuggestionUsage,
+    pub failure: Option<SuggestionFailure>,
+}
+
+pub struct SuggestionGeneration {
+    pub output: String,
+    pub usage: SuggestionUsage,
+}
+
+pub struct SuggestionCompletion {
+    pub status: SuggestionStatus,
+    pub set: Option<SuggestedReplySet>,
+    pub observation: SuggestionObservation,
+}
+
+#[async_trait]
+pub trait SuggestionGenerator: Send + Sync {
+    async fn generate(
+        &self,
+        work: &SuggestionWork,
+    ) -> Result<SuggestionGeneration, SuggestionFailure>;
+}
+
+pub fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as u64
+}
 
 pub const STRATEGY_VERSION: &str = "contextual-v3";
 pub const GENERATION_TIMEOUT_SECONDS: u64 = 60;

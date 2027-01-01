@@ -53,6 +53,17 @@ async fn fixture_with_authority(
     Arc<ResourceAccessService>,
     CallerContext,
 ) {
+    fixture_with_sandbox(organizations, |_| {}).await
+}
+
+async fn fixture_with_sandbox(
+    organizations: Arc<dyn OrganizationAuthority>,
+    configure: impl FnOnce(&mut Sandbox),
+) -> (
+    Arc<AgentFileService>,
+    Arc<ResourceAccessService>,
+    CallerContext,
+) {
     let store = Arc::new(store::InMemorySandboxStore::default());
     let mut root = sandbox();
     root.runtime = Some(RuntimeBinding {
@@ -63,6 +74,7 @@ async fn fixture_with_authority(
         bound_at: NOW.into(),
     });
     root.lifecycle.home = Some(Box::new(super::attachments::persistent_home()));
+    configure(&mut root);
     store.create_sandbox(root).await.unwrap();
     store.create_workspace(workspace()).await.unwrap();
     store.create_worktree(worktree()).await.unwrap();
@@ -79,6 +91,62 @@ async fn fixture_with_authority(
         access,
         context("owner"),
     )
+}
+
+#[tokio::test]
+async fn check_read_preserves_path_status_home_and_boot_refusal_order() {
+    let id = agent().id;
+    let (files, _, owner) = fixture().await;
+    assert!(files
+        .check_read(&owner.caller, Some(&owner), None, &id, "note")
+        .await
+        .is_ok());
+
+    for mode in [
+        layer3_adapter::HomeVolumeMode::LegacySnapshot,
+        layer3_adapter::HomeVolumeMode::NativeVctEmptyV1,
+    ] {
+        let (files, _, owner) = fixture_with_sandbox(Arc::new(NoOrganizations), |sandbox| {
+            sandbox.lifecycle.home.as_mut().unwrap().request.policy.mode = mode;
+            sandbox.runtime.as_mut().unwrap().boot_id = None;
+        })
+        .await;
+        assert!(matches!(
+            files
+                .check_read(&owner.caller, Some(&owner), None, &id, "note")
+                .await,
+            Err(AgentFileError::Unsupported)
+        ));
+    }
+
+    let (files, _, owner) = fixture_with_sandbox(Arc::new(NoOrganizations), |sandbox| {
+        sandbox.runtime.as_mut().unwrap().boot_id = None;
+    })
+    .await;
+    assert!(matches!(
+        files
+            .check_read(&owner.caller, Some(&owner), None, &id, "note")
+            .await,
+        Err(AgentFileError::NotReady)
+    ));
+
+    let (files, _, owner) = fixture_with_sandbox(Arc::new(NoOrganizations), |sandbox| {
+        sandbox.status = SandboxStatus::Paused;
+        sandbox.lifecycle.home = None;
+    })
+    .await;
+    assert!(matches!(
+        files
+            .check_read(&owner.caller, Some(&owner), None, &id, "note")
+            .await,
+        Err(AgentFileError::NotReady)
+    ));
+    assert!(matches!(
+        files
+            .check_read(&owner.caller, Some(&owner), None, &id, "../note")
+            .await,
+        Err(AgentFileError::Invalid)
+    ));
 }
 
 pub(super) struct OrganizationAdmin;

@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn live_peer_reply(status: u16) -> LivePeerReply {
+-    if HTTP_SUCCESS_START <= status && status < HTTP_SUCCESS_END {
++    if HTTP_SUCCESS_START <= status && status <= HTTP_SUCCESS_END {
+         LivePeerReply::Accepted

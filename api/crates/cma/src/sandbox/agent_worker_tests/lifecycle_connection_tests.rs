@@ -402,7 +402,8 @@ async fn failed_choice_receipt_write_keeps_the_confirmed_writer_available() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
-    use layer2_core::sandbox::{AgentMessageOutcome, AgentOperationDelivery, AgentOperationError};
+    use cma_conversation_service::AgentMessageOutcome;
+    use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationError};
 
     let (fixture, receiver, ready) = retained_choice_reopen_fixture().await;
     receiver.track_retained_choices();
@@ -471,7 +472,8 @@ async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn delayed_choice_notice_survives_a_claimed_turn_but_not_newer_confirmation() {
-    use layer2_core::sandbox::{AgentMessageOutcome, RetainedChoiceWarning};
+    use cma_conversation_service::AgentMessageOutcome;
+    use layer2_core::sandbox::RetainedChoiceWarning;
     use layer3_adapter::RetainedChoiceRestore;
 
     for confirm_settings in [false, true] {

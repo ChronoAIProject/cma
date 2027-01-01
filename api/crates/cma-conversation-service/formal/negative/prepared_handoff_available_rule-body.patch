@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -15,1 +15,1 @@
+-    held < MAX_HELD
++    held <= MAX_HELD

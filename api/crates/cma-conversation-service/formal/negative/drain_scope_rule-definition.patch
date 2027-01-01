@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn drain_scope_rule<T>(admission: Option<T>, fallback: T, result: T) -> bool {
+-    (admission is Some ==> result == admission->Some_0) && (admission is None ==> result == fallback)
++    (admission is Some ==> true) && (admission is None ==> result == fallback)
+ }

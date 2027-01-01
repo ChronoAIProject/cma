@@ -1,0 +1,7 @@
+--- a/src/capacity_spec.rs
++++ b/src/capacity_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn can_observe_attachment_rule(generation: u64, fence: u64, result: bool) -> bool {
+-    result <==> generation > 0 && fence > 0
++    result ==> generation > 0 && fence > 0
+ }

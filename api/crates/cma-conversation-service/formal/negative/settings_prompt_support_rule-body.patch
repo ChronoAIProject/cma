@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -157,3 +157,3 @@
+ pub fn settings_prompt_support(reply: Option<bool>) -> bool {
+-    matches!(reply, Some(true))
++    matches!(reply, Some(false))
+ }

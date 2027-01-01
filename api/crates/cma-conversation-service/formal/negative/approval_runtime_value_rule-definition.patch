@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -12,3 +12,3 @@
+     &&& decision is Allow ==> result == allow
+-    &&& decision is Deny ==> result == deny
++    &&& decision is Deny ==> result == deny || result == allow
+     &&& decision is Abort ==> result == abort

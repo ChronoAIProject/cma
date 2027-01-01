@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -141,1 +141,1 @@
+-        PreparedAttempt::Send { attempt: 1, reset_cooldown: true }
++        PreparedAttempt::Send { attempt: 0, reset_cooldown: true }

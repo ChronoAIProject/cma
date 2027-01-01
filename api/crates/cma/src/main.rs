@@ -52,8 +52,10 @@ mod producer_token;
 mod profile_authoring;
 mod profile_policy;
 mod projections;
-mod provider_tool_relay;
-mod public_streams;
+#[cfg(test)]
+mod public_streams {
+    mod tests;
+}
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
 mod rate_limit;

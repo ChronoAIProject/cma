@@ -1,0 +1,7 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn eligible_proof_rule(count: usize, length: usize, result: bool) -> bool {
+-    result <==> count == 1 && 0 <= length <= 4096
++    result ==> count == 1 && 0 <= length <= 4096
+ }

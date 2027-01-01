@@ -1,0 +1,8 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -73,4 +73,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fallback => ensures observation_durable_problem_rule(code, fallback)))]
+ pub fn observation_durable_problem(code: Option<&str>) -> bool {
+-    matches!(code, Some(value) if value == "agent_owner_unavailable")
++    matches!(code, Some(value) if value == "agent_owner_changed")
+ }

@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    previous == Some(requested) && matches!(delivery, AgentOperationDelivery::PreWriteFailed)
++    previous.is_some() && matches!(delivery, AgentOperationDelivery::PreWriteFailed)
+ }

@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -49,1 +49,1 @@
+-    !(queued || active)
++    !queued

@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -24,4 +24,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(invitation => ensures maintenance_claim_invitation_rule(epoch, invitation)))]
+ pub fn maintenance_claim_invitation(epoch: u64) -> bool {
+-    epoch == 0
++    epoch == 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -282,3 +282,3 @@
+                 reset_turn: matches!(work.0, AgentStatus::Working)
+-                    && work.1 == record.turn_sequence,
++                    && work.1 != record.turn_sequence,
+             },

@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -52,3 +52,3 @@
+     match captured {
+-        Some(owner) if local_owner(agent, instance, owner) && current && ready => {
++        Some(owner) if local_owner(agent, instance, owner) && current => {
+             AttachmentOwner::Owned

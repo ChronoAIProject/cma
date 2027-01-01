@@ -1,5 +1,6 @@
 use super::*;
 use crate::auth::test_resources as resources;
+use cma_conversation_service::AgentOperationService;
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::*;

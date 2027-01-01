@@ -16,7 +16,8 @@ pub struct AgentRuntimeMetadata {
 }
 
 impl AgentRuntimeMetadata {
-    pub(super) fn record_task_preview(&mut self, text: &str) -> Option<super::AgentLogKind> {
+    #[doc(hidden)]
+    pub fn record_task_preview(&mut self, text: &str) -> Option<super::AgentLogKind> {
         if self
             .description
             .as_ref()

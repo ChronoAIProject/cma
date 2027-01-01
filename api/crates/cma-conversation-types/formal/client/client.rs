@@ -3,9 +3,10 @@ use cma_conversation_types::sandbox::agent_io::{
         external_event_bytes_allowed, external_event_length, replay_principal_bytes_allowed,
         replay_principal_length, scope_input, ExternalEventField, ScopeInput,
     },
-    AgentInputOrder, AgentResponseStatus,
+    is_first_message as first_message_origin, AgentInputOrder, AgentResponseStatus, AgentSourceKind,
 };
 use cma_conversation_types::sandbox::AgentApprovalDecision;
+use cma_types::{resource_access::ResourceActor, SubjectId};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::encode_utf8;
@@ -92,6 +93,17 @@ proof fn external_event_length_boundaries() {
     assert(!external_event_length(ExternalEventField::Payload, 1_048_576, false));
     assert(external_event_length(ExternalEventField::Payload, 1_048_577, false));
     assert(!external_event_length(ExternalEventField::Payload, 1_048_577, true));
+}
+
+pub fn check_first_message_origin(actor: &ResourceActor, subject: SubjectId) {
+    let observed = first_message_origin(actor, AgentSourceKind::UserInterface);
+    assert(observed <==> actor is Trigger);
+    let human = ResourceActor::Human { subject };
+    let trigger = first_message_origin(&human, AgentSourceKind::Trigger);
+    let onboarding = first_message_origin(&human, AgentSourceKind::Onboarding);
+    assert(trigger && onboarding);
+    let ordinary = first_message_origin(&human, AgentSourceKind::Api);
+    assert(!ordinary);
 }
 
 }

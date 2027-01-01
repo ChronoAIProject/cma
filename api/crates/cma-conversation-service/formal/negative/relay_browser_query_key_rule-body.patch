@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -119,3 +119,3 @@
+ pub fn relay_browser_query_key(key: &str) -> bool {
+-    key == "operation_id"
++    key == "operation"
+ }

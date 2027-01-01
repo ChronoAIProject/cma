@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -138,4 +138,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(due => ensures agent_normal_tick_rule(paced, empty, due)))]
+ pub fn agent_normal_tick(paced: bool, empty: bool) -> bool {
+-    !paced || !empty
++    !paced && !empty
+ }

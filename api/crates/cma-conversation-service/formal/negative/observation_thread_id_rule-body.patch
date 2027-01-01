@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -268,5 +268,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(thread => ensures observation_thread_id_rule(threads, thread)))]
+ pub fn observation_thread_id<T>(threads: &[T]) -> Option<&T> {
+-    if threads.len() == 1 {
++    if threads.len() >= 1 {
+         Some(&threads[0])
+     } else {

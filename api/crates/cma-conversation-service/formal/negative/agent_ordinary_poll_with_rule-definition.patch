@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -132,3 +132,3 @@
+         exists |pending: bool| #[trigger] queued_interrupt.ensures((), pending)
+-            && agent_ordinary_poll_rule(active, limit, polling, pending, allowed)
++            && (allowed ==> agent_ordinary_poll_rule(active, limit, polling, pending, allowed))
+     } else {

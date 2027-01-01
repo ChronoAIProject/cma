@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules_spec.rs
++++ b/src/operation_commit/rules_spec.rs
+@@ -8,3 +8,3 @@
+         OperationWrite::Dispatch(prepared) => observed == Ok(prepared),
+-        OperationWrite::Retry => observed == Err(None),
++        OperationWrite::Retry => observed is Err,
+         OperationWrite::Refuse(error) => observed == Err(Some(error)),

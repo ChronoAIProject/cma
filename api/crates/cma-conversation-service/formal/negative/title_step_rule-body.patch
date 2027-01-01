@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -152,3 +152,3 @@
+     match stage {
+-        TitleStage::Begin => TitleStep::Validate,
++        TitleStage::Begin => TitleStep::Dispatch,
+         TitleStage::Validate => TitleStep::Dispatch,

@@ -568,6 +568,19 @@ mod agent_preference_record_cases;
 mod connection_scope_cases;
 
 #[test]
+fn sandbox_credential_prerequisite_codes() {
+    use cma_sandbox_domain::SandboxCredentialPrerequisiteError::*;
+    let services = vec![cma_types::ServiceId::new("api-example")];
+    for (error, expected) in [
+        (SetupRequired, "sandbox_credential_setup_required"),
+        (ConnectionsRequired { services }, "connections_required"),
+        (Unavailable("fixture".into()), "connection_unavailable"),
+    ] {
+        assert_eq!(error.code(), expected);
+    }
+}
+
+#[test]
 fn retirement_key_expiry_boundaries() {
     use cma_sandbox_domain::key_expiry::{
         key_expired_for_retirement, retirement_expiry_ceiling_ms,

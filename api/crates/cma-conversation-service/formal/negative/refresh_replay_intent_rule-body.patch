@@ -1,0 +1,19 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -106,15 +106,15 @@
+                 assert(expected.prior_guidance@[index as int]@ != observed.prior_guidance@[index as int]@);
+                 assert(!refresh_prior_matches(expected.prior_guidance, observed.prior_guidance));
+             }
+             return false;
+         }
+         index += 1;
+     }
+-    true
++    false
+ }
+
+ // Rule — A managed write needs the original owner on an active parent with no checkpoint capture.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_writer_parent_rule(owner, parent_owner, status, checkpoint, result)))]
+ pub fn refresh_writer_parent<C>(
+     owner: &str,
+     parent_owner: &str,

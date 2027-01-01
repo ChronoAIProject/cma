@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -76,3 +76,3 @@
+     }
+-    if record.dispatch_generation != expected.dispatch_generation {
++    if record.dispatch_generation == expected.dispatch_generation {
+         return false;

@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -123,3 +123,3 @@
+ pub open spec fn observation_specific_read_error_rule(method: &str, path: &[u8], specific: bool) -> bool {
+-    specific <==> method@ == "GET"@ && observation_response_surface_rule(path, true)
++    specific ==> method@ == "GET"@ && observation_response_surface_rule(path, true)
+ }

@@ -263,6 +263,6 @@ async fn assert_input_dispatches(
         .unwrap();
     assert!(matches!(
         outcome,
-        layer2_core::sandbox::AgentMessageOutcome::Dispatched(_)
+        cma_conversation_service::AgentMessageOutcome::Dispatched(_)
     ));
 }

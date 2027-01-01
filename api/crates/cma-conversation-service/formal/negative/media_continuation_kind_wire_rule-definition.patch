@@ -1,0 +1,6 @@
+--- a/src/media_continuations/protocol_spec.rs
++++ b/src/media_continuations/protocol_spec.rs
+@@ -27,2 +27,2 @@
+-    form.0 == media_continuation_kind_ordinal(kind)
++    form.0 < 3
+         && media_continuation_kind_tag_rule(kind, form.1)

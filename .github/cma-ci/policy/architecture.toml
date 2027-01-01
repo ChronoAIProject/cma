@@ -129,7 +129,7 @@ name = "cma-conversation-service"
 manifest = "api/crates/cma-conversation-service/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-http", "cma-sandbox-domain", "layer2-core"]
+allow = ["cma-conversation-domain", "cma-kit-http", "cma-sandbox-domain", "layer2-core"]
 
 [[packages]]
 id = "cma-connections"
@@ -243,7 +243,7 @@ name = "cma-platform"
 manifest = "api/crates/cma-platform/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-pools"
@@ -283,7 +283,7 @@ name = "cma-sandbox-domain"
 manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
 service = "agent-manager"
 layer = "sandbox-domain"
-allow = ["cma-types"]
+allow = ["cma-conversation-types", "cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
 
@@ -317,8 +317,7 @@ name = "cma-conversation-domain"
 manifest = "api/crates/cma-conversation-domain/Cargo.toml"
 service = "agent-manager"
 layer = "conversation-domain"
-allow = []
-leaf = true
+allow = ["cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-conversation-types"
@@ -630,7 +629,7 @@ name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "api-rest"
-allow = ["cma-trigger", "cma-runtime-policy", "cma-types"]
+allow = ["cma-conversation-service", "cma-trigger", "cma-runtime-policy", "cma-types"]
 
 [[packages]]
 id = "cma-api-tools"

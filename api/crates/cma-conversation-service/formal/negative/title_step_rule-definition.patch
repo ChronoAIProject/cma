@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -58,3 +58,3 @@
+         TitleStep::Validate => acknowledged && stage is Begin,
+-        TitleStep::Dispatch => acknowledged && stage is Validate,
++        TitleStep::Dispatch => stage is Validate,
+         TitleStep::Publish => acknowledged && stage is Accept,

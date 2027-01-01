@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -367,3 +367,3 @@
+         RefreshReplayReply::Confirmed => Ok(RefreshReplayDisposition::Confirm),
+-        RefreshReplayReply::IdentityChanged => Ok(RefreshReplayDisposition::Retire),
++        RefreshReplayReply::IdentityChanged => Ok(RefreshReplayDisposition::Confirm),
+         RefreshReplayReply::Failed(error) => Err(error),

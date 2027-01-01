@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -223,3 +223,3 @@
+         Store(StoreFailure::ShareRecipientUnavailable | StoreFailure::NotFound)
+-        | Access(AccessError::NotFound) => HTTP_NOT_FOUND,
++        | Access(AccessError::NotFound) => HTTP_FORBIDDEN,
+         Access(AccessError::Forbidden) | Membership(MembershipError::NotMember) => HTTP_FORBIDDEN,

@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn preview_empty_rule(observed_bytes: Option<usize>, accepted: bool) -> bool {
+-    accepted <==> observed_bytes == Some(0)
++    accepted ==> observed_bytes == Some(0)
+ }

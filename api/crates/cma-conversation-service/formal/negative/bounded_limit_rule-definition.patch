@@ -1,0 +1,7 @@
+--- a/src/public_streams_spec.rs
++++ b/src/public_streams_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn bounded_limit_rule(limit: usize, result: bool) -> bool {
+-    result <==> limit != 0
++    result ==> limit != 0
+ }

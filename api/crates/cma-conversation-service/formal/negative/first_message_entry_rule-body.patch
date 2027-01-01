@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -153,3 +153,3 @@
+         None => FirstMessageEntry::NotConfigured,
+-        Some((record, Some(binding))) => FirstMessageEntry::Common(record, binding),
++        Some((record, Some(_binding))) => FirstMessageEntry::Legacy(record),
+         Some((record, None)) => FirstMessageEntry::Legacy(record),

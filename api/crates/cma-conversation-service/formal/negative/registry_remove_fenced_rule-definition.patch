@@ -1,0 +1,8 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -96,3 +96,4 @@
+ ) -> bool {
+-    result <==> (generation is None || generation == Some(retained.0)) && retained.1 <= fence
++    (result ==> retained.1 <= fence)
++        && ((generation is None || generation == Some(retained.0)) && retained.1 <= fence ==> result)
+ }

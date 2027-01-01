@@ -3,6 +3,13 @@ pub use layer3_adapter::{
     ConversationInputSender as AgentRuntimeInputSender, ConversationUpdate as AgentRuntimeUpdate,
     PromptResponse as AgentRuntimePromptResponse, TurnStopReason as AgentRuntimeTurnStopReason,
 };
+pub use layer3_adapter::owner_protocol::TransportAuthority as AgentRuntimeTransportAuthority;
+pub use layer3_adapter::{
+    ContentBlock as AgentRuntimeContentBlock, ConversationInputGuard as AgentRuntimeInputGuard,
+    ConversationSendOutcome as AgentRuntimeSendOutcome,
+    PermissionDecision as AgentRuntimePermissionDecision,
+    PermissionLocator as AgentRuntimePermissionLocator, PromptIdentity as AgentRuntimePromptIdentity,
+};
 
 use crate::{AgentId, RuntimeCapabilities};
 
@@ -19,15 +26,7 @@ pub struct AgentRuntimeConnection {
     pub input: AgentRuntimeInputSender,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AgentRuntimeError {
-    #[error("agent runtime connection not found")]
-    NotFound,
-    #[error("agent runtime generation is stale")]
-    StaleGeneration,
-    #[error("agent runtime registry is unavailable: {0}")]
-    Unavailable(String),
-}
+pub use cma_sandbox_domain::agent_operation_error::AgentRuntimeError;
 
 #[async_trait::async_trait]
 pub trait AgentRuntimeRegistry: Send + Sync {
@@ -77,23 +76,24 @@ pub trait AgentRuntimeRegistry: Send + Sync {
 
 /// Retain the authority of the exact operation that requested recovery, even
 /// when cancellation drops the operation before its delivery result settles.
-pub(super) struct ReconnectOnDrop {
+#[doc(hidden)]
+pub struct ReconnectOnDrop {
     runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
     target: AgentRuntimeTarget,
     owner: Option<std::sync::Arc<crate::agent_ownership::Authority>>,
-    pub(super) writer: Option<AgentRuntimeInputSender>,
-    pub(super) awaiting_admission: Option<Box<SettingsAdmission>>,
-    pub(super) armed: bool,
+    writer: Option<AgentRuntimeInputSender>,
+    awaiting_admission: Option<Box<SettingsAdmission>>,
+    armed: bool,
 }
 
-pub(super) struct SettingsAdmission {
-    pub(super) store: std::sync::Arc<dyn super::AgentOperationStore>,
-    pub(super) operation: super::AgentOperationRecord,
+struct SettingsAdmission {
+    store: std::sync::Arc<dyn super::store::AgentStore>,
+    operation: super::AgentOperationRecord,
 }
 
 impl ReconnectOnDrop {
     // formal: blocked — Capture the current async execution authority.
-    pub(super) fn new(
+    pub fn new(
         runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
         target: AgentRuntimeTarget,
     ) -> Self {
@@ -105,6 +105,32 @@ impl ReconnectOnDrop {
             awaiting_admission: None,
             armed: true,
         }
+    }
+
+    // formal: no decision — Retain the exact writer that handles the operation.
+    pub fn retain_writer(&mut self, writer: AgentRuntimeInputSender) {
+        self.writer = Some(writer);
+    }
+
+    // formal: no decision — Retain the exact writer and operation until the settings admission returns.
+    pub fn await_settings_admission(
+        &mut self,
+        writer: AgentRuntimeInputSender,
+        store: std::sync::Arc<dyn super::store::AgentStore>,
+        operation: super::AgentOperationRecord,
+    ) {
+        self.retain_writer(writer);
+        self.awaiting_admission = Some(Box::new(SettingsAdmission { store, operation }));
+    }
+
+    // formal: no decision — Clear the pending operation after the caller observes admission.
+    pub fn settings_admitted(&mut self) {
+        self.awaiting_admission = None;
+    }
+
+    // formal: no decision — Store the caller's checked recovery outcome.
+    pub fn set_armed(&mut self, armed: bool) {
+        self.armed = armed;
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::AgentOperationService;
 use crate::sandbox::{
     binding_lifecycle_test_support::*,
     worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies},

@@ -1,0 +1,7 @@
+--- a/src/call_failure.rs
++++ b/src/call_failure.rs
+@@ -36,3 +36,3 @@
+ pub fn read_capacity_problem(status: u16) -> bool {
+-    status == 429
++    status == 503
+ }

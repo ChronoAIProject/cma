@@ -1,0 +1,7 @@
+--- a/src/operation_funding/rules_spec.rs
++++ b/src/operation_funding/rules_spec.rs
+@@ -14,3 +14,3 @@
+         FundingOutcome::Reconcile(error) => readback_detail is None && evidence == FundingEvidence::ReadbackFailed(error),
+-        FundingOutcome::Ambiguous => readback_detail is Some && evidence is ReadbackFailed,
++        FundingOutcome::Ambiguous => evidence is ReadbackFailed,
+     }

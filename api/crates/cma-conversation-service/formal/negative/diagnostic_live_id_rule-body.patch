@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -118,3 +118,3 @@
+     match surface {
+-        DiagnosticSurface::PeerLive(id) => Some(id),
++        DiagnosticSurface::PeerLive(_) => None,
+         _ => None,

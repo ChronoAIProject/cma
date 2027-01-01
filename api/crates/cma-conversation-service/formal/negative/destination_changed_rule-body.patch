@@ -1,0 +1,7 @@
+--- a/src/file_read.rs
++++ b/src/file_read.rs
+@@ -31,3 +31,3 @@
+     };
+-    check == "lease_deadline"
++    check == "local_acquire_error"
+         || check == "local_authority_unavailable"

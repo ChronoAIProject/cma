@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -27,3 +27,3 @@
+     expected.agent == current.agent
+-        && expected.generation == current.generation
++        && expected.generation <= current.generation
+         && expected.conversation == current.conversation

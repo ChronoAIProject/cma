@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -132,3 +132,3 @@
+         Some((target, parent)) => agent == Some(target) && sandbox == parent,
+-        None => agent is None,
++        None => true,
+     }

@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
     AgentRuntimeInput as ConversationInput, AgentRuntimePromptResponse as PromptResponse,
     AgentRuntimeTurnStopReason as TurnStopReason, AgentRuntimeUpdate as ConversationUpdate,
@@ -14,7 +15,7 @@ use layer2_core::{
     sandbox::{
         agent_io::*,
         store::{AgentLogStore, AgentStore, PageRequest, SandboxMutationGuard, SandboxStore},
-        AgentLogKind, AgentMessageAssembly, AgentOperationService, AgentRuntimeConnection,
+        AgentLogKind, AgentMessageAssembly, AgentRuntimeConnection,
         AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentUpdateRecorder,
         DurableAgentUpdateRecorder,
     },

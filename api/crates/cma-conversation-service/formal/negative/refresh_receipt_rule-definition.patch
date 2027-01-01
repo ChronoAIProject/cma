@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        Some((value, origin)) => receipt == Some(value) && refresh_source_rule(origin, source),
++        Some((value, _)) => receipt == Some(value),
+         None => receipt is None,

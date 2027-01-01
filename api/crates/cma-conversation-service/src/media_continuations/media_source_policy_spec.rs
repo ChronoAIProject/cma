@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn media_source_window(expiry: i64, now: u64, generation: Option<u64>, result: bool) -> bool {
@@ -17,6 +19,17 @@ pub open spec fn media_parent_source(
     &&& result ==> root_event && current_revision
     &&& result ==> binding_prefix.is_prefix_of(authority)
     &&& root_event && current_revision && binding_prefix.is_prefix_of(authority) ==> result
+}
+
+
+pub open spec fn media_binding_suffix_rule(authority: &str, result: Option<&str>) -> bool {
+    let prefix = seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let bytes = authority.spec_bytes();
+    match result {
+        Some(suffix) => prefix.is_prefix_of(bytes)
+            && suffix.spec_bytes() == bytes.subrange(prefix.len() as int, bytes.len() as int),
+        None => !prefix.is_prefix_of(bytes),
+    }
 }
 
 } // verus!

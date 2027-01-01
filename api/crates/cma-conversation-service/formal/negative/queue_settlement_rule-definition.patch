@@ -1,0 +1,10 @@
+--- a/src/operation_queue/rules_spec.rs
++++ b/src/operation_queue/rules_spec.rs
+@@ -85,5 +85,5 @@
+             (#[trigger] items@[i]).sequence != sequence->Some_0,
+-        QueueSettlement::Replaced => sequence is Some && exists|i: int|
++        QueueSettlement::Replaced => sequence is Some && (send is Confirmed || exists|i: int|
+             #[trigger] requested_at(items, sequence->Some_0, i)
+-            && !fenced(i) && !(send is Confirmed && recoverable(i)),
++            && !fenced(i) && !(send is Confirmed && recoverable(i))),
+         QueueSettlement::Deliver(index) => exact(index as int) && send is Confirmed

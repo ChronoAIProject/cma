@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn refresh_writer_parent_rule<C>(owner: &str, parent_owner: &str, status: SandboxStatus, checkpoint: Option<&C>, result: bool) -> bool {
+-    result <==> owner@ == parent_owner@ && status is Active && checkpoint is None
++    result <==> status is Active && checkpoint is None
+ }

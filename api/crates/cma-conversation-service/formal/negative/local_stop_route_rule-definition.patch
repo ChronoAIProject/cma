@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn local_stop_route_rule(method: &str, id: &str, action: &str, result: bool) -> bool {
+-    result <==> (id@.len() > 0 && method@ == "POST"@ && action@ == "stop"@)
++    result ==> (id@.len() > 0 && method@ == "POST"@ && action@ == "stop"@)
+ }

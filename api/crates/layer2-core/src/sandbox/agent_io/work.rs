@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+
 use crate::ids::AgentCommandId;
 use crate::sandbox::AgentOperationDelivery;
 use crate::{seconds_from_rfc3339, AgentId};
@@ -33,67 +35,6 @@ pub struct CommandDispatch {
     pub runtime_generation: u64,
     pub fenced_at: String,
     pub delivery: AgentOperationDelivery,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CommandFailureCode {
-    QueueTimeout,
-    SandboxReviveTimeout,
-    AuthorityRevoked,
-    AuthorityUnavailable,
-    CredentialSetupRequired,
-    ConnectionsRequired,
-    AgentUnavailable,
-    TargetTurnChanged,
-    RuntimeUnavailable,
-    RuntimeLost,
-    ExecutionFailed,
-    OwnerBudgetExhausted,
-    TurnBudgetExhausted,
-    BudgetUnavailable,
-    PlatformBudgetExhausted,
-    SessionCapacityUnavailable,
-}
-
-impl CommandFailureCode {
-    /// Preserve the predecessor reader contract for new failures and default
-    /// public projections. Missing prerequisites prevent execution; they do not
-    /// establish revoked authority, a missing Agent, or a transient outage.
-    /// Keep the precise variants for diagnostics and reading retained records.
-    pub fn budget_error(self) -> Option<crate::budget::BudgetError> {
-        use crate::budget::BudgetError;
-        match self {
-            Self::OwnerBudgetExhausted => Some(BudgetError::OwnerExhausted),
-            Self::TurnBudgetExhausted => Some(BudgetError::TurnExhausted),
-            Self::BudgetUnavailable => Some(BudgetError::Unavailable),
-            Self::PlatformBudgetExhausted => Some(BudgetError::PlatformExhausted),
-            _ => None,
-        }
-    }
-
-    pub fn from_budget(reason: crate::budget::BudgetError) -> Self {
-        use crate::budget::BudgetError;
-        match reason {
-            BudgetError::OwnerExhausted => Self::OwnerBudgetExhausted,
-            BudgetError::TurnExhausted => Self::TurnBudgetExhausted,
-            BudgetError::Unavailable | BudgetError::InvalidPolicy => Self::BudgetUnavailable,
-            BudgetError::PlatformExhausted => Self::PlatformBudgetExhausted,
-        }
-    }
-
-    pub fn legacy_code(self) -> Self {
-        match self {
-            Self::CredentialSetupRequired
-            | Self::ConnectionsRequired
-            | Self::OwnerBudgetExhausted
-            | Self::TurnBudgetExhausted
-            | Self::BudgetUnavailable
-            | Self::PlatformBudgetExhausted
-            | Self::SessionCapacityUnavailable => Self::ExecutionFailed,
-            code => code,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -49,3 +49,3 @@
+     match surface {
+-        Some(InternalDiagnostic::Live) => live,
++        Some(InternalDiagnostic::Live) => true,
+         Some(InternalDiagnostic::Control) => control,

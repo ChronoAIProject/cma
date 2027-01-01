@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn live_owner_is_local_rule(owner: &str, local: &str, local_route: bool) -> bool {
+-    local_route <==> owner@ == local@
++    local_route ==> owner@ == local@
+ }

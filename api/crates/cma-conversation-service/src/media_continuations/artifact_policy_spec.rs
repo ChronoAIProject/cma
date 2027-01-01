@@ -83,4 +83,18 @@ pub open spec fn supplement_label_rule(kind: MediaContinuationKind, result: &str
     &&& kind is TextExcerpt ==> result@ == "\n\nText excerpt:\n"@
 }
 
+pub open spec fn render_supplement_rule(input: &SupplementRender, text: &String) -> bool {
+    let header = "Attachment available: "@ + input.name@
+        + "\nPath: "@ + input.path@
+        + "\nMedia type: "@ + input.media_type@
+        + "\nSize: "@ + input.size@
+        + " bytes\nSource SHA-256: "@ + input.source_digest@;
+    let label = match input.kind {
+        MediaContinuationKind::Original => ""@,
+        MediaContinuationKind::Transcript => "\n\nTranscript:\n"@,
+        MediaContinuationKind::TextExcerpt => "\n\nText excerpt:\n"@,
+    };
+    text@ =~= header + label + input.derived_text@
+}
+
 } // verus!

@@ -3,9 +3,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore};
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
     AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
-    AgentOperationRecord, AgentOperationService, AgentReadService, AgentService, AgentStatus,
+    AgentOperationRecord, AgentReadService, AgentService, AgentStatus,
     QueuedAgentMessage, Sandbox, SandboxResourceReadError, SandboxResourceReader,
     SandboxResourceReading, WorkspaceStatus, MAX_QUEUED_AGENT_MESSAGES,
 };

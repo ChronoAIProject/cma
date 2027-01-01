@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -122,4 +122,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(remember => ensures agent_remember_retry_rule(woken, delay_ns, count, limit, remember)))]
+ pub fn agent_remember_retry(woken: bool, delay_ns: u128, count: usize, limit: usize) -> bool {
+-    !woken && delay_ns > 0 && count < limit
++    !woken && delay_ns > 0 && count <= limit
+ }

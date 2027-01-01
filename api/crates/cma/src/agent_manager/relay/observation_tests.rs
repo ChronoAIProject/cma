@@ -99,3 +99,51 @@ fn observation_routes_bind_exact_agent_and_refuse_ambiguous_or_malformed_input()
             .unwrap()
     ));
 }
+
+#[test]
+fn admission_port_preserves_public_stream_contract_labels() {
+    use layer1_public::stream_telemetry::ContractKind;
+    assert_eq!(
+        stream_contract(admission::ContractKind::Agui)
+            .kind()
+            .label(),
+        ContractKind::Agui.label()
+    );
+    assert_eq!(
+        stream_contract(admission::ContractKind::ResponsesV2)
+            .kind()
+            .label(),
+        ContractKind::ResponsesV2.label()
+    );
+}
+
+#[tokio::test]
+async fn admission_captures_the_outer_drain_before_polling_the_service() {
+    use axum::body::{Body, Bytes};
+    use futures_util::StreamExt as _;
+    use tokio::sync::{watch, Semaphore};
+    let (signal, receiver) = watch::channel(false);
+    let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+    let envelope =
+        layer1_public::request_custody::scope_with_drain(Arc::new(permit), receiver, async {
+            admission::acknowledge(layer1_public::request_custody::drain(), async {
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from_stream(futures_util::stream::pending::<
+                        std::io::Result<Bytes>,
+                    >()))
+                    .unwrap()
+            })
+        })
+        .await;
+    let mut stream = envelope.into_body().into_data_stream();
+    assert!(!stream.next().await.unwrap().unwrap().is_empty());
+    assert!(futures_util::poll!(stream.next()).is_pending());
+    signal.send_replace(true);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

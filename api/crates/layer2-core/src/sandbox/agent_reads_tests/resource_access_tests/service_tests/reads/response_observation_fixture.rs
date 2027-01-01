@@ -1,26 +1,44 @@
-use super::*;
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use async_trait::async_trait;
 
-pub(super) struct CountedAccess {
-    pub(super) inner: Arc<InMemorySandboxStore>,
-    pub(super) delays: Mutex<Vec<Duration>>,
-    pub(super) calls: AtomicUsize,
-    pub(super) gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+use crate::resource_access::{
+    ResourceAccessSnapshot, ResourceAccessStore, ResourceAccessStoreError, ResourceShare,
+    ResourceShareStore, ResourceTarget, ShareMutation, ShareMutationReceipt,
+};
+use crate::sandbox::{
+    store::{InMemorySandboxStore, PageRequest},
+    AgentListQuery, OwnerSandboxQuery,
+};
+use crate::SubjectId;
+
+/// Counts access reads and can pause the closing snapshot for observation tests.
+pub struct CountedAccess {
+    pub inner: Arc<InMemorySandboxStore>,
+    pub delays: Mutex<Vec<Duration>>,
+    pub calls: AtomicUsize,
+    pub gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 #[async_trait]
 impl ResourceAccessStore for CountedAccess {
     async fn organization_sandboxes(
         &self,
-        organization: &crate::SubjectId,
-        query: &crate::sandbox::OwnerSandboxQuery,
+        organization: &SubjectId,
+        query: &OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.inner.organization_sandboxes(organization, query).await
     }
 
     async fn shared_sandboxes(
         &self,
-        recipient: &crate::SubjectId,
-        organizations: &[crate::SubjectId],
-        query: &crate::sandbox::OwnerSandboxQuery,
+        recipient: &SubjectId,
+        organizations: &[SubjectId],
+        query: &OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.inner
             .shared_sandboxes(recipient, organizations, query)

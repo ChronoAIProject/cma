@@ -1,3 +1,4 @@
+use super::continuation_policy::{retry_upload_source_guard, SourceGuardFailure};
 use super::model::receipt_matches;
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
 use super::require_media_evidence;
@@ -22,15 +23,22 @@ struct UploadProof {
 }
 #[async_trait::async_trait]
 impl AttachmentSourceGuard for UploadProof {
+    // formal: core — Retry only when the original upload source is unavailable. | media_continuations::continuation_policy::retry_upload_source_guard
     async fn check(&self) -> Result<(), AttachmentError> {
-        self.service
-            .check_upload(&self.record, &self.record.artifact)
-            .await
-            .map(|_| ())
-            .map_err(|e| match e {
-                Error::Unavailable => AttachmentError::Unavailable,
-                _ => AttachmentError::Conflict,
-            })
+        let outcome = self.service.check_upload(&self.record, &self.record.artifact).await;
+        let Err(error) = outcome else {
+            return Ok(());
+        };
+        let observed = match error {
+            Error::Unavailable => SourceGuardFailure::Unavailable,
+            Error::NotReady => SourceGuardFailure::NotReady,
+            _ => SourceGuardFailure::Refused,
+        };
+        if retry_upload_source_guard(observed) {
+            Err(AttachmentError::Unavailable)
+        } else {
+            Err(AttachmentError::Conflict)
+        }
     }
 }
 pub struct MediaUpload {
@@ -39,6 +47,7 @@ pub struct MediaUpload {
     admission: AttachmentAdmission,
 }
 impl MediaUpload {
+    // formal: core — Check the original body before revalidating the source and replaying or writing the exact receipt. | media_continuations::upload_policy::admit_upload_body
     pub async fn upload(self, bytes: Vec<u8>) -> Result<AgentAttachment, Error> {
         let size_bytes = bytes.len() as u64;
         let expected_size = self.record.artifact.size_bytes;
@@ -76,6 +85,7 @@ impl MediaUpload {
     }
 }
 impl MediaContinuations {
+    // formal: core — Return the exact attachment receipt only after rechecking its original source. | media_continuations::upload_policy::require_media_evidence
     pub async fn attachment(
         &self,
         caller: MediaCaller<'_>,
@@ -94,6 +104,7 @@ impl MediaContinuations {
         require_media_evidence(record.receipt, MediaEvidence::AttachmentLookup)
     }
 
+    // formal: core — Require the attested parent binding before reserving the original upload. | media_continuations::upload_policy::require_media_evidence
     pub async fn prepare_upload(
         self: Arc<Self>,
         caller: MediaCaller<'_>,
@@ -122,15 +133,16 @@ impl MediaContinuations {
             &artifact,
         )
         .await?;
+        let binding_generation = require_media_evidence(
+            parent.authorization.grant_revision,
+            MediaEvidence::ContinuationAuthority,
+        )?;
         let record = MediaUploadRecord {
             id: MediaUploadRecord::id(&parent.command_id, path.attachment_index),
             parent_command_id: parent.command_id.clone(),
             parent_fingerprint: parent.request_fingerprint.clone(),
             agent_id: parent.agent_id.clone(),
-            binding_generation: parent
-                .authorization
-                .grant_revision
-                .ok_or(Error::Forbidden)?,
+            binding_generation,
             source_generation: params.gateway_binding_generation,
             source_expires_at: params.event_expires_at,
             artifact,

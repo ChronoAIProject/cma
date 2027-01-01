@@ -1,0 +1,5 @@
+--- a/src/runtime_update_wake_policy_spec.rs
++++ b/src/runtime_update_wake_policy_spec.rs
+@@ -17,1 +17,1 @@
+-        Some(version) => usable && (open matches Some(request) && version@ == request.target_version@),
++        Some(version) => (open matches Some(request) && version@ == request.target_version@),

@@ -1,0 +1,8 @@
+--- a/src/operation_authority/rules.rs
++++ b/src/operation_authority/rules.rs
+@@ -50,3 +50,4 @@
+     match (settings, command) {
+-        (Some(settings), _) => OperationAuthority::Settings(settings),
++        (Some(settings), Some(command)) => OperationAuthority::Command(command),
++        (Some(settings), None) => OperationAuthority::Settings(settings),
+         (None, Some(command)) => OperationAuthority::Command(command),

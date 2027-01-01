@@ -1,0 +1,6 @@
+--- a/src/suggestion_generation/rules_spec.rs
++++ b/src/suggestion_generation/rules_spec.rs
+@@ -9,2 +9,3 @@
+                 measured == usage && items@.len() == 0,
++            SuggestionReply::Response { usage: measured, candidates: None } => measured == usage,
+             _ => false,

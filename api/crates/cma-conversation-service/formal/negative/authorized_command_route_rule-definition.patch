@@ -1,6 +1,7 @@
 --- a/src/execution_policy_spec.rs
 +++ b/src/execution_policy_spec.rs
-@@ -42,3 +42,2 @@
- ) -> bool {
--    &&& result is ReturnRevival ==> revival
-     &&& result is Execute ==> !revival && !continuation
+@@ -66,3 +66,3 @@
+         AuthorizedCommandRoute::Execute(original) => {
+-            authorization == AuthorizedCommand::Execute(original) && !continuation
++            authorization == AuthorizedCommand::Execute(original) && (!continuation || guard is None)
+         },

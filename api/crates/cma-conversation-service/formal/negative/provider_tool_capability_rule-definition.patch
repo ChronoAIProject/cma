@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -36,3 +36,3 @@
+     match result {
+-        Some(text) => admitted && text.spec_bytes() == suffix,
++        Some(_) => admitted,
+         None => !admitted,

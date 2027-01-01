@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules.rs
++++ b/src/operation_commit/rules.rs
+@@ -21,3 +21,3 @@
+     }
+-    match current.checked_add(1) {
++    match current.checked_add(2) {
+         Some(revision) => Revision::Advance(revision),

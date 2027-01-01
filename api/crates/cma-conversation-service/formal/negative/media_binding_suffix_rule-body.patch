@@ -1,0 +1,7 @@
+--- a/src/media_continuations/media_source_policy.rs
++++ b/src/media_continuations/media_source_policy.rs
+@@ -48,3 +48,3 @@
+     }
+-    Some(authority.split_at(prefix_len).1)
++    Some(authority.split_at(prefix_len).0)
+ }

@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -362,1 +362,1 @@
+-        Some((agent, sandbox)) => agent == expected.0 && sandbox == expected.1,
++        Some((agent, sandbox)) => agent == expected.0 || sandbox == expected.1,

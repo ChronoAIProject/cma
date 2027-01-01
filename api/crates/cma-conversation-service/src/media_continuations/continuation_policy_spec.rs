@@ -54,9 +54,23 @@ pub open spec fn append_continuation_rule(before: Seq<char>, after: Seq<char>, p
     }
 }
 
+pub open spec fn retained_continuation_proof_rule<Proof>(
+    proof: Option<&Proof>,
+    check: ContinuationProofCheck<Proof>,
+) -> bool {
+    match check {
+        ContinuationProofCheck::Ordinary => proof is None,
+        ContinuationProofCheck::Validate(retained) => proof == Some(retained),
+    }
+}
+
 pub open spec fn source_guard_retry_rule(error: SourceGuardFailure, result: bool) -> bool {
     &&& result ==> !(error is Refused)
     &&& !(error is Refused) ==> result
+}
+
+pub open spec fn upload_source_guard_retry_rule(error: SourceGuardFailure, result: bool) -> bool {
+    result == (error is Unavailable)
 }
 
 } // verus!

@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -321,1 +321,1 @@
+-    durable > retired && (expected.is_none() || expected == Some(durable))
++    durable >= retired && (expected.is_none() || expected == Some(durable))

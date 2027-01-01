@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -28,3 +28,3 @@
+ pub fn recording_owner(expected: OwnerStamp, captured: Option<OwnerStamp>, current: bool) -> bool {
+-    exact_owner(expected, captured) && current
++    exact_owner(expected, captured) || current
+ }

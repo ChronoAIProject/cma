@@ -2,6 +2,8 @@
 //! dispatch binding; only the authoritative ledger can decide the next action.
 
 use super::*;
+pub use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+pub use cma_conversation_domain::command_readiness::CommandReadiness;
 use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
@@ -37,31 +39,6 @@ pub enum CommandAttempt {
     Retry,
     RetryAttachment,
     Reject(CommandFailureCode),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandReadiness {
-    Ready,
-    NeedsPreparation,
-    Retry,
-    WaitingForActiveTurn,
-    WaitingForAttachment,
-    Reject(CommandFailureCode),
-}
-
-/// Preparation failures retain their retry/terminal distinction across adapters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CommandPreparationError {
-    #[error("revival authority is temporarily unavailable")]
-    AuthorityUnavailable,
-    #[error("command or lifecycle state changed; recheck current authority")]
-    StateChanged,
-    #[error("revival dependency is temporarily unavailable")]
-    DependencyUnavailable,
-    #[error("command preparation exceeded its IO bound")]
-    TimedOut,
-    #[error("command preparation refused: {0:?}")]
-    Rejected(CommandFailureCode),
 }
 
 /// Production implements this with actual current credential authorization and

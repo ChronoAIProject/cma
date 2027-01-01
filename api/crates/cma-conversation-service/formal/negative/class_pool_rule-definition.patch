@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -44,3 +44,3 @@
+     &&& class is Ordinary ==> result == ordinary
+-    &&& class is Control ==> result == control
++    &&& class is Control ==> result == control || result == observer
+     &&& class is Observer ==> result == observer

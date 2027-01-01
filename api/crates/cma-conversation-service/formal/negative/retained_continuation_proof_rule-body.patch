@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -171,2 +171,2 @@
+-        Some(proof) => ContinuationProofCheck::Validate(proof),
++        Some(_) => ContinuationProofCheck::Ordinary,
+     }

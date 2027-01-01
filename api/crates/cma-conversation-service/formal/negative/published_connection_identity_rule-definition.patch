@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    result <==> published && expected@ == retained@
++    (result ==> expected@ == retained@) && (published && expected@ == retained@ ==> result)
+ }

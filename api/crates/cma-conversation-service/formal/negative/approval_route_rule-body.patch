@@ -1,0 +1,7 @@
+--- a/src/observation_control.rs
++++ b/src/observation_control.rs
+@@ -10,3 +10,3 @@
+ pub fn approval_route(method: &str, path: &str) -> bool {
+-    method == "POST" && path == "/api/v1/agui/run"
++    method != "POST" && path == "/api/v1/agui/run"
+ }

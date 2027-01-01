@@ -1,23 +1,17 @@
 //! Durable skill installation history; profile material remains immutable.
-use super::{
-    Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus, AgentWorkState,
-    ResolvedAgentSkill, SandboxModelError,
-};
+use super::{Agent, AgentLogKind, AgentStatus, AgentWorkState, ResolvedAgentSkill, SandboxModelError};
 use crate::profiles::{AgentProvider, SkillRef};
-use crate::{now_rfc3339, AgentId, Caller};
+use cma_sandbox_domain::agent_input_idle::{agent_input_idle, AgentInputActivity};
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use serde::{Deserialize, Serialize};
 
-const MAX_SKILLS: usize = 32;
+#[doc(hidden)]
+pub const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
-const MAX_ATTEMPTS: usize = 128;
+#[doc(hidden)]
+pub const MAX_ATTEMPTS: usize = 128;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentSkillInstallStatus {
-    Pending,
-    Installed,
-    Failed,
-}
+pub use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,7 +68,8 @@ fn preparation_retry(old: &AgentSkillInstallation, new: &AgentSkillInstallation)
     expected.preparation_retries = old.preparation_retries.saturating_add(1);
     expected == *new
 }
-fn valid_reference(reference: &SkillRef) -> bool {
+#[doc(hidden)]
+pub fn valid_reference(reference: &SkillRef) -> bool {
     let id = reference.id.as_str();
     !id.is_empty()
         && id.len() <= 64
@@ -165,7 +160,8 @@ fn effective_before<'a>(
         .and_then(|item| item.material.as_ref())
         .or_else(|| work.resolved_skills.as_ref()?.iter().find(|m| m.id == *id))
 }
-fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
+#[doc(hidden)]
+pub fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
     profile
         .iter()
         .map(|r| &r.id)
@@ -199,7 +195,8 @@ pub fn capacity(agent: &Agent) -> (bool, bool) {
     )
 }
 
-pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
+#[doc(hidden)]
+pub fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
     let previous = effective(&agent.work, &reference.id).cloned();
     AgentSkillInstallation {
         previous,
@@ -211,26 +208,37 @@ pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillI
     }
 }
 
+// formal: core — Check the retained activity including the current operation. | cma_sandbox_domain::agent_input_idle::agent_input_idle
 pub fn idle(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Ready
-        && agent.work.is_settled()
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent
-            .conversation
-            .queued_messages
-            .iter()
-            .all(|m| m.state == super::QueuedMessageState::Delivered)
-        && agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_none_or(|m| m.is_terminal())
-        && agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_none_or(|o| !o.blocks_dispatch())
+    idle_for_input(
+        agent,
+        agent.conversation.operation.as_ref().map(|operation| operation.state),
+    )
+}
+
+#[doc(hidden)]
+// formal: core — Check the same retained activity while the caller validates its own operation separately. | cma_sandbox_domain::agent_input_idle::agent_input_idle
+pub fn idle_except_current_operation(agent: &Agent) -> bool {
+    idle_for_input(agent, None)
+}
+
+// formal: core — Project the current Agent and queue into the shared idle-state rule. | cma_sandbox_domain::agent_input_idle::agent_input_idle
+fn idle_for_input(agent: &Agent, operation: Option<AgentOperationDelivery>) -> bool {
+    agent_input_idle(
+        AgentInputActivity {
+            status: agent.status,
+            work_settled: agent.work.is_settled(),
+            stop_requested: agent.requested_stop_reason.is_some(),
+            active_turn: agent.conversation.active_turn,
+            first_message: agent
+                .conversation
+                .first_message
+                .as_ref()
+                .map(|message| message.state),
+            operation,
+        },
+        &agent.conversation.queued_messages,
+    )
 }
 
 /// Exact exception used by both durable conversation stores. Everything in work
@@ -254,137 +262,6 @@ pub fn is_install_admission(current: &Agent, next: &Agent) -> bool {
     let mut conversation = next.conversation.clone();
     conversation.last_seq = current.conversation.last_seq;
     expected == next.work && current.status == next.status && conversation == current.conversation
-}
-
-impl AgentOperationService {
-    /// Default-closed admission policy. Existing work and exact accepted retries remain readable.
-    pub fn with_skill_upgrades_enabled(&self, enabled: bool) -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self {
-            skill_upgrades_enabled: enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: self.instruction_policy.clone(),
-            settings_authority: self.settings_authority.clone(),
-            command_claim: self.command_claim.clone(),
-            execution_authority: self.execution_authority.clone(),
-            trigger_authority: self.trigger_authority.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        })
-    }
-    pub fn skill_upgrades_enabled(&self) -> bool {
-        self.skill_upgrades_enabled
-    }
-    pub async fn install_skill(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        reference: SkillRef,
-    ) -> Result<Agent, AgentOperationError> {
-        self.require_owner_authority(caller)?;
-        if !valid_reference(&reference) {
-            return Err(AgentOperationError::InvalidRequest(
-                "choose a valid skill and exact version".into(),
-            ));
-        }
-        for _ in 0..super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES {
-            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
-            if current.work.live_skills.last().is_some_and(|item| {
-                item.status == AgentSkillInstallStatus::Pending && item.reference == reference
-            }) {
-                return Ok(current);
-            }
-            let previous = effective(&current.work, &reference.id);
-            if previous.is_some_and(|m| Some(&m.version) != reference.version.as_ref())
-                && !self.skill_upgrades_enabled
-            {
-                return Err(AgentOperationError::SkillUpgradeDisabled);
-            }
-            if !idle(&current) {
-                return Err(AgentOperationError::StatusConflict {
-                    status: current.status,
-                });
-            }
-            if previous.is_some_and(|m| {
-                m.source == reference.source && Some(&m.version) == reference.version.as_ref()
-            }) {
-                return Ok(current);
-            }
-            if previous.is_none() {
-                // Failed additive work retains its original per-skill identity.
-                // It cannot be silently reinterpreted as a fresh installation.
-                if let Some(existing) = current
-                    .work
-                    .live_skills
-                    .iter()
-                    .find(|i| i.reference.id == reference.id)
-                {
-                    return if existing.reference == reference {
-                        Ok(current)
-                    } else {
-                        Err(AgentOperationError::InvalidRequest(
-                            "previous skill installation failed; no confirmed version to upgrade"
-                                .into(),
-                        ))
-                    };
-                }
-                if current
-                    .profile
-                    .content
-                    .skills
-                    .iter()
-                    .any(|s| s.id == reference.id)
-                {
-                    return Err(AgentOperationError::InvalidRequest(
-                        "previous skill material is unavailable".into(),
-                    ));
-                }
-                if skill_count(&current.work, &current.profile.content.skills) >= MAX_SKILLS {
-                    return Err(AgentOperationError::InvalidRequest(
-                        "skill limit reached".into(),
-                    ));
-                }
-            }
-            if current.work.live_skills.len() >= MAX_ATTEMPTS {
-                return Err(AgentOperationError::SkillHistoryFull);
-            }
-            let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
-            let (parent, queues) = self.check_parent_admission(&current, &parent_snapshot)?;
-            // A ready child can precede the parent's final active publication.
-            // Skill stores only admit an active parent; do not spin on a
-            // deterministic store refusal and misreport it as an operation lock.
-            if queues || parent.status != super::SandboxStatus::Active {
-                return Err(AgentOperationError::StatusConflict {
-                    status: current.status,
-                });
-            }
-            let at = now_rfc3339();
-            let mut next = current.clone();
-            next.work
-                .live_skills
-                .push(admitted_intent(&current, reference.clone()));
-            next.work.settle(at.clone());
-            let logs = vec![AgentLogKind::SkillInstallationChanged {
-                skill_id: reference.id.as_str().into(),
-                status: AgentSkillInstallStatus::Pending,
-            }];
-            match self
-                .commit_admission(&current, next, logs, at, parent)
-                .await
-            {
-                Ok((agent, _)) => return Ok(agent),
-                Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        // Revision contention does not prove that another operation owns this
-        // Agent. Keep the bounded retry, but do not project it as a busy Agent.
-        Err(AgentOperationError::Unavailable(
-            "skill admission could not commit after concurrent changes; retry the request".into(),
-        ))
-    }
 }
 
 /// The worker may only pin material, retry the same intent, or publish its result.

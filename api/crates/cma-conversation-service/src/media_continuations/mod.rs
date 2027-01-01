@@ -26,7 +26,7 @@ use layer2_core::{
     },
 };
 #[doc(hidden)]
-pub use media_source_policy::{parent_source_is_valid, source_window_is_current};
+pub use media_source_policy::{media_binding_suffix, parent_source_is_valid, source_window_is_current};
 pub use model::{MediaUploadRecord, MediaUploadStore};
 use std::sync::Arc;
 pub use upload::MediaUpload;

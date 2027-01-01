@@ -1,0 +1,8 @@
+--- a/src/live_budget_stop_policy_spec.rs
++++ b/src/live_budget_stop_policy_spec.rs
+@@ -4,4 +4,4 @@
+     agent: &str, generation: u64, stop: BudgetStopStamp<'_>, current: bool,
+ ) -> bool {
+-    current <==> stop.agent@ == agent@ && stop.generation == generation
++    current ==> stop.agent@ == agent@ && stop.generation == generation
+ }

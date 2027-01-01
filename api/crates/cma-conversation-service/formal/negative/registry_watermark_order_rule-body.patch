@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -98,3 +98,3 @@
+     use RegistryWatermarkOrder::*;
+-    if candidate.0 < retained.0 || (candidate.0 == retained.0 && candidate.1 < retained.1) {
++    if candidate.0 < retained.0 || candidate.1 < retained.1 {
+         Older

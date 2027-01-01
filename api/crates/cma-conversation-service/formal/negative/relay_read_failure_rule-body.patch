@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -250,3 +250,3 @@
+         }
+-        RelayReadFailure::NotFound => RelayPublicFailure::Status(HTTP_NOT_FOUND),
++        RelayReadFailure::NotFound => RelayPublicFailure::Status(HTTP_FORBIDDEN),
+         RelayReadFailure::Forbidden => RelayPublicFailure::Status(HTTP_FORBIDDEN),

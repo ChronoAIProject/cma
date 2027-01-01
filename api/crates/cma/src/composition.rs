@@ -40,6 +40,8 @@ mod outbox;
 pub(crate) use outbox::absent_native_allocation;
 mod profiles;
 mod routes;
+#[cfg(test)]
+pub(crate) use routes::stream_refusal;
 mod runtime;
 mod runtime_inventory;
 mod runtime_migration;

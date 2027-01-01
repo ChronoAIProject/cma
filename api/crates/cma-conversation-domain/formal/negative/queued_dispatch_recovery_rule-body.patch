@@ -1,0 +1,5 @@
+--- a/src/queued_dispatch_recovery.rs
++++ b/src/queued_dispatch_recovery.rs
+@@ -71,1 +71,1 @@
+-        && message.first_unsettled
++        && (message.first_unsettled || observed > fenced)

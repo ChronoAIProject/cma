@@ -1,0 +1,10 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -44,5 +44,5 @@
+     let events = observation_path_leaf(path@, root, "/events".spec_bytes(), 0);
+     let responses = observation_path_leaf(path@, root, "/responses".spec_bytes(), 0);
+-    &&& ((route is Events) <==> events)
+-    &&& ((route is Responses) <==> responses)
++    (((route is Events) <==> events) && ((route is Responses) <==> responses))
++        || (route is Other && responses)
+ }

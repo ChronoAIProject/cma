@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics_spec.rs
++++ b/src/relay_diagnostics_spec.rs
+@@ -33,3 +33,3 @@
+     match check {
+-        AuthorityCheck::FilePreviewIdentity => label@ == "file_preview_identity"@,
++        AuthorityCheck::FilePreviewIdentity => true,
+         AuthorityCheck::VerifiedFileOwner => label@ == "verified_file_owner"@,

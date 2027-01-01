@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn slot_label_rule(class: Class, result: &'static str) -> bool {
+-    (class is Observer ==> result@ == "observer"@) && (class is Ordinary ==> result@ == "ordinary"@) && (class is Control ==> result@ == "control"@)
++    (class is Observer ==> result@ == "observer"@) && (class is Ordinary ==> true) && (class is Control ==> result@ == "control"@)
+ }

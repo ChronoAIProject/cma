@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules_spec.rs
++++ b/src/service_skill/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn same_skill_rule(left: Skill<'_>, right: Skill<'_>, result: bool) -> bool {
+-    result == (skill_key(left) == skill_key(right))
++    result || skill_key(left) != skill_key(right)
+ }

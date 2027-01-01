@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -46,3 +46,3 @@
+     } else if prefix == "/internal/agent-manager/v1/control/"
+-        || cancelled.is_some()
++        || cancelled.is_none()
+         || stop

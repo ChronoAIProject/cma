@@ -157,6 +157,22 @@ pub fn append_continuation_text(text: &mut String, part: Option<&str>) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ContinuationProofCheck<'a, Proof> {
+    Ordinary,
+    Validate(&'a Proof),
+}
+
+// Rule — Check the exact retained continuation proof when present. An ordinary command needs no source check.
+#[cfg_attr(verus_keep_ghost, verus_spec(check => ensures retained_continuation_proof_rule(proof, check)))]
+pub fn continuation_proof_check<Proof>(proof: Option<&Proof>) -> ContinuationProofCheck<'_, Proof> {
+    match proof {
+        None => ContinuationProofCheck::Ordinary,
+        Some(proof) => ContinuationProofCheck::Validate(proof),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum SourceGuardFailure {
     Unavailable,
@@ -171,4 +187,10 @@ pub fn retry_source_guard(error: SourceGuardFailure) -> bool {
         error,
         SourceGuardFailure::Unavailable | SourceGuardFailure::NotReady
     )
+}
+
+// Rule — Only transient unavailability can retry an attachment writer's source check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures upload_source_guard_retry_rule(error, result)))]
+pub fn retry_upload_source_guard(error: SourceGuardFailure) -> bool {
+    matches!(error, SourceGuardFailure::Unavailable)
 }

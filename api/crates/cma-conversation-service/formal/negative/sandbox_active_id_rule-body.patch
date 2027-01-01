@@ -1,0 +1,7 @@
+--- a/src/sandbox_scheduler_rules.rs
++++ b/src/sandbox_scheduler_rules.rs
+@@ -110,3 +110,3 @@
+     match in_flight {
+-        Some(active) => active == id,
++        Some(active) => active != id,
+         None => false,

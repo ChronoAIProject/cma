@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -241,3 +241,3 @@
+         Err(AgentOperationError::InvalidRequest(detail)) => {
+-            !valid && detail@ == "invalid agent.operation.intent"@
++            !valid
+         },

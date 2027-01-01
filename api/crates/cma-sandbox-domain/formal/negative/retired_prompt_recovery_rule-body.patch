@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery.rs
++++ b/src/agent_operation_delivery.rs
+@@ -136,5 +136,5 @@
+     }
+     match (evidence.recovered_at, evidence.failed_at) {
+-        (Some(recovered), Some(failed)) => recovered >= failed,
++        (Some(recovered), Some(failed)) => recovered > failed,
+         _ => false,
+     }

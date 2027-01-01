@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules.rs
++++ b/src/sandbox_scheduler_rules.rs
+@@ -102,4 +102,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(abort => ensures sandbox_drain_expired_rule(&drained, abort)))]
+ pub fn sandbox_drain_expired<Timeout>(drained: Result<(), Timeout>) -> bool {
+-    drained.is_err()
++    drained.is_ok()
+ }

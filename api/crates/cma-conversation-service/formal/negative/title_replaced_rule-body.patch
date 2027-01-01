@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -125,3 +125,3 @@
+ pub fn title_replaced(source: Option<TitleOrigin>) -> bool {
+-    matches!(source, Some(TitleOrigin::User | TitleOrigin::Generated))
++    matches!(source, Some(TitleOrigin::Fallback | TitleOrigin::Generated))
+ }

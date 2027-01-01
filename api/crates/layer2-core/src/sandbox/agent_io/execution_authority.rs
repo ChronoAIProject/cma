@@ -213,6 +213,13 @@ impl CommandExecutionAuthorization {
             .as_ref()
             .map(|_| &self.fence.envelope)
     }
+    #[doc(hidden)]
+    // formal: no decision — Render the retained continuation using the original operation and turn.
+    pub fn deferred_rollback_detail(&self, operation: u64, turn: u64) -> Option<String> {
+        self.continuation_envelope()
+            .map(|envelope| super::deferred_detail(envelope, operation, turn))
+    }
+
     pub fn with_source_guard(mut self, guard: Arc<dyn super::CommandSourceGuard>) -> Self {
         self.source_guard = Some(guard);
         self
@@ -403,7 +410,7 @@ fn target(envelope: &AgentCommandEnvelope) -> ResourceTarget {
     }
 }
 
-pub(in crate::sandbox) fn operation_error(
+pub fn operation_error(
     error: ResourceAccessError,
 ) -> crate::sandbox::AgentOperationError {
     use crate::sandbox::AgentOperationError;

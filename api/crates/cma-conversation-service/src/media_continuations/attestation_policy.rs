@@ -20,6 +20,18 @@ pub fn parent_binding_matches(requested: &str, granted: &str) -> bool {
     requested == granted
 }
 
+// Rule — The requested binding must match the current grant before its original proof can be used.
+#[cfg_attr(verus_keep_ghost, verus_spec(proof => ensures exact_media_binding_grant_rule(requested, granted, proof)))]
+pub fn exact_media_binding_grant<'a, Proof>(
+    requested: &str,
+    granted: Option<(&str, &'a Proof)>,
+) -> Option<&'a Proof> {
+    match granted {
+        Some((granted_id, proof)) if parent_binding_matches(requested, granted_id) => Some(proof),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ExpectedActivity<'a> {

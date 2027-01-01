@@ -13,7 +13,7 @@ pub struct DeferredCommandAttempt {
     pub failed_at: String,
     pub retry_after: String,
 }
-pub(in crate::sandbox) fn deferred_detail(
+pub fn deferred_detail(
     envelope: &AgentCommandEnvelope,
     operation: u64,
     turn: u64,

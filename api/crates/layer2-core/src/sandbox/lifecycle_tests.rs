@@ -1,22 +1,11 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+pub(super) use super::lifecycle_test_support::lease;
 use super::lifecycle_test_support::{sandbox, NOW};
 use super::runtime_update_test_support::native;
 use super::*;
 
 const LATER: &str = "2026-09-05T00:31:00Z";
 
-pub(super) fn lease(
-    previous: Option<&ActiveOpLease>,
-    id: &str,
-    kind: MajorOpKind,
-    at: &str,
-) -> ActiveOpLease {
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(at).unwrap())
-        .unwrap()
-        .checked_mul(1_000)
-        .unwrap();
-    ActiveOpLease::successor(previous, id.into(), kind, "test-member".into(), now_ms).unwrap()
-}
 
 #[test]
 fn pause_and_update_takeover_preserve_the_original_effect_authority() {

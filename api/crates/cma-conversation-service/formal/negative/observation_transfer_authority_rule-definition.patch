@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -115,3 +115,3 @@
+ pub open spec fn observation_transfer_authority_rule(method: &str, path: &[u8], transfer: bool) -> bool {
+-    transfer <==> method@ == "GET"@ && observation_path_ends(path@, "/events".spec_bytes())
++    transfer ==> observation_path_ends(path@, "/events".spec_bytes())
+ }

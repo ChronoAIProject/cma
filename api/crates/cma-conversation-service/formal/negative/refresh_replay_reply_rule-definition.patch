@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -147,3 +147,3 @@
+     match result {
+-        Ok(RefreshReplayDisposition::Confirm) => reply is Confirmed,
++        Ok(RefreshReplayDisposition::Confirm) => reply is Confirmed || reply is IdentityChanged,
+         Ok(RefreshReplayDisposition::Retire) => reply is IdentityChanged,

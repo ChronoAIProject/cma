@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -239,3 +239,3 @@
+         CommandDispatchObservation::Completed => CommandDispatchAction::Finished,
+-        CommandDispatchObservation::Conflict { expired: true } => CommandDispatchAction::QueueTimeout,
++        CommandDispatchObservation::Conflict { expired: true } => CommandDispatchAction::InspectCurrentTarget,
+         CommandDispatchObservation::Conflict { expired: false } => {

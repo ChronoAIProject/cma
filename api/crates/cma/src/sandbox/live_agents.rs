@@ -11,12 +11,17 @@ use layer3_adapter::{ConversationInputSender, ConversationUpdate};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+#[path = "live_agents/authority_port.rs"]
 mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
+#[path = "live_agents/budget_port.rs"]
 mod budget;
-mod capacity;
-mod ownership;
-mod publication;
+#[cfg(test)]
+mod capacity_tests;
+use cma_conversation_service::ownership;
+use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
+mod publication_port;
+#[path = "live_agents/recovery_port.rs"]
 mod recovery;
 #[cfg(test)]
 mod recovery_output_tests;
@@ -31,15 +36,7 @@ pub(super) use updates::RetainedOutput;
 #[cfg(test)]
 pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LiveAgentRegistryError {
-    #[error("a newer runtime generation is already attached")]
-    StaleGeneration,
-    #[error("the runtime generation is bound to another conversation")]
-    ConversationMismatch,
-    #[error("the live attachment is no longer registered")]
-    NotAttached,
-}
+pub(crate) use cma_conversation_service::live_authority::LiveAgentRegistryError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiveAgentTarget {
@@ -107,6 +104,88 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
+    pub(crate) fn owned_target_is_recording(
+        &self,
+        target: &LiveAgentTarget,
+        token: &OwnershipToken,
+    ) -> bool {
+        let state = self.lock();
+        ownership::owned_target_is_recording(
+            &target.conversation_id,
+            target.runtime_generation,
+            token,
+            state.entries.get(&target.agent_id).map(|entry| {
+                (
+                    entry.conversation_id.as_str(),
+                    entry.runtime_generation,
+                    entry.published,
+                    &entry.task,
+                    entry.manager_authority.as_deref(),
+                )
+            }),
+        )
+    }
+
+    pub(crate) fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
+        let _ = self.ownership.set(coordinator);
+    }
+
+    fn attachment_owner(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<Arc<Authority>>, LiveAgentRegistryError> {
+        ownership::attachment_owner(self.ownership.get().map(Arc::as_ref), id)
+            .map_err(|_| LiveAgentRegistryError::StaleGeneration)
+    }
+
+    pub(crate) fn detach_owner(&self, token: &OwnershipToken) {
+        let mut state = self.lock();
+        let RegistryState {
+            entries, staged, ..
+        } = &mut *state;
+        ownership::detach_owner(
+            entries,
+            staged,
+            token,
+            |entry| entry.manager_authority.as_deref(),
+            |entry| entry.task.abort(),
+        );
+    }
+
+    /// Read the live registry under one guard. This observation does not publish an attachment.
+    pub(crate) fn recovery_attachment_is_active(
+        &self,
+        target: &LiveAgentTarget,
+        authority_fence: u64,
+    ) -> bool {
+        cma_conversation_service::capacity::recovery_attachment_is_active(
+            &target.conversation_id,
+            target.runtime_generation,
+            authority_fence,
+            || self.lock(),
+            |state| {
+                state.watermarks.get(&target.agent_id).map(|watermark| {
+                    (
+                        watermark.runtime_generation,
+                        watermark.authority_fence,
+                        watermark.fenced,
+                    )
+                })
+            },
+            |state| {
+                state.entries.get(&target.agent_id).map(|entry| {
+                    (
+                        entry.conversation_id.as_str(),
+                        entry.runtime_generation,
+                        entry.authority_fence,
+                        entry.published,
+                        &entry.task,
+                    )
+                })
+            },
+        )
+    }
+
     /// Serialize receiver replacement and publication for each Agent across workers.
     pub(crate) async fn lock_verified_attachment(
         &self,
@@ -227,16 +306,17 @@ impl LiveAgentRegistry {
             .ok_or(AgentRuntimeError::NotFound)?;
         if entry.runtime_generation != target.runtime_generation
             || owner.is_some_and(|token| {
-                entry
-                    .manager_authority
-                    .as_ref()
-                    .is_none_or(|bound| &bound.token != token)
-                    || entry.task.is_finished()
+                let retained = entry.manager_authority.as_ref().map(|bound| &bound.token);
+                !ownership::exact_ownership_token(token, retained) || entry.task.is_finished()
             })
         {
             return Err(AgentRuntimeError::StaleGeneration);
         }
-        if !entry.published || entry.conversation_id != target.conversation_id {
+        if !cma_conversation_service::live_recovery_selection::published_connection_identity(
+            &target.conversation_id,
+            &entry.conversation_id,
+            entry.published,
+        ) {
             return Err(AgentRuntimeError::NotFound);
         }
         if entry
@@ -325,38 +405,50 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
     }
 }
 
+impl RegistryEntry {
+    fn recovery_identity(&self) -> cma_conversation_service::live_recovery_selection::AttachmentIdentity<'_> {
+        cma_conversation_service::live_recovery_selection::AttachmentIdentity {
+            conversation: &self.conversation_id,
+            generation: self.runtime_generation,
+            fence: self.authority_fence,
+            nonce: self.nonce,
+        }
+    }
+}
+
 fn exact_entry<'a>(
     entries: &'a HashMap<AgentId, RegistryEntry>,
     attachment: &LiveAgentAttachment,
 ) -> Option<&'a RegistryEntry> {
-    entries.get(&attachment.agent_id).filter(|entry| {
-        entry.conversation_id == attachment.conversation_id
-            && entry.runtime_generation == attachment.runtime_generation
-            && entry.authority_fence == attachment.authority_fence
-            && entry.nonce == attachment.nonce
-    })
+    use cma_conversation_service::live_recovery_selection::{
+        live_recovery_attachment, AttachmentIdentity, AttachmentSlot,
+    };
+
+    let expected = AttachmentIdentity {
+        conversation: &attachment.conversation_id,
+        generation: attachment.runtime_generation,
+        fence: attachment.authority_fence,
+        nonce: attachment.nonce,
+    };
+    entries
+        .get(&attachment.agent_id)
+        .filter(|entry| live_recovery_attachment(expected, entry.recovery_identity(), AttachmentSlot::Receipt))
 }
 
+#[cfg(test)]
 fn validate_replacement(
     existing: &RegistryEntry,
     conversation_id: &str,
     runtime_generation: u64,
     authority_fence: u64,
 ) -> Result<(), LiveAgentRegistryError> {
-    if existing.runtime_generation > runtime_generation
-        || (existing.runtime_generation == runtime_generation
-            && existing.authority_fence > authority_fence)
-    {
-        return Err(LiveAgentRegistryError::StaleGeneration);
-    }
-    if existing.runtime_generation == runtime_generation
-        && existing.conversation_id != conversation_id
-    {
-        return Err(LiveAgentRegistryError::ConversationMismatch);
-    }
-    Ok(())
+    cma_conversation_service::live_authority::validate_replacement(
+        (conversation_id, runtime_generation, authority_fence),
+        (&existing.conversation_id, existing.runtime_generation, existing.authority_fence),
+    )
 }
 
+#[cfg(test)]
 fn exact_authority(entry: &RegistryEntry, runtime_generation: u64, authority_fence: u64) -> bool {
     entry.runtime_generation == runtime_generation && entry.authority_fence == authority_fence
 }
@@ -377,14 +469,13 @@ fn target_matches_published(
     target: &LiveAgentTarget,
 ) -> bool {
     entries.get(&target.agent_id).is_some_and(|entry| {
-        entry.published
-            && entry.input.sender().is_some()
-            && entry.conversation_id == target.conversation_id
-            && entry.runtime_generation == target.runtime_generation
-            && entry
-                .manager_authority
-                .as_ref()
-                .is_none_or(|owner| owner.is_current())
+        let writer = entry.published && entry.input.sender().is_some();
+        cma_conversation_service::live_recovery_selection::published_target_available(
+            (&target.conversation_id, target.runtime_generation),
+            (&entry.conversation_id, entry.runtime_generation),
+            entry.published,
+            writer,
+        ) && entry.manager_authority.as_ref().is_none_or(|owner| owner.is_current())
     })
 }
 
@@ -407,8 +498,11 @@ fn remove_fenced_entry(
     authority_fence: u64,
 ) {
     let should_remove = entries.get(agent_id).is_some_and(|entry| {
-        runtime_generation.is_none_or(|generation| entry.runtime_generation == generation)
-            && entry.authority_fence <= authority_fence
+        cma_conversation_service::live_recovery_selection::registry_remove_fenced(
+            (entry.runtime_generation, entry.authority_fence),
+            runtime_generation,
+            authority_fence,
+        )
     });
     if should_remove {
         if let Some(entry) = entries.remove(agent_id) {

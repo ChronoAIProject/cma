@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -148,3 +148,3 @@
+         exists |wake: bool| #[trigger] can_wake.ensures((), wake)
+-            && agent_idle_tick_rule(paced, empty, wake, due)
++            && (due ==> agent_idle_tick_rule(paced, empty, wake, due))
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/forward.rs
++++ b/src/forward.rs
+@@ -51,3 +51,3 @@
+     match status {
+-        Some(code) => code == 503 && reported,
++        Some(code) => code != 503 && reported,
+         None => connect_failure,

@@ -1,3 +1,5 @@
+use cma_sandbox_domain::command_failure_code::command_from_budget_rule;
+
 verus! {
 
 pub open spec fn operation_failure_rule<B>(observed: &OperationFailure<B>, result: &AttemptFailure<B>) -> bool {
@@ -20,6 +22,15 @@ pub open spec fn operation_failure_rule<B>(observed: &OperationFailure<B>, resul
     }
 }
 
+pub open spec fn command_custody_failure_rule(
+    error: &CommandAuthorizationError,
+    result: CustodyFailure,
+) -> bool {
+    &&& (result is Revoked) == (error is Revoked)
+    &&& (result is Unavailable) == (error is Unavailable)
+    &&& (result is RenewalRequired) == (error is RenewalRequired)
+}
+
 pub open spec fn authority_failure_rule(observed: AuthorityFailure, result: AuthorityFailurePlan) -> bool {
     let missing = observed is AccessTargetMissing || observed is StoreTargetMissing;
     let revoked = observed is AccessDenied || observed == AuthorityFailure::Custody(CustodyFailure::Revoked);
@@ -40,6 +51,18 @@ pub open spec fn revival_guard_rule(present: bool, observed: Option<CustodyFailu
     &&& result is Continue ==> present && observed is None
     &&& result is AgentUnavailable ==> present && revoked
     &&& result is AuthorityUnavailable ==> present && observed is Some && !revoked
+}
+
+pub open spec fn revival_source_route_rule<G>(
+    continuation: bool,
+    guard: Option<G>,
+    result: RevivalSourceRoute<G>,
+) -> bool {
+    match result {
+        RevivalSourceRoute::Ordinary => !continuation,
+        RevivalSourceRoute::Check(source) => continuation && guard == Some(source),
+        RevivalSourceRoute::MissingGuard => continuation && guard is None,
+    }
 }
 
 pub open spec fn preparation_gate_rule(valid: bool, awaiting_claim: bool, expired: bool, result: PreparationGate) -> bool {
@@ -71,6 +94,49 @@ pub open spec fn context_failure_rule<B>(observed: &ContextFailure<B>, result: &
         PreparationFailure::StateChanged => observed is ChangingLifecycle,
         PreparationFailure::DependencyUnavailable => observed is DependencyUnavailable,
         PreparationFailure::AuthorityUnavailable => false,
+    }
+}
+
+pub open spec fn command_refusal_code_rule(
+    reason: CommandRefusal<BudgetError>,
+    result: CommandFailureCode,
+) -> bool {
+    match reason {
+        CommandRefusal::Budget(budget) => command_from_budget_rule(budget, result),
+        CommandRefusal::SessionCapacity => result is SessionCapacityUnavailable,
+        CommandRefusal::CredentialSetup => result is CredentialSetupRequired,
+        CommandRefusal::Connections => result is ConnectionsRequired,
+        CommandRefusal::AuthorityRevoked => result is AuthorityRevoked,
+        CommandRefusal::AgentUnavailable => result is AgentUnavailable,
+        CommandRefusal::TargetTurnChanged => result is TargetTurnChanged,
+        CommandRefusal::ExecutionFailed => result is ExecutionFailed,
+    }
+}
+
+pub open spec fn preparation_error_result_rule(
+    plan: PreparationFailure<CommandFailureCode>,
+    result: CommandPreparationError,
+) -> bool {
+    match result {
+        CommandPreparationError::Rejected(code) => plan == PreparationFailure::Rejected(code),
+        CommandPreparationError::StateChanged => plan is StateChanged,
+        CommandPreparationError::AuthorityUnavailable => plan is AuthorityUnavailable,
+        CommandPreparationError::DependencyUnavailable => plan is DependencyUnavailable,
+        CommandPreparationError::TimedOut => false,
+    }
+}
+
+pub open spec fn command_lineage_result_rule(
+    observed: LineageReadiness,
+    result: Result<(), CommandReadiness>,
+) -> bool {
+    match result {
+        Ok(()) => observed is Eligible,
+        Err(CommandReadiness::NeedsPreparation) => observed is NeedsPreparation,
+        Err(CommandReadiness::WaitingForActiveTurn) => observed is WaitingForActiveTurn,
+        Err(CommandReadiness::Reject(CommandFailureCode::AgentUnavailable)) => observed is Unavailable,
+        Err(CommandReadiness::Reject(CommandFailureCode::TargetTurnChanged)) => observed is TargetTurnChanged,
+        Err(_) => false,
     }
 }
 

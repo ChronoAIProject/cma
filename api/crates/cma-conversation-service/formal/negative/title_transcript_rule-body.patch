@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -11,3 +11,3 @@
+     match observed {
+-        Some(transcript) => Ok(transcript),
++        Some(_) => Err(()),
+         None => Err(()),

@@ -14,6 +14,7 @@ cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-runtime-policy.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
+cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
@@ -56,6 +57,7 @@ items = [
     "budget::BudgetError::Unavailable",
     "budget::BudgetError::code",
     "budget::BudgetError::guidance",
+    "budget::BudgetError::message",
     "budget::BudgetPolicy",
     "budget::BudgetPolicy::day",
     "budget::BudgetPolicy::day_timezone",
@@ -961,6 +963,16 @@ items = [
     "switch_storage::rows::receipt",
     "switch_storage::rows::receipt_document",
     "switch_storage::rows::stored",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recover the original owner text when confirming retained managed Agent instructions."
+items = [
+    "managed_prompt",
+    "managed_prompt::managed_guidance_prefix",
+    "managed_prompt::managed_prompt_owner_start",
+    "managed_prompt::managed_prompt_separator",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,0 +1,6 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -266,2 +266,2 @@
+ pub fn agent_start_slot(remaining_ns: Option<u128>, insert: impl FnOnce() -> bool) -> bool {
+-    !matches!(remaining_ns, Some(remaining) if remaining != 0) && insert()
++    !matches!(remaining_ns, Some(remaining) if remaining != 0) && !insert()

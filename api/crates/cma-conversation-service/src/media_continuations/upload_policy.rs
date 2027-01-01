@@ -57,6 +57,17 @@ pub fn exact_attachment_receipt(
         && expected.digest == observed.digest
 }
 
+// Rule — A pending upload has no receipt. A completed upload must retain the exact original receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_upload_receipt_rule(&retained, valid)))]
+pub fn retained_upload_receipt_is_valid(
+    retained: Option<(AttachmentReceiptFields<'_>, AttachmentReceiptFields<'_>)>,
+) -> bool {
+    match retained {
+        None => true,
+        Some((expected, observed)) => exact_attachment_receipt(expected, observed),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct UploadParentBinding<'a> {
@@ -164,6 +175,72 @@ pub fn media_access_failure(observed: MediaAccessObservation) -> MediaAccessFail
         | MediaAccessObservation::MembershipUnavailable
         | MediaAccessObservation::RevalidationRequired => MediaAccessFailure::Unavailable,
         MediaAccessObservation::Refused => MediaAccessFailure::Forbidden,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UploadAuthorityFailure<E> {
+    CustodyUnavailable,
+    CustodyRefused,
+    Resource(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum UploadAuthorityRoute<E> {
+    Unavailable,
+    Forbidden,
+    Resource(E),
+}
+
+// Rule — Retry unavailable custody, refuse other custody errors and retain the original resource error.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures media_upload_authority_rule(&observed, &route)))]
+pub fn media_upload_authority_failure<E>(observed: UploadAuthorityFailure<E>) -> UploadAuthorityRoute<E> {
+    match observed {
+        UploadAuthorityFailure::CustodyUnavailable => UploadAuthorityRoute::Unavailable,
+        UploadAuthorityFailure::CustodyRefused => UploadAuthorityRoute::Forbidden,
+        UploadAuthorityFailure::Resource(error) => UploadAuthorityRoute::Resource(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SupplementAdmissionFailure<E> {
+    LedgerUnavailable,
+    LedgerCorrupt,
+    LedgerQueueFull,
+    LedgerIdempotencyConflict,
+    LedgerConflict,
+    AuthorityUnavailable,
+    Resource(E),
+    Input,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SupplementAdmissionRoute<E> {
+    Unavailable,
+    Conflict,
+    Invalid,
+    Forbidden,
+    Resource(E),
+}
+
+// Rule — Preserve the retry, conflict and input error classes of the original media supplement.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures media_supplement_admission_rule(&observed, &route)))]
+pub fn media_supplement_admission_failure<E>(
+    observed: SupplementAdmissionFailure<E>,
+) -> SupplementAdmissionRoute<E> {
+    match observed {
+        SupplementAdmissionFailure::LedgerUnavailable
+        | SupplementAdmissionFailure::LedgerCorrupt
+        | SupplementAdmissionFailure::LedgerQueueFull
+        | SupplementAdmissionFailure::AuthorityUnavailable => SupplementAdmissionRoute::Unavailable,
+        SupplementAdmissionFailure::LedgerIdempotencyConflict
+        | SupplementAdmissionFailure::LedgerConflict => SupplementAdmissionRoute::Conflict,
+        SupplementAdmissionFailure::Input => SupplementAdmissionRoute::Invalid,
+        SupplementAdmissionFailure::Refused => SupplementAdmissionRoute::Forbidden,
+        SupplementAdmissionFailure::Resource(error) => SupplementAdmissionRoute::Resource(error),
     }
 }
 

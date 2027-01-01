@@ -107,7 +107,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     if !matches!(mode, "failed" | "standing_unavailable") {
         let runtime = std::sync::Arc::new(super::agent_cases::ContractRuntime::completing());
         runtime.attach_store(f.store.clone());
-        let operations = layer2_core::sandbox::AgentOperationService::new(f.store.clone(), runtime);
+        let operations = cma_conversation_service::AgentOperationService::new(f.store.clone(), runtime);
         let now = std::time::SystemTime::now();
         let claimed = f
             .store

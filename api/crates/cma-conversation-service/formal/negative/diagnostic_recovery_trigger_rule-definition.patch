@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics_spec.rs
++++ b/src/relay_diagnostics_spec.rs
+@@ -52,3 +52,3 @@
+         RecoveryTrigger::PeerConnectionFailed => label@ == "peer_connection_failed"@,
+-        RecoveryTrigger::PeerOwnerHandoff => label@ == "peer_owner_handoff"@,
++        RecoveryTrigger::PeerOwnerHandoff => true,
+         RecoveryTrigger::VerifiedWriteNotEntered => label@ == "verified_write_not_entered"@,

@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -75,3 +75,3 @@
+     allowed == (token.len() == json.len() &&
+-        forall |i: int| 0 <= i < json.len() ==> provider_tool_media_byte(#[trigger] token[i], json[i]))
++        forall |i: int| 0 <= i < json.len() ==> provider_tool_media_byte(#[trigger] token[i], json[i])) || token.len() != json.len()
+ }

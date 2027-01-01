@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn agent_text_content_rule(text: &str, result: bool) -> bool {
+-    result <==> exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()
++    !result ==> forall|i: int| 0 <= i < text@.len() ==> (#[trigger] text@[i]).is_whitespace()
+ }

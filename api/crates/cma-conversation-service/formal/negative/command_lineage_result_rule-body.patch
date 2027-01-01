@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -297,3 +297,3 @@
+         LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
+-            CommandFailureCode::TargetTurnChanged,
++            CommandFailureCode::AgentUnavailable,
+         )),

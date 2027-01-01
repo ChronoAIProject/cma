@@ -1,0 +1,8 @@
+--- a/src/live_budget_stop_policy.rs
++++ b/src/live_budget_stop_policy.rs
+@@ -31,4 +31,4 @@
+     budget_stop_scope(expected.agent, expected.generation, observed)
+         && expected.turn == observed.turn
+-        && expected.reason == observed.reason
++        && expected.reason != observed.reason
+ }

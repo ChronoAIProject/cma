@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -91,3 +91,3 @@
+ ) -> bool {
+-    !fragment && !head_changed && chunk_len > 0 && offset == chunk_len - 1
++    !fragment && !head_changed && chunk_len > 0 && offset < chunk_len
+ }

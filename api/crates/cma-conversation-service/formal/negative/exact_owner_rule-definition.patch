@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn exact_owner_rule(expected: OwnerStamp, observed: Option<OwnerStamp>, result: bool) -> bool {
+-    result <==> observed is Some
++    result ==> observed is Some
+         && observed->Some_0.0@ == expected.0@ && observed->Some_0.1@ == expected.1@

@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -28,2 +28,2 @@
+-    &&& (result is Unavailable) == (error is Unavailable)
+-    &&& (result is RenewalRequired) == (error is RenewalRequired)
++    &&& (result is Unavailable) ==> (error is Unavailable || error is RenewalRequired)
++    &&& (result is RenewalRequired) ==> (error is RenewalRequired)

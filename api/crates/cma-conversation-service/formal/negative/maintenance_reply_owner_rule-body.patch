@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -55,4 +55,4 @@
+     received.0 == agent
+         && received.1 == member
+-        && (maintenance_claim_invitation(sent.2) || exact_owner(sent, Some(received)))
++        && exact_owner(sent, Some(received))
+ }

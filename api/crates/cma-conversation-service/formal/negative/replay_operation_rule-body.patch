@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -141,3 +141,3 @@
+         && sequence == operation.sequence
+-        && generation == operation.generation
++        && generation != operation.generation
+ }

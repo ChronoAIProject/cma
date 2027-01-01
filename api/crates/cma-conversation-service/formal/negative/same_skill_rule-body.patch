@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules.rs
++++ b/src/service_skill/rules.rs
+@@ -49,3 +49,3 @@
+     match (left.version, right.version) {
+-        (Some(left), Some(right)) => left == right,
++        (Some(left), Some(right)) => left != right,
+         (None, None) => true,

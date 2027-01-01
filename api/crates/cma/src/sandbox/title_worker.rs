@@ -7,12 +7,14 @@ mod prepared;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use cma_conversation_service::title_service::{
+    AgentTitleOutcome, AgentTitleService, AgentTitleServiceError,
+};
 use layer2_core::sandbox::store::{AgentLifecycleStore, Page, PageRequest};
 use layer2_core::sandbox::{
     Agent, AgentStatus, AgentTitleGenerationContext, AgentTitleGenerationError,
-    AgentTitleGenerationRequest, AgentTitleGenerationResponse, AgentTitleGenerator,
-    AgentTitleOutcome, AgentTitleService, AgentTitleServiceError, Sandbox, SandboxStatus,
-    AGENT_TITLE_CALL_TIMEOUT_SECONDS,
+    AgentTitleGenerationRequest, AgentTitleGenerationResponse, AgentTitleGenerator, Sandbox,
+    SandboxStatus, AGENT_TITLE_CALL_TIMEOUT_SECONDS,
 };
 use layer2_core::{seconds_from_rfc3339, AgentId};
 use layer3_adapter::provider::ProviderEndpoint;

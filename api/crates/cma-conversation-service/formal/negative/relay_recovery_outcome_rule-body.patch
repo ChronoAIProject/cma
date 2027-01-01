@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -18,3 +18,3 @@
+         None => "started",
+-        Some(code) if HTTP_SUCCESS_START <= code && code < HTTP_SUCCESS_END => "recovered",
++        Some(code) if HTTP_SUCCESS_START <= code && code <= HTTP_SUCCESS_END => "recovered",
+         Some(_) => "refused",

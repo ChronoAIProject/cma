@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn drain_client_status_rule(status: u16, result: bool) -> bool {
+-    result <==> (status == 204)
++    result ==> (status == 204)
+ }

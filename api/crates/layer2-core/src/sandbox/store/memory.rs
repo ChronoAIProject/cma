@@ -511,3 +511,21 @@ impl InMemorySandboxStore {
         self.lock().admitted_runtime_releases.insert(id, release);
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl InMemorySandboxStore {
+    pub fn set_queued_command_times_for_test(
+        &self,
+        id: &crate::ids::AgentCommandId,
+        admitted_at: String,
+        queue_deadline: String,
+    ) {
+        let mut state = self.lock();
+        let record = state.agent_commands.get_mut(id).unwrap();
+        assert_eq!(record.status, crate::sandbox::agent_io::AgentResponseStatus::Queued);
+        assert_eq!(record.work, crate::sandbox::agent_io::CommandWorkState::default());
+        record.receipt.admitted_at = admitted_at;
+        record.queue_deadline = queue_deadline;
+        record.validate().unwrap();
+    }
+}

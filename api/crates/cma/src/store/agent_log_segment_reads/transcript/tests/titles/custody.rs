@@ -1,7 +1,8 @@
 use super::*;
+use cma_conversation_service::title_service::{AgentTitleOutcome, AgentTitleService};
 use layer2_core::sandbox::{
     AgentTitleEffectIntent, AgentTitleGenerationError, AgentTitleGenerationResponse,
-    AgentTitleOutcome, AgentTitleService, PreparedAgentTitle,
+    PreparedAgentTitle,
 };
 
 struct Prepared;

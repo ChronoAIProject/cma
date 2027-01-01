@@ -1,0 +1,5 @@
+--- a/src/budget_error.rs
++++ b/src/budget_error.rs
+@@ -101,1 +101,1 @@
+-        BudgetError::Unavailable => (2, "unavailable"),
++        BudgetError::Unavailable => (3, "unavailable"),

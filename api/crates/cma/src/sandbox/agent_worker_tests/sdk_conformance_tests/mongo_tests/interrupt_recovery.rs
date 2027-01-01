@@ -398,7 +398,7 @@ async fn segmented_interrupt_revalidates_target_turn_when_receiver_returns_after
             .unwrap();
         assert!(matches!(
             outcome,
-            layer2_core::sandbox::AgentMessageOutcome::Dispatched(_)
+            cma_conversation_service::AgentMessageOutcome::Dispatched(_)
         ));
         let turn_2 = harness
             .stored(&working.id)

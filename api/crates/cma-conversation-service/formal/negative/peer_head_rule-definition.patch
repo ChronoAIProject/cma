@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -35,3 +35,3 @@
+         PeerHead::Legacy => count == 0,
+-        PeerHead::Decode => framed,
++        PeerHead::Decode => count == 0 || framed,
+         PeerHead::Refuse => count != 0 && !framed,

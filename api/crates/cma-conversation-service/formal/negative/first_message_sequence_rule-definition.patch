@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -36,3 +36,3 @@
+     match result {
+-        SequencePlan::SequenceOverflow => last == u64::MAX,
++        SequencePlan::SequenceOverflow => last >= u64::MAX - 1,
+         SequencePlan::TurnOverflow => last as int + 1 == u64::MAX as int,

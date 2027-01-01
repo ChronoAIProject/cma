@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -148,1 +148,1 @@
+-        && recovery_candidate_key(expected) == recovery_candidate_key(candidate))
++        && recovery_candidate_key(expected) == recovery_candidate_key(RecoveryCandidateFields { guidance_revision: expected.guidance_revision, ..candidate }))

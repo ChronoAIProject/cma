@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -62,5 +62,5 @@
+ pub fn maintenance_member_progress(before: u32, observed: Option<u32>) -> bool {
+     match observed {
+-        None => true,
++        None => false,
+         Some(current) => current < before,
+     }

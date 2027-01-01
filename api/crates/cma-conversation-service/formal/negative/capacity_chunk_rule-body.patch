@@ -1,0 +1,7 @@
+--- a/src/call_failure.rs
++++ b/src/call_failure.rs
+@@ -42,3 +42,3 @@
+ pub fn capacity_chunk(held: usize, chunk: usize) -> bool {
+-    chunk <= 4096_usize.saturating_sub(held)
++    chunk <= 4095_usize.saturating_sub(held)
+ }

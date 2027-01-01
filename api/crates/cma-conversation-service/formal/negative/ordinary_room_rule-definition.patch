@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -31,3 +31,3 @@
+     let used = if free >= maximum { 0int } else { maximum - free };
+-    if used < ceiling { result + used == ceiling } else { result == 0 }
++    if used < ceiling { result + used <= ceiling } else { result == 0 }
+ }

@@ -1,0 +1,7 @@
+--- a/src/managed_prompt.rs
++++ b/src/managed_prompt.rs
+@@ -44,3 +44,3 @@
+     }
+-    Some(start)
++    Some(0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    readback_claim_identity(result) == (agent@, command@, holder@, fence)
++    (result.command@, result.holder@, result.fence) == (command@, holder@, fence)
+ }

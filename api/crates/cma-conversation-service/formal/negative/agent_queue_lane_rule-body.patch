@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -45,5 +45,5 @@
+         return AgentQueueLane::InterruptOnly;
+     }
+-    let reserve_remaining = limit > 2 && active == limit - 1 && interrupts == 0;
++    let reserve_remaining = limit > 2 && active == limit - 1 && interrupts == 1;
+     if !reserve_remaining && queued <= limit - active {
+         AgentQueueLane::Oldest

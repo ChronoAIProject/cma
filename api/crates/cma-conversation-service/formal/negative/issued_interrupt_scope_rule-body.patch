@@ -1,0 +1,7 @@
+--- a/src/operation_authority/rules.rs
++++ b/src/operation_authority/rules.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    requested == observed && !stopping && selected_turn.is_some() && selected_turn == active_turn
++    requested == observed && !stopping && selected_turn.is_some()
+ }

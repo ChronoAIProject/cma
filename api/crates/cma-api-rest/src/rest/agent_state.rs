@@ -3,7 +3,8 @@ use std::sync::Arc;
 use super::super::agent_history::AgentHistoryExporter;
 use super::super::agent_lifecycle::{AgentLifecycleOperationReader, AgentLifecycleProvisioner};
 use layer2_core::profiles::SandboxProfileStore;
-use layer2_core::sandbox::{AgentOperationService, AgentReadService, AgentService};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{AgentReadService, AgentService};
 use layer2_core::OperationStore;
 
 pub(super) async fn list_private_headers(

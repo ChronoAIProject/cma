@@ -66,7 +66,7 @@ pub(super) fn cancel_wake(
 }
 
 pub(super) fn commands(
-    dependencies: crate::commands::ProductionCommandDependencies,
+    dependencies: cma_conversation_service::ProductionCommandDependencies<crate::store::MongoSandboxStore>,
     holder: String,
     ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     reconcile_pacing: bool,
@@ -74,7 +74,7 @@ pub(super) fn commands(
 ) -> Result<crate::commands::CommandScheduler, String> {
     let store = dependencies.store.clone();
     let execution: Arc<dyn layer2_core::sandbox::agent_io::AgentCommandExecution> =
-        dependencies.execution();
+        Arc::new(dependencies.execution());
     let worker = AgentCommandWorker::with_recheck_delay(
         store.clone(),
         execution,

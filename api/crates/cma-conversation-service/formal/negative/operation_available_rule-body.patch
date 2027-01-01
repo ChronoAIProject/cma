@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -61,3 +61,3 @@
+         if matches!(skills[index], AgentSkillInstallStatus::Pending) {
+-            return DispatchGate::SkillPending;
++            return DispatchGate::Available;
+         }

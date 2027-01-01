@@ -1,0 +1,9 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -35,4 +35,4 @@
+     &&& (result.reply is Ambiguous) <==> send is Ambiguous
+-    &&& result.rollback is Deferred <==> send is SourceDeferred
+-    &&& result.rollback is PreWrite <==> (send is PreWrite || send is Rejected)
++    &&& result.rollback is Deferred ==> send is SourceDeferred
++    &&& result.rollback is PreWrite ==> (send is PreWrite || send is Rejected)
+     &&& result.result is Ok <==> send is Confirmed

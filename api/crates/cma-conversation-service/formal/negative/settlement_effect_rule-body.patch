@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -92,3 +92,3 @@
+         | SendClassification::PreWrite(detail) => SettlementEffect::FailBeforeWrite(detail),
+-        SendClassification::Ambiguous(detail) => SettlementEffect::RequireRecovery(detail),
++        SendClassification::Ambiguous(detail) => SettlementEffect::FailBeforeWrite(detail),
+     }

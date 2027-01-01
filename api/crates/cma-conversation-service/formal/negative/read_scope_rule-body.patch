@@ -1,0 +1,7 @@
+--- a/src/file_read.rs
++++ b/src/file_read.rs
+@@ -66,3 +66,3 @@
+ pub fn read_scope(retry: bool) -> bool {
+-    retry
++    !retry
+ }

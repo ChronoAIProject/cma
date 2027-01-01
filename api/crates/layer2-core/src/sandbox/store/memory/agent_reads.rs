@@ -104,14 +104,18 @@ impl InMemorySandboxStore {
         self.lock().agent_retained_output.insert(id.clone(), prefix);
     }
 
-    pub(crate) fn replace_agent_log_for_test(&self, id: &AgentId, entries: Vec<AgentLogEntry>) {
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl InMemorySandboxStore {
+    pub fn replace_agent_log_for_test(&self, id: &AgentId, entries: Vec<AgentLogEntry>) {
         self.lock().agent_logs.insert(id.clone(), entries);
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl InMemorySandboxStore {
-    pub(crate) fn with_agent_fixture(agent: Agent) -> Self {
+    pub fn with_agent_fixture(agent: Agent) -> Self {
         agent
             .work
             .validate_resolved_skills(&agent.profile.content.skills)

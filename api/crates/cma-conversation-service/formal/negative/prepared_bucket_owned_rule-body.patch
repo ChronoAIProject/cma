@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -30,1 +30,1 @@
+-            return true;
++            return false;

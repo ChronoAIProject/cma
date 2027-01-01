@@ -1,0 +1,9 @@
+--- a/src/agent_operation_error_spec.rs
++++ b/src/agent_operation_error_spec.rs
+@@ -23,5 +23,5 @@
+         AgentOperationError::ContentUnsupported => code@ == "agent_content_unsupported"@,
+         AgentOperationError::QueueCapacityExceeded { .. } => code@ == "agent_message_queue_full"@,
+-        AgentOperationError::StaleWorkAuthority => code@ == "agent_work_authority_stale"@,
++        AgentOperationError::StaleWorkAuthority => true,
+         AgentOperationError::InvalidRequest(_) => code@ == "invalid_agent_operation"@,
+         AgentOperationError::SkillVersionUpgradeUnsupported { .. } => code@ == "agent_skill_version_upgrade_unsupported"@,

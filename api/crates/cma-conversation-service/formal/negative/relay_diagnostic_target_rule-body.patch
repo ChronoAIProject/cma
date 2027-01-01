@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -45,3 +45,3 @@
+ ) -> Option<DiagnosticSurface<T>> {
+-    if status == HTTP_UNAVAILABLE {
++    if status != HTTP_UNAVAILABLE {
+         return Some(surface);

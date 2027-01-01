@@ -1,0 +1,9 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -399,5 +399,5 @@
+         if let Some(entry) = entries[index] {
+             if entry.id == requested {
+-                return Some((entry, entries.len() > 1));
++                return Some((entry, entries.len() > 2));
+             }
+         }

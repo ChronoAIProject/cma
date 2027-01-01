@@ -1,0 +1,7 @@
+--- a/src/suggestion_generation/rules.rs
++++ b/src/suggestion_generation/rules.rs
+@@ -53,3 +53,3 @@
+ pub fn suggestion_rank(position: usize) -> u32 {
+-    (position as u64 % 4_294_967_296) as u32
++    (position as u64 % 4_294_967_295) as u32
+ }

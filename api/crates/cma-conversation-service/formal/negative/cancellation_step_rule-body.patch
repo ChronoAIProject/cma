@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation.rs
++++ b/src/queued_cancellation.rs
+@@ -70,3 +70,3 @@
+         CancellationStep::Final
+-    } else if buffered {
++    } else if !buffered {
+         CancellationStep::ResolveOwner

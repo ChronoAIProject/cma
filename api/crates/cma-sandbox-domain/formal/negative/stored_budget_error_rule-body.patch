@@ -1,0 +1,5 @@
+--- a/src/budget_error.rs
++++ b/src/budget_error.rs
+@@ -113,1 +113,1 @@
+-        2 => Some(BudgetError::Unavailable),
++        2 => Some(BudgetError::InvalidPolicy),

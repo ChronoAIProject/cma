@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -93,4 +93,4 @@
+
+ pub open spec fn agent_idle_tick_rule(paced: bool, empty: bool, can_wake: bool, due: bool) -> bool {
+-    due <==> paced && empty && can_wake
++    due ==> paced && empty && can_wake
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_authority/rules_spec.rs
++++ b/src/operation_authority/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn operation_caller_rule(expected: OperationCaller<'_>, current: OperationCaller<'_>, result: bool) -> bool {
+-    result <==> expected.subject@ == current.subject@ && expected.grants@.len() == current.grants@.len()
++    result ==> expected.subject@ == current.subject@ && expected.grants@.len() == current.grants@.len()
+         && forall|i: int| 0 <= i < expected.grants@.len() ==> #[trigger] expected.grants@[i] == current.grants@[i]

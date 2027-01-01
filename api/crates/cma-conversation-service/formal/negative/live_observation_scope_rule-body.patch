@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -28,3 +28,3 @@
+ pub fn live_observation_scope(requested: &str, observed: Option<&str>) -> bool {
+-    matches!(observed, Some(agent) if agent == requested)
++    matches!(observed, Some(_))
+ }

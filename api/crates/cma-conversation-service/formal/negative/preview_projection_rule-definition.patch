@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -11,3 +11,3 @@
+     if enabled && body_len == 0 && preview_route_rule(method, matched, true) {
+-        selected == proof
++        selected is None || selected == proof
+     } else {

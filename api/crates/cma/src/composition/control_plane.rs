@@ -281,7 +281,7 @@ impl ControlPlaneComposition {
         let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
         let guild_work = super::guild_work::compose(config, &stores, &auth, &guild_launches)?;
         let command_scheduler = media::commands(
-            crate::commands::ProductionCommandDependencies {
+            cma_conversation_service::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
                 authority: guild_shares::command_authorizer(guild_launches, auth.clone()),
                 access: resource_access.clone(),

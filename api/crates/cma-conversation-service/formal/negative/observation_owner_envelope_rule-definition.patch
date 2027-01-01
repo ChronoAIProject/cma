@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn observation_owner_envelope_rule(requested: Option<bool>, envelope: bool) -> bool {
+-    envelope <==> requested == Some(true)
++    envelope ==> requested == Some(true)
+ }

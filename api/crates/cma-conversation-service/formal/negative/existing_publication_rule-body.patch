@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -231,1 +231,1 @@
+-        Some(false) => ExistingPublication::Closed,
++        Some(false) => ExistingPublication::Active,

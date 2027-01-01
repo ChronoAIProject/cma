@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -171,5 +171,5 @@
+     match observed {
+         AgentExecutionRead::Completed(delay) => AgentReconciliationDelay::Keep {
+-            delay, fold: dispatched,
++            delay, fold: true,
+         },
+         AgentExecutionRead::Terminated if dispatched => AgentReconciliationDelay::Calculate {

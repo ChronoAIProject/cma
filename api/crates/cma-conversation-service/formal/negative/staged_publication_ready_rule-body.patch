@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -239,1 +239,1 @@
+-    !input_closed && task_finished == Some(false)
++    !input_closed && task_finished != Some(true)

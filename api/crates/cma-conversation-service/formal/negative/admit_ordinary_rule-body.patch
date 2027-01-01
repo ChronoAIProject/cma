@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -94,3 +94,3 @@
+ pub fn admit_ordinary(class: Class, remaining: usize) -> bool {
+-    !matches!(class, Class::Ordinary) || remaining != 0
++    !matches!(class, Class::Ordinary) || remaining > 1
+ }

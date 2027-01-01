@@ -1,0 +1,9 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -4,4 +4,4 @@
+     &&& (outcome@ == "started"@ <==> status is None)
+-    &&& (outcome@ == "recovered"@ <==> (status matches Some(code) && 200 <= code < 300))
+-    &&& (outcome@ == "refused"@ <==> (status matches Some(code) && (code < 200 || 300 <= code)))
++    &&& (outcome@ == "recovered"@ ==> (status matches Some(code) && 200 <= code < 300))
++    &&& (outcome@ == "refused"@ ==> (status matches Some(code) && (code < 200 || 300 <= code)))
+ }

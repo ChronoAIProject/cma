@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -174,3 +174,3 @@
+     ) {
+-        RegistryReplacement::Stale
++        RegistryReplacement::Allowed
+     } else if candidate.1 == retained.1 && candidate.0 != retained.0 {

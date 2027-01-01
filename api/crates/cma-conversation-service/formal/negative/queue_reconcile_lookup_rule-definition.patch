@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -42,1 +42,1 @@
+-    lookup <==> (dispatched && reconcile_current) || (dispatched && streaming_progress)
++    lookup ==> (dispatched && reconcile_current) || (dispatched && streaming_progress)

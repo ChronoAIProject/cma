@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -177,3 +177,3 @@
+     }
+-    if turn.is_some() {
++    if turn.is_none() {
+         return FirstMessageWriteAdmission::ActiveTurn;

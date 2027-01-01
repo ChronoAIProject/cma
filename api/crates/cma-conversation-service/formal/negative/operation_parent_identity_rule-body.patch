@@ -1,0 +1,7 @@
+--- a/src/operation_parent/rules.rs
++++ b/src/operation_parent/rules.rs
+@@ -12,3 +12,3 @@
+     match parent {
+-        Some((id, subject)) => sandbox == id && owner == subject,
++        Some((id, _)) => sandbox == id,
+         None => false,

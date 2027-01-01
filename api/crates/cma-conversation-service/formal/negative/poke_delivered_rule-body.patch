@@ -1,0 +1,5 @@
+--- a/src/poke_outbound_policy.rs
++++ b/src/poke_outbound_policy.rs
+@@ -43,1 +43,1 @@
+-    status == HTTP_NO_CONTENT
++    status != HTTP_NO_CONTENT

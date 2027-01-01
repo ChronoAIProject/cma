@@ -1,0 +1,7 @@
+--- a/src/agent_settings_validation_spec.rs
++++ b/src/agent_settings_validation_spec.rs
+@@ -40,3 +40,3 @@
+             (field@ == "agent.settings.model"@ && !model)
+-            || (field@ == "agent.settings.system_prompt"@ && model && !prompt),
++            || field@ == "agent.settings.system_prompt"@,
+         _ => false,

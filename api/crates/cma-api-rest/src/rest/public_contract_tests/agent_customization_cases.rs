@@ -2,11 +2,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use cma_conversation_service::AgentOperationService;
 use layer2_core::{
     profiles::{SkillRef, SkillSource},
     sandbox::{
         store::{AgentWorkMutation, AgentWorkerStore},
-        AgentLogKind, AgentOperationService, AgentSkillInstallStatus, AgentStatus,
+        AgentLogKind, AgentSkillInstallStatus, AgentStatus,
         ResolvedAgentSkill, Sandbox, SandboxCredentialPrerequisite,
         SandboxCredentialPrerequisiteError,
     },

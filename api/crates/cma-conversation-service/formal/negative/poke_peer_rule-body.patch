@@ -1,0 +1,5 @@
+--- a/src/poke_inbound_policy.rs
++++ b/src/poke_inbound_policy.rs
+@@ -20,1 +20,1 @@
+-    sender != local && receiver == local
++    sender != local || receiver == local

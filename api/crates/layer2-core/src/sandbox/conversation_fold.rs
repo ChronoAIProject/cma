@@ -16,19 +16,19 @@ mod capture;
 mod text;
 use text::fold_message_chunk;
 
-pub(super) struct ConversationChange {
-    pub(super) agent: Agent,
-    pub(super) logs: Vec<AgentLogKind>,
-    pub(super) assembly: AgentMessageAssembly,
-    pub(super) turn_closed: bool,
+pub struct ConversationChange {
+    pub agent: Agent,
+    pub logs: Vec<AgentLogKind>,
+    pub assembly: AgentMessageAssembly,
+    pub turn_closed: bool,
 }
 
-pub(super) enum FoldedConversationUpdate {
+pub enum FoldedConversationUpdate {
     Quiet(AgentMessageAssembly),
     Changed(Box<ConversationChange>),
 }
 
-pub(super) fn fold_update(
+pub fn fold_update(
     current: &Agent,
     assembly: &AgentMessageAssembly,
     update: impl std::borrow::Borrow<ConversationUpdate>,

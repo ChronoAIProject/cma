@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -46,3 +46,3 @@
+         TitlePrepared::Budget(error) => prepared == Err(Some(error)),
+-        TitlePrepared::Unavailable => prepared == Err(None),
++        TitlePrepared::Unavailable => prepared is Err,
+     }

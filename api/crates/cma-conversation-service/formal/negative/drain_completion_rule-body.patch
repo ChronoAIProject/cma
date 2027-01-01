@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -52,3 +52,3 @@
+     if completed {
+-        204
++        200
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_spec.rs
++++ b/src/queued_cancellation_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn local_retry_rule(instance: &str, owner: &str, result: bool) -> bool {
+-    result <==> owner@ == instance@
++    result ==> owner@ == instance@
+ }

@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -13,1 +13,1 @@
+-    allowed <==> (has_capacity && !(queued_interrupt || pending_read))
++    allowed ==> (has_capacity && !(queued_interrupt || pending_read))

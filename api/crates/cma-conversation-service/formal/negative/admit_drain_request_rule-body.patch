@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -22,3 +22,3 @@
+ pub fn admit_drain_request(method: &str, loopback: bool, count: usize) -> bool {
+-    method == "POST" && loopback && count == 1
++    method == "POST" && loopback && count >= 1
+ }

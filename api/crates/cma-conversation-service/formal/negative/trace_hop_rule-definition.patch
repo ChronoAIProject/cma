@@ -1,0 +1,7 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn trace_hop_rule(peer: bool, result: &'static str) -> bool {
+-    (peer ==> result@ == "receiving_peer"@) && (!peer ==> result@ == "ingress"@)
++    (peer ==> result@ == "receiving_peer"@) && (!peer ==> true)
+ }

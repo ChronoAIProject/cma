@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -8,1 +8,1 @@
+-    retain <==> exists|i: int| 0 <= i < owned@.len() && #[trigger] owned@[i] == bucket
++    retain <==> (exists|i: int| 0 <= i < owned@.len() && #[trigger] owned@[i] == bucket) && bucket != 6

@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -337,3 +337,3 @@
+         (Some(expected), None) | (None, Some(expected)) => expected == current,
+-        (Some(authorized), Some(requested)) => authorized == current && requested == current,
++        (Some(authorized), Some(_)) => authorized == current,
+     }

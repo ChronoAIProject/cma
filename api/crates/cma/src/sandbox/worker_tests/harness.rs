@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::{AgentConversationUpdateStore, SandboxLifecycleStore};
-use layer2_core::sandbox::AgentOperationStore;
+use cma_conversation_service::AgentOperationStore;
 
 pub(crate) struct WorkspaceRecorder {
     pub(crate) actions: ActionLog,

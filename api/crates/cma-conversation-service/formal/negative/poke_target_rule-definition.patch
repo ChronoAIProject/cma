@@ -1,0 +1,5 @@
+--- a/src/poke_inbound_policy_spec.rs
++++ b/src/poke_inbound_policy_spec.rs
+@@ -4,1 +4,1 @@
+-    allowed <==> (target matches Some(actual) && actual@ == expected@)
++    allowed ==> (target matches Some(actual) && actual@ == expected@)

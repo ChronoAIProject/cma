@@ -1,0 +1,7 @@
+--- a/src/call_failure_spec.rs
++++ b/src/call_failure_spec.rs
+@@ -7,3 +7,3 @@
+     match result {
+-        RemoteFailure::Unavailable => !relay && !stream && !request,
++        RemoteFailure::Unavailable => !relay && !request,
+         RemoteFailure::RelayCapacity => relay,

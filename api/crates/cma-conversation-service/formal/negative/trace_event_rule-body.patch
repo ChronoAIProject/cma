@@ -1,0 +1,7 @@
+--- a/src/observation_trace.rs
++++ b/src/observation_trace.rs
+@@ -115,3 +115,3 @@
+ ) -> TraceEvent {
+-    if forwarded && status == 503 {
++    if forwarded && status == 502 {
+         TraceEvent::PeerUnavailable

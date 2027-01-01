@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -294,3 +294,3 @@
+ pub fn relay_mutation_principal(observed_permission: Option<bool>) -> bool {
+-    matches!(observed_permission, Some(true))
++    matches!(observed_permission, Some(false))
+ }

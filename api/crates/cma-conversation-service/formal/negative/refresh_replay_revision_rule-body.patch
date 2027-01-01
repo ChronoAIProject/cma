@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -376,3 +376,3 @@
+     match observed {
+-        Some((retained, revision)) if retained == sequence => revision,
++        Some((_, revision)) => revision,
+         _ => None,

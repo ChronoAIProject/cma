@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -80,3 +80,3 @@
+ pub fn live_frame_room(bytes: usize, limit: usize) -> bool {
+-    bytes < limit
++    bytes <= limit
+ }

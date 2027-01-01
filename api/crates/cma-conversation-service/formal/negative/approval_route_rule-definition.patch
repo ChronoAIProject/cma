@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn approval_route_rule(method: &str, path: &str, result: bool) -> bool {
+-    result <==> method@ == "POST"@ && path@ == "/api/v1/agui/run"@
++    result ==> method@ == "POST"@ && path@ == "/api/v1/agui/run"@
+ }

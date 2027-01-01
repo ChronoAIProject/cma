@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -5,3 +5,3 @@
+         400 => code@ == "invalid_resource_operation"@,
+-        401 => code@ == "authentication_required"@,
++        401 => true,
+         403 => code@ == "resource_forbidden"@,

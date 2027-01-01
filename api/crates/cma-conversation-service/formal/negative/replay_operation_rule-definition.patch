@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules_spec.rs
++++ b/src/settings_replay/rules_spec.rs
+@@ -51,3 +51,3 @@
+ ) -> bool {
+-    result <==> owner_current && status is Ready && !stop && settled && active is None
++    result ==> owner_current && status is Ready && !stop && settled && active is None
+         && operation is Some && operation->Some_0.sequence == sequence && operation->Some_0.generation == generation

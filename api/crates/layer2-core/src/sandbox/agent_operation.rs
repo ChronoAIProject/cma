@@ -1,3 +1,7 @@
+use cma_sandbox_domain::agent_operation_delivery::{
+    permits_operation_delivery, valid_operation_delivery, valid_retired_prompt_recovery,
+    OperationDeliveryAction, OperationDeliveryEvidence, RetiredPromptEvidence,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -5,22 +9,12 @@ use crate::seconds_from_rfc3339;
 
 use super::SandboxModelError;
 
-const MAX_APPROVAL_ID_BYTES: usize = 512;
 const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
 const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentOperationDelivery {
-    DispatchFenced,
-    WriteConfirmed,
-    ExecutionObserved,
-    PreWriteFailed,
-    RecoveryRequired,
-    RuntimeLost,
-}
+pub use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -127,9 +121,7 @@ impl AgentOperationIntent {
             }
             Self::Interrupt => true,
             Self::AnswerApproval { approval_id, .. } => {
-                !approval_id.trim().is_empty()
-                    && approval_id.len() <= MAX_APPROVAL_ID_BYTES
-                    && !approval_id.chars().any(char::is_control)
+                cma_sandbox_domain::agent_operation::admission::valid_operation_approval_id(approval_id)
             }
         };
         valid
@@ -242,43 +234,21 @@ impl AgentOperationRecord {
         {
             return Err(SandboxModelError::invalid_value("agent.operation"));
         }
-        let no_failure = self.failed_at.is_none() && self.failure.is_none();
-        let valid_shape = match self.state {
-            AgentOperationDelivery::DispatchFenced => {
-                self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_failure
-            }
-            AgentOperationDelivery::WriteConfirmed => {
-                self.write_confirmed_at.is_some()
-                    && self.execution_observed_at.is_none()
-                    && no_failure
-            }
-            AgentOperationDelivery::ExecutionObserved => {
-                self.execution_observed_at.is_some() && no_failure
-            }
-            AgentOperationDelivery::PreWriteFailed => {
-                self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && self.failed_at.is_some()
-                    && self.failure.is_some()
-            }
-            AgentOperationDelivery::RecoveryRequired | AgentOperationDelivery::RuntimeLost => {
-                self.execution_observed_at.is_none()
-                    && self.failed_at.is_some()
-                    && self.failure.is_some()
-            }
-        };
-        valid_shape
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
+        valid_operation_delivery(
+            self.state,
+            OperationDeliveryEvidence {
+                write: self.write_confirmed_at.is_some(),
+                execution: self.execution_observed_at.is_some(),
+                failed_at: self.failed_at.is_some(),
+                failure: self.failure.is_some(),
+            },
+        )
+        .then_some(())
+        .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
     }
 
     pub fn mark_write_confirmed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::RecoveryRequired
-        ) {
+        if !permits_operation_delivery(self.state, OperationDeliveryAction::ConfirmWrite) {
             return Err(SandboxModelError::invalid_value("agent.operation.write"));
         }
         self.clear_failure();
@@ -288,12 +258,7 @@ impl AgentOperationRecord {
     }
 
     pub fn mark_execution_observed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            AgentOperationDelivery::DispatchFenced
-                | AgentOperationDelivery::WriteConfirmed
-                | AgentOperationDelivery::RecoveryRequired
-        ) {
+        if !permits_operation_delivery(self.state, OperationDeliveryAction::ObserveExecution) {
             return Err(SandboxModelError::invalid_value(
                 "agent.operation.execution",
             ));
@@ -336,20 +301,18 @@ impl AgentOperationRecord {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.state != AgentOperationDelivery::RecoveryRequired
-            || !matches!(self.intent, AgentOperationIntent::SendMessage { .. })
-            || self.write_confirmed_at.is_some()
-            || self.execution_observed_at.is_some()
-            || self.failure.as_ref().is_none_or(|failure| {
-                failure.code != "input_write_ambiguous"
-                    || failure.detail != "runtime unavailable: conversation link has retired"
-            })
-            || seconds_from_rfc3339(&at).is_none()
-            || self
-                .failed_at
+        if !valid_retired_prompt_recovery(RetiredPromptEvidence {
+            state: self.state,
+            is_send_message: matches!(self.intent, AgentOperationIntent::SendMessage { .. }),
+            write_confirmed: self.write_confirmed_at.is_some(),
+            execution_observed: self.execution_observed_at.is_some(),
+            failure: self
+                .failure
                 .as_ref()
-                .is_none_or(|failed| seconds_from_rfc3339(&at) < seconds_from_rfc3339(failed))
-        {
+                .map(|failure| (failure.code.as_str(), failure.detail.as_str())),
+            recovered_at: seconds_from_rfc3339(&at),
+            failed_at: self.failed_at.as_deref().and_then(seconds_from_rfc3339),
+        }) {
             return Err(SandboxModelError::invalid_value(
                 "agent.operation.pre_write_recovery",
             ));
@@ -365,10 +328,7 @@ impl AgentOperationRecord {
     }
 
     pub const fn blocks_dispatch(&self) -> bool {
-        matches!(
-            self.state,
-            AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::RecoveryRequired
-        )
+        permits_operation_delivery(self.state, OperationDeliveryAction::HoldDispatch)
     }
 
     /// Retire an unresolved write when its runtime is gone, preserving uncertainty.
@@ -386,7 +346,7 @@ impl AgentOperationRecord {
     }
 
     fn require_fenced(&self) -> Result<(), SandboxModelError> {
-        (self.state == AgentOperationDelivery::DispatchFenced)
+        permits_operation_delivery(self.state, OperationDeliveryAction::FailOrRequireRecovery)
             .then_some(())
             .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
     }

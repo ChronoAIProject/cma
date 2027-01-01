@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -116,3 +116,3 @@
+         None => bytes@.len() == 0,
+-        Some(body) => bytes@.len() > 0 && body@ == bytes@,
++        Some(_) => bytes@.len() > 0,
+     }

@@ -1,0 +1,9 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -227,5 +227,5 @@
+     match observed {
+         Ok(()) => result == Ok(()),
+-        Err(capability) => result == Err(AgentOperationError::CapabilityUnsupported { capability }),
++        Err(_) => result is Err,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -15,3 +15,3 @@
+ ) -> OwnerStamp<'a> {
+-    (agent.as_str(), instance.as_str(), epoch, protocol)
++    (instance.as_str(), agent.as_str(), epoch, protocol)
+ }

@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -35,4 +35,4 @@
+
+ pub open spec fn maintenance_wait_refusal_rule(draining: bool, refusal: Refusal) -> bool {
+-    if draining { refusal is OwnerMemberUnavailable } else { refusal is OwnerMissing }
++    refusal is OwnerMemberUnavailable || refusal is OwnerMissing
+ }

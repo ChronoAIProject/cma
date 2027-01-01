@@ -1,0 +1,7 @@
+--- a/src/file_write_spec.rs
++++ b/src/file_write_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn write_route_rule(method: &[u8], path: &[u8], result: bool) -> bool {
+-    result <==> method@.len() == 4 && same_fragment(method@, b"POST"@, 0) && files_endpoint(path@)
++    result ==> method@.len() == 4 && same_fragment(method@, b"POST"@, 0) && files_endpoint(path@)
+ }

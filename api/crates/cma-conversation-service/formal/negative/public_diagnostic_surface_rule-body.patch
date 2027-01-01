@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -67,3 +67,3 @@
+     };
+-    if method == "GET" && suffix == "environment" {
++    if method == "HEAD" && suffix == "environment" {
+         return Some(DiagnosticSurface::Environment);

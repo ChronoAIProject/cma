@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -88,3 +88,3 @@
+         RegistryReplacement::Stale => stale,
+-        RegistryReplacement::ConversationMismatch => !stale && different,
++        RegistryReplacement::ConversationMismatch => different,
+         RegistryReplacement::Allowed => !stale && !different,

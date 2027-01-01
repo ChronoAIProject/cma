@@ -1,0 +1,7 @@
+--- a/src/resource_participant_route.rs
++++ b/src/resource_participant_route.rs
+@@ -29,3 +29,3 @@
+         (ParticipantControl::Execution(_), ParticipantKind::Execution)
+-        | (ParticipantControl::Release(_), ParticipantKind::Release) => Some(control),
++        | (ParticipantControl::Release(_), ParticipantKind::Release | ParticipantKind::Execution) => Some(control),
+         _ => None,

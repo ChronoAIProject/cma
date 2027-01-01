@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -40,1 +40,1 @@
+-    valid <==> ((!required || value@.len() > 0) && value.spec_bytes().len() <= 256
++    valid ==> ((!required || value@.len() > 0) && value.spec_bytes().len() <= 256

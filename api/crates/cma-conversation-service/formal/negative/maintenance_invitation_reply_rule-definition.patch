@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -16,4 +16,4 @@
+
+ pub open spec fn maintenance_invitation_reply_rule(status: u16, reread: bool) -> bool {
+-    reread <==> status == 204 || status == 503
++    reread ==> status == 204 || status == 503
+ }

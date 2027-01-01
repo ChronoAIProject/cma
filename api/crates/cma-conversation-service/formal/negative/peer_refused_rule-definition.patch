@@ -1,0 +1,7 @@
+--- a/src/forward_spec.rs
++++ b/src/forward_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn peer_refused_rule(status: u16, verified: bool, result: bool) -> bool {
+-    result <==> (verified && status == 503)
++    result ==> (verified && status == 503)
+ }

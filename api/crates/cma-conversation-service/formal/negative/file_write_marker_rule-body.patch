@@ -1,0 +1,7 @@
+--- a/src/file_write.rs
++++ b/src/file_write.rs
+@@ -126,3 +126,3 @@
+ pub fn file_write_marker<T>(tag: T) -> (&'static str, T) {
+-    (NOT_ENTERED_HEADER, tag)
++    ("x-cma-file-write-reported", tag)
+ }

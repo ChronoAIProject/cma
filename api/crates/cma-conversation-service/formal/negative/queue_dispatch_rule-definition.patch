@@ -1,0 +1,7 @@
+--- a/src/operation_queue/rules_spec.rs
++++ b/src/operation_queue/rules_spec.rs
+@@ -42,3 +42,3 @@
+         DispatchPlan::Absent => ready && free && empty,
+-        DispatchPlan::Fence(index) => ready && free && requested_at(items, sequence, index as int)
++        DispatchPlan::Fence(index) => ready && requested_at(items, sequence, index as int)
+             && exists|i: int| #[trigger] head_at(items, i) && eligible(i),

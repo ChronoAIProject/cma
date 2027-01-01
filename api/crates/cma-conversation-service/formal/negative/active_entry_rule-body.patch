@@ -1,0 +1,7 @@
+--- a/src/capacity.rs
++++ b/src/capacity.rs
+@@ -33,3 +33,3 @@
+     };
+-    published && !finished && recorded == conversation && attached == generation && owner == fence
++    published && finished && recorded == conversation && attached == generation && owner == fence
+ }

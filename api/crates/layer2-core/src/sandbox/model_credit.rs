@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 mod agent;
 pub mod funding_phase;
-pub(in crate::sandbox) use agent::FundedAgentMessage;
+#[doc(hidden)]
+pub use agent::FundedAgentMessage;
 pub use agent::{AgentModelGateway, AgentTurnFunding, ModelPhaseRequest};
 use funding_phase::{checkpoint_advanced, dispatch_readback, DispatchReadback};
 pub use funding_phase::{Effect, PhaseState};
@@ -85,27 +86,7 @@ pub struct AdmissionHold {
     pub participant: NonZeroU64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum FundingError {
-    #[error("guaranteed model funding is unsupported")]
-    Unsupported,
-    #[error("model funding is insufficient")]
-    Insufficient,
-    #[error("model funding is temporarily unavailable")]
-    Unavailable,
-    #[error("model funding can no longer begin")]
-    Expired,
-    #[error("model funding no longer matches the selected credential")]
-    BindingChanged,
-    #[error("no model funding reservation exists")]
-    NoReservation,
-    #[error("model funding checkpoint changed")]
-    CheckpointChanged,
-    #[error("model work requires reconciliation")]
-    ReconciliationRequired,
-    #[error("model funding continuation is forbidden")]
-    Forbidden,
-}
+pub use cma_sandbox_domain::agent_operation_error::FundingError;
 
 /// The shared authority owns the pool and durable checkpoint together. Each
 /// compare-and-set checks the full expected checkpoint atomically with any
@@ -402,6 +383,11 @@ fn require_transition(
     }
     Ok(())
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[path = "model_credit_test_authority.rs"]
+pub mod test_support;
 
 #[cfg(test)]
 #[path = "model_credit_tests.rs"]

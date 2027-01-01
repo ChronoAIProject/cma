@@ -100,7 +100,7 @@ impl InterruptBindReject {
 /// Aggregate retries in memory. Never invoke a log sink between the lookup,
 /// transactional bind and guarded send.
 #[derive(Default)]
-pub(in crate::sandbox) struct InterruptTiming<'a> {
+pub struct InterruptTiming<'a> {
     command: Option<&'a crate::ids::AgentCommandId>,
     pub(in crate::sandbox) queue_deadline: Option<&'a str>,
     runtime_lookup_us: u64,
@@ -113,26 +113,31 @@ pub(in crate::sandbox) struct InterruptTiming<'a> {
 }
 
 impl<'a> InterruptTiming<'a> {
-    pub(in crate::sandbox) fn new(claim: Option<&'a super::CommandClaim>) -> Self {
+    pub fn new(claim: Option<&'a super::CommandClaim>) -> Self {
         Self {
             command: claim.map(|claim| &claim.command_id),
             ..Self::default()
         }
     }
 
-    pub(in crate::sandbox) fn start_send(&mut self) {
+    // formal: no decision — Record the exact borrowed deadline for the observed command.
+    pub fn set_queue_deadline(&mut self, deadline: Option<&'a str>) {
+        self.queue_deadline = deadline;
+    }
+
+    pub fn start_send(&mut self) {
         self.send_started = Some(Instant::now());
     }
 
-    pub(in crate::sandbox) fn start_settlement(&mut self) {
+    pub fn start_settlement(&mut self) {
         self.settle_started = Some(Instant::now());
     }
 
-    pub(in crate::sandbox) fn finish(&mut self, success: bool) {
+    pub fn finish(&mut self, success: bool) {
         self.settled = success;
     }
 
-    pub(in crate::sandbox) async fn lookup<T>(&mut self, work: impl Future<Output = T>) -> T {
+    pub async fn lookup<T>(&mut self, work: impl Future<Output = T>) -> T {
         let start = self.command.map(|_| Instant::now());
         let result = work.await;
         if let Some(start) = start {
@@ -141,7 +146,7 @@ impl<'a> InterruptTiming<'a> {
         result
     }
 
-    pub(in crate::sandbox) async fn bind<T, E>(
+    pub async fn bind<T, E>(
         &mut self,
         work: impl Future<Output = Result<T, E>>,
     ) -> Result<T, E> {

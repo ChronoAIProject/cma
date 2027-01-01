@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn upload_source_guard_retry_rule(error: SourceGuardFailure, result: bool) -> bool {
+-    result == (error is Unavailable)
++    (error is Unavailable ==> result) && (result ==> !(error is Refused))
+ }

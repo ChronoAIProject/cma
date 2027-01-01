@@ -649,7 +649,7 @@ mod b3b_mongo_contracts {
     ) -> LocalBoxFuture<
         'a,
         Result<
-            layer2_core::sandbox::AgentMessageOutcome,
+            cma_conversation_service::AgentMessageOutcome,
             layer2_core::sandbox::AgentOperationError,
         >,
     > {

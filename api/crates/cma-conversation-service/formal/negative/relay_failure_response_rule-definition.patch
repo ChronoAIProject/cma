@@ -1,0 +1,7 @@
+--- a/src/call_failure_spec.rs
++++ b/src/call_failure_spec.rs
+@@ -31,3 +31,3 @@
+     match result {
+-        Ok(kind) => capacity == Some(kind),
++        Ok(kind) => capacity is None || capacity == Some(kind),
+         Err(refusal) => capacity is None && refusal == reason,

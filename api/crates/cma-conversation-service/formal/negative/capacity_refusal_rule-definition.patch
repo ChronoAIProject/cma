@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn capacity_refusal_rule<T>(observer: bool, stream: T, standard: T, result: T) -> bool {
+-    (observer ==> result == stream) && (!observer ==> result == standard)
++    (observer ==> result == stream) && (!observer ==> true)
+ }

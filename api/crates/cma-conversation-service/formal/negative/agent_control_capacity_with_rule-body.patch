@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -229,3 +229,3 @@
+ ) -> bool {
+-    active < limit || count() < limit / 2
++    active < limit || count() <= limit / 2
+ }

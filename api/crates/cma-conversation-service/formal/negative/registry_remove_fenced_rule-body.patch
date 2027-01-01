@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -188,3 +188,3 @@
+     let matches_generation = match generation {
+-        Some(expected) => retained.0 == expected,
++        Some(expected) => retained.0 != expected,
+         None => true,

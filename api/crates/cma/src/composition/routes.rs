@@ -4,6 +4,7 @@ use std::sync::Arc;
 use axum::{extract::DefaultBodyLimit, Router};
 
 use cma_connections::BrowserConnections;
+use cma_conversation_service::public_streams::{enforce, StreamBudget};
 
 use crate::{
     activity::ActivityRecorder, auth::AuthState, rate_limit::RateLimiters, store::MongoStores,
@@ -42,9 +43,20 @@ pub(super) fn accounts(
 /// Apply before cloning for delegated dispatch: all entry points share slots.
 pub(super) fn stream_budget(resources: Router, limit: usize) -> Router {
     resources.layer(axum::middleware::from_fn_with_state(
-        crate::public_streams::StreamBudget::new(limit),
-        crate::public_streams::enforce,
+        StreamBudget::new(limit, stream_refusal),
+        enforce,
     ))
+}
+
+pub(crate) fn stream_refusal() -> axum::response::Response {
+    use axum::{http::header, response::IntoResponse};
+
+    let mut response =
+        layer1_public::rest::HttpProblem::PublicStreamCapacityExhausted.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.append(header::LINK, crate::REST_LINKS.clone());
+    response
 }
 
 pub(super) async fn health(

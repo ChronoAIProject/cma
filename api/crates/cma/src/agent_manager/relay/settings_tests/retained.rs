@@ -6,7 +6,8 @@ use crate::sandbox::binding_lifecycle_test_support::{
 use crate::sandbox::LiveAgentRegistry;
 use crate::store::{retained_connection_agent, ReconnectAdapter};
 use layer2_core::agent_ownership::WorkScope;
-use layer2_core::sandbox::{Agent, AgentOperationService, AgentStatus};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{Agent, AgentStatus};
 use std::time::SystemTime;
 use tokio::sync::Notify;
 

@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn title_replaced_rule(source: Option<TitleOrigin>, result: bool) -> bool {
+-    result == (source is Some && !(source->Some_0 is Fallback))
++    !result || source is Some
+ }

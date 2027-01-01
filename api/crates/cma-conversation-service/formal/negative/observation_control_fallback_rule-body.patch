@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -171,3 +171,3 @@
+ pub fn observation_control_fallback(peer_proof: bool, approve: impl FnOnce() -> bool) -> bool {
+-    !peer_proof && approve()
++    !peer_proof && !approve()
+ }

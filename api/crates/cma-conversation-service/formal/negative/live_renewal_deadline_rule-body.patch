@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -215,5 +215,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(renew => ensures live_renewal_deadline_rule(&deadline, ready, &renew)))]
+ pub fn live_renewal_deadline<T>(deadline: Option<T>, ready: bool) -> Option<T> {
+-    if ready {
++    if !ready {
+         deadline
+     } else {

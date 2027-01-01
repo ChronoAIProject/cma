@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -9,5 +9,5 @@
+         Some(at) => start <= at < path@.len() && path@[at as int] == 47
+             && observation_component(path@, start as int, at as int),
+-        None => forall|i: int| start <= i < path@.len() ==> #[trigger] path@[i] != 47,
++        None => true,
+     }
+ }

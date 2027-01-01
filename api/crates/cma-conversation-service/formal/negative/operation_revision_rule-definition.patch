@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules_spec.rs
++++ b/src/operation_commit/rules_spec.rs
+@@ -5,3 +5,3 @@
+         Revision::Advance(revision) => current == proposed && revision as int == current as int + 1,
+-        Revision::Preserve(revision) => proposed != current && revision == proposed,
++        Revision::Preserve(revision) => revision == proposed,
+         Revision::Overflow => proposed == current && current == u64::MAX,

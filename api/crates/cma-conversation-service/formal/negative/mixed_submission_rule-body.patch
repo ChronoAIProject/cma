@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -31,3 +31,3 @@
+ pub fn mixed_submission(method: &str, path: &str) -> bool {
+-    method == "POST" && path == "/api/v1/agui/run"
++    method != "POST" && path == "/api/v1/agui/run"
+ }

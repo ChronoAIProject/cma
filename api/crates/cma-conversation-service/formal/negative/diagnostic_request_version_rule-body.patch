@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -111,3 +111,3 @@
+ pub fn diagnostic_request_version(version: usize) -> bool {
+-    version == RANDOM_UUID_VERSION
++    version <= RANDOM_UUID_VERSION
+ }

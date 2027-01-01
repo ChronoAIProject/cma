@@ -1,11 +1,12 @@
 use super::*;
+use cma_conversation_service::title_service::{AgentTitleOutcome, AgentTitleService};
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    AgentDescriptionSource, AgentMessageAssembly, AgentOperationService, AgentPreferencesUpdate,
+    AgentDescriptionSource, AgentMessageAssembly, AgentPreferencesUpdate,
     AgentReadService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInputSender,
-    AgentRuntimeRegistry, AgentRuntimeTarget, AgentRuntimeUpdate, AgentTitleOutcome,
-    AgentTitleService, AgentTitleSource, AgentUpdateRecorder, DurableAgentUpdateRecorder,
-    FirstMessagePurpose, FirstMessageRecord, SandboxResourceReadError, SandboxResourceReader,
-    SandboxResourceReading,
+    AgentRuntimeRegistry, AgentRuntimeTarget, AgentRuntimeUpdate, AgentTitleSource,
+    AgentUpdateRecorder, DurableAgentUpdateRecorder, FirstMessagePurpose, FirstMessageRecord,
+    SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading,
 };
 
 struct TitlePorts;
@@ -261,7 +262,8 @@ impl layer2_core::sandbox::AgentTitleGenerator for TitleReply {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn task_titles_persist_generated_titles_and_bounded_fallback_after_provider_failures() {
-    use layer2_core::sandbox::{AgentTitleGenerationContext, AgentTitleServiceError};
+    use cma_conversation_service::title_service::AgentTitleServiceError;
+    use layer2_core::sandbox::AgentTitleGenerationContext;
     use std::time::{Duration, SystemTime};
     let (client, name) = database("task_title_provider").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());

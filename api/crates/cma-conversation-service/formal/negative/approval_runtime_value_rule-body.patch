@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -424,3 +424,3 @@
+         AgentApprovalDecision::Allow => allow,
+-        AgentApprovalDecision::Deny => deny,
++        AgentApprovalDecision::Deny => allow,
+         AgentApprovalDecision::Abort => abort,

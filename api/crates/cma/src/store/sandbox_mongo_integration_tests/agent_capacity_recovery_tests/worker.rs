@@ -3,7 +3,8 @@ use crate::sandbox::binding_lifecycle_test_support::{
     AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, EmptyAgentSkillResolver,
 };
 use crate::sandbox::LiveAgentRegistry;
-use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ DurableAgentUpdateRecorder};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
 use std::time::{Duration, SystemTime};

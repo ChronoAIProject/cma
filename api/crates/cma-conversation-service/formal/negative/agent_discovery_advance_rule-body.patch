@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -108,5 +108,5 @@
+         AgentDiscoveryAdvance::InterruptOnly(received)
+     } else {
+-        let empty_first_page = previous.is_none() && received.is_none() && page_items == 0;
++        let empty_first_page = received.is_none() && page_items == 0;
+         AgentDiscoveryAdvance::Ordinary(received, empty_first_page)
+     }

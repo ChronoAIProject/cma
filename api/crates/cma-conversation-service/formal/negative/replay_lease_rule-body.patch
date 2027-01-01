@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -55,3 +55,3 @@
+             }
+-            return left < right;
++            return left > right;
+         }

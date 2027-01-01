@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules_spec.rs
++++ b/src/settings_replay/rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn changed_system_prompt_rule(current: Option<&str>, requested: Option<&str>, result: bool) -> bool {
+-    result <==> !prompt_equal(current, requested)
++    result ==> !prompt_equal(current, requested)
+ }

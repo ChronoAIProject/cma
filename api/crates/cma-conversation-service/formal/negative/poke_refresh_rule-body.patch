@@ -1,0 +1,5 @@
+--- a/src/poke_inbound_policy.rs
++++ b/src/poke_inbound_policy.rs
+@@ -39,1 +39,1 @@
+-    if !ready {
++    if !ready && refreshed.is_none() {

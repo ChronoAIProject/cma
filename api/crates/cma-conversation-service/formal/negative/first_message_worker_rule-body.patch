@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -33,3 +33,3 @@
+     };
+-    if current.owner != worker.holder {
++    if current.owner == worker.holder {
+         return false;

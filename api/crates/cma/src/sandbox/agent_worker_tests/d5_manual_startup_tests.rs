@@ -6,6 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use cma_conversation_service::AgentOperationService;
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
     agent_ownership::AgentPlacementTarget,
@@ -17,7 +18,7 @@ use layer2_core::{
             AgentResponseStatus, AgentSourceKind, CommandFailureCode,
         },
         store::AgentControlStore as _,
-        Agent, AgentContextService, AgentOperationService, AgentOrigin, AgentStatus, CreateAgent,
+        Agent, AgentContextService, AgentOrigin, AgentStatus, CreateAgent,
     },
     Authorization, Caller, Capability, SubjectId, WorktreeId,
 };

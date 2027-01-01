@@ -1,0 +1,10 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -10,5 +10,4 @@
+ pub open spec fn forwarded_header_rule(name: &str, result: bool) -> bool {
+-    result <==> explicit_wire_header(name@)
+-        || (crate::file_write::same_fragment(vstd::utf8::encode_utf8(name@), b"x-cma-"@, 0)
+-            && name@ != "x-cma-agent-manager-relay"@)
++    result ==> explicit_wire_header(name@)
++        || crate::file_write::same_fragment(vstd::utf8::encode_utf8(name@), b"x-cma-"@, 0)
+ }

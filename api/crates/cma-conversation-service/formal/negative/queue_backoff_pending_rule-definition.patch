@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -33,1 +33,1 @@
+-    wait <==> match remaining_ns {
++    wait ==> match remaining_ns {

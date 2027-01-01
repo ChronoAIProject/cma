@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -55,3 +55,3 @@
+         (_, TitleMode::FallbackOnly, _, _) => TitlePlan::Fallback { settle: true },
+-        (TitleEvidence::Unknown | TitleEvidence::Retained(None), _, _, _) => TitlePlan::Refuse,
++        (TitleEvidence::Unknown | TitleEvidence::Retained(None), _, _, _) => TitlePlan::Fallback { settle: true },
+         (TitleEvidence::Legacy, _, Some(c), Some(g)) => TitlePlan::Legacy(c, g),

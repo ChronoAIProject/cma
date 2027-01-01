@@ -21,6 +21,16 @@ pub open spec fn exact_attachment_receipt_rule(expected: &AttachmentReceiptField
     &&& same_identity && same_file && same_path ==> result
 }
 
+pub open spec fn retained_upload_receipt_rule(
+    retained: &Option<(AttachmentReceiptFields, AttachmentReceiptFields)>,
+    valid: bool,
+) -> bool {
+    match retained {
+        None => valid,
+        Some((expected, observed)) => exact_attachment_receipt_rule(expected, observed, valid),
+    }
+}
+
 pub open spec fn upload_parent_binding_rule(expected: &UploadParentBinding, observed: &ObservedParentBinding, result: bool) -> bool {
     let identity = (expected.fingerprint@, expected.agent@) == (observed.fingerprint@, observed.agent@);
     let revision = observed.binding_generation == Some(expected.binding_generation);
@@ -63,6 +73,37 @@ pub open spec fn upload_action_rule(has_receipt: bool, result: UploadAction) -> 
 pub open spec fn media_access_failure_rule(observed: MediaAccessObservation, result: MediaAccessFailure) -> bool {
     &&& result is Unavailable ==> !(observed is Refused)
     &&& result is Forbidden ==> observed is Refused
+}
+
+pub open spec fn media_upload_authority_rule<E>(
+    observed: &UploadAuthorityFailure<E>,
+    route: &UploadAuthorityRoute<E>,
+) -> bool {
+    match route {
+        UploadAuthorityRoute::Unavailable => observed is CustodyUnavailable,
+        UploadAuthorityRoute::Forbidden => observed is CustodyRefused,
+        UploadAuthorityRoute::Resource(actual) => match observed {
+            UploadAuthorityFailure::Resource(original) => *actual == *original,
+            _ => false,
+        },
+    }
+}
+
+pub open spec fn media_supplement_admission_rule<E>(
+    observed: &SupplementAdmissionFailure<E>,
+    route: &SupplementAdmissionRoute<E>,
+) -> bool {
+    match route {
+        SupplementAdmissionRoute::Unavailable => observed is LedgerUnavailable
+            || observed is LedgerCorrupt || observed is LedgerQueueFull || observed is AuthorityUnavailable,
+        SupplementAdmissionRoute::Conflict => observed is LedgerIdempotencyConflict || observed is LedgerConflict,
+        SupplementAdmissionRoute::Invalid => observed is Input,
+        SupplementAdmissionRoute::Forbidden => observed is Refused,
+        SupplementAdmissionRoute::Resource(actual) => match observed {
+            SupplementAdmissionFailure::Resource(original) => *actual == *original,
+            _ => false,
+        },
+    }
 }
 
 pub open spec fn media_writer_failure_rule<C>(observed: &AttachmentWriterFailure<C>, result: &MediaWriterFailure<C>) -> bool {

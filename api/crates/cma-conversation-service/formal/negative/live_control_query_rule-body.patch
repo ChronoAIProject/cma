@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -65,3 +65,3 @@
+ pub fn live_control_query(query: Option<&str>) -> bool {
+-    matches!(query, Some(text) if text == LIVE_CONTROL)
++    query.is_some()
+ }

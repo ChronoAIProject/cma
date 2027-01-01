@@ -1,0 +1,7 @@
+--- a/src/file_write_spec.rs
++++ b/src/file_write_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn route_literal_rule(path: &[u8], token: &[u8], start: usize, result: bool) -> bool {
+-    result <==> same_fragment(path@, token@, start as int)
++    token@.len() > 0 ==> (result <==> same_fragment(path@, token@, start as int))
+ }

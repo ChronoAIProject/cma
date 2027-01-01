@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn refresh_text_equal_rule(expected: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+-    result <==> refresh_text_key(expected) == refresh_text_key(observed)
++    result ==> refresh_text_key(expected) == refresh_text_key(observed)
+ }

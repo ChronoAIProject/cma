@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -74,3 +74,3 @@
+         RefreshSource::Context => None,
+-        RefreshSource::Transport(origin) => Some(origin),
++        RefreshSource::Transport(_) => None,
+     };

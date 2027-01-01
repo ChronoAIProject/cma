@@ -2,6 +2,17 @@ use cma_conversation_service::media_continuations::continuation_policy::*;
 
 verus! {
 
+pub fn only_unavailable_upload_source_retries(error: SourceGuardFailure) {
+    let waiting = retry_upload_source_guard(SourceGuardFailure::NotReady);
+    assert(!waiting); // checks upload_source_guard_retry_rule with only_unavailable_upload_source_retries in upload_source_retries_only_unavailable_evidence
+    let unavailable = retry_upload_source_guard(SourceGuardFailure::Unavailable);
+    assert(unavailable);
+    let refused = retry_upload_source_guard(SourceGuardFailure::Refused);
+    assert(!refused);
+    let actual = retry_upload_source_guard(error);
+    assert(actual <==> error is Unavailable);
+}
+
 pub fn continuation_keeps_the_original_file() {
     let name = "a.wav".to_string();
     let media_type = "audio/wav".to_string();
@@ -70,6 +81,12 @@ pub fn continuation_preserves_order_and_refuses_non_text() {
     let refused = append_continuation_text(&mut text, None);
     proof { reveal_strlit("first"); reveal_strlit("second"); reveal_strlit("third"); reveal_strlit("firstsecondthird"); }
     assert(first && second && !refused && text@ =~= "firstsecondthird"@); // checks append_continuation_rule with continuation_preserves_order_and_refuses_non_text in continuation_checks_bind_the_completed_upload
+}
+
+pub fn ordinary_command_or_original_proof(proof: &u64) {
+    let ordinary = continuation_proof_check(None::<&u64>);
+    let check = continuation_proof_check(Some(proof));
+    assert(ordinary is Ordinary && check == ContinuationProofCheck::Validate(proof)); // checks retained_continuation_proof_rule with ordinary_command_or_original_proof in command_continuation_requires_the_original_proof_when_present
 }
 
 pub fn source_guard_retries_only_transient_states() {

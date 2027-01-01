@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -130,5 +130,5 @@
+     match observed {
+         Ok(Ok(reply)) => MaintenanceExchange::Reply(reply),
+-        Ok(Err((error, refusal))) => MaintenanceExchange::Refusal(error, refusal),
++        Ok(Err((error, _))) => MaintenanceExchange::Refusal(error, Refusal::ControlExchangeFailed),
+         Err(_) => MaintenanceExchange::Deadline,
+     }

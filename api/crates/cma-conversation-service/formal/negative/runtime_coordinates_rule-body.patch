@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -41,3 +41,3 @@
+     let Some(conversation) = conversation else {
+-        return Err(MissingRuntime::Conversation);
++        return Err(MissingRuntime::Generation);
+     };

@@ -3,8 +3,8 @@ use super::continuation_policy::{
 };
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
 use super::upload_policy::{
-    exact_attachment_receipt, upload_record_shape_is_valid, AttachmentReceiptFields,
-    UploadRecordShape,
+    exact_attachment_receipt, retained_upload_receipt_is_valid, upload_record_shape_is_valid,
+    AttachmentReceiptFields, UploadRecordShape,
 };
 use super::{attachment_path, MediaError, MediaUploadIntent};
 use layer2_core::{ids::AgentCommandId, sandbox::agent_attachments::AgentAttachment, AgentId};
@@ -24,6 +24,7 @@ pub struct MediaUploadRecord {
     pub receipt: Option<AgentAttachment>,
 }
 impl MediaUploadRecord {
+    // formal: no decision — Hash the serialized original media identity tuple and prefix its digest.
     pub fn id(parent: &AgentCommandId, index: u8) -> String {
         format!(
             "att_{}",
@@ -33,6 +34,7 @@ impl MediaUploadRecord {
             )
         )
     }
+    // formal: core — Require the original upload shape and preserve the exact optional retained receipt. | media_continuations::upload_policy::retained_upload_receipt_is_valid
     pub fn validate(&self) -> Result<(), MediaError> {
         self.artifact.validate().map_err(|_| MediaError::Conflict)?;
         let derived_id = Self::id(&self.parent_command_id, self.artifact.attachment_index);
@@ -49,10 +51,16 @@ impl MediaUploadRecord {
         if !upload_record_shape_is_valid(shape) {
             return Err(MediaError::Conflict);
         }
-        if let Some(receipt) = &self.receipt {
-            if !receipt_matches(&self.expected_receipt(), receipt) {
-                return Err(MediaError::Conflict);
+        let expected;
+        let retained = match &self.receipt {
+            Some(receipt) => {
+                expected = self.expected_receipt();
+                Some((receipt_fields(&expected), receipt_fields(receipt)))
             }
+            None => None,
+        };
+        if !retained_upload_receipt_is_valid(retained) {
+            return Err(MediaError::Conflict);
         }
         Ok(())
     }

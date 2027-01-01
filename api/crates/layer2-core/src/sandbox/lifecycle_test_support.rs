@@ -1,18 +1,17 @@
-use layer3_adapter::{
-    CheckpointReceipt, ConversationSnapshot, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-    WriterState,
-};
+use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
+use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use sha2::{Digest, Sha256};
 
 use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId};
 use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::*;
 
 pub(super) const NOW: &str = "2026-09-05T00:30:01Z";
 pub(super) const IDLE_AT: &str = "2026-09-05T00:15:00Z";
 
-pub(super) fn sandbox() -> Sandbox {
+pub fn sandbox() -> Sandbox {
     Sandbox {
         id: SandboxId("sbx_lifecycle".into()),
         owner: SubjectId("owner".into()),
@@ -80,8 +79,10 @@ pub(super) fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg(test)]
 pub(crate) use super::command_test_support::retained_agent as agent;
 
+#[cfg(test)]
 pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry {
     AgentLogEntry {
         agent_id: AgentId(agent_id.into()),
@@ -93,7 +94,7 @@ pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry 
     }
 }
 
-pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
+pub fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
     let archive = format!("conversation-{epoch}").into_bytes();
     let archive_sha256 = format!("{:x}", Sha256::digest(&archive));
     let capture = SandboxCheckpointConversation::new(
@@ -119,7 +120,7 @@ pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
     .unwrap()
 }
 
-pub(super) fn retained_launch_home(id: &SandboxId) -> SandboxHome {
+pub fn retained_launch_home(id: &SandboxId) -> SandboxHome {
     let mut home = SandboxHome::reserve(
         id,
         HomeVolumePolicy {
@@ -141,4 +142,17 @@ pub(super) fn retained_launch_home(id: &SandboxId) -> SandboxHome {
     })
     .unwrap();
     home
+}
+
+pub fn lease(
+    previous: Option<&ActiveOpLease>,
+    id: &str,
+    kind: MajorOpKind,
+    at: &str,
+) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(at).unwrap())
+        .unwrap()
+        .checked_mul(1_000)
+        .unwrap();
+    ActiveOpLease::successor(previous, id.into(), kind, "test-member".into(), now_ms).unwrap()
 }

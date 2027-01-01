@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics_spec.rs
++++ b/src/relay_diagnostics_spec.rs
+@@ -11,3 +11,3 @@
+         Refusal::OwnerMemberUnavailable => label@ == "owner_member_unavailable"@,
+-        Refusal::AuthorityChanged(_) => label@ == "authority_changed"@,
++        Refusal::AuthorityChanged(_) => true,
+         Refusal::PeerSignature => label@ == "peer_signature"@,

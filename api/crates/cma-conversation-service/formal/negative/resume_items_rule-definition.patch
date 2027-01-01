@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn resume_items_rule(items: Option<usize>, result: bool) -> bool {
+-    result <==> items is Some && items->Some_0 != 0
++    result ==> items is Some && items->Some_0 != 0
+ }

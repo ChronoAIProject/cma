@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -97,3 +97,3 @@
+ pub fn live_lag_shape(fragment: bool, head_changed: bool, skipped: u64) -> bool {
+-    !fragment && !head_changed && skipped > 0
++    !fragment && !head_changed
+ }

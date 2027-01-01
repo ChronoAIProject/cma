@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -46,3 +46,3 @@
+             return match turn {
+-                Some(turn) if turn > 0 => ActiveTurn::Current(turn),
++                Some(turn) => ActiveTurn::Current(turn),
+                 _ => ActiveTurn::NoTurn,

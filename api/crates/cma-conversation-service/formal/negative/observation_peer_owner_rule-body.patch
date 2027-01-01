@@ -1,0 +1,8 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -22,4 +22,4 @@
+     instance: &str,
+ ) -> bool {
+-    exact_owner(selected, Some(peer)) && selected.1 == instance
++    exact_owner(selected, Some(peer)) || selected.1 == instance
+ }

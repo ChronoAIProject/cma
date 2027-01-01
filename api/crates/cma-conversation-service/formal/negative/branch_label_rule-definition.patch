@@ -1,0 +1,7 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -45,3 +45,3 @@
+     &&& (decision is CoordinatorNotReady ==> result@ == "coordinator_not_ready"@)
+-    &&& (decision is ServiceMissing ==> result@ == "observation_service_missing"@)
++    &&& (decision is ServiceMissing ==> true)
+ }

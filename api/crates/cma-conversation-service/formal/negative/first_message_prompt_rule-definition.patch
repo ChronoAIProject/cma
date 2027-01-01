@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -104,3 +104,3 @@
+         None => admitted_turn is None,
+-        Some((selected, clock, turn)) => selected@ == conversation@ && clock == generation
++        Some((selected, clock, turn)) => selected@ == conversation@
+             && admitted_turn == Some(turn),

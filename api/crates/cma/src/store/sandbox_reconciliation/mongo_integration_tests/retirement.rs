@@ -274,7 +274,7 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
             after.conversation.queued_messages,
             working.conversation.queued_messages
         );
-        let operations = layer2_core::sandbox::AgentOperationService::new(
+        let operations = cma_conversation_service::AgentOperationService::new(
             std::sync::Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap()),
             std::sync::Arc::new(crate::sandbox::LiveAgentRegistry::default()),
         );

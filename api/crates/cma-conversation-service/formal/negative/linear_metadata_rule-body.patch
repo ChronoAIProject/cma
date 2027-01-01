@@ -1,0 +1,7 @@
+--- a/src/linear_input/rules.rs
++++ b/src/linear_input/rules.rs
+@@ -22,3 +22,3 @@
+         let (key, value) = pairs[index];
+-        if key > 64 || value > 512 {
++        if key > 64 || value > 511 {
+             return false;

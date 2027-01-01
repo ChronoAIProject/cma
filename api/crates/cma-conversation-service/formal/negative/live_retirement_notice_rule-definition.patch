@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn live_retirement_notice_rule(enabled: bool, exit: LiveExit, notice: bool) -> bool {
+-    notice <==> enabled && exit is CleanRetirement
++    notice ==> enabled && exit is CleanRetirement
+ }

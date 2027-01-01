@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn preview_route_rule(method: &str, matched: Option<&str>, eligible: bool) -> bool {
+-    eligible <==> method@ == "GET"@ && (matched matches Some(path) && path@ == "/api/v1/agents/{id}/files/content"@)
++    eligible ==> method@ == "GET"@ && (matched matches Some(path) && path@ == "/api/v1/agents/{id}/files/content"@)
+ }

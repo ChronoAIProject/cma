@@ -400,4 +400,5 @@ async fn forwarded_settings_patch_uses_owner_committed_during_history_lookup_onc
     server.abort();
 }
 
+#[path = "settings/drain.rs"]
 mod drain;

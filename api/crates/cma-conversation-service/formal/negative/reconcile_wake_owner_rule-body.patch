@@ -1,0 +1,5 @@
+--- a/src/reconcile_wake_policy.rs
++++ b/src/reconcile_wake_policy.rs
+@@ -19,1 +19,1 @@
+-    if current == local {
++    if current == queued {

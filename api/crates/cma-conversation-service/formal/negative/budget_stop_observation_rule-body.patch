@@ -1,0 +1,9 @@
+--- a/src/live_budget_stop_policy.rs
++++ b/src/live_budget_stop_policy.rs
+@@ -48,5 +48,5 @@
+         Ok(Some(stop)) => BudgetStopObservation::Observed(stop),
+         Ok(None) => BudgetStopObservation::Retry,
+-        Err(_) => BudgetStopObservation::Unavailable,
++        Err(_) => BudgetStopObservation::Retry,
+     }
+ }

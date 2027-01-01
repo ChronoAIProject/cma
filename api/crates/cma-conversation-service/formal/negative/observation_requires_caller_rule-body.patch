@@ -1,0 +1,8 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -296,4 +296,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(refuse => ensures observation_requires_caller_rule(path, caller, refuse)))]
+ pub fn observation_requires_caller(path: &[u8], caller: bool) -> bool {
+-    !caller && observation_response_surface(path)
++    caller && observation_response_surface(path)
+ }

@@ -1,0 +1,9 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -131,5 +131,5 @@
+     match result {
+         Some((sequence, turn, delivery)) => {
+-            sequence == operation_sequence && retained == Some((turn, delivery))
++            retained == Some((turn, delivery))
+         },
+         None => retained is None,

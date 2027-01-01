@@ -1,0 +1,7 @@
+--- a/src/operation_parent/rules.rs
++++ b/src/operation_parent/rules.rs
+@@ -29,3 +29,3 @@
+     }
+-    if claim.is_some() && !matches!(status, SandboxStatus::Active) {
++    if claim.is_none() && !matches!(status, SandboxStatus::Active) {
+         return ParentPlan::Conflict;

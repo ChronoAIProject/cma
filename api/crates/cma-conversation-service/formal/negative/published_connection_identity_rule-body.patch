@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -201,3 +201,3 @@
+ pub fn published_connection_identity(expected: &str, retained: &str, published: bool) -> bool {
+-    published && expected == retained
++    !published && expected == retained
+ }

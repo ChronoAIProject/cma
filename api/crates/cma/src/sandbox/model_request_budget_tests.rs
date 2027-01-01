@@ -1,5 +1,8 @@
 use super::model_request_budget::*;
 use axum::{routing::post, Json, Router};
+use cma_conversation_service::title_service::{
+    AgentTitleOutcome, AgentTitleService, AgentTitleServiceError,
+};
 use layer2_core::budget::{
     BudgetError, ModelRequest, RequestBudget, RequestHold, RequestScope, RequestUsage,
 };

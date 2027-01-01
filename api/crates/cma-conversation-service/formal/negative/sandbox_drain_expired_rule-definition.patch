@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules_spec.rs
++++ b/src/sandbox_scheduler_rules_spec.rs
+@@ -48,4 +48,4 @@
+     drained: &Result<(), Timeout>, abort: bool,
+ ) -> bool {
+-    abort <==> drained is Err
++    abort ==> drained is Err
+ }

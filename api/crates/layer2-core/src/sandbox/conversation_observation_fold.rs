@@ -76,7 +76,7 @@ pub(super) fn metadata(
     )
 }
 
-pub(super) fn usage(
+pub fn usage(
     current: &Agent,
     assembly: &AgentMessageAssembly,
     observation: &layer3_adapter::ConversationUsage,

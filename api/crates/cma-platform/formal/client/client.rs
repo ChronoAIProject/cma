@@ -1,5 +1,6 @@
 #![feature(proc_macro_hygiene)]
 
+mod managed_prompt_client;
 mod shared_budget;
 
 use cma_platform::platform_service::SandboxQuotaOverride;
@@ -1199,23 +1200,6 @@ pub fn check_value_usage() {
     let policy = example_policy();
     let actual = policy.value_usage(2, 3);
     assert(actual == Ok(13)); // checks value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
-}
-
-pub fn check_budget_error_codes(error: cma_platform::budget::BudgetError) {
-    use cma_platform::budget::BudgetError;
-
-    let owner = BudgetError::OwnerExhausted.code();
-    assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with check_budget_error_codes in budget_errors_preserve_client_codes
-    let turn = BudgetError::TurnExhausted.code();
-    assert(turn@ == "turn_budget_exhausted"@);
-    let unavailable = BudgetError::Unavailable.code();
-    let invalid = BudgetError::InvalidPolicy.code();
-    assert(unavailable@ == "budget_unavailable"@ && invalid@ == unavailable@);
-    let platform = BudgetError::PlatformExhausted.code();
-    assert(platform@ == "platform_budget_exhausted"@);
-
-    let code = error.code();
-    assert((error is Unavailable || error is InvalidPolicy) ==> code@ == unavailable@);
 }
 
 pub fn check_turn_headroom() {

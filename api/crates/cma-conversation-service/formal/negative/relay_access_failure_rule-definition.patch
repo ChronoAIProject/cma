@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -97,3 +97,3 @@
+                 || failure matches Store(StoreFailure::NotFound)
+-                || failure matches Store(StoreFailure::ShareRecipientUnavailable),
++                || failure matches Store(StoreFailure::ShareRecipientUnavailable) || true,
+             409 => failure matches Access(AccessError::UnsafeInteractiveShare)

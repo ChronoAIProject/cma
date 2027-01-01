@@ -1,0 +1,9 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -334,5 +334,5 @@
+ ) -> Option<(u64, u64, AgentOperationDelivery)> {
+     match retained {
+-        Some((turn, delivery)) => Some((operation_sequence, turn, delivery)),
++        Some((turn, delivery)) => Some((turn, turn, delivery)),
+         None => None,
+     }

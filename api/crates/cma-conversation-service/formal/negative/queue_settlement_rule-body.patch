@@ -1,0 +1,8 @@
+--- a/src/operation_queue/rules.rs
++++ b/src/operation_queue/rules.rs
+@@ -250,4 +250,3 @@
+     if !matches!(items[index].state, QueuedMessageState::DispatchFenced)
+-        && !(matches!(send, WriteReply::Confirmed)
+-            && matches!(items[index].state, QueuedMessageState::RecoveryRequired))
++
+     {

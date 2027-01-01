@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -11,3 +11,3 @@
+         Outcome::AlreadyWritten => original && written,
+-        Outcome::Recovering(detail) => original && uncertain && !(reply is Confirmed) && detail == record.detail,
++        Outcome::Recovering(detail) => original && uncertain && detail == record.detail,
+         Outcome::Unwritten(detail) => original && unwritten && detail == record.detail,

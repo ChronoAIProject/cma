@@ -1,0 +1,9 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -112,3 +112,5 @@
+         Settlement::Retry { reset_turn } => pending && send is PreWrite &&
+-            reset_turn == (work.0 is Working && work.1 == record.turn_sequence),
++            (reset_turn == (work.0 is Working && work.1 == record.turn_sequence)
++                || work.0 is Working && work.1 is Some
++                    && record.turn_sequence is Some && work.1 != record.turn_sequence),
+         Settlement::Recover(detail) => pending && send == SendResult::Ambiguous(detail),

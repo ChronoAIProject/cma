@@ -1,0 +1,5 @@
+--- a/src/budget_error_spec.rs
++++ b/src/budget_error_spec.rs
+@@ -19,1 +19,1 @@
+-    &&& (error is TurnExhausted) ==> guidance@ == "HTTP 402: This turn reached its model budget. Send a new message with a smaller scope after budget is available. Completed work is preserved; this turn will not replay automatically."@
++    &&& (false) ==> guidance@ == "HTTP 402: This turn reached its model budget. Send a new message with a smaller scope after budget is available. Completed work is preserved; this turn will not replay automatically."@

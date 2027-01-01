@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -209,3 +209,3 @@
+         Ok(AuthorizedCommand::Revive(_)) => Err(None),
+-        Err(refusal) => Err(refusal),
++        Err(_) => Err(None),
+     }

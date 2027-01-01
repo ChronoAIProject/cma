@@ -1,0 +1,7 @@
+--- a/src/observation_control.rs
++++ b/src/observation_control.rs
+@@ -34,3 +34,3 @@
+ pub fn bounded_replay(first: Option<&str>, second: Option<&str>) -> bool {
+-    matches!(first, Some(value) if value == "false") && second.is_none()
++    matches!(first, Some(value) if value == "false") && second.is_some()
+ }

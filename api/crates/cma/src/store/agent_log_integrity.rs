@@ -79,9 +79,11 @@ impl LogSummary {
     }
 }
 
+#[path = "agent_log_integrity/fleet_port.rs"]
 pub(crate) mod fleet;
 pub(super) mod inactivity;
 mod metadata;
+#[path = "agent_log_integrity/preparation_port.rs"]
 mod preparation;
 mod proof;
 mod recovery;

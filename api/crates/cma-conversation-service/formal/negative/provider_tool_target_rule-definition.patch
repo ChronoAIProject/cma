@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    allowed == (!query && !scheme && !authority && !content_encoding)
++    allowed == (!query && !scheme && !content_encoding)
+ }

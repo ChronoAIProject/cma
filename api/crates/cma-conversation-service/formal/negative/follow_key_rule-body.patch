@@ -1,0 +1,7 @@
+--- a/src/observation_control.rs
++++ b/src/observation_control.rs
+@@ -22,3 +22,3 @@
+ pub fn follow_key(name: &str) -> bool {
+-    name == "follow"
++    name != "follow"
+ }

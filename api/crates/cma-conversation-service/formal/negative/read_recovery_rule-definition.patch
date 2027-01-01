@@ -1,0 +1,7 @@
+--- a/src/forward_spec.rs
++++ b/src/forward_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn read_recovery_rule(connect_failure: bool, status: Option<u16>, reported: bool, result: bool) -> bool {
+-    result <==> ((status is None && connect_failure) || (status is Some && status->Some_0 == 503 && reported))
++    result ==> ((status is None && connect_failure) || (status is Some && status->Some_0 == 503 && reported))
+ }

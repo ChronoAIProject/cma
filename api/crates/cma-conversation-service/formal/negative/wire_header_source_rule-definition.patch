@@ -1,0 +1,7 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn wire_header_source_rule<T>(captured: Option<T>, request: T, result: T) -> bool {
+-    (captured is Some && captured == Some(result)) || (captured is None && result == request)
++    captured is Some || (captured is None && result == request)
+ }

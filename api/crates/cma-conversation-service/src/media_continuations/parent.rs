@@ -1,4 +1,4 @@
-use super::attestation_policy::{parent_binding_matches, parent_lookup_allowed};
+use super::attestation_policy::{exact_media_binding_grant, parent_lookup_allowed};
 use super::upload_policy::{media_access_failure, MediaAccessFailure, MediaAccessObservation};
 use super::{
     parent_source_is_valid, MediaCaller, MediaContinuations, MediaError as Error, MediaPath,
@@ -11,7 +11,12 @@ use layer2_core::{
     sandbox::agent_io::{external_event_key, AdmittedAgentCommand, AgentCommandEnvelope},
 };
 
+#[cfg(test)]
+#[path = "parent_tests.rs"]
+mod tests;
+
 impl MediaContinuations {
+    // formal: core — Read the original admitted parent and use its exact current binding proof. | media_continuations::attestation_policy::exact_media_binding_grant
     pub(super) async fn parent_for_caller(
         &self,
         caller: &MediaCaller<'_>,
@@ -52,10 +57,10 @@ impl MediaContinuations {
             )
             .await
             .map_err(resource_error)?;
-        let proof = authorized.binding_authority().ok_or(Error::Forbidden)?;
-        if !parent_binding_matches(&path.binding_id, &proof.binding.binding_id) {
-            return Err(Error::Forbidden);
-        }
+        let grant = authorized
+            .binding_authority()
+            .map(|proof| (proof.binding.binding_id.as_str(), proof));
+        let proof = exact_media_binding_grant(&path.binding_id, grant).ok_or(Error::Forbidden)?;
         proof
             .require_command(&parent.receipt.envelope)
             .map_err(|_| Error::Forbidden)?;

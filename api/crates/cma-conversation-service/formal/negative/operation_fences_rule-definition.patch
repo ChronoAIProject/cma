@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules_spec.rs
++++ b/src/operation_commit/rules_spec.rs
+@@ -23,3 +23,3 @@
+         && (admission is None ==> result.settings is None && result.command is None
+-            && result.execution is None && result.trigger is None)
++            && result.execution is None )
+ }

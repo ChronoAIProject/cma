@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn negotiated_read_rule(count: usize, version: Option<&str>, result: bool) -> bool {
+-    result <==> (version is Some && version->Some_0@ == "1"@ && count == 1)
++    count != 0 ==> (result <==> (version is Some && version->Some_0@ == "1"@ && count == 1))
+ }

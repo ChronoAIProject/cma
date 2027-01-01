@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -35,3 +35,3 @@
+     match status {
+-        AgentStatus::Working => RecoveryTurn::ResetWorking(previous_turn),
++        AgentStatus::Working => RecoveryTurn::ResetWorking(None),
+         AgentStatus::Ready => RecoveryTurn::ResetReady,

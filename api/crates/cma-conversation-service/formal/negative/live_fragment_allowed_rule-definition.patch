@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    accepted <==> fragment_agent@ == owner_agent@ && delta_bytes <= 16384
++    accepted ==> fragment_agent@ == owner_agent@ && delta_bytes <= 16384
+ }

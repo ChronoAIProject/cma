@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -166,3 +166,3 @@
+         None => true,
+-        Some(before) => maintenance_member_progress(before, observe_member()),
++        Some(before) => !maintenance_member_progress(before, observe_member()),
+     }

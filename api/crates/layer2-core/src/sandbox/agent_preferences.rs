@@ -2,11 +2,7 @@
 use cma_sandbox_domain::agent_preference_record::valid_title;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentOrigin, AgentTitle,
-    SandboxModelError,
-};
-use crate::{now_rfc3339, AgentId, Caller};
+use super::{Agent, AgentLogKind, AgentOperationError, AgentOrigin, AgentTitle, SandboxModelError};
 
 /// Product-owned managed guidance can be kept separate from the editable owner
 /// prompt without teaching the conversation adapter product-specific text.
@@ -20,7 +16,7 @@ pub trait AgentInstructionPolicy: Send + Sync {
     }
 }
 
-pub(super) struct UnmanagedInstructions;
+pub struct UnmanagedInstructions;
 impl AgentInstructionPolicy for UnmanagedInstructions {
     fn owner_prompt(&self, agent: &Agent) -> String {
         agent.system_prompt().to_owned()
@@ -146,123 +142,6 @@ impl Agent {
             .as_ref()
             .and_then(|settings| settings.system_prompt.as_deref())
             .unwrap_or(&self.profile.content.system_prompt)
-    }
-}
-
-impl AgentOperationService {
-    pub fn with_instruction_policy(
-        &self,
-        policy: std::sync::Arc<dyn AgentInstructionPolicy>,
-    ) -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self {
-            skill_upgrades_enabled: self.skill_upgrades_enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: policy,
-            settings_authority: self.settings_authority.clone(),
-            command_claim: self.command_claim.clone(),
-            execution_authority: self.execution_authority.clone(),
-            trigger_authority: self.trigger_authority.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        })
-    }
-    pub fn owner_system_prompt(&self, agent: &Agent) -> String {
-        self.instruction_policy.owner_prompt(agent)
-    }
-
-    pub async fn system_prompt_supported(&self, agent: &Agent) -> bool {
-        let Ok(target) = super::agent_operation_dispatch::runtime_target(agent) else {
-            return false;
-        };
-        match self.runtimes.resolve(&target).await {
-            Ok(runtime) => runtime.input.system_prompt_supported().await,
-            Err(_) => false,
-        }
-    }
-
-    pub(super) fn validate_preferences_revision(
-        &self,
-        current: &Agent,
-    ) -> Result<(), AgentOperationError> {
-        if self
-            .settings_authority
-            .as_ref()
-            .and_then(|authority| authority.preferences())
-            .is_some_and(|update| {
-                update.expected_revision() != current.conversation.preferences.revision
-            })
-        {
-            return Err(AgentOperationError::PreferencesRevisionMismatch);
-        }
-        Ok(())
-    }
-
-    pub async fn update_preferences(
-        &self,
-        caller: &Caller,
-        id: &AgentId,
-        update: AgentPreferencesUpdate,
-    ) -> Result<Agent, AgentOperationError> {
-        self.require_owner_authority(caller)?;
-        update.validate()?;
-        for _ in 0..super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES {
-            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
-            if current.conversation.preferences.revision != update.expected_revision() {
-                return Err(AgentOperationError::PreferencesRevisionMismatch);
-            }
-            match &update {
-                AgentPreferencesUpdate::SystemPrompt { system_prompt, .. } => {
-                    let mut settings = current.settings();
-                    settings.system_prompt =
-                        Some(self.instruction_policy.compose(&current, system_prompt));
-                    // The private expected preference revision is rechecked on every
-                    // admission retry, including when no resource sharing is composed.
-                    return self
-                        .update_settings_with_revision(
-                            caller,
-                            id,
-                            settings,
-                            update.expected_revision(),
-                        )
-                        .await;
-                }
-                AgentPreferencesUpdate::Title { title, .. } => {
-                    if current.conversation.preferences.title.as_ref() == Some(title) {
-                        return Ok(current);
-                    }
-                    if !current.status.is_live()
-                        || current.conversation.runtime_generation.is_none()
-                    {
-                        return Err(AgentOperationError::StatusConflict {
-                            status: current.status,
-                        });
-                    }
-                    let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
-                    let mut next = current.clone();
-                    next.conversation.preferences.title = Some(title.clone());
-                    next.conversation.preferences.revision =
-                        update.expected_revision().checked_add(1).ok_or_else(|| {
-                            AgentOperationError::Corrupt("preferences revision overflow".into())
-                        })?;
-                    let logs = vec![AgentLogKind::TitleSet {
-                        title: title.clone(),
-                        source: "owner_override".into(),
-                    }];
-                    match self
-                        .commit_admission(&current, next, logs, now_rfc3339(), parent)
-                        .await
-                    {
-                        Ok((agent, _)) => return Ok(agent),
-                        Err(AgentOperationError::Conflict) => continue,
-                        Err(error) => return Err(error),
-                    }
-                }
-            }
-        }
-        Err(AgentOperationError::ConfigurationAdmissionConflict)
     }
 }
 

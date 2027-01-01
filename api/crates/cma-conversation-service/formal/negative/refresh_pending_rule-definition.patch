@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn refresh_pending_rule(settled: u64, requested: u64, result: bool) -> bool {
+-    result <==> requested > settled
++    result ==> requested > settled
+ }

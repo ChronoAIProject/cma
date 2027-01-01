@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn ready_membership_rule(path: &str, ready: bool, result: bool) -> bool {
+-    result <==> (!ready && path@ == "/ready"@)
++    result ==> (!ready && path@ == "/ready"@)
+ }

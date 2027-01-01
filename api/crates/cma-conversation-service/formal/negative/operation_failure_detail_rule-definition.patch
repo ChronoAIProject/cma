@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -21,4 +21,2 @@
+         &&& detail_character_boundary(original, prefix.len() as int)
+-        &&& forall|index: int| prefix.len() < index <= 4096
+-            ==> 128 <= #[trigger] original[index] < 192
+     }

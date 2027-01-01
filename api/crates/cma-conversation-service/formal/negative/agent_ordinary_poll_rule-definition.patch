@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -4,4 +4,4 @@
+     active: usize, limit: usize, polling: bool, queued_interrupt: bool, allowed: bool,
+ ) -> bool {
+-    allowed <==> active < limit && !queued_interrupt && !polling
++    allowed ==> active < limit && !queued_interrupt && !polling
+ }

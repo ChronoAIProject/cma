@@ -1,0 +1,8 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -278,4 +278,4 @@
+         entry += 1;
+     }
+-    true
++    entry > 1
+ }

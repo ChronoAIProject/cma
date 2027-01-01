@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn live_follow_interrupt_rule(exit: LiveExit, interrupt: bool) -> bool {
+-    interrupt <==> exit is CleanRetirement
++    interrupt ==> exit is CleanRetirement
+ }

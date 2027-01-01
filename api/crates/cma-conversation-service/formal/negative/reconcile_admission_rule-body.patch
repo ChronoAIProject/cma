@@ -1,0 +1,5 @@
+--- a/src/reconcile_wake_policy.rs
++++ b/src/reconcile_wake_policy.rs
+@@ -51,1 +51,1 @@
+-    } else if pending == pending_limit
++    } else if pending > pending_limit

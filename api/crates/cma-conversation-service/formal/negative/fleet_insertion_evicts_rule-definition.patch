@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy_spec.rs
++++ b/src/agent_log_fleet_policy_spec.rs
+@@ -12,4 +12,4 @@
+     already_present: bool, count: usize, limit: usize, evict: bool,
+ ) -> bool {
+-    evict <==> count >= limit && !already_present
++    evict ==> count >= limit && !already_present
+ }

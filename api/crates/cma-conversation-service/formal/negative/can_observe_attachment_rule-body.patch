@@ -1,0 +1,7 @@
+--- a/src/capacity.rs
++++ b/src/capacity.rs
+@@ -10,3 +10,3 @@
+ pub fn can_observe_attachment(generation: u64, fence: u64) -> bool {
+-    generation != 0 && fence != 0
++    generation != 0 && fence > 1
+ }

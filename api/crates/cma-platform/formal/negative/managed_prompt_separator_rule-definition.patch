@@ -1,0 +1,7 @@
+--- a/src/managed_prompt_spec.rs
++++ b/src/managed_prompt_spec.rs
+@@ -46,3 +46,3 @@
+     if owner@.len() == 0 {
+-        result@ == ""@
++        true
+     } else {

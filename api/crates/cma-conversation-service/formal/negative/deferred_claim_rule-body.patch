@@ -1,0 +1,7 @@
+--- a/src/claimed_service_rules/rules.rs
++++ b/src/claimed_service_rules/rules.rs
+@@ -93,3 +93,3 @@
+     if checked.is_err() {
+-        return Err(DeferredClaimRefusal::Corrupt);
++        return Err(DeferredClaimRefusal::Conflict);
+     }

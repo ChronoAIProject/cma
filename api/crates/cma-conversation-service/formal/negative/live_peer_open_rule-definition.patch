@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -123,5 +123,5 @@
+     match open {
+         LivePeerOpen::Response(received) => observed matches Ok(Ok(original)) && received == original,
+-        LivePeerOpen::Transport => observed matches Ok(Err(_)),
++        LivePeerOpen::Transport => (observed matches Ok(Err(_))) || observed is Err,
+         LivePeerOpen::Timeout => observed is Err,
+     }

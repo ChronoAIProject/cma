@@ -8,37 +8,10 @@ use std::{
     },
 };
 
-#[path = "model_credit_test_authority.rs"]
-mod authority;
-
-pub(in crate::sandbox) use authority::{BeginReply, Ledger};
+pub(in crate::sandbox) use super::test_support::{credential, payer, units, BeginReply, Ledger};
 
 #[path = "model_credit_dispatch_tests.rs"]
 mod dispatch;
-
-pub(in crate::sandbox) fn units(value: u64) -> NonZeroU64 {
-    NonZeroU64::new(value).unwrap()
-}
-
-pub(in crate::sandbox) fn payer(selected: CredentialBinding) -> PayerBinding {
-    let name = match selected.source {
-        CredentialSource::Managed => "managed",
-        CredentialSource::Own => "own",
-    };
-    PayerBinding {
-        credential: selected,
-        payer: name.into(),
-        pool: "shared-pool".into(),
-    }
-}
-
-pub(in crate::sandbox) fn credential(source: CredentialSource) -> CredentialBinding {
-    CredentialBinding {
-        source,
-        generation: units(1),
-        route: "synthetic-model".into(),
-    }
-}
 
 #[derive(Default)]
 struct Gateway {

@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -17,3 +17,3 @@
+         Err(error) => observed == ObservedSettlementError::Other(error)
+-            || origin is FirstMessage && observed == ObservedSettlementError::LogCapacity(error),
++            || observed == ObservedSettlementError::LogCapacity(error),
+     }

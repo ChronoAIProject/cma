@@ -1,0 +1,7 @@
+--- a/src/claimed_service_rules/rules_spec.rs
++++ b/src/claimed_service_rules/rules_spec.rs
+@@ -22,3 +22,3 @@
+     match result {
+-        ClaimAdmission::Execute(claim) => checked == Ok(claim) && dispatch is None,
++        ClaimAdmission::Execute(claim) => checked == Ok(claim),
+         ClaimAdmission::Conflict => checked is Err || dispatch is Some,

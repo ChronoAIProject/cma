@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn drain_path_rule(path: &str, result: bool) -> bool {
+-    result <==> (path@ == "/internal/agent-manager/v1/drain"@)
++    result ==> (path@ == "/internal/agent-manager/v1/drain"@)
+ }

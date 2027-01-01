@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -15,4 +15,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures agent_ordinary_wake_rule(poll, dedicated, queued, allowed)))]
+ pub fn agent_ordinary_wake(poll: bool, dedicated: bool, queued: usize) -> bool {
+-    poll && (!dedicated || queued == 0)
++    poll && (!dedicated || queued <= 1)
+ }

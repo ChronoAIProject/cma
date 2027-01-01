@@ -1,0 +1,7 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn preview_reuse_rule(proof_count: usize, result: bool) -> bool {
+-    result <==> proof_count == 0
++    result ==> proof_count == 0
+ }

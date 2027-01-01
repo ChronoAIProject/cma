@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -28,3 +28,3 @@
+                 && expected.holder == observed.holder
+-                && expected.fence == observed.fence
++                && expected.fence <= observed.fence
+         }

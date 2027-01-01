@@ -1,0 +1,6 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -94,3 +94,2 @@
+         && queued_message_fence_valid(state, fence_at.is_some())
+-        && !matches!(fence_at, Some(None))
+ }

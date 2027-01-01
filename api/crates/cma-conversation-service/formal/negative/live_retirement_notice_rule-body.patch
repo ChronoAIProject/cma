@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -166,3 +166,3 @@
+ pub fn live_retirement_notice(enabled: bool, exit: LiveExit) -> bool {
+-    enabled && matches!(exit, LiveExit::CleanRetirement)
++    matches!(exit, LiveExit::CleanRetirement)
+ }

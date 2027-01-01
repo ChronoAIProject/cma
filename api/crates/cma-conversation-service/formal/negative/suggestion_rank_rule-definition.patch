@@ -1,0 +1,7 @@
+--- a/src/suggestion_generation/rules_spec.rs
++++ b/src/suggestion_generation/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn suggestion_rank_rule(position: usize, result: u32) -> bool {
+-    result as int == position as int % 4294967296int
++    position != 0 ==> result as int == position as int % 4294967296int
+ }

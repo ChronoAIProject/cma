@@ -3,6 +3,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod checkpoint;
+pub mod command_preparation_error;
+pub mod command_readiness;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -73,3 +75,5 @@ pub fn checkpoint_turn_completion(
     };
     Some((gap_failed, answer))
 }
+
+pub mod queued_dispatch_recovery;

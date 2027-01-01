@@ -9,7 +9,7 @@ use crate::resource_access::{
 };
 use crate::{AgentId, Caller, Capability};
 
-use super::{AgentOperationError, AgentOperationService, AgentSettings};
+use super::{AgentOperationError, AgentSettings};
 
 #[derive(Clone)]
 pub struct AgentSettingsAuthorization {
@@ -129,18 +129,68 @@ impl ResourceAccessService {
 }
 
 impl AgentSettingsAuthorization {
-    pub(super) fn preferences(&self) -> Option<&super::AgentPreferencesUpdate> {
-        self.fence.preferences.as_ref()
+    #[doc(hidden)]
+    pub fn expected_preferences_revision(&self) -> Option<u64> {
+        self.fence
+            .preferences
+            .as_ref()
+            .map(super::AgentPreferencesUpdate::expected_revision)
     }
 
-    pub(super) fn caller(&self) -> &Caller {
+    #[doc(hidden)]
+    pub fn settings_request(&self) -> Result<(&AgentId, &AgentSettings), AgentOperationError> {
+        self.fence.require_current().map_err(operation_error)?;
+        let ResourceTarget::Agent { agent_id } = &self.fence.target else {
+            return Err(AgentOperationError::Forbidden);
+        };
+        Ok((agent_id, &self.fence.settings))
+    }
+
+    #[doc(hidden)]
+    pub fn preferences_request(
+        &self,
+        instruction_policy: &dyn super::AgentInstructionPolicy,
+    ) -> Result<(&AgentId, super::AgentPreferencesUpdate, Self), AgentOperationError> {
+        self.fence.require_current().map_err(operation_error)?;
+        let ResourceTarget::Agent { agent_id } = &self.fence.target else {
+            return Err(AgentOperationError::Forbidden);
+        };
+        let update = self
+            .fence
+            .preferences
+            .clone()
+            .ok_or(AgentOperationError::Forbidden)?;
+        let mut authority = self.clone();
+        if let super::AgentPreferencesUpdate::SystemPrompt { system_prompt, .. } = &update {
+            let agent = authority
+                .fence
+                .authorized
+                .snapshot
+                .lineage
+                .agent
+                .as_ref()
+                .ok_or(AgentOperationError::NotFound)?;
+            let mut fence = AgentSettingsFence {
+                authorized: authority.fence.authorized.clone(),
+                target: authority.fence.target.clone(),
+                settings: authority.fence.settings.clone(),
+                preferences: authority.fence.preferences.clone(),
+                deadline: authority.fence.deadline,
+            };
+            fence.settings.system_prompt = Some(instruction_policy.compose(agent, system_prompt));
+            authority.fence = Arc::new(fence);
+        }
+        Ok((agent_id, update, authority))
+    }
+
+    pub fn caller(&self) -> &Caller {
         &self.caller
     }
-    pub(super) fn fence(&self) -> Arc<AgentSettingsFence> {
+    pub fn fence(&self) -> Arc<AgentSettingsFence> {
         self.fence.clone()
     }
 
-    pub(super) async fn current_snapshot(
+    pub async fn current_snapshot(
         &self,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         self.fence.require_current()?;
@@ -219,97 +269,6 @@ impl AgentSettingsFence {
             return Err(super::store::SandboxStoreError::Conflict);
         }
         Ok(())
-    }
-}
-
-impl AgentOperationService {
-    /// Preserve the real caller and the existing durable Configure intent;
-    /// recheck the same share before admission and at the ordered runtime write.
-    pub async fn update_settings_authorized(
-        &self,
-        authority: &AgentSettingsAuthorization,
-    ) -> Result<super::Agent, AgentOperationError> {
-        authority.fence.require_current().map_err(operation_error)?;
-        let ResourceTarget::Agent { agent_id } = &authority.fence.target else {
-            return Err(AgentOperationError::Forbidden);
-        };
-        let service = Self {
-            settings_authority: Some(authority.clone()),
-            command_claim: None,
-            execution_authority: None,
-            trigger_authority: None,
-            skill_upgrades_enabled: self.skill_upgrades_enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: self.instruction_policy.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        };
-        service
-            .update_settings(
-                &authority.caller,
-                agent_id,
-                authority.fence.settings.clone(),
-            )
-            .await
-    }
-}
-
-impl AgentOperationService {
-    pub async fn update_preferences_authorized(
-        &self,
-        authority: &AgentSettingsAuthorization,
-    ) -> Result<super::Agent, AgentOperationError> {
-        authority.fence.require_current().map_err(operation_error)?;
-        let crate::resource_access::ResourceTarget::Agent { agent_id } = &authority.fence.target
-        else {
-            return Err(AgentOperationError::Forbidden);
-        };
-        let update = authority
-            .fence
-            .preferences
-            .clone()
-            .ok_or(AgentOperationError::Forbidden)?;
-        let mut authority = authority.clone();
-        if let super::AgentPreferencesUpdate::SystemPrompt { system_prompt, .. } = &update {
-            let agent = authority
-                .fence
-                .authorized
-                .snapshot
-                .lineage
-                .agent
-                .as_ref()
-                .ok_or(AgentOperationError::NotFound)?;
-            let mut fence = AgentSettingsFence {
-                authorized: authority.fence.authorized.clone(),
-                target: authority.fence.target.clone(),
-                settings: authority.fence.settings.clone(),
-                preferences: authority.fence.preferences.clone(),
-                deadline: authority.fence.deadline,
-            };
-            fence.settings.system_prompt =
-                Some(self.instruction_policy.compose(agent, system_prompt));
-            authority.fence = Arc::new(fence);
-        }
-        let service = Self {
-            settings_authority: Some(authority.clone()),
-            command_claim: None,
-            execution_authority: None,
-            trigger_authority: None,
-            skill_upgrades_enabled: self.skill_upgrades_enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: self.instruction_policy.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        };
-        service
-            .update_preferences(&authority.caller, agent_id, update)
-            .await
     }
 }
 

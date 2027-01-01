@@ -1,0 +1,5 @@
+--- a/src/poke_inbound_policy_spec.rs
++++ b/src/poke_inbound_policy_spec.rs
+@@ -12,1 +12,1 @@
+-    valid <==> bucket < count
++    valid ==> bucket < count

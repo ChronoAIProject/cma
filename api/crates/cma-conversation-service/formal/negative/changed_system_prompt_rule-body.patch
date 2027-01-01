@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -148,3 +148,3 @@
+     match (current, requested) {
+-        (None, None) => false,
++        (None, None) => true,
+         (Some(current), Some(requested)) => current != requested,

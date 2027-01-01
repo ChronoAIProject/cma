@@ -7,8 +7,8 @@ use vstd::prelude::*;
 include!("protocol_spec.rs");
 
 use super::artifact_policy::{
-    artifact_syntax_valid, attachment_path_is_valid, derived_text_action, supplement_label,
-    ArtifactSyntax, DerivedTextAction,
+    artifact_syntax_valid, attachment_path_is_valid, derived_text_action, render_supplement,
+    ArtifactSyntax, DerivedTextAction, SupplementRender,
 };
 use super::continuation_policy::{matches_original_artifact, OriginalFile, StoredArtifact};
 use super::upload_policy::upload_digest_matches;
@@ -36,8 +36,25 @@ impl MediaContinuationKind {
     }
 }
 
+// Rule — Serialize the exact historical ordinal and tag for the public media continuation kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(form => ensures media_continuation_kind_wire_rule(kind, form)))]
+pub fn media_continuation_kind_wire(kind: MediaContinuationKind) -> (u32, &'static str) {
+    (kind as u32, kind.as_str())
+}
+
+// Rule — Decode only the three historical media continuation ordinals.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures media_continuation_kind_from_ordinal_rule(ordinal, kind)))]
+pub fn media_continuation_kind_from_ordinal(ordinal: u32) -> Option<MediaContinuationKind> {
+    match ordinal {
+        0 => Some(MediaContinuationKind::Original),
+        1 => Some(MediaContinuationKind::Transcript),
+        2 => Some(MediaContinuationKind::TextExcerpt),
+        _ => None,
+    }
+}
+
 mod kind_wire {
-    use super::MediaContinuationKind;
+    use super::{media_continuation_kind_from_ordinal, media_continuation_kind_wire, MediaContinuationKind};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Deserialize)]
@@ -49,22 +66,19 @@ mod kind_wire {
     }
 
     impl Serialize for MediaContinuationKind {
+        // formal: core — Serialize the original Serde unit variant using the exact tag and historical ordinal. | media_continuations::protocol::media_continuation_kind_wire
         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_unit_variant("MediaContinuationKind", *self as u32, self.as_str())
+            let (ordinal, tag) = media_continuation_kind_wire(*self);
+            serializer.serialize_unit_variant("MediaContinuationKind", ordinal, tag)
         }
     }
 
     impl<'de> Deserialize<'de> for MediaContinuationKind {
-        // Serde's generic Deserializer owns the wire parsing and errors. The
-        // exhaustive projection carries each decoded variant to its namesake.
+        // formal: core — Retain the original derived Serde reader and project its exact ordinal to the public kind. | media_continuations::protocol::media_continuation_kind_from_ordinal
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            Ok(
-                match MediaContinuationKindWire::deserialize(deserializer)? {
-                    MediaContinuationKindWire::Original => Self::Original,
-                    MediaContinuationKindWire::Transcript => Self::Transcript,
-                    MediaContinuationKindWire::TextExcerpt => Self::TextExcerpt,
-                },
-            )
+            let stored = MediaContinuationKindWire::deserialize(deserializer)?;
+            media_continuation_kind_from_ordinal(stored as u32)
+                .ok_or_else(|| serde::de::Error::custom("unknown media continuation kind ordinal"))
         }
     }
 }
@@ -134,6 +148,7 @@ impl MediaArtifactClaim {
         }
     }
 
+    // formal: no decision — Set the Original fields to the retained source digest and clear derived evidence.
     pub fn original(&self) -> Self {
         Self {
             kind: MediaContinuationKind::Original,
@@ -168,6 +183,7 @@ impl MediaArtifactClaim {
 
 /// Both services render this exact input after a successful original-file
 /// receipt. Manager supplies the path from its own durable verified receipt.
+// formal: core — Validate the original source and render the exact labels, path, file facts and derived text. | media_continuations::artifact_policy::render_supplement
 pub fn supplement_text(
     artifact: &MediaArtifactClaim,
     path: &str,
@@ -177,15 +193,19 @@ pub fn supplement_text(
     if !attachment_path_is_valid(path.as_bytes()) {
         return Err(MediaError::Invalid);
     }
-    let mut text = format!(
-        "Attachment available: {}\nPath: {}\nMedia type: {}\nSize: {} bytes\nSource SHA-256: {}",
-        artifact.name, path, artifact.media_type, artifact.size_bytes, artifact.source_sha256
-    );
-    text.push_str(supplement_label(artifact.kind));
-    text.push_str(derived_text);
-    Ok(text)
+    let size = artifact.size_bytes.to_string();
+    Ok(render_supplement(SupplementRender {
+        kind: artifact.kind,
+        name: &artifact.name,
+        path,
+        media_type: &artifact.media_type,
+        size: &size,
+        source_digest: &artifact.source_sha256,
+        derived_text,
+    }))
 }
 
+// formal: no decision — Use Ring SHA-256 on the supplied bytes and format every output byte in lowercase hexadecimal.
 pub fn sha256(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
@@ -196,20 +216,5 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 /// Digest the complete original retained Activity without dropping any fields.
 pub fn activity_digest(value: serde_json::Value) -> String {
-    fn sort(value: serde_json::Value) -> serde_json::Value {
-        match value {
-            serde_json::Value::Object(object) => {
-                let sorted = object
-                    .into_iter()
-                    .map(|(key, value)| (key, sort(value)))
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                serde_json::Value::Object(sorted.into_iter().collect())
-            }
-            serde_json::Value::Array(values) => {
-                serde_json::Value::Array(values.into_iter().map(sort).collect())
-            }
-            other => other,
-        }
-    }
-    sha256(&serde_json::to_vec(&sort(value)).expect("JSON serialization"))
+    cma_types::content_digest(&value).expect("JSON serialization")
 }

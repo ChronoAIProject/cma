@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -8,4 +8,4 @@
+
+ pub open spec fn maintenance_resume_owner_rule(previous: Refusal, resume: bool) -> bool {
+-    resume <==> previous is OwnerMissing
++    resume ==> previous is OwnerMissing
+ }

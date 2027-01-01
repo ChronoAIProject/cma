@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -384,3 +384,3 @@
+ pub fn refresh_preflight(settled: u64, requested: u64, idle: bool) -> bool {
+-    refresh_pending(settled, requested) && idle
++    refresh_pending(settled, requested) || idle
+ }

@@ -40,14 +40,14 @@ pub struct AgentTurnFunding {
 }
 
 #[derive(Clone)]
-pub(in crate::sandbox) struct FundedAgentMessage {
+pub struct FundedAgentMessage {
     phase: PhaseId,
     identity: FundedCommandIdentity,
     command: AgentCommand,
 }
 
 impl FundedAgentMessage {
-    pub(in crate::sandbox) fn admitted(
+    pub fn admitted(
         command: &AdmittedAgentCommand,
     ) -> Result<Self, FundingError> {
         let effective = command
@@ -171,7 +171,7 @@ impl AgentTurnFunding {
         self.authority.pending_commands(page).await
     }
 
-    pub(in crate::sandbox) async fn check_message(
+    pub async fn check_message(
         &self,
         message: &FundedAgentMessage,
         agent: &Agent,
@@ -198,7 +198,7 @@ impl AgentTurnFunding {
         Ok(held)
     }
 
-    pub(in crate::sandbox) async fn dispatch_message(
+    pub async fn dispatch_message(
         &self,
         message: &FundedAgentMessage,
         agent: &Agent,
@@ -219,7 +219,7 @@ impl AgentTurnFunding {
     /// A local dispatch error does not prove that another dispatcher never began.
     /// Retire Reserved with the same CAS as begin, or return an already final result.
     // formal: open — Read and settle the exact checkpoint through ReservationAuthority CAS. | funding_phase::failed_dispatch_plan
-    pub(in crate::sandbox) async fn resolve_failed_dispatch(
+    pub async fn resolve_failed_dispatch(
         &self,
         message: &FundedAgentMessage,
     ) -> Result<Effect, FundingError> {

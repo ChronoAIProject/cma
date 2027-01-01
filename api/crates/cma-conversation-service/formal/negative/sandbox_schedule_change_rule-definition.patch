@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules_spec.rs
++++ b/src/sandbox_scheduler_rules_spec.rs
+@@ -42,4 +42,4 @@
+
+ pub open spec fn sandbox_schedule_change_rule(observed: Option<bool>, keeps_running: bool) -> bool {
+-    keeps_running <==> observed == Some(false)
++    keeps_running ==> observed == Some(false)
+ }

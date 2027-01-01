@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -20,3 +20,3 @@
+     match origin {
+-        Some(origin) => RefreshSource::Transport(origin),
++        Some(_) => RefreshSource::Context,
+         None => RefreshSource::Context,

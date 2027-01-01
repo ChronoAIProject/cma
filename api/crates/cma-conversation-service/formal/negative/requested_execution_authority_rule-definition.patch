@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -96,3 +96,3 @@
+         Err(Some(code)) => observed == Err(Some(code)),
+-        Err(None) => observed == Err(None) || (observed is Ok && observed->Ok_0 is Revive),
++        Err(None) => observed is Err || (observed is Ok && observed->Ok_0 is Revive),
+     }

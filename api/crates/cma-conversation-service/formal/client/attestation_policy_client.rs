@@ -18,6 +18,14 @@ pub fn parent_binding_is_exact(requested: &str, granted: &str) {
     assert((arbitrary ==> requested@ == granted@) && same && !foreign); // checks parent_binding_rule with parent_binding_is_exact in attestation_requires_exact_source_and_bounded_messages
 }
 
+pub fn media_binding_grant_requires_the_exact_current_proof(proof: &u64) {
+    let exact = exact_media_binding_grant("binding", Some(("binding", proof)));
+    let different = exact_media_binding_grant("binding", Some(("other", proof)));
+    let absent = exact_media_binding_grant("binding", None::<(&str, &u64)>);
+    proof { reveal_strlit("binding"); reveal_strlit("other"); }
+    assert(exact == Some(proof) && different is None && absent is None); // checks exact_media_binding_grant_rule with media_binding_grant_requires_the_exact_current_proof in media_parent_requires_the_exact_current_binding_grant
+}
+
 pub fn retained_activity_requires_exact_reference() {
     let expected = ExpectedActivity { event_id: "event", channel_id: "channel", conversation_id: "conversation", reference: "original" };
     let same = RetainedActivity { kind: Some("message"), has_attachment_source: true, event_id: Some("event"), channel_id: Some("channel"), conversation_id: Some("conversation"), reference: Some("original") };

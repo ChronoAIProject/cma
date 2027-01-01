@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn event_mime_rule(status: u16, media: Option<&str>, result: bool) -> bool {
+-    result <==> (media is Some && media->Some_0@ == "text/event-stream"@ && 200 <= status < 300)
++    result ==> (media is Some && media->Some_0@ == "text/event-stream"@ && 200 <= status < 300)
+ }

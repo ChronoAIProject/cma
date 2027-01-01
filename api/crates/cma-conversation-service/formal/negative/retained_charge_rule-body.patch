@@ -1,0 +1,7 @@
+--- a/src/body_intake.rs
++++ b/src/body_intake.rs
+@@ -33,3 +33,3 @@
+ pub fn retained_charge(reserved: usize, observed: usize) -> Option<usize> {
+-    if observed > reserved {
++    if observed >= reserved {
+         None

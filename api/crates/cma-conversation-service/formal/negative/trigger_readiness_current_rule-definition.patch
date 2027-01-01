@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn trigger_readiness_current_rule(remaining: Option<u128>, result: bool) -> bool {
+-    result <==> remaining is Some && remaining->Some_0 != 0
++    result ==> remaining is Some && remaining->Some_0 != 0
+ }

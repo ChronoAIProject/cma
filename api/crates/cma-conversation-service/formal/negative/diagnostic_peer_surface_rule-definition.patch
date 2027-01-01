@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn diagnostic_peer_surface_rule<T>(surface: &DiagnosticSurface<T>, peer: bool) -> bool {
+-    peer <==> surface is PeerLive || surface is PeerControl
++    peer ==> surface is PeerLive || surface is PeerControl
+ }

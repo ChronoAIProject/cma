@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -43,3 +43,3 @@
+ pub fn head_status(status: u16) -> bool {
+-    status < 100 || status >= 200
++    status < 100 || status > 200
+ }

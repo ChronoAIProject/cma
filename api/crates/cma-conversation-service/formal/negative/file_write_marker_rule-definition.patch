@@ -1,0 +1,7 @@
+--- a/src/file_write_spec.rs
++++ b/src/file_write_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn file_write_marker_rule<T>(tag: T, result: (&str, T)) -> bool {
+-    result.0@ == "x-cma-file-write-not-entered"@ && result.1 == tag
++    result.1 == tag
+ }

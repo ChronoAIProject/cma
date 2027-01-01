@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -172,3 +172,3 @@
+ pub open spec fn interrupt_status_rule(status: AgentStatus, result: Option<AgentStatus>) -> bool {
+-    if status is WaitingApproval { result == Some(AgentStatus::Working) } else { result is None }
++    if status is WaitingApproval { result is Some } else { result is None }
+ }

@@ -1,0 +1,9 @@
+--- a/src/operation_queue/rules.rs
++++ b/src/operation_queue/rules.rs
+@@ -196,5 +196,5 @@
+ pub fn queue_sequences(previous: u64) -> Result<(u64, u64), QueueSequenceError> {
+     let operation = operation_last_sequence(previous, 1).ok_or(QueueSequenceError::OperationOverflow)?;
+-    let turn = operation_last_sequence(operation, 1).ok_or(QueueSequenceError::TurnOverflow)?;
++    let turn = operation_last_sequence(operation, 1).ok_or(QueueSequenceError::OperationOverflow)?;
+     Ok((operation, turn))
+ }

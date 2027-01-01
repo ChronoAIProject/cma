@@ -1,0 +1,7 @@
+--- a/src/command_failure_code.rs
++++ b/src/command_failure_code.rs
+@@ -168,3 +168,3 @@
+         14 => Some(CommandFailureCode::PlatformBudgetExhausted),
+-        15 => Some(CommandFailureCode::SessionCapacityUnavailable),
++        15 => None,
+         _ => None,

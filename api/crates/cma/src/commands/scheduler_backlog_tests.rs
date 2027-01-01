@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test(start_paused = true)]
 async fn coalesced_progress_does_not_block_a_stop_terminal_or_retry_after_abort() {
     let probe = Arc::new(Probe::default());
-    let mut work = ScheduledWork::new(probe.clone(), 8, true);
+    let mut work = scheduled_work(probe.clone(), 8, true);
     let id = probe.put("cmd_stream", Behavior::Complete);
     let mut message = ScheduledAgentCommand {
         id: id.clone(),
@@ -21,17 +21,17 @@ async fn coalesced_progress_does_not_block_a_stop_terminal_or_retry_after_abort(
         streaming_progress: false,
         ..message.clone()
     };
-    work.reconciliation.succeeded(&id, Instant::now());
+    work.reconciliation().succeeded(&id, Instant::now());
     work.enqueue(vec![message.clone(), stop.clone()]);
-    assert_eq!(work.queued.len(), 1);
-    assert_eq!(work.queued.pop_front().unwrap().id, stop.id);
+    assert_eq!(work.queued().len(), 1);
+    assert_eq!(work.take_queued_front().unwrap().id, stop.id);
     message.streaming_progress = false;
     work.enqueue(vec![message.clone()]);
-    assert_eq!(work.queued.pop_front().unwrap().id, id);
-    work.reconciliation.failed(&id, Instant::now());
+    assert_eq!(work.take_queued_front().unwrap().id, id);
+    work.reconciliation().failed(&id, Instant::now());
     message.streaming_progress = true;
     work.enqueue(vec![message]);
-    assert_eq!(work.queued.pop_front().unwrap().id, id);
+    assert_eq!(work.take_queued_front().unwrap().id, id);
 }
 
 #[tokio::test(start_paused = true)]
@@ -41,7 +41,7 @@ async fn a_burst_of_stops_does_not_wait_behind_slow_messages_or_the_first_stop()
     for n in 0..8 {
         probe.put(&format!("message-{n}"), Behavior::Wait(held.clone()));
     }
-    let mut work = ScheduledWork::new(probe.clone(), 8, false);
+    let mut work = scheduled_work(probe.clone(), 8, false);
     let page = PageRequest {
         limit: PAGE_SIZE,
         cursor: None,
@@ -64,9 +64,9 @@ async fn a_burst_of_stops_does_not_wait_behind_slow_messages_or_the_first_stop()
         assert_eq!(probe.count(id), usize::from(n < 4), "{id}");
     }
     assert_eq!(probe.peak.load(Ordering::SeqCst), 11);
-    assert_eq!(work.queued.len(), 7);
+    assert_eq!(work.queued().len(), 7);
     held.notify_waiters();
-    while let Some(result) = work.tasks.join_next_with_id().await {
+    while let Some(result) = work.joined().await {
         work.completed(result);
     }
 }
@@ -79,7 +79,7 @@ async fn one_hundred_commands_share_available_slots_and_keep_fifo_within_each_cl
 
 async fn fill_backlog(ordinary: usize, interrupts: usize) {
     let probe = Arc::new(Probe::default());
-    let mut work = ScheduledWork::new(probe.clone(), 8, false);
+    let mut work = scheduled_work(probe.clone(), 8, false);
     let mut items = Vec::new();
     for i in 0..ordinary + interrupts {
         let id = probe.put(&format!("cmd_{i:03}"), Behavior::Complete);
@@ -96,15 +96,15 @@ async fn fill_backlog(ordinary: usize, interrupts: usize) {
     let controls: BTreeSet<_> = items[ordinary..].iter().map(|row| row.id.clone()).collect();
     work.enqueue(items.clone());
     work.fill_slots();
-    let first = work.in_flight.intersection(&controls).count();
+    let first = work.in_flight().intersection(&controls).count();
     eprintln!(
         "ordinary={ordinary} interrupts={interrupts} first_wave={} first_wave_interrupts={first}",
-        work.in_flight.len()
+        work.in_flight().len()
     );
-    assert_eq!(work.in_flight.len(), 8);
+    assert_eq!(work.in_flight().len(), 8);
     assert_eq!(first, if ordinary == 0 { 8 } else { 4 });
     assert_eq!(
-        work.in_flight
+        work.in_flight()
             .intersection(&controls)
             .cloned()
             .collect::<Vec<_>>(),
@@ -113,7 +113,7 @@ async fn fill_backlog(ordinary: usize, interrupts: usize) {
             .map(|item| item.id.clone())
             .collect::<Vec<_>>()
     );
-    while let Some(result) = work.tasks.join_next_with_id().await {
+    while let Some(result) = work.joined().await {
         work.completed(result);
         work.fill_slots();
     }
@@ -122,8 +122,7 @@ async fn fill_backlog(ordinary: usize, interrupts: usize) {
 
 impl CommandScheduler {
     pub(crate) async fn assert_single_backlog_discovery(self, owned: bool) {
-        let mut work = ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing);
-        work.pickup = self.pickup;
+        let mut work = self.into_work();
         work.enqueue(vec![ScheduledAgentCommand {
             id: AgentCommandId("already_queued".into()),
             interrupt: false,
@@ -135,7 +134,7 @@ impl CommandScheduler {
         }]);
         assert!(!work.can_wake());
         work.tick(true).await;
-        let result = work.tasks.join_next_with_id().await.unwrap();
+        let result = work.joined().await.unwrap();
         if owned {
             assert!(matches!(&result, Ok((_, Ok(TaskOutput::Controls(_, _))))));
         } else {
@@ -145,6 +144,6 @@ impl CommandScheduler {
             ));
         }
         work.completed(result);
-        assert!(work.tasks.is_empty());
+        assert!(!work.has_tasks());
     }
 }

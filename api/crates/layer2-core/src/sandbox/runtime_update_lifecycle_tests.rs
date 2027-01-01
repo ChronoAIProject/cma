@@ -1,16 +1,11 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::NOW;
+pub(super) use super::runtime_update_test_support::image;
 use super::runtime_update_test_support::native;
 use super::*;
 
 const HOLDER: &str = "runtime-update-test";
 
-pub(super) fn image(digit: char) -> String {
-    format!(
-        "registry.example/runtime@sha256:{}",
-        digit.to_string().repeat(64)
-    )
-}
 
 pub(super) fn successor(sandbox: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
     let at_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;

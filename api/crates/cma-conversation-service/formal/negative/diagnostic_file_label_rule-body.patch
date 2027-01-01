@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -188,3 +188,3 @@
+     if matches!(surface, DiagnosticSurface::FileRead) {
+-        "read"
++        "write"
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/capacity_spec.rs
++++ b/src/capacity_spec.rs
+@@ -13,3 +13,3 @@
+         && entry->Some_0.1 == generation && entry->Some_0.2 == fence;
+-    result <==> exact && entry->Some_0.3 && !entry->Some_0.4
++    result ==> exact && entry->Some_0.3 && !entry->Some_0.4
+ }

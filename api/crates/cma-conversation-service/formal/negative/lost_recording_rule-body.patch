@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -136,3 +136,3 @@
+         && watermark.2 == expected.2
+-        && watermark.0 == Some(expected.0)
++        && watermark.0 != Some(expected.0)
+ }

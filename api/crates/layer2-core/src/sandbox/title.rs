@@ -285,7 +285,7 @@ pub struct AgentTitleGenerationRequest {
 }
 
 impl AgentTitleGenerationRequest {
-    pub(crate) fn new(
+    pub fn new(
         context: &AgentTitleGenerationContext,
         transcript: &AgentTitleTranscript,
     ) -> Self {

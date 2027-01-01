@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -58,3 +58,3 @@
+ pub fn preview_size(bytes: usize) -> bool {
+-    bytes <= MAX_HEADER_BYTES
++    bytes < MAX_HEADER_BYTES
+ }

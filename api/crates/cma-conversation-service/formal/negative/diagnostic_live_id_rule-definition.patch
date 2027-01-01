@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -64,3 +64,3 @@
+     match id {
+-        Some(selected) => surface matches DiagnosticSurface::PeerLive(stored) && selected == stored,
++        Some(_) => surface is PeerLive,
+         None => !(surface is PeerLive),

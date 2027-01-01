@@ -1,0 +1,7 @@
+--- a/src/call_failure.rs
++++ b/src/call_failure.rs
+@@ -28,3 +28,3 @@
+     } else if code == "runtime_stream_capacity_exhausted" {
+-        RemoteFailure::Runtime(CapacityKind::Stream)
++        RemoteFailure::Runtime(CapacityKind::Request)
+     } else if code == "runtime_request_capacity_exhausted" {

@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -201,2 +201,2 @@
+-        UploadAuthorityFailure::CustodyRefused => UploadAuthorityRoute::Forbidden,
++        UploadAuthorityFailure::CustodyRefused => UploadAuthorityRoute::Unavailable,
+         UploadAuthorityFailure::Resource(error) => UploadAuthorityRoute::Resource(error),

@@ -1,0 +1,7 @@
+--- a/src/cohort_preparation_rules_spec.rs
++++ b/src/cohort_preparation_rules_spec.rs
+@@ -67,3 +67,3 @@
+         Err(PreparationError::Failed(message)) =>
+-            !(observed matches Ok((_, true))) && *message == "preparation semantic checkpoint unavailable",
++            !(observed matches Ok((_, true))) ,
+         Err(PreparationError::AgentMissing) => false,

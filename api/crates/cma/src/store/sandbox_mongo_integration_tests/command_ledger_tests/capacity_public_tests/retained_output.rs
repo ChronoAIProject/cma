@@ -4,7 +4,8 @@ mod measurement;
 use crate::store::agent_log_integrity::STOP_AGENT_LOG_BYTES;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_to;
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
-use layer2_core::sandbox::{AgentConversationError, AgentOperationService, AgentService};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{AgentConversationError, AgentService};
 use measurement::{Counts, Meter};
 
 struct NoWrites;

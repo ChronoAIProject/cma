@@ -1,0 +1,7 @@
+--- a/src/file_read.rs
++++ b/src/file_read.rs
+@@ -10,3 +10,3 @@
+ pub fn read_route(method: &str, operation: Option<&str>) -> bool {
+-    if method != "GET" && method != "HEAD" {
++    if method != "GET" && method == "HEAD" {
+         return false;

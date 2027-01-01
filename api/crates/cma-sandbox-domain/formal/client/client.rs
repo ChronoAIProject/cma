@@ -1,6 +1,13 @@
+mod agent_settings_validation_client;
+mod agent_input_idle_client;
+mod first_message_shape_client;
+mod queued_message_equality_client;
+include!("queued_message_client.rs");
+mod agent_operation_delivery_client;
 mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
+mod mounted_file_runtime_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
@@ -9,6 +16,7 @@ include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
+include!("credential_prerequisite_error_client.rs");
 include!("home_backup_client.rs");
 include!("key_expiry_client.rs");
 include!("lease_client.rs");
@@ -205,3 +213,8 @@ pub fn check_destructive_admission() {
 }
 
 include!("pause_client.rs");
+mod agent_records_client;
+mod budget_error_client;
+mod command_failure_code_client;
+mod agent_work_authority_client;
+mod agent_operation_admission_client;

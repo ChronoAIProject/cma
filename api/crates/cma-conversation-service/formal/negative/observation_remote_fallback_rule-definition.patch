@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -58,5 +58,5 @@
+ pub open spec fn observation_remote_fallback_rule(snapshot: bool, control: bool, fallback: ObservationFallback) -> bool {
+     match fallback {
+-        ObservationFallback::Snapshot => snapshot,
++        ObservationFallback::Snapshot => snapshot || control,
+         ObservationFallback::Control => !snapshot && control,
+         ObservationFallback::None => !snapshot && !control,

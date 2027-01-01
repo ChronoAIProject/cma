@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -92,3 +92,3 @@
+         AdapterReply::Unsupported(detail)
+-            if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) =>
++            if matches!(input, WriterInput::Configure) =>
+         {

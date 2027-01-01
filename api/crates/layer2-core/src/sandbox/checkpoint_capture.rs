@@ -419,7 +419,7 @@ const fn invalid_capture() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.checkpoint_capture")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 /// Reconstruct a row written before online capture admission was retired.
 pub(super) fn seed_historical_capture(value: &mut Sandbox, at: &str) {
     assert!(value.lifecycle.checkpoint_capture.is_none());

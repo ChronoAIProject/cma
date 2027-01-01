@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -97,2 +97,2 @@
+-    text@ =~= header + label + input.derived_text@
++    header.is_prefix_of(text@)
+ }

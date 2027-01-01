@@ -1,0 +1,8 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -85,4 +85,4 @@
+ pub open spec fn observation_response_surface_rule(path: &[u8], selected: bool) -> bool {
+-    selected <==> same_fragment(path@, "/api/v2/responses".spec_bytes(), 0)
++    selected ==> same_fragment(path@, "/api/v2/responses".spec_bytes(), 0)
+         || observation_path_ends(path@, "/responses".spec_bytes())
+ }

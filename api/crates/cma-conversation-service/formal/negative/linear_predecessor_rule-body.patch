@@ -1,0 +1,7 @@
+--- a/src/linear_input/rules.rs
++++ b/src/linear_input/rules.rs
+@@ -35,3 +35,3 @@
+         (Some(latest), Some(previous)) => latest == previous,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -42,4 +42,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures maintenance_runtime_matches_rule(retained, handle, accepted)))]
+ pub fn maintenance_runtime_matches(retained: Option<&str>, handle: &str) -> bool {
+-    matches!(retained, Some(runtime) if runtime == handle)
++    matches!(retained, Some(runtime) if runtime == handle && !handle.is_empty() && handle != "run-a")
+ }

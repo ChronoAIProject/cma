@@ -1,0 +1,7 @@
+--- a/src/public_streams.rs
++++ b/src/public_streams.rs
+@@ -37,3 +37,3 @@
+ pub fn continue_frames<T>(success: bool, state: T) -> Option<T> {
+-    if success {
++    if !success {
+         Some(state)

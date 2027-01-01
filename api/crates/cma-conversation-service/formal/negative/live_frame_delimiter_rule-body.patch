@@ -1,0 +1,8 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -225,4 +225,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(ends => ensures live_frame_delimiter_rule(byte, ends)))]
+ pub fn live_frame_delimiter(byte: u8) -> bool {
+-    byte == b'\n'
++    byte == b'\r'
+ }

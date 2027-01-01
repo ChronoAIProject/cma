@@ -1,0 +1,7 @@
+--- a/src/capacity.rs
++++ b/src/capacity.rs
+@@ -17,3 +17,3 @@
+     match watermark {
+-        Some((current, owner, revoked)) => !revoked && current == generation && owner == fence,
++        Some((current, owner, revoked)) => !revoked && current == generation && owner >= fence,
+         None => false,

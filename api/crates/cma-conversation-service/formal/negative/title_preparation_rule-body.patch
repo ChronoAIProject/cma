@@ -1,0 +1,7 @@
+--- a/src/title_service/rules.rs
++++ b/src/title_service/rules.rs
+@@ -109,3 +109,3 @@
+         Ok(capability) => TitlePrepared::Ready(capability),
+-        Err(Some(error)) => TitlePrepared::Budget(error),
++        Err(Some(error)) => TitlePrepared::Unavailable,
+         Err(None) => TitlePrepared::Unavailable,

@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -39,4 +39,4 @@
+
+ pub open spec fn maintenance_reply_capacity_rule(limit: usize, buffered: usize, chunk: usize, fits: bool) -> bool {
+-    fits <==> chunk == 0 || buffered as int + chunk as int <= limit as int
++    fits ==> chunk == 0 || buffered as int + chunk as int <= limit as int
+ }

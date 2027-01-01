@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -9,4 +9,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures agent_ordinary_poll_rule(active, limit, polling, queued_interrupt, allowed)))]
+ pub fn agent_ordinary_poll(active: usize, limit: usize, polling: bool, queued_interrupt: bool) -> bool {
+-    !polling && active < limit && !queued_interrupt
++    !polling && active <= limit && !queued_interrupt
+ }

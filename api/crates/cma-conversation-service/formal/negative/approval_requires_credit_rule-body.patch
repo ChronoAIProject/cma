@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -411,3 +411,3 @@
+ pub fn approval_requires_credit(decision: AgentApprovalDecision) -> bool {
+-    !matches!(decision, AgentApprovalDecision::Abort)
++    matches!(decision, AgentApprovalDecision::Allow)
+ }

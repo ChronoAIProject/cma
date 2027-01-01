@@ -1,0 +1,9 @@
+--- a/src/operation_queue/rules_spec.rs
++++ b/src/operation_queue/rules_spec.rs
+@@ -73,5 +73,5 @@
+         Ok((operation, turn)) => operation as int == previous as int + 1
+             && turn as int == previous as int + 2,
+-        Err(QueueSequenceError::OperationOverflow) => previous == u64::MAX,
++        Err(QueueSequenceError::OperationOverflow) => previous >= u64::MAX - 1,
+         Err(QueueSequenceError::TurnOverflow) => previous as int + 1 == u64::MAX as int,
+     }

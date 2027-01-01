@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -244,5 +244,5 @@
+         Ok(Ok(response)) => LivePeerOpen::Response(response),
+         Ok(Err(_)) => LivePeerOpen::Transport,
+-        Err(_) => LivePeerOpen::Timeout,
++        Err(_) => LivePeerOpen::Transport,
+     }
+ }

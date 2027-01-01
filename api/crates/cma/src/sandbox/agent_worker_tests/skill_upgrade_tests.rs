@@ -378,7 +378,7 @@ async fn terminal_upgrade_reasons_reach_the_owner_and_keep_the_confirmed_version
             .unwrap();
         assert!(matches!(
             outcome,
-            layer2_core::sandbox::AgentMessageOutcome::Dispatched(_)
+            cma_conversation_service::AgentMessageOutcome::Dispatched(_)
         ));
     }
 }

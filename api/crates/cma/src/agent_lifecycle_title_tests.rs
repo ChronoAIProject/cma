@@ -2,12 +2,11 @@
 mod admission;
 
 use super::*;
+use cma_conversation_service::title_service::{AgentTitleOutcome, AgentTitleService};
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, InMemorySandboxStore, WorkspaceStore,
 };
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentTitleOutcome, AgentTitleService, AgentTitleSource, AgentTitleStore,
-};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentTitleSource, AgentTitleStore};
 
 pub(super) async fn persist_ready_agent(
     store: &crate::store::MongoSandboxStore,

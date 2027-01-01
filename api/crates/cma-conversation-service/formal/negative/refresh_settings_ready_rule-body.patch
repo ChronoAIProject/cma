@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -390,3 +390,3 @@
+ pub fn refresh_settings_ready<S, E>(observed: Result<S, E>) -> bool {
+-    observed.is_ok()
++    observed.is_err()
+ }

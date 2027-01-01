@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn serialize_ordinary_rule(class: Class, result: bool) -> bool {
+-    result <==> (!(class is Observer || class is Control))
++    result ==> (!(class is Observer || class is Control))
+ }

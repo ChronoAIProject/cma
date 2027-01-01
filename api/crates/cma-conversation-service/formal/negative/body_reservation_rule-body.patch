@@ -1,0 +1,7 @@
+--- a/src/body_intake.rs
++++ b/src/body_intake.rs
+@@ -24,3 +24,3 @@
+     let charge = match hint {
+-        Some(length) if length < limit => length,
++        Some(length) if length > limit => length,
+         _ => limit,

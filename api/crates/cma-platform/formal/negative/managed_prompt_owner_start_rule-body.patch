@@ -1,0 +1,7 @@
+--- a/src/managed_prompt.rs
++++ b/src/managed_prompt.rs
+@@ -77,3 +77,3 @@
+     }
+-    best
++    0
+ }

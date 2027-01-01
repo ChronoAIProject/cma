@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -31,3 +31,3 @@
+ pub fn head_limit(length: usize) -> bool {
+-    length <= 65536
++    length < 65536
+ }

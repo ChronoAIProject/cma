@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -62,3 +62,3 @@
+     match admission {
+-        Some(scope) => scope,
++        Some(_) => fallback,
+         None => fallback,

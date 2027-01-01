@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -148,3 +148,3 @@
+ pub fn maintenance_resume_current_owner(previous: Refusal, ready: impl FnOnce() -> bool) -> bool {
+-    maintenance_resume_owner(previous) && ready()
++    maintenance_resume_owner(previous) && !ready()
+ }

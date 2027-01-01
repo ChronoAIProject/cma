@@ -1,0 +1,6 @@
+--- a/src/managed_prompt_spec.rs
++++ b/src/managed_prompt_spec.rs
+@@ -35,3 +35,2 @@
+     &&& result <= prompt.len()
+-    &&& forall|end: int| #[trigger] guidance_end(prompt@, guidance@, end) ==> end <= result
+     &&& forall|index: int, end: int| 0 <= index < retained@.len()

@@ -1,0 +1,7 @@
+--- a/src/operation_authority/rules.rs
++++ b/src/operation_authority/rules.rs
+@@ -12,3 +12,3 @@
+ pub fn operation_agent_identity(requested: &str, observed: &str) -> bool {
+-    requested == observed
++    requested != observed
+ }

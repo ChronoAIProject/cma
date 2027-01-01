@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules.rs
++++ b/src/operation_commit/rules.rs
+@@ -21,3 +21,3 @@
+         Err(None) => OperationWrite::Retry,
+-        Err(Some(error)) => OperationWrite::Refuse(error),
++        Err(Some(_)) => OperationWrite::Retry,
+     }

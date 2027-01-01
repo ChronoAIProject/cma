@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    valid <==> !fragment && !head_changed && (offset as int) + 1 == chunk_len as int
++    valid ==> !fragment && !head_changed && (offset as int) + 1 == chunk_len as int
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics.rs
++++ b/src/relay_diagnostics.rs
+@@ -112,3 +112,3 @@
+         match self {
+-            Self::FilePreviewIdentity => "file_preview_identity",
++            Self::FilePreviewIdentity => "signed_receiver",
+             Self::VerifiedFileOwner => "verified_file_owner",

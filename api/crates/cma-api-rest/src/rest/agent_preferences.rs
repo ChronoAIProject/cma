@@ -71,7 +71,7 @@ impl TryFrom<UpdateAgentPreferencesRequest> for AgentPreferencesUpdate {
 impl AgentPreferencesView {
     async fn from_agent(
         agent: &Agent,
-        service: &layer2_core::sandbox::AgentOperationService,
+        service: &cma_conversation_service::AgentOperationService,
     ) -> Self {
         Self {
             title: agent

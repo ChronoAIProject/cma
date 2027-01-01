@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn follow_key_rule(name: &str, result: bool) -> bool {
+-    result <==> name@ == "follow"@
++    result ==> name@ == "follow"@
+ }

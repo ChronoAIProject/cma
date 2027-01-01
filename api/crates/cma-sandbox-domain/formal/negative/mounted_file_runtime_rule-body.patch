@@ -1,0 +1,9 @@
+--- a/src/mounted_file_runtime.rs
++++ b/src/mounted_file_runtime.rs
+@@ -37,5 +37,5 @@
+         return Err(MountedFileRefusal::Unsupported);
+     };
+-    if home.released || !home.receipt_present || !home.mounts_full_home {
++    if !home.receipt_present || !home.mounts_full_home {
+         return Err(MountedFileRefusal::Unsupported);
+     }

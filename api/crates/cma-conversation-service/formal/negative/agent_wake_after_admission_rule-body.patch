@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -246,3 +246,3 @@
+ ) -> bool {
+-    admission && (ordinary() || control)
++    admission && (ordinary() && control)
+ }

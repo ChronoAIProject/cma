@@ -1,0 +1,7 @@
+--- a/src/observation_trace.rs
++++ b/src/observation_trace.rs
+@@ -48,3 +48,3 @@
+ pub fn trace_alias(bytes: &[u8]) -> bool {
+-    if bytes.is_empty() || bytes.len() > 128 {
++    if bytes.is_empty() || bytes.len() >= 128 {
+         return false;

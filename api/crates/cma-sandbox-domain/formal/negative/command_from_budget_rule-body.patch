@@ -1,0 +1,7 @@
+--- a/src/command_failure_code.rs
++++ b/src/command_failure_code.rs
+@@ -75,3 +75,3 @@
+         BudgetError::Unavailable | BudgetError::InvalidPolicy => {
+-            CommandFailureCode::BudgetUnavailable
++            CommandFailureCode::ExecutionFailed
+         }

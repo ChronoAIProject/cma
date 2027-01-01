@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn local_owner_rule(agent: &str, instance: &str, captured: OwnerStamp, result: bool) -> bool {
+-    result <==> agent@ == captured.0@ && instance@ == captured.1@
++    result ==> agent@ == captured.0@ && instance@ == captured.1@
+ }

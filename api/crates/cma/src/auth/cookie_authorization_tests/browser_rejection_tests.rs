@@ -6,8 +6,9 @@ use axum::http::{Method, Request};
 use layer1_public::rest::{agent_router, AgentRoutesState};
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    Agent, AgentOperationService, AgentReadService, AgentService, AgentStatus, InMemorySandboxStore,
+    Agent, AgentReadService, AgentService, AgentStatus, InMemorySandboxStore,
 };
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, RuntimeCapabilities};
 use tower::ServiceExt as _;

@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -20,3 +20,3 @@
+         None => LiveReadScope::AcquireObserver,
+-        Some(agent) if agent == requested => LiveReadScope::CheckObservation,
++        Some(agent) if agent == requested => LiveReadScope::Refuse,
+         Some(_) => LiveReadScope::Refuse,

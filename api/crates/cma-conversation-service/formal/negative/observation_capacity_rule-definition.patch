@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -52,5 +52,5 @@
+         ObservationCapacity::Reserved(held) => reservation matches Ok(original) && held == original,
+         ObservationCapacity::Durable => control_fallback && reservation is Err,
+-        ObservationCapacity::Refuse => !control_fallback && reservation is Err,
++        ObservationCapacity::Refuse => reservation is Err,
+     }
+ }

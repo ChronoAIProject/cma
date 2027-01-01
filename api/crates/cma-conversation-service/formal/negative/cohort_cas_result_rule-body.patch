@@ -1,0 +1,7 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn cohort_cas_result(matched_count: u64) -> Result<(), PreparationError> {
+-    if matched_count == 1 {
++    if matched_count != 0 {
+         Ok(())

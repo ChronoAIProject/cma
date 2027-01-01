@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -76,3 +76,3 @@
+         Ok((port, input)) => access == &Some(*port) && request == &Some(*input),
+-        Err(RelayPublicEntryRefusal::Unavailable) => access is None,
++        Err(RelayPublicEntryRefusal::Unavailable) => true,
+         Err(RelayPublicEntryRefusal::MissingRequester) => access is Some && request is None,

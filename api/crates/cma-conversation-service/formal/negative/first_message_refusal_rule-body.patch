@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -26,3 +26,3 @@
+         AdmissionRefusal::Budget(reason) => FirstMessageRefusal::Budget(reason),
+-        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => FirstMessageRefusal::SessionCapacity,
++        AdmissionRefusal::Capacity(CapacityKind::RetainedHomes) => FirstMessageRefusal::SessionCapacity,
+         _ => FirstMessageRefusal::Invalid,

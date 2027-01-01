@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -25,3 +25,3 @@
+         QueueAdmission::RefuseClaim
+-    } else if count >= maximum {
++    } else if count > maximum {
+         QueueAdmission::Full(maximum)

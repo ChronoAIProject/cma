@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -84,5 +84,5 @@
+ ) -> AgentDiscovery<Cursor> {
+     if queued == 0 {
+-        AgentDiscovery::Ordinary(ordinary)
++        AgentDiscovery::Ordinary(interrupts)
+     } else {
+         AgentDiscovery::Interrupts(interrupts)

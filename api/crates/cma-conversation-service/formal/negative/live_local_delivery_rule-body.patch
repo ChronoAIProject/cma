@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -206,5 +206,5 @@
+     match observation {
+         LiveLaneObservation::Current(fragment) => LiveLaneAction::Publish(fragment),
+-        LiveLaneObservation::Stale if controls => LiveLaneAction::Gap,
++        LiveLaneObservation::Stale => LiveLaneAction::Gap,
+         LiveLaneObservation::Lagged(count) if controls => LiveLaneAction::Lagged(count),
+         _ => LiveLaneAction::Stop,

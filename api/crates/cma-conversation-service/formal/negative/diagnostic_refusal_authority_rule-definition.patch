@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics_spec.rs
++++ b/src/relay_diagnostics_spec.rs
+@@ -62,3 +62,3 @@
+         Some(value) => reason matches Refusal::AuthorityChanged(check) && diagnostic_authority_label_rule(check, value),
+-        None => !(reason is AuthorityChanged),
++        None => true,
+     }

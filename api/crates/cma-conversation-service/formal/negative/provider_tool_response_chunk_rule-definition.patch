@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn provider_tool_response_chunk_rule(received: usize, chunk: usize, fits: bool) -> bool {
+-    fits == (chunk == 0 || received as int + chunk as int <= 4_194_304)
++    fits ==> (chunk == 0 || received as int + chunk as int <= 4_194_304)
+ }

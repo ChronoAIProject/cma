@@ -4,14 +4,17 @@ use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
-use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentStore, InMemorySandboxStore};
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 use layer3_adapter::ConversationInputSender;
+use std::time::Duration;
 use tokio::sync::mpsc;
+
+const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
 
 struct FixedReconnect(Result<ReconnectAction, RecoveryError>);
 
@@ -241,4 +244,33 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     );
     assert!(registry.recovery_attachment_is_active(&live_target, 1));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+}
+
+#[test]
+fn recovery_candidate_projection_keeps_each_store_field() {
+    for (eligible, active_work, context_eligible) in
+        [(true, false, false), (false, true, false), (false, false, true)]
+    {
+        let candidate = AgentConnectionRecoveryCandidate {
+            agent_id: AgentId("agent".into()),
+            sandbox_id: SandboxId("sandbox".into()),
+            conversation_id: "conversation".into(),
+            runtime_generation: 11,
+            revision: 19,
+            recovery_eligible: eligible,
+            active_work,
+            managed_guidance_revision: 23,
+            managed_context_eligible: context_eligible,
+        };
+        let fields = candidate_fields(&candidate);
+        assert_eq!(fields.agent, "agent");
+        assert_eq!(fields.sandbox, "sandbox");
+        assert_eq!(fields.conversation, "conversation");
+        assert_eq!(fields.generation, 11);
+        assert_eq!(fields.revision, 19);
+        assert_eq!(fields.guidance_revision, 23);
+        assert_eq!(fields.eligible, eligible);
+        assert_eq!(fields.active_work, active_work);
+        assert_eq!(fields.context_eligible, context_eligible);
+    }
 }

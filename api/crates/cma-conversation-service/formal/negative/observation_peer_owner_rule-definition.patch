@@ -1,0 +1,8 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -14,4 +14,4 @@
+     selected: OwnerStamp<'_>, peer: OwnerStamp<'_>, instance: &str, current: bool,
+ ) -> bool {
+-    current <==> selected.1@ == instance@ && exact_owner_rule(selected, Some(peer), true)
++    current ==> exact_owner_rule(selected, Some(peer), true)
+ }

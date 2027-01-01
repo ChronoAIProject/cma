@@ -399,7 +399,7 @@ async fn bind_command(f: &Fixture) {
         .await
         .unwrap()
         .unwrap();
-    layer2_core::sandbox::AgentOperationService::new(f.store.clone(), Arc::new(AcceptingRuntime))
+    cma_conversation_service::AgentOperationService::new(f.store.clone(), Arc::new(AcceptingRuntime))
         .execute_claimed_command(&context("owner-a").caller, &claimed)
         .await
         .unwrap();

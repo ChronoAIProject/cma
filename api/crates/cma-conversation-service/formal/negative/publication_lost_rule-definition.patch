@@ -1,0 +1,8 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -78,3 +78,4 @@
+ ) -> bool {
+-    result <==> !published && !staged && watermark == Some((authority.0, authority.1, true))
++    let fenced = !published && watermark == Some((authority.0, authority.1, true));
++    (result ==> fenced) && (fenced && !staged ==> result)
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -118,3 +118,3 @@
+         Err(_) => LivePeerChunk::Timeout,
+-        Ok(None) if buffered => LivePeerChunk::PartialFrame,
++        Ok(None) if buffered => LivePeerChunk::End,
+         Ok(None) => LivePeerChunk::End,

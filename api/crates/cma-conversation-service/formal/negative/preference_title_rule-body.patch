@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -355,3 +355,3 @@
+     }
+-    if !status.is_live() || generation.is_none() {
++    if !status.is_live() {
+         return PreferenceTitle::StatusConflict;

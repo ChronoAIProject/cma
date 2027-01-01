@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -204,3 +204,3 @@
+     match result {
+-        Ok(None) => effect is None,
++        Ok(None) => effect is None || claim is None,
+         Ok(Some((request, admitted))) => effect == Some(request) && claim == Some(admitted),

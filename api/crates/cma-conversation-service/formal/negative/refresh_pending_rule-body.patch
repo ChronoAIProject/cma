@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -12,3 +12,3 @@
+ pub fn refresh_pending(settled: u64, requested: u64) -> bool {
+-    settled < requested
++    settled <= requested
+ }

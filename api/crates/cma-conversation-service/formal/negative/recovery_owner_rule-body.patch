@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -18,3 +18,3 @@
+     match observed {
+-        Some((stored_agent, stored_owner)) => agent == stored_agent && owner == stored_owner,
++        Some((stored_agent, _)) => agent == stored_agent,
+         None => false,

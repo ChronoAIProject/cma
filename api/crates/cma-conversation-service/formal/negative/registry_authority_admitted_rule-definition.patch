@@ -1,0 +1,15 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    result <==> candidate.0 > 0 && candidate.1 > 0 && match watermark {
++    let allowed = candidate.0 > 0 && candidate.1 > 0 && match watermark {
+         None => true,
+@@ -63,3 +63,6 @@
+             || !fenced && candidate == (generation, fence),
+-    }
++    };
++    let fenced_current = watermark == Some((candidate.0, candidate.1, true))
++        && candidate.0 > 0 && candidate.1 > 0;
++    (allowed ==> result) && (result ==> allowed || fenced_current)
+ }

@@ -1,0 +1,8 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -43,3 +43,4 @@
+         WriterInput::Other => match (command, trigger) {
+-            (Some(authority), _) => DispatchWriter::Command(authority),
++            (Some(_), Some(authority)) => DispatchWriter::Trigger(authority),
++            (Some(authority), None) => DispatchWriter::Command(authority),
+             (None, Some(authority)) => DispatchWriter::Trigger(authority),

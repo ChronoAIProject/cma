@@ -1,0 +1,5 @@
+--- a/src/media_continuations/protocol.rs
++++ b/src/media_continuations/protocol.rs
+@@ -42,1 +42,1 @@
+-    (kind as u32, kind.as_str())
++    (0, kind.as_str())

@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn head_status_rule(status: u16, result: bool) -> bool {
+-    result <==> (!(100 <= status < 200))
++    result ==> (!(100 <= status < 200))
+ }

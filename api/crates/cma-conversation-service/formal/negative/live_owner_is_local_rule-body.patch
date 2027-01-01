@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -144,3 +144,3 @@
+ pub fn live_owner_is_local(owner: &str, local: &str) -> bool {
+-    owner == local
++    owner != local
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_funding/rules.rs
++++ b/src/operation_funding/rules.rs
+@@ -39,3 +39,3 @@
+         FundingEvidence::ReadbackFailed(error) => match readback_detail {
+-            None => FundingOutcome::Reconcile(error),
++            None => FundingOutcome::Ambiguous,
+             Some(_) => FundingOutcome::Ambiguous,

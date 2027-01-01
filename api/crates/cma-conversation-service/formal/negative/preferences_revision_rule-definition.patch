@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -151,3 +151,3 @@
+ ) -> bool {
+-    result <==> (!(authorized is Some) || authorized == Some(current))
++    result ==> (!(authorized is Some) || authorized == Some(current))
+         && (!(requested is Some) || requested == Some(current))

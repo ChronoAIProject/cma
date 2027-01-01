@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn recording_owner_rule(expected: OwnerStamp, captured: Option<OwnerStamp>, current: bool, result: bool) -> bool {
+-    result <==> exact_owner_rule(expected, captured, true) && current
++    result ==> exact_owner_rule(expected, captured, true)
+ }

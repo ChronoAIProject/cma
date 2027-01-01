@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -110,3 +110,3 @@
+ pub fn capacity_refusal<T>(observer: bool, stream: T, standard: T) -> T {
+-    if observer {
++    if !observer {
+         stream

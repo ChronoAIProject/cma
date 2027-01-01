@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -260,3 +260,3 @@
+     match observed {
+-        Err(Some(code)) => ConflictTargetOutcome::Reject(code),
++        Err(Some(_)) => ConflictTargetOutcome::Retry,
+         Ok(()) | Err(None) => ConflictTargetOutcome::Retry,

@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -78,3 +78,3 @@
+     if funded {
+-        RuntimeRefusal::ResolveFunded(detail)
++        RuntimeRefusal::PreWrite(detail)
+     } else {

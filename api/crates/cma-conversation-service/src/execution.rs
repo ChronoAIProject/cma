@@ -5,22 +5,27 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
-    Agent, AgentContextService, AgentOperationError, AgentOperationService, AgentStatus, Sandbox,
-    SandboxStatus,
+    Agent, AgentContextService, AgentOperationError, AgentStatus, Sandbox, SandboxStatus,
 };
+
+use crate::AgentOperationService;
 
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
-    authorized_command_route, cached_lineage_route, command_readback_route,
-    interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage, CachedLineageRoute,
-    CommandReadbackRoute, QueueLeaseWindow,
+    authorized_command_route, cached_lineage_route, command_dispatch_result, command_readback_route,
+    conflict_target_outcome, current_command_target, interrupt_queue_expired,
+    queued_authority_readiness, requested_execution_authority, same_readback_claim,
+    trigger_claim_readiness, AuthorizedCommand, AuthorizedCommandRoute, CachedLineage,
+    CachedLineageRoute, CommandDispatchAction, CommandDispatchObservation, CommandReadbackRoute,
+    ConflictTargetOutcome, QueueLeaseWindow, QueuedAuthorityReadiness, ReadbackClaim,
+    TriggerClaimReadiness,
 };
 use crate::failure_policy::{
-    authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
-    AuthorityFailurePlan, CommandRefusal, CustodyFailure, OperationFailure,
+    authority_failure, command_lineage_result, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
+    AuthorityFailurePlan, OperationFailure,
 };
 use crate::readiness::{
-    dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
+    dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts,
     ReadbackIdentity, ReadbackState,
 };
 
@@ -33,11 +38,15 @@ pub struct ResourceCommandExecution {
     pub context: Arc<AgentContextService>,
 }
 
+type CheckedCommandAuthority =
+    AuthorizedCommand<Arc<CommandRevivalAuthorization>, CommandExecutionAuthorization>;
+
 impl ResourceCommandExecution {
+    // formal: core — Carry the original authorization and require its observed source guard before checking lineage. | execution_policy::authorized_command_route
     pub(super) async fn checked(
         &self,
         command: &AdmittedAgentCommand,
-    ) -> Result<QueuedCommandAuthorization, CommandReadiness> {
+    ) -> Result<CheckedCommandAuthority, CommandReadiness> {
         command.validate().map_err(|_| CommandReadiness::Retry)?;
         let proof = observe_command_preparation(
             command,
@@ -49,26 +58,28 @@ impl ResourceCommandExecution {
         .await
         .map_err(authority_readiness)?;
         let envelope = &command.receipt.envelope;
-        let route = authorized_command_route(
-            matches!(proof, QueuedCommandAuthorization::Revive(_)),
+        let authorization = match proof {
+            QueuedCommandAuthorization::Revive(proof) => AuthorizedCommand::Revive(proof),
+            QueuedCommandAuthorization::Execute(authority) => AuthorizedCommand::Execute(authority),
+        };
+        let authority = match authorized_command_route(
+            authorization,
             envelope.continuation.is_some(),
-            self.source_guard.is_some(),
-        );
-        let mut authority = match (proof, route) {
-            (proof @ QueuedCommandAuthorization::Revive(_), _) => return Ok(proof),
-            (_, AuthorizedCommandRoute::RefuseMissingGuard) => {
+            self.source_guard.as_ref(),
+        ) {
+            AuthorizedCommandRoute::ReturnRevival(proof) => {
+                return Ok(AuthorizedCommand::Revive(proof));
+            }
+            AuthorizedCommandRoute::RefuseMissingGuard => {
                 return Err(CommandReadiness::Reject(
                     CommandFailureCode::AuthorityRevoked,
                 ));
             }
-            (QueuedCommandAuthorization::Execute(authority), _) => authority,
+            AuthorizedCommandRoute::Execute(authority) => authority,
+            AuthorizedCommandRoute::AttachSourceGuard(authority, source) => {
+                authority.with_source_guard(source.clone())
+            }
         };
-        if route == AuthorizedCommandRoute::AttachSourceGuard {
-            let source = self.source_guard.clone().ok_or(CommandReadiness::Reject(
-                CommandFailureCode::AuthorityRevoked,
-            ))?;
-            authority = authority.with_source_guard(source);
-        }
         if let Some((agent, parent)) = authority.readiness_target(envelope) {
             let observed = match inspect_lineage_target(agent, parent, command) {
                 Ok(()) => CachedLineage::Eligible,
@@ -84,7 +95,7 @@ impl ResourceCommandExecution {
                 parent.status == SandboxStatus::Active,
             ) {
                 CachedLineageRoute::UseCachedLineage => {
-                    return Ok(QueuedCommandAuthorization::Execute(authority));
+                    return Ok(AuthorizedCommand::Execute(authority));
                 }
                 CachedLineageRoute::WaitForTurn => {
                     return Err(CommandReadiness::WaitingForActiveTurn)
@@ -93,9 +104,10 @@ impl ResourceCommandExecution {
             }
         }
         self.inspect_target(&authority, command).await?;
-        Ok(QueuedCommandAuthorization::Execute(authority))
+        Ok(AuthorizedCommand::Execute(authority))
     }
 
+    // formal: core — Inspect the Agent and Sandbox from the same current authorized snapshot. | execution_policy::current_command_target
     async fn inspect_target(
         &self,
         authority: &CommandExecutionAuthorization,
@@ -106,12 +118,13 @@ impl ResourceCommandExecution {
             .await
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
-        let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
-        inspect_lineage_target(&agent, &lineage.sandbox, command)
+        let (agent, sandbox) = current_command_target(lineage.agent.as_ref(), &lineage.sandbox)
+            .ok_or(CommandReadiness::Retry)?;
+        inspect_lineage_target(agent, sandbox, command)
     }
 }
 
-// Project the retained core records for the domain readiness rule and map its result to the core API.
+// formal: core — Preserve the checked current lineage outcome in the command readiness result. | failure_policy::command_lineage_result
 fn inspect_lineage_target(
     agent: &Agent,
     sandbox: &Sandbox,
@@ -141,33 +154,25 @@ fn inspect_lineage_target(
             .is_some_and(|first| !first.is_terminal()),
         command: target,
     };
-    match lineage_readiness(facts) {
-        LineageReadiness::Unavailable => Err(CommandReadiness::Reject(
-            CommandFailureCode::AgentUnavailable,
-        )),
-        LineageReadiness::NeedsPreparation => Err(CommandReadiness::NeedsPreparation),
-        LineageReadiness::WaitingForActiveTurn => Err(CommandReadiness::WaitingForActiveTurn),
-        LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
-            CommandFailureCode::TargetTurnChanged,
-        )),
-        LineageReadiness::Eligible => Ok(()),
-    }
+    command_lineage_result(lineage_readiness(facts))
 }
 
 // formal: core — Project the admitted actor and first-message evidence for entry routing. | command_entry::command_entry
 fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
     command_entry(
         matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }),
-        super::trigger_execution::is_first_message(command),
+        command.receipt.envelope.is_first_message(),
     )
 }
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
+    // formal: core — Return the readiness from the same checked queued command. | execution_policy::queued_authority_readiness
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
         self.check_queued_with_authority(command).await.0
     }
 
+    // formal: core — Keep the original readiness and its exact resource authorization when supplied. | execution_policy::queued_authority_readiness
     async fn check_queued_with_authority(
         &self,
         command: &AdmittedAgentCommand,
@@ -180,28 +185,42 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 );
             }
             CommandEntry::FirstMessage => {
-                let readiness = self
-                    .operations
-                    .trigger_ready_for_claim(command)
-                    .await
-                    .map(|_| CommandReadiness::Ready)
-                    .unwrap_or_else(|error| match classify(error) {
-                        CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
-                        _ => CommandReadiness::Retry,
-                    });
+                let observed = match self.operations.trigger_ready_for_claim(command).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => match classify(error) {
+                        CommandAttempt::Reject(code) => Err(Some(code)),
+                        CommandAttempt::Finished
+                        | CommandAttempt::Retry
+                        | CommandAttempt::RetryAttachment => Err(None),
+                    },
+                };
+                let readiness = match trigger_claim_readiness(observed) {
+                    TriggerClaimReadiness::Ready => CommandReadiness::Ready,
+                    TriggerClaimReadiness::Retry => CommandReadiness::Retry,
+                    TriggerClaimReadiness::Reject(code) => CommandReadiness::Reject(code),
+                };
                 return (readiness, None);
             }
             CommandEntry::ResourceAuthority => {}
         }
-        match self.checked(command).await {
-            Ok(proof @ QueuedCommandAuthorization::Revive(_)) => {
-                (CommandReadiness::NeedsPreparation, Some(proof))
+        let observed = self.checked(command).await;
+        match queued_authority_readiness(observed) {
+            Ok((readiness, proof)) => {
+                let readiness = match readiness {
+                    QueuedAuthorityReadiness::NeedsPreparation => CommandReadiness::NeedsPreparation,
+                    QueuedAuthorityReadiness::Ready => CommandReadiness::Ready,
+                };
+                let proof = match proof {
+                    AuthorizedCommand::Revive(proof) => QueuedCommandAuthorization::Revive(proof),
+                    AuthorizedCommand::Execute(proof) => QueuedCommandAuthorization::Execute(proof),
+                };
+                (readiness, Some(proof))
             }
-            Ok(authority) => (CommandReadiness::Ready, Some(authority)),
             Err(readiness) => (readiness, None),
         }
     }
 
+    // formal: core — Delegate to the checked continuation source route for the original revival. | failure_policy::revival_source_route
     async fn prepare_authorized_revival(
         &self,
         proof: Arc<CommandRevivalAuthorization>,
@@ -209,6 +228,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         self.prepare_revival(proof).await
     }
 
+    // formal: core — Observe the original queued preparation through its checked admission. | failure_policy::preparation_gate
     async fn prepare_queued(
         &self,
         command: &AdmittedAgentCommand,
@@ -277,12 +297,18 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 return self.execute_current(&authority, command).await;
             }
             (Some(authority), CommandReadbackRoute::ReadDurableClaim) => authority,
-            _ => match self.checked(command).await {
-                Ok(QueuedCommandAuthorization::Execute(authority)) => authority,
-                Ok(QueuedCommandAuthorization::Revive(_)) => return CommandAttempt::Retry,
-                Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
-                Err(_) => return CommandAttempt::Retry,
-            },
+            _ => {
+                let observed = match self.checked(command).await {
+                    Ok(authority) => Ok(authority),
+                    Err(CommandReadiness::Reject(code)) => Err(Some(code)),
+                    Err(_) => Err(None),
+                };
+                match requested_execution_authority(observed) {
+                    Ok(authority) => authority,
+                    Err(Some(code)) => return CommandAttempt::Reject(code),
+                    Err(None) => return CommandAttempt::Retry,
+                }
+            }
         };
         // Renewal changes the stored expiry while provider IO is pending. Use
         // that current lease, retaining the exact original claim and receipt.
@@ -304,8 +330,10 @@ impl AgentCommandExecution for ResourceCommandExecution {
         let state = ReadbackState {
             valid: current.validate().is_ok(),
             same_receipt: current.receipt == command.receipt,
-            same_claim: current.work.lease.as_ref().map(|lease| &lease.claim)
-                == command.work.lease.as_ref().map(|lease| &lease.claim),
+            same_claim: same_readback_claim(
+                command.work.lease.as_ref().map(|lease| readback_claim(&lease.claim)),
+                current.work.lease.as_ref().map(|lease| readback_claim(&lease.claim)),
+            ),
             dispatched: current.work.dispatch.is_some(),
             terminal: current.status.is_terminal(),
         };
@@ -316,7 +344,18 @@ impl AgentCommandExecution for ResourceCommandExecution {
     }
 }
 
+// formal: core — Borrow the original two identifiers, holder and fence from the claim. | execution_policy::borrow_readback_claim
+fn readback_claim(claim: &CommandClaim) -> ReadbackClaim<'_> {
+    crate::execution_policy::borrow_readback_claim(
+        &claim.agent_id.0,
+        &claim.command_id.0,
+        &claim.holder,
+        claim.fence,
+    )
+}
+
 impl ResourceCommandExecution {
+    // formal: core — Apply the dispatch cutoff, observed dispatch result and exact conflict recheck. | execution_policy::command_dispatch_result
     async fn execute_current(
         &self,
         authority: &CommandExecutionAuthorization,
@@ -327,7 +366,7 @@ impl ResourceCommandExecution {
         if interrupt_timed_out(current) {
             return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
-        match observe_command_preparation(
+        let observed = match observe_command_preparation(
             current,
             "command_execution",
             self.operations.execute_resource_claim(authority, current),
@@ -335,17 +374,29 @@ impl ResourceCommandExecution {
         )
         .await
         {
-            Ok(_) => CommandAttempt::Finished,
-            Err(AgentOperationError::Conflict) if interrupt_timed_out(current) => {
+            Ok(_) => CommandDispatchObservation::Completed,
+            Err(AgentOperationError::Conflict) => CommandDispatchObservation::Conflict {
+                expired: interrupt_timed_out(current),
+            },
+            Err(error) => CommandDispatchObservation::OtherFailure(error),
+        };
+        match command_dispatch_result(observed) {
+            CommandDispatchAction::Finished => CommandAttempt::Finished,
+            CommandDispatchAction::QueueTimeout => {
                 CommandAttempt::Reject(CommandFailureCode::QueueTimeout)
             }
-            Err(AgentOperationError::Conflict) => {
-                match self.inspect_target(authority, current).await {
-                    Err(CommandReadiness::Reject(code)) => CommandAttempt::Reject(code),
-                    _ => CommandAttempt::Retry,
+            CommandDispatchAction::InspectCurrentTarget => {
+                let observed = match self.inspect_target(authority, current).await {
+                    Ok(()) => Ok(()),
+                    Err(CommandReadiness::Reject(code)) => Err(Some(code)),
+                    Err(_) => Err(None),
+                };
+                match conflict_target_outcome(observed) {
+                    ConflictTargetOutcome::Reject(code) => CommandAttempt::Reject(code),
+                    ConflictTargetOutcome::Retry => CommandAttempt::Retry,
                 }
             }
-            Err(error) => classify(error),
+            CommandDispatchAction::Classify(error) => classify(error),
         }
     }
 }
@@ -402,28 +453,7 @@ pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {
     }
 }
 
-pub(super) fn project_command_refusal(
-    reason: CommandRefusal<layer2_core::budget::BudgetError>,
-) -> CommandFailureCode {
-    match reason {
-        CommandRefusal::Budget(reason) => CommandFailureCode::from_budget(reason),
-        CommandRefusal::SessionCapacity => CommandFailureCode::SessionCapacityUnavailable,
-        CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
-        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
-        CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,
-        CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
-        CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
-        CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
-    }
-}
-
-pub(super) fn project_custody_failure(error: &CommandAuthorizationError) -> CustodyFailure {
-    match error {
-        CommandAuthorizationError::Revoked => CustodyFailure::Revoked,
-        CommandAuthorizationError::Unavailable => CustodyFailure::Unavailable,
-        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
-    }
-}
+pub(super) use crate::failure_policy::{project_command_refusal, project_custody_failure};
 
 // formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::authority_failure
 pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> CommandReadiness {

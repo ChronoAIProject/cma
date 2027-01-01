@@ -1,5 +1,5 @@
 use crate::resource_access::{ResourceAccessError, ResourceAccessService};
-use crate::sandbox::{AgentMessageOutcome, AgentOperationError, AgentOperationService};
+use crate::sandbox::AgentOperationError;
 use crate::Caller;
 
 use super::{
@@ -117,15 +117,7 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CommandAuthorizationError {
-    #[error("refresh the sign-in before submitting a command")]
-    RenewalRequired,
-    #[error("the authority that admitted this command is no longer available")]
-    Revoked,
-    #[error("current command authority could not be verified")]
-    Unavailable,
-}
+pub use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 
 /// Only one of these actions can be taken in a single worker attempt.
 pub enum QueuedCommandAuthorization {
@@ -213,27 +205,4 @@ pub enum DeferredCommandError {
     Authorization(#[from] CommandAuthorizationError),
     #[error(transparent)]
     Execution(#[from] AgentOperationError),
-}
-
-impl AgentOperationService {
-    /// Fresh authority followed by the existing atomic dispatch fence. This
-    /// entry point never treats a recovered response as permission to resend.
-    pub async fn execute_authorized_claim(
-        &self,
-        authorizer: &dyn AgentCommandAuthorizer,
-        command: &AdmittedAgentCommand,
-    ) -> Result<AgentMessageOutcome, DeferredCommandError> {
-        command
-            .validate()
-            .map_err(|_| AgentOperationError::Corrupt("command ledger is invalid".into()))?;
-        if command.work.dispatch.is_some() || command.status.is_terminal() {
-            return Err(AgentOperationError::Conflict.into());
-        }
-        let caller = authorizer
-            .authorize_command(&command.receipt.envelope)
-            .await?;
-        // execute_claimed_command rechecks time after potentially slow provider
-        // IO. The transaction also proves the claim still owns the durable lane.
-        Ok(self.execute_claimed_command(&caller, command).await?)
-    }
 }

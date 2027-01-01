@@ -1,0 +1,5 @@
+--- a/src/runtime_update_wake_policy_spec.rs
++++ b/src/runtime_update_wake_policy_spec.rs
+@@ -29,1 +29,1 @@
+-    valid <==> (sandbox@.len() > 0 && request@.len() > 0 && request.spec_bytes().len() <= 128
++    valid ==> (sandbox@.len() > 0 && request@.len() > 0 && request.spec_bytes().len() <= 128

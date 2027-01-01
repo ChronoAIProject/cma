@@ -1,0 +1,5 @@
+--- a/src/missing_recovery.rs
++++ b/src/missing_recovery.rs
+@@ -81,1 +81,1 @@
+-    matches!(observed, MissingRecovery::ReconciliationPending)
++    matches!(observed, MissingRecovery::Attached)

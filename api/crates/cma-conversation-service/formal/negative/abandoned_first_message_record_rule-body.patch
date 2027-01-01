@@ -1,0 +1,8 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -386,4 +386,4 @@
+         Some(record) => Ok(record),
+-        None => Err("first message disappeared"),
++        None => Err("first message unavailable"),
+     }
+ }

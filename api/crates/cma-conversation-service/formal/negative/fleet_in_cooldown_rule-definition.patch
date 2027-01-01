@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy_spec.rs
++++ b/src/agent_log_fleet_policy_spec.rs
+@@ -6,4 +6,4 @@
+
+ pub open spec fn fleet_in_cooldown_rule(remaining_ns: Option<u128>, hold: bool) -> bool {
+-    hold <==> (remaining_ns matches Some(duration) && duration != 0)
++    hold ==> (remaining_ns matches Some(duration) && duration != 0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_funding/rules_spec.rs
++++ b/src/operation_funding/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn funded_input_available_rule<M>(required: bool, funding: Option<M>, result: bool) -> bool {
+-    !result <==> required && funding is None
++    !result ==> required && funding is None
+ }

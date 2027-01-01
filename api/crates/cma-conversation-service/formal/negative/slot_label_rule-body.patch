@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -102,3 +102,3 @@
+         Class::Observer => "observer",
+-        Class::Ordinary => "ordinary",
++        Class::Ordinary => "control",
+         Class::Control => "control",

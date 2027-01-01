@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -281,3 +281,3 @@
+         PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
+-        PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
++        PreparationFailure::DependencyUnavailable => CommandPreparationError::TimedOut,
+     }

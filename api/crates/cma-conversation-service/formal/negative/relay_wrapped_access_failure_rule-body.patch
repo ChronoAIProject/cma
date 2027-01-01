@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -311,3 +311,3 @@
+         Some(failure) => relay_access_failure(failure),
+-        None => RelayPublicFailure::Status(HTTP_SERVICE_UNAVAILABLE),
++        None => RelayPublicFailure::Status(HTTP_NOT_FOUND),
+     }

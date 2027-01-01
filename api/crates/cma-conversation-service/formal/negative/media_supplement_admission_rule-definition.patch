@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -101,2 +101,2 @@
+-        SupplementAdmissionRoute::Forbidden => observed is Refused,
++        SupplementAdmissionRoute::Forbidden => true,
+         SupplementAdmissionRoute::Resource(actual) => match observed {

@@ -1,0 +1,5 @@
+--- a/src/budget_error.rs
++++ b/src/budget_error.rs
+@@ -33,1 +33,1 @@
+-            Self::TurnExhausted => "turn budget is exhausted",
++            Self::TurnExhausted => "owner budget is exhausted",

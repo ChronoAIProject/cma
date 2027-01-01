@@ -1,5 +1,3 @@
-#[path = "agent_reads_tests/command_admission_tests.rs"]
-mod command_admission_tests;
 #[path = "agent_reads_tests/conversation_gap_tests.rs"]
 mod conversation_gap_tests;
 #[path = "agent_reads_tests/message_feedback_tests.rs"]
@@ -29,38 +27,7 @@ use super::*;
 
 use super::command_test_support::*;
 
-#[derive(Clone)]
-struct StubResources {
-    response: Arc<Mutex<Result<SandboxResourceReading, SandboxResourceReadError>>>,
-    seen: Arc<Mutex<Vec<SandboxId>>>,
-}
-
-impl StubResources {
-    fn reporting(reading: SandboxResourceReading) -> Self {
-        Self {
-            response: Arc::new(Mutex::new(Ok(reading))),
-            seen: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-}
-
-#[async_trait]
-impl SandboxResourceReader for StubResources {
-    async fn sandbox_resources(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<SandboxResourceReading, SandboxResourceReadError> {
-        self.seen.lock().unwrap().push(sandbox.id.clone());
-        self.response.lock().unwrap().clone()
-    }
-}
-
-fn service(store: Arc<InMemorySandboxStore>) -> Arc<AgentReadService> {
-    AgentReadService::new(
-        store,
-        Arc::new(StubResources::reporting(SandboxResourceReading::default())),
-    )
-}
+use super::agent_operation_test_support::{read_service as service, StubResources};
 
 #[tokio::test]
 async fn projections_refuse_absent_frozen_grants_before_reading_runtime_state() {

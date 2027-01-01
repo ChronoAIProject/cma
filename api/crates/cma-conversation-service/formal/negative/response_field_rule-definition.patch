@@ -1,0 +1,7 @@
+--- a/src/forward_spec.rs
++++ b/src/forward_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn response_field_rule(name: &str, result: bool) -> bool {
+-    result <==> !(name@ == "connection"@
++    result ==> !(name@ == "connection"@
+         || name@ == "transfer-encoding"@

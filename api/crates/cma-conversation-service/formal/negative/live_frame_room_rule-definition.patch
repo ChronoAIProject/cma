@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn live_frame_room_rule(bytes: usize, limit: usize, room: bool) -> bool {
+-    room <==> bytes < limit
++    room ==> bytes < limit
+ }

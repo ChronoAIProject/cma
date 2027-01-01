@@ -1,5 +1,12 @@
 //! Decisions over errors observed during command execution and preparation.
 
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
+use cma_sandbox_domain::budget_error::BudgetError;
+use cma_sandbox_domain::command_failure_code::{command_failure_from_budget, CommandFailureCode};
+use cma_sandbox_domain::readiness::LineageReadiness;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +80,16 @@ pub enum CustodyFailure {
     RenewalRequired,
 }
 
+// Rule — Keep the original unavailable, revoked or renewal-required observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_custody_failure_rule(error, result)))]
+pub fn project_custody_failure(error: &CommandAuthorizationError) -> CustodyFailure {
+    match error {
+        CommandAuthorizationError::Revoked => CustodyFailure::Revoked,
+        CommandAuthorizationError::Unavailable => CustodyFailure::Unavailable,
+        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorityFailurePlan {
@@ -123,6 +140,24 @@ pub enum RevivalGuardPlan {
     AuthorityRevoked,
     AgentUnavailable,
     AuthorityUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevivalSourceRoute<G> {
+    Ordinary,
+    Check(G),
+    MissingGuard,
+}
+
+// Rule — Only a continuation needs a guard, and it must check the original guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revival_source_route_rule(continuation, guard, result)))]
+pub fn revival_source_route<G>(continuation: bool, guard: Option<G>) -> RevivalSourceRoute<G> {
+    match (continuation, guard) {
+        (false, _) => RevivalSourceRoute::Ordinary,
+        (true, Some(source)) => RevivalSourceRoute::Check(source),
+        (true, None) => RevivalSourceRoute::MissingGuard,
+    }
 }
 
 // Rule — Missing and revoked revival guards have different refusals, and an uncertain check defers.
@@ -220,4 +255,48 @@ pub fn context_failure<B: Copy>(
         ContextFailure::DependencyUnavailable => return PreparationFailure::DependencyUnavailable,
     };
     PreparationFailure::Rejected(rejection)
+}
+
+// Rule — Return the original permanent command failure and the canonical budget projection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_refusal_code_rule(reason, result)))]
+pub fn project_command_refusal(reason: CommandRefusal<BudgetError>) -> CommandFailureCode {
+    match reason {
+        CommandRefusal::Budget(reason) => command_failure_from_budget(reason),
+        CommandRefusal::SessionCapacity => CommandFailureCode::SessionCapacityUnavailable,
+        CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
+        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
+        CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,
+        CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
+        CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
+        CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
+    }
+}
+
+// Rule — Preserve the exact retry class or rejected command code from the preparation plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preparation_error_result_rule(plan, result)))]
+pub fn project_preparation_failure(
+    plan: PreparationFailure<CommandFailureCode>,
+) -> CommandPreparationError {
+    match plan {
+        PreparationFailure::Rejected(code) => CommandPreparationError::Rejected(code),
+        PreparationFailure::StateChanged => CommandPreparationError::StateChanged,
+        PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
+        PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
+    }
+}
+
+// Rule — Preserve eligible lineage, preparation and turn wait, and return the exact terminal command refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_lineage_result_rule(observed, result)))]
+pub fn command_lineage_result(observed: LineageReadiness) -> Result<(), CommandReadiness> {
+    match observed {
+        LineageReadiness::Unavailable => Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable,
+        )),
+        LineageReadiness::NeedsPreparation => Err(CommandReadiness::NeedsPreparation),
+        LineageReadiness::WaitingForActiveTurn => Err(CommandReadiness::WaitingForActiveTurn),
+        LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged,
+        )),
+        LineageReadiness::Eligible => Ok(()),
+    }
 }

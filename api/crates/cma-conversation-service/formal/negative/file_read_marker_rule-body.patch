@@ -1,0 +1,7 @@
+--- a/src/file_read.rs
++++ b/src/file_read.rs
+@@ -107,3 +107,3 @@
+ pub fn file_read_marker() -> (&'static str, &'static str) {
+-    (HANDOFF_HEADER, "1")
++    ("x-cma-file-owner-reported", "1")
+ }

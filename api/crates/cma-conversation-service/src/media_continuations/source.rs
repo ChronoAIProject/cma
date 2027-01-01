@@ -3,21 +3,23 @@ use super::attestation_policy::{
     ExpectedActivity, RetainedActivity,
 };
 use super::continuation_policy::{
-    append_continuation_text, artifact_slot_matches, rendered_digest_matches, retry_source_guard,
-    ContinuationReadiness, ContinuationSource, SourceGuardFailure, SourceWindow,
+    append_continuation_text, artifact_slot_matches, continuation_proof_check,
+    rendered_digest_matches, retry_source_guard, ContinuationProofCheck, ContinuationReadiness,
+    ContinuationSource, SourceGuardFailure, SourceWindow,
 };
 use super::protocol::{sha256, MediaArtifactClaim};
 use super::require_media_evidence;
 use super::upload_policy::MediaEvidence;
 use super::upload_policy::{
-    upload_parent_binding_matches, ObservedParentBinding, UploadParentBinding,
+    media_upload_authority_failure, upload_parent_binding_matches, ObservedParentBinding,
+    UploadAuthorityFailure, UploadAuthorityRoute, UploadParentBinding,
 };
 use super::MediaError as Error;
-use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
+use super::{media_binding_suffix, source_window_is_current, MediaContinuations, MediaUploadRecord};
 use layer2_core::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
-    CommandSourceGuard,
+    CommandSourceGuard, ResourceCommandAuthorizationError,
 };
 use serde::Deserialize;
 
@@ -38,6 +40,7 @@ fn require_attestation_action(observation: AttestationObservation) -> Result<(),
 }
 
 impl MediaContinuations {
+    // formal: core — Attest the retained activity for the exact provider binding suffix. | media_continuations::media_source_policy::media_binding_suffix
     pub(super) async fn attest(
         &self,
         parent: &AgentCommandEnvelope,
@@ -94,8 +97,10 @@ impl MediaContinuations {
         if !activity_attestation_matches(expected, observed) {
             return Err(Error::Forbidden);
         }
+        let provider_binding_id =
+            media_binding_suffix(&parent.authorization.authority_id).ok_or(Error::Forbidden)?;
         let body = serde_json::json!({"event_ref":event.reference,
-            "provider_binding_id":parent.authorization.authority_id.strip_prefix("binding:").ok_or(Error::Forbidden)?,
+            "provider_binding_id":provider_binding_id,
             "channel_id":event.source_id,"conversation_id":event.conversation_id,"event_id":event.event_id,
             "activity_sha256":super::protocol::activity_digest(activity.clone()),
             "binding_generation":generation,"event_expires_at":expiry,"artifact":artifact});
@@ -124,6 +129,7 @@ impl MediaContinuations {
         let result: Attestation = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
         require_attestation_action(AttestationObservation::CurrentFlag(result.current))
     }
+    // formal: core — Recheck the exact stored parent and carry resource or custody refusal before attesting. | media_continuations::upload_policy::media_upload_authority_failure
     pub(super) async fn check_upload(
         &self,
         record: &MediaUploadRecord,
@@ -160,15 +166,7 @@ impl MediaContinuations {
             .authority
             .authorize_resource_command(&self.access, parent)
             .await
-            .map_err(|error| match error {
-                layer2_core::sandbox::agent_io::ResourceCommandAuthorizationError::Custody(
-                    CommandAuthorizationError::Unavailable,
-                ) => Error::Unavailable,
-                layer2_core::sandbox::agent_io::ResourceCommandAuthorizationError::Resource(
-                    error,
-                ) => super::parent::resource_error(error),
-                _ => Error::Forbidden,
-            })?;
+            .map_err(upload_authority_error)?;
         authority
             .current_snapshot()
             .await
@@ -183,30 +181,52 @@ impl MediaContinuations {
         Ok(receipt)
     }
 }
+// formal: core — Keep the original resource error and distinguish transient custody from refusal. | media_continuations::upload_policy::media_upload_authority_failure
+fn upload_authority_error(error: ResourceCommandAuthorizationError) -> Error {
+    let observed = match error {
+        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
+            UploadAuthorityFailure::CustodyUnavailable
+        }
+        ResourceCommandAuthorizationError::Custody(
+            CommandAuthorizationError::Revoked | CommandAuthorizationError::RenewalRequired,
+        ) => UploadAuthorityFailure::CustodyRefused,
+        ResourceCommandAuthorizationError::Resource(error) => UploadAuthorityFailure::Resource(error),
+    };
+    match media_upload_authority_failure(observed) {
+        UploadAuthorityRoute::Unavailable => Error::Unavailable,
+        UploadAuthorityRoute::Forbidden => Error::Forbidden,
+        UploadAuthorityRoute::Resource(error) => super::parent::resource_error(error),
+    }
+}
+
 #[async_trait::async_trait]
 impl CommandSourceGuard for MediaContinuations {
+    // formal: core — Retry a continuation only for the original unavailable or not-ready result. | media_continuations::continuation_policy::retry_source_guard
     async fn check(
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Result<(), CommandAuthorizationError> {
-        self.check_continuation(envelope).await.map_err(|error| {
-            let failure = match error {
-                Error::Unavailable => SourceGuardFailure::Unavailable,
-                Error::NotReady => SourceGuardFailure::NotReady,
-                _ => SourceGuardFailure::Refused,
-            };
-            if retry_source_guard(failure) {
-                CommandAuthorizationError::Unavailable
-            } else {
-                CommandAuthorizationError::Revoked
-            }
-        })
+        let Err(error) = self.check_continuation(envelope).await else {
+            return Ok(());
+        };
+        let failure = match error {
+            Error::Unavailable => SourceGuardFailure::Unavailable,
+            Error::NotReady => SourceGuardFailure::NotReady,
+            _ => SourceGuardFailure::Refused,
+        };
+        if retry_source_guard(failure) {
+            Err(CommandAuthorizationError::Unavailable)
+        } else {
+            Err(CommandAuthorizationError::Revoked)
+        }
     }
 }
 impl MediaContinuations {
+    // formal: core — Require the original continuation proof before decoding or reading its source. | media_continuations::continuation_policy::continuation_proof_check
     async fn check_continuation(&self, envelope: &AgentCommandEnvelope) -> Result<(), Error> {
-        let Some(proof) = &envelope.continuation else {
-            return Ok(());
+        let proof = match continuation_proof_check(envelope.continuation.as_ref()) {
+            ContinuationProofCheck::Ordinary => return Ok(()),
+            ContinuationProofCheck::Validate(proof) => proof,
         };
         proof.validate().map_err(|_| Error::Forbidden)?;
         let artifact: MediaArtifactClaim =

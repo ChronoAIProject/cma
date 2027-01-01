@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-types.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
@@ -26,31 +28,165 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
+text = "Validate that the observed Sandbox and its mounted home allow work and return the retained boot identity."
 items = [
-    "key_expiry",
-    "key_expiry::key_expired_for_retirement",
-    "key_expiry::retirement_expiry_ceiling_ms",
+    "mounted_file_runtime",
+    "mounted_file_runtime::MountedFileHome",
+    "mounted_file_runtime::MountedFileHome::released",
+    "mounted_file_runtime::MountedFileHome::receipt_present",
+    "mounted_file_runtime::MountedFileHome::mounts_full_home",
+    "mounted_file_runtime::MountedFileRefusal",
+    "mounted_file_runtime::MountedFileRefusal::NotReady",
+    "mounted_file_runtime::MountedFileRefusal::Unsupported",
+    "mounted_file_runtime::mounted_file_boot",
 ]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select the unique sealed credential Key and match retirement expiry evidence."
+text = "Carry the exact refusal when command authority cannot be retained."
 items = [
-    "retirement_expiry_evidence",
-    "retirement_expiry_evidence::AcceptedExpiryIdentity",
-    "retirement_expiry_evidence::ExpiryIssuance",
-    "retirement_expiry_evidence::ExpiryTarget",
-    "retirement_expiry_evidence::ExpiryTarget::Key",
-    "retirement_expiry_evidence::ExpiryTarget::Mint",
-    "retirement_expiry_evidence::RetirementExpiryEvidence",
-    "retirement_expiry_evidence::RetirementExpiryEvidence::Accepted",
-    "retirement_expiry_evidence::RetirementExpiryEvidence::CreatedAt",
-    "retirement_expiry_evidence::RetirementExpiryEvidence::Material",
-    "retirement_expiry_evidence::RetirementExpiryEvidence::Receipt",
-    "retirement_expiry_evidence::SealedExpiryTarget",
-    "retirement_expiry_evidence::covered_expiry_key",
-    "retirement_expiry_evidence::retirement_expiry_evidence_matches",
+    "agent_access_records",
+    "agent_access_records::CommandAuthorizationError",
+    "agent_access_records::CommandAuthorizationError::RenewalRequired",
+    "agent_access_records::CommandAuthorizationError::Revoked",
+    "agent_access_records::CommandAuthorizationError::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original approval identifier and supplied decision."
+items = [
+    "agent_operation",
+    "agent_operation::admission",
+    "agent_operation::admission::admit_operation_approval",
+    "agent_operation::admission::valid_operation_approval_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry Agent work authority and operation refusals across callers."
+items = [
+    "agent_operation_error",
+    "agent_operation_error::AgentOperationError",
+    "agent_operation_error::AgentOperationError::AdmissionPaused",
+    "agent_operation_error::AgentOperationError::ApprovalNotPending",
+    "agent_operation_error::AgentOperationError::ApprovalNotPending::approval_id",
+    "agent_operation_error::AgentOperationError::Budget",
+    "agent_operation_error::AgentOperationError::CapabilityUnsupported",
+    "agent_operation_error::AgentOperationError::CapabilityUnsupported::capability",
+    "agent_operation_error::AgentOperationError::CheckpointInProgress",
+    "agent_operation_error::AgentOperationError::ConfigurationAdmissionConflict",
+    "agent_operation_error::AgentOperationError::Conflict",
+    "agent_operation_error::AgentOperationError::Connection",
+    "agent_operation_error::AgentOperationError::ContentUnsupported",
+    "agent_operation_error::AgentOperationError::Corrupt",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous::detail",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous::operation_sequence",
+    "agent_operation_error::AgentOperationError::DispatchInProgress",
+    "agent_operation_error::AgentOperationError::DispatchInProgress::operation_sequence",
+    "agent_operation_error::AgentOperationError::DispatchRecoveryRequired",
+    "agent_operation_error::AgentOperationError::DispatchRecoveryRequired::operation_sequence",
+    "agent_operation_error::AgentOperationError::FirstMessageReserved",
+    "agent_operation_error::AgentOperationError::FirstMessageReserved::state",
+    "agent_operation_error::AgentOperationError::Forbidden",
+    "agent_operation_error::AgentOperationError::InvalidRequest",
+    "agent_operation_error::AgentOperationError::LogCapacityExceeded",
+    "agent_operation_error::AgentOperationError::ModelFunding",
+    "agent_operation_error::AgentOperationError::ModelFundingUnsupported",
+    "agent_operation_error::AgentOperationError::NoActiveTurn",
+    "agent_operation_error::AgentOperationError::NotFound",
+    "agent_operation_error::AgentOperationError::OutcomeUnavailable",
+    "agent_operation_error::AgentOperationError::PreferencesRevisionMismatch",
+    "agent_operation_error::AgentOperationError::PreviousTurnConflict",
+    "agent_operation_error::AgentOperationError::QueueCapacityExceeded",
+    "agent_operation_error::AgentOperationError::QueueCapacityExceeded::limit",
+    "agent_operation_error::AgentOperationError::RuntimeAttachmentUnavailable",
+    "agent_operation_error::AgentOperationError::RuntimeUnavailable",
+    "agent_operation_error::AgentOperationError::SessionCapacityUnavailable",
+    "agent_operation_error::AgentOperationError::SkillHistoryFull",
+    "agent_operation_error::AgentOperationError::SkillUpgradeDisabled",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::id",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::installed",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::requested",
+    "agent_operation_error::AgentOperationError::StaleWorkAuthority",
+    "agent_operation_error::AgentOperationError::StatusConflict",
+    "agent_operation_error::AgentOperationError::StatusConflict::status",
+    "agent_operation_error::AgentOperationError::Unavailable",
+    "agent_operation_error::AgentOperationError::code",
+    "agent_operation_error::AgentRuntimeError",
+    "agent_operation_error::AgentRuntimeError::NotFound",
+    "agent_operation_error::AgentRuntimeError::StaleGeneration",
+    "agent_operation_error::AgentRuntimeError::Unavailable",
+    "agent_operation_error::FundingError",
+    "agent_operation_error::FundingError::BindingChanged",
+    "agent_operation_error::FundingError::CheckpointChanged",
+    "agent_operation_error::FundingError::Expired",
+    "agent_operation_error::FundingError::Forbidden",
+    "agent_operation_error::FundingError::Insufficient",
+    "agent_operation_error::FundingError::NoReservation",
+    "agent_operation_error::FundingError::ReconciliationRequired",
+    "agent_operation_error::FundingError::Unavailable",
+    "agent_operation_error::FundingError::Unsupported",
+    "agent_operation_error::funding_operation_error",
+    "agent_work_authority",
+    "agent_work_authority::AgentWorkAuthority",
+    "agent_work_authority::AgentWorkAuthority::fence",
+    "agent_work_authority::AgentWorkAuthority::holder",
+    "agent_work_authority::AgentWorkAuthority::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the public budget refusal text, code and storage representation."
+items = [
+    "budget_error",
+    "budget_error::BudgetError::message",
+    "budget_error::budget_error_form",
+    "budget_error::stored_budget_error",
+    "budget_error::BudgetError",
+    "budget_error::BudgetError::InvalidPolicy",
+    "budget_error::BudgetError::OwnerExhausted",
+    "budget_error::BudgetError::PlatformExhausted",
+    "budget_error::BudgetError::TurnExhausted",
+    "budget_error::BudgetError::Unavailable",
+    "budget_error::BudgetError::code",
+    "budget_error::BudgetError::guidance",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the retained runtime capability set and its checked membership rules."
+items = [
+    "capabilities",
+    "capabilities::first_missing",
+    "capabilities::is_offered",
+    "capabilities::RuntimeCapabilities",
+    "capabilities::RuntimeCapabilities::iter",
+    "capabilities::RuntimeCapabilities::new",
+    "capabilities::RuntimeCapabilities::require",
+    "capabilities::RuntimeCapabilities::supports",
+    "capabilities::RuntimeCapability",
+    "capabilities::RuntimeCapability::Conversation",
+    "capabilities::RuntimeCapability::Interrupt",
+    "capabilities::RuntimeCapability::Resources",
+    "capabilities::RuntimeCapability::Snapshot",
+    "capabilities::RuntimeCapability::Steer",
+    "capabilities::RuntimeCapability::Usage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the typed Sandbox credential prerequisite refusals and their codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
 ]
 
 [[package.metadata.cma.does]]
@@ -479,6 +615,30 @@ items = [
     "command_parent::RetainedCommandParent::response_id",
     "command_parent::binding_command_matches",
     "command_parent::continuation_parent_matches",
+    "command_failure_code",
+    "command_failure_code::CommandFailureCode",
+    "command_failure_code::CommandFailureCode::budget_error",
+    "command_failure_code::CommandFailureCode::from_budget",
+    "command_failure_code::CommandFailureCode::legacy_code",
+    "command_failure_code::command_failure_from_budget",
+    "command_failure_code::command_failure_from_ordinal",
+    "command_failure_code::command_failure_wire_form",
+    "command_failure_code::CommandFailureCode::QueueTimeout",
+    "command_failure_code::CommandFailureCode::SandboxReviveTimeout",
+    "command_failure_code::CommandFailureCode::AuthorityRevoked",
+    "command_failure_code::CommandFailureCode::AuthorityUnavailable",
+    "command_failure_code::CommandFailureCode::CredentialSetupRequired",
+    "command_failure_code::CommandFailureCode::ConnectionsRequired",
+    "command_failure_code::CommandFailureCode::AgentUnavailable",
+    "command_failure_code::CommandFailureCode::TargetTurnChanged",
+    "command_failure_code::CommandFailureCode::RuntimeUnavailable",
+    "command_failure_code::CommandFailureCode::RuntimeLost",
+    "command_failure_code::CommandFailureCode::ExecutionFailed",
+    "command_failure_code::CommandFailureCode::OwnerBudgetExhausted",
+    "command_failure_code::CommandFailureCode::TurnBudgetExhausted",
+    "command_failure_code::CommandFailureCode::BudgetUnavailable",
+    "command_failure_code::CommandFailureCode::PlatformBudgetExhausted",
+    "command_failure_code::CommandFailureCode::SessionCapacityUnavailable",
     "command_ledger",
     "command_ledger::ClaimIdentity",
     "command_ledger::ClaimIdentity::agent",
@@ -703,6 +863,240 @@ text = "Validate a connection identifier and require its selected service to bel
 items = [
     "connection_scope",
     "connection_scope::connection_matches_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define retained Agent operation delivery, custody transitions and skill installation status."
+items = [
+    "agent_operation_delivery",
+    "agent_operation_delivery::AgentOperationDelivery",
+    "agent_operation_delivery::AgentOperationDelivery::DispatchFenced",
+    "agent_operation_delivery::AgentOperationDelivery::ExecutionObserved",
+    "agent_operation_delivery::AgentOperationDelivery::PreWriteFailed",
+    "agent_operation_delivery::AgentOperationDelivery::RecoveryRequired",
+    "agent_operation_delivery::AgentOperationDelivery::RuntimeLost",
+    "agent_operation_delivery::AgentOperationDelivery::WriteConfirmed",
+    "agent_skill_status",
+    "agent_skill_status::AgentSkillInstallStatus",
+    "agent_skill_status::AgentSkillInstallStatus::Failed",
+    "agent_skill_status::AgentSkillInstallStatus::Installed",
+    "agent_skill_status::AgentSkillInstallStatus::Pending",
+    "agent_operation_delivery::permits_operation_delivery",
+    "agent_operation_delivery::valid_operation_delivery",
+    "agent_operation_delivery::valid_retired_prompt_recovery",
+    "agent_operation_delivery::OperationDeliveryAction",
+    "agent_operation_delivery::OperationDeliveryAction::ConfirmWrite",
+    "agent_operation_delivery::OperationDeliveryAction::ObserveExecution",
+    "agent_operation_delivery::OperationDeliveryAction::FailOrRequireRecovery",
+    "agent_operation_delivery::OperationDeliveryAction::HoldDispatch",
+    "agent_operation_delivery::OperationDeliveryEvidence",
+    "agent_operation_delivery::OperationDeliveryEvidence::write",
+    "agent_operation_delivery::OperationDeliveryEvidence::execution",
+    "agent_operation_delivery::OperationDeliveryEvidence::failed_at",
+    "agent_operation_delivery::OperationDeliveryEvidence::failure",
+    "agent_operation_delivery::RetiredPromptEvidence",
+    "agent_operation_delivery::RetiredPromptEvidence::state",
+    "agent_operation_delivery::RetiredPromptEvidence::is_send_message",
+    "agent_operation_delivery::RetiredPromptEvidence::write_confirmed",
+    "agent_operation_delivery::RetiredPromptEvidence::execution_observed",
+    "agent_operation_delivery::RetiredPromptEvidence::failure",
+    "agent_operation_delivery::RetiredPromptEvidence::recovered_at",
+    "agent_operation_delivery::RetiredPromptEvidence::failed_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define retained queue records and ordered dispatch transitions."
+items = [
+    "queued_message",
+    "queued_message::MAX_AGENT_MESSAGE_BYTES",
+    "queued_message::MAX_QUEUED_AGENT_MESSAGES",
+    "queued_message::QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS",
+    "queued_message::QueuedAgentMessage",
+    "queued_message::same_queued_agent_message",
+    "queued_message::QueuedAgentMessage::admitted_at",
+    "queued_message::QueuedAgentMessage::content",
+    "queued_message::QueuedAgentMessage::dispatch_fenced_at",
+    "queued_message::QueuedAgentMessage::fence_dispatch",
+    "queued_message::QueuedAgentMessage::mark_delivered",
+    "queued_message::QueuedAgentMessage::mark_execution_observed",
+    "queued_message::QueuedAgentMessage::new",
+    "queued_message::QueuedAgentMessage::payload_sha256",
+    "queued_message::QueuedAgentMessage::require_recovery",
+    "queued_message::QueuedAgentMessage::retry_after_pre_write_failure",
+    "queued_message::QueuedAgentMessage::sequence",
+    "queued_message::QueuedAgentMessage::state",
+    "queued_message::QueuedAgentMessage::validate",
+    "queued_message::QueuedMessageAction",
+    "queued_message::QueuedMessageAction::Deliver",
+    "queued_message::QueuedMessageAction::FenceDispatch",
+    "queued_message::QueuedMessageAction::FenceDispatch::0",
+    "queued_message::QueuedMessageAction::RequireRecovery",
+    "queued_message::QueuedMessageAction::RetryPreWrite",
+    "queued_message::QueuedMessageFence",
+    "queued_message::QueuedMessageFence::Keep",
+    "queued_message::QueuedMessageFence::Replace",
+    "queued_message::QueuedMessageFence::Replace::0",
+    "queued_message::QueuedMessageState",
+    "queued_message::QueuedMessageState::Delivered",
+    "queued_message::QueuedMessageState::DispatchFenced",
+    "queued_message::QueuedMessageState::Queued",
+    "queued_message::QueuedMessageState::RecoveryRequired",
+    "queued_message::QueuedMessageTransition",
+    "queued_message::QueuedMessageTransition::fence",
+    "queued_message::QueuedMessageTransition::state",
+    "queued_message::queued_message_content_valid",
+    "queued_message::queued_message_digest_matches",
+    "queued_message::queued_message_fence_valid",
+    "queued_message::queued_message_times_valid",
+    "queued_message::queued_message_transition",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define retained first-message evidence and classify its delivery shape."
+items = [
+    "first_message_shape",
+    "first_message_shape::FirstMessageDelivery",
+    "first_message_shape::FirstMessageDelivery::Queued",
+    "first_message_shape::FirstMessageDelivery::DispatchFenced",
+    "first_message_shape::FirstMessageDelivery::WriteConfirmed",
+    "first_message_shape::FirstMessageDelivery::ExecutionObserved",
+    "first_message_shape::FirstMessageDelivery::Completed",
+    "first_message_shape::FirstMessageDelivery::Failed",
+    "first_message_shape::FirstMessageDelivery::RecoveryRequired",
+    "first_message_shape::FirstMessageFailureShape",
+    "first_message_shape::FirstMessageFailureShape::code",
+    "first_message_shape::FirstMessageFailureShape::detail",
+    "first_message_shape::FirstMessageFailureShape::retryable",
+    "first_message_shape::FirstMessageFailureShape::occurred_at",
+    "first_message_shape::FirstMessageShape",
+    "first_message_shape::FirstMessageShape::state",
+    "first_message_shape::FirstMessageShape::attempt",
+    "first_message_shape::FirstMessageShape::recovery_generation",
+    "first_message_shape::FirstMessageShape::fence_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_generation",
+    "first_message_shape::FirstMessageShape::turn_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_fenced_at",
+    "first_message_shape::FirstMessageShape::write_confirmed_at",
+    "first_message_shape::FirstMessageShape::execution_observed_at",
+    "first_message_shape::FirstMessageShape::completed_at",
+    "first_message_shape::FirstMessageShape::failed_at",
+    "first_message_shape::FirstMessageShape::failure",
+    "first_message_shape::FirstMessageRecordView",
+    "first_message_shape::FirstMessageRecordView::origin_key",
+    "first_message_shape::FirstMessageRecordView::text",
+    "first_message_shape::FirstMessageRecordView::payload_sha256",
+    "first_message_shape::FirstMessageRecordView::queued_at",
+    "first_message_shape::FirstMessageRecordView::delivery",
+    "first_message_shape::MAX_FIRST_MESSAGE_BYTES",
+    "first_message_shape::MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES",
+    "first_message_shape::valid_first_message_text",
+    "first_message_shape::FirstMessageFormat",
+    "first_message_shape::FirstMessageFormat::Record",
+    "first_message_shape::FirstMessageFormat::Record::0",
+    "first_message_shape::FirstMessageFormat::Record::1",
+    "first_message_shape::FirstMessageFormat::Failure",
+    "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::valid_first_message_format",
+    "first_message_shape::valid_first_message_shape",
+    "first_message_shape::valid_initial_first_message",
+    "first_message_shape::same_first_message_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Determine whether retained Agent work and conversation input have settled."
+items = [
+    "agent_input_idle",
+    "agent_input_idle::AgentInputActivity",
+    "agent_input_idle::AgentInputActivity::status",
+    "agent_input_idle::AgentInputActivity::work_settled",
+    "agent_input_idle::AgentInputActivity::stop_requested",
+    "agent_input_idle::AgentInputActivity::active_turn",
+    "agent_input_idle::AgentInputActivity::first_message",
+    "agent_input_idle::AgentInputActivity::operation",
+    "agent_input_idle::agent_input_idle",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Agent model and prompt syntax and preserve the field refusal order."
+items = [
+    "agent_settings_validation",
+    "agent_settings_validation::valid_agent_settings_model",
+    "agent_settings_validation::valid_agent_settings_prompt",
+    "agent_settings_validation::validate_agent_settings",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
+crates = ["cma-access", "cma-conversation-domain", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-platform", "cma-pools", "cma-usage", "layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Read recorded lifecycle status for Agent Manager usage metering and report filters."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Classify lifecycle requests from a supplied snapshot and apply status rules before updating a resource record. Retain the existing typed result at the core boundary."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for aggregate operations and the existing public paths."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer3-adapter for runtime effects and layer1-public for public protocol projections."
+instead = ["layer3-adapter", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
+items = [
+    "key_expiry",
+    "key_expiry::key_expired_for_retirement",
+    "key_expiry::retirement_expiry_ceiling_ms",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the unique sealed credential Key and match retirement expiry evidence."
+items = [
+    "retirement_expiry_evidence",
+    "retirement_expiry_evidence::AcceptedExpiryIdentity",
+    "retirement_expiry_evidence::ExpiryIssuance",
+    "retirement_expiry_evidence::ExpiryTarget",
+    "retirement_expiry_evidence::ExpiryTarget::Key",
+    "retirement_expiry_evidence::ExpiryTarget::Mint",
+    "retirement_expiry_evidence::RetirementExpiryEvidence",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Accepted",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::CreatedAt",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Material",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Receipt",
+    "retirement_expiry_evidence::SealedExpiryTarget",
+    "retirement_expiry_evidence::covered_expiry_key",
+    "retirement_expiry_evidence::retirement_expiry_evidence_matches",
 ]
 
 [[package.metadata.cma.does]]

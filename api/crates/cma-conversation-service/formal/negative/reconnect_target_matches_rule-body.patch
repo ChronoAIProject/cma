@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -31,3 +31,3 @@
+ pub fn reconnect_target_matches(expected: (&str, u64), retained: (&str, u64)) -> bool {
+-    expected.0 == retained.0 && expected.1 == retained.1
++    expected.0 == retained.0
+ }

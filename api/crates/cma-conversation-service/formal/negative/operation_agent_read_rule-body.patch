@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -16,3 +16,3 @@
+     match observed {
+-        Some(agent) => Ok(agent),
++        Some(_) => Err(()),
+         None => Err(()),

@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -102,3 +102,3 @@
+         Files(ViewFiles, false)
+-    } else if ((post || delete) && suffix == "files") || (post && suffix == "files/rename") {
++    } else if (post && suffix == "files") || (post && suffix == "files/rename") {
+         Files(OperateAgent, true)

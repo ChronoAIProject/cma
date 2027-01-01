@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn live_lag_shape_rule(fragment: bool, head_changed: bool, skipped: u64, valid: bool) -> bool {
+-    valid <==> skipped > 0 && !fragment && !head_changed
++    valid ==> skipped > 0 && !fragment && !head_changed
+ }

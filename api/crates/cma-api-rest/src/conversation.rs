@@ -6,10 +6,18 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use cma_conversation_service::AgentOperationService;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support {
+    pub use cma_conversation_service::AgentOperationService;
+}
+
 use layer2_core::sandbox::{
     agent_io::AgentCommandService, AgentContextError, AgentContextService,
     AgentEventStreamAuthorization, AgentLiveFragmentKind, AgentLiveSubscription,
-    AgentOperationService, AgentReadError, AgentReadService, AgentUpdateRecorder,
+    AgentReadError, AgentReadService, AgentUpdateRecorder,
 };
 
 use crate::rest::instance_problem::InstanceProblem;

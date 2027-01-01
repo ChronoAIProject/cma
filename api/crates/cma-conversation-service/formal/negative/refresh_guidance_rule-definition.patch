@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn refresh_guidance_rule(pinned: Option<&str>, requested: &str, result: &str) -> bool {
+-    (pinned is Some ==> pinned == Some(result)) && (pinned is None ==> result == requested)
++    pinned is None ==> result == requested
+ }

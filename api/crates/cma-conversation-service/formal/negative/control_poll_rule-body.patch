@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -25,1 +25,1 @@
+-    has_capacity && !queued_interrupt && !pending_read
++    has_capacity && !queued_interrupt

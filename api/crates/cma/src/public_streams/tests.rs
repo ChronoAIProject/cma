@@ -1,12 +1,16 @@
-use super::*;
+use crate::composition::stream_refusal;
 use axum::{
-    body::to_bytes,
-    http::StatusCode,
-    response::IntoResponse,
+    body::{to_bytes, Body},
+    extract::Request,
+    http::{header, Method, StatusCode},
+    response::{IntoResponse, Response},
     routing::{any, get, post},
     Router,
 };
+use cma_conversation_service::public_streams::{enforce, retain, StreamBudget};
+use futures_util::{stream, StreamExt};
 use http_body_util::BodyExt;
+use std::sync::Arc;
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicUsize, Ordering},
@@ -39,12 +43,12 @@ async fn request(router: &Router, method: Method, url: &str) -> Response {
 }
 
 fn slots(budget: &Arc<StreamBudget>) -> usize {
-    budget.slots.as_ref().unwrap().available_permits()
+    budget.available().unwrap()
 }
 
 #[tokio::test]
 async fn concurrent_observers_share_admission_and_refuse_before_handler_effects() {
-    let budget = StreamBudget::new(3);
+    let budget = StreamBudget::new(3, stream_refusal);
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let router = protected(
@@ -116,14 +120,8 @@ async fn every_registered_stream_method_is_charged_including_head_and_aliases() 
         ),
     ];
     for (template, url, method) in cases {
-        let budget = StreamBudget::new(1);
-        let held = budget
-            .slots
-            .as_ref()
-            .unwrap()
-            .clone()
-            .try_acquire_owned()
-            .unwrap();
+        let budget = StreamBudget::new(1, stream_refusal);
+        let held = budget.reserve().unwrap().unwrap();
         let router = protected(
             Router::new().route(
                 template,
@@ -193,14 +191,8 @@ async fn recovery_controls_and_other_methods_do_not_consume_stream_slots() {
             Method::GET,
         ),
     ];
-    let budget = StreamBudget::new(1);
-    let _held = budget
-        .slots
-        .as_ref()
-        .unwrap()
-        .clone()
-        .try_acquire_owned()
-        .unwrap();
+    let budget = StreamBudget::new(1, stream_refusal);
+    let _held = budget.reserve().unwrap().unwrap();
     for (template, url, method) in cases {
         let router = protected(
             Router::new().route(template, any(|| async { StatusCode::ACCEPTED })),
@@ -216,7 +208,7 @@ async fn recovery_controls_and_other_methods_do_not_consume_stream_slots() {
 
 #[tokio::test]
 async fn disabled_admission_leaves_requests_and_bodies_unchanged() {
-    let budget = StreamBudget::new(0);
+    let budget = StreamBudget::new(0, stream_refusal);
     let router = protected(
         Router::new().route(
             EVENTS,
@@ -248,7 +240,7 @@ async fn disabled_admission_leaves_requests_and_bodies_unchanged() {
 
 #[tokio::test]
 async fn header_wait_is_charged_and_cancelled_request_recovers_capacity() {
-    let budget = StreamBudget::new(1);
+    let budget = StreamBudget::new(1, stream_refusal);
     let entered = Arc::new(Notify::new());
     let observed = entered.clone();
     let router = protected(
@@ -279,7 +271,7 @@ async fn header_wait_is_charged_and_cancelled_request_recovers_capacity() {
 
 #[tokio::test]
 async fn body_is_lazy_and_retains_capacity_through_partial_consumption_and_eof() {
-    let budget = StreamBudget::new(1);
+    let budget = StreamBudget::new(1, stream_refusal);
     let polled = Arc::new(AtomicUsize::new(0));
     let observed = polled.clone();
     let router = protected(
@@ -318,7 +310,7 @@ async fn body_is_lazy_and_retains_capacity_through_partial_consumption_and_eof()
 
 #[tokio::test]
 async fn consumer_disconnect_drops_pending_body_and_returns_slot() {
-    let budget = StreamBudget::new(1);
+    let budget = StreamBudget::new(1, stream_refusal);
     let router = protected(
         Router::new().route(
             EVENTS,
@@ -339,19 +331,13 @@ async fn consumer_disconnect_drops_pending_body_and_returns_slot() {
 
 #[tokio::test]
 async fn body_error_releases_and_terminates_without_polling_unaccounted_frames() {
-    let budget = StreamBudget::new(1);
-    let permit = budget
-        .slots
-        .as_ref()
-        .unwrap()
-        .clone()
-        .try_acquire_owned()
-        .unwrap();
+    let budget = StreamBudget::new(1, stream_refusal);
+    let permit = budget.reserve().unwrap().unwrap();
     let inner = Body::from_stream(stream::iter([
         Err(std::io::Error::other("injected stream failure")),
         Ok("after failure"),
     ]));
-    let mut body = retain(inner, ObservedPermit::new(permit));
+    let mut body = retain(inner, permit);
     assert!(body.frame().await.unwrap().is_err());
     assert_eq!(slots(&budget), 1);
     assert!(body.frame().await.is_none());
@@ -359,20 +345,14 @@ async fn body_error_releases_and_terminates_without_polling_unaccounted_frames()
 
 #[tokio::test]
 async fn trailers_are_preserved_and_hold_the_slot_until_end() {
-    let budget = StreamBudget::new(1);
-    let permit = budget
-        .slots
-        .as_ref()
-        .unwrap()
-        .clone()
-        .try_acquire_owned()
-        .unwrap();
+    let budget = StreamBudget::new(1, stream_refusal);
+    let permit = budget.reserve().unwrap().unwrap();
     let inner = Body::new(Body::from("data").with_trailers(async {
         let mut trailers = axum::http::HeaderMap::new();
         trailers.insert("x-complete", "yes".parse().unwrap());
         Some(Ok::<_, axum::Error>(trailers))
     }));
-    let mut body = retain(inner, ObservedPermit::new(permit));
+    let mut body = retain(inner, permit);
     assert_eq!(
         body.frame().await.unwrap().unwrap().into_data().unwrap(),
         "data"
@@ -393,7 +373,7 @@ async fn trailers_are_preserved_and_hold_the_slot_until_end() {
 
 #[tokio::test]
 async fn cloned_internal_dispatch_and_direct_submissions_share_one_budget() {
-    let budget = StreamBudget::new(1);
+    let budget = StreamBudget::new(1, stream_refusal);
     let inner = protected(
         Router::new().route("/api/v2/responses", post(|| async { "response" })),
         &budget,
@@ -426,7 +406,7 @@ async fn cloned_internal_dispatch_and_direct_submissions_share_one_budget() {
 
 #[tokio::test]
 async fn early_handler_refusal_still_releases_on_body_completion() {
-    let budget = StreamBudget::new(1);
+    let budget = StreamBudget::new(1, stream_refusal);
     let router = protected(
         Router::new().route(EVENTS, get(|| async { StatusCode::FORBIDDEN })),
         &budget,

@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -66,3 +66,3 @@
+         AgentTitleOutcome::Skipped => !completed,
+-        AgentTitleOutcome::Generated => completed && source is Generated,
++        AgentTitleOutcome::Generated => source is Generated,
+         AgentTitleOutcome::Fallback => completed && source is Fallback,

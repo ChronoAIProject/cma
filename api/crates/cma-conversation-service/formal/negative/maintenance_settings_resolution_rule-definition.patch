@@ -1,0 +1,9 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -53,5 +53,5 @@
+         SettingsOwnerResolution::Missing => observed matches Err(Refusal::OwnerMissing),
+         SettingsOwnerResolution::Refuse(refusal) =>
+-            (observed matches Err(original) && refusal == original) && !(*refusal is OwnerMissing),
++            observed matches Err(original) && refusal == original,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -128,3 +128,3 @@
+         surface,
+-        DiagnosticSurface::PeerLive(_) | DiagnosticSurface::PeerControl
++        DiagnosticSurface::PeerLive(_)
+     )

@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -107,3 +107,3 @@
+         CommandRefusal::CredentialSetup => result is CredentialSetupRequired,
+-        CommandRefusal::Connections => result is ConnectionsRequired,
++        CommandRefusal::Connections => result is ConnectionsRequired || result is AuthorityRevoked,
+         CommandRefusal::AuthorityRevoked => result is AuthorityRevoked,

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::resource_access::{ResourceOwner, ResourcePolicyFence};
-use crate::sandbox::{Agent, AgentOperationError, AgentOperationStore, Sandbox, SandboxStatus};
+use crate::sandbox::store::AgentStore;
+use crate::sandbox::{Agent, AgentOperationError, Sandbox, SandboxStatus};
 
 use crate::trigger_domain::Launch;
 
@@ -83,7 +84,7 @@ impl TriggerExecutionProof {
 
 #[derive(Clone)]
 pub struct TriggerExecutionAuthorization {
-    store: Arc<dyn AgentOperationStore>,
+    store: Arc<dyn AgentStore>,
     fence: Arc<TriggerExecutionFence>,
 }
 
@@ -95,15 +96,16 @@ pub struct TriggerExecutionFence {
 }
 
 impl TriggerExecutionAuthorization {
-    pub(in crate::sandbox) async fn new(
-        store: Arc<dyn AgentOperationStore>,
+    #[doc(hidden)]
+    pub async fn new(
+        store: Arc<dyn AgentStore>,
         command: &AdmittedAgentCommand,
     ) -> Result<Self, AgentOperationError> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
         let proof = tokio::time::timeout_at(deadline, store.trigger_execution_proof(command))
             .await
             .map_err(|_| AgentOperationError::Conflict)?
-            .map_err(super::super::super::agent_operation_service::operation_store_error)?;
+            .map_err(crate::sandbox::operation_store_error)?;
         let value = Self {
             store,
             fence: Arc::new(TriggerExecutionFence {
@@ -126,7 +128,7 @@ impl TriggerExecutionAuthorization {
         )
         .await
         .map_err(|_| AgentOperationError::Conflict)?
-        .map_err(super::super::super::agent_operation_service::operation_store_error)?;
+        .map_err(crate::sandbox::operation_store_error)?;
         self.fence.require_proof(&proof)?;
         Ok(proof)
     }

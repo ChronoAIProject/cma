@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -214,3 +214,3 @@
+ ) -> bool {
+-    published && writer && reconnect_target_matches(expected, retained)
++    published && !writer && reconnect_target_matches(expected, retained)
+ }

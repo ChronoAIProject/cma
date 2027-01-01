@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn inspect_reply_rule(status: u16, result: bool) -> bool {
+-    result <==> status == 429
++    result ==> status == 429
+ }

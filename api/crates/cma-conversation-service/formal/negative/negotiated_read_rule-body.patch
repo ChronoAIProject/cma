@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -12,3 +12,3 @@
+ pub fn negotiated_read(count: usize, version: Option<&str>) -> bool {
+-    count == 1 && matches!(version, Some(value) if value == "1")
++    count >= 1 && matches!(version, Some(value) if value == "1")
+ }

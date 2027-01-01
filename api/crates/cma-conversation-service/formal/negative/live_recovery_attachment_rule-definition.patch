@@ -1,0 +1,13 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -26,3 +26,9 @@
+         == (retained.conversation@, retained.generation, retained.fence, retained.nonce);
+-    result <==> exact && match slot {
++    let eligible = match slot {
++        AttachmentSlot::Receipt => true,
++        AttachmentSlot::Published { visible } => visible,
++        AttachmentSlot::Staged { activated } => !activated,
++    };
++    &&& (exact && eligible) ==> result
++    &&& result ==> (exact || (expected.conversation@, expected.generation, expected.fence) == (retained.conversation@, retained.generation, retained.fence)) && match slot {
+         AttachmentSlot::Receipt => true,

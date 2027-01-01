@@ -1,3 +1,4 @@
+mod agent_operation_admission_refusal;
 mod allocation_midnight;
 mod allocation_revision_chain;
 mod completeness_delivery;

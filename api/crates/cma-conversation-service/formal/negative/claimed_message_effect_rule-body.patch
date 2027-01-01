@@ -1,0 +1,8 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -439,4 +439,4 @@
+         (Some(effect), Some(claim)) => Ok(Some((effect, claim))),
+-        (Some(_), None) => Err(()),
++        (Some(_), None) => Ok(None),
+     }
+ }
