@@ -70,6 +70,49 @@ pub fn prepared_release_plan<P>(plans: &PreparedPlans<P>, lane: WarmPoolLane) ->
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreparedLaneReleaseChanged;
+
+/// Return the actual selected capacity only for the requested release image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_selected_capacity_rule(selected, requested, result)))]
+pub fn prepared_selected_capacity<C>(
+    selected: Option<(&str, C)>,
+    requested: &str,
+) -> Result<Option<C>, PreparedLaneReleaseChanged> {
+    match selected {
+        Some((image, capacity)) if image == requested => Ok(Some(capacity)),
+        Some(_) => Err(PreparedLaneReleaseChanged),
+        None => Ok(None),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparedLaneTargetError {
+    Disabled,
+    MissingPlan,
+}
+
+/// A positive target requires both enabled selected capacity and a plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_lane_target_rule(target, replicas, has_plan, result)))]
+pub fn validate_prepared_lane_target(
+    target: i32,
+    replicas: Option<u32>,
+    has_plan: bool,
+) -> Result<(), PreparedLaneTargetError> {
+    if target <= 0 {
+        return Ok(());
+    }
+    if matches!(replicas, None | Some(0)) {
+        return Err(PreparedLaneTargetError::Disabled);
+    }
+    if !has_plan {
+        return Err(PreparedLaneTargetError::MissingPlan);
+    }
+    Ok(())
+}
+
 // formal: core — Build the checked Agent plan before resolving and building the checked Machine plan. | prepared_plan_set::prepared_machine_config
 pub fn build_prepared_plans<P>(
     agent_count: u8,

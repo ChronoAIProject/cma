@@ -3,8 +3,12 @@ use crate::store::{
     native_prepared::NativePreparedPlan,
     warm_pools_v2::selection::{self, SelectedPool},
 };
+use cma_pools::prepared_plan_set::{
+    prepared_selected_capacity, validate_prepared_lane_target, PreparedLaneTargetError,
+};
 
 impl MongoPreparedBufferPort {
+    // formal: blocked — Read the selected lane and configure only the plan for its exact requested image. | MongoDB read and provider plan construction | prepared_selected_capacity preserves the selected capacity, absence and changed-image refusal. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
     pub(super) async fn selected_plan(
         &self,
         lane: WarmPoolLane,
@@ -17,15 +21,19 @@ impl MongoPreparedBufferPort {
         let selected = selection::read(&database, lane)
             .await
             .map_err(|e| e.to_string())?;
-        let plan = match &selected {
-            Some(pool) if pool.image == image => {
+        let capacity = prepared_selected_capacity(
+            selected.as_ref().map(|pool| (pool.image.as_str(), pool.capacity)),
+            image,
+        )
+        .map_err(|_| "prepared lane release changed")?;
+        let plan = capacity
+            .map(|capacity| {
                 self.plans.for_release(lane, |plan| {
-                    plan.for_runtime(image, pool.capacity).map_err(|error| error.to_string())
-                })?
-            }
-            Some(_) => return Err("prepared lane release changed".into()),
-            None => None,
-        };
+                    plan.for_runtime(image, capacity).map_err(|error| error.to_string())
+                })
+            })
+            .transpose()?
+            .flatten();
         Ok((selected, plan))
     }
 
@@ -43,6 +51,7 @@ impl MongoPreparedBufferPort {
         }
         Ok(())
     }
+    // formal: blocked — Persist the original plan only after the target, captured release and selected lane agree. | MongoDB BSON and session effects | validate_prepared_lane_target fixes the disabled-lane and missing-plan conditions and refusal order, with the original captured release and lane write fences. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
     pub(super) async fn sync_plan(
         &self,
         lane: WarmPoolLane,
@@ -51,12 +60,15 @@ impl MongoPreparedBufferPort {
     ) -> Result<(), String> {
         let target = i32::try_from(target).map_err(|error| error.to_string())?;
         let (selected, plan) = self.selected_plan(lane, image).await?;
-        if target > 0 && !selected.as_ref().is_some_and(|p| p.replicas > 0) {
-            return Err("prepared lane is disabled".into());
-        }
-        if target > 0 && plan.is_none() {
-            return Err("prepared lane target lacks a plan".into());
-        }
+        validate_prepared_lane_target(
+            target,
+            selected.as_ref().map(|pool| pool.replicas),
+            plan.is_some(),
+        )
+        .map_err(|error| match error {
+            PreparedLaneTargetError::Disabled => "prepared lane is disabled",
+            PreparedLaneTargetError::MissingPlan => "prepared lane target lacks a plan",
+        })?;
         let value = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
         let id = target_document_id(lane);
         let spec = doc! {"kind":"target", "target":target, "plan":value,

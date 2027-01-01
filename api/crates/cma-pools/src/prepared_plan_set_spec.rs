@@ -31,4 +31,26 @@ pub open spec fn prepared_release_plan_rule<P>(
     &&& (result matches Some(plan) ==> configured == Some(*plan))
 }
 
+pub open spec fn prepared_selected_capacity_rule<C>(
+    selected: Option<(&str, C)>, requested: &str, result: Result<Option<C>, PreparedLaneReleaseChanged>,
+) -> bool {
+    &&& (selected is None ==> result == Ok(None))
+    &&& (selected matches Some((image, capacity)) ==> {
+        if image@ == requested@ {
+            result == Ok(Some(capacity))
+        } else {
+            result == Err(PreparedLaneReleaseChanged)
+        }
+    })
+}
+
+pub open spec fn prepared_lane_target_rule(
+    target: i32, replicas: Option<u32>, has_plan: bool, result: Result<(), PreparedLaneTargetError>,
+) -> bool {
+    let enabled = replicas matches Some(count) && count > 0;
+    &&& (target <= 0 || (enabled && has_plan) ==> result == Ok(()))
+    &&& (target > 0 && !enabled ==> result == Err(PreparedLaneTargetError::Disabled))
+    &&& (target > 0 && enabled && !has_plan ==> result == Err(PreparedLaneTargetError::MissingPlan))
+}
+
 }

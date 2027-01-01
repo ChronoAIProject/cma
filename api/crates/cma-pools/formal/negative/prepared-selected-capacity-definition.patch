@@ -1,0 +1,7 @@
+--- a/src/prepared_plan_set_spec.rs
++++ b/src/prepared_plan_set_spec.rs
+@@ -39,3 +39,3 @@
+         if image@ == requested@ {
+-            result == Ok(Some(capacity))
++            result == Ok(Some(capacity)) || result == Ok(None)
+         } else {

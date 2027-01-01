@@ -31,7 +31,10 @@ use cma_pools::{pool_signed_bson_field, pool_unsigned_bson_field};
 use cma_pools::{select_managed_agent_release, select_released_snapshot, ReleasedRuntimeChoice};
 use cma_pools::warm_pool::PermitAdmission;
 use cma_pools::prepared_ready_health::{health_runner_installed, ready_health_step, ReadyHealthStep};
-use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
+use cma_pools::prepared_plan_set::{
+    prepared_lane_config, prepared_machine_config, prepared_release_plan, prepared_selected_capacity,
+    validate_prepared_lane_target, PreparedLaneReleaseChanged, PreparedLaneTargetError, PreparedPlans,
+};
 use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, serves_lane as serves_admin_lane, AdminWatch};
 use cma_pools::mutation_permit_bridge::{permit_admission_args, permit_read_target, permit_settlement_args, MutationRequest};
 use cma_pools::warm_pool::PoolMutationPermit;
@@ -1098,6 +1101,25 @@ pub fn check_prepared_release_plan<P>(plans: &PreparedPlans<P>, lane: WarmPoolLa
     assert(unconfigured.is_none());
     let selected = prepared_release_plan(plans, lane);
     assert(match selected { Some(value) => if lane is Agent { plans.agent == Some(*value) } else { plans.machine == Some(*value) }, None => if lane is Agent { plans.agent.is_none() } else { plans.machine.is_none() } });
+}
+
+pub fn check_prepared_selected_capacity(image: &str, requested: &str, capacity: u32) {
+    let absent = prepared_selected_capacity::<u32>(None, requested);
+    let exact = prepared_selected_capacity(Some(("agent", 8u32)), "agent");
+    let changed = prepared_selected_capacity(Some(("agent", 8u32)), "machine");
+    let selected = prepared_selected_capacity(Some((image, capacity)), requested);
+    proof! { reveal_strlit("agent"); reveal_strlit("machine"); }
+    assert(absent == Ok(None) && exact == Ok(Some(8u32)) && changed == Err(PreparedLaneReleaseChanged) && (selected == Ok(Some(capacity)) <==> image@ == requested@)); // checks prepared_selected_capacity_rule as prepared-selected-capacity with check_prepared_selected_capacity in prepared_lane_plan_checks_keep_release_and_target_refusal_order
+}
+
+pub fn check_prepared_lane_target(target: i32, replicas: Option<u32>, plan: bool) {
+    let zero = validate_prepared_lane_target(0, None, false);
+    let absent = validate_prepared_lane_target(1, None, false);
+    let disabled = validate_prepared_lane_target(1, Some(0), true);
+    let missing = validate_prepared_lane_target(1, Some(1), false);
+    let enabled = validate_prepared_lane_target(1, Some(1), true);
+    let general = validate_prepared_lane_target(target, replicas, plan);
+    assert(zero == Ok(()) && absent == Err(PreparedLaneTargetError::Disabled) && disabled == Err(PreparedLaneTargetError::Disabled) && missing == Err(PreparedLaneTargetError::MissingPlan) && enabled == Ok(()) && (general == Ok(()) <==> (target <= 0 || (plan && (replicas matches Some(count) && count > 0))))); // checks prepared_lane_target_rule as prepared-lane-target with check_prepared_lane_target in prepared_lane_plan_checks_keep_release_and_target_refusal_order
 }
 
 pub fn check_admin_view(target: &WarmPoolTarget)

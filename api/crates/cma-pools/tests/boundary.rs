@@ -417,6 +417,37 @@ fn qualification_target_read_preserves_raw_bytes() {
 }
 
 #[test]
+fn prepared_lane_plan_checks_keep_release_and_target_refusal_order() {
+    use cma_pools::prepared_plan_set::{
+        prepared_selected_capacity, validate_prepared_lane_target, PreparedLaneReleaseChanged,
+        PreparedLaneTargetError,
+    };
+
+    assert_eq!(prepared_selected_capacity::<u8>(None, "agent"), Ok(None));
+    assert_eq!(prepared_selected_capacity(Some(("agent", 7)), "agent"), Ok(Some(7)));
+    assert_eq!(
+        prepared_selected_capacity(Some(("agent", 7)), "machine"),
+        Err(PreparedLaneReleaseChanged),
+    );
+    for target in [i32::MIN, -1, 0] {
+        assert_eq!(validate_prepared_lane_target(target, None, false), Ok(()));
+    }
+    for replicas in [None, Some(0)] {
+        for has_plan in [true, false] {
+            assert_eq!(
+                validate_prepared_lane_target(1, replicas, has_plan),
+                Err(PreparedLaneTargetError::Disabled),
+            );
+        }
+    }
+    assert_eq!(
+        validate_prepared_lane_target(1, Some(1), false),
+        Err(PreparedLaneTargetError::MissingPlan),
+    );
+    assert_eq!(validate_prepared_lane_target(i32::MAX, Some(1), true), Ok(()));
+}
+
+#[test]
 fn prepared_lane_plans_keep_first_error_and_exact_slice() {
     use cma_pools::prepared_plan_set::build_prepared_plans;
     use cma_pools::warm_pool::WarmPoolLane;
