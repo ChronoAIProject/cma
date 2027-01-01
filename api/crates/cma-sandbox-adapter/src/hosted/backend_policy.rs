@@ -65,7 +65,7 @@ pub struct NonexecutingProofView<'a> {
 }
 
 /// The optional bootstrap observation must also be precisely the original one.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures idle_bootstrap_proof_rule(observed, expected, matches)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures hosted_idle_bootstrap_readback_rule(observed, expected, matches)))]
 pub fn idle_bootstrap_proof_matches(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>) -> bool {
     match (observed, expected) {
         (None, None) => true,

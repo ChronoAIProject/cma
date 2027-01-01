@@ -33,7 +33,7 @@ pub fn check_idle_bootstrap_proof() {
     let same = idle_bootstrap_proof_matches(Some(original), Some(original));
     let missing = idle_bootstrap_proof_matches(None, Some(original));
     let different = idle_bootstrap_proof_matches(Some(changed), Some(original));
-    assert(same && !missing && !different); // checks idle_bootstrap_proof_rule with check_idle_bootstrap_proof in backend_policy::nonexecuting_proof_checks_every_observation
+    assert(same && !missing && !different); // checks hosted_idle_bootstrap_readback_rule with check_idle_bootstrap_proof in backend_policy::nonexecuting_proof_checks_every_observation
 }
 pub fn check_nonexecuting_proof() {
     let original = NonexecutingProofView { version: 1, idle_bootstrap: None, handle: "handle", request_sha256: "request", home_identity: "home",

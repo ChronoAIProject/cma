@@ -18,7 +18,7 @@ pub open spec fn funded_deadline_rule(funded: Option<u64>, deadline: bool) -> bo
 pub open spec fn idle_bootstrap_proof_key(value: IdleBootstrapView<'_>) -> (u32, u64, Seq<char>, Seq<char>) {
     (value.version, value.pid_start_ticks, value.binary_sha256@, value.process_sha256@)
 }
-pub open spec fn idle_bootstrap_proof_rule(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>, matches: bool) -> bool {
+pub open spec fn hosted_idle_bootstrap_readback_rule(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>, matches: bool) -> bool {
     matches <==> match (observed, expected) {
         (None, None) => true,
         (Some(observed), Some(expected)) => idle_bootstrap_proof_key(observed) == idle_bootstrap_proof_key(expected),
@@ -29,7 +29,7 @@ pub open spec fn nonexecuting_proof_rule(observed: Option<NonexecutingProofView<
     matches <==> observed is Some && {
         let actual = observed->0;
         &&& actual.version == expected.version
-        &&& idle_bootstrap_proof_rule(actual.idle_bootstrap, expected.idle_bootstrap, true)
+        &&& hosted_idle_bootstrap_readback_rule(actual.idle_bootstrap, expected.idle_bootstrap, true)
         &&& actual.handle@ == expected.handle@
         &&& actual.request_sha256@ == expected.request_sha256@
         &&& actual.home_identity@ == expected.home_identity@

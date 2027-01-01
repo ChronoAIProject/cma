@@ -1,7 +1,7 @@
---- a/src/hosted/backend_policy.rs
-+++ b/src/hosted/backend_policy.rs
-@@ -74,3 +74,3 @@
-             && observed.binary_sha256 == expected.binary_sha256
--            && observed.process_sha256 == expected.process_sha256,
-+            && observed.process_sha256 != expected.process_sha256,
-         _ => false,
+--- a/src/agent_sandbox/idle_bootstrap_policy.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy.rs
+@@ -48,3 +48,3 @@
+ pub fn idle_bootstrap_proof(version: u32, ticks: u64, binary: &str, process: &[u8]) -> bool {
+-    version == 1 && ticks > 0 && binary == SUPPORTED_BINARY && process.len() == 64 && process.iter().all(
++    version == 1 && binary == SUPPORTED_BINARY && process.len() == 64 && process.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == idle_bootstrap_hex(*byte)))]
