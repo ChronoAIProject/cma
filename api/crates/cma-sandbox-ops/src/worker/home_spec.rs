@@ -24,7 +24,7 @@ pub open spec fn cold_home_begin_result_rule(
 pub open spec fn cold_home_publish_result_rule(
     observed: ColdHomeWrite, result: Result<(), ColdHomeWriteRefusal>,
 ) -> bool {
-    &&& (result is Ok <==> observed is Applied)
+    &&& (result == Ok(()) <==> observed is Applied)
     &&& (result == Err(ColdHomeWriteRefusal::CustodyLost) <==> observed is StaleFence)
     &&& ((observed is Superseded || observed is StoreError) ==> result == Err(ColdHomeWriteRefusal::Retry))
 }
