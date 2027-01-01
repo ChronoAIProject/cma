@@ -45,4 +45,17 @@ pub open spec fn ingress_prompt_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
         && (forall |i: int| prefix.len() <= i < bytes.len() ==> ingress_prompt_ascii_hex(#[trigger] bytes[i]))
 }
 
+
+pub open spec fn control_write_route_rule(retired: Option<bool>, route: ControlWriteRoute) -> bool {
+    route == (match retired {
+        None => ControlWriteRoute::Legacy,
+        Some(true) => ControlWriteRoute::Retired,
+        Some(false) => ControlWriteRoute::Admitted,
+    })
+}
+
+pub open spec fn control_reply_result_rule<E>(admitted: bool, sent: Result<(), E>, result: Result<(), E>) -> bool {
+    result == (if admitted { sent } else { Ok(()) })
+}
+
 }

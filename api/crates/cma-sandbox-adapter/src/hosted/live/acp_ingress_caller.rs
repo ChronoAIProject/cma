@@ -7,8 +7,9 @@ use crate::ingress_budget::{IngressWorkScope, SharedOwned};
 use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
 use crate::hosted_acp_ingress as ingress_owner;
 use crate::hosted_acp_ingress_policy::{
-    ingress_control_size_allowed, ingress_terminal_allowed, ingress_update_route,
-    positive_attachment_count, terminal_diagnostic_size, UpdateRoute,
+    control_reply_result, control_write_route, ingress_control_size_allowed, ingress_terminal_allowed,
+    ingress_update_route, positive_attachment_count, terminal_diagnostic_size, ControlWriteRoute,
+    UpdateRoute,
 };
 use crate::hosted_acp_typed_policy::{typed_layout_mul, typed_peak};
 pub(in crate::hosted::live) use ingress_owner::valid_prompt_id;
@@ -29,6 +30,7 @@ pub(in crate::hosted::live) type PreparedUpdate =
 /// attachment count is enforced by admit_attachment before transport
 /// startup; queued codec/source frames and other transports belong in
 /// additional_control under their separately enforced limits.
+// formal: blocked — Bound all original concurrent attachments and transformation work. | Pinned type layouts and ingress sizing | Check nonzero attachments, checked scaling and actual process storage before attaching the limit. | hosted::live::acp::ingress::startup_tests::class_bounds_derive_progress_floors_from_attachment_and_layout_limits
 pub fn conversation_bounds(
     total_bytes: usize,
     maximum_attachments: usize,
@@ -82,6 +84,7 @@ pub fn conversation_bounds(
 }
 
 impl super::Bridge {
+    // formal: blocked — Admit and send a correlated control reply with its original error ownership. | Serde JSON, counted ingress and async transport | Check the actual admitted correlation before reserving and building the reply. Drop its storage before applying the checked send result. | hosted::live::acp::ingress::tests::control_replies_keep_the_original_retired_route_and_error_ownership
     pub(in crate::hosted::live) async fn control_reply(
         &self,
         call: &serde_json::Value,
@@ -106,32 +109,34 @@ impl super::Bridge {
         let sent = self.send_control_frame(&frame).await;
         drop(frame);
         drop(storage);
-        if self.ingress.is_some() {
-            sent
-        } else {
-            Ok(())
-        }
+        control_reply_result(self.ingress.is_some(), sent)
     }
 
+    // formal: blocked — Send the frame through original Data admission. | Async ACP writer | Forward the exact frame and original class. | hosted::live::acp::ingress::tests::prompt_admission_failure_does_not_publish_a_native_terminal
     pub(super) async fn send_admitted_frame(&self, frame: &serde_json::Value) -> crate::Result<()> {
         self.send_admitted_class(frame, crate::ingress_budget::IngressClass::Data)
             .await
     }
 
+    // formal: blocked — Select the original control writer from the actual optional retirement observation. | AtomicBool, counted ingress and async socket | Leave legacy sends with the ordinary writer. Refuse retired admitted sends before any control allocation. | hosted::live::acp::ingress::tests::control_replies_keep_the_original_retired_route_and_error_ownership
     pub(in crate::hosted::live) async fn send_control_frame(
         &self,
         frame: &serde_json::Value,
     ) -> crate::Result<()> {
-        if self.ingress.is_none() {
-            return self.send(frame).await;
+        let retired = self.ingress.as_ref().map(|_| {
+            self.retired.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        match control_write_route(retired) {
+            ControlWriteRoute::Legacy => self.send(frame).await,
+            ControlWriteRoute::Retired => Err(super::write::retired_before_write(false)),
+            ControlWriteRoute::Admitted => {
+                self.send_admitted_class(frame, crate::ingress_budget::IngressClass::Control)
+                    .await
+            }
         }
-        if self.retired.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(super::write::retired_before_write(false));
-        }
-        self.send_admitted_class(frame, crate::ingress_budget::IngressClass::Control)
-            .await
     }
 
+    // formal: blocked — Admit the original complete encoded frame before constructing it. | Serde serialization and ingress reservation | Check the original encoded length and selected class, then build the conversation-lane frame inside its admitted scope. | hosted::live::acp::ingress::tests::committed_ack_progresses_while_data_is_exhausted
     async fn send_admitted_class(
         &self,
         frame: &serde_json::Value,
@@ -172,6 +177,7 @@ impl super::Bridge {
             .await
     }
 
+    // formal: blocked — Preserve the original optional delivery owner and immutable reservation. | Ingress reservation and retained JSON | Return the original frame for legacy, or add exactly the admitted delivery scope before publication. | hosted::live::acp::ingress::tests::complete_delivery_clones_share_receipt_and_hold_storage_until_last_drop
     pub(in crate::hosted::live) fn prepare_delivery(
         &self,
         frame: crate::hosted::live::retained_json::JsonFrame,
@@ -199,16 +205,17 @@ impl super::Bridge {
         Ok(frame.with_delivery_storage(IngressWorkScope::new(storage)))
     }
 
+    // formal: blocked — Prepare an admitted terminal only for the original response route. | Borrowed JSON, typed decode and retained scope | Keep the original method/ID check and complete diagnostic allowance before decoding or publishing. | hosted::live::acp::ingress::tests::recovered_terminal_keeps_its_original_owner_after_json_drops
     pub(in crate::hosted::live) fn prepare_terminal(
         &self,
         frame: &serde_json::Value,
     ) -> crate::Result<Option<crate::RuntimeOutputUpdate>> {
-        let Some(policy) = &self.ingress else {
+        let policy = self.ingress.as_ref();
+        let Some(policy) = policy.filter(|_| {
+            ingress_terminal_allowed(policy.is_some(), frame.get("method").is_some(), frame.get("id").is_some())
+        }) else {
             return Ok(None);
         };
-        if !ingress_terminal_allowed(true, frame.get("method").is_some(), frame.get("id").is_some()) {
-            return Ok(None);
-        }
         // Terminal classification can substitute fixed diagnostics (each below
         // 512 bytes). Embedded credit JSON uses an unescape vector whose old
         // and new capacities can coexist, independently of the typed decoder.
@@ -235,6 +242,7 @@ impl super::Bridge {
         )))
     }
 
+    // formal: blocked — Publish the admitted terminal with the exact original owner or use the legacy decoder. | Retained JSON and typed result custody | Require its prepared owner in admitted mode and keep both original diagnostics. | hosted::live::acp::ingress::tests::recovered_terminal_keeps_its_original_owner_after_json_drops
     pub(in crate::hosted::live) fn terminal_update(
         &self,
         frame: &crate::hosted::live::retained_json::JsonFrame,
@@ -261,19 +269,19 @@ impl super::Bridge {
         Ok(terminal)
     }
 
+    // formal: blocked — Dispatch only the original typed update route before admitting the observed update. | Serde JSON, typed admission and retained output | Select the actual policy, method and observation, then preserve permission or session ownership and decode error. | hosted::live::acp::ingress::tests::typed_pressure_refuses_before_cursor_effect_or_ack
     pub(in crate::hosted::live) fn prepare_update(
         &self,
         frame: &serde_json::Value,
         observed: bool,
     ) -> crate::Result<Option<PreparedUpdate>> {
-        let Some(policy) = &self.ingress else {
-            return Ok(None);
+        let policy = self.ingress.as_ref();
+        let method = policy.and_then(|_| frame.get("method").and_then(serde_json::Value::as_str));
+        let policy = match (ingress_update_route(policy.is_some(), method, observed), policy) {
+            (UpdateRoute::Permission, Some(policy)) => return self.prepare_permission(frame, policy),
+            (UpdateRoute::Session, Some(policy)) => policy,
+            _ => return Ok(None),
         };
-        match ingress_update_route(true, frame.get("method").and_then(serde_json::Value::as_str), observed) {
-            UpdateRoute::Permission => return self.prepare_permission(frame, policy),
-            UpdateRoute::Skip => return Ok(None),
-            UpdateRoute::Session => {}
-        }
         let Some(update) = frame.get("params").and_then(|params| params.get("update")) else {
             return Ok(None);
         };
@@ -323,6 +331,7 @@ pub(super) enum Ack {
 }
 
 impl std::borrow::Borrow<RuntimeOutputSource> for Ack {
+    // formal: no decision — Borrow the original source regardless of its storage representation.
     fn borrow(&self) -> &RuntimeOutputSource {
         match self {
             Self::Legacy(source) => source,
@@ -332,6 +341,7 @@ impl std::borrow::Borrow<RuntimeOutputSource> for Ack {
 }
 
 impl AckSender {
+    // formal: blocked — Construct the receipt with the same original acknowledgement sender. | Tokio channel and admitted receipt | Keep the original source and corresponding sender representation. | hosted::live::acp::ingress::tests::complete_delivery_clones_share_receipt_and_hold_storage_until_last_drop
     pub(super) fn receipt(&self, source: RuntimeOutputSource) -> RuntimeOutputReceipt {
         match self {
             Self::Legacy(sender) => RuntimeOutputReceipt::new(source, sender.clone()),
@@ -341,6 +351,7 @@ impl AckSender {
 }
 
 impl AckReceiver {
+    // formal: blocked — Receive the original acknowledgement without discarding its owner. | Tokio mpsc and admitted source queue | Preserve the sender representation and retained charge on the dequeued source. | hosted::live::acp::ingress::tests::committed_ack_progresses_while_data_is_exhausted
     pub(super) async fn recv(&mut self) -> Option<Ack> {
         match self {
             Self::Legacy(receiver) => receiver.recv().await.map(Ack::Legacy),
@@ -397,6 +408,7 @@ mod compatibility_tests;
 #[path = "acp_ingress_settings_tests.rs"]
 mod settings_tests;
 
+// formal: blocked — Project the original terminal capability and prompt identity for the checked credit diagnostic. | Tracing and terminal update representation | Preserve the optional original failure fields and suppress unrelated updates. | hosted::live::acp_credit_diagnostic_tests::credit_refusal_emits_safe_fields_for_both_terminal_decode_paths
 fn trace_credit_refusal(update: &crate::ConversationUpdate, agent_correlation_digest: &str) {
     use crate::ConversationUpdate;
     let (capability, prompt_id) = match update {
@@ -415,6 +427,7 @@ fn trace_credit_refusal(update: &crate::ConversationUpdate, agent_correlation_di
     );
 }
 
+// formal: blocked — Record the original retained terminal correlation when an observer exists. | Tracing observer and correlation | Record the ACP receive stage for the actual terminal without exposing its prompt. | hosted::live::acp_credit_diagnostic_tests::terminal_observation_labels_the_acp_receive_boundary
 fn trace_terminal(terminal: &crate::ConversationUpdate) {
     use crate::terminal_observation::{self, Correlation, Details, Stage};
     if let Some(observer) = terminal_observation::active() {

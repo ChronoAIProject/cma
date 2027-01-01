@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -101,5 +101,5 @@
+     match retired {
+         None => ControlWriteRoute::Legacy,
+-        Some(true) => ControlWriteRoute::Retired,
++        Some(true) => ControlWriteRoute::Legacy,
+         Some(false) => ControlWriteRoute::Admitted,
+     }

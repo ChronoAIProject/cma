@@ -1,0 +1,8 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -108,4 +108,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_reply_result_rule(admitted, sent, result)))]
+ pub fn control_reply_result<E>(admitted: bool, sent: Result<(), E>) -> Result<(), E> {
+-    if admitted { sent } else { Ok(()) }
++    if admitted { Ok(()) } else { sent }
+ }

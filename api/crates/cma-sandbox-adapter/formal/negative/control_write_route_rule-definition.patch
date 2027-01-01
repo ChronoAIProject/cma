@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -53,3 +53,3 @@
+         Some(false) => ControlWriteRoute::Admitted,
+-    })
++    }) || retired == Some(true) && route == ControlWriteRoute::Legacy
+ }

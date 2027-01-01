@@ -20,6 +20,11 @@ fn original_admitted_ingress_boundaries() {
     assert_eq!(terminal_diagnostic_size(usize::MAX),None);
     assert!(positive_attachment_count(1));
     assert!(!positive_attachment_count(0));
+    assert_eq!(control_write_route(None), ControlWriteRoute::Legacy);
+    assert_eq!(control_write_route(Some(true)), ControlWriteRoute::Retired);
+    assert_eq!(control_write_route(Some(false)), ControlWriteRoute::Admitted);
+    assert_eq!(control_reply_result(false, Err(7u8)), Ok(()));
+    assert_eq!(control_reply_result(true, Err(7u8)), Err(7u8));
     let quoted = json!({"text": "a\"\né"});
     assert_eq!(ingress::wire_length(&quoted).unwrap(),serde_json::to_vec(&quoted).unwrap().len());
     let maximum = json!("a".repeat(4194302));

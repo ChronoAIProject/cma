@@ -355,3 +355,31 @@ async fn admitted_open_refuses_each_missing_prerequisite_before_polling_socket()
         assert_eq!(fixture.root.available_bytes(), before);
     }
 }
+
+#[tokio::test]
+async fn control_replies_keep_the_original_retired_route_and_error_ownership() {
+    use std::sync::atomic::Ordering;
+
+    let mut fixture = fixture();
+    let frame = json!({"id": 1, "result": {}});
+    fixture.bridge.send_control_frame(&frame).await.unwrap();
+    assert_eq!(fixture.writes.lock().unwrap().len(), 1);
+    fixture.bridge.retired.store(true, Ordering::SeqCst);
+
+    assert!(matches!(
+        fixture.bridge.send_control_frame(&frame).await,
+        Err(crate::AdapterError::Unavailable(message)) if message == "conversation link has retired"
+    ));
+    assert!(matches!(
+        fixture.bridge.control_reply(&json!(1), || frame.clone()).await,
+        Err(crate::AdapterError::Unavailable(message)) if message == "conversation link has retired"
+    ));
+
+    fixture.bridge.ingress = None;
+    assert!(matches!(
+        fixture.bridge.send_control_frame(&frame).await,
+        Err(crate::AdapterError::Unavailable(message)) if message == "conversation link has retired"
+    ));
+    assert!(fixture.bridge.control_reply(&json!(1), || frame).await.is_ok());
+    assert_eq!(fixture.writes.lock().unwrap().len(), 1);
+}

@@ -86,3 +86,26 @@ pub fn ingress_prompt_id(value: &str) -> bool {
     }
     true
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlWriteRoute {
+    Legacy,
+    Retired,
+    Admitted,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures control_write_route_rule(retired, route)))]
+pub fn control_write_route(retired: Option<bool>) -> ControlWriteRoute {
+    match retired {
+        None => ControlWriteRoute::Legacy,
+        Some(true) => ControlWriteRoute::Retired,
+        Some(false) => ControlWriteRoute::Admitted,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_reply_result_rule(admitted, sent, result)))]
+pub fn control_reply_result<E>(admitted: bool, sent: Result<(), E>) -> Result<(), E> {
+    if admitted { sent } else { Ok(()) }
+}

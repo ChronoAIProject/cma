@@ -58,4 +58,26 @@ pub fn prompt(value: &str) {
     assert(actual == (bytes.len() == prefix.len() + 64 && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i]) && (forall |i: int| prefix.len() <= i < bytes.len() ==> { let b = #[trigger] bytes[i]; (b'0' <= b <= b'9') || (b'a' <= b <= b'f') || (b'A' <= b <= b'F') }))); // checks ingress_prompt_id_rule with acp_ingress_policy::prompt in acp_ingress_policy::original_admitted_ingress_boundaries
 }
 
+pub fn control_write(retired: Option<bool>) {
+    let selected = control_write_route(retired);
+    let legacy = control_write_route(None);
+    let ended = control_write_route(Some(true));
+    let active = control_write_route(Some(false));
+    let ghost expected = match retired {
+        None => ControlWriteRoute::Legacy,
+        Some(true) => ControlWriteRoute::Retired,
+        Some(false) => ControlWriteRoute::Admitted,
+    };
+    assert(selected == expected && legacy == ControlWriteRoute::Legacy && ended == ControlWriteRoute::Retired && active == ControlWriteRoute::Admitted); // checks control_write_route_rule with acp_ingress_policy::control_write in hosted::live::acp::ingress::tests::control_replies_keep_the_original_retired_route_and_error_ownership
+}
+
+pub fn control_outcome<E>(admitted: bool, sent: Result<(), E>) {
+    let ghost expected = if admitted { sent } else { Ok(()) };
+    let selected = control_reply_result(admitted, sent);
+    let legacy = control_reply_result(false, Err(7u8));
+    let owned = control_reply_result(true, Err(7u8));
+    let success = control_reply_result(true, Ok::<(), u8>(()));
+    assert(selected == expected && legacy == Ok(()) && owned == Err(7u8) && success == Ok(())); // checks control_reply_result_rule with acp_ingress_policy::control_outcome in hosted::live::acp::ingress::tests::control_replies_keep_the_original_retired_route_and_error_ownership
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn control_reply_result_rule<E>(admitted: bool, sent: Result<(), E>, result: Result<(), E>) -> bool {
+-    result == (if admitted { sent } else { Ok(()) })
++    result == (if admitted { sent } else { Ok(()) }) || admitted && result == Ok(())
+ }
