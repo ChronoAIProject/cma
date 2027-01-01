@@ -44,4 +44,14 @@ pub open spec fn retained_json_visible_rule<T>(selected: bool, root: &T, field: 
     result == if selected { if field is Some { field->Some_0 } else { null } } else { root }
 }
 
+
+pub open spec fn retained_json_preparation_rule<R>(
+    storage: Option<R>, result: JsonPreparation<R>,
+) -> bool {
+    match storage {
+        Some(reservation) => result == JsonPreparation::Admitted(reservation),
+        None => result is Legacy,
+    }
+}
+
 }

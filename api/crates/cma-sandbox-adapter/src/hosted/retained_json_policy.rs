@@ -42,3 +42,19 @@ pub fn retained_json_visible<'a, T>(selected: bool, root: &'a T, field: Option<&
         root
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum JsonPreparation<R> {
+    Admitted(R),
+    Legacy,
+}
+
+/// Rule — Use the exact storage reservation when it exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_json_preparation_rule(storage, result)))]
+pub fn retained_json_preparation<R>(storage: Option<R>) -> JsonPreparation<R> {
+    match storage {
+        Some(reservation) => JsonPreparation::Admitted(reservation),
+        None => JsonPreparation::Legacy,
+    }
+}

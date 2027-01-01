@@ -186,3 +186,20 @@ fn process_pool_is_shared_and_duplicate_keys_follow_parser_semantics() {
     drop(frame);
     assert_eq!(pools.available(), (TREE_BYTES, SCRATCH_BYTES));
 }
+
+#[test]
+fn isolated_process_json_pools_keep_the_original_allowances() {
+    const TEST: &str = "hosted::live::retained_json::tests::isolated_process_json_pools_keep_the_original_allowances";
+    if crate::allocation_probe::deallocation::isolated(TEST) {
+        return;
+    }
+    let first = JsonPools::process();
+    let again = JsonPools::process();
+    assert!(Arc::ptr_eq(&first.trees, &again.trees));
+    assert!(Arc::ptr_eq(&first.scratch, &again.scratch));
+    assert_eq!(first.available(), (33_554_432, 13_631_488));
+    assert!(Arc::ptr_eq(&first.sign_ins, &again.sign_ins));
+    assert!(Arc::ptr_eq(&first.observations, &again.observations));
+    assert_eq!(first.sign_ins.available_permits(), 8_388_608);
+    assert_eq!(first.observations.available_permits(), 8_388_608);
+}

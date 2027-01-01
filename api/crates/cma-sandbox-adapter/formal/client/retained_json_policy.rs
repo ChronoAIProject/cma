@@ -48,4 +48,12 @@ pub fn visible<T>(selected: bool, root: &T, field: Option<&T>, null: &T) {
     assert(actual == (if selected { if field is Some { field->Some_0 } else { null } } else { root }) && full == root && missing == null && present == root); // checks retained_json_visible_rule with retained_json_policy::visible in retained_json_policy::actual_root_or_result_projection
 }
 
+
+pub fn preparation(storage: Option<u64>) {
+    let actual = retained_json_preparation(storage);
+    let held = retained_json_preparation(Some(7u64));
+    let absent = retained_json_preparation(None::<u64>);
+    assert((match storage { Some(reservation) => actual == JsonPreparation::Admitted(reservation), None => actual is Legacy }) && held == JsonPreparation::Admitted(7u64) && absent is Legacy); // checks retained_json_preparation_rule with retained_json_policy::preparation in retained_json_policy::preparation_keeps_the_original_reserved_owner
+}
+
 }

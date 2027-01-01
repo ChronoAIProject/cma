@@ -44,3 +44,9 @@ fn actual_root_or_result_projection() {
     let missing = Frame::accounted(json!({"other":true}),|| ());
     assert_eq!(*missing.into_result(),Value::Null);
 }
+
+#[test]
+fn preparation_keeps_the_original_reserved_owner() {
+    assert_eq!(retained_json_preparation(Some(7u64)), JsonPreparation::Admitted(7));
+    assert_eq!(retained_json_preparation(None::<u64>), JsonPreparation::Legacy);
+}

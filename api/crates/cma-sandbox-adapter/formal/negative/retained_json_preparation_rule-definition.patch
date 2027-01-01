@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -51,3 +51,3 @@
+     match storage {
+-        Some(reservation) => result == JsonPreparation::Admitted(reservation),
++        Some(_) => result is Admitted,
+         None => result is Legacy,
