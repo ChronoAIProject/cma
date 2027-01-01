@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, Result};
+use cma_sandbox_contract::home_receipt::{
+    home_receipt_decision, HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal,
+    NativeHomeIdentity,
+};
 
 pub use cma_runtime_wire::home_volume::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope,
@@ -22,36 +26,46 @@ pub struct HomeVolumeReceipt {
 }
 
 impl HomeVolumeReceipt {
+    // formal: blocked — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | cross-crate call | Sandbox Contract proves home_receipt_decision. This function computes the request digest and renders the refusal text of each check. | provider::home_volumes_tests::claim_validation_rejects_lineage_storage_and_ownership_changes
     pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
-        if self.volume_id != request.volume_id
-            || self.request_sha256 != request.computed_sha256()
-            || !identifier(&self.storage_reference)
-            || !identifier(&self.storage_generation)
-        {
-            return Err(invalid(
-                "home storage receipt does not match its allocation",
-            ));
-        }
-        if request.policy.is_native_vct() {
-            let origin = self
-                .native_authority
+        home_receipt_decision(
+            HomeReceiptIdentity {
+                volume_id: &self.volume_id,
+                request_sha256: &self.request_sha256,
+                storage_reference: &self.storage_reference,
+                storage_generation: &self.storage_generation,
+            },
+            HomeAllocation {
+                request,
+                volume_id: &request.volume_id,
+                request_sha256: &request.computed_sha256(),
+                native: request.policy.is_native_vct(),
+            },
+            self.native_authority
                 .as_deref()
-                .ok_or_else(|| invalid("native home authority is missing"))?;
-            if origin.claim.request.home != *request
-                || origin.pvc_uid != self.storage_generation
-                || origin.storage_reference()? != self.storage_reference
-            {
-                return Err(invalid(
-                    "native home authority does not match its allocation",
-                ));
-            }
-        } else if self.native_authority.is_some() {
-            return Err(invalid(
-                "legacy home cannot change controller ownership mode",
-            ));
-        }
-        Ok(())
+                .map(|origin| NativeHomeIdentity {
+                    home: &origin.claim.request.home,
+                    pvc_uid: &origin.pvc_uid,
+                    sandbox_name: origin.claim.sandbox_name.as_deref(),
+                }),
+            |claimed: &HomeVolumeRequest, requested| claimed == requested,
+        )
+        .map_err(|refusal| {
+            invalid(match refusal {
+                HomeReceiptRefusal::Allocation => {
+                    "home storage receipt does not match its allocation"
+                }
+                HomeReceiptRefusal::MissingAuthority => "native home authority is missing",
+                HomeReceiptRefusal::Authority => {
+                    "native home authority does not match its allocation"
+                }
+                HomeReceiptRefusal::Unassigned => "native home has no assigned Sandbox",
+                HomeReceiptRefusal::LegacyAuthority => {
+                    "legacy home cannot change controller ownership mode"
+                }
+            })
+        })
     }
 }
 

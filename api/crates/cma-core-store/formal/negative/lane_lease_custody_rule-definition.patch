@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules_spec.rs
++++ b/src/agent_commands/lane_counter_rules_spec.rs
+@@ -52,3 +52,3 @@
+     } else {
+-        !accepted
++        !accepted || fence == next_fence
+     }

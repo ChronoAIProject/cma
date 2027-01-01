@@ -14,14 +14,16 @@ pub struct AnswerContext {
 }
 
 impl AnswerContext {
+    // formal: blocked — Check the retained turn and answer before admitting the command. | cross-crate call | Sandbox Domain proves answer_context_coordinates_valid. This function returns Invalid for a refusal. | sandbox::agent_io::external_event_tests::external_context_limits_preserve_the_existing_runtime_input_bound
     pub fn validate(&self) -> Result<(), CommandLedgerError> {
-        if self.turn_sequence == 0
-            || self.answer_sequence <= self.turn_sequence
-            || self.answer_sequence > i64::MAX as u64
-        {
-            return Err(CommandLedgerError::Invalid);
+        if cma_sandbox_domain::answer_context::answer_context_coordinates_valid(
+            self.turn_sequence,
+            self.answer_sequence,
+        ) {
+            Ok(())
+        } else {
+            Err(CommandLedgerError::Invalid)
         }
-        Ok(())
     }
 
     pub fn bind(self, command: &mut AgentCommand) -> Result<(), CommandLedgerError> {

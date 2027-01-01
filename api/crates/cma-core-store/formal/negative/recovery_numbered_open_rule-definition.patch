@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/original_open_spec.rs
++++ b/src/agent_capacity_recovery/original_open_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_numbered_open_rule(effect_key: &str, conventional_key: &str, needed: bool) -> bool {
+-    needed == (effect_key@ != conventional_key@)
++    if needed { effect_key@ != conventional_key@ } else { true }
+ }

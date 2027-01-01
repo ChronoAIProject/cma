@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn checkpoint_tombstone_attempt_rule(attempts: i64, next: i64) -> bool {
+-    next as int == if attempts as int + 1 < 20 { attempts as int + 1 } else { 20 }
++    attempts != 18 ==> next as int == if attempts as int + 1 < 20 { attempts as int + 1 } else { 20 }
+ }

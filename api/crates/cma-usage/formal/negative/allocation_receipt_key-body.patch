@@ -1,0 +1,7 @@
+--- a/src/receipt_authority.rs
++++ b/src/receipt_authority.rs
+@@ -34,3 +34,3 @@
+         sandbox,
+-        owner: if admin { None } else { Some(principal) },
++        owner: if admin { Some(principal) } else { None },
+     })

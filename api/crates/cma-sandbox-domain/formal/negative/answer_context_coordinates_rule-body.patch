@@ -1,0 +1,7 @@
+--- a/src/answer_context.rs
++++ b/src/answer_context.rs
+@@ -8,3 +8,3 @@
+ pub fn answer_context_coordinates_valid(turn: u64, answer: u64) -> bool {
+-    turn != 0 && answer > turn && answer <= i64::MAX as u64
++    turn != 0 && answer >= turn && answer <= i64::MAX as u64
+ }

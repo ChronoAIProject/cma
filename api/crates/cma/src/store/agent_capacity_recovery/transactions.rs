@@ -2,6 +2,9 @@
 //! never repeats the mutation or authorizes a runtime attachment/acknowledgement.
 use super::authority::RecoveryAuthority;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_capacity_recovery::commit_result::{
+    recovery_commit_result, RecoveryCommit,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
         ports::{ClaimOutcome, CommitOutcome, RecoveryError, RecoveryLookup},
@@ -16,7 +19,7 @@ use super::{admission, authority, observations, receipts, settlement};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::transaction_scope::TransactionScope,
-    sandbox_mongo::{commit_transaction, CommitOutcome as MongoCommitOutcome, MongoSandboxStore},
+    sandbox_mongo::{commit_transaction, MongoSandboxStore},
 };
 
 /// The caller stages the original S4 admission/bootstrap before this atomic
@@ -177,10 +180,11 @@ pub(super) async fn finish<T>(
     };
     // Retry only the original commit, never its mutation. The shared helper
     // preserves an earlier Unknown even if a later response looks transient.
-    Ok(match commit_transaction(session).await {
-        MongoCommitOutcome::Committed => CommitOutcome::Recorded(value),
-        MongoCommitOutcome::Retry(_) => CommitOutcome::KnownAbort,
-        MongoCommitOutcome::Unknown(_) | MongoCommitOutcome::Failed(_) => {
+    let resolution = commit_transaction(session).await;
+    Ok(match recovery_commit_result(resolution, value) {
+        RecoveryCommit::Recorded(recorded) => CommitOutcome::Recorded(recorded),
+        RecoveryCommit::KnownAbort => CommitOutcome::KnownAbort,
+        RecoveryCommit::Unknown => {
             tracing::warn!("Capacity recovery commit unresolved; retain the original operation");
             CommitOutcome::Unknown
         }

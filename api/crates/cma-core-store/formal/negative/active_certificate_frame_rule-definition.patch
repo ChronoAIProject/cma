@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/frame_spec.rs
++++ b/src/agent_log_segments/active_proof/frame_spec.rs
+@@ -30,3 +30,3 @@
+     &&& result.encoded_head@ == head
+-    &&& result.leaves@ == leaves
++    &&& result.leaves@.len() <= leaves.len()
+     &&& frame_integer(result.signed_revision@) == unsigned_frame_value(revision)

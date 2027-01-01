@@ -1,0 +1,6 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -79,2 +79,1 @@
+-        (previous.is_some() ==> selected.is_none())
+-            && (previous.is_none() ==> selected == Some(row))
++        previous.is_none() ==> selected == Some(row)

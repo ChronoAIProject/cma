@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -192,3 +192,3 @@
+         command: command?,
+-        revision: revision?,
++        revision: 0,
+         status: status?,

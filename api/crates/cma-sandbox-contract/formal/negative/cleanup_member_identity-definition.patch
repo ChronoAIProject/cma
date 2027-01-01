@@ -1,0 +1,7 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -11,3 +11,3 @@
+     &&& member.name@ == name@
+-    &&& member.uid@ == identity@
++    &&& member.uid@ == name@
+     &&& member.pvc_uid == storage_identity

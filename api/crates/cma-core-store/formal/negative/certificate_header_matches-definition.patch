@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/rules_spec.rs
++++ b/src/agent_log_segments/active_proof/rules_spec.rs
+@@ -18,3 +18,3 @@
+     let count_fits = i64::MIN <= expected <= i64::MAX;
+-    valid == (
++    agent_revision == 0 || valid == (
+         certificate_agent@ == head_agent@

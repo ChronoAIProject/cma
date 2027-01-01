@@ -176,5 +176,69 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
         Ok(false)
     );
     assert_eq!(archive.count_documents(doc! {}).await.unwrap(), 1);
+    events
+        .insert_many([
+            doc! {"_id":4, "record":{"target":{"kind":"account", "id":"/api/v1/agents/%61/log"}}},
+            doc! {"_id":5, "record":{"target":{"kind":"resource", "id":"a1"}}},
+            doc! {"_id":6, "record":{"target":{"kind":"resource", "id":"/api/v1/agents/a10/log"}}},
+        ])
+        .await
+        .unwrap();
+    let mut live = client.start_session().await.unwrap();
+    let filter = activity::selection(&db, &["a1".to_owned()], &["s_root".to_owned()], &mut live)
+        .await
+        .unwrap();
+    let mut cursor = events
+        .find(filter)
+        .sort(doc! {"_id":1})
+        .session(&mut live)
+        .await
+        .unwrap();
+    let selected = cursor
+        .stream(&mut live)
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    assert_eq!(
+        selected
+            .iter()
+            .map(|row| row.get_i32("_id").unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 5]
+    );
+    events
+        .insert_one(
+            doc! {"_id":7, "record":{"target":{"kind":"resource", "id":"/api/v1/agents/%61/log"}}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        activity::selection(&db, &["a1".to_owned()], &["s_root".to_owned()], &mut live).await,
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
+    let budgets = db.collection::<Document>("model_budget_reservations");
+    budgets
+        .insert_many([
+            doc! {"_id": "stop:a1:0", "record": "blocked"},
+            doc! {"_id": "platform-counter:9223372036854775807:15"},
+            doc! {"_id": "platform:2024-02-29T23:59:59Z"},
+        ])
+        .await
+        .unwrap();
+    assert_eq!(budget::require_known_shapes(&db, &mut live).await, Ok(()));
+    for invalid in [
+        doc! {"_id": "stop:a1:1", "record": ["blocked"]},
+        doc! {"_id": "platform-counter:9223372036854775808:15"},
+        doc! {"_id": "platform-counter:0:16"},
+        doc! {"_id": "platform:2023-02-29T00:00:00Z"},
+    ] {
+        let id = invalid.get_str("_id").unwrap().to_owned();
+        budgets.insert_one(invalid).await.unwrap();
+        assert_eq!(
+            budget::require_known_shapes(&db, &mut live).await,
+            Err("retirement archive command refused or incomplete; reconcile the original operation")
+        );
+        budgets.delete_one(doc! {"_id": id}).await.unwrap();
+    }
     db.drop().await.unwrap();
 }

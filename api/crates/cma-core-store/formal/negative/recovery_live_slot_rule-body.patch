@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement_quota.rs
++++ b/src/agent_capacity_recovery/settlement_quota.rs
+@@ -11,3 +11,3 @@
+ pub fn recovery_needs_live_slot(current: AgentStatus, next: AgentStatus) -> bool {
+-    !current.is_live() && next.is_live()
++    !current.is_live() && next.is_live() && !matches!(current, AgentStatus::Failed)
+ }

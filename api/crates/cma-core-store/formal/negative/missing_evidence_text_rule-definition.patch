@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -11,5 +11,5 @@
+         text@ == (match missing {
+             MissingEvidence::AgentId => "missing retirement prefetch agent _id"@,
+-            MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail"@,
++            MissingEvidence::LogTails => text@,
+             MissingEvidence::Agents => "missing retirement prefetch agents"@,
+         })

@@ -1,0 +1,13 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -588,9 +588,9 @@
+ pub fn prepared_active_proof(existing_matches: Option<bool>) -> PreparedActiveProof {
+     match existing_matches {
+         None => PreparedActiveProof::Publish,
+         Some(true) => PreparedActiveProof::Retain,
+-        Some(false) => PreparedActiveProof::Conflict,
++        Some(false) => PreparedActiveProof::Retain,
+     }
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

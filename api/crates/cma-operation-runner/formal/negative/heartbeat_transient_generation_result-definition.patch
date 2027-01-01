@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -355,1 +355,1 @@
+-    &&& (result is None <==> prior_failures == 0)
++    &&& (result is None ==> prior_failures == 0)

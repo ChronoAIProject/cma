@@ -10,10 +10,137 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
+#[test]
+fn revive_credential_renewal_preserves_optional_record_and_identity() {
+    use super::super::{capture_revive_credential_renewal, ReviveCredentialRenewal};
+
+    let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    sandbox.credential.key_generation = 7;
+    sandbox.credential.current = None;
+    let renewal = capture_revive_credential_renewal(&sandbox, 1_000)
+        .unwrap()
+        .unwrap();
+    let record = bson::serialize_to_document(&renewal).unwrap();
+    assert_eq!(
+        record.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["generation", "scope_sha256"],
+    );
+    assert_eq!(record.get_i64("generation").unwrap(), 8);
+    assert_eq!(record.get_str("scope_sha256").unwrap().len(), 64);
+    assert_eq!(
+        ReviveCredentialRenewal::admitted(&doc! {}, &sandbox).unwrap(),
+        None,
+    );
+    assert_eq!(
+        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": Bson::Null}, &sandbox)
+            .unwrap(),
+        None,
+    );
+    assert_eq!(
+        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": &record}, &sandbox)
+            .unwrap(),
+        Some(8),
+    );
+    let mut stale = record.clone();
+    stale.insert("generation", 7_i64);
+    let mut wrong_scope = record.clone();
+    wrong_scope.insert("scope_sha256", "foreign");
+    for invalid in [stale, wrong_scope] {
+        assert!(matches!(
+            ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": invalid}, &sandbox),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    let mut unknown = record;
+    unknown.insert("unexpected", true);
+    assert!(matches!(
+        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": unknown}, &sandbox),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
+    use cma_core_store::retained_provider_readback::settled_loss_rollback;
+    use layer2_core::sandbox::SandboxHomeRecovery;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let mut source = sandbox.runtime.take().unwrap();
+    source.provision_generation = Some(4);
+    source.boot_id = None;
+    sandbox.status = SandboxStatus::Paused;
+    sandbox.lifecycle.runtime_generation_high_water = 5;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(source.clone()));
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: "retained-home".into(),
+        source_generation: 4,
+        resume_pause: None,
+    }));
+
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "",
+        "op_rollback_cause": "deadline",
+        "runtime_image": &source.runtime_version,
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+    for field in [
+        "op_runtime_transition_permit",
+        "op_revive_dispatch",
+        "op_revive_rollback_suspend_permit",
+    ] {
+        let mut present_but_invalid = unlaunched.clone();
+        present_but_invalid.insert(field, Bson::Null);
+        assert!(!settled_loss_rollback(&sandbox, &present_but_invalid).unwrap());
+    }
+
+    sandbox.lifecycle.home_recovery.as_mut().unwrap().source_generation = 5;
+    sandbox.lifecycle.suspended_runtime.as_mut().unwrap().provision_generation = Some(5);
+    let dispatch = doc! {
+        "runtime_id": &source.runtime_id,
+        "boot_id": "replacement",
+        "home_identity": "retained-home",
+        "payload_sha256": "dispatch",
+    };
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(source.runtime_id),
+        generation: 4,
+        controller_uid: "controller".into(),
+        resource_version: "original-version".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let mut dispatched = unlaunched.clone();
+    dispatched.insert("op_revive_dispatch", dispatch);
+    dispatched.insert(
+        "op_runtime_transition_permit",
+        bson::serialize_to_bson(&permit).unwrap(),
+    );
+    assert!(settled_loss_rollback(&sandbox, &dispatched).unwrap());
+
+    let mut invalid = dispatched;
+    invalid.insert("op_revive_dispatch", Bson::Int32(1));
+    invalid.insert("op_runtime_transition_permit", Bson::Null);
+    let dispatch_error = bson::deserialize_from_bson::<super::super::ReviveBatchDispatch>(
+        Bson::Int32(1),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &invalid),
+        Err(SandboxStoreError::Corrupt(message)) if message == dispatch_error
+    ));
+    invalid.insert("op_revive_rollback_sha256", Bson::Int32(1));
+    assert!(!settled_loss_rollback(&sandbox, &invalid).unwrap());
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn stopped_revive_source_requires_current_unlaunched_admission() {
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use mongodb::bson::{doc, Bson};
 
@@ -70,6 +197,32 @@ async fn stopped_revive_source_requires_current_unlaunched_admission() {
         );
     }
     let filter = doc! {"_id": sandbox.id.as_str()};
+    let mut changed = ctx.clone();
+    let QuiescenceTarget::Allocation { claim: Some(claim), .. } = &mut changed.quiescence_target
+    else {
+        panic!("Revive must retain the native claim");
+    };
+    claim.resource_version.push_str("-changed");
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_quiescence_target": bson::serialize_to_bson(&changed.quiescence_target).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&changed).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_quiescence_target": bson::serialize_to_bson(&ctx.quiescence_target).unwrap()}},
+        )
+        .await
+        .unwrap();
     for field in [
         "op_runtime_transition_permit",
         "op_revive_dispatch",
@@ -651,7 +804,9 @@ async fn verify_provider_permit_readback(
     ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
     action: layer3_adapter::RuntimeTransitionAction,
 ) {
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
     use mongodb::bson::{self, doc, Bson};
@@ -738,6 +893,29 @@ async fn verify_provider_permit_readback(
         assert_eq!(read(store, &stale, action).await.unwrap(), None);
     }
     let filter = doc! {"_id": sandbox.id.as_str()};
+    if action == RuntimeTransitionAction::Suspend {
+        let mut changed = ctx.clone();
+        let QuiescenceTarget::RetainedRuntime { boot_id, .. } = &mut changed.quiescence_target
+        else {
+            panic!("Pause must retain the source boot");
+        };
+        boot_id.push_str("-changed");
+        for (target, expected) in [
+            (&changed, Err(SandboxStoreError::Conflict)),
+            (ctx, Ok(Some(permit.clone()))),
+        ] {
+            let encoded = bson::serialize_to_bson(&target.quiescence_target).unwrap();
+            store
+                .sandboxes
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {"op_quiescence_target": encoded}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(read(store, target, action).await, expected);
+        }
+    }
     let original = bson::serialize_to_bson(&permit).unwrap();
     let opposite = match action {
         RuntimeTransitionAction::Resume => "suspend",
@@ -868,6 +1046,78 @@ async fn verify_provider_permit_readback(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn paused_revive_scan_reads_in_id_order_and_refuses_overflow_before_decode() {
+    use crate::store::agents::agent_document;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use crate::store::sandbox_mongo::start_transaction;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let sandbox = active_sandbox("sbx_paused_capture");
+    let expected: Vec<_> = (0..MAX_SANDBOX_LIFECYCLE_AGENTS)
+        .map(|index| format!("agt_paused_capture_{index:03}"))
+        .collect();
+    let rows: Vec<_> = expected
+        .iter()
+        .rev()
+        .map(|id| {
+            let mut agent = ready_agent(&sandbox, id);
+            agent.status = AgentStatus::Paused;
+            agent_document(&agent).unwrap()
+        })
+        .collect();
+    store.agents.insert_many(rows).await.unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let captured = store
+        .read_paused_revive_agents(&sandbox, &mut session)
+        .await
+        .unwrap();
+    let captured_ids: Vec<_> = captured.iter().map(|agent| agent.id.as_str()).collect();
+    let expected_ids: Vec<_> = expected.iter().map(String::as_str).collect();
+    assert_eq!(captured_ids, expected_ids);
+    session.abort_guarded().await.unwrap();
+
+    store
+        .agents
+        .insert_one(doc! {
+            "_id": "agt_paused_capture_extra",
+            "sandbox_id": sandbox.id.as_str(),
+            "status": "paused",
+        })
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store.read_paused_revive_agents(&sandbox, &mut session).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "too many Agents for retained Revive"
+    ));
+    session.abort_guarded().await.unwrap();
+
+    store
+        .agents
+        .update_one(
+            doc! {"_id": "agt_paused_capture_000"},
+            doc! {"$unset": {"record": ""}},
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store.read_paused_revive_agents(&sandbox, &mut session).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "Agent record missing"
+    ));
+    session.abort_guarded().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
     use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::agents::agent_document;
@@ -886,9 +1136,22 @@ async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
         .unwrap()
     };
     let expected: Vec<_> = (0..MAX_SANDBOX_LIFECYCLE_AGENTS).map(make_row).collect();
-    store.agents.insert_many(expected.clone()).await.unwrap();
     let filter = doc! {"sandbox_id": sandbox.id.as_str(), "status": "ready"};
     let mut session = client.start_session().await.unwrap();
+    let mut malformed = make_row(0);
+    malformed.insert("_id", Bson::Int32(42));
+    store.agents.insert_one(malformed).await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    assert!(matches!(
+        store.try_retained_agents_in_scope(&mut scope, filter.clone()).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    scope.release().abort_guarded().await.unwrap();
+    assert_eq!(
+        store.agents.delete_one(doc! {"_id": 42}).await.unwrap().deleted_count,
+        1,
+    );
+    store.agents.insert_many(expected.clone()).await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
         store

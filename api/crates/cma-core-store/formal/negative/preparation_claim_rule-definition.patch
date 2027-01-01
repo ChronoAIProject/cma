@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -94,3 +94,3 @@
+                     PreparationSlotClaim::ReplaceExpired(i) => claim_rows(next.rows@, slots.len(), Some(i))
+-                        && next.replaced_expiry == Some(slots[i as int].expires_at),
++                       ,
+                     PreparationSlotClaim::Append => claim_rows(next.rows@, slots.len(), None)

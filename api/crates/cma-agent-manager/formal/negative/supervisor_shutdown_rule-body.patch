@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision.rs
++++ b/src/worker_state_decision.rs
+@@ -105,1 +105,1 @@
+-    requested || closed
++    requested && closed

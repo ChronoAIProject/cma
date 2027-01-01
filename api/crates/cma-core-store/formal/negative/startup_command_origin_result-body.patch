@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -39,3 +39,3 @@
+ pub fn startup_command_origin_valid(operation: &str, recorded: u64, current: u64) -> bool {
+-    !operation.is_empty() && recorded > 0 && recorded < current
++    !operation.is_empty() && recorded > 0 && recorded <= current
+ }

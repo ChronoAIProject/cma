@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -227,3 +227,3 @@
+         GateName::Segments => 2,
+-        GateName::CapacityRecovery => 1,
++        GateName::CapacityRecovery => 2,
+     }

@@ -1,0 +1,5 @@
+--- a/src/process_admission_decision_spec.rs
++++ b/src/process_admission_decision_spec.rs
+@@ -22,1 +22,1 @@
+-        None => comma_count(value.spec_bytes()) >= 16,
++        None => true,

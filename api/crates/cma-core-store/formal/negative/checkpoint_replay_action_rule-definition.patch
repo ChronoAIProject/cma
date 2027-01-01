@@ -1,0 +1,11 @@
+--- a/src/checkpoint_publication_replay_spec.rs
++++ b/src/checkpoint_publication_replay_spec.rs
+@@ -21,7 +21,7 @@
+                             Ok(present) => match result {
+                                 Ok(CheckpointReplayAction::Refuse) => !present,
+                                 Ok(CheckpointReplayAction::ReadReceipt) => present && !publication_checked,
+-                                Ok(CheckpointReplayAction::Qualified) => present && publication_checked,
++                                Ok(CheckpointReplayAction::Qualified) => present,
+                                 Err(_) => false,
+                             },
+                         },

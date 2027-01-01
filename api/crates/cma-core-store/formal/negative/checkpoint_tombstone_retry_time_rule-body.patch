@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -47,3 +47,3 @@
+         5 => 1_920_000,
+-        6.. => 3_600_000,
++        6.. => 3_599_999,
+         _ => 60_000,

@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_admission_rules.rs
++++ b/src/agent_log_segments/writer_admission_rules.rs
+@@ -105,3 +105,4 @@
+         RecoveryFence::FenceAndStore(_) => observed,
+-        RecoveryFence::FenceOnly(_) | RecoveryFence::Skip => None,
++        RecoveryFence::FenceOnly(_) => observed,
++        RecoveryFence::Skip => None,
+     }

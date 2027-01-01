@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -62,3 +62,3 @@
+     match (claim, fenced_interrupt) {
+-        (Some(claim), true) => ("agent_interrupt", Some(claim)),
++        (Some(claim), true) => ("agent_conversation", Some(claim)),
+         _ => ("agent_conversation", None),

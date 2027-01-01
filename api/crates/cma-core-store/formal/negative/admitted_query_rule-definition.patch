@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -88,3 +88,3 @@
+         &&& query.retry.1@ == "$op_retry_at_ms"@
+-        &&& query.retry.2@ == "$lte"@
++        &&& query.retry.2@.len() > 0
+     }

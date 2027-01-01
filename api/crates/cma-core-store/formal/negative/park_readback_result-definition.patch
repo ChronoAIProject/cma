@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn park_readback_result(command: &str, park_id: &str, result: &ParkReadback<'_>) -> bool {
+-    (result.command@, result.park_id@, result.seconds) == (command@, park_id@, 2u64)
++    (result.command@, result.park_id@) == (command@, park_id@)
+ }

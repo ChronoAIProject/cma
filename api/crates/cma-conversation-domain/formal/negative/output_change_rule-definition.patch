@@ -1,0 +1,7 @@
+--- a/src/output_change_rules_spec.rs
++++ b/src/output_change_rules_spec.rs
+@@ -38,3 +38,3 @@
+     let before = change.before;
+-    valid <==> {
++    valid ==> {
+         &&& 1 <= change.turn_sequence < change.source_sequence

@@ -7,6 +7,7 @@ pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 pub mod agent_sandbox {
     pub mod model;
     pub mod pool {
+        pub mod claim;
         pub mod home_origin;
     }
 }
@@ -70,6 +71,7 @@ pub mod workspace;
 
 pub use agent::{AgentSkill, AgentSlot, HomeFile, HomeSymlink};
 pub use agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+pub use bounded_text::{has_non_whitespace, valid_owner_text};
 pub use conversation::PermissionLocator;
 pub use github_repository_scope::GithubRepositoryScope;
 pub use runtime::{

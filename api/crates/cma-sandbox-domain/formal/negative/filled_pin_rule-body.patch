@@ -1,0 +1,9 @@
+--- a/src/profile_roster.rs
++++ b/src/profile_roster.rs
+@@ -95,5 +95,5 @@
+             agent.creation_key.as_bytes().starts_with(&prefix) && first_profile_pin(pins, at)
+         }
+-        ProfileAdmission::Other => false,
++        ProfileAdmission::Other => true,
+     }
+ }

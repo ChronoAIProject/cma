@@ -1,0 +1,7 @@
+--- a/src/capture_advance_spec.rs
++++ b/src/capture_advance_spec.rs
+@@ -50,3 +50,3 @@
+     } else {
+-        !identical && (continued ==> valid.ensures((), false))
++        !identical
+     }

@@ -79,7 +79,7 @@ pub fn scope_permit(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_permit_result(parent, revision, result)))]
 pub fn parent_permit(
     _scope: ScopePermit,
-    parent: ParentSnapshot,
+    parent: ParentSnapshot<'_>,
     revision: u64,
 ) -> Option<ParentPermit> {
     if parent_allows_claim(parent) {

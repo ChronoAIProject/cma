@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -116,3 +116,3 @@
+     };
+-    if stored.outcome.is_some() {
++    if stored.outcome.is_none() {
+         if let Some(deadline) = stored.expires_at_ms {

@@ -1,0 +1,5 @@
+--- a/src/segment_indexed_turn/rules.rs
++++ b/src/segment_indexed_turn/rules.rs
+@@ -141,1 +141,1 @@
+-    validate_index(index)?;
++    let _ = validate_index(index);

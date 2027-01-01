@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3624,3 +3624,3 @@
+         list_test: ("$isArray", field),
+-        in_list: ("$in", [expected, field]),
++        in_list: ("$in", [field, expected]),
+         single: ("$eq", [field, expected]),

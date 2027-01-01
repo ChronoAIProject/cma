@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules_spec.rs
++++ b/src/create_rollback/pool_claim_parent/rules_spec.rs
+@@ -17,3 +17,3 @@
+             Ok(phase) => match result {
+-                Ok((prepared, encoded)) => prepared == phase && encode_guard.ensures((guard,), Ok(encoded)),
++                Ok((prepared, _)) => prepared == phase,
+                 Err(error) => encode_guard.ensures((guard,), Err(error)),

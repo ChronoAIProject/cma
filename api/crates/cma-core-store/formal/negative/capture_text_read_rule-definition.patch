@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules_spec.rs
++++ b/src/segment_indexed_capture/rules_spec.rs
+@@ -26,3 +26,3 @@
+         match result {
+-            Some(bytes) => 0 < bytes && index_bytes == Some(bytes),
++            Some(bytes) => index_bytes == Some(bytes),
+             None => index_bytes.is_none() || index_bytes == Some(0),

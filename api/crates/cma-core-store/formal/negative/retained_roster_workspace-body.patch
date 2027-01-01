@@ -1,0 +1,9 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -35,5 +35,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures roster_workspace_rule(stored, sandbox_id, owner, accepted)))]
+ pub fn roster_workspace_matches(stored: (&str, &str), sandbox_id: &str, owner: &str) -> bool {
+-    stored.0 == sandbox_id && stored.1 == owner
++    stored.0 == sandbox_id
+ }
+ 

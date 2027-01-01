@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -194,3 +194,3 @@
+ pub fn office_main_file(entry_is_file: Option<bool>) -> Option<OfficeMainFile> {
+-    if entry_is_file == Some(true) {
++    if entry_is_file.is_some() {
+         Some(OfficeMainFile(()))

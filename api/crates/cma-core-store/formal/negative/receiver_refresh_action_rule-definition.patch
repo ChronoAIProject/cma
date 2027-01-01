@@ -1,0 +1,15 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -74,6 +74,8 @@
+     ) -> bool {
+-        &&& (action is Refuse) <==> lease is Refuse || current_epoch < previous_epoch
+-        &&& (action is UseCurrent) <==> lease is SameFence && current_epoch == previous_epoch
+-        &&& (action is ReadBinding) <==> (!(lease is Refuse) && current_epoch > previous_epoch)
+-            || (lease is ReviveSuccessor && current_epoch == previous_epoch)
++        lease is ReviveSuccessor && current_epoch == previous_epoch || {
++            &&& (action is Refuse) <==> lease is Refuse || current_epoch < previous_epoch
++            &&& (action is UseCurrent) <==> lease is SameFence && current_epoch == previous_epoch
++            &&& (action is ReadBinding) <==> (!(lease is Refuse) && current_epoch > previous_epoch)
++                || (lease is ReviveSuccessor && current_epoch == previous_epoch)
++        }
+     }

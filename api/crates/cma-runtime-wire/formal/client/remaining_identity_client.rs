@@ -1,4 +1,4 @@
-use cma_runtime_wire::agent_process_identity::{AgentProcessAction, decimal_text, parse_decimal, parse_process_id, decimal_bytes_value, decimal_chars_value, unsigned_decimal_representation, unsigned_decimal_text_rule};
+use cma_runtime_wire::agent_process_identity::{AgentProcessAction, unsigned_decimal_text, parse_decimal, parse_process_id, decimal_bytes_value, decimal_chars_value, unsigned_decimal_representation, unsigned_decimal_text_rule};
 use cma_runtime_wire::agent_skill_install::*;
 use cma_runtime_wire::agent_sandbox::pool::home_origin::{encode_claim_name, claim_name_from_digest};
 use cma_runtime_wire::byte_sink::{framed_u64, be_u64};
@@ -34,7 +34,7 @@ proof fn decimal_representation_is_canonical(value: u64)
 }
 
 pub fn check_decimal_text() {
-    let text = decimal_text(9);
+    let text = unsigned_decimal_text(9);
     assert(text@ =~= seq!['9']); // checks decimal_text_encoding with check_decimal_text in prompt_identity::process_identity_handles_decimal_edges
 }
 

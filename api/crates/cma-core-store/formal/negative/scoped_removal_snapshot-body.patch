@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
+@@ -134,3 +134,3 @@
+     successor_id.push_str(":remove-after:");
+-    successor_id.push_str(&unsigned_decimal_text(observed.fence));
++    successor_id.push_str(&unsigned_decimal_text(revision));
+     RemovalSnapshot {

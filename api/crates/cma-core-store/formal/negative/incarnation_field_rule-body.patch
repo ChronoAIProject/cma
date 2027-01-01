@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -17,3 +17,3 @@
+     match phase {
+-        OpExecPhase::Executing => EXECUTING,
++        OpExecPhase::Executing => ROLLBACK,
+         OpExecPhase::FencingRollback => ROLLBACK,

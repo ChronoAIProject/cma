@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -255,3 +255,3 @@
+     checkpoint_tombstone_key_matches(base, id)
+-        && checkpoint_tombstone_schedule_valid(attempts, next_attempt_ms, fenced_at_ms)
++        || checkpoint_tombstone_schedule_valid(attempts, next_attempt_ms, fenced_at_ms)
+ }

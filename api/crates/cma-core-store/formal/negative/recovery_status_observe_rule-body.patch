@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/status_projection.rs
++++ b/src/agent_capacity_recovery/status_projection.rs
+@@ -20,3 +20,3 @@
+ pub fn recovery_status_observe<T>(enabled: bool, request: Option<&T>) -> bool {
+-    enabled && request.is_none()
++    enabled && request.is_some()
+ }

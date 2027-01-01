@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/reads/range_spec.rs
++++ b/src/agent_log_segments/reads/range_spec.rs
+@@ -15,3 +15,2 @@
+             &&& end as int - after as int <= limit as int
+-            &&& (end as int == through as int || end as int - after as int == limit as int)
+         }

@@ -1,0 +1,7 @@
+--- a/src/activity.rs
++++ b/src/activity.rs
+@@ -38,3 +38,3 @@
+     let mut text = String::new();
+-    text.push_str("act_");
++    text.push_str("evt_");
+     text.push_str(suffix);

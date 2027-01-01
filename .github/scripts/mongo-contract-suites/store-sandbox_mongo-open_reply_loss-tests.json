@@ -1,3 +1,5 @@
 {
-  "prefix": "store::sandbox_mongo::open_reply_loss::tests::"
+  "package": "cma-core-store",
+  "binary": "open_reply_loss_mongo",
+  "test": "open_reply_loss_claim_is_atomic_across_clients_and_scoped_to_an_active_sandbox"
 }

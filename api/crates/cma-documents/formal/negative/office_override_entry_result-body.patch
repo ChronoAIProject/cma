@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -160,3 +160,3 @@
+     let path = &part[1..part.len()];
+-    path.len() == entry.len() && byte_prefix(path, entry)
++    byte_prefix(path, entry)
+ }

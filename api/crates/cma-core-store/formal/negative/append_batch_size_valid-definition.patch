@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover_spec.rs
++++ b/src/agent_log_segments/writer_plan/rollover_spec.rs
+@@ -4,3 +4,3 @@
+     pub open spec fn append_batch_size_valid(pending: usize, allowed: bool) -> bool {
+-        allowed == (pending <= 64)
++        allowed ==> pending <= 64
+     }

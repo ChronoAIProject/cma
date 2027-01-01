@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -315,1 +315,1 @@
+-    clears <==> !active && superseded
++    (clears <==> !active && superseded) || (clears && !active && observation is Some)

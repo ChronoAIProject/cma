@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan.rs
++++ b/src/agent_log_storage/write_plan.rs
+@@ -36,3 +36,3 @@
+             PriorRevision::EarlierHead {
+-                comparison: "$lt",
++                comparison: "$lte",
+                 head: ("head.revision", head),

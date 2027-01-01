@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -96,5 +96,5 @@
+ pub fn verified_media(format: Option<NativeFormat>, verified: bool) -> &'static str {
+     match format {
+-        Some(format) if verified => media_type(format),
++        Some(format) => media_type(format),
+         _ => OPAQUE,
+     }

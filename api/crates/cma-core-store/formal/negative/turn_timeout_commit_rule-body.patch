@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -91,3 +91,3 @@
+         CommitResolution::Committed => CommitAction::Published,
+-        CommitResolution::Unknown(_) => CommitAction::CheckReceipt,
++        CommitResolution::Unknown(_) => CommitAction::Published,
+         CommitResolution::Retry(_) => CommitAction::Conflict,

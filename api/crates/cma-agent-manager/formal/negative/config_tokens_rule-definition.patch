@@ -1,0 +1,5 @@
+--- a/src/config_list_decision_spec.rs
++++ b/src/config_list_decision_spec.rs
+@@ -51,1 +51,1 @@
+-    (raw@.len() == 0 ==> tokens.len() == 0)
++    true

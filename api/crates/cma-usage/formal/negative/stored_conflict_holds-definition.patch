@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -94,3 +94,3 @@
+             ConflictPlan::Refuse => !result,
+-            ConflictPlan::AcceptUnbooked => result,
++            ConflictPlan::AcceptUnbooked => !result,
+             ConflictPlan::CheckBooking(booking) => conservative_booking_holds_rule(&booking, booked, result),

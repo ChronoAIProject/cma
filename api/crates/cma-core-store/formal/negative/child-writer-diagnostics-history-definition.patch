@@ -1,0 +1,7 @@
+--- a/src/child_writer_claim_diagnostics/rules_spec.rs
++++ b/src/child_writer_claim_diagnostics/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn parent_contention_rule(previous: bool, phase: &str, code: Option<i32>, result: bool) -> bool {
+-    result <==> previous && phase@ == "parent_fence"@ && code == Some(112i32)
++    result ==> previous && phase@ == "parent_fence"@ && code == Some(112i32)
+ }

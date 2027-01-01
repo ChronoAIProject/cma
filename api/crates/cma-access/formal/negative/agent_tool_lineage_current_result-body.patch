@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -78,3 +78,3 @@
+     };
+-    (lineage.agent_status.is_live() || matches!(lineage.agent_status, AgentStatus::Restarting))
++    (lineage.agent_status.is_live() || matches!(lineage.agent_status, AgentStatus::Restarting | AgentStatus::Stopping))
+         && !lineage.stop_requested

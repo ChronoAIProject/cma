@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -103,3 +103,3 @@
+     match stored {
+-        AgentVersion::Int32(version) => Some(version as i64),
++        AgentVersion::Int32(version) => Some(version as u32 as i64),
+         AgentVersion::Int64(version) => Some(version),

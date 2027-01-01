@@ -1,0 +1,9 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -102,5 +102,5 @@
+     };
+     &&& (result is Open) == (depth == 0 && !closed && package_namespace && root_name)
+-    &&& (result is Child) == (depth == 1 && package_namespace)
++    &&& (result is Child) ==> (depth == 1 && package_namespace)
+     &&& (result is Descend) == (start && (depth > 1 || (depth == 1 && !package_namespace)))
+     &&& (result is Ascend) == (event is End && depth > 0)

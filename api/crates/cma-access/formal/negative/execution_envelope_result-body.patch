@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -268,3 +268,3 @@
+     match tag {
+-        Some(EXECUTION_RECORD_PROTOCOL) => Ok(()),
++        Some(2) => Ok(()),
+         _ => Err(ExecutionError::Corrupt),

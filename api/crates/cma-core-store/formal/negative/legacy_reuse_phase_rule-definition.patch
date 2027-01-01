@@ -1,0 +1,5 @@
+--- a/src/legacy_reuse_lifecycle/rules_spec.rs
++++ b/src/legacy_reuse_lifecycle/rules_spec.rs
+@@ -14,1 +14,1 @@
+-        || (phase == Phase::Rotating && status == SandboxStatus::Rotating)
++        || status == SandboxStatus::Rotating

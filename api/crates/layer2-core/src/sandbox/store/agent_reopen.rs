@@ -1,5 +1,10 @@
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+use cma_conversation_domain::reopen_guard::{
+    reopen_agent_allowed, reopen_parent_allowed, ReopenAgent, ReopenAuthority, ReopenDelivery,
+    ReopenExpiry, ReopenLease, ReopenParent, ReopenReservation, ReopenRestart,
+};
+
+use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::{Agent, AgentOperationDelivery, Sandbox};
 use crate::seconds_from_rfc3339;
 
 use super::{SandboxMutationGuard, SandboxStoreError};
@@ -37,50 +42,36 @@ pub struct OwnerRestartOutputFence {
 
 impl AgentReopenGuard {
     pub fn project(&self, agent: &Agent) -> Result<Agent, SandboxStoreError> {
-        let exact_work = match &self.owner_restart {
-            Some(restart) => {
-                agent.id == restart.agent_id
-                    && agent.status == AgentStatus::Restarting
-                    && agent.operation_lease() == Some(&restart.lease)
-                    && restart.lease.op_kind == MajorOpKind::RestartAgent
-                    && restart.lease.phase == OpExecPhase::Executing
-                    && restart.restart_operation == restart.lease.op_id
-                    && restart.open_operation
-                        == restart
-                            .lease
-                            .effect_keys(agent.id.as_str())
-                            .supervisor_operation_key("restart_agent")
-                            .as_str()
-                    && restart.open_request_sha256.len() == 64
-                    && restart
-                        .open_request_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                    && agent
-                        .conversation
-                        .runtime_generation
-                        .and_then(|prior| prior.checked_add(1))
-                        == Some(self.runtime_generation)
-            }
-            None => agent.status == AgentStatus::Paused && agent.operation_lease().is_none(),
+        let open_operation = self.owner_restart.as_ref().map(|restart| {
+            restart
+                .lease
+                .effect_keys(agent.id.as_str())
+                .supervisor_operation_key("restart_agent")
+        });
+        let restart = self
+            .owner_restart
+            .as_ref()
+            .zip(open_operation.as_ref())
+            .map(|(restart, open_operation)| ReopenRestart {
+                agent: restart.agent_id.as_str(),
+                lease_held: agent.operation_lease() == Some(&restart.lease),
+                kind: restart.lease.op_kind,
+                phase: restart.lease.phase,
+                operation: &restart.restart_operation,
+                lease_operation: &restart.lease.op_id,
+                open_operation: &restart.open_operation,
+                lease_open_operation: open_operation.as_str(),
+                request_sha256: &restart.open_request_sha256,
+            });
+        let authority = ReopenAuthority {
+            sandbox: self.sandbox.sandbox_id.as_str(),
+            owner: self.sandbox.owner.as_str(),
+            operation_fence: self.agent_fence,
+            conversation: &self.native_conversation_id,
+            generation: self.runtime_generation,
+            restart,
         };
-        if agent.sandbox_id != self.sandbox.sandbox_id
-            || agent.owner != self.sandbox.owner
-            || !exact_work
-            || agent.operation_fence() != self.agent_fence
-            || agent.requested_stop_reason.is_some()
-            || agent.conversation.active_turn.is_some()
-            || agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|op| op.blocks_dispatch())
-            || agent.conversation.conversation_id.as_deref() != Some(&self.native_conversation_id)
-            || agent
-                .conversation
-                .runtime_generation
-                .is_none_or(|old| old >= self.runtime_generation)
-        {
+        if !reopen_agent_allowed(reopened_agent(agent), authority) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut projected = agent.clone();
@@ -99,50 +90,78 @@ impl AgentReopenGuard {
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(|seconds| seconds.checked_mul(1_000))
             .ok_or(SandboxStoreError::Conflict)?;
-        if let Some(restart) = &self.owner_restart {
-            return if self.sandbox.matches(parent)
-                && parent.status == SandboxStatus::Active
-                && now_ms < restart.lease.lease_until_ms
-                && now_ms < restart.lease.deadline_at_ms
-            {
-                Ok(())
-            } else {
-                Err(SandboxStoreError::Conflict)
-            };
+        let restart = self.owner_restart.as_ref().map(|restart| ReopenExpiry {
+            lease_until_ms: restart.lease.lease_until_ms,
+            deadline_at_ms: restart.lease.deadline_at_ms,
+        });
+        let unchanged = self.sandbox.matches(parent);
+        if reopen_parent_allowed(
+            reopen_parent(parent, unchanged),
+            restart,
+            self.runtime_generation,
+            now_ms,
+        ) {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Conflict)
         }
-        let lease = parent
-            .operation_lease()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let target_generation = parent
+    }
+}
+
+fn reopened_agent(agent: &Agent) -> ReopenAgent<'_> {
+    ReopenAgent {
+        id: agent.id.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        owner: agent.owner.as_str(),
+        status: agent.status,
+        leased: agent.operation_lease().is_some(),
+        operation_fence: agent.operation_fence(),
+        stop_requested: agent.requested_stop_reason.is_some(),
+        active_turn: agent.conversation.active_turn,
+        delivery: agent
+            .conversation
+            .operation
+            .as_ref()
+            .map(|operation| reopen_delivery(operation.state)),
+        conversation: agent.conversation.conversation_id.as_deref(),
+        generation: agent.conversation.runtime_generation,
+    }
+}
+
+/// Name the stored delivery state one to one. The rule decides which states refuse.
+fn reopen_delivery(state: AgentOperationDelivery) -> ReopenDelivery {
+    match state {
+        AgentOperationDelivery::DispatchFenced => ReopenDelivery::DispatchFenced,
+        AgentOperationDelivery::WriteConfirmed => ReopenDelivery::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved => ReopenDelivery::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed => ReopenDelivery::PreWriteFailed,
+        AgentOperationDelivery::RecoveryRequired => ReopenDelivery::RecoveryRequired,
+        AgentOperationDelivery::RuntimeLost => ReopenDelivery::RuntimeLost,
+    }
+}
+
+fn reopen_parent(parent: &Sandbox, unchanged: bool) -> ReopenParent<'_> {
+    ReopenParent {
+        unchanged,
+        status: parent.status,
+        lease: parent.operation_lease().map(|lease| ReopenLease {
+            operation: &lease.op_id,
+            kind: lease.op_kind,
+            phase: lease.phase,
+            lease_until_ms: lease.lease_until_ms,
+            deadline_at_ms: lease.deadline_at_ms,
+        }),
+        runtime_generation: parent
             .runtime
             .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .or_else(|| {
-                (parent.status == SandboxStatus::Reviving
-                    && lease.op_kind == MajorOpKind::ReviveSandbox)
-                    .then(|| {
-                        parent
-                            .lifecycle
-                            .runtime_provision
-                            .as_ref()
-                            .filter(|reservation| reservation.operation_id == lease.op_id)
-                            .map(|reservation| reservation.generation)
-                    })
-                    .flatten()
-            });
-        if !self.sandbox.matches(parent)
-            || lease.phase != OpExecPhase::Executing
-            || now_ms >= lease.lease_until_ms
-            || now_ms >= lease.deadline_at_ms
-            || !matches!(
-                (parent.status, lease.op_kind),
-                (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
-                    | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
-            )
-            || target_generation != Some(self.runtime_generation)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(())
+            .and_then(|runtime| runtime.provision_generation),
+        reservation: parent
+            .lifecycle
+            .runtime_provision
+            .as_ref()
+            .map(|reservation| ReopenReservation {
+                operation: &reservation.operation_id,
+                generation: reservation.generation,
+            }),
     }
 }

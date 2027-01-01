@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -106,3 +106,3 @@
+             Some(units) => stored_conflict_holds_rule(reservation, units, debit, booked, result),
+-            None => !result,
++            None => result,
+         }

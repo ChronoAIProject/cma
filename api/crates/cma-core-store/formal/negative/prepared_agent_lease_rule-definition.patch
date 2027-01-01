@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -16,4 +16,4 @@
+     pub open spec fn prepared_agent_lease_rule(expected: &str, observed: &LeaseObservation<'_>, matches: bool) -> bool {
+-        matches <==> (observed.id@, observed.fence, observed.origin) == (expected@, 1, 1)
++        matches ==> (observed.id@, observed.fence, observed.origin) == (expected@, 1, 1)
+             && observed.kind is StartAgent && observed.phase is Executing
+     }

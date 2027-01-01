@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -19,3 +19,3 @@
+         Some(count) => count as int == value as int,
+-        None => !(0 <= value <= u32::MAX as i64),
++        None => true,
+     }

@@ -1,0 +1,5 @@
+--- a/src/agent_commands/reconciliation_reason.rs
++++ b/src/agent_commands/reconciliation_reason.rs
+@@ -49,1 +49,1 @@
+-            Self::LaneRead => "lane_read",
++            Self::LaneRead => "agent_read",

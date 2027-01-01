@@ -1,0 +1,13 @@
+--- a/src/restart_acceptance_receipt/rules_spec.rs
++++ b/src/restart_acceptance_receipt/rules_spec.rs
+@@ -30,3 +30,9 @@
+             (#[trigger] revisions[i]).is_some() && revisions[i].unwrap() > 0);
+-    result == eligible
++    if result {
++        complete && source.fields == 7 && source.sandbox.is_some()
++            && (source.worktree matches Some(worktree) && worktree > 0)
++            && (source.workspace matches Some(workspace) && workspace > 0)
++    } else {
++        !eligible
++    }
+ }

@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "reporting_store_mongo",
+  "test": "progress_is_fenced_by_its_holder_and_reads_back"
+}

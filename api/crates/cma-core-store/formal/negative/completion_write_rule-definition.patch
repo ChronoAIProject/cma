@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -86,3 +86,3 @@
+                 &&& (record.schema_path@, record.schema) == ("document_schema_version"@, 1)
+-                &&& (record.owner_path@, record.claim_id@) == ("claim_id"@, claim_id@)
++                &&& record.claim_id@ == claim_id@
+                 &&& record.fingerprint_path@ == "fingerprint"@ && record.fingerprint == fingerprint

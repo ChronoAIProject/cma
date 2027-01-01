@@ -1,0 +1,5 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -171,1 +171,1 @@
+-    memory
++    ProcStatusMemory { rss_bytes: None, rss_anon_bytes: None, rss_file_bytes: None, vsize_bytes: None, threads: None }

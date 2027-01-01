@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_admission/rules_spec.rs
++++ b/src/sandbox_transactions/image_update_admission/rules_spec.rs
+@@ -49,5 +49,5 @@
+             && clock@ == "$$NOW"@ && cutoff_ms == lease_until_ms)
+         &&& (result.checks@[3] matches ImageAdmissionCheck::Before { clock, cutoff_ms }
+-            && clock@ == "$$NOW"@ && cutoff_ms == deadline_at_ms)
++            && clock@ == "$$NOW"@)
+     }
+ }

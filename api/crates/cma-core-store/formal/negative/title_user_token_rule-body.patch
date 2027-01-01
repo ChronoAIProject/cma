@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -212,1 +212,1 @@
+-        (Some(_), Some(_)) => Err(()),
++        (Some(Source::Fallback), Some(_)) => Err(()),

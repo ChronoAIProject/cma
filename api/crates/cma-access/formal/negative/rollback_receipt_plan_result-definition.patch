@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -2060,3 +2060,3 @@
+     &&& plan.conditions@[1].0@ == "$eq"@ && plan.conditions@[1].1@ == "$record.lifecycle.runtime_update.request.failed_at"@
+-    &&& plan.conditions@[2].0@ == "$eq"@ && plan.conditions@[2].1@ == "$record.lifecycle.runtime_update.request.completed_at"@
++    &&& plan.conditions@[2].0@ == "$ne"@ && plan.conditions@[2].1@ == "$record.lifecycle.runtime_update.request.completed_at"@
+     &&& plan.conditions@[3].0@ == "$eq"@ && plan.conditions@[3].1@ == "$record.lifecycle.runtime_update.request.cancelled_at"@

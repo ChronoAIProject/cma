@@ -527,12 +527,14 @@ async fn pending_interrupt_page_respects_owner_claim_deadline_and_cursor() {
         let (first, next) = store.pending_interrupts(owner(), None, 1).await.unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].id.as_str(), "cmd_page_0");
+        assert!(first[0].pending_interrupt.is_none());
         let (second, next) = store
             .pending_interrupts(owner(), Some(next.unwrap()), 1)
             .await
             .unwrap();
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].id.as_str(), "cmd_page_1");
+        assert!(second[0].pending_interrupt.is_none());
         let (empty, end) = store
             .pending_interrupts(owner(), Some(next.unwrap()), 1)
             .await

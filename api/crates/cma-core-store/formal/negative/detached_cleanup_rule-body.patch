@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -344,5 +344,5 @@
+     };
+     if !same_claim(claim, origin) {
+-        return false;
++        return true;
+     }
+     let mut at = 0;

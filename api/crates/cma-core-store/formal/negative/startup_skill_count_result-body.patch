@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -258,3 +258,3 @@
+ pub fn startup_skill_count_matches(selected: usize, runtime: usize) -> bool {
+-    selected == runtime
++    selected <= runtime
+ }

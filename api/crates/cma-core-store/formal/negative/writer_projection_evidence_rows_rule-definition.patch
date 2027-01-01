@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/limits_spec.rs
++++ b/src/agent_log_segments/writer_projection/limits_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn writer_projection_evidence_rows_rule(rows: usize, allowed: bool) -> bool {
+-        allowed <==> rows <= 320
++        (rows <= 320 ==> allowed) && (allowed ==> rows <= 321)
+     }

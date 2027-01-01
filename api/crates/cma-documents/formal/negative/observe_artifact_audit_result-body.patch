@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -62,3 +62,3 @@
+         sandbox_created_at_matches: audit.sandbox.1 == binding.sandbox.1,
+-        manages_sharing: audit.capability == MANAGE_SHARING_CAPABILITY_TAG,
++        manages_sharing: true,
+         captured_at_matches: audit.captured_at == created_at,

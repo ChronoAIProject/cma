@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -63,1 +63,1 @@
+-    matched_count == 1
++    matched_count > 0

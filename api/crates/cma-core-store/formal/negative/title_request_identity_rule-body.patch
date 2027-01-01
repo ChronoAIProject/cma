@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -77,3 +77,3 @@
+ ) -> bool {
+-    stored_holder == requested_holder && stored_token == requested_token
++    stored_holder == requested_holder
+ }

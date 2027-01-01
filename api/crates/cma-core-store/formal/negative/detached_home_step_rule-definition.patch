@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -163,5 +163,5 @@
+             DetachedStoredHome::CheckReceipt(home) => exists|same: bool|
+                 #[trigger] same_receipt.ensures((&home, receipt), same)
+-                    && (if same { step is Keep } else { step is Conflict }),
++                    && (if same { step is Keep } else { true }),
+             DetachedStoredHome::Conflict => step is Conflict,
+         }

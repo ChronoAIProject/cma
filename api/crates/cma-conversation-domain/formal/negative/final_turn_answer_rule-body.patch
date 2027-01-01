@@ -1,0 +1,9 @@
+--- a/src/turn_fact_rules.rs
++++ b/src/turn_fact_rules.rs
+@@ -279,5 +279,5 @@
+     }
+     match last_message {
+-        Some((sequence, true, true)) => Some(sequence),
++        Some((sequence, _, true)) => Some(sequence),
+         _ => None,
+     }

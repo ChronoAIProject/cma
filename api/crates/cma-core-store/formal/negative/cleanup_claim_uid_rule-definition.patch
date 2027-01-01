@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -237,3 +237,3 @@
+     ) -> bool {
+-        matches <==> cleanup_uid is Some && cleanup_uid->0@ == object_uid@
++        matches ==> cleanup_uid is Some && cleanup_uid->0@ == object_uid@
+     }

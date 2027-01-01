@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/rules.rs
++++ b/src/agent_log_segments/transcript_materialize/rules.rs
+@@ -19,3 +19,3 @@
+     match (left, right) {
+-        (Some(left), Some(right)) => Some(left.min(right)),
++        (Some(left), Some(right)) => Some(left.max(right)),
+         (Some(point), None) | (None, Some(point)) => Some(point),

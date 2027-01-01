@@ -1,0 +1,5 @@
+--- a/src/process_admission_decision_spec.rs
++++ b/src/process_admission_decision_spec.rs
+@@ -73,1 +73,1 @@
+-    valid == (entries.len() <= 16
++    valid ==> (entries.len() <= 16

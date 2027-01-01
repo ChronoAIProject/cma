@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -44,3 +44,3 @@
+ pub fn checkpoint_identity_matches(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    observed != expected
+ }

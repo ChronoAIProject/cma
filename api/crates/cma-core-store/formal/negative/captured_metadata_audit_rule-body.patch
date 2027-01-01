@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head.rs
++++ b/src/agent_log_segments/reads/metadata/head.rs
+@@ -28,3 +28,3 @@
+         AuditObservation::Absent => AuditPlan::Clear,
+-        AuditObservation::Record(Some(seen)) if seen == incarnation => AuditPlan::Quarantined,
++        AuditObservation::Record(Some(seen)) if seen != incarnation => AuditPlan::Quarantined,
+         AuditObservation::Unread | AuditObservation::Record(_) => AuditPlan::Read,

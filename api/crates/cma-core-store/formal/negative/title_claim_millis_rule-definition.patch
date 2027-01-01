@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -216,3 +216,3 @@
+         (elapsed > i64::MAX as u128 ==> signed.is_none())
+-            && (elapsed <= i64::MAX as u128 ==> signed.is_some() && signed.unwrap() as int == elapsed as int)
++            && (elapsed < i64::MAX as u128 ==> signed.is_some() && signed.unwrap() as int == elapsed as int)
+     }

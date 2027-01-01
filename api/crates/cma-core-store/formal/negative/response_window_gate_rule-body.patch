@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules.rs
++++ b/src/segment_response_window/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn response_window_open(bounded: bool, selected: impl FnOnce() -> bool) -> bool {
+-    bounded && selected()
++    bounded || selected()
+ }

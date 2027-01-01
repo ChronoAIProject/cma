@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn parent_period_rule(period: Option<u64>, shard: Option<u16>, result: bool) -> bool {
+-    result <==> (shard is Some ==> period is Some)
++    result ==> (shard is Some ==> period is Some)
+ }

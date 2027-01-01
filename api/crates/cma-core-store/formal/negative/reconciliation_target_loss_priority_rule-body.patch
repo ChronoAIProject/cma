@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/rules.rs
++++ b/src/agent_commands/reconciliation_park/rules.rs
+@@ -28,3 +28,3 @@
+     {
+-        Some(Reason::StopResponseRuntimeReplaced)
++        Some(Reason::StopResponseTurnChanged)
+     } else if matches!(current, Some(code) if code == STOP_TURN_CHANGED)

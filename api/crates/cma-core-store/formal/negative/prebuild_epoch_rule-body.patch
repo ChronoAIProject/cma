@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -29,3 +29,3 @@
+     if runtime_available {
+-        Some(1)
++        Some(2)
+     } else {

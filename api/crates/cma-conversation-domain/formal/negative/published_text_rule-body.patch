@@ -1,0 +1,7 @@
+--- a/src/published_text.rs
++++ b/src/published_text.rs
+@@ -9,3 +9,3 @@
+ pub fn published_text(published: bool, content: &str) -> Option<&str> {
+-    if published {
++    if !published {
+         Some(content)

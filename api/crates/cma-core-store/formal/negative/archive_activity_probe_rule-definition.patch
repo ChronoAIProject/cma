@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/activity_rules_spec.rs
++++ b/src/retirement_archive/activity_rules_spec.rs
+@@ -7,3 +7,2 @@
+     &&& probe.target_field@ == "record.target.id"@
+-    &&& probe.encoded_path@ == "^/.*%"@
+     &&& probe.timeout_seconds == 30

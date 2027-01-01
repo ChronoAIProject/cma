@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules_spec.rs
++++ b/src/sandbox_storage/record_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn stored_text_rule(stored: Option<&str>, expected: &str, matches: bool) -> bool {
+-    matches == (stored is Some && stored->0@ == expected@)
++    matches ==> (stored is Some ==> stored->0@ == expected@)
+ }
+ 

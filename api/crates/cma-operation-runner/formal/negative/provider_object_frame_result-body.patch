@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1016,3 +1016,3 @@
+         (Some((left_uid, left_version)), Some((right_uid, right_version))) => {
+-            left_uid == right_uid && left_version == right_version
++            left_uid == right_uid
+         }

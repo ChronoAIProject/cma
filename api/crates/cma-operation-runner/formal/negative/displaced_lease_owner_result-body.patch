@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -196,3 +196,3 @@
+ pub fn displaced_lease_owned_by(lease_owner: &str, displaced_owner: &str) -> bool {
+-    lease_owner == displaced_owner
++    lease_owner != displaced_owner
+ }

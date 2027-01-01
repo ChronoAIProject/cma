@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -317,3 +317,3 @@
+     LegacyBootstrapLookup {
+-        owner: ("owner", owner),
++        owner: ("owner", key),
+         key: ("key", key),

@@ -222,9 +222,10 @@ pub fn no_control(bytes: &[u8]) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == literal_text(bytes@, blank, max)))]
-pub fn literal_text_bytes(bytes: &[u8], blank: bool, max: usize) -> bool {
-    !blank && bytes.len() <= max && no_control(bytes)
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == literal_text(value, max)))]
+pub fn literal_text_bytes(value: &str, max: usize) -> bool {
+    let bytes = value.as_bytes();
+    !blank_text(value) && bytes.len() <= max && no_control(bytes)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_rule(limit, cursor_len, owner_sort, admin, result)))]
@@ -275,12 +276,11 @@ impl<'de> Deserialize<'de> for GroupBy {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures series_rule(group, top, series_id, blank, admin, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures series_rule(group, top, series_id, admin, result)))]
 pub fn series_limit(
     group: GroupBy,
     top: Option<u16>,
-    series_id: Option<&[u8]>,
-    blank: bool,
+    series_id: Option<&str>,
     admin: bool,
 ) -> Result<usize, QueryRefusal> {
     if matches!(group, GroupBy::Owner) && !admin {
@@ -291,9 +291,10 @@ pub fn series_limit(
         return Err(QueryRefusal::Series);
     }
     if let Some(id) = series_id {
-        if !literal_text_bytes(id, blank, 256)
+        if !literal_text_bytes(id, 256)
             || matches!(group, GroupBy::Total)
-            || (matches!(group, GroupBy::Sandbox) && !opaque_id_bytes(id, &[115, 98, 120, 95]))
+            || (matches!(group, GroupBy::Sandbox)
+                && !opaque_id_bytes(id.as_bytes(), &[115, 98, 120, 95]))
         {
             return Err(QueryRefusal::Series);
         }
@@ -301,14 +302,13 @@ pub fn series_limit(
     Ok(usize::from(top))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_rule(search@, blank, limit, cursor_len, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_rule(search, limit, cursor_len, result)))]
 pub fn owner_limit(
-    search: &[u8],
-    blank: bool,
+    search: &str,
     limit: Option<u16>,
     cursor_len: Option<usize>,
 ) -> Result<u16, QueryRefusal> {
-    if !search.is_empty() && !literal_text_bytes(search, blank, 128) {
+    if !search.is_empty() && !literal_text_bytes(search, 128) {
         return Err(QueryRefusal::OwnerSearch);
     }
     page_limit(limit, cursor_len, false, true)
@@ -328,14 +328,16 @@ pub fn option_limit(
         return Err(QueryRefusal::Options);
     }
     if let Some(value) = owner {
-        if !sandbox || !literal_text_bytes(value, value.is_empty(), 255) {
+        if !sandbox || value.is_empty() || value.len() > 255 || !no_control(value) {
             return Err(QueryRefusal::Options);
         }
     }
     if let Some(value) = selected {
         if cursor_len.is_some()
             || !search.is_empty()
-            || !literal_text_bytes(value, value.is_empty(), 255)
+            || value.is_empty()
+            || value.len() > 255
+            || !no_control(value)
         {
             return Err(QueryRefusal::Options);
         }
@@ -346,31 +348,29 @@ pub fn option_limit(
     Ok(limit)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures filter_identity_rule(sandbox, agent, owner, owner_blank, runtime, runtime_blank, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures filter_identity_rule(sandbox, agent, owner, runtime, result)))]
 pub fn filter_identity(
     sandbox: Option<&[u8]>,
     agent: Option<&[u8]>,
-    owner: Option<&[u8]>,
-    owner_blank: bool,
-    runtime: Option<&[u8]>,
-    runtime_blank: bool,
+    owner: Option<&str>,
+    runtime: Option<&str>,
 ) -> Result<(), QueryRefusal> {
     if matches!(sandbox, Some(id) if !opaque_id_bytes(id, &[115, 98, 120, 95]))
         || matches!(agent, Some(id) if !opaque_id_bytes(id, &[97, 103, 116, 95]))
     {
         return Err(QueryRefusal::Resource);
     }
-    if matches!(owner, Some(value) if !literal_text_bytes(value, owner_blank, 256))
-        || matches!(runtime, Some(value) if !literal_text_bytes(value, runtime_blank, 512))
+    if matches!(owner, Some(value) if !literal_text_bytes(value, 256))
+        || matches!(runtime, Some(value) if !literal_text_bytes(value, 512))
     {
         return Err(QueryRefusal::OwnerOrRuntime);
     }
     Ok(())
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalized_search_rule(search@, blank, result)))]
-pub fn normalized_search(search: &[u8], blank: bool) -> Result<(), QueryRefusal> {
-    if !search.is_empty() && !literal_text_bytes(search, blank, 128) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalized_search_rule(search, result)))]
+pub fn normalized_search(search: &str) -> Result<(), QueryRefusal> {
+    if !search.is_empty() && !literal_text_bytes(search, 128) {
         return Err(QueryRefusal::Search);
     }
     Ok(())
@@ -438,14 +438,6 @@ pub fn blank_text(value: &str) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_blank_rule(value, result)))]
-pub fn optional_blank(value: Option<&str>) -> bool {
-    match value {
-        Some(value) => blank_text(value),
-        None => false,
-    }
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReportIdentity<'a> {
     pub sandbox: Option<&'a str>,
@@ -467,10 +459,8 @@ pub fn validate_report_identity(filters: &ReportIdentity<'_>) -> Result<(), Quer
     filter_identity(
         optional_bytes(filters.sandbox),
         optional_bytes(filters.agent),
-        optional_bytes(filters.owner),
-        optional_blank(filters.owner),
-        optional_bytes(filters.runtime),
-        optional_blank(filters.runtime),
+        filters.owner,
+        filters.runtime,
     )
 }
 

@@ -56,6 +56,7 @@ pub(super) async fn settle(
 impl MongoSandboxStore {
     /// The authenticated Stop effect runs before this transaction. Bind its
     /// receipt and terminal history to the current Agent, hierarchy and lease.
+    // formal: blocked — Settle a Stop under its lease, its unchanged parents and its runtime. | cross-crate call | Core Store proves stop_answered and stop_parents_kept. The reads and writes of the transaction stay here in their order. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
     pub(crate) async fn settle_scoped_owner_stop(
         &self,
         agent: &Agent,
@@ -68,7 +69,8 @@ impl MongoSandboxStore {
         use crate::store::{
             agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
             agent_control_receipt::{
-                settlement_predicate, OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
+                matches_stop_effect, settlement_predicate, OwnerStopAcknowledgement,
+                OWNER_STOP_ACKNOWLEDGEMENT,
             },
             agent_control_transaction::restart_publication::{self, PublicationError},
             agent_log_integrity::AppendCapacity,
@@ -79,6 +81,9 @@ impl MongoSandboxStore {
         };
         use cma_am_mongo_primitives::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
+        };
+        use cma_core_store::sandbox_transactions::stop_receipt_rules::{
+            stop_answered, stop_parents_kept, StopParentRevisions,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
@@ -106,20 +111,10 @@ impl MongoSandboxStore {
         else {
             return Err(SandboxStoreError::Conflict);
         };
-        let effect = lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("stop_agent");
-        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str()
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || provenance.originating_fence != lease.originating_fence()
-            || provenance.originating_fence == 0
-            || provenance.originating_fence > lease.op_fence
-            || response.authority_fence != lease.op_fence
-            || response.receipt.rt_op_id != effect.as_str()
-            || response.receipt.slot.as_str() != agent.id.as_str()
-            || response.receipt.live_processes != 0
-            || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
-        {
+        if !stop_answered(
+            || matches_stop_effect(agent, lease, provenance, response),
+            || layer2_core::seconds_from_rfc3339(&completed_at),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let completion = self
@@ -167,23 +162,36 @@ impl MongoSandboxStore {
                             .control_snapshot(store, &AgentControlTarget::from(agent))
                             .await
                             .map_err(stop_lineage_error)?;
-                        if !crate::store::agent_control_transaction::same_agent_with_renewed_lease(
-                            &current.agent,
-                            agent,
-                            lease,
-                        ) || current.sandbox.revision != parents.sandbox_revision
-                            || current.workspace.revision != parents.workspace_revision
-                            || current.worktree.revision != parents.worktree_revision
-                            || !matches_retained_runtime(
-                                &current.sandbox,
-                                &AgentRuntimeLineage {
-                                    sandbox_id: agent.sandbox_id.clone(),
-                                    generation: provenance.runtime.generation,
-                                    boot_id: provenance.runtime.boot_id.clone(),
-                                    home_identity: provenance.runtime.home_identity.clone(),
-                                },
-                            )
-                        {
+                        let same_agent =
+                            crate::store::agent_control_transaction::same_agent_with_renewed_lease(
+                                &current.agent,
+                                agent,
+                                lease,
+                            );
+                        if !stop_parents_kept(
+                            same_agent,
+                            StopParentRevisions {
+                                sandbox: current.sandbox.revision,
+                                workspace: current.workspace.revision,
+                                worktree: current.worktree.revision,
+                            },
+                            StopParentRevisions {
+                                sandbox: parents.sandbox_revision,
+                                workspace: parents.workspace_revision,
+                                worktree: parents.worktree_revision,
+                            },
+                            || {
+                                matches_retained_runtime(
+                                    &current.sandbox,
+                                    &AgentRuntimeLineage {
+                                        sandbox_id: agent.sandbox_id.clone(),
+                                        generation: provenance.runtime.generation,
+                                        boot_id: provenance.runtime.boot_id.clone(),
+                                        home_identity: provenance.runtime.home_identity.clone(),
+                                    },
+                                )
+                            },
+                        ) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let mut stopped = current.agent.clone();

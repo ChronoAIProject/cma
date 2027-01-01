@@ -1,0 +1,5 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -289,1 +289,1 @@
+-    ["queued", WAITING_ACTION]
++    ["queued", RUNNING]

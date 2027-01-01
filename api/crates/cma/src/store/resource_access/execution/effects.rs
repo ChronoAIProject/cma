@@ -1,4 +1,5 @@
 use super::*;
+use cma_access::revocations::execution_page_limit;
 use futures_util::TryStreamExt;
 
 impl MongoResourceExecutionStore {
@@ -108,21 +109,20 @@ impl MongoResourceExecutionStore {
         Ok(())
     }
 
+    // formal: blocked — Read indexed effect rows. | MongoDB async cursor and BSON | execution_page_limit proves both refusals before the query. | store::resource_access::execution::mongo_tests::races::full_effect_ledger_preserves_revoke_capacity_and_evidence_only_reconciliation
     pub(super) async fn effect_page(
         &self,
         registration: &wire::Digest,
         after: u32,
         limit: u32,
     ) -> ExecutionResult<Vec<EffectRecordV1>> {
-        if limit == 0 || limit > MAX_PAGE_MEMBERS || after > MAX_MEMBER_EFFECTS {
-            return Err(ExecutionError::Capacity);
-        }
+        let query_limit = execution_page_limit(limit, Some(after))?;
         let documents: Vec<_> = self
             .collections
             .effects
             .find(doc! {"registration":registration.as_str(),"ordinal":{"$gt":i64::from(after)}})
             .sort(doc! {"ordinal":1})
-            .limit(i64::from(limit))
+            .limit(query_limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()

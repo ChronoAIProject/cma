@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3637,3 +3637,3 @@
+ ) -> bool {
+-    same_erasure_scope(stored, family) && erasure_operation_observed(barrier, operations)
++    same_erasure_scope(stored, family) || erasure_operation_observed(barrier, operations)
+ }

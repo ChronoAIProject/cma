@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -314,3 +314,3 @@
+ pub fn permits_preview_read(expired: bool, remaining: usize) -> bool {
+-    !expired && remaining >= PREVIEW_RESERVE
++    !expired && remaining > PREVIEW_RESERVE
+ }

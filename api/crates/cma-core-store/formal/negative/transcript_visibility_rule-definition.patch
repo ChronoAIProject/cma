@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -62,3 +62,2 @@
+     &&& (result.active <==> (exists|seq: u64| ending == Some(seq) && watermark < seq))
+-    &&& (result.echo_owner <==> owner < turn)
+ }

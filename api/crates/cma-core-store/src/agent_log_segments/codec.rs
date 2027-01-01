@@ -1,9 +1,8 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{self, spec::BinarySubtype, Binary, Document};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use super::{corrupt, digest, MAX_BYTES, MAX_SEAL_BYTES};
+use super::{codec_rules as rules, corrupt, digest, MAX_BYTES};
 use crate::rules::{
     check_leaf_bytes, head_record, retained_text, seal_identity_parts, seal_record, segment_link,
     HeadRecord, SealRecord, SegmentEnd, SegmentRecord, SegmentStart,
@@ -34,23 +33,9 @@ pub struct Head {
 }
 
 impl Head {
+    // formal: core — Decode the exact active head shape. | BSON | Read the planned Int64 fields and validate the decoded head. | agent_log_segments::codec_rules::head_integer_fields
     pub fn read(document: Document) -> Result<Self, SandboxStoreError> {
-        require_int64(
-            &document,
-            &[
-                "format_version",
-                "revision",
-                "active_ordinal",
-                "active_start_seq",
-                "last_seq",
-                "active_count",
-                "active_bytes",
-                "lifetime_count",
-                "lifetime_bytes",
-                "projection_format",
-                "projection_through",
-            ],
-        )?;
+        require_int64(&document, rules::head_integer_fields())?;
         let head: Self = bson::deserialize_from_document(document).map_err(|_| corrupt())?;
         head.validate()?;
         Ok(head)
@@ -111,6 +96,11 @@ pub struct Seal {
     pub storage_kind: String,
 }
 
+// formal: core — Match a predecessor claim with the digest of a seal. | BSON | Compare the original binary values with their subtypes. | agent_log_segments::codec_rules::seal_predecessor_matches
+fn claims_seal(claim: Option<&Binary>, digest: &Binary) -> bool {
+    rules::seal_predecessor_matches(claim, digest, <Binary as PartialEq>::eq)
+}
+
 impl Seal {
     // formal: core — Render the retained seal identity. | Rust formatter | Use the identity components in their stored order and the original signed decimal width. | rules::seal_identity_parts
     pub fn identity(agent: &str, incarnation: &str, ordinal: i64) -> String {
@@ -118,25 +108,13 @@ impl Seal {
         format!("{agent}:{incarnation}:{ordinal:020}")
     }
 
+    // formal: core — Decode the exact retained seal below the physical byte ceiling. | BSON | Check the planned Int64 fields and serialized width before decoding and validating. | agent_log_segments::codec_rules::seal_encoded_size_fits
     pub fn read(document: Document) -> Result<Self, SandboxStoreError> {
-        require_int64(
-            &document,
-            &[
-                "format_version",
-                "ordinal",
-                "start_seq",
-                "end_seq",
-                "entry_count",
-                "encoded_bytes",
-                "prefix_count",
-                "prefix_bytes",
-            ],
-        )?;
-        if bson::serialize_to_vec(&document)
+        require_int64(&document, rules::seal_integer_fields())?;
+        let encoded_size = bson::serialize_to_vec(&document)
             .map_err(|_| corrupt())?
-            .len()
-            >= MAX_SEAL_BYTES
-        {
+            .len();
+        if !rules::seal_encoded_size_fits(encoded_size) {
             return Err(corrupt());
         }
         let seal: Self = bson::deserialize_from_document(document).map_err(|_| corrupt())?;
@@ -180,40 +158,35 @@ impl Seal {
         check_leaf_bytes(&computed.bytes, 0, &self.seal_digest.bytes).map_err(|()| corrupt())
     }
 
+    // formal: core — Encode the original retained seal digest. | SHA-256 | Project the original fields and hash the proved ordered inputs. | agent_log_segments::codec_rules::seal_digest_input
     pub fn digest(&self) -> Binary {
-        let mut hash = Sha256::new();
-        hash.update(b"cma.agent-log.seal.sha256_raw_bson_v1\0");
-        for field in [&self.id, &self.agent_id, &self.incarnation] {
-            digest::field(&mut hash, field.as_bytes());
-        }
-        for n in [
-            self.format_version,
-            self.ordinal,
-            self.start_seq,
-            self.end_seq,
-            self.entry_count,
-            self.encoded_bytes,
-            self.prefix_count,
-            self.prefix_bytes,
-        ] {
-            hash.update(n.to_be_bytes());
-        }
-        digest::field(
-            &mut hash,
-            self.previous_seal.as_ref().map_or(&[], |v| &v.bytes),
-        );
-        digest::field(&mut hash, &self.leaf_digests.bytes);
-        for field in [
-            &self.digest_version,
-            &self.sealing_operation,
-            &self.source_format,
-            &self.storage_kind,
-        ] {
-            digest::field(&mut hash, field.as_bytes());
-        }
-        digest::binary(hash.finalize().to_vec())
+        let (domain, parts) = rules::seal_digest_input(rules::SealDigestInput {
+            id: &self.id,
+            agent: &self.agent_id,
+            incarnation: &self.incarnation,
+            format: self.format_version,
+            ordinal: self.ordinal,
+            first: self.start_seq,
+            last: self.end_seq,
+            entries: self.entry_count,
+            bytes: self.encoded_bytes,
+            prefix_count: self.prefix_count,
+            prefix_bytes: self.prefix_bytes,
+            previous: self
+                .previous_seal
+                .as_ref()
+                .map(|value| value.bytes.as_slice()),
+            leaves: &self.leaf_digests.bytes,
+            digest_version: &self.digest_version,
+            operation: &self.sealing_operation,
+            source_format: &self.source_format,
+            storage_kind: &self.storage_kind,
+        });
+        let output = digest::hash_parts(domain, parts);
+        digest::binary(output.to_vec())
     }
 
+    // formal: core — Require the exact predecessor seal in a contiguous chain. | BSON and store error | Pass both ends and compare the predecessor claim only for a contiguous pair. | rules::segment_link
     pub fn follows(&self, previous: &Self) -> Result<(), SandboxStoreError> {
         let next = SegmentStart {
             agent: &self.agent_id,
@@ -224,13 +197,14 @@ impl Seal {
             prefix_bytes: self.prefix_bytes,
         };
         if !segment_link(previous.end(), next, || {
-            self.previous_seal.as_ref() == Some(&previous.seal_digest)
+            claims_seal(self.previous_seal.as_ref(), &previous.seal_digest)
         }) {
             return Err(corrupt());
         }
         Ok(())
     }
 
+    // formal: core — Require the exact predecessor when the head follows this seal. | BSON and store error | Pass both ends and compare the predecessor claim only for a contiguous pair. | rules::segment_link
     pub fn precedes(&self, head: &Head) -> Result<(), SandboxStoreError> {
         let next = SegmentStart {
             agent: &head.agent_id,
@@ -241,27 +215,34 @@ impl Seal {
             prefix_bytes: head.lifetime_bytes,
         };
         if !segment_link(self.end(), next, || {
-            head.previous_seal.as_ref() == Some(&self.seal_digest)
+            claims_seal(head.previous_seal.as_ref(), &self.seal_digest)
         }) {
             return Err(corrupt());
         }
         Ok(())
     }
 
+    // formal: core — Keep the closing coordinates of the original seal. | BSON-derived seal type | Project its existing end fields. | agent_log_segments::codec_rules::stored_segment_end
     fn end(&self) -> SegmentEnd<'_> {
-        SegmentEnd {
-            agent: &self.agent_id,
-            incarnation: &self.incarnation,
-            ordinal: self.ordinal,
-            last_sequence: self.end_seq,
-            prefix_bytes: self.prefix_bytes,
-        }
+        rules::stored_segment_end(
+            &self.agent_id,
+            &self.incarnation,
+            self.ordinal,
+            self.end_seq,
+            self.prefix_bytes,
+        )
     }
 }
 
-fn require_int64(document: &Document, fields: &[&str]) -> Result<(), SandboxStoreError> {
-    if fields.iter().any(|field| document.get_i64(field).is_err()) {
-        return Err(corrupt());
+// formal: core — Require exact BSON Int64 fields before decoding. | BSON | Observe the type and value of each requested field. | agent_log_segments::codec_rules::exact_integer_fields
+fn require_int64<const N: usize>(
+    document: &Document,
+    fields: [&str; N],
+) -> Result<(), SandboxStoreError> {
+    let values = fields.map(|field| document.get_i64(field).ok());
+    if rules::exact_integer_fields(&values) {
+        Ok(())
+    } else {
+        Err(corrupt())
     }
-    Ok(())
 }

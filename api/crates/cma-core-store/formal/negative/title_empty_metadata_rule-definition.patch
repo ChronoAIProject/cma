@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -149,1 +149,1 @@
+-        allowed <==> !source && !set_at && !completed && !user_token
++        !source && !set_at && !completed && !user_token ==> allowed

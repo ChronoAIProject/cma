@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -193,3 +193,3 @@
+     } else if name == "copy_timed_out" {
+-        Some(HomeBackupFailure::CopyTimedOut)
++        Some(HomeBackupFailure::CopyMissing)
+     } else if name == "source_unavailable" {

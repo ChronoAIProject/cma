@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -97,3 +97,3 @@
+ pub open spec fn office_main_file_result(entry_is_file: Option<bool>, result: Option<OfficeMainFile>) -> bool {
+-    (result is Some) == (entry_is_file == Some(true))
++    (result is Some) ==> (entry_is_file == Some(true))
+ }

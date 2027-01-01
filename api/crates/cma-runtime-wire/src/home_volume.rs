@@ -45,13 +45,9 @@ impl HomeVolumeScope {
         Ok(Self(format!("{:x}", digest.finalize())))
     }
 
+    // formal: core — Require the exact provider scope spelling. | owned rejection message | Check the original scope text with the verified lowercase 64-byte rule. | runtime_ledger_maintenance::valid_sha256
     pub fn validate(&self) -> Result<()> {
-        if self.0.len() != 64
-            || !self
-                .0
-                .bytes()
-                .all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase())
-        {
+        if !crate::runtime_ledger_maintenance::valid_sha256(&self.0) {
             return Err(invalid("home provider scope is invalid"));
         }
         Ok(())

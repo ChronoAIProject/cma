@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -100,3 +100,3 @@
+     observed != 0
+-        && (observed < target
++        && (observed == target
+             || image_update_replacement_generation(phase, target) == Some(observed))

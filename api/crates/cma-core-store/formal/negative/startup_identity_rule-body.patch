@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -35,5 +35,5 @@
+ ) -> StartupIdentity<'a> {
+     match lifecycle {
+-        Some(id) => StartupIdentity::Recorded(id),
++        Some(_) => StartupIdentity::Recorded(key),
+         None => StartupIdentity::Ingress {
+             owner,

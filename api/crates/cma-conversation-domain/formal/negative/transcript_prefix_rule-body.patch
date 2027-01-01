@@ -1,0 +1,6 @@
+--- a/src/capture_advance.rs
++++ b/src/capture_advance.rs
+@@ -101,3 +101,2 @@
+         || (after.last_seq > before.last_seq
+-            && after.revision >= before.revision
+             && keeps_capture_lineage(lineage)

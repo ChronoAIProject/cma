@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/rules.rs
++++ b/src/agent_log_segments/active_proof/rules.rs
+@@ -37,3 +37,3 @@
+ pub fn signed_agent_revision(revision: u64) -> Option<i64> {
+-    if revision > i64::MAX as u64 {
++    if revision >= i64::MAX as u64 {
+         return None;

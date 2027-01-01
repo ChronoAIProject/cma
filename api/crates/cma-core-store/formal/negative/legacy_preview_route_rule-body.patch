@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn preview_route(through: u64, max: u64, before_proof: usize, reads: usize) -> PreviewRoute {
+-    if through <= max {
++    if through < max {
+         PreviewRoute::Complete

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -449,3 +449,3 @@
+         && progress.head <= limits.0
+-        && progress.bytes <= limits.1
++        && progress.bytes < limits.1
+         && (progress.through > 0 || (progress.bytes == 0 && progress.zero_tail))

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover_spec.rs
++++ b/src/agent_log_segments/writer_plan/rollover_spec.rs
+@@ -53,3 +53,3 @@
+                     (admitted && must_seal && can_seal && closed),
+-            Ok(RolloverAction::Append) => admitted && !must_seal,
++            Ok(RolloverAction::Append) => admitted && (!must_seal || legacy),
+             Ok(RolloverAction::Seal) => admitted && must_seal && can_seal && !closed,

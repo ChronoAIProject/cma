@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/successor_spec.rs
++++ b/src/agent_log_segments/active_proof/successor_spec.rs
+@@ -46,3 +46,3 @@
+             && emitted_rows(source, rows, emit, parts)
+-            && leaves@ == leaf_prefix(prior, rollover) + #[trigger] concatenate_leaves(parts),
++            && (rollover || leaves@ == leaf_prefix(prior, rollover) + #[trigger] concatenate_leaves(parts)),
+     }

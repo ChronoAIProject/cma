@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/image_update_dispatch/ingress/rules.rs
++++ b/src/sandbox_storage/image_update_dispatch/ingress/rules.rs
+@@ -58,3 +58,3 @@
+         ],
+-        fence: ("op_lease.op_fence", fence),
++        fence: ("op_lease.op_fence", fence / 2),
+         projection: ("_id", 1),

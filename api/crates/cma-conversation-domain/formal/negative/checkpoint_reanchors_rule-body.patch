@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -69,1 +69,1 @@
+-        && anchor.after_sequence < agent.last_sequence
++        && anchor.after_sequence <= agent.last_sequence

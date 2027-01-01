@@ -1,0 +1,10 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
+@@ -48,6 +48,3 @@
+         LeasePlan::Replace(lease) => Ok(Some(lease)),
+-        LeasePlan::Resume => match incumbent {
+-            Some(lease) => Ok(Some(lease)),
+-            None => Err(()),
+-        },
++        LeasePlan::Resume => Err(()),
+         LeasePlan::Decline => Ok(None),

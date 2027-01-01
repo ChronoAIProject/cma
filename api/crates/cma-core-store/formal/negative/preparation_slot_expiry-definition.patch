@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -338,3 +338,3 @@
+     let expiry = now as int + 120_000;
+-    &&& (result is None) == (expiry > i64::MAX)
++    &&& (expiry > i64::MAX) ==> (result is None)
+     &&& (result matches Some(value) ==> value as int == expiry)

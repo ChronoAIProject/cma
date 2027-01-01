@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn backup_failure_name_rule(value: HomeBackupFailure, name: &str) -> bool {
+-    name@ == backup_failure_text(value)
++    value is CopyTimedOut ==> name@ == backup_failure_text(value)
+ }

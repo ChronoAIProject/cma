@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/budget_rules.rs
++++ b/src/retirement_archive/budget_rules.rs
+@@ -114,3 +114,3 @@
+ pub fn all_budget_shapes_known(unknown_shape_seen: bool) -> bool {
+-    !unknown_shape_seen
++    unknown_shape_seen
+ }

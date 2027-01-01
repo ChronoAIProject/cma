@@ -5,13 +5,21 @@ use super::{authority, receipts, records, source};
 use crate::store::{
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
-        capture::{self, CapturedFormat},
+        capture,
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{self, AggregateUpdate, PublicationInput},
     },
     agents::agent_replacement_fields,
     sandbox_mongo::MongoSandboxStore,
+};
+use cma_core_store::{
+    agent_access_requests::worker_rules::next_claim_revision,
+    agent_capacity_recovery::{
+        admission_source::recovery_settlement_source_ready,
+        settlement_claim::recovery_claim_is_terminal,
+        settlement_quota::{recovery_needs_live_slot, recovery_workspace_quota_refusal},
+    },
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
@@ -45,10 +53,7 @@ pub(in crate::store) async fn claim(
     let current =
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let work = read_work(store, input.request, current.context()?.agent, scope).await?;
-    if matches!(
-        work.phase,
-        RecoveryPhase::Completed | RecoveryPhase::Superseded
-    ) {
+    if recovery_claim_is_terminal(records::result_phase(work.phase)) {
         return Ok(ClaimOutcome::Terminal(Box::new(work)));
     }
     let context = current.context()?;
@@ -59,10 +64,8 @@ pub(in crate::store) async fn claim(
         let mut next_work = work.clone();
         next_work.phase = RecoveryPhase::Superseded;
         next_work.lease = None;
-        next_work.revision = work
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        next_work.revision =
+            next_claim_revision(work.revision).ok_or(SandboxStoreError::Conflict)?;
         let next = advance(context.agent, input.now)?;
         persist(
             store,
@@ -199,10 +202,7 @@ async fn read_work(
 
 fn advance(current: &Agent, now: &str) -> Result<Agent, SandboxStoreError> {
     let mut next = current.clone();
-    next.revision = next
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    next.revision = next_claim_revision(next.revision).ok_or(SandboxStoreError::Conflict)?;
     next.updated_at = now.into();
     Ok(next)
 }
@@ -233,23 +233,19 @@ async fn persist(
     } = step;
     let context = current.context()?;
     authority::fence_parents(store, current, scope).await?;
-    if !context.agent.status.is_live() && next.status.is_live() {
+    if recovery_needs_live_slot(context.agent.status, next.status) {
         // A snapshot predating another admission must lose the parent write
         // before counting. Acceptance of recovery did not reserve a live slot.
         let live = scope
             .live_agents(store, &context.sandbox.id, &context.workspace.id)
             .await?;
         let limit = context.sandbox.limits.max_agents_per_workspace;
-        if live >= u64::from(limit) {
-            return Err(SandboxStoreError::AgentLimitReached {
-                limit,
-                live: u8::try_from(live).unwrap_or(u8::MAX),
-            }
-            .into());
+        if let Some(live) = recovery_workspace_quota_refusal(live, limit) {
+            return Err(SandboxStoreError::AgentLimitReached { limit, live }.into());
         }
     }
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
-    if captured.format() != CapturedFormat::Segmented {
+    if !recovery_settlement_source_ready(source::source_format(captured.format())) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let operation = PublicationIdentity {

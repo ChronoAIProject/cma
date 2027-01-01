@@ -418,14 +418,14 @@ fn stale_turn_and_turn_policy_terminal_batch_rolls_over_full_segment_cleanly() {
     near.lifetime_count = 9_999;
     let mut single = entries[..1].to_vec();
     single[0].seq = 10_000;
-    let bytes = EncodedBatch::new(&near, &single).unwrap().rows()[0]
+    let bytes = EncodedBatch::for_turn(&near, &single, None).unwrap().rows()[0]
         .as_bytes()
         .len();
     near.active_bytes = 64 * 1024 * 1024 - bytes as i64;
     near.lifetime_bytes = near.active_bytes;
     assert!(!writer_plan::needs_normal_rollover(&near, &single, None).unwrap());
     assert!(writer_plan::needs_normal_rollover(&near, &single, Some(9_999)).unwrap());
-    let batch = EncodedBatch::new(&head, &entries).unwrap();
+    let batch = EncodedBatch::for_turn(&head, &entries, None).unwrap();
     let prior_leaves = digest::binary(vec![5; 10_000 * 32]);
     let plan = writer_plan::plan(
         &head,

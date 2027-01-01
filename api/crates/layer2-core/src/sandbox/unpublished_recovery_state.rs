@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use cma_sandbox_domain::home_recovery::unpublished_runtime_stopped;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -279,14 +280,18 @@ impl Sandbox {
     }
 
     /// Call before provider suspension or allocation; ordinary lifecycles pass.
+    // formal: blocked — Refuse an unpublished runtime that is invalid or not stopped. | cross-crate call | Sandbox Domain proves unpublished_runtime_stopped. This function validates the recovery record and passes whether it has a stop proof. | sandbox::unpublished_recovery::tests::failed::terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserved_generation
     pub fn require_unpublished_runtime_quiescence(&self) -> Result<(), SandboxModelError> {
-        if let Some(recovery) = &self.lifecycle.unpublished_recovery {
-            recovery.validate_for(self)?;
-            if recovery.quiescence.is_none() {
-                return Err(invalid());
-            }
+        let recorded = self
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .map(|recovery| (recovery.validate_for(self), recovery.quiescence.is_some()));
+        if unpublished_runtime_stopped(recorded)? {
+            Ok(())
+        } else {
+            Err(invalid())
         }
-        Ok(())
     }
 
     /// Persist this as its own lifecycle transaction before any suspension I/O.

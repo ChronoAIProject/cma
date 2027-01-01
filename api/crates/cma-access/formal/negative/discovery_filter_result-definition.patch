@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -312,5 +312,5 @@
+         })) => kind is Agent && !(source is Owner) && subject == *recipient
+             && members@ == organizations@ && observed@ == selector && !revoked
+-            && direct_audiences.0@ == "public"@ && direct_audiences.1@ == "users"@,
++            && direct_audiences.0@ == "public"@,
+         (DiscoveryScope::Shared { recipient, organizations }, Some(DiscoveryFilter::SharedSandbox {
+             recipient: subject, organizations: members, selector: observed, revoked,

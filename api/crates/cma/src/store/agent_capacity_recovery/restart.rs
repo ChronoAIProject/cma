@@ -6,6 +6,9 @@ use crate::store::{
     agent_log_segments::{incarnation, read_format, transaction_scope::TransactionScope},
     agents::read_agent,
 };
+use cma_core_store::agent_capacity_recovery::restart_route::{
+    recovery_restart_route, RestartRoute,
+};
 use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
@@ -13,7 +16,6 @@ use layer2_core::{
             state::{RecoveryPhase, RecoveryRequest},
         },
         store::SandboxStoreError,
-        Agent, AgentStatus,
     },
     AgentId,
 };
@@ -35,13 +37,6 @@ pub(crate) enum RestartDecision {
     /// an ineligible segmented state does not prove that ordinary reconnection
     /// is safe. Later progress needs positive current evidence.
     Deferred,
-}
-
-fn ordinary_segmented_eligible(agent: &Agent) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.failure.is_none()
 }
 
 impl RecoveryService {
@@ -94,20 +89,20 @@ impl RecoveryService {
                 .await
                 .map_err(|error| transactions::error(TransactionLogError::Driver(error)))?
                 .is_some();
-            if !has_recovery_work && !has_recovery_publication {
-                return Ok(if format.is_none() || ordinary_segmented_eligible(&agent) {
-                    RestartDecision::Ordinary {
-                        expected_revision: agent.revision,
-                    }
-                } else {
-                    RestartDecision::Deferred
-                });
-            }
-            if format.is_none() {
-                return Err(RecoveryError::InvalidEvidence);
-            }
-            if !has_recovery_work {
-                return Ok(RestartDecision::Deferred);
+            match recovery_restart_route(
+                format.is_some(),
+                has_recovery_work,
+                has_recovery_publication,
+                agent.status,
+                agent.failure.is_some(),
+                agent.revision,
+            ) {
+                RestartRoute::Ordinary(expected_revision) => {
+                    return Ok(RestartDecision::Ordinary { expected_revision });
+                }
+                RestartRoute::Deferred => return Ok(RestartDecision::Deferred),
+                RestartRoute::InvalidEvidence => return Err(RecoveryError::InvalidEvidence),
+                RestartRoute::ReadRetained => {}
             }
             // Discovery is capped at 32 requests/128KiB. Every candidate is
             // then re-read and bound to its immutable publication in this

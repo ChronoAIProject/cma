@@ -1,0 +1,14 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -143,10 +143,10 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(markers => ensures allocation_marker_forms_rule(dispatch, &markers)))]
+ pub fn allocation_marker_forms(dispatch: ColdDispatch<'_>) -> [AllocationMarker<'_>; 2] {
+     [
++        journaled_marker(dispatch),
+         AllocationMarker {
+             dispatch,
+             version: None,
+         },
+-        journaled_marker(dispatch),
+     ]
+ }

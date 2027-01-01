@@ -1,0 +1,11 @@
+--- a/src/retirement_archive/census_rules_spec.rs
++++ b/src/retirement_archive/census_rules_spec.rs
+@@ -10,6 +10,6 @@
+         && (forall |i: int, j: int| 0 <= i < j < observed.len()
+             ==> observed[i]@ != observed[j]@)
+-        && (forall |i: int| 0 <= i < expected.len()
+-            ==> census_has_namespace(observed, expected[i]))
++        && ((forall |i: int| 0 <= i < expected.len()
++            ==> census_has_namespace(observed, expected[i])) || matches)
+     )
+ }

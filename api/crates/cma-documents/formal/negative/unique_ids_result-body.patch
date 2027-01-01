@@ -1,6 +1,19 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2313,3 +2313,3 @@
+@@ -2334,16 +2334,16 @@
+ pub fn unique_ids(ids: &[&str]) -> bool {
+     let mut i = 0;
+     #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= ids.len(), distinct_ids(ids@, i as int), decreases ids.len() - i))]
+     while i < ids.len() {
+         let mut j = 0;
+         #[cfg_attr(verus_keep_ghost, verus_spec(invariant j <= i < ids.len(), distinct_ids(ids@, i as int), no_id(ids@, ids@[i as int], j as int), decreases i-j))]
+         while j < i {
+             if ids[i] == ids[j] {
+                 return false;
+             }
+             j += 1;
+         }
+         i += 1;
      }
 -    true
 +    false

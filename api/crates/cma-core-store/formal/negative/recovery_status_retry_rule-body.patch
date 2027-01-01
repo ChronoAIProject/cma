@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/status_projection.rs
++++ b/src/agent_capacity_recovery/status_projection.rs
+@@ -11,3 +11,3 @@
+ pub fn recovery_status_retry_at<T>(phase: ResultPhase, ready_at: T) -> Option<T> {
+-    if matches!(phase, ResultPhase::Admitted) {
++    if matches!(phase, ResultPhase::Admitted | ResultPhase::Attaching) {
+         Some(ready_at)

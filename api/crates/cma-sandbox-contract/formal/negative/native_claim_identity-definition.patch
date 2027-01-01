@@ -1,0 +1,9 @@
+--- a/src/native_authority_spec.rs
++++ b/src/native_authority_spec.rs
+@@ -17,5 +17,5 @@
+ 
+ pub open spec fn native_claim_identity(left: &[ClaimField], right: &[ClaimField], result: bool) -> bool {
+-    result <==> same_native_claim_fields(left, right)
++    result <== same_native_claim_fields(left, right)
+ }
+ 

@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -128,3 +128,2 @@
+         && same_fingerprint(stored.fingerprint, request.fingerprint)
+-        && stored.appended_at == request.appended_at
+ }

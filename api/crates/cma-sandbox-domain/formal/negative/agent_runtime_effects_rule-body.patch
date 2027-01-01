@@ -1,0 +1,8 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -32,5 +32,4 @@
+     lifecycle_origin
+         && !effects.work_receipts
+-        && !effects.cleanup_debt
+         && !effects.resolved_skills
+         && !effects.warm_conversation_id

@@ -1,7 +1,8 @@
 use super::super::atomic_retire::guard_error;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, QuiescenceEvidence, QuiescenceProof, RollbackCause,
+    confirmed_transition, Confirmed, OperationContext, QuiescenceEvidence, QuiescenceProof,
+    RollbackCause,
 };
 #[cfg(test)]
 use crate::store::outbox_debts::{
@@ -383,7 +384,7 @@ impl MongoSandboxPhases<'_> {
         {
             return Ok(Confirmed::Replayed(()));
         }
-        Ok(apply.into())
+        Ok(confirmed_transition(apply))
     }
 
     /// Resolve an ambiguous commit against the same receipt used for replay.

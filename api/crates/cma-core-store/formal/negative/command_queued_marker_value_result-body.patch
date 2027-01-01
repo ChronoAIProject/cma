@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -88,3 +88,3 @@
+     if required {
+-        Some(1)
++        Some(2)
+     } else {

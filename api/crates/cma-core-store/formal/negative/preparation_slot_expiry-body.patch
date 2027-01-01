@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -702,3 +702,3 @@
+ pub fn preparation_expiry(now: i64) -> Option<i64> {
+-    now.checked_add(LEASE_MILLIS)
++    now.checked_add(LEASE_MILLIS - 1)
+ }

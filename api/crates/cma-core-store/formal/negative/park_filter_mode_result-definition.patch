@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn park_filter_mode_result(retained_target_loss: Option<Reason>, result: ParkFilterMode) -> bool {
+-    (result is ExactRetainedRow) <==> retained_target_loss.is_some()
++    (result is ExactRetainedRow) ==> retained_target_loss.is_some()
+ }

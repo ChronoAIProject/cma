@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn checkpoint_identity_rule(observed: &str, expected: &str, result: bool) -> bool {
+-    result <==> observed@ == expected@
++    result ==> observed@ == expected@
+ }

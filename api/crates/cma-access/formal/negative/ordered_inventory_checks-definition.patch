@@ -1,5 +1,7 @@
 --- a/src/inventory_rules_spec.rs
 +++ b/src/inventory_rules_spec.rs
-@@ -24,1 +24,1 @@
--        Ok(()) => inventory_checks_accepted(pairs, check, pairs@.len() as usize),
+@@ -31,3 +31,3 @@
+     match out {
+-        Ok(()) => inventory_checks_accepted(pairs, check, pairs@.len() as int),
 +        Ok(()) => true,
+         Err(error) => exists |first: usize| first < pairs@.len()

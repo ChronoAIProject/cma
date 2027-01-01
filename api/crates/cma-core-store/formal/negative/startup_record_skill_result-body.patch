@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -89,3 +89,3 @@
+     match stored {
+-        Some(value) if !is_null(value) => Some(value),
++        Some(value) => Some(value),
+         _ => None,

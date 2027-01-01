@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -23,3 +23,3 @@
+         let expected_identity = (expected.operation_id@, expected.runtime_id@, expected.controller_uid@);
+-        accepted == (retained_identity == expected_identity && permit.action == expected.action
++        accepted ==> (retained_identity == expected_identity && permit.action == expected.action
+             && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)

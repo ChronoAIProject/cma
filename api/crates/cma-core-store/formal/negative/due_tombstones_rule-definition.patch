@@ -1,0 +1,5 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -102,1 +102,1 @@
+-    &&& page.limit == 64
++    &&& page.limit <= 64

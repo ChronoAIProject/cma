@@ -1,9 +1,20 @@
-use layer2_core::budget::parent_certification::{debit_correction, pending_liability};
+use cma_usage::budget::{
+    stored_applied::applied_booking_holds,
+    stored_booking_day::booking_day_check,
+    stored_parent_rules::matches_certification_version,
+    stored_receipt::{certified_units, StoredParent, StoredReceipt},
+    stored_terminal::{
+        conflict_holds, conservative_booking_holds, pending_terminal, ConservativeBooking,
+        DebitSource, StoredDebit,
+    },
+};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 use super::TurnRecord;
 
+#[cfg(test)]
+mod tests;
 mod v2;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -21,7 +32,7 @@ impl<const EXPECTED: u32> TryFrom<u32> for Version<EXPECTED> {
     type Error = &'static str;
 
     fn try_from(version: u32) -> Result<Self, Self::Error> {
-        (version == EXPECTED)
+        matches_certification_version(EXPECTED, version)
             .then_some(Self)
             .ok_or("unsupported certification version")
     }
@@ -101,69 +112,72 @@ impl Certification {
     }
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && id.trim() == id && !id.chars().any(char::is_control)
-}
-
 impl Receipt {
     fn final_units(&self, record: &TurnRecord) -> Option<u64> {
-        if !valid_id(&self.producer)
-            || !valid_id(&self.id)
-            || self.digest.len() != 64
-            || !self
-                .digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || self.owner != record.owner
-            || self.agent_id != record.agent_id
-            || Some(self.turn_sequence) != record.turn_sequence
-            || self.runtime_generation == 0
-            || Some(self.runtime_generation) != record.runtime_generation
-        {
-            return None;
-        }
-        record
-            .reservation
-            .policy
-            .value_usage(self.input_tokens, self.output_tokens)
-            .ok()
-            .filter(|units| *units <= i64::MAX as u64)
+        certified_units(
+            StoredReceipt {
+                producer: &self.producer,
+                id: &self.id,
+                digest: &self.digest,
+                owner: self.owner.as_str(),
+                agent: self.agent_id.as_str(),
+                turn_sequence: self.turn_sequence,
+                runtime_generation: self.runtime_generation,
+                input_tokens: self.input_tokens,
+                output_tokens: self.output_tokens,
+            },
+            StoredParent {
+                owner: record.owner.as_str(),
+                agent: record.agent_id.as_str(),
+                turn_sequence: record.turn_sequence,
+                runtime_generation: record.runtime_generation,
+                policy: &record.reservation.policy,
+            },
+        )
     }
 }
 
 impl OriginalDebit {
-    fn valid(&self, record: &TurnRecord, expected_units: u64) -> bool {
-        self.units == expected_units
-            && record.reservation.policy.day(self.at) == Ok(self.owner_day)
-            && self.at >= record.reservation.last_usage_at
+    fn stored(&self) -> StoredDebit {
+        StoredDebit {
+            source: match self.source {
+                BookingSource::Certified => DebitSource::Certified,
+                BookingSource::Conservative => DebitSource::Conservative,
+            },
+            units: self.units,
+            at: self.at,
+            owner_day: self.owner_day,
+        }
     }
-
-    fn conservative(&self, record: &TurnRecord) -> bool {
-        self.source == BookingSource::Conservative
-            && self.valid(record, record.reservation.reserved_units)
-            && self.units >= record.reservation.observed
-    }
 }
 
-fn uncertified(record: &TurnRecord) -> bool {
-    !record.reservation.final_usage_known && record.reservation.final_model_calls.is_none()
+// formal: blocked — Use Jiff and time for the accounting day requested by booking_day_check, then apply BookingDayCheck::matches. | Jiff time zone rules | Usage proves booking_day_check and BookingDayCheck::matches. The time zone library supplies the accounting day between them. | store::budget::inventory::certification_tests::v2::canonical_reader_rejects_invalid_v2_state_and_identity
+fn valid_booking(record: &TurnRecord, debit: StoredDebit, expected_units: u64) -> bool {
+    let Some(check) = booking_day_check(debit.units, expected_units, debit.at, debit.owner_day)
+    else {
+        return false;
+    };
+    let reservation = &record.reservation;
+    let attributed_day = reservation.policy.day(check.booked_at).ok();
+    check.matches(attributed_day, reservation.last_usage_at)
 }
 
-fn pending(record: &TurnRecord, final_units: u64) -> bool {
-    uncertified(record)
-        && !record.reservation.settled
-        && pending_liability(&record.reservation, final_units)
-            == Ok(record.reservation.reserved_units)
+// formal: blocked — Supply the accounting day when the conservative booking rule asks for it. | Jiff time zone rules | Usage proves conservative_booking_holds. The time zone library supplies the accounting day. | store::budget::certification::tests::stored_certification_keeps_terminal_states
+fn check_conservative_booking(record: &TurnRecord, booking: ConservativeBooking) -> bool {
+    conservative_booking_holds(&booking, |debit, units| valid_booking(record, debit, units))
 }
 
+// formal: blocked — Supply the accounting day when the conflict rule asks for it. | Jiff time zone rules | Usage proves conflict_holds. The time zone library supplies the accounting day. | store::budget::certification::tests::stored_certification_keeps_terminal_states
 fn conflict(record: &TurnRecord, final_units: u64, debit: Option<&OriginalDebit>) -> bool {
-    uncertified(record)
-        && record.reservation.reserved_units >= final_units
-        && record.reservation.observed > final_units
-        && record.reservation.settled == debit.is_some()
-        && debit.is_none_or(|debit| debit.conservative(record))
+    conflict_holds(
+        &record.reservation,
+        final_units,
+        debit.map(OriginalDebit::stored),
+        |debit, units| valid_booking(record, debit, units),
+    )
 }
 
+// formal: blocked — Resolve the planned accounting day through Jiff and time before comparing the signed correction. | Jiff time zone rules | Usage proves applied_booking_holds. The time zone library supplies the accounting day when the rule asks for it. | store::budget::inventory::certification_tests::v2::canonical_reader_preserves_each_v2_state
 fn applied(
     record: &TurnRecord,
     final_units: u64,
@@ -171,19 +185,14 @@ fn applied(
     debit: &OriginalDebit,
     correction: i64,
 ) -> bool {
-    let reservation = &record.reservation;
-    let expected_units = match debit.source {
-        BookingSource::Certified => final_units,
-        BookingSource::Conservative => reservation.reserved_units,
-    };
-    reservation.settled
-        && reservation.final_usage_known
-        && reservation.final_model_calls == Some(calls)
-        && reservation.observed == final_units
-        && (debit.source == BookingSource::Conservative
-            || reservation.reserved_units >= final_units)
-        && debit.valid(record, expected_units)
-        && debit_correction(final_units, debit.units) == Ok(correction)
+    applied_booking_holds(
+        &record.reservation,
+        final_units,
+        calls,
+        debit.stored(),
+        correction,
+        |debit, units| valid_booking(record, debit, units),
+    )
 }
 
 impl CertificationV1 {
@@ -192,7 +201,7 @@ impl CertificationV1 {
             return false;
         };
         match &self.outcome {
-            Outcome::PendingTerminal {} => pending(record, final_units),
+            Outcome::PendingTerminal {} => pending_terminal(&record.reservation, final_units),
             Outcome::RefusedConflict { debit } => conflict(record, final_units, debit.as_ref()),
             Outcome::Applied { debit, correction } => applied(
                 record,

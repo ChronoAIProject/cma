@@ -1,0 +1,9 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -105,4 +105,4 @@
+                 &&& original == now
+-                &&& (outcome_path@, outcome_type@, expiry_path@, before_or_at@)
+-                    == ("outcome"@, "binData"@, "expires_at"@, "$lte"@)
++                &&& (outcome_path@, expiry_path@, before_or_at@)
++                    == ("outcome"@, "expires_at"@, "$lte"@)
+             },

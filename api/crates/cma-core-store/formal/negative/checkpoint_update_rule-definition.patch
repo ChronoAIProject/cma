@@ -1,0 +1,6 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -88,3 +88,2 @@
+                 && operator@ == "$unset"@
+-                && fields@[0]@ == "agent_message_checkpoint"@
+                 && fields@[1]@ == "agent_message_checkpoint_lease"@

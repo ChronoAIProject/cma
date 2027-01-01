@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
+@@ -17,4 +17,3 @@
+             None => forall |i: int| 0 <= i < 9 ==> (#[trigger] fields@[i]) is Some,
+-            Some(index) => index < 9 && fields@[index as int] is None
+-                && forall |i: int| 0 <= i < index ==> (#[trigger] fields@[i]) is Some,
++            Some(index) => index < 9,
+         }

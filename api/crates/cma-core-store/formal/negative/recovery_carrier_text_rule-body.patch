@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_scalars.rs
++++ b/src/agent_capacity_recovery/carrier_scalars.rs
+@@ -9,3 +9,3 @@
+ pub fn recovery_carrier_text_fits(length: usize, min: usize, max: usize) -> bool {
+-    min <= length && length <= max
++    length <= max
+ }

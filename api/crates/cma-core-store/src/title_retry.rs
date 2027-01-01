@@ -1,4 +1,5 @@
 //! Optional title retry metadata; old Agent documents remain readable.
+use crate::agent_title_state::mutation::rules::title_retry_metadata;
 use layer2_core::sandbox::{AgentTitleClaim, AgentTitleStoreError, AGENT_TITLE_MAX_ATTEMPTS};
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
@@ -9,6 +10,7 @@ pub struct TitleRetry {
     pub settled: bool,
 }
 impl TitleRetry {
+    // formal: core — Project the original BSON millisecond coordinates through the proved retry eligibility rule. | rules::title_eligible
     pub fn eligible(&self, now: DateTime) -> bool {
         crate::rules::title_eligible(
             self.settled,
@@ -17,32 +19,51 @@ impl TitleRetry {
         )
     }
 }
+// formal: core — Apply the retry limits and defaults to the stored fields. | BSON | Each field is decoded first, and a wrong type refuses the row. | agent_title_state::mutation::rules::title_retry_metadata
 pub fn read(document: &Document) -> Result<TitleRetry, AgentTitleStoreError> {
-    let corrupt = || AgentTitleStoreError::Corrupt;
-    let raw_attempts = match document.get("title_attempt_count") {
-        None | Some(Bson::Null) => 0,
-        Some(Bson::Int32(value)) => i64::from(*value),
-        Some(Bson::Int64(value)) => *value,
-        _ => return Err(corrupt()),
-    };
-    let attempts =
-        crate::rules::title_attempts(raw_attempts, AGENT_TITLE_MAX_ATTEMPTS).ok_or_else(corrupt)?;
-    let next_at = match document.get("title_next_attempt_at") {
-        None | Some(Bson::Null) => None,
-        Some(Bson::DateTime(at)) => Some(*at),
-        _ => return Err(corrupt()),
-    };
-    let settled = match document.get("title_settled") {
-        None | Some(Bson::Null) => false,
-        Some(Bson::Boolean(value)) => *value,
-        _ => return Err(corrupt()),
-    };
+    let record = title_retry_metadata(
+        stored_count(document),
+        stored_next_attempt(document),
+        stored_settled(document),
+        AGENT_TITLE_MAX_ATTEMPTS,
+    )
+    .map_err(|()| AgentTitleStoreError::Corrupt)?;
     Ok(TitleRetry {
-        attempts,
-        next_at,
-        settled,
+        attempts: record.attempts,
+        next_at: record.next_at,
+        settled: record.settled,
     })
 }
+
+// formal: blocked — Decode the attempt count from either integer width. | BSON | A missing or null field has no value. Any other type is refused. | title_mutation::a_retry_row_accepts_only_its_own_stored_types
+fn stored_count(document: &Document) -> Result<Option<i64>, ()> {
+    match document.get("title_attempt_count") {
+        None | Some(Bson::Null) => Ok(None),
+        Some(Bson::Int32(value)) => Ok(Some(i64::from(*value))),
+        Some(Bson::Int64(value)) => Ok(Some(*value)),
+        _ => Err(()),
+    }
+}
+
+// formal: blocked — Decode the next attempt time. | BSON | A missing or null field has no value. Any other type is refused. | title_mutation::a_retry_row_accepts_only_its_own_stored_types
+fn stored_next_attempt(document: &Document) -> Result<Option<DateTime>, ()> {
+    match document.get("title_next_attempt_at") {
+        None | Some(Bson::Null) => Ok(None),
+        Some(Bson::DateTime(at)) => Ok(Some(*at)),
+        _ => Err(()),
+    }
+}
+
+// formal: blocked — Decode the settled flag. | BSON | A missing or null field has no value. Any other type is refused. | title_mutation::a_retry_row_accepts_only_its_own_stored_types
+fn stored_settled(document: &Document) -> Result<Option<bool>, ()> {
+    match document.get("title_settled") {
+        None | Some(Bson::Null) => Ok(None),
+        Some(Bson::Boolean(value)) => Ok(Some(*value)),
+        _ => Err(()),
+    }
+}
+
+// formal: blocked — Write the claim's own attempt count and next attempt time as an unsettled retry. | BSON | No choice here. The claim already holds both values. | title_mutation::a_claim_writes_its_count_and_next_time_as_an_open_retry
 pub fn claim_fields(claim: &AgentTitleClaim) -> Document {
     doc! { "title_attempt_count": i64::from(claim.attempts()),
     "title_next_attempt_at": DateTime::from_system_time(claim.next_attempt_at()), "title_settled": false }

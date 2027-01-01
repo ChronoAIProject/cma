@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -266,5 +266,4 @@
+ ) -> bool {
+     startup_lineage_matches(parent, agent, status)
+-        && lease_matches
+         && startup_receipt_matches(receipt.0, receipt.1, receipt.2)
+ }

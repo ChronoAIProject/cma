@@ -347,7 +347,12 @@ pub(super) async fn save(
             return Err(HomeBackupError::Conflict);
         }
         if backup.state == HomeBackupState::Ready {
-            super::retention::publish(store, &mut backup, &mut session).await?;
+            cma_core_store::home_backups::retention::publish(
+                &store.backups,
+                &mut backup,
+                &mut session,
+            )
+            .await?;
         }
         let result = store
             .backups

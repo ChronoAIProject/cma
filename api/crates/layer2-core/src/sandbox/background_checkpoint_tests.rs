@@ -182,6 +182,27 @@ fn sealed(value: &Sandbox) -> SandboxCheckpointRef {
 }
 
 #[test]
+fn a_mutation_guard_refuses_a_running_checkpoint_that_has_changed() {
+    let mut stored = active();
+    begin(&mut stored);
+    let guard = SandboxMutationGuard::capture(&stored);
+    assert!(guard.matches(&stored));
+    let edits: [fn(&mut SandboxBackgroundCheckpoint); 4] = [
+        |running| running.progress.cancelled = true,
+        |running| running.progress.published = true,
+        |running| running.work.attempts += 1,
+        |running| running.plan.runtime.boot_id = Some("other-boot".into()),
+    ];
+    for (index, edit) in edits.iter().enumerate() {
+        let mut next = stored.clone();
+        edit(next.lifecycle.background_checkpoint.as_mut().unwrap());
+        assert!(!guard.matches(&next), "edit {index}");
+    }
+    stored.lifecycle.background_checkpoint = None;
+    assert!(!guard.matches(&stored));
+}
+
+#[test]
 fn background_checkpoint_keeps_admission_and_pause_available_and_freezes_plan() {
     let mut value = active();
     let work = value.work.clone();

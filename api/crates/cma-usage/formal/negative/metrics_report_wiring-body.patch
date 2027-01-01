@@ -1,5 +1,7 @@
 --- a/src/sandbox_metrics/query.rs
 +++ b/src/sandbox_metrics/query.rs
-@@ -110,1 +110,1 @@
+@@ -106,3 +106,3 @@
+         Ok((range, step)) => Ok(ReportQuery {
 -            from: range.from,
 +            from: range.to,
+             to: range.to,
