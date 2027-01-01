@@ -1,6 +1,8 @@
 --- a/src/home_snapshot_export/conversations.rs
 +++ b/src/home_snapshot_export/conversations.rs
-@@ -72,3 +72,2 @@
-             || !identifier(current.conversation_id.as_str())
--            || !snapshot_identity_is_fresh(identities, position)
-             || (position != 0
+@@ -92,2 +92,5 @@
+         position += 1;
++        if position == 1 {
++            return true;
++        }
+     }

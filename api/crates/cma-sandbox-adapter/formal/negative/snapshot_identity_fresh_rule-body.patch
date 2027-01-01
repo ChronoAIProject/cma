@@ -1,7 +1,8 @@
 --- a/src/home_snapshot_export/conversations.rs
 +++ b/src/home_snapshot_export/conversations.rs
-@@ -34,3 +34,3 @@
-         if prior.agent_id.as_str() == current.agent_id.as_str()
--            || prior.conversation_id.as_str() == current.conversation_id.as_str()
-+            && prior.conversation_id.as_str() == current.conversation_id.as_str()
-         {
+@@ -49,2 +49,5 @@
+         earlier += 1;
++        if earlier == 1 {
++            return true;
++        }
+     }
