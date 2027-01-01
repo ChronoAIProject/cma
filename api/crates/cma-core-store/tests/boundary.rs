@@ -916,6 +916,24 @@ mod numbered_phase;
 #[path = "boundary/operation_readback.rs"]
 mod operation_readback;
 
+#[path = "boundary/outbox_authority_storage.rs"]
+mod outbox_authority_storage;
+
+#[path = "boundary/outbox_debt_storage.rs"]
+mod outbox_debt_storage;
+
+#[path = "boundary/outbox_debt_transaction.rs"]
+mod outbox_debt_transaction;
+
+#[path = "boundary/outbox_effect_match.rs"]
+mod outbox_effect_match;
+
+#[path = "boundary/outbox_mint_dispatch.rs"]
+mod outbox_mint_dispatch;
+
+#[path = "boundary/scripted_server.rs"]
+mod scripted_server;
+
 #[path = "boundary/channel_reuse.rs"]
 mod channel_reuse;
 

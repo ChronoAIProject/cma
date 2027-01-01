@@ -9,7 +9,7 @@ use cma_kit_mongo::{retry::transient_retry_delay, transactions::is_transient};
 use cma_operation_runner::fenced_timeout::OperationContext;
 use cma_sandbox_domain::{
     lease::MajorOpKind,
-    outbox_debt::{GuardRef, PreparedMintIdentity},
+    outbox_debt::{DispatchReservation, GuardRef, PreparedMintIdentity},
     OpExecPhase,
 };
 use layer2_core::{
@@ -26,9 +26,10 @@ use serde::Serialize;
 use super::{
     admission_rules::{
         credential_accepted, issuance_admitted, issuance_next, issuance_written,
-        mint_guard_request, never_issued, operation_issues, parent_staged, recorded_mint_state,
-        reserve_step, AcceptedCredential, IssuanceEnd, IssuanceNext, IssuingOperation,
-        MintGuardRequest, PreviousIssuance, RequestedIssuance, ReserveStep, Staged,
+        mint_dispatch_admission, mint_guard_request, never_issued, operation_issues, parent_staged,
+        recorded_mint_state, reserve_step, AcceptedCredential, IssuanceEnd, IssuanceNext,
+        IssuingOperation, MintDispatch, MintDispatchAdmission, MintGuardRequest, PreviousIssuance,
+        RequestedIssuance, ReserveStep, Staged,
     },
     record::{corrupt, decode, document, unavailable, validate, IssuanceWriteError},
     CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState,
@@ -36,6 +37,7 @@ use super::{
 use crate::{
     agent_commands::records::integer,
     guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome},
+    outbox_debt_storage::WriterError,
     retained_provider_readback::{
         revive_readback::executing_before_deadline, ReviveCredentialRenewal,
     },
@@ -49,6 +51,32 @@ use crate::{
     transaction_terminal::publication::{commit_transaction, start_transaction},
     work_schema::{numbered_phase::operation_phase_filter, writer_floor::retain_rows},
 };
+
+/// A guard that is already reserved or that another operation took refuses the request.
+#[doc(hidden)]
+// formal: core — Preserve the writer outcome and return the checked dispatch admission, carrying the same MongoDB error or the original store error text. | credential_issuance::admission_rules::mint_dispatch_admission
+pub fn dispatch_reserved(
+    answer: Result<DispatchReservation, WriterError>,
+) -> Result<bool, IssuanceWriteError> {
+    let outcome = match answer {
+        Ok(DispatchReservation::Reserved) => MintDispatch::Reserved,
+        Ok(DispatchReservation::Existing) => MintDispatch::Existing,
+        Err(WriterError::StaleFence) => MintDispatch::StaleFence,
+        Err(WriterError::Superseded) => MintDispatch::Superseded,
+        Err(WriterError::Mongo(error)) => MintDispatch::Driver(error),
+        Err(
+            error @ (WriterError::Invalid(_)
+            | WriterError::Missing
+            | WriterError::DuplicateConflict),
+        ) => MintDispatch::Unavailable(error),
+    };
+    match mint_dispatch_admission(outcome) {
+        MintDispatchAdmission::Admitted => Ok(true),
+        MintDispatchAdmission::Refused => Ok(false),
+        MintDispatchAdmission::Driver(error) => Err(IssuanceWriteError::Driver(error)),
+        MintDispatchAdmission::Unavailable(error) => Err(unavailable(error).into()),
+    }
+}
 
 /// Counts the writes of admitted issuances on the row of their Sandbox.
 pub const ISSUANCE_COUNTER: &str = "credential_issuance_fence";

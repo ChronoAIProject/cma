@@ -288,3 +288,38 @@ pub fn issuance_next<E, X>(end: IssuanceEnd<E, X>) -> IssuanceNext<E, X> {
         },
     }
 }
+
+/// The exact answer to writing an issuance dispatch intent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MintDispatch<Driver, Store> {
+    Reserved,
+    Existing,
+    StaleFence,
+    Superseded,
+    Driver(Driver),
+    Unavailable(Store),
+}
+
+/// Whether the writer may continue, with the original error if it could not answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MintDispatchAdmission<Driver, Store> {
+    Admitted,
+    Refused,
+    Driver(Driver),
+    Unavailable(Store),
+}
+
+// Rule — Only a new reservation permits dispatch. Preserve the original driver or store failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures mint_dispatch_admission_rule(answer, admission)))]
+pub fn mint_dispatch_admission<Driver, Store>(
+    answer: MintDispatch<Driver, Store>,
+) -> MintDispatchAdmission<Driver, Store> {
+    match answer {
+        MintDispatch::Reserved => MintDispatchAdmission::Admitted,
+        MintDispatch::Existing | MintDispatch::StaleFence | MintDispatch::Superseded => {
+            MintDispatchAdmission::Refused
+        }
+        MintDispatch::Driver(error) => MintDispatchAdmission::Driver(error),
+        MintDispatch::Unavailable(error) => MintDispatchAdmission::Unavailable(error),
+    }
+}

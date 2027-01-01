@@ -1,5 +1,6 @@
 //! Give up every stored credential of a retired Sandbox inside the caller's transaction.
 
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_types::CompensationDebtKind;
 use layer2_core::sandbox::{
     RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority, SandboxCredentialSource,
@@ -19,6 +20,7 @@ use super::settlement_rules::{
 };
 use super::RetiredCredentialError;
 use crate::credential_issuance::{record, CredentialIssuance};
+use crate::outbox_debt_storage::SealedCredentialAuthority;
 
 /// One credential that a debt names, with what the retirement recorded about it.
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +31,57 @@ pub struct RetiredCredential<'a> {
     pub sealed: Option<SealedMint<'a>>,
     pub connection_ref: Option<&'a str>,
     pub grant: Option<RetirementAuthorityVersion>,
+}
+
+/// Project a named credential and its matching retained retirement evidence.
+#[doc(hidden)]
+// formal: blocked — Use the exact target, the first equal authority entry and the supplied provider key validator. | Provider key library | The sealed_target_position rule identifies the first exact entry. The boundary checks both target variants and the original key validator. | retired_settlement::a_named_credential_keeps_its_own_sealed_authority
+pub fn retired_credential<'a>(
+    target: &'a CredentialTarget,
+    authority: Option<&'a SealedCredentialAuthority<RetirementAuthorityVersion>>,
+    valid_provider_key_id: ProviderKeyCheck,
+) -> RetiredCredential<'a> {
+    let lineage = authority.and_then(|sealed| {
+        let index = super::settlement_rules::sealed_target_position(&sealed.targets, target)?;
+        sealed.targets.get(index)
+    });
+    let (named, key) = match target {
+        CredentialTarget::Mint {
+            mint_op_id,
+            provider_identity,
+            request_digest,
+        } => (
+            RetiredTarget::Mint {
+                operation: mint_op_id,
+                issuer: provider_identity,
+                digest: request_digest,
+            },
+            None,
+        ),
+        CredentialTarget::Key {
+            provider_identity,
+            provider_key_id,
+        } => (
+            RetiredTarget::Key {
+                issuer: provider_identity,
+                valid: valid_provider_key_id(provider_key_id),
+            },
+            Some(provider_key_id.as_str()),
+        ),
+    };
+    RetiredCredential {
+        target: named,
+        key,
+        sealed: lineage
+            .and_then(|entry| entry.issuance.as_ref())
+            .map(|issuance| SealedMint {
+                operation: &issuance.mint_op_id,
+                digest: &issuance.request_digest,
+                generation: issuance.generation,
+            }),
+        connection_ref: lineage.and_then(|entry| entry.connection_ref.as_deref()),
+        grant: lineage.and_then(|entry| entry.original_grant),
+    }
 }
 
 /// The debt of a retired Sandbox. A debt without credentials is refused.

@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -346,3 +346,3 @@
+         if retirement_target_equal(&entries[index].target, requested) {
+-            return Some(index);
++            return Some(0);
+         }

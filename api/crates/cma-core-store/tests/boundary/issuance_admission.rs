@@ -12,6 +12,7 @@ use cma_core_store::credential_issuance::{
     CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState,
 };
 use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::outbox_debt_storage::WriterError;
 use cma_core_store::sandbox_transactions::{
     phase_write_rules::{MeasuredOutcome, PhaseResult},
     takeover_guards::{MintIntent, MintState},
@@ -21,7 +22,7 @@ use cma_kit_mongo::transactions::CommitResolution;
 use cma_operation_runner::fenced_timeout::OperationContext;
 use cma_sandbox_domain::{
     lease::MajorOpKind,
-    outbox_debt::{GuardRef, PreparedMintIdentity},
+    outbox_debt::{DispatchReservation, GuardRef, PreparedMintIdentity},
     OpExecPhase,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus};
@@ -1074,4 +1075,36 @@ fn each_owner_error_keeps_its_kind() {
         settlement_error(ApplyError::Domain(conflict)),
         Custody(CredentialCustodyError::Unavailable(detail)) if detail == text
     ));
+}
+
+#[test]
+fn only_a_free_guard_admits_the_request() {
+    assert!(matches!(
+        dispatch_reserved(Ok(DispatchReservation::Reserved)),
+        Ok(true)
+    ));
+    for refused in [
+        Ok(DispatchReservation::Existing),
+        Err(WriterError::StaleFence),
+        Err(WriterError::Superseded),
+    ] {
+        assert!(matches!(dispatch_reserved(refused), Ok(false)));
+    }
+    let driver = mongodb::error::Error::custom("connection closed");
+    assert!(matches!(
+        dispatch_reserved(Err(WriterError::Mongo(driver))),
+        Err(IssuanceWriteError::Driver(_))
+    ));
+    for error in [
+        WriterError::Invalid("payload"),
+        WriterError::Missing,
+        WriterError::DuplicateConflict,
+    ] {
+        let text = error.to_string();
+        assert!(matches!(
+            dispatch_reserved(Err(error)),
+            Err(IssuanceWriteError::Custody(CredentialCustodyError::Unavailable(detail)))
+                if detail == text
+        ));
+    }
 }

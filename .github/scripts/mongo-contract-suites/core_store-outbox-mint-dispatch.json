@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "outbox_mint_dispatch::only_a_current_lease_with_time_left_reserves_a_dispatch"
+}

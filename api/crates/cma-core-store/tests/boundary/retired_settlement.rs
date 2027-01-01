@@ -4,9 +4,13 @@ use super::retained_decisions;
 use cma_core_store::credential_issuance::{
     record::document, CredentialIssuance, IssuanceIdentity, IssuanceState,
 };
+use cma_core_store::outbox_debt_storage::{
+    SealedCredentialAuthority, SealedCredentialIssuance, SealedCredentialTargetAuthority,
+};
 use cma_core_store::retired_credentials::settlement::*;
 use cma_core_store::retired_credentials::settlement_rules::*;
 use cma_core_store::retired_credentials::RetiredCredentialError;
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_types::CompensationDebtKind::{
     ChannelUnbind, CredentialRevoke, HomeStorageRelease, PoolClaimCleanup,
 };
@@ -750,4 +754,117 @@ fn a_debt_names_its_list_or_its_one_request() {
         debt_names(ChannelUnbind, DebtPayloadShape::Other, Some(false)),
         DebtNames::Refused
     );
+}
+
+#[test]
+fn a_named_credential_keeps_its_own_sealed_authority() {
+    let key = CredentialTarget::Key {
+        provider_identity: ISSUER.into(),
+        provider_key_id: KEY.into(),
+    };
+    let mint = CredentialTarget::Mint {
+        mint_op_id: "mint_93111111-1111-4111-8111-111111111111".into(),
+        provider_identity: ISSUER.into(),
+        request_digest: "1".repeat(64),
+    };
+    let mut authority = SealedCredentialAuthority::<RetirementAuthorityVersion> {
+        owner_id: SubjectId("owner".into()),
+        sandbox_id: SandboxId("sbx_lifecycle".into()),
+        targets: vec![
+            SealedCredentialTargetAuthority {
+                target: mint.clone(),
+                issuance: None,
+                connection_ref: Some("foreign".into()),
+                original_grant: None,
+            },
+            SealedCredentialTargetAuthority {
+                target: key.clone(),
+                issuance: Some(SealedCredentialIssuance {
+                    mint_op_id: "stored-mint".into(),
+                    request_digest: "stored-digest".into(),
+                    generation: 9,
+                }),
+                connection_ref: Some("own".into()),
+                original_grant: None,
+            },
+            SealedCredentialTargetAuthority {
+                target: key.clone(),
+                issuance: None,
+                connection_ref: Some("later-match".into()),
+                original_grant: None,
+            },
+        ],
+    };
+    let retired = retired_credential(&key, Some(&authority), known);
+    assert!(matches!(
+        retired.target,
+        RetiredTarget::Key {
+            issuer: ISSUER,
+            valid: true
+        }
+    ));
+    assert_eq!(retired.key, Some(KEY));
+    assert_eq!(retired.connection_ref, Some("own"));
+    let sealed = retired.sealed.unwrap();
+    assert_eq!(
+        (sealed.operation, sealed.digest, sealed.generation),
+        ("stored-mint", "stored-digest", 9)
+    );
+    assert!(retired.grant.is_none());
+
+    let bad = retired_credential(&key, Some(&authority), |_| false);
+    assert!(matches!(
+        bad.target,
+        RetiredTarget::Key { valid: false, .. }
+    ));
+    let mint = retired_credential(&mint, Some(&authority), |_| panic!("mint has no key"));
+    assert!(matches!(
+        mint.target,
+        RetiredTarget::Mint { issuer: ISSUER, .. }
+    ));
+    assert!(mint.key.is_none());
+    assert!(mint.sealed.is_none());
+
+    authority.targets.truncate(1);
+    let retired = retired_credential(&key, Some(&authority), known);
+    assert!(retired.sealed.is_none());
+    assert!(retired.connection_ref.is_none());
+    let absent = retired_credential(&key, None, known);
+    assert!(absent.sealed.is_none());
+    assert!(absent.connection_ref.is_none());
+}
+
+#[test]
+fn all_sealed_target_coordinates_must_match() {
+    let key = |issuer: &str, id: &str| CredentialTarget::Key {
+        provider_identity: issuer.into(),
+        provider_key_id: id.into(),
+    };
+    let mint = |operation: &str, issuer: &str, digest: &str| CredentialTarget::Mint {
+        mint_op_id: operation.into(),
+        provider_identity: issuer.into(),
+        request_digest: digest.into(),
+    };
+    let expected_key = key("p", "key");
+    assert!(retirement_target_equal(&expected_key, &key("p", "key")));
+    assert!(!retirement_target_equal(&expected_key, &key("p", "other")));
+    assert!(!retirement_target_equal(&expected_key, &key("q", "key")));
+    let expected_mint = mint("operation", "p", "digest");
+    assert!(retirement_target_equal(
+        &expected_mint,
+        &mint("operation", "p", "digest")
+    ));
+    assert!(!retirement_target_equal(
+        &expected_mint,
+        &mint("other", "p", "digest")
+    ));
+    assert!(!retirement_target_equal(
+        &expected_mint,
+        &mint("operation", "q", "digest")
+    ));
+    assert!(!retirement_target_equal(
+        &expected_mint,
+        &mint("operation", "p", "other")
+    ));
+    assert!(!retirement_target_equal(&expected_mint, &expected_key));
 }

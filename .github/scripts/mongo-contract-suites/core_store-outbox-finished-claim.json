@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "outbox_debt_storage::finished_claim_write_uses_original_session"
+}
