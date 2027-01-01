@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error.rs
++++ b/src/error/adapter_error.rs
+@@ -242,3 +242,3 @@
+     match read_fence() {
+-        Some(current_fence) => Some(AdapterError::StaleFence { current_fence }),
++        Some(_) => Some(AdapterError::StaleFence { current_fence: 0 }),
+         None => None,

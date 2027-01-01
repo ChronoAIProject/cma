@@ -1496,6 +1496,7 @@ items = [
     "error::ContextCategory::Unsupported",
     "error::ContextCategory::with_message",
     "error::from_wire_value",
+    "error::stale_fence_from_conflict",
     "ingress_budget::admission_rules",
     "ingress_budget::admission_rules::AttachmentAdmission",
     "ingress_budget::admission_rules::AttachmentAdmission::Acquire",

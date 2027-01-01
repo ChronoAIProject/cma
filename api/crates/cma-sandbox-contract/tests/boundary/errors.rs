@@ -255,3 +255,28 @@ fn adapter_failure_classifications_use_exact_error_variants_and_text() {
         AdapterError::Rejected("wire".into()),
     );
 }
+
+#[test]
+fn conflict_reports_only_the_exact_decoded_fence() {
+    use cma_sandbox_contract::error::{stale_fence_from_conflict, AdapterError};
+    use http::StatusCode;
+
+    let fence = br#"{"code":"stale_fence","current_fence":29}"#;
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, fence),
+        Some(AdapterError::StaleFence { current_fence: 29 }),
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::UNPROCESSABLE_ENTITY, fence),
+        None,
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, b"invalid JSON"),
+        None,
+    );
+
+    let not_read = stale_fence_from_conflict(StatusCode::UNPROCESSABLE_ENTITY.as_u16(), || {
+        panic!("the non-conflict body must stay unread")
+    });
+    assert_eq!(not_read, None);
+}

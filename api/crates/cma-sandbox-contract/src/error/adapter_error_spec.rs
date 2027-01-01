@@ -1,5 +1,29 @@
 verus! {
 
+#[verifier::prophetic]
+pub open spec fn decoded_fence_unique<F: FnOnce() -> Option<u64>>(read_fence: F) -> bool {
+    forall |left: Option<u64>, right: Option<u64>|
+        read_fence.ensures((), left) && read_fence.ensures((), right) ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn stale_fence_conflict_rule<F: FnOnce() -> Option<u64>>(
+    status: u16,
+    read_fence: F,
+    result: Option<AdapterError>,
+) -> bool {
+    if status != 409 {
+        result is None
+    } else {
+        exists |decoded: Option<u64>| #[trigger] read_fence.ensures((), decoded)
+            && match decoded {
+                Some(fence) => result matches Some(AdapterError::StaleFence { current_fence })
+                    && current_fence == fence,
+                None => result is None,
+            }
+    }
+}
+
 pub open spec fn native_pool_binding_hold_rule(error: &AdapterError, result: bool) -> bool {
     result <==> (error is NativePoolConfigurationDrift || error is NativePoolDefinitionAbsent)
 }

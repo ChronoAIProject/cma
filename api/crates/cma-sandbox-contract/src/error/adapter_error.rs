@@ -136,13 +136,12 @@ impl AdapterError {
     pub const CREATE_DISPATCH_REFUSED: &str = "provider refused the original Create POST";
 
     /// Decode the authenticated v4 fence refusal without conflating other conflicts.
-    // formal: blocked — Decode only the authenticated conflict's exact stale-fence evidence. | HTTP status and Serde JSON | Preserve the status, variant and current fence. | fence_conflict_requires_exact_status_and_wire_body
+    // formal: core — Read the authenticated refusal only for an HTTP conflict and carry its exact fence. | HTTP status and Serde JSON | Read the status before decoding the same body as MutationRefusal. | error::adapter_error::stale_fence_from_conflict
     pub fn from_v4_conflict(status: http::StatusCode, body: &[u8]) -> Option<Self> {
-        if status != http::StatusCode::CONFLICT {
-            return None;
-        }
-        let MutationRefusal::StaleFence { current_fence } = serde_json::from_slice(body).ok()?;
-        Some(Self::StaleFence { current_fence })
+        stale_fence_from_conflict(status.as_u16(), || {
+            let MutationRefusal::StaleFence { current_fence } = serde_json::from_slice(body).ok()?;
+            Some(current_fence)
+        })
     }
 
     #[doc(hidden)]
@@ -221,6 +220,28 @@ impl AdapterError {
                 "runtime returned a reply for a different operation while handling {operation}"
             ),
         )
+    }
+}
+
+// RFC 9110 section 15.5.10 defines the HTTP Conflict response as 409.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_CONFLICT: u16 = 409;
+
+// Rule — Only an HTTP conflict can carry a decoded stale fence. Preserve the observed fence or the decode refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires status == HTTP_CONFLICT ==> read_fence.requires(()) && decoded_fence_unique(read_fence),
+    ensures stale_fence_conflict_rule(status, read_fence, result),
+))]
+pub fn stale_fence_from_conflict(
+    status: u16,
+    read_fence: impl FnOnce() -> Option<u64>,
+) -> Option<AdapterError> {
+    if status != HTTP_CONFLICT {
+        return None;
+    }
+    match read_fence() {
+        Some(current_fence) => Some(AdapterError::StaleFence { current_fence }),
+        None => None,
     }
 }
 
