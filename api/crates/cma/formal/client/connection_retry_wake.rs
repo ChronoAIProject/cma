@@ -11,17 +11,13 @@ fn selects_the_existing_hold_end() {
     let same = connection_retry_wake(true, 100, 100, 160, Some(160));
     let earlier = connection_retry_wake(true, 100, 100, 160, Some(159));
     let run_after_demand_ttl = connection_retry_wake(true, 100, 101, 400, None);
-    assert(absent is None && due is None && equality == ConnectionRetryWake::Request(true)
-        && crossed == ConnectionRetryWake::Request(false)
-        && later == ConnectionRetryWake::Arm(160) && same is None && earlier is None
-        && run_after_demand_ttl == ConnectionRetryWake::Arm(400)); // checks connection_retry_wake_rule with selects_the_existing_hold_end in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    assert(absent is None && due is None && equality == ConnectionRetryWake::Request(true) && crossed == ConnectionRetryWake::Request(false) && later == ConnectionRetryWake::Arm(160) && same is None && earlier is None && run_after_demand_ttl == ConnectionRetryWake::Arm(400)); // checks connection_retry_wake_rule with selects_the_existing_hold_end in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
 }
 
 fn consumes_only_the_current_timer() {
     let stale = elapsed_connection_retry(false, true);
     let no_demand = elapsed_connection_retry(true, false);
     let current = elapsed_connection_retry(true, true);
-    assert(stale.is_none() && no_demand == Some(false)
-        && current == Some(true)); // checks elapsed_connection_retry_rule with consumes_only_the_current_timer in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    assert(stale.is_none() && no_demand == Some(false) && current == Some(true)); // checks elapsed_connection_retry_rule with consumes_only_the_current_timer in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
 }
 }
