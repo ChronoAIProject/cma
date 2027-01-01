@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, scoped_sweep_page, scoped_sweep_step, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, scoped_sweep_page, scoped_sweep_step, scoped_maintenance_step, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,16 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_scoped_maintenance_step_rule(first: Option<u64>, outcome: Result<usize, u64>) {
+    let reported = scoped_maintenance_step(Some(11u64), Ok(7));
+    let failed = scoped_maintenance_step(None, Err(13u64));
+    let prior = scoped_maintenance_step(Some(11u64), Err(13u64));
+    assert(reported == (7, Some(11u64)) && failed == (0, Some(13u64)) && prior == (0, Some(11u64))); // checks scoped_maintenance_step_rule with receiver_acquisition::check_scoped_maintenance_step_rule in receiver_incarnation::scoped_maintenance_keeps_the_first_error_and_effect_order
+    let (count, error) = scoped_maintenance_step(first, outcome);
+    assert(outcome matches Ok(completed) ==> count == completed);
+    assert(first is Some ==> error == first);
+}
+
 pub fn check_scoped_sweep_page_rule(index: usize, next: bool) {
     let first = scoped_sweep_page(0, false);
     let last = scoped_sweep_page(3, true);

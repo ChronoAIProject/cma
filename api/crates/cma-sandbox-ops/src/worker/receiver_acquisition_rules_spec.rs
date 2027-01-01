@@ -137,6 +137,15 @@ pub open spec fn scoped_sweep_step_rule<Error>(
     })
 }
 
+pub open spec fn scoped_maintenance_step_rule<Error>(
+    first_error: Option<Error>, outcome: Result<usize, Error>, result: (usize, Option<Error>),
+) -> bool {
+    &&& (outcome matches Ok(count) ==> result == (count, first_error))
+    &&& (outcome matches Err(error) ==> result.0 == 0 &&
+         (first_error is Some ==> result.1 == first_error) &&
+         (first_error is None ==> result.1 == Some(error)))
+}
+
 pub open spec fn scoped_rollback_matches_lease_rule(
     expected: Option<&str>, lease: &ActiveOpLease, accepted: bool,
 ) -> bool {

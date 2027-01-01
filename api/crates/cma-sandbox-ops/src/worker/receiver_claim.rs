@@ -12,9 +12,9 @@ use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    due_page_revision_current, scoped_claim_action, scoped_execution_counted, scoped_sweep_page,
-    scoped_sweep_step, sweep_handlers_registered, ObservedProviderEntry, ReceiverDispatch,
-    ReceiverDispatchSource, ScopedClaimAction,
+    due_page_revision_current, scoped_claim_action, scoped_execution_counted,
+    scoped_maintenance_step, scoped_sweep_page, scoped_sweep_step, sweep_handlers_registered,
+    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource, ScopedClaimAction,
 };
 
 pub enum ScopedSweepResult<Error> {
@@ -23,6 +23,25 @@ pub enum ScopedSweepResult<Error> {
         completed: usize,
         first_error: Option<Error>,
     },
+}
+
+// formal: blocked — Run all three original maintenance passes after discovery, retaining the first error. | retirement, purge and credential futures | scoped_maintenance_step | receiver_incarnation::scoped_maintenance_keeps_the_first_error_and_effect_order
+pub async fn finish_scoped_sweep<Error>(
+    mut completed: usize,
+    mut first_error: Option<Error>,
+    retirement: impl Future<Output = Result<usize, Error>>,
+    purge: impl Future<Output = Result<usize, Error>>,
+    credentials: impl Future<Output = Result<usize, Error>>,
+) -> Result<usize, Error> {
+    let mut record = |outcome| {
+        let (count, error) = scoped_maintenance_step(first_error.take(), outcome);
+        completed += count;
+        first_error = error;
+    };
+    record(retirement.await);
+    record(purge.await);
+    record(credentials.await);
+    first_error.map_or(Ok(completed), Err)
 }
 
 // formal: blocked — Scan in discovery order within the four-page budget, retaining the first error on interruption. | Store page reads and candidate futures | scoped_sweep_page, scoped_sweep_step | receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order

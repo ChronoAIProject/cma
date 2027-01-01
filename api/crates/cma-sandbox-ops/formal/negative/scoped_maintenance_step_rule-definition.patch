@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -141,5 +141,5 @@
+     first_error: Option<Error>, outcome: Result<usize, Error>, result: (usize, Option<Error>),
+ ) -> bool {
+-    &&& (outcome matches Ok(count) ==> result == (count, first_error))
++    &&& (outcome matches Ok(count) ==> result.0 == count)
+     &&& (outcome matches Err(error) ==> result.0 == 0 &&
+          (first_error is Some ==> result.1 == first_error) &&

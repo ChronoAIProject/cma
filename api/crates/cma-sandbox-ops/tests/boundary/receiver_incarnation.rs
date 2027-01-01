@@ -66,6 +66,58 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test]
+async fn scoped_maintenance_keeps_the_first_error_and_effect_order() {
+    use cma_sandbox_ops::worker::receiver_claim::finish_scoped_sweep;
+    use std::cell::RefCell;
+
+    async fn record(
+        calls: &RefCell<Vec<&'static str>>,
+        phase: &'static str,
+        outcome: Result<usize, &'static str>,
+    ) -> Result<usize, &'static str> {
+        calls.borrow_mut().push(phase);
+        outcome
+    }
+
+    for (first, retired, purged, credentials, expected) in [
+        (None, Ok(3), Ok(5), Ok(7), Ok(17)),
+        (
+            Some("discovery error"),
+            Err("retire error"),
+            Ok(5),
+            Err("credentials error"),
+            Err("discovery error"),
+        ),
+        (
+            None,
+            Err("retire error"),
+            Err("purge error"),
+            Ok(7),
+            Err("retire error"),
+        ),
+        (
+            None,
+            Ok(3),
+            Err("purge error"),
+            Err("credentials error"),
+            Err("purge error"),
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result = finish_scoped_sweep(
+            2,
+            first,
+            record(&calls, "retire", retired),
+            record(&calls, "purge", purged),
+            record(&calls, "credentials", credentials),
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(calls.into_inner(), ["retire", "purge", "credentials"]);
+    }
+}
+
+#[tokio::test]
 async fn scoped_sweep_follows_placement_and_page_stop_order() {
     use cma_sandbox_domain::placement::{DuePage, ScopedCandidate, ScopedCursor};
     use cma_sandbox_ops::worker::receiver_claim::{drive_scoped_sweep, ScopedSweepResult};

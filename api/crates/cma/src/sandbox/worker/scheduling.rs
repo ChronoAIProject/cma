@@ -11,8 +11,8 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
 use cma_sandbox_ops::worker::receiver_claim::{
-    drive_scoped_sweep, observe_scoped_claim, prepare_sweep_entry, read_scoped_due_page,
-    settle_scoped_execution, ScopedSweepResult,
+    drive_scoped_sweep, finish_scoped_sweep, observe_scoped_claim, prepare_sweep_entry,
+    read_scoped_due_page, settle_scoped_execution, ScopedSweepResult,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -334,22 +334,23 @@ impl SandboxWorker {
                 }
             }
         }
-        let mut record = |result: Result<usize, SandboxStoreError>| match result {
-            Ok(count) => completed += count,
-            Err(error) => {
-                first_error.get_or_insert(error);
-            }
-        };
-        record(self.run_sealed_retirements(routing, &scope, millis).await);
-        record(self.run_retired_purges(routing, &scope, now).await);
-        if let Some(receiver) = self.credential_receiver.get() {
-            record(
-                receiver
-                    .run_credential_deliveries(self, routing, &scope)
-                    .await,
-            );
-        }
-        first_error.map_or(Ok(completed), Err)
+        finish_scoped_sweep(
+            completed,
+            first_error,
+            self.run_sealed_retirements(routing, &scope, millis),
+            self.run_retired_purges(routing, &scope, now),
+            async {
+                match self.credential_receiver.get() {
+                    Some(receiver) => {
+                        receiver
+                            .run_credential_deliveries(self, routing, &scope)
+                            .await
+                    }
+                    None => Ok(0),
+                }
+            },
+        )
+        .await
     }
 
     // formal: blocked — Reserve the candidate locally, then use the original placement, claim and execution ports. | DispatchRouting, scoped reservation and Store futures | observe_scoped_claim, settle_scoped_execution | sandbox::worker::scheduling::paging_tests::superseded_execution_releases_displaced_claim
