@@ -4,6 +4,13 @@ use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
 verus! {
+pub open spec fn receiver_dispatch_witness_rule(
+    remaining: u128, witness: Option<&str>, dispatch: Option<Option<&str>>,
+) -> bool {
+    &&& (dispatch is Some <==> remaining > 0)
+    &&& (dispatch matches Some(event) ==> event == witness)
+}
+
 pub open spec fn receiver_binding_action_rule(
     pinned: u64, committed: u64, binding: Option<bool>, action: ReceiverBindingAction,
 ) -> bool {

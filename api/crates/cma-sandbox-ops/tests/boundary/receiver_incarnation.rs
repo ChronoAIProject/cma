@@ -155,6 +155,45 @@ fn receiver_send_reads_placement_before_the_lease_clock() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn placed_dispatch_checks_expiry_before_witness_and_effect() {
+    use cma_sandbox_ops::worker::receiver_acquisition::run_receiver_dispatch;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let deadline = Instant::now() + Duration::from_nanos(1);
+    let delayed = run_receiver_dispatch(
+        deadline,
+        Some("custody_confirmed"),
+        |_| panic!("an expired dispatch emitted its witness"),
+        async { panic!("an expired dispatch polled its effect") },
+    );
+    advance(Duration::from_nanos(1)).await;
+    assert_eq!(delayed.await, None::<()>);
+
+    for (witness, expected) in [
+        (
+            Some("custody_confirmed"),
+            &["custody_confirmed", "effect"][..],
+        ),
+        (None, &["effect"][..]),
+    ] {
+        let events = RefCell::new(Vec::new());
+        let result = run_receiver_dispatch(
+            Instant::now() + Duration::from_nanos(1),
+            witness,
+            |event| events.borrow_mut().push(event),
+            async {
+                events.borrow_mut().push("effect");
+                17
+            },
+        )
+        .await;
+        assert_eq!(result, Some(17));
+        assert_eq!(events.into_inner(), expected);
+    }
+}
+
 #[tokio::test]
 async fn receiver_confirmation_reads_binding_only_after_an_epoch_change() {
     use cma_sandbox_ops::worker::receiver_acquisition::observe_receiver_binding;

@@ -32,14 +32,15 @@ use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
     pinned_provider_placement, provider_entry_outcome, provider_preparation,
     receiver_authority_live, receiver_authority_window, receiver_binding_action,
-    receiver_claim_gate, receiver_grant_clock_window, receiver_initial_renewal,
-    receiver_operation_support, receiver_provider_window, receiver_refresh_progress,
-    receiver_renewed_window, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
-    scoped_receiver_read, scoped_receiver_readback, stopped_provider_observation,
-    stopped_provider_window, ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal,
-    PinnedProviderPlacement, ProviderPreparation, ReceiverAuthorityObservation,
-    ReceiverBindingAction, ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress,
-    ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
+    receiver_claim_gate, receiver_dispatch_witness, receiver_grant_clock_window,
+    receiver_initial_renewal, receiver_operation_support, receiver_provider_window,
+    receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
+    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
+    ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
+    ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate,
+    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -518,6 +519,22 @@ pub fn observe_confirmed_receiver_send(
         confirmed_receiver_send(pinned, requested, placed, Some(remaining())),
         ReceiverSendAction::Dispatch
     )
+}
+
+// formal: blocked — At first poll, sample the dispatch deadline and emit the exact witness before running the effect. | Tokio Instant and effect future | receiver_dispatch_witness | receiver_incarnation::placed_dispatch_checks_expiry_before_witness_and_effect
+pub async fn run_receiver_dispatch<F: Future>(
+    enter_before: Instant,
+    witness: Option<&'static str>,
+    emit: impl FnOnce(&'static str),
+    effect: F,
+) -> Option<F::Output> {
+    let remaining = enter_before
+        .saturating_duration_since(Instant::now())
+        .as_nanos();
+    if let Some(event) = receiver_dispatch_witness(remaining, witness)? {
+        emit(event);
+    }
+    Some(effect.await)
 }
 
 // formal: blocked — Read the original receiver binding only for a changed owner epoch. | Store binding future | receiver_binding_action | receiver_incarnation::receiver_confirmation_reads_binding_only_after_an_epoch_change

@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
-    receiver_renewal_plan, receiver_scope_identity_matches, worker_claim_matches,
-    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    RetainedReceiver, WorkerReceiverAuthority,
+    receiver_renewal_plan, receiver_scope_identity_matches, receiver_window_live,
+    worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity,
+    ReceiverRenewal, RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
@@ -13,7 +13,7 @@ use cma_sandbox_ops::worker::{
     receiver_acquisition::{
         authorize_receiver, confirm_receiver_target, observe_confirmed_receiver_send,
         observe_pinned_provider_placement, observe_receiver_binding, observe_renewed_receiver,
-        observed_receiver_renewal_progress, read_scoped_receiver,
+        observed_receiver_renewal_progress, read_scoped_receiver, run_receiver_dispatch,
     },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
@@ -530,20 +530,24 @@ impl SandboxDispatchAuthority {
         self.server_clock
     }
 
+    // formal: blocked — Check the entry clock before subscribing and keep the placed effect in its receiver scope. | DispatchRouting, Tokio Instant, watch and task-local scope | receiver_window_live, run_receiver_dispatch, while_held | sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart
     pub(in crate::sandbox::worker) async fn run<F: Future>(&self, effect: F) -> Option<F::Output> {
-        if Instant::now() >= self.enter_before {
+        if !receiver_window_live(
+            self.enter_before
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
+        ) {
             return None;
         }
         let mut revisions = self.scope.routing.subscribe_placement_revision();
-        let effect = async {
-            if Instant::now() >= self.enter_before {
-                return None;
-            }
-            if let Some(event) = self.entry_witness {
-                crate::sandbox::scoped_sandbox_effects::trace_dispatch(&self.scope.claim, event);
-            }
-            Some(effect.await)
-        };
+        let effect = run_receiver_dispatch(
+            self.enter_before,
+            self.entry_witness,
+            |event| {
+                crate::sandbox::scoped_sandbox_effects::trace_dispatch(&self.scope.claim, event)
+            },
+            effect,
+        );
         let placed = placement::while_held(
             &mut revisions,
             || self.scope.placement_deadline(),

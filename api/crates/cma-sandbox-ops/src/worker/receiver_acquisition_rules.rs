@@ -27,6 +27,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_acquisition_rules_spec.rs");
 
+// Rule — A live dispatch carries the original witness, including its absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(dispatch => ensures receiver_dispatch_witness_rule(remaining, witness, dispatch)))]
+pub fn receiver_dispatch_witness(remaining: u128, witness: Option<&str>) -> Option<Option<&str>> {
+    if receiver_window_live(remaining) {
+        Some(witness)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReceiverBindingAction {

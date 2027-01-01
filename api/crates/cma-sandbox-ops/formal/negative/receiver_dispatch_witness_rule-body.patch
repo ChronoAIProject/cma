@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -32,5 +32,5 @@
+ pub fn receiver_dispatch_witness(remaining: u128, witness: Option<&str>) -> Option<Option<&str>> {
+     if receiver_window_live(remaining) {
+-        Some(witness)
++        Some(None)
+     } else {
+         None

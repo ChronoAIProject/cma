@@ -17,11 +17,21 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
     pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
-    cached_receiver_slot, cached_receiver_return, receiver_binding_action,
+    cached_receiver_slot, cached_receiver_return, receiver_binding_action, receiver_dispatch_witness,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_receiver_dispatch_witness_rule(remaining: u128, witness: Option<&str>) {
+    let spent = receiver_dispatch_witness(0, Some("custody_confirmed"));
+    let live = receiver_dispatch_witness(1, Some("custody_confirmed"));
+    let silent = receiver_dispatch_witness(1, None);
+    assert(spent is None && live == Some(Some("custody_confirmed")) && silent == Some(None)); // checks receiver_dispatch_witness_rule with receiver_acquisition::check_receiver_dispatch_witness_rule in receiver_incarnation::placed_dispatch_checks_expiry_before_witness_and_effect
+    let dispatch = receiver_dispatch_witness(remaining, witness);
+    assert(dispatch is Some <==> remaining >= 1);
+    assert(dispatch matches Some(event) ==> event == witness);
+}
+
 pub fn check_receiver_binding_action_rule(pinned: u64, committed: u64, binding: Option<bool>) {
     let unchanged = receiver_binding_action(7, 7, None);
     let older = receiver_binding_action(7, 6, None);

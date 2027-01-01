@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -9,4 +9,4 @@
+ ) -> bool {
+     &&& (dispatch is Some <==> remaining > 0)
+-    &&& (dispatch matches Some(event) ==> event == witness)
++    &&& (dispatch matches Some(event) ==> (event is Some ==> event == witness))
+ }
