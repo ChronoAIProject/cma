@@ -14801,6 +14801,51 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Match the actual Agent journal tail and reserve its next sequence for Pause parking and restoration."
+items = [
+    "sandbox::store::pause_child::pause_roster_entry",
+    "sandbox::store::pause_child::PauseRosterEntry",
+    "sandbox::store::pause_child::PauseRosterEntry::OutsideParent",
+    "sandbox::store::pause_child::PauseRosterEntry::KeyMismatch",
+    "sandbox::store::pause_child::PauseRosterEntry::Include",
+    "sandbox::store::pause_fences::memory_lifecycle_publication",
+    "sandbox::store::pause_fences::MemoryLifecycleWriteMode",
+    "sandbox::store::pause_fences::MemoryLifecycleWriteMode::Ordinary",
+    "sandbox::store::pause_fences::MemoryLifecycleWriteMode::Numbered",
+    "sandbox::store::pause_fences::pause_parking_guard",
+    "sandbox::store::pause_fences::pause_parking_status",
+    "sandbox::store::pause_fences::PauseParkingGuard",
+    "sandbox::store::pause_fences::PauseParkingGuard::TailMismatch",
+    "sandbox::store::pause_fences::PauseParkingGuard::FenceOverflow",
+    "sandbox::store::pause_fences::PauseParkingGuard::Stage",
+    "sandbox::store::pause_authority::valid_pause_claim_member",
+    "sandbox::store::pause_marker::pause_rollback_publication_source",
+    "sandbox::store::pause_marker::pause_rollback_cause_matches",
+    "sandbox::store::pause_marker::pause_cancellation_current",
+    "sandbox::store::pause_marker::pause_rollback_cohort_matches",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::StaleFence",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Superseded",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Replay",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Stage",
+    "sandbox::store::pause_fences::pause_cohort_starts",
+    "sandbox::store::pause_fences::pause_cohort_agent",
+    "sandbox::store::pause_fences::PauseCohortAgent",
+    "sandbox::store::pause_fences::PauseCohortAgent::Unchanged",
+    "sandbox::store::pause_fences::PauseCohortAgent::FenceOverflow",
+    "sandbox::store::pause_fences::PauseCohortAgent::Parked",
+    "sandbox::store::pause_fences::PauseCohortAgent::Parked::0",
+    "sandbox::store::pause_logs::pause_log_tail",
+    "sandbox::store::pause_logs::pause_log_successor",
+    "sandbox::store::lifecycle_write",
+    "sandbox::store::lifecycle_write::lifecycle_agent_revision",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal::Missing",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal::Conflict",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve existing lifecycle request admission paths for cma-sandbox-domain."
 items = [
     "sandbox::lifecycle::AdmissionDecision",

@@ -4,8 +4,11 @@ use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
     check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
-    provider_row_matches, read_provider_row, verified_revive_source, ProviderClaimVersion,
-    ReviveAllocation,
+    provider_row_matches_target, read_provider_row, verified_revive_source,
+    revive_readback_rules::{
+        compared_lease, retained_custody, retained_read_guard, retained_target,
+        RetainedCustody, RetainedReadGuard, RetainedTarget,
+    },
 };
 use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
@@ -44,14 +47,11 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-
-        let QuiescenceTarget::Allocation {
-            allocation_id,
-            claim,
-            controller,
-        } = &ctx.quiescence_target
-        else {
+        let Some(RetainedTarget::Revive(allocation)) = retained_target(
+            MajorOpKind::ReviveSandbox,
+            &ctx.quiescence_target,
+            ctx.runtime_generation,
+        ) else {
             return Ok(None);
         };
         let Some((sandbox, row)) = self
@@ -65,24 +65,13 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        check_revive_provider_source(
-            &sandbox,
-            &row,
-            &ReviveAllocation {
-                allocation_id,
-                generation: ctx.runtime_generation,
-                claim: claim.as_ref().map(|claim| ProviderClaimVersion {
-                    uid: &claim.uid,
-                    resource_version: &claim.resource_version,
-                }),
-                controller_uid: controller.as_ref().map(|controller| controller.uid.as_str()),
-            },
-        )?;
+        check_revive_provider_source(&sandbox, &row, &allocation)?;
         Ok(Some((sandbox, row)))
     }
 
     /// Majority read of the exact current retained operation, including scalar
     /// phase guards, the original deadline and any forward-only lease renewal.
+    // formal: core — Compare the decoded target and renewable lease before returning the original row. | retained_provider_readback::revive_readback_rules::retained_custody
     pub(super) async fn read_retained_provider_row(
         &self,
         ctx: &OperationContext,
@@ -90,23 +79,22 @@ impl MongoSandboxStore {
         status: SandboxStatus,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
         use crate::store::work_schema::sandbox_phase_filter;
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != kind
-            || !matches!(
-                ctx.lease.phase,
-                OpExecPhase::Executing | OpExecPhase::FencingRollback
-            )
-        {
+        let guard = retained_read_guard(
+            &ctx.resource,
+            ctx.lease.op_kind,
+            kind,
+            ctx.lease.phase,
+        );
+        if matches!(guard, RetainedReadGuard::Refused) {
             return Ok(None);
         }
         let phase = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
-        let deadline = if ctx.lease.phase == OpExecPhase::Executing {
-            super::executing_before_deadline()
-        } else {
-            doc! {}
+        let deadline = match guard {
+            RetainedReadGuard::BeforeDeadline => super::executing_before_deadline(),
+            RetainedReadGuard::Refused | RetainedReadGuard::PhaseOnly => doc! {},
         };
         let Some(row) = read_provider_row(&self.sandboxes, phase, evidence, deadline)
             .await
@@ -118,19 +106,20 @@ impl MongoSandboxStore {
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
-            || target.as_ref() != Some(&ctx.quiescence_target)
-        {
+        if !provider_row_matches_target(
+            &row,
+            (ctx.attempt, ctx.runtime_generation),
+            target.as_ref(),
+            &ctx.quiescence_target,
+            |recorded, requested| recorded == requested,
+        ) {
             return Ok(None);
         }
         let sandbox = read_sandbox(&row)?;
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let mut renewed = ctx.lease.clone();
-        renewed.lease_until_ms = lease.lease_until_ms;
-        if &renewed != lease || lease.lease_until_ms < ctx.lease.lease_until_ms {
-            return Ok(None);
+        match retained_custody(sandbox.in_flight_operation(), &ctx.lease) {
+            RetainedCustody::Held(_) => {}
+            RetainedCustody::Missing => return Err(SandboxStoreError::Conflict),
+            RetainedCustody::Superseded => return Ok(None),
         }
         Ok(Some((sandbox, row)))
     }
@@ -300,21 +289,14 @@ pub(super) fn read_revive_authority(
     Ok((sandbox, dispatch))
 }
 
+// formal: core — Compare the aggregate with only an exact renewed lease substituted. | retained_provider_readback::revive_readback_rules::compared_lease
 pub(super) fn retained_snapshot_matches(
     row: &Document,
     expected: &Sandbox,
 ) -> Result<bool, ApplyError> {
     let actual = read_sandbox(row).map_err(ApplyError::Domain)?;
     let mut expected = expected.clone();
-    if let (Some(previous), Some(current)) = (
-        expected.operation_lease().cloned(),
-        actual.operation_lease(),
-    ) {
-        let mut renewed = previous.clone();
-        renewed.lease_until_ms = current.lease_until_ms;
-        if renewed == *current && previous.lease_until_ms <= current.lease_until_ms {
-            expected.hydrate_operation_lease(Some(renewed));
-        }
-    }
+    let lease = compared_lease(expected.operation_lease(), actual.operation_lease()).cloned();
+    expected.hydrate_operation_lease(lease);
     Ok(actual == expected)
 }

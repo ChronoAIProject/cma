@@ -1,4 +1,5 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
+use cma_sandbox_domain::home_recovery::retained_runtime;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -102,10 +103,12 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: core — Select the current binding before the suspended one. | cma_sandbox_domain::home_recovery::retained_runtime
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
-        self.runtime
-            .as_ref()
-            .or(self.lifecycle.suspended_runtime.as_deref())
+        retained_runtime(
+            self.runtime.as_ref(),
+            self.lifecycle.suspended_runtime.as_deref(),
+        )
     }
 
     pub fn supports_retained_runtime_update(&self) -> bool {

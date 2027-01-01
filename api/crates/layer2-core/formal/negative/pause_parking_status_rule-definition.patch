@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn pause_parking_status_rule(prior: AgentStatus, result: (AgentStatus, AgentStatus)) -> bool {
+-    result == (prior, AgentStatus::Paused)
++    result.1 == AgentStatus::Paused
+ }
