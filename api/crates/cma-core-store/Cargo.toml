@@ -7423,11 +7423,15 @@ items = [
     "reconciliation_wait::rules::reconciliation_answer",
     "reconciliation_wait::rules::ReconciliationEnd",
     "reconciliation_wait::rules::ReconciliationEnd::Finished",
+    "reconciliation_wait::rules::ReconciliationEnd::Finished::0",
     "reconciliation_wait::rules::ReconciliationEnd::Stopped",
+    "reconciliation_wait::rules::ReconciliationEnd::Stopped::0",
     "reconciliation_wait::rules::ReconciliationEnd::Late",
     "reconciliation_wait::rules::ReconciliationAnswer",
     "reconciliation_wait::rules::ReconciliationAnswer::Result",
+    "reconciliation_wait::rules::ReconciliationAnswer::Result::0",
     "reconciliation_wait::rules::ReconciliationAnswer::Lost",
+    "reconciliation_wait::rules::ReconciliationAnswer::Lost::0",
     "reconciliation_wait::rules::ReconciliationAnswer::RunsOn",
 ]
 
