@@ -123,3 +123,6 @@ store::account_erasure::guards::preflight_rules::preflight_progress	deciding	sta
 store::account_erasure::guards::preflight_rules::append_pending_keys	deciding	statement	Preserve the existing pending key prefix and append the complete discovered suffix.		verus	erasure_pending_keys_rule
 store::account_erasure::retirement_deferral::rules::unreleased_home	deciding	statement	Observe every retained Home release and keep the row when any remains unreleased.		verus	erasure_home_release_rule
 store::account_erasure::record_rules::first_selector_match	deciding	statement	Return the responsible context of the first eligible matching selector in the supplied traversal order.		verus	erasure_ordered_selector_rule
+store::account_erasure::ownership_rules::row_protection	deciding	statement	Protect an organization target before reading lineage, then preserve actual protected membership.		verus	erasure_row_protection_rule
+store::account_erasure::ownership_rules::owner_protection	deciding	statement	Protect when any retained owner is foreign or when an owner is required and absent.		verus	erasure_owner_protection_rule
+store::account_erasure::ownership_rules::root_protection	deciding	statement	Give an organization root priority, then protect a root by its actual foreign scalar owner.		verus	erasure_root_protection_rule

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -29,3 +29,3 @@
+     if organization {
+-        plan is Organization
++        plan is Organization || plan is Foreign
+     } else if foreign {

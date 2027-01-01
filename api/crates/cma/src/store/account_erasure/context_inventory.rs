@@ -1,5 +1,6 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
+use crate::store::account_erasure::ownership_rules::owner_protection;
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
 use layer2_core::account_deletion::ErasureInventory;
@@ -68,6 +69,7 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
+// formal: open — Prove live class and sidecar selection and the retained owner and root join.
 async fn classify(
     db: &Database,
     context: &mut Context,
@@ -109,9 +111,8 @@ async fn classify(
         if let Some(candidate) = candidates.get_mut(id) {
             observe(candidate, &row, owner, &context.subject);
             if set == Set::Documents {
-                candidate.foreign |= strings(&row, "audit_owner_subject")
-                    .iter()
-                    .any(|owner| *owner != context.subject);
+                let owners = strings(&row, "audit_owner_subject");
+                candidate.foreign |= owner_protection(&context.subject, &owners, false);
             }
             if matches!(set, Set::Launches | Set::Bindings) && strings(&row, owner).is_empty() {
                 candidate.foreign = true;
@@ -182,8 +183,10 @@ fn strings<'a>(row: &'a Document, path: &str) -> Vec<&'a str> {
     super::super::selectors::strings(row, path)
 }
 
+// formal: open — The checked owner result is retained. Prove the accumulated carrier, lineage and Sandbox root selection.
 fn observe(candidate: &mut Candidate, row: &Document, owner: &str, subject: &str) {
-    candidate.foreign |= strings(row, owner).iter().any(|owner| *owner != subject);
+    let owners = strings(row, owner);
+    candidate.foreign |= owner_protection(subject, &owners, false);
     for (set, path) in [
         (Set::Sandboxes, "sandbox_id"),
         (Set::Sandboxes, "record.sandbox_id"),

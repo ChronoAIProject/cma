@@ -24,6 +24,9 @@ mod identity_refs;
 mod indexed;
 mod indexes;
 mod optional;
+mod ownership_rules;
+#[cfg(test)]
+mod ownership_rules_tests;
 mod profile_refs;
 mod progress;
 pub(crate) mod qualification_record;

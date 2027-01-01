@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -71,3 +71,3 @@
+ ) -> RootProtection {
+-    if owner_kind == Some("organization") {
++    if owner_kind == Some("organization") && owner.is_none() {
+         return RootProtection::Organization;

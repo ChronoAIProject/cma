@@ -1,5 +1,11 @@
 //! Bounded ownership discovery cached for one resumable cohort.
-use super::{catalog::InventorySet as Set, Error, Target};
+use super::{
+    catalog::InventorySet as Set,
+    ownership_rules::{
+        owner_protection, root_protection, row_protection, RootProtection, RowProtection,
+    },
+    Error, Target,
+};
 use futures_util::TryStreamExt;
 use layer2_core::account_deletion::ErasureInventory;
 use mongodb::{
@@ -58,17 +64,25 @@ impl Context {
             ..Default::default()
         }
     }
+    // formal: core — Apply organization protection before reading lineage and use the retained ID membership. | BSON and BTreeSet | Traverse the existing lineage paths and pass the observed membership to the same rule. | store::account_erasure::ownership_rules::row_protection
     pub fn protects(&self, row: &Document) -> bool {
-        if super::identity_activity::sandbox_target(row)
-            .is_some_and(|id| self.organization_sandboxes.contains(id))
-        {
-            return true;
+        let organization = super::identity_activity::sandbox_target(row)
+            .is_some_and(|id| self.organization_sandboxes.contains(id));
+        match row_protection(organization, None) {
+            RowProtection::Protect => true,
+            RowProtection::ReadLineage => {
+                let lineage = super::selectors::PROTECTION_PATHS.iter().any(|path| {
+                    super::selectors::strings(row, path)
+                        .iter()
+                        .any(|id| self.protected.contains(*id))
+                });
+                matches!(
+                    row_protection(organization, Some(lineage)),
+                    RowProtection::Protect
+                )
+            }
+            RowProtection::Unprotected => false,
         }
-        super::selectors::PROTECTION_PATHS.iter().any(|path| {
-            super::selectors::strings(row, path)
-                .iter()
-                .any(|id| self.protected.contains(*id))
-        })
     }
     fn add(&mut self, set: Set, id: &str) -> Result<(), Error> {
         if id.is_empty() || id.len() > 4096 {
@@ -158,6 +172,7 @@ impl Context {
         .await
     }
     /// Revalidate known authority without repeating owner/history discovery.
+    // formal: open — Live and root ownership are checked. Finish the owner-path, sidecar and snapshot selection before treating refresh as proved.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
         for (name, set, owner_path) in [
             ("agents", Set::Agents, "owner"),
@@ -177,8 +192,11 @@ impl Context {
                 if set == Set::Documents {
                     owner.extend(super::selectors::strings(&row, "audit_owner_subject"));
                 }
-                let foreign = owner.iter().any(|owner| *owner != self.subject);
-                if foreign || (owner.is_empty() && matches!(set, Set::Launches | Set::Bindings)) {
+                if owner_protection(
+                    &self.subject,
+                    &owner,
+                    matches!(set, Set::Launches | Set::Bindings),
+                ) {
                     if let Ok(id) = row.get_str("_id") {
                         self.protect(set, id);
                     }
@@ -228,10 +246,8 @@ impl Context {
                 doc! {field:{"$in":&ids}}
             };
             for row in rows(db, name, filter, &self.subject).await? {
-                if super::selectors::strings(&row, owner_path)
-                    .iter()
-                    .any(|owner| *owner != self.subject)
-                {
+                let owners = super::selectors::strings(&row, owner_path);
+                if owner_protection(&self.subject, &owners, false) {
                     for path in if set == Set::Bindings {
                         vec!["binding_id", "record.binding_id"]
                     } else {
@@ -277,18 +293,19 @@ impl Context {
             )
             .await?
             {
-                if row.get_str("owner_kind").ok() == Some("organization") {
-                    if let Ok(id) = row.get_str("_id") {
-                        self.organization_sandboxes.insert(id.into());
-                    }
-                }
-                if row.get_str("owner_kind").ok() == Some("organization")
-                    || row
-                        .get_str("owner_subject")
-                        .is_ok_and(|owner| owner != self.subject)
-                {
-                    if let Ok(id) = row.get_str("_id") {
-                        self.protect(Set::Sandboxes, id);
+                let plan = root_protection(
+                    &self.subject,
+                    row.get_str("owner_kind").ok(),
+                    row.get_str("owner_subject").ok(),
+                );
+                if let Ok(id) = row.get_str("_id") {
+                    match plan {
+                        RootProtection::Organization => {
+                            self.organization_sandboxes.insert(id.into());
+                            self.protect(Set::Sandboxes, id);
+                        }
+                        RootProtection::Foreign => self.protect(Set::Sandboxes, id),
+                        RootProtection::Unprotected => {}
                     }
                 }
             }
@@ -296,10 +313,10 @@ impl Context {
             // must never consume the deleting person's live snapshot budget.
             let current = rows(db, "sandboxes", doc! {"_id":{"$in":&ids}}, &self.subject).await?;
             for row in &current {
-                if row
-                    .get_str("owner")
-                    .is_ok_and(|owner| owner != self.subject)
-                {
+                if matches!(
+                    root_protection(&self.subject, None, row.get_str("owner").ok()),
+                    RootProtection::Foreign
+                ) {
                     if let Ok(id) = row.get_str("_id") {
                         self.protect(Set::Sandboxes, id);
                     }

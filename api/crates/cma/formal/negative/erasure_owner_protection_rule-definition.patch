@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -19,4 +19,4 @@
+ ) -> bool {
+-    protected == ((require_owner && owners.len() == 0)
+-        || exists |i: int| 0 <= i < owners.len() && #[trigger] owners[i]@ != subject@)
++    ((require_owner && owners.len() == 0)
++        || exists |i: int| 0 <= i < owners.len() && #[trigger] owners[i]@ != subject@) ==> protected
+ }

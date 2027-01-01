@@ -1,0 +1,39 @@
+use cma::store::account_erasure::ownership_rules::{
+    owner_protection, root_protection, row_protection,
+};
+use vstd::prelude::*;
+
+verus! {
+
+fn an_organization_protects_before_the_lineage_read() {
+    let organization = row_protection(true, None);
+    let read = row_protection(false, None);
+    let lineage = row_protection(false, Some(true));
+    let clear = row_protection(false, Some(false));
+    assert(organization is Protect && read is ReadLineage && lineage is Protect && clear is Unprotected); // checks erasure_row_protection_rule with an_organization_protects_before_the_lineage_read in store::account_erasure::ownership_rules_tests::an_organization_target_protects_without_a_lineage_read
+}
+
+fn all_owners_are_checked_and_only_required_absence_protects() {
+    let missing_optional = owner_protection("member", &[], false);
+    let missing_required = owner_protection("member", &[], true);
+    let own_set: &[&str] = &["member", "member"];
+    let foreign_set: &[&str] = &["member", "other"];
+    let own = owner_protection("member", own_set, true);
+    let foreign = owner_protection("member", foreign_set, false);
+    assert(own_set@.len() == 2 && foreign_set@.len() == 2);
+    assert forall |i: int| 0 <= i < own_set@.len() implies #[trigger] own_set@[i]@ == "member"@ by {
+        assert(i == 0 || i == 1);
+    }
+    assert(foreign_set@[1]@ != "member"@);
+    assert(!missing_optional && missing_required && !own && foreign); // checks erasure_owner_protection_rule with all_owners_are_checked_and_only_required_absence_protects in store::account_erasure::ownership_rules_tests::a_second_foreign_owner_protects_the_live_row
+}
+
+fn an_organization_precedes_the_actual_foreign_owner() {
+    let organization = root_protection("member", Some("organization"), Some("other"));
+    let foreign = root_protection("member", None, Some("other"));
+    let missing = root_protection("member", None, None);
+    let own = root_protection("member", Some("person"), Some("member"));
+    assert(organization is Organization && foreign is Foreign && missing is Unprotected && own is Unprotected); // checks erasure_root_protection_rule with an_organization_precedes_the_actual_foreign_owner in store::account_erasure::ownership_rules_tests::a_root_distinguishes_organization_foreign_and_missing_owner
+}
+
+}

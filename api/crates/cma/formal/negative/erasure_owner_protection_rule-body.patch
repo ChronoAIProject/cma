@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -35,3 +35,3 @@
+     if require_owner && owners.is_empty() {
+-        return true;
++        return false;
+     }
