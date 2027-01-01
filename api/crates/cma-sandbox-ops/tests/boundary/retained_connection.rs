@@ -983,3 +983,42 @@ fn connection_slice_yields_only_with_remaining_work() {
     assert!(!connection_slice_should_yield(0, Some((11, 10))));
     assert!(!connection_slice_should_yield(1, None));
 }
+
+#[test]
+fn connection_sweep_requires_exact_acquired_placement_and_scope() {
+    use cma_sandbox_ops::agent_worker::connection_sweep_owner_rules::{
+        connection_sweep_owner_matches, ConnectionSweepOwner,
+    };
+
+    let exact = ConnectionSweepOwner {
+        placement: Some(("agent", "sandbox")),
+        member: "member",
+        protocol: 4,
+    };
+    let expected = ("agent", "sandbox", "member", 4);
+    assert!(connection_sweep_owner_matches(exact, expected));
+    for observed in [
+        ConnectionSweepOwner {
+            placement: None,
+            ..exact
+        },
+        ConnectionSweepOwner {
+            placement: Some(("other", "sandbox")),
+            ..exact
+        },
+        ConnectionSweepOwner {
+            placement: Some(("agent", "other")),
+            ..exact
+        },
+        ConnectionSweepOwner {
+            member: "other",
+            ..exact
+        },
+        ConnectionSweepOwner {
+            protocol: 5,
+            ..exact
+        },
+    ] {
+        assert!(!connection_sweep_owner_matches(observed, expected));
+    }
+}

@@ -22,6 +22,7 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 use cma_sandbox_ops::agent_worker::{
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_page_rules::{connection_page_valid, ConnectionPageRow},
+    connection_sweep_owner_rules::{connection_sweep_owner_matches, ConnectionSweepOwner},
     connection_sweep_rules::{
         connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
@@ -399,10 +400,20 @@ impl AgentWorker {
         let Some(authority) = authority else {
             return Ok(());
         };
-        if authority.placement_target() != Some(&placement)
-            || authority.token.instance_id != scope.member_instance_id
-            || authority.token.protocol != scope.protocol
-        {
+        let observed = ConnectionSweepOwner {
+            placement: authority.placement_target().map(|target| (
+                target.agent_id.as_str(), target.sandbox_id.as_str(),
+            )),
+            member: authority.token.instance_id.as_str(),
+            protocol: authority.token.protocol,
+        };
+        let expected = (
+            placement.agent_id.as_str(),
+            placement.sandbox_id.as_str(),
+            scope.member_instance_id,
+            scope.protocol,
+        );
+        if !connection_sweep_owner_matches(observed, expected) {
             return Err(SandboxStoreError::Conflict);
         }
         let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));

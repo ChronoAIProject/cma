@@ -1,0 +1,6 @@
+--- a/agent_worker/connection_sweep_owner_rules.rs
++++ b/agent_worker/connection_sweep_owner_rules.rs
+@@ -24,3 +24,2 @@
+         && observed.member == expected.2
+-        && observed.protocol == expected.3
+ }
