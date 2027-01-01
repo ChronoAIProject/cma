@@ -211,9 +211,9 @@ async fn a_claim_writes_its_parent_before_its_agent() {
     let parent = ended.update("sandboxes");
     let selected = parent.get_document("q").unwrap();
     assert_eq!(*selected, claimed_parent(&before).unwrap());
-    assert_eq!(selected.get_str("_id"), Ok(SANDBOX));
-    assert_eq!(selected.get_str("owner"), Ok("owner"));
-    assert_eq!(selected.get_str("status"), Ok("active"));
+    assert_eq!(selected.get_str("_id").unwrap(), SANDBOX);
+    assert_eq!(selected.get_str("owner").unwrap(), "owner");
+    assert_eq!(selected.get_str("status").unwrap(), "active");
     for absent in ["retirement_seal", "native_retirement_action_v1"] {
         assert_eq!(
             *selected.get_document(absent).unwrap(),
@@ -228,7 +228,7 @@ async fn a_claim_writes_its_parent_before_its_agent() {
     // The due query is repeated in the write, with the end of the new claim after the server time.
     let written = ended.update("agents");
     let selected = written.get_document("q").unwrap();
-    assert_eq!(selected.get_str("_id"), Ok("agt_fixture"));
+    assert_eq!(selected.get_str("_id").unwrap(), "agt_fixture");
     let selected = Bson::Document(selected.clone()).to_string();
     for part in ["$record.work.live_skills", "$work_ready_at", "$gt"] {
         assert!(selected.contains(part), "{part}");
@@ -238,7 +238,7 @@ async fn a_claim_writes_its_parent_before_its_agent() {
         .unwrap()
         .get_document("$set")
         .unwrap();
-    assert_eq!(fields.get_str("owner_step"), Ok("called"));
+    assert_eq!(fields.get_str("owner_step").unwrap(), "called");
 }
 
 #[tokio::test]
@@ -480,5 +480,5 @@ fn the_due_query_keeps_its_text() {
             pending,
         ]},
     });
-    assert_eq!(Bson::Document(filter).into_relaxed_extjson(), expected);
+    assert_eq!(serde_json::to_value(filter).unwrap(), expected);
 }

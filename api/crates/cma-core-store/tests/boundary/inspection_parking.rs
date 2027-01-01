@@ -22,11 +22,10 @@ use cma_core_store::{
 };
 use cma_kit_mongo::{record_bson, transactions::CommitResolution};
 use layer2_core::{
-    agent_ownership::{
-        OwnershipError, OwnershipFailure, OwnershipFailureReason, OwnershipPhase, OwnershipToken,
-    },
+    agent_ownership::{OwnershipError, OwnershipToken},
     sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError},
 };
+use layer3_adapter::owner_protocol::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase};
 use mongodb::{
     bson::{doc, DateTime, Document},
     error::{Error, TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
