@@ -79,9 +79,13 @@ pub fn call_bytes(shape: PermissionCallShape) {
 
 pub fn scope(retained: &[u8], current: &[u8]) {
     let actual = permission_scope_matches(retained, current);
-    let exact = permission_scope_matches(&[3, 7], &[3, 7]);
-    let changed = permission_scope_matches(&[3, 7], &[3, 9]);
-    let shorter = permission_scope_matches(&[3, 7], &[3]);
+    let exact = permission_scope_matches(retained, retained);
+    let left: [u8; 2] = [3, 7];
+    let right: [u8; 2] = [3, 9];
+    let short: [u8; 1] = [3];
+    let changed = permission_scope_matches(&left, &right);
+    let shorter = permission_scope_matches(&left, &short);
+    assert(left@[1] == 7 && right@[1] == 9 && left@.len() == 2 && short@.len() == 1);
     assert(actual == (retained@ == current@) && exact && !changed && !shorter); // checks permission_scope_matches_rule with permission_retention_policy::scope in permission_retention_policy::keeps_exact_call_shape_and_scope
 }
 

@@ -5,7 +5,9 @@ use cma_sandbox_adapter::hosted_permission_state::{self, PermissionRetentionAdmi
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
-pub(super) use hosted_permission_state::{MAX_ENTRIES, MAX_OPTION_BYTES};
+pub(super) use hosted_permission_state::MAX_OPTION_BYTES;
+#[cfg(test)]
+pub(super) use hosted_permission_state::MAX_ENTRIES;
 #[cfg(test)]
 use hosted_permission_state::{MAX_OPTIONS, PROCESS_BYTES};
 #[cfg(test)]

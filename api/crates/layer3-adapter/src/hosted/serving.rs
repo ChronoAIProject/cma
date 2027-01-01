@@ -127,6 +127,7 @@ mod agent_resources {
 }
 #[path = "adapter_context_calls.rs"]
 mod context;
+#[cfg(test)]
 mod exchange {
     use crate::{AdapterError, Result};
     use cma_sandbox_adapter::exchange_policy;
