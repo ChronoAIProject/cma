@@ -246,3 +246,45 @@ pub fn reconciliation_entry(
 pub fn reconciliation_step_deadline(scoped: bool, phase: crate::rules::Phase) -> bool {
     !(scoped && matches!(phase, crate::rules::Phase::Authority))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrphanScanEntry {
+    RunPhase,
+    ConfirmClaim,
+    Withdraw,
+}
+
+// Rule — An orphan scan needs a current claim when routed and stops when orphan inventory is disabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures orphan_scan_entry_rule(phase, disabled, scoped, fence, entry)))]
+pub fn orphan_scan_entry(
+    phase: crate::rules::Phase,
+    disabled: bool,
+    scoped: bool,
+    fence: Option<u64>,
+) -> OrphanScanEntry {
+    if !phase.is_orphan_scan() {
+        OrphanScanEntry::RunPhase
+    } else if disabled || (scoped && fence.is_none()) {
+        OrphanScanEntry::Withdraw
+    } else if scoped {
+        OrphanScanEntry::ConfirmClaim
+    } else {
+        OrphanScanEntry::RunPhase
+    }
+}
+
+// Rule — Discard only orphan inventory, returning it to inventory with authority or to maintenance without authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures orphan_inventory_reset_rule(phase, authorized, next)))]
+pub fn orphan_inventory_reset(
+    phase: crate::rules::Phase,
+    authorized: bool,
+) -> Option<crate::rules::Phase> {
+    if !phase.is_orphan_scan() {
+        None
+    } else if authorized {
+        Some(crate::rules::Phase::OrphanInventory)
+    } else {
+        Some(crate::rules::Phase::PlatformSpend)
+    }
+}

@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -268,1 +268,1 @@
+-    } else if disabled || (scoped && fence.is_none()) {
++    } else if disabled {

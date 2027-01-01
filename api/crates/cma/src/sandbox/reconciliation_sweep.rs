@@ -11,6 +11,9 @@ use super::{
     ReconciliationStore, SandboxReconciler, ShardView,
 };
 use cma_sandbox_ops::reconciliation_maintenance::MaintenancePorts;
+use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+    orphan_inventory_reset, orphan_scan_entry, OrphanScanEntry,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCursor;
 #[cfg(test)]
@@ -151,12 +154,8 @@ impl SandboxReconciler {
 
 impl Sweep {
     fn reset_orphan_inventory(&mut self, authorized: bool) {
-        if self.phase.is_orphan_scan() {
-            self.phase = if authorized {
-                Phase::OrphanInventory
-            } else {
-                Phase::PlatformSpend
-            };
+        if let Some(phase) = orphan_inventory_reset(self.phase, authorized) {
+            self.phase = phase;
             self.inventory.clear();
             self.inventory_read = None;
             self.runtime_index = 0;
@@ -178,17 +177,13 @@ impl Sweep {
         orphan_fence: Option<u64>,
         shutdown: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<u64, SandboxStoreError> {
-        if self.phase.is_orphan_scan() {
-            if reconciler.skip_k8s_orphan_inventory() {
+        let disabled = self.phase.is_orphan_scan() && reconciler.skip_k8s_orphan_inventory();
+        match orphan_scan_entry(self.phase, disabled, view.is_some(), orphan_fence) {
+            OrphanScanEntry::RunPhase => {}
+            OrphanScanEntry::ConfirmClaim => reconciler.check_orphan_claim().await?,
+            OrphanScanEntry::Withdraw => {
                 self.reset_orphan_inventory(false);
                 return Ok(0);
-            }
-            if view.is_some() {
-                if orphan_fence.is_none() {
-                    self.reset_orphan_inventory(false);
-                    return Ok(0);
-                }
-                reconciler.check_orphan_claim().await?;
             }
         }
         match self.phase {

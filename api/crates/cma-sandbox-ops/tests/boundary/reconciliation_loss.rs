@@ -1922,3 +1922,52 @@ fn only_scoped_authority_drains_without_a_step_deadline() {
         );
     }
 }
+
+#[test]
+fn orphan_inventory_route_and_reset_stay_in_orphan_phases() {
+    use cma_sandbox_ops::{
+        rules::Phase,
+        sandbox::reconciliation_loss_rules::{
+            orphan_inventory_reset, orphan_scan_entry,
+            OrphanScanEntry::{ConfirmClaim, RunPhase, Withdraw},
+        },
+    };
+
+    for (phase, orphan) in [
+        (Phase::Inventory, false),
+        (Phase::Authority, false),
+        (Phase::OrphanInventory, true),
+        (Phase::OrphanAuthority, true),
+        (Phase::Runtimes, true),
+        (Phase::HomeInventory, true),
+        (Phase::PlatformSpend, false),
+        (Phase::Policy, false),
+        (Phase::Candidates, false),
+        (Phase::Profiles, false),
+        (Phase::ManualUpdate, false),
+        (Phase::IdlePause, false),
+        (Phase::Complete, false),
+    ] {
+        assert_eq!(
+            orphan_inventory_reset(phase, true),
+            orphan.then_some(Phase::OrphanInventory)
+        );
+        assert_eq!(
+            orphan_inventory_reset(phase, false),
+            orphan.then_some(Phase::PlatformSpend)
+        );
+        assert_eq!(orphan_scan_entry(phase, false, false, None), RunPhase);
+        assert_eq!(
+            orphan_scan_entry(phase, false, true, None),
+            if orphan { Withdraw } else { RunPhase }
+        );
+        assert_eq!(
+            orphan_scan_entry(phase, true, true, Some(7)),
+            if orphan { Withdraw } else { RunPhase }
+        );
+        assert_eq!(
+            orphan_scan_entry(phase, false, true, Some(7)),
+            if orphan { ConfirmClaim } else { RunPhase }
+        );
+    }
+}

@@ -142,4 +142,26 @@ pub open spec fn reconciliation_step_deadline_rule(
     !bounded <==> scoped && phase == crate::rules::Phase::Authority
 }
 
+pub open spec fn orphan_scan_entry_rule(
+    phase: crate::rules::Phase, disabled: bool, scoped: bool, fence: Option<u64>,
+    entry: OrphanScanEntry,
+) -> bool {
+    let orphan = crate::rules::orphan_phase_rule(phase, true);
+    match entry {
+        OrphanScanEntry::RunPhase => !orphan || (!scoped && !disabled),
+        OrphanScanEntry::ConfirmClaim => orphan && scoped && !disabled && fence is Some,
+        OrphanScanEntry::Withdraw => orphan && (disabled || (scoped && fence is None)),
+    }
+}
+
+pub open spec fn orphan_inventory_reset_rule(
+    phase: crate::rules::Phase, authorized: bool, next: Option<crate::rules::Phase>,
+) -> bool {
+    use crate::rules::Phase;
+    let orphan = crate::rules::orphan_phase_rule(phase, true);
+    &&& (next is None <==> !orphan)
+    &&& (next == Some(Phase::OrphanInventory) <==> orphan && authorized)
+    &&& (next == Some(Phase::PlatformSpend) <==> orphan && !authorized)
+}
+
 }

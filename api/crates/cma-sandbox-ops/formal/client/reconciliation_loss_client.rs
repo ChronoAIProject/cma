@@ -157,4 +157,24 @@ pub fn check_reconciliation_step_deadline_rule() {
     assert(!scoped_authority && ordinary_authority && scoped_cleanup); // checks reconciliation_step_deadline_rule with reconciliation_loss_client::check_reconciliation_step_deadline_rule in reconciliation_loss::only_scoped_authority_drains_without_a_step_deadline
 }
 
+pub fn check_orphan_scan_entry_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let ordinary = orphan_scan_entry(Phase::Authority, true, true, None);
+    let unscoped = orphan_scan_entry(Phase::Runtimes, false, false, None);
+    let missing = orphan_scan_entry(Phase::Runtimes, false, true, None);
+    let disabled = orphan_scan_entry(Phase::Runtimes, true, true, Some(7));
+    let admitted = orphan_scan_entry(Phase::Runtimes, false, true, Some(7));
+    assert(ordinary == OrphanScanEntry::RunPhase && unscoped == OrphanScanEntry::RunPhase && missing == OrphanScanEntry::Withdraw && disabled == OrphanScanEntry::Withdraw && admitted == OrphanScanEntry::ConfirmClaim); // checks orphan_scan_entry_rule with reconciliation_loss_client::check_orphan_scan_entry_rule in reconciliation_loss::orphan_inventory_route_and_reset_stay_in_orphan_phases
+}
+
+pub fn check_orphan_inventory_reset_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let absent = orphan_inventory_reset(Phase::Authority, true);
+    let admitted = orphan_inventory_reset(Phase::Runtimes, true);
+    let withdrawn = orphan_inventory_reset(Phase::Runtimes, false);
+    assert(absent == None && admitted == Some(Phase::OrphanInventory) && withdrawn == Some(Phase::PlatformSpend)); // checks orphan_inventory_reset_rule with reconciliation_loss_client::check_orphan_inventory_reset_rule in reconciliation_loss::orphan_inventory_route_and_reset_stay_in_orphan_phases
+}
+
 }
