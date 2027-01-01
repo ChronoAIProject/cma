@@ -1,7 +1,5 @@
 //! The authority fields and exact coordinates of an allocation event.
 
-use crate::usage_outbox_rules::same_outbox_text;
-
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -144,7 +142,7 @@ pub fn raw_allocation_identity(
         && envelope.revision == Some(record.revision as i64)
         && envelope.started_at == Some(record.started_at as i64)
         && envelope.ended_at == Some(record.ended_at as i64)
-        && same_outbox_text(envelope.id, Some(record.id))
-        && same_outbox_text(envelope.owner, Some(record.owner))
-        && same_outbox_text(envelope.sandbox, Some(record.sandbox))
+        && matches!(envelope.id, Some(id) if id == record.id)
+        && matches!(envelope.owner, Some(owner) if owner == record.owner)
+        && matches!(envelope.sandbox, Some(sandbox) if sandbox == record.sandbox)
 }

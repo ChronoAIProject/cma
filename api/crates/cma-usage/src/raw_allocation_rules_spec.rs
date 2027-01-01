@@ -1,4 +1,3 @@
-use crate::usage_outbox_rules::text_value;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -39,9 +38,9 @@ pub open spec fn raw_allocation_schema_rule(version: Option<i64>, expected: i64,
 pub open spec fn raw_allocation_identity_rule(
     record: &AllocationEventIdentity<'_>, envelope: &RawAllocationIdentity<'_>, matches: bool,
 ) -> bool {
-    matches == (text_value(envelope.id) == Some(record.id@)
-        && text_value(envelope.owner) == Some(record.owner@)
-        && text_value(envelope.sandbox) == Some(record.sandbox@)
+    matches == ((envelope.id matches Some(id) && id@ == record.id@)
+        && (envelope.owner matches Some(owner) && owner@ == record.owner@)
+        && (envelope.sandbox matches Some(sandbox) && sandbox@ == record.sandbox@)
         && (envelope.revision matches Some(revision) && revision as int == record.revision as int)
         && (envelope.started_at matches Some(start) && start as int == record.started_at as int)
         && (envelope.ended_at matches Some(end) && end as int == record.ended_at as int))

@@ -1,5 +1,5 @@
 --- a/src/raw_allocation_rules_spec.rs
 +++ b/src/raw_allocation_rules_spec.rs
-@@ -42,1 +42,1 @@
--    matches == (text_value(envelope.id) == Some(record.id@)
-+    matches ==> (text_value(envelope.id) == Some(record.id@)
+@@ -41,1 +41,1 @@
+-    matches == ((envelope.id matches Some(id) && id@ == record.id@)
++    matches ==> ((envelope.id matches Some(id) && id@ == record.id@)
