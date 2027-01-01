@@ -1,0 +1,9 @@
+--- a/src/agent_tool_admission_spec.rs
++++ b/src/agent_tool_admission_spec.rs
+@@ -10,5 +10,5 @@
+     generation: Option<u64>, allowed: bool,
+ ) -> bool {
+     allowed <==> managed && agent_tool_lineage_current_result(lineage, true)
+-        && agent_tool_runtime_current_result(stored_runtime, requested_runtime, generation, true)
++        && (allowed || agent_tool_runtime_current_result(stored_runtime, requested_runtime, generation, true))
+ }

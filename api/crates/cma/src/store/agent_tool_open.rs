@@ -7,19 +7,19 @@ use crate::store::{
     sandbox_mongo::{signed, MongoSandboxStore},
 };
 use cma_core_store::{
+    agent_tool_open_admission::{
+        tool_open_agent_qualified, tool_open_is_published, tool_open_options_match,
+        tool_open_restart_settled, tool_open_runtime_matches, ObservedOpenRuntime, OpenQualification,
+    },
     agent_tool_open_fence::{
         tool_open_live_fence, tool_open_pending_fence, tool_open_settled_fence, OpenLease,
         PendingOpenFence,
     },
     agent_tool_open_identity::{
-        tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_origin,
-        tool_open_published_row, tool_open_read, tool_open_restart_reply, tool_open_settlement,
-        tool_open_workspace, OpenSettlement, RestartOpenReply, ToolOpenRead,
+        tool_open_initial, tool_open_published_row, tool_open_read, tool_open_restart_reply,
+        tool_open_settlement, OpenSettlement, RestartOpenReply, ToolOpenRead,
     },
-    restart_ready_custody::{
-        retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
-    },
-    startup_open_rules::startup_runtime_provenance,
+    restart_ready_custody::RetainedRuntime,
 };
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -44,29 +44,35 @@ pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> 
         && matches_options(lineage, request)
 }
 
+// formal: blocked — Match the digest, original options and requested conversation. | cross-crate call | cma-core-store proves tool_open_options_match. CMA supplies the existing digest validation and lazy runtime options comparison. | store::agent_access_tools::tests::access_authority_refuses_changed_lineage_provenance_and_open_fence
 pub(super) fn matches_options(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
     let (Some(agent), Some(tree)) = (&lineage.agent, &lineage.worktree) else {
         return false;
     };
-    request.has_valid_sha256()
-        && request.options == crate::sandbox::runtime_options(agent, &lineage.sandbox, tree)
-        && tool_open_conversation(
-            request.resume_conversation.as_deref(),
-            agent.conversation.conversation_id.as_deref(),
-        )
+    tool_open_options_match(
+        request.has_valid_sha256(),
+        &request.options,
+        || crate::sandbox::runtime_options(agent, &lineage.sandbox, tree),
+        |requested, observed| requested == &observed,
+        request.resume_conversation.as_deref(),
+        agent.conversation.conversation_id.as_deref(),
+    )
 }
 
+// formal: blocked — Require the matching Open and its published generation. | cross-crate call | cma-core-store proves tool_open_is_published. CMA supplies attachment validation and the two retained generation fields. | store::agent_access_tools::tests::mongo_agent_access_tools_require_confirmed_open_and_preserve_worker_takeover
 pub(super) fn published(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
-    lineage.agent.as_ref().is_some_and(|agent| {
-        matches(lineage, request)
-            && tool_open_generation(
-                agent.conversation.runtime_generation,
-                lineage
-                    .sandbox
-                    .runtime
-                    .as_ref()
-                    .and_then(|runtime| runtime.provision_generation),
-            )
+    let Some(agent) = &lineage.agent else {
+        return false;
+    };
+    tool_open_is_published(matches(lineage, request), || {
+        (
+            agent.conversation.runtime_generation,
+            lineage
+                .sandbox
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation),
+        )
     })
 }
 
@@ -204,57 +210,53 @@ pub(in crate::store) fn verify_published_row(
     settled(row, lineage, expected)
 }
 
+// formal: blocked — Qualify the original Agent and current Open evidence. | cross-crate call | cma-core-store proves tool_open_agent_qualified. CMA supplies the Worktree lineage and lazy runtime observation. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
 fn qualified_agent<'a>(
     lineage: &'a ResourceLineage,
     expected: &OpenIdentity<'_>,
 ) -> Option<&'a Agent> {
     let agent = lineage.agent.as_ref()?;
-    (lineage.validate_worktree_agent(agent).is_ok()
-        && agent.requested_stop_reason.is_none()
-        && lineage
-            .workspace
-            .as_ref()
-            .is_some_and(|workspace| workspace.status == WorkspaceStatus::Ready)
-        && lineage.sandbox.status == SandboxStatus::Active
-        && matches_runtime(lineage, expected.provenance)
-        && tool_open_origin(expected.provenance.originating_fence, expected.write_fence)
-        && digest(expected.effect_id)
-        && digest(expected.request_sha256))
+    tool_open_agent_qualified(
+        OpenQualification {
+            lineage_valid: lineage.validate_worktree_agent(agent).is_ok(),
+            stop_requested: agent.requested_stop_reason.is_some(),
+            workspace_status: lineage.workspace.as_ref().map(|workspace| workspace.status),
+            sandbox_status: lineage.sandbox.status,
+            originating_fence: expected.provenance.originating_fence,
+            write_fence: expected.write_fence,
+            effect_id: expected.effect_id.as_bytes(),
+            request_digest: expected.request_sha256.as_bytes(),
+        },
+        || matches_runtime(lineage, expected.provenance),
+    )
     .then_some(agent)
 }
 
+// formal: blocked — Match the exact Workspace, runtime binding, boot and Home. | cross-crate call | cma-core-store proves tool_open_runtime_matches. CMA supplies the original binding and lazy Home codec. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
 fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -> bool {
     let parent = &lineage.sandbox;
     let runtime = &provenance.runtime;
-    tool_open_workspace(
+    tool_open_runtime_matches(
         provenance.workspace_id.as_deref(),
-        lineage
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.id.as_str()),
-    ) && parent.runtime.as_ref().is_some_and(|binding| {
-        let observed_boot = binding.boot_id.as_deref();
-        retained_runtime_binding_matches(
-            RetainedRuntime {
-                sandbox: runtime.sandbox_id.as_str(),
-                generation: runtime.generation,
-                boot: runtime.boot_id.as_str(),
-            },
-            parent.id.as_str(),
-            binding.provision_generation,
-            observed_boot,
-        ) && observed_boot.is_some_and(|boot| {
-            startup_runtime_provenance(binding.provision_generation, boot.as_bytes()).is_some()
-        })
-    }) && retained_runtime_home_matches(
+        lineage.workspace.as_ref().map(|workspace| workspace.id.as_str()),
+        RetainedRuntime {
+            sandbox: runtime.sandbox_id.as_str(),
+            generation: runtime.generation,
+            boot: runtime.boot_id.as_str(),
+        },
         runtime.home_identity.as_str(),
-        parent
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|attachment| attachment.identity().ok())
-            .as_deref(),
+        || {
+            parent.runtime.as_ref().map(|binding| ObservedOpenRuntime {
+                sandbox: parent.id.as_str(),
+                generation: binding.provision_generation,
+                boot: binding.boot_id.as_deref(),
+            })
+        },
+        || {
+            parent.lifecycle.home.as_ref()
+                .and_then(|home| home.attachment())
+                .and_then(|attachment| attachment.identity().ok())
+        },
     )
 }
 
@@ -315,6 +317,7 @@ fn pending(
     Ok(qualified.then_some(OpenPublication::Pending))
 }
 
+// formal: blocked — Qualify restart settlement before publishing the Open. | cross-crate call | cma-core-store proves tool_open_restart_settled. CMA decodes the lease, dispatch and finality and reads the separate startup witness. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
 fn settled(
     row: &Document,
     lineage: &ResourceLineage,
@@ -343,15 +346,15 @@ fn settled(
             return Ok(None);
         };
         let operation_id = dispatch.operation_id.as_str();
-        let qualified = lease.get_str("op_id").ok() == Some(operation_id)
-            && tool_open_settlement(
-                settlement_values(settlement),
-                operation_id,
-                expected.write_fence,
-                agent.revision,
-            )
-            && restart_matches(lineage, expected, &dispatch)?
-            && restart_finality(row, expected, agent)?;
+        let qualified = tool_open_restart_settled(
+            lease.get_str("op_id").ok(),
+            operation_id,
+            expected.write_fence,
+            agent.revision,
+            || settlement_values(settlement),
+            || restart_matches(lineage, expected, &dispatch),
+            || restart_finality(row, expected, agent),
+        )?;
         return Ok(qualified.then_some(OpenPublication::Published));
     }
     // Startup clears the active lease fields after writing its own Ready receipt.
@@ -487,13 +490,6 @@ fn number(document: &Document, name: &str) -> Option<u64> {
         _ => return None,
     };
     u64::try_from(value).ok().filter(|value| *value > 0)
-}
-
-fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {

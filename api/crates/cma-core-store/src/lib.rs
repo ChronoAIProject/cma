@@ -96,3 +96,6 @@ use vstd::prelude::*;
 /// Version of core Agent Manager BSON records.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+
+pub mod agent_tool_open_admission;
+pub mod checkpoint_publication_replay;
