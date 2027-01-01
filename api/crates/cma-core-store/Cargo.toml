@@ -2182,37 +2182,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select the exact persisted permit coordinates and time limits for each image update effect."
-items = [
-    "sandbox_transactions::image_update_permit",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendOriginal",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendRollbackSource",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::StartTarget",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendTarget",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::StartAnchor",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendAnchor",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::route",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::action",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::key",
-    "sandbox_transactions::image_update_permit::ImageUpdateEffect::field",
-    "sandbox_transactions::image_update_permit::PermitDeadline",
-    "sandbox_transactions::image_update_permit::PermitDeadline::Operation",
-    "sandbox_transactions::image_update_permit::PermitDeadline::Rollback",
-    "sandbox_transactions::image_update_permit::PermitDeadline::None",
-    "sandbox_transactions::image_update_permit::PermitRoute",
-    "sandbox_transactions::image_update_permit::PermitRoute::action",
-    "sandbox_transactions::image_update_permit::PermitRoute::key",
-    "sandbox_transactions::image_update_permit::PermitRoute::field",
-    "sandbox_transactions::image_update_permit::PermitRoute::phase",
-    "sandbox_transactions::image_update_permit::PermitRoute::deadline",
-    "sandbox_transactions::image_update_permit::PermitRoute::rollback_read_allowed",
-    "sandbox_transactions::image_update_permit::PermitRoute::row_access_allowed",
-    "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Define the owner standing port for read-only admission and target-specific stops."
 items = ["credit_standing", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding"]
 
