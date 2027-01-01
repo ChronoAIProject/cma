@@ -1,5 +1,5 @@
---- a/fenced_timeout/revive_rules.rs
-+++ b/fenced_timeout/revive_rules.rs
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
 @@ -619,5 +619,5 @@
          && generation.0 == generation.1
          && image_matches

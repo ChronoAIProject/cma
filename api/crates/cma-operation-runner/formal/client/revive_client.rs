@@ -153,13 +153,12 @@ pub fn check_revive_stopped_predecessor(
         (uid, observed_uid), (home, observed_home), (generation, observed_generation),
         (image, observed_image), version,
     );
-    assert(accepted <==> (
-        uid@ == observed_uid@
-        && (home matches Some(expected) && expected@ == observed_home@)
+    let expected = uid@ == observed_uid@
+        && (home matches Some(retained) && retained@ == observed_home@)
         && generation == observed_generation
-        && (image matches Some(expected) && expected@ == observed_image@)
-        && version@.len() > 0
-    )); // checks revive_stopped_predecessor_result with revive_client::check_revive_stopped_predecessor in fenced_timeout::retained_revive::stopped_predecessor_requires_its_exact_provider_observation
+        && (image matches Some(retained) && retained@ == observed_image@)
+        && version@.len() > 0;
+    assert(accepted <==> expected); // checks revive_stopped_predecessor_result with revive_client::check_revive_stopped_predecessor in fenced_timeout::retained_revive::stopped_predecessor_requires_its_exact_provider_observation
 }
 
 pub fn check_revive_predecessor_custody(admission: &u64, stored: &u64, live: bool) {

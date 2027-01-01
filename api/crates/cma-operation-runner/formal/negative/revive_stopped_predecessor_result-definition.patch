@@ -1,5 +1,5 @@
---- a/fenced_timeout/revive_rules_spec.rs
-+++ b/fenced_timeout/revive_rules_spec.rs
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
 @@ -261,5 +261,5 @@
          && generation.0 == generation.1
          && (image.0 matches Some(retained) && retained@ == image.1@)
