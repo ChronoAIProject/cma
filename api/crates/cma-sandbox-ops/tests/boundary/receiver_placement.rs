@@ -561,6 +561,52 @@ async fn displacement_finishes_release_before_waking_discovery() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn receiver_grant_refresh_keeps_exact_placement_expiry() {
+    use cma_sandbox_ops::worker::receiver_acquisition::refresh_grant_placement;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let prior = start + Duration::from_secs(3);
+    for (refreshed, expiry, expected, order) in [
+        (false, None, Some(false), &["refresh"][..]),
+        (true, None, None, &["refresh", "observe"][..]),
+        (
+            true,
+            Some(prior - Duration::from_nanos(1)),
+            Some(false),
+            &["refresh", "observe"][..],
+        ),
+        (true, Some(prior), Some(false), &["refresh", "observe"][..]),
+        (
+            true,
+            Some(prior + Duration::from_nanos(1)),
+            Some(true),
+            &["refresh", "observe"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let before_refresh = Instant::now();
+        let observed = refresh_grant_placement(
+            prior,
+            async {
+                calls.borrow_mut().push("refresh");
+                tokio::time::advance(Duration::from_millis(1)).await;
+                refreshed
+            },
+            |sample| {
+                assert_eq!(sample, before_refresh + Duration::from_millis(1));
+                calls.borrow_mut().push("observe");
+                expiry
+            },
+        )
+        .await;
+        assert_eq!(observed, expected);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
+
 #[test]
 fn receiver_acquisition_checks_the_parent_and_durable_operation() {
     use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, RetireSandbox, ReviveSandbox};
@@ -650,7 +696,7 @@ fn receiver_provider_qualification_keeps_raw_results_and_witnesses() {
 fn receiver_grant_keeps_the_admitted_revision_and_canonical_shard() {
     use cma_sandbox_domain::placement::WorkScope;
     use cma_sandbox_ops::worker::receiver_acquisition_rules::receiver_grant_in_scope;
-    use cma_sandbox_ops::worker::receiver_placement_observation::receiver_grant_matches;
+    use cma_sandbox_ops::worker::receiver_placement_observation::receiver_grant_placement_matches;
     use layer2_core::{agent_ownership::ScopedCandidate, sandbox_shard_id, SandboxId};
 
     let scope = WorkScope {
@@ -689,9 +735,13 @@ fn receiver_grant_keeps_the_admitted_revision_and_canonical_shard() {
         buckets: &buckets,
         ..scope
     };
-    assert!(!receiver_grant_matches(None, &scope, &candidate));
-    assert!(receiver_grant_matches(Some(observed()), &scope, &candidate));
-    assert!(!receiver_grant_matches(
+    assert!(!receiver_grant_placement_matches(None, &scope, &candidate));
+    assert!(receiver_grant_placement_matches(
+        Some(observed()),
+        &scope,
+        &candidate
+    ));
+    assert!(!receiver_grant_placement_matches(
         Some(WorkScope {
             placement_revision: 4,
             ..observed()
@@ -701,7 +751,7 @@ fn receiver_grant_keeps_the_admitted_revision_and_canonical_shard() {
     ));
     candidate.shard_id = shard.wrapping_add(1);
     let foreign_buckets = [candidate.shard_id];
-    assert!(!receiver_grant_matches(
+    assert!(!receiver_grant_placement_matches(
         Some(WorkScope {
             buckets: &foreign_buckets,
             ..observed()

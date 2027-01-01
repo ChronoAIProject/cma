@@ -50,7 +50,7 @@ pub fn observe_displaced_claim<View>(
 }
 
 // formal: core — Read the actual Sandbox shard for a present scope and qualify its pinned receiver grant. | receiver_grant_in_scope
-pub fn receiver_grant_matches(
+pub fn receiver_grant_placement_matches(
     observed: Option<WorkScope<'_>>,
     admitted: &WorkScope<'_>,
     candidate: &ScopedCandidate<SandboxId>,

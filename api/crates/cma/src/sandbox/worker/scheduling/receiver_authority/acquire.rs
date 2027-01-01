@@ -11,13 +11,15 @@ use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
-use cma_sandbox_ops::worker::receiver_acquisition::{reclaim_receiver, settle_displaced_receiver};
+use cma_sandbox_ops::worker::receiver_acquisition::{
+    reclaim_receiver, refresh_grant_placement, settle_displaced_receiver,
+};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
     stopped_provider_observation, undispatched_create_witness,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
-    observe_displaced_claim, receiver_grant_matches,
+    observe_displaced_claim, receiver_grant_placement_matches,
 };
 
 use super::*;
@@ -334,7 +336,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                if !receiver_grant_matches(view.work_scope(), scope, candidate) {
+                if !receiver_grant_placement_matches(view.work_scope(), scope, candidate) {
                     return Ok(None);
                 }
                 let (server_now_ms, server_sampled_at) =
@@ -377,19 +379,24 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                             }
                         }
                         ReceiverGrantRefresh::RefreshPlacement => {
-                            let prev_until = view.valid_until();
-                            if routing.refresh_placement_view(min_refresh).await {
-                                let Some(next_view) = routing.snapshot(Instant::now()) else {
-                                    return Ok(None);
-                                };
-                                if !receiver_grant_matches(next_view.work_scope(), scope, candidate)
-                                {
-                                    return Ok(None);
-                                }
-                                if next_view.valid_until() > prev_until {
-                                    refreshed = true;
-                                }
-                            }
+                            let Some(advanced) = refresh_grant_placement(
+                                view.valid_until(),
+                                routing.refresh_placement_view(min_refresh),
+                                |at| {
+                                    let next_view = routing.snapshot(at)?;
+                                    receiver_grant_placement_matches(
+                                        next_view.work_scope(),
+                                        scope,
+                                        candidate,
+                                    )
+                                    .then(|| next_view.valid_until())
+                                },
+                            )
+                            .await
+                            else {
+                                return Ok(None);
+                            };
+                            refreshed |= advanced;
                         }
                     }
                 }
@@ -418,7 +425,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let Some(committed_view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                if !receiver_grant_matches(committed_view.work_scope(), scope, candidate) {
+                if !receiver_grant_placement_matches(committed_view.work_scope(), scope, candidate)
+                {
                     return Ok(None);
                 }
                 let (current_ms, sampled_at) =

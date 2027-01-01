@@ -4,9 +4,10 @@ use std::future::Future;
 
 use cma_operation_runner::{
     fenced_timeout::Confirmed,
-    receiver::{DisplacedClaimAction, WorkerReclaim},
+    receiver::{receiver_window_live, DisplacedClaimAction, WorkerReclaim},
 };
 use cma_sandbox_domain::status::SandboxStatus;
+use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::reclaimed_receiver;
 
@@ -43,4 +44,19 @@ pub async fn reclaim_receiver<Claim, Error>(
         }
     }?;
     Ok(reclaimed_receiver(result))
+}
+
+// formal: blocked — Read the renewed placement only after refresh succeeds and report a strict deadline advance. | routing refresh future and Tokio Instant | receiver_window_live, receiver_grant_in_scope | receiver_placement::receiver_grant_refresh_keeps_exact_placement_expiry
+pub async fn refresh_grant_placement(
+    prior: Instant,
+    refresh: impl Future<Output = bool>,
+    observe: impl FnOnce(Instant) -> Option<Instant>,
+) -> Option<bool> {
+    if !refresh.await {
+        return Some(false);
+    }
+    let current = observe(Instant::now())?;
+    Some(receiver_window_live(
+        current.saturating_duration_since(prior).as_nanos(),
+    ))
 }
