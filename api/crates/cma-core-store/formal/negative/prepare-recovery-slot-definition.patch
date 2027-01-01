@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules_spec.rs
++++ b/src/workspace_prepare_recovery/rules_spec.rs
+@@ -26,3 +26,3 @@
+     match reserved {
+-        Some(count) => available <==> count < maximum,
++        Some(count) => available ==> count < maximum,
+         None => available,

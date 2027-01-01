@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -82,3 +82,3 @@
+     &&& (verdict is Unsettled ==> admission is RequireSettledDelete && settled.ensures((), false))
+-    &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled.ensures((), true))
++    &&& (verdict is Accepted && admission is RequireSettledDelete ==> belongs)
+ }

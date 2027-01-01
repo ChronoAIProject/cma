@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -210,3 +210,3 @@
+ pub fn workspace_limit_refusal(live: u64, maximum: u8) -> Option<u8> {
+-    if live < maximum as u64 {
++    if live <= maximum as u64 {
+         None

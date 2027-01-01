@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result matches Some(window) ==> (
+-        window.query_limit as int - limit as int == 1
++        window.query_limit as int - limit as int <= 1
+         && window.cursor_batch as int - limit as int == 2

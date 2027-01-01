@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -141,3 +141,3 @@
+     match tail_size {
+-        Some(size) => size <= budget,
++        Some(size) => size < budget,
+         None => true,

@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules.rs
++++ b/src/owner_hierarchy/rules.rs
+@@ -55,3 +55,3 @@
+         skips_retired: exclude_retired,
+-        after: cursor,
++        after: None,
+     }

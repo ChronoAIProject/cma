@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -53,3 +53,3 @@
+     match class {
+-        Some(class) => class != discarded || lease_fence.is_some(),
++        Some(class) => class != discarded,
+         None => true,

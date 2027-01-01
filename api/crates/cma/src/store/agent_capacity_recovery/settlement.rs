@@ -2,6 +2,7 @@
 //! helpers never commit, infer an unknown outcome, or activate a runtime.
 use super::authority::RecoveryAuthority;
 use super::{authority, receipts, records, source};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -244,7 +245,7 @@ async fn persist(
             return Err(SandboxStoreError::AgentLimitReached { limit, live }.into());
         }
     }
-    let captured = capture::capture_transaction(store, context.agent, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), context.agent, scope).await?;
     if !recovery_settlement_source_ready(source::source_format(captured.format())) {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -271,7 +272,7 @@ async fn persist(
     }
     let stored = records::StoredRecovery::new(next, next_work.clone(), logs, now)?;
     let prepared = writer_commit::prepare(
-        store,
+        store.logs(),
         scope,
         &captured,
         PublicationInput {
@@ -290,7 +291,7 @@ async fn persist(
     records::replace(store, &prior, &stored, scope).await?;
     authority::require(authorized)?;
     writer_commit::persist(
-        store,
+        store.logs(),
         scope,
         prepared,
         AggregateUpdate {

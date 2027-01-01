@@ -1,0 +1,7 @@
+--- a/src/workspace_revival/rules_spec.rs
++++ b/src/workspace_revival/rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn revival_sequence_rule(stored: Option<i64>, sequence: Option<i64>) -> bool {
+-    &&& (sequence is Some <==> (stored matches Some(last) && last < i64::MAX))
++    &&& (sequence is Some ==> (stored matches Some(last) && last < i64::MAX))
+     &&& (sequence matches Some(next) ==> next as int == stored->0 as int + 1)

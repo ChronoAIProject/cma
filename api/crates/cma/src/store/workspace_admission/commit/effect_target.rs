@@ -2,41 +2,9 @@
 
 use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
-use layer2_core::sandbox::Agent;
-
-pub(in crate::store) fn effect_runtime_target(
-    lease: &ActiveOpLease,
-    parent: &layer2_core::sandbox::Sandbox,
-) -> Result<mongodb::bson::Document, SandboxStoreError> {
-    let runtime = parent
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot = runtime
-        .boot_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let retained_home = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::SandboxNotReady)?
-        .identity()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(doc! {
-        "operation": &lease.op_id,
-        "runtime": &runtime.runtime_id,
-        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
-        "boot": boot,
-        "home": retained_home,
-    })
-}
+pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
+use cma_core_store::workspace_effect_target::prepare_workspace_effect;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};
 
 pub(in crate::store) async fn pin_effect_target(
     store: &MongoSandboxStore,
@@ -64,55 +32,13 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     use layer2_core::sandbox::store::WorkAuthority;
 
     WorkAuthority::current()?;
-    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let (status, kind) = match (claimed.status, lease.op_kind) {
-        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
-            ("preparing", "create_workspace")
-        }
-        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
-            ("removing", "remove_workspace")
-        }
-        _ => return Err(SandboxStoreError::Conflict),
-    };
-    let target = effect_runtime_target(lease, parent)?;
-    let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
-    let phase = mongodb::bson::serialize_to_bson(&lease.phase)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let parent_status =
-        crate::store::work_publication::workspace::effect_parent_status(claimed, parent)?;
-    let parent_filter = crate::store::work_publication::parent(
-        doc! {
-            "_id": parent.id.as_str(),
-            "owner": parent.owner.as_str(),
-            "status": parent_status,
-            "revision": signed(parent.revision, "Workspace effect parent revision").map_err(SandboxStoreError::Corrupt)?,
-        },
-        parent.id.as_str(),
+    let effect = prepare_workspace_effect(
+        claimed,
+        lease,
+        parent,
+        crate::store::work_publication::workspace::effect_parent_status,
+        crate::store::work_publication::parent,
     )?;
-    let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
-    {
-        doc! {"$or": [
-            {
-                "workspace_effect_target": {"$exists": false},
-                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-            },
-            {"workspace_effect_target": &target},
-        ]}
-    } else {
-        doc! {"workspace_effect_target": &target}
-    };
-    let claim_filter = doc! {
-        "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_kind": kind,
-        "op_lease.phase": phase,
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "workspace_operation_claim.originating_fence": signed(lease.originating_fence(), "Workspace originating fence").map_err(SandboxStoreError::Corrupt)?,
-        "$expr": live_workspace_operation_claim(),
-    };
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut tx = store.client.start_session().await.map_err(unavailable)?;
@@ -120,7 +46,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     let locked = store
         .sandboxes
         .find_one_and_update(
-            parent_filter,
+            effect.parent_filter,
             doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
         )
         .session(&mut tx)
@@ -132,15 +58,15 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     };
     let current = crate::store::sandboxes::read_sandbox(&locked)?;
     if crate::store::work_publication::workspace::effect_parent_status(claimed, &current)?
-        != parent_status
+        != effect.parent_status
         || current.credential.key_generation != parent.credential.key_generation
         || current.operation_lease() != parent.operation_lease()
-        || effect_runtime_target(lease, &current)? != target
+        || effect_runtime_target(lease, &current)? != effect.target
     {
         let _ = tx.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }
-    let mut filters = vec![custody, target_condition, claim_filter];
+    let mut filters = effect.filters;
     if lease.op_kind == MajorOpKind::RemoveWorkspace {
         let children = read_removal_children(store, claimed, &mut tx)
             .await
@@ -164,7 +90,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
             return Err(SandboxStoreError::Conflict);
         }
         children
-            .lock(store, claimed, &mut tx)
+            .lock(&store.agents, &store.worktrees, claimed, &mut tx)
             .await
             .map_err(|error| match error {
                 ApplyError::Domain(error) => error,
@@ -177,9 +103,9 @@ pub(in crate::store) async fn pin_effect_target_outcome(
         &mut tx,
         claimed.id.as_str(),
         lease.op_fence,
-        status,
+        effect.status,
         doc! {"$and": filters},
-        doc! {"$set": {"workspace_effect_target": target}},
+        doc! {"$set": {"workspace_effect_target": effect.target}},
     )
     .await
     .map_err(|error| match error {

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -71,3 +71,3 @@
+     match next {
+-        Some(row) => row == previous + 1 && observed == Some(row),
++        Some(row) => row == previous + 1,
+         None => !(observed matches Some(row) && row == previous + 1),

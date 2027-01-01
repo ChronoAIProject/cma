@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules.rs
++++ b/src/agent_log_segments/keyed/rules.rs
+@@ -87,3 +87,3 @@
+         Some(recorded) => {
+-            if equal(recorded, attempted) {
++            if equal(attempted, attempted) {
+                 Settlement::Settled

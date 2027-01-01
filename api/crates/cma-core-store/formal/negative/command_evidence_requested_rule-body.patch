@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -244,3 +244,3 @@
+     while index < requested.len() {
+-        if requested[index] == sequence {
++        if requested[index] >= sequence {
+             return true;

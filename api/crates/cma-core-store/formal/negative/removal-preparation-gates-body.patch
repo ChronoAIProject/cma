@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -168,3 +168,3 @@
+ pub fn parent_has_offline_gates(route: RemovalRoute) -> bool {
+-    matches!(route, RemovalRoute::Offline(_))
++    matches!(route, RemovalRoute::Paused)
+ }

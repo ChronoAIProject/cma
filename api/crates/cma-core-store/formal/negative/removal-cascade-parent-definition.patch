@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules_spec.rs
++++ b/src/workspace_removal_cascade/rules_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn cascade_parent_rule(parent: CascadeParent<'_>, allowed: bool) -> bool {
+-    allowed <==> {
++    allowed ==> {
+         &&& parent.kind is RemoveWorkspace

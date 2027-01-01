@@ -1,0 +1,6 @@
+--- a/src/creation_expiry/rules_spec.rs
++++ b/src/creation_expiry/rules_spec.rs
+@@ -69,3 +69,2 @@
+     &&& selected matches Some(row) ==> {
+-        &&& id == Some(row.id)
+         &&& owner == Some(row.owner)

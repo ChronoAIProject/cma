@@ -1,10 +1,10 @@
 //! Recover a recent legacy reply from a contiguous suffix in the caller's snapshot.
 use super::*;
-use crate::agent_log_codec::log_id;
+use crate::agent_log_codec::{log_id, stored_ordinal};
 use crate::agent_log_segments::active_proof::prepare::tail::check_tail_row;
 use suffix_rules::{
-    membership_matches, replay_row, reply_action, suffix_limit, suffix_row, suffix_step,
-    ReplyAction, SuffixEvent, SuffixStep,
+    replay_row, reply_action, row_membership, suffix_limit, suffix_row, suffix_step, ReplyAction,
+    SuffixEvent, SuffixStep,
 };
 
 // formal: core — Read the original descending legacy suffix on the caller's budget and session. | MongoDB driver | Supply the original collection, session and budget to the bounded suffix. | agent_log_segments::capture_legacy::suffix_rules::suffix_limit
@@ -129,26 +129,21 @@ fn check_suffix_row(
     Ok(())
 }
 
-// formal: core — Require that a row with a stored ordinal belongs to the Turn that the suffix observed. | BSON | Skip a row without an ordinal and report a missing or different Turn as corrupt. | agent_log_segments::capture_legacy::suffix_rules::membership_matches
+// formal: core — Require that a row with a stored ordinal belongs to the Turn that the suffix observed. | BSON | Read the recorded Turn as a number and report every refusal as corrupt. | agent_log_segments::capture_legacy::suffix_rules::row_membership
 fn check_membership(
     row: &Document,
     event: &SuffixEvent<'_>,
     turn: Option<u64>,
 ) -> Result<(), SandboxStoreError> {
-    if row
-        .get("seq_no")
-        .is_some_and(|v| !matches!(v, mongodb::bson::Bson::Null))
-    {
-        // The codec checks the ordinal against its recorded Turn. The suffix
-        // must independently agree with that membership.
-        let recorded = row
-            .get_str("turn_id")
-            .map_err(|_| corrupt())?
-            .parse::<u64>()
-            .map_err(|_| corrupt())?;
-        if !membership_matches(event, turn, recorded) {
-            return Err(corrupt());
-        }
+    // The codec checks the ordinal against its recorded Turn. The suffix
+    // must independently agree with that membership.
+    let ordinal = stored_ordinal(row.get("seq_no"));
+    let recorded = row
+        .get_str("turn_id")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok());
+    if !row_membership(ordinal, event, turn, recorded) {
+        return Err(corrupt());
     }
     Ok(())
 }

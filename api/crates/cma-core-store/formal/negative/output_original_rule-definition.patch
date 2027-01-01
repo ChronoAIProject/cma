@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/output_rules_spec.rs
+@@ -19,3 +19,3 @@
+     match original {
+-        OriginalRow::Kept(row) => kept == Some(row),
++        OriginalRow::Kept(_) => kept is Some,
+         OriginalRow::Read => kept is None,

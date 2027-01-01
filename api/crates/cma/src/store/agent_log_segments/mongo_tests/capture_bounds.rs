@@ -36,7 +36,7 @@ async fn legacy_capture_certifies_independent_opened_and_retired_maxima() {
         .await
         .unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+    let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
         .await
         .unwrap();
     assert_eq!(captured.max_opened_generation(), 4);
@@ -44,7 +44,7 @@ async fn legacy_capture_certifies_independent_opened_and_retired_maxima() {
     assert_eq!(captured.latest_entry(), entries.last());
     assert_eq!(
         points(
-            &store,
+            store.logs(),
             &captured,
             &[2, 3],
             &mut session,
@@ -70,18 +70,22 @@ async fn capture_proves_empty_history_and_refuses_extra_or_over_capacity_source(
         .await
         .unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+    let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
         .await
         .unwrap();
     assert_eq!(captured.through(), 0);
     assert!(captured.latest_entry().is_none());
     assert!(captured.active_leaf_digests().bytes.is_empty());
     assert_eq!(captured.active_head().active_bytes, 0);
-    assert!(
-        points(&store, &captured, &[1], &mut session, CaptureMode::Snapshot)
-            .await
-            .is_err()
-    );
+    assert!(points(
+        store.logs(),
+        &captured,
+        &[1],
+        &mut session,
+        CaptureMode::Snapshot
+    )
+    .await
+    .is_err());
     drop(session);
     let row = log_document(&AgentLogEntry {
         agent_id: agent.id.clone(),
@@ -95,9 +99,11 @@ async fn capture_proves_empty_history_and_refuses_extra_or_over_capacity_source(
     .unwrap();
     store.agent_log.insert_one(row).await.unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    assert!(capture(&store, &agent, &mut session, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     drop(session);
     let mut too_large = agent;
     too_large.conversation.last_seq = MAX_ENTRIES as u64 + 1;
@@ -112,7 +118,13 @@ async fn capture_proves_empty_history_and_refuses_extra_or_over_capacity_source(
     let mut session = client.start_session().snapshot(true).await.unwrap();
     crate::store::mongo_read_telemetry::isolated_test(async {
         assert!(matches!(
-            capture(&store, &too_large, &mut session, CaptureMode::Snapshot).await,
+            capture(
+                store.logs(),
+                &too_large,
+                &mut session,
+                CaptureMode::Snapshot
+            )
+            .await,
             Err(
                 crate::store::agent_log_integrity::TransactionLogError::Domain(
                     SandboxStoreError::AgentLogCapacityExceeded

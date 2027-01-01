@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules_spec.rs
++++ b/src/sandbox_storage/event_reads/rules_spec.rs
+@@ -5,3 +5,3 @@
+         Some(next) => next == event && event as int == sequence as int + 1 && event <= last_seq,
+-        None => event as int != sequence as int + 1 || event > last_seq,
++        None => true,
+     }

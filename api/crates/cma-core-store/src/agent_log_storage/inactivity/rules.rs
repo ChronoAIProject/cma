@@ -4,10 +4,20 @@ use super::super::{
     legacy_integrity_rules::{after_head, AfterHead},
     publication_read_plan::{tail_filter, TailFilter},
 };
+use crate::DOCUMENT_SCHEMA_VERSION;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+/// A dormant proof's tip must be present at the requested head.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures dormant_tip_matches(sequence, head, matches)))]
+pub fn tip_matches(sequence: Option<u64>, head: u64) -> bool {
+    match sequence {
+        Some(sequence) => sequence == head,
+        None => false,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ProgressRead<P> {
@@ -164,5 +174,14 @@ pub fn page_rows(agent: &str, first: i64, last: i64) -> PageRows<'_> {
         filter: tail_filter(agent, first, last),
         sort: 1,
         hint: "agent_log_sequence",
+    }
+}
+
+/// A measured legacy row must use the current persisted schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures dormant_metadata_schema(observed, matches)))]
+pub fn metadata_schema_matches(observed: Option<i64>) -> bool {
+    match observed {
+        Some(version) => version == DOCUMENT_SCHEMA_VERSION,
+        None => false,
     }
 }

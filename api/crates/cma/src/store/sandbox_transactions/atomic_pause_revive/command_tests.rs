@@ -1,6 +1,7 @@
 use super::super::agents::paused_agent_successor;
 use super::*;
 use crate::store::agent_log_segments::read_format;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;

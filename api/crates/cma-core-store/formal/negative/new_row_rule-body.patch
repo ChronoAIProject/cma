@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -186,3 +186,3 @@
+             if origin.is_some() {
+-                Err(NewRowRefusal::NeedsAdmission)
++                Ok(NewRow::Plain)
+             } else {

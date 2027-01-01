@@ -1,3 +1,4 @@
+use crate::agent_log_codec::turn::StoredOrdinal;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -130,5 +131,22 @@ pub fn replay_row<Row>(turn: Option<u64>, row: Row) -> Option<Row> {
     match turn {
         Some(_) => Some(row),
         None => None,
+    }
+}
+
+/// A row with any stored ordinal must name its Turn. `recorded` is `None` when it names none.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures legacy_suffix_row_membership_rule(ordinal, event, turn, recorded, result),
+))]
+pub fn row_membership(
+    ordinal: StoredOrdinal,
+    event: &SuffixEvent<'_>,
+    turn: Option<u64>,
+    recorded: Option<u64>,
+) -> bool {
+    match (ordinal, recorded) {
+        (StoredOrdinal::Missing | StoredOrdinal::Null, _) => true,
+        (_, Some(recorded)) => membership_matches(event, turn, recorded),
+        (_, None) => false,
     }
 }

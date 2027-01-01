@@ -13,7 +13,6 @@ use mongodb::{bson::doc, options::ReadConcern};
 
 use crate::store::sandbox_mongo::{
     commit_transaction, signed, start_transaction, CommitOutcome, MongoSandboxStore,
-    DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::workspace_admission::{
     commit::live_workspace_operation_claim, lock_sandbox, ApplyError,
@@ -366,7 +365,9 @@ async fn publish_effect(
         {
             return Err(domain(SandboxStoreError::Conflict));
         }
-        children.lock(store, claimed, tx).await?;
+        children
+            .lock(&store.agents, &store.worktrees, claimed, tx)
+            .await?;
     }
     initialized.work.reset_schedule(at.to_owned());
     initialized.hydrate_operation_lease(None);

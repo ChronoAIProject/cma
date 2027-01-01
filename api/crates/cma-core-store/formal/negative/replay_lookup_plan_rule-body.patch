@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -117,3 +117,3 @@
+ pub fn replay_lookup_plan<T>(filter: T) -> (T, i64) {
+-    (filter, 2)
++    (filter, 1)
+ }

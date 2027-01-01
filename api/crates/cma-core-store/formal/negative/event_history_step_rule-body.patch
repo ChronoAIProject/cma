@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules.rs
++++ b/src/sandbox_storage/event_reads/rules.rs
+@@ -11,3 +11,3 @@
+     match sequence.checked_add(1) {
+-        Some(next) if next == event && event <= last_seq => Some(next),
++        Some(next) if next == event => Some(next),
+         _ => None,

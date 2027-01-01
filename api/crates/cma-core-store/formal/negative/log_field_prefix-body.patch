@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields.rs
++++ b/src/agent_log_segments/writer_commit/fields.rs
+@@ -46,3 +46,3 @@
+         if bytes[index] != prefix[index] {
+-            return false;
++            return true;
+         }

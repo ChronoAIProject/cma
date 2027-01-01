@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules.rs
++++ b/src/agent_log_segments/answer_rules.rs
+@@ -74,3 +74,3 @@
+     match (completed_at, observed) {
+-        (Some(at), Some((sequence, time))) => turn == sequence && at == time,
++        (Some(at), Some((sequence, time))) => turn == sequence,
+         _ => false,

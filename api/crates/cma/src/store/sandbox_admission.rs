@@ -2,6 +2,10 @@
 
 use std::time::Duration;
 
+use cma_core_store::sandbox_storage::admission_replay::rules::{
+    admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,
+};
+use cma_core_store::sandbox_storage::admission_replay::AdmissionReplayError;
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
@@ -22,15 +26,10 @@ pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
 mod global;
-mod names;
 mod owner_quota;
 mod public_owner;
-mod replay;
 mod retry;
-pub(super) use replay::origin_filter;
-#[cfg(test)]
-use replay::unique_origin_replay;
-use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
+pub(super) use cma_core_store::sandbox_storage::admission_replay::origin_filter;
 mod runtime_image_origin;
 mod trigger_machine;
 
@@ -76,7 +75,14 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         owner: &SubjectId,
         origin: &SandboxOrigin,
     ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-        durable_origin_replay(self, owner, origin).await
+        self.core()
+            .read_sandbox_admission_origin(
+                owner,
+                origin,
+                super::work_schema::query,
+                super::sandboxes::read_sandbox_admission_replay,
+            )
+            .await
     }
 
     async fn admit_sandbox(
@@ -106,9 +112,13 @@ impl SandboxAdmissionStore for MongoSandboxStore {
     }
 }
 
+#[cfg(test)]
 fn admission_retry_delay(attempt: usize) -> Duration {
-    let exponent = u32::try_from(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
-    Duration::from_millis(1_u64.checked_shl(exponent).unwrap_or(u64::MAX).min(32))
+    Duration::from_millis(
+        cma_core_store::sandbox_storage::admission_replay::rules::sandbox_admission_retry_ms(
+            attempt, 0,
+        ),
+    )
 }
 
 async fn apply<F>(
@@ -157,7 +167,20 @@ where
             }
         })?;
     let database = store.client.database(&store.sandboxes.namespace().db);
-    if let Some(sandbox) = replay_in_transaction(store, admission, session).await? {
+    if let Some(sandbox) = store
+        .core()
+        .replay_sandbox_admission_in(
+            admission,
+            session,
+            super::work_schema::query,
+            super::sandboxes::read_sandbox_admission_replay,
+        )
+        .await
+        .map_err(|error| match error {
+            AdmissionReplayError::Domain(error) => AdmissionError::Domain(error),
+            AdmissionReplayError::Driver(error) => AdmissionError::Driver(error),
+        })?
+    {
         return Ok(AdmissionReceipt::Existing(sandbox));
     }
     if let (SandboxOrigin::Lifecycle { operation_id }, Some(token)) =
@@ -282,7 +305,12 @@ where
     if trigger_machine {
         trigger_machine::admit(store, &database, &mut sandbox, session).await?;
     }
-    sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
+    sandbox.name = store
+        .core()
+        .choose_sandbox_name(session, owner, &admission.name)
+        .await
+        .map_err(AdmissionError::Driver)?
+        .ok_or(AdmissionError::Domain(SandboxStoreError::Duplicate))?;
     let (prepared_outcome, warm_receiver_fence) =
         if let canary::ImageAdmission::Canary(lease) = image_admission {
             canary::bind(&database, &lease, &sandbox.id, session).await?;
@@ -430,25 +458,50 @@ where
 }
 
 fn settings_barrier_error(error: super::settings_barrier::Error) -> AdmissionError {
-    match error {
-        super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
-            AdmissionError::Retry(error)
-        }
-        super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
-        super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
-            SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
-        ),
+    let driver = match error {
+        super::settings_barrier::Error::Driver(error) => Some(error),
+        super::settings_barrier::Error::Unreadable => None,
+    };
+    match admission_settings_failure(driver, is_duplicate_key) {
+        AdmissionSettingsFailure::Retry(error) => AdmissionError::Retry(error),
+        AdmissionSettingsFailure::Driver(error) => AdmissionError::Driver(error),
+        AdmissionSettingsFailure::Unreadable => AdmissionError::Domain(SandboxStoreError::Budget(
+            layer2_core::budget::BudgetError::Unavailable,
+        )),
     }
 }
 
 fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
-    if is_duplicate_key(&error) {
-        AdmissionError::Duplicate
-    } else {
-        AdmissionError::Driver(error)
+    match admission_insert_failure(error, is_duplicate_key) {
+        Ok(()) => AdmissionError::Duplicate,
+        Err(error) => AdmissionError::Driver(error),
     }
 }
 
 #[cfg(test)]
 #[path = "sandbox_admission_tests.rs"]
 mod tests;
+
+async fn durable_replay(
+    store: &MongoSandboxStore,
+    admission: &SandboxAdmission,
+) -> Result<Option<Sandbox>, SandboxStoreError> {
+    store
+        .core()
+        .read_sandbox_admission_replay(
+            admission,
+            super::work_schema::query,
+            super::sandboxes::read_sandbox_admission_replay,
+        )
+        .await
+}
+
+#[cfg(test)]
+fn unique_origin_replay(
+    documents: Vec<mongodb::bson::Document>,
+) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
+    cma_core_store::sandbox_storage::admission_replay::unique_origin_replay(
+        documents,
+        super::sandboxes::read_sandbox_admission_replay,
+    )
+}

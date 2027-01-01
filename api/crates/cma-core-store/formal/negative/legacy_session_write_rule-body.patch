@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules.rs
++++ b/src/sandbox_storage/legacy_sessions/rules.rs
+@@ -80,3 +80,3 @@
+     match write {
+-        LegacySessionWrite::Renew if count != 1 => Err(LegacyWriteRefusal::MissingSession),
++        LegacySessionWrite::Renew if count == 0 => Err(LegacyWriteRefusal::MissingSession),
+         LegacySessionWrite::ParentFence if count != 1 => Err(LegacyWriteRefusal::ParentConflict),
