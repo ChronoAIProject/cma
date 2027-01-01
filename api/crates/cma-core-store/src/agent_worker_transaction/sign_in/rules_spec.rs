@@ -11,4 +11,8 @@ pub open spec fn sign_in_write_rule<S>(changed: Option<S>, stored: S, request: b
     }
 }
 
+pub open spec fn sign_in_event_rule(event: Option<SignInEvent>, requested: bool) -> bool {
+    requested <==> (event matches Some(SignInEvent::Required))
+}
+
 }

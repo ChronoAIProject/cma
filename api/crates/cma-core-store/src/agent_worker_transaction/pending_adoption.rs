@@ -7,7 +7,7 @@ pub mod retirement;
 pub mod rules;
 pub mod selection;
 pub mod staging;
-use rules::{adoptable, Change, PublishedEvents, Publisher, WorkerLease};
+use rules::{adoptable, published_events, Change, EventName, Publisher, WorkerLease};
 
 /// Whether this publication may adopt the log of its Agent.
 // formal: core — Report the opening of a starting Agent or the completed connection of a Restart. | Layer 2 Agent and publication | Borrow the lease, the worker and both states of the Agent. | agent_worker_transaction::pending_adoption::rules::adoptable
@@ -19,14 +19,12 @@ pub fn is_publication(current: &Agent, mutation: &AgentWorkMutation) -> bool {
     )
 }
 
-// formal: blocked — Name what the log entries of a publication report. | Layer 2 log event | Only the two events of an opening keep their statuses; every other list has another name. | pending_adoption::every_list_of_events_has_its_name
-fn published_events(events: &[AgentLogKind]) -> PublishedEvents {
-    match events {
-        [] => PublishedEvents::Nothing,
-        [AgentLogKind::ConversationOpened { .. }, AgentLogKind::StatusChanged { from, to }] => {
-            PublishedEvents::Opened(*from, *to)
-        }
-        _ => PublishedEvents::Other,
+// formal: blocked — Name one log entry of a publication. | Layer 2 log event | An opened conversation has its own name, a change of the status keeps both statuses, and every other event has one common name. | pending_adoption::every_list_of_events_has_its_name
+fn event_name(event: &AgentLogKind) -> EventName {
+    match event {
+        AgentLogKind::ConversationOpened { .. } => EventName::ConversationOpened,
+        AgentLogKind::StatusChanged { from, to } => EventName::StatusChanged(*from, *to),
+        _ => EventName::Other,
     }
 }
 
@@ -50,9 +48,10 @@ fn publisher(mutation: &AgentWorkMutation) -> Publisher<'_> {
     }
 }
 
-// formal: blocked — Put the stored Agent beside the published one. | Layer 2 Agent and publication | Each pair holds the stored value first; Layer 2 compares the receipts. | pending_adoption::each_changed_field_ends_the_connection_of_a_restart
+// formal: core — Put the stored Agent beside the published one. | Layer 2 Agent and publication | Each pair holds the stored value first; Layer 2 compares the receipts. | agent_worker_transaction::pending_adoption::rules::published_events
 fn change<'a>(current: &'a Agent, mutation: &'a AgentWorkMutation) -> Change<'a> {
     let next = &mutation.agent;
+    let names: Vec<EventName> = mutation.agent_logs.iter().map(event_name).collect();
     Change {
         status: (current.status, next.status),
         conversation: (
@@ -66,7 +65,7 @@ fn change<'a>(current: &'a Agent, mutation: &'a AgentWorkMutation) -> Change<'a>
         last_seq: (current.conversation.last_seq, next.conversation.last_seq),
         same_receipts: current.work.receipts == next.work.receipts,
         next_leased: next.operation_lease().is_some(),
-        events: published_events(&mutation.agent_logs),
+        events: published_events(&names),
         worktree_changed: mutation.worktree.is_some(),
         sandbox_event: mutation.sandbox_event.is_some(),
     }

@@ -3,7 +3,10 @@ verus! {
 pub open spec fn refused_startup_rule(step: &RefusedStartup, refuses: bool) -> bool {
     refuses <==> {
         &&& step.current is Starting && step.next is Failed && step.starts && step.debts == 0
-        &&& (step.failure matches Some((class, kept)) && class@ == "agent_lineage_invalid"@ && kept)
+        &&& step.logged matches Some(logged) && step.kept matches Some(kept) && {
+            &&& logged.class@ == "agent_lineage_invalid"@
+            &&& kept.class@ == logged.class@ && kept.detail@ == logged.detail@
+        }
     }
 }
 

@@ -13,7 +13,10 @@ use crate::{
     agent_log_segments::{
         publication::request_digest,
         transaction_scope::TransactionScope,
-        writer_gate::{rules::pending_gate_continues, select_and_fence, GateName},
+        writer_gate::{
+            rules::{pending_gate_continues, pending_gate_order},
+            select_and_fence,
+        },
         TransactionLogError,
     },
     agent_log_storage::{
@@ -51,7 +54,7 @@ pub struct Lineage {
 }
 
 /// Whether a new writer may take over the row of this Agent.
-// formal: blocked — Judge the stored witness, compare the retained lineage and fence both writer gates. | MongoDB driver and session of the caller | Decided by agent_worker_transaction::pending_adoption::rules::replacement_answer and agent_log_segments::writer_gate::rules::pending_gate_continues. | pending_adoption::a_retired_witness_is_replaced_only_behind_both_gates
+// formal: core — Judge the stored witness, compare the retained lineage and then fence both writer gates in their order. | MongoDB driver and session of the caller | The first refusal ends the work. Also decided by agent_worker_transaction::pending_adoption::rules::replacement_answer and agent_log_segments::writer_gate::rules::pending_gate_continues. | agent_log_segments::writer_gate::rules::pending_gate_order
 pub async fn fence_replacement(
     store: &CoreStore,
     row: &Document,
@@ -80,7 +83,7 @@ pub async fn fence_replacement(
     }
     let agents = store.agents();
     let database = agents.client().database(&agents.namespace().db);
-    for name in [GateName::CapacityRecovery, GateName::Segments] {
+    for name in pending_gate_order() {
         let proof = select_and_fence(&database, name, current, session).await?;
         if !pending_gate_continues(Some(proof.is_some())) {
             return Ok(false);

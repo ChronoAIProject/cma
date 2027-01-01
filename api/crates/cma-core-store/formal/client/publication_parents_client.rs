@@ -6,14 +6,20 @@ use vstd::prelude::*;
 verus! {
 
 fn only_a_failed_startup_refuses_its_lineage() {
-    proof { reveal_strlit("agent_lineage_invalid"); reveal_strlit("agent_open_failed"); }
-    let step = RefusedStartup { current: AgentStatus::Starting, next: AgentStatus::Failed, starts: true, debts: 0, failure: Some(("agent_lineage_invalid", true)) };
+    proof { reveal_strlit("agent_lineage_invalid"); reveal_strlit("agent_open_failed"); reveal_strlit("owner"); reveal_strlit("sandbox"); }
+    let invalid = Some(NamedFailure { class: "agent_lineage_invalid", detail: "owner" });
+    let moved = Some(NamedFailure { class: "agent_lineage_invalid", detail: "sandbox" });
+    let failed = Some(NamedFailure { class: "agent_open_failed", detail: "owner" });
+    let step = RefusedStartup { current: AgentStatus::Starting, next: AgentStatus::Failed, starts: true, debts: 0, logged: invalid, kept: invalid };
     let refuses = refuses_lineage(&step);
-    let other = refuses_lineage(&RefusedStartup { failure: Some(("agent_open_failed", true)), ..step });
-    let forgotten = refuses_lineage(&RefusedStartup { failure: Some(("agent_lineage_invalid", false)), ..step });
+    let other = refuses_lineage(&RefusedStartup { logged: failed, kept: failed, ..step });
+    let silent = refuses_lineage(&RefusedStartup { logged: None, ..step });
+    let forgotten = refuses_lineage(&RefusedStartup { kept: None, ..step });
+    let changed = refuses_lineage(&RefusedStartup { kept: failed, ..step });
+    let reworded = refuses_lineage(&RefusedStartup { kept: moved, ..step });
     let indebted = refuses_lineage(&RefusedStartup { debts: 1, ..step });
     let unnumbered = refuses_lineage(&RefusedStartup { starts: false, ..step });
-    assert(refuses && !other && !forgotten && !indebted && !unnumbered); // checks refused_startup_rule with publication_parents_client::only_a_failed_startup_refuses_its_lineage in publication_parents::only_a_failed_startup_refuses_its_lineage
+    assert(refuses && !other && !silent && !forgotten && !changed && !reworded && !indebted && !unnumbered); // checks refused_startup_rule with publication_parents_client::only_a_failed_startup_refuses_its_lineage in publication_parents::only_a_failed_startup_refuses_its_lineage
 }
 
 fn a_rejected_lineage_is_published_as_its_refusal() {

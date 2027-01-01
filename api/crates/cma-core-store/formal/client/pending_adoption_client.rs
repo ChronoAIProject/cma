@@ -141,4 +141,15 @@ fn both_rows_are_needed() {
     assert(both == Some((1u64, 2u64)) && workspace is None && worktree is None); // checks adoption_rows_rule with pending_adoption_client::both_rows_are_needed in pending_adoption::a_lineage_is_retained_only_with_every_parent_unchanged
 }
 
+fn an_opening_is_two_entries_in_one_order(from: AgentStatus, to: AgentStatus) {
+    use EventName::{ConversationOpened, Other, StatusChanged};
+    let nothing = published_events(&[]);
+    let opened = published_events(&[ConversationOpened, StatusChanged(from, to)]);
+    let reversed = published_events(&[StatusChanged(from, to), ConversationOpened]);
+    let alone = published_events(&[ConversationOpened]);
+    let longer = published_events(&[ConversationOpened, StatusChanged(from, to), Other]);
+    let foreign = published_events(&[ConversationOpened, Other]);
+    assert(nothing is Nothing && opened == PublishedEvents::Opened(from, to) && reversed is Other && alone is Other && longer is Other && foreign is Other); // checks adoption_events_rule with pending_adoption_client::an_opening_is_two_entries_in_one_order in pending_adoption::every_list_of_events_has_its_name
+}
+
 }

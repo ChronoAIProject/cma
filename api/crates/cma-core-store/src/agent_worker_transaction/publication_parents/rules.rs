@@ -23,6 +23,14 @@ pub enum WorkspaceOwner {
     Foreign,
 }
 
+/// A failure with everything that it says.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct NamedFailure<'a> {
+    pub class: &'a str,
+    pub detail: &'a str,
+}
+
 /// The publication of a startup that its parents refused.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
@@ -31,8 +39,10 @@ pub struct RefusedStartup<'a> {
     pub next: AgentStatus,
     pub starts: bool,
     pub debts: usize,
-    /// The class of the only log, and whether the Agent keeps the same failure.
-    pub failure: Option<(&'a str, bool)>,
+    /// The failure of the only log.
+    pub logged: Option<NamedFailure<'a>>,
+    /// The failure that the Agent keeps.
+    pub kept: Option<NamedFailure<'a>>,
 }
 
 /// The publications that may be rebuilt against newer parents.
@@ -49,12 +59,16 @@ pub struct RebuiltStep<'a> {
     pub restarts: bool,
 }
 
-// Rule — A lineage is refused only by the failure of a numbered startup without debt, whose only log names the invalid lineage that its Agent keeps.
+// Rule — A lineage is refused only by the failure of a numbered startup without debt, whose only log names the invalid lineage that its Agent keeps with the same class and detail.
 #[cfg_attr(verus_keep_ghost, verus_spec(refuses => ensures refused_startup_rule(step, refuses)))]
 pub fn refuses_lineage(step: &RefusedStartup<'_>) -> bool {
-    let named = match step.failure {
-        None => false,
-        Some((class, kept)) => class == "agent_lineage_invalid" && kept,
+    let named = match (step.logged, step.kept) {
+        (Some(logged), Some(kept)) => {
+            logged.class == "agent_lineage_invalid"
+                && kept.class == logged.class
+                && kept.detail == logged.detail
+        }
+        _ => false,
     };
     matches!(step.current, AgentStatus::Starting)
         && matches!(step.next, AgentStatus::Failed)

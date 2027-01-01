@@ -4,6 +4,7 @@ use super::retry_audit::{
     RetryAudits,
 };
 use crate::{
+    agent_capacity_recovery::source::rules::single_anchor,
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::{
         log_store::AgentLogs,
@@ -329,10 +330,10 @@ pub fn publication_operation(row: &Document, holder: &str, fence: u64) -> Option
 
 /// Borrow the only entry of a publication when it has the free form of a work step.
 #[doc(hidden)]
-// formal: blocked — Borrow the type and the step of a single historical entry. | Layer 2 log event with a JSON payload | Another number of entries and every other event give nothing. | publication_history::only_a_single_historical_entry_is_a_step
+// formal: core — Borrow the type and the step of a single historical entry. | Layer 2 log event with a JSON payload | Another number of entries and every other event give nothing. | agent_capacity_recovery::source::rules::single_anchor
 pub fn logged_step(logs: &[AgentLogKind]) -> Option<LoggedStep<'_>> {
-    match logs {
-        [AgentLogKind::Historical { payload, .. }] => Some(LoggedStep {
+    match single_anchor(logs)? {
+        AgentLogKind::Historical { payload, .. } => Some(LoggedStep {
             kind: payload["type"].as_str(),
             step: payload["step"].as_str(),
         }),

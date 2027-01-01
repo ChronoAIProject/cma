@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
         AgentWorkMutation, AgentWorkPublicationLineage, AgentWorkPublicationParents,
         PreparedAgentOpenContext, SandboxStoreError,
     },
-    Agent, AgentLogKind, Sandbox, Workspace, Worktree,
+    Agent, AgentLogKind, Sandbox, TypedFailure, Workspace, Worktree,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     agent_admission_errors::ApplyError,
+    agent_capacity_recovery::source::rules::single_anchor,
     agent_log_segments::transaction_scope::TransactionScope,
     guarded::{transition_with_fence_where, GuardedWriteError},
     sandbox_storage::signed,
@@ -35,7 +36,7 @@ use crate::{
 pub mod rules;
 use rules::{
     lease_settled, may_be_rebuilt, open_parents_unchanged, parent_is_newer, refuses_lineage,
-    workspace_owner, JudgedLineage, RebuiltStep, RefusedStartup, WorkspaceOwner,
+    workspace_owner, JudgedLineage, NamedFailure, RebuiltStep, RefusedStartup, WorkspaceOwner,
 };
 
 /// How the parents of a publication were found.
@@ -63,21 +64,27 @@ fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Project the only log of a refused startup and compare its failure with the Agent. | Layer 2 log entry | Decided by agent_worker_transaction::publication_parents::rules::refuses_lineage. | publication_parents::a_refused_lineage_is_held_below_its_parents
+// formal: core — Set the only log of a refused startup beside the failure that its Agent keeps. | Layer 2 log entry | Another number of logs and every other event name no failure. Also decided by agent_worker_transaction::publication_parents::rules::refuses_lineage. | agent_capacity_recovery::source::rules::single_anchor
 fn refused_startup<'a>(agent: &Agent, mutation: &'a AgentWorkMutation) -> RefusedStartup<'a> {
-    let failure = match mutation.agent_logs.as_slice() {
-        [AgentLogKind::InitialPreparationFailed { failure, .. }] => Some(failure),
+    let logged = single_anchor(&mutation.agent_logs).and_then(|entry| match entry {
+        AgentLogKind::InitialPreparationFailed { failure, .. } => Some(failure),
         _ => None,
-    };
+    });
     RefusedStartup {
         current: agent.status,
         next: mutation.agent.status,
         starts: numbered_publication(agent, mutation, MajorOpKind::StartAgent),
         debts: agent.work.cleanup_debt.len(),
-        failure: failure.map(|failure| {
-            let kept = mutation.agent.failure.as_ref() == Some(failure);
-            (failure.class.as_str(), kept)
-        }),
+        logged: logged.map(named_failure),
+        kept: mutation.agent.failure.as_ref().map(named_failure),
+    }
+}
+
+// formal: no decision — Borrow both texts of a failure.
+fn named_failure(failure: &TypedFailure) -> NamedFailure<'_> {
+    NamedFailure {
+        class: &failure.class,
+        detail: &failure.detail,
     }
 }
 

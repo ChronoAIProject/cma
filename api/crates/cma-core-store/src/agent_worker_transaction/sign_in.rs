@@ -2,6 +2,7 @@
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_admission_errors::ApplyError,
+    agent_capacity_recovery::source::rules::single_anchor,
     agent_worker_transaction::skill_result::rules::stored_parent,
     sandbox_storage::signed,
     work_lease_update::{with_fence, OWN_RUNTIME_VERSIONS},
@@ -17,7 +18,7 @@ use mongodb::{
 };
 
 pub mod rules;
-use rules::{reads_parent, written_parent};
+use rules::{reads_parent, sign_in_requested, written_parent, SignInEvent};
 
 /// The Sandbox as it is stored now, and the revision that it replaced.
 /// Both revisions are equal when only the fence was raised.
@@ -74,12 +75,13 @@ pub async fn apply(
     }
 }
 
-// formal: blocked — Recognise a publication whose only event is a sign-in request. | Layer 2 Agent event type | Every other event, and every other number of events, is no request. | sign_in_publication::only_a_single_sign_in_event_is_a_request
+// formal: core — Recognise a publication whose only event is a sign-in request. | Layer 2 Agent event type | Every other event has one common name. Also decided by agent_capacity_recovery::source::rules::single_anchor. | agent_worker_transaction::sign_in::rules::sign_in_requested
 fn requests_sign_in(mutation: &AgentWorkMutation) -> bool {
-    matches!(
-        mutation.agent_logs.as_slice(),
-        [AgentLogKind::SignInRequired { .. }]
-    )
+    let event = single_anchor(&mutation.agent_logs).map(|entry| match entry {
+        AgentLogKind::SignInRequired { .. } => SignInEvent::Required,
+        _ => SignInEvent::Other,
+    });
+    sign_in_requested(event)
 }
 
 // formal: blocked — Select the Sandbox at the revision that was read. | BSON document builder and Kit integer conversion | A revision above Int64 is a conflict. | sign_in_publication::a_sign_in_request_always_writes_the_sandbox

@@ -21,6 +21,16 @@ pub enum PublishedEvents {
     Other,
 }
 
+/// One log entry of a publication, as far as an opening asks for it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventName {
+    ConversationOpened,
+    /// The status before the change, and the status after it.
+    StatusChanged(AgentStatus, AgentStatus),
+    Other,
+}
+
 /// The operation lease of the stored Agent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
@@ -191,5 +201,22 @@ pub fn stored_rows<A, B>(workspace: Option<A>, worktree: Option<B>) -> Option<(A
     match (workspace, worktree) {
         (Some(workspace), Some(worktree)) => Some((workspace, worktree)),
         _ => None,
+    }
+}
+
+// Rule — An opening is exactly two entries in this order: the opened conversation and the change of the status. No entry reports nothing, and every other list is something else.
+#[cfg_attr(verus_keep_ghost, verus_spec(events => ensures adoption_events_rule(names@, events)))]
+pub fn published_events(names: &[EventName]) -> PublishedEvents {
+    if names.len() == 0 {
+        return PublishedEvents::Nothing;
+    }
+    if names.len() != 2 {
+        return PublishedEvents::Other;
+    }
+    match (names[0], names[1]) {
+        (EventName::ConversationOpened, EventName::StatusChanged(from, to)) => {
+            PublishedEvents::Opened(from, to)
+        }
+        _ => PublishedEvents::Other,
     }
 }

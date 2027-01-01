@@ -20,4 +20,16 @@ fn only_a_request_writes_an_unchanged_sandbox() {
     assert(changed == Some(8u64) && asked_changed == Some(8u64) && asked == Some(7u64) && quiet is None); // checks sign_in_write_rule with sign_in_client::only_a_request_writes_an_unchanged_sandbox in sign_in_publication::a_finished_start_writes_only_a_changed_sandbox
 }
 
+fn only_the_sign_in_event_requests_sign_in() {
+    let required = sign_in_requested(Some(SignInEvent::Required));
+    let other = sign_in_requested(Some(SignInEvent::Other));
+    let no_single_event = sign_in_requested(None);
+    assert(required && !other && !no_single_event); // checks sign_in_event_rule with sign_in_client::only_the_sign_in_event_requests_sign_in in sign_in_publication::only_a_single_sign_in_event_is_a_request
+}
+
+fn sign_in_event_is_exact(event: Option<SignInEvent>) {
+    let requested = sign_in_requested(event);
+    assert(requested <==> (event matches Some(SignInEvent::Required)));
+}
+
 }

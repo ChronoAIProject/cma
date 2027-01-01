@@ -95,4 +95,12 @@ pub open spec fn adoption_rows_rule<A, B>(workspace: Option<A>, worktree: Option
     }
 }
 
+pub open spec fn adoption_events_rule(names: Seq<EventName>, events: PublishedEvents) -> bool {
+    match events {
+        PublishedEvents::Nothing => names.len() == 0,
+        PublishedEvents::Opened(from, to) => names =~= seq![EventName::ConversationOpened, EventName::StatusChanged(from, to)],
+        PublishedEvents::Other => names.len() > 0 && !(names.len() == 2 && names[0] is ConversationOpened && names[1] is StatusChanged),
+    }
+}
+
 }

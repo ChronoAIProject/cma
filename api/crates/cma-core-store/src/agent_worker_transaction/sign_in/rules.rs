@@ -25,3 +25,17 @@ pub fn written_parent<S>(changed: Option<S>, stored: S, request: bool) -> Option
         }
     }
 }
+
+/// The kind of the only event of a publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInEvent {
+    Required,
+    Other,
+}
+
+// Rule — A publication requests sign-in when its one event is SignInRequired.
+#[cfg_attr(verus_keep_ghost, verus_spec(requested => ensures sign_in_event_rule(event, requested)))]
+pub fn sign_in_requested(event: Option<SignInEvent>) -> bool {
+    matches!(event, Some(SignInEvent::Required))
+}

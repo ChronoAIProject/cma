@@ -46,12 +46,21 @@ fn refused(class: &str) -> (Agent, AgentWorkMutation) {
     (agent, mutation)
 }
 
+const LINEAGE_INVALID: Option<NamedFailure<'static>> = Some(NamedFailure {
+    class: "agent_lineage_invalid",
+    detail: "fixture",
+});
+const OPEN_FAILED: Option<NamedFailure<'static>> = Some(NamedFailure {
+    class: "agent_open_failed",
+    detail: "fixture",
+});
 const REFUSED: RefusedStartup<'static> = RefusedStartup {
     current: AgentStatus::Starting,
     next: AgentStatus::Failed,
     starts: true,
     debts: 0,
-    failure: Some(("agent_lineage_invalid", true)),
+    logged: LINEAGE_INVALID,
+    kept: LINEAGE_INVALID,
 };
 
 #[test]
@@ -75,15 +84,27 @@ fn only_a_failed_startup_refuses_its_lineage() {
             ..REFUSED
         },
         RefusedStartup {
-            failure: None,
+            logged: None,
             ..REFUSED
         },
         RefusedStartup {
-            failure: Some(("agent_open_failed", true)),
+            logged: OPEN_FAILED,
+            kept: OPEN_FAILED,
             ..REFUSED
         },
         RefusedStartup {
-            failure: Some(("agent_lineage_invalid", false)),
+            kept: None,
+            ..REFUSED
+        },
+        RefusedStartup {
+            kept: OPEN_FAILED,
+            ..REFUSED
+        },
+        RefusedStartup {
+            kept: Some(NamedFailure {
+                class: "agent_lineage_invalid",
+                detail: "other",
+            }),
             ..REFUSED
         },
     ] {
@@ -334,9 +355,11 @@ async fn a_refused_lineage_is_held_below_its_parents() {
     };
     let mut forgotten = mutation.clone();
     forgotten.agent.failure = Some(failure("agent_open_failed"));
+    let mut reworded = mutation.clone();
+    reworded.agent.failure.as_mut().unwrap().detail = "other".into();
     let mut repeated = mutation.clone();
     repeated.agent_logs.extend(mutation.agent_logs.clone());
-    for mutation in [forgotten, repeated] {
+    for mutation in [forgotten, reworded, repeated] {
         let (answer, _) = fenced(HELD, (&agent, &tree), &mutation, lineage).await;
         assert_eq!(domain(answer), SandboxStoreError::Conflict);
     }
