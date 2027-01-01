@@ -1,0 +1,5 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -261,1 +261,1 @@
+-            Some(NoAccess),
++            None,
