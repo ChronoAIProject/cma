@@ -27,6 +27,7 @@ use std::{
 use tokio::time::Instant;
 
 /// Read these Agents with the access that each one gives.
+/// Return exactly one answer per Agent, in the order in which the Agents were supplied.
 pub type ReadSnapshots<S> = for<'a> fn(&'a S, &'a [AgentId]) -> BoxFuture<'a, Snapshots>;
 
 /// The rows of the store, and what the application still owns of a cohort.
@@ -231,10 +232,7 @@ async fn refresh_cohort<S: Sync>(
     let snapshots = (source.snapshots)(source.store, &ids)
         .await
         .map_err(unavailable)?;
-    if !complete_cohort(ids.len(), snapshots.len()) {
-        return Err(unavailable("incomplete observation cohort"));
-    }
-    let mut snapshots = by_agent(ids, snapshots);
+    let mut snapshots = by_agent(ids, snapshots)?;
     let mut answers = Vec::with_capacity(tokens.len());
     for token in tokens {
         let agent = token.agent_id.as_str();
@@ -267,12 +265,31 @@ async fn refresh_cohort<S: Sync>(
 
 type AccessAnswer = Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
-// formal: blocked — Name each answer of the access reader by its Agent. | Rust map and String | The first answer belongs to the first Agent, and so on. | observation_reads::a_refresh_answers_every_token
-fn by_agent(ids: Vec<AgentId>, snapshots: Vec<AccessAnswer>) -> BTreeMap<String, AccessAnswer> {
-    ids.into_iter()
-        .map(|id| id.to_string())
-        .zip(snapshots)
-        .collect()
+// formal: core — Pair exactly one answer to each requested Agent, and refuse a successful answer for a different or absent Agent. | Layer 2 access snapshot and Rust map | The callback's positional errors keep their original payloads. The requested and answered counts also agree by agent_observation_lease::observer::rules::complete_cohort. | agent_observation_lease::observer::rules::snapshot_answers_agent
+fn by_agent(
+    ids: Vec<AgentId>,
+    snapshots: Vec<AccessAnswer>,
+) -> Result<BTreeMap<String, AccessAnswer>, AgentReadError> {
+    if !complete_cohort(ids.len(), snapshots.len()) {
+        return Err(unavailable("incomplete observation cohort"));
+    }
+    let mut answers = BTreeMap::new();
+    for (id, snapshot) in ids.into_iter().zip(snapshots) {
+        let agent = snapshot.as_ref().map(|snapshot| {
+            snapshot
+                .lineage
+                .agent
+                .as_ref()
+                .map(|agent| agent.id.as_str())
+        });
+        if !snapshot_answers_agent(id.as_str(), agent.map_err(|_| ())) {
+            return Err(unavailable(
+                "observation snapshot does not name the requested Agent",
+            ));
+        }
+        answers.insert(id.to_string(), snapshot);
+    }
+    Ok(answers)
 }
 
 /// Read the Agents again just before their content is released.
@@ -321,7 +338,7 @@ pub async fn fresh_snapshots<S: Sync>(
     let snapshots = (source.snapshots)(source.store, &ids)
         .await
         .map_err(unavailable)?;
-    let mut snapshots = by_agent(ids, snapshots);
+    let mut snapshots = by_agent(ids, snapshots)?;
     if !cohort_admitted(
         (source.confirmed_member)(source.store),
         tokens.len(),

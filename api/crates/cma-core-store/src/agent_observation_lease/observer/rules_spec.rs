@@ -45,6 +45,10 @@ pub open spec fn reading_incarnation_rule(stored: Option<&str>, asked: &str, sam
     }
 }
 
+pub open spec fn reading_snapshot_agent_rule(asked: &str, answer: Result<Option<&str>, ()>, paired: bool) -> bool {
+    paired <==> (answer matches Ok(agent) ==> agent matches Some(id) && id@ == asked@)
+}
+
 pub open spec fn one_token(left: TokenFacts, right: TokenFacts) -> bool {
     &&& left.agent@ == right.agent@
     &&& left.created_at@ == right.created_at@

@@ -880,6 +880,52 @@ async fn every_asked_agent_is_answered() {
 }
 
 #[tokio::test]
+async fn only_answers_for_the_requested_agents_are_paired() {
+    let held = tokens(&["agt_1", "agt_2"]);
+    let answers: [(fn(&[AgentId]) -> Snapshots, &str); 4] = [
+        (|_| Ok(vec![]), "incomplete observation cohort"),
+        (
+            |ids| {
+                Ok(ids
+                    .iter()
+                    .chain(&ids[..1])
+                    .map(|id| Ok(snapshot(id, CREATED)))
+                    .collect())
+            },
+            "incomplete observation cohort",
+        ),
+        (
+            |ids| {
+                Ok(ids
+                    .iter()
+                    .rev()
+                    .map(|id| Ok(snapshot(id, CREATED)))
+                    .collect())
+            },
+            "observation snapshot does not name the requested Agent",
+        ),
+        (
+            |ids| {
+                let mut absent = snapshot(&ids[0], CREATED);
+                absent.lineage.agent = None;
+                Ok(vec![Ok(absent), Ok(snapshot(&ids[1], CREATED))])
+            },
+            "observation snapshot does not name the requested Agent",
+        ),
+    ];
+    for (snapshots, expected) in answers {
+        let world = || World {
+            rows: vec![row("agt_1", ROUND, 9000), row("agt_2", ROUND, 9000)],
+            snapshots,
+            ..World::default()
+        };
+        world().refresh(&held).await.refused(expected);
+        let released = world().release(&held).await;
+        assert_eq!(released.answer, Err(expected.to_owned()));
+    }
+}
+
+#[tokio::test]
 async fn a_refresh_answers_every_token() {
     let held = token(NEW, 3);
     let stored = CustodyFacts {
@@ -960,7 +1006,10 @@ async fn a_refresh_answers_every_token() {
     );
     let released = world().release(&asked).await;
     assert_eq!(released.asked, [["agt_2", "agt_1"]]);
-    assert_eq!(released.answer, Ok(vec![denied, "agt_1".to_owned()]));
+    assert_eq!(
+        released.answer,
+        Ok(vec![format!("access: {denied}"), "agt_1".to_owned()])
+    );
 
     // A process that is no member any more loses the whole cohort and writes nothing.
     let lost = World {

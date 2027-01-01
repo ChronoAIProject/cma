@@ -184,6 +184,16 @@ pub fn complete_cohort(asked: usize, answered: usize) -> bool {
     asked == answered
 }
 
+// Rule — Each successful snapshot must name the Agent that was requested. A reader error stays with its request.
+#[cfg_attr(verus_keep_ghost, verus_spec(paired => ensures reading_snapshot_agent_rule(asked, answer, paired)))]
+pub fn snapshot_answers_agent(asked: &str, answer: Result<Option<&str>, ()>) -> bool {
+    match answer {
+        Ok(Some(agent)) => agent == asked,
+        Ok(None) => false,
+        Err(()) => true,
+    }
+}
+
 /// The answer to one token of a refresh, with the milliseconds that its custody still lasts.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
