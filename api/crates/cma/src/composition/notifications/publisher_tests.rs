@@ -1,5 +1,10 @@
+use cma_core_store::notice_publication::AgentNoticeBefore;
 use cma_notifications::{rules::notification_schema, store::notification_indexes};
-use layer2_core::{account_deletion::subject_hash, sandbox::SandboxStatus, SubjectId};
+use layer2_core::{
+    account_deletion::subject_hash,
+    sandbox::{AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus},
+    SubjectId,
+};
 use mongodb::{
     bson::{doc, Document},
     Client,
@@ -144,6 +149,85 @@ async fn publisher_uses_the_exact_owner_and_cause_transaction() {
         .unwrap();
     session.commit_transaction().await.unwrap();
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 1);
+
+    let agent_owner = SubjectId::new("approval-owner");
+    let agent = crate::auth::test_resources::agent(
+        "approval-agent",
+        "worktree",
+        "workspace",
+        "sandbox",
+        agent_owner.as_str(),
+        AgentStatus::WaitingApproval,
+    );
+    let entry = |seq, kind| AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq,
+        appended_at: "2026-01-01T00:00:00Z".into(),
+        kind,
+    };
+    let request = |seq, id: &str| {
+        entry(
+            seq,
+            AgentLogKind::ApprovalRequested {
+                approval_id: id.into(),
+                action: None,
+                detail: None,
+                runtime_locator: None,
+            },
+        )
+    };
+    let new_entries = [
+        request(1, "reset"),
+        entry(2, AgentLogKind::TurnCompleted { turn_sequence: 1 }),
+        request(3, "z"),
+        request(4, "done"),
+        request(5, "a"),
+        request(6, "z"),
+        entry(
+            7,
+            AgentLogKind::ApprovalResolved {
+                approval_id: "done".into(),
+                decision: "approved".into(),
+            },
+        ),
+        request(8, "b"),
+    ];
+    session.start_transaction().await.unwrap();
+    publisher
+        .stage(
+            &mut session,
+            NoticePublication::AgentLogs {
+                before: AgentNoticeBefore {
+                    id: agent.id.clone(),
+                    owner: agent.owner.clone(),
+                    status: agent.status,
+                },
+                after: &agent,
+                new_entries: &new_entries,
+            },
+        )
+        .await
+        .unwrap();
+    for (request, ordinal) in [
+        ("a", Some(1)),
+        ("b", Some(2)),
+        ("z", Some(3)),
+        ("reset", None),
+        ("done", None),
+    ] {
+        let key = doc! { "_id": { "kind": "agent_approval_needed", "object": agent.id.as_str(), "cause": request } };
+        let actual = items
+            .find_one(key)
+            .session(&mut session)
+            .await
+            .unwrap()
+            .map(|item| {
+                assert_eq!(item.get_str("recipient").unwrap(), agent_owner.as_str());
+                item.get_i64("personal_number").unwrap()
+            });
+        assert_eq!(actual, ordinal);
+    }
+    session.abort_transaction().await.unwrap();
 
     db.drop().await.unwrap();
 }

@@ -1,0 +1,6 @@
+--- a/src/triggers/approval_publication.rs
++++ b/src/triggers/approval_publication.rs
+@@ -79,2 +79,3 @@
+     sort_entries(&mut selected);
++    selected.pop();
+     selected

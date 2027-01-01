@@ -2,6 +2,16 @@
 
 use crate::rules::valid_direct_subject;
 
+mod resource_copy;
+mod approval_publication;
+pub use approval_publication::{pending_publication_requests, ApprovalChange};
+#[cfg(verus_keep_ghost)]
+pub use approval_publication::pending_publication_prefix;
+pub use resource_copy::{
+    approval_copy_matches, approval_copy_owned, automatic_copy_source, sandbox_copy_snapshot,
+    AutomaticCopySource,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

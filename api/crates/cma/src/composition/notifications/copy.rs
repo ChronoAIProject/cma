@@ -1,19 +1,17 @@
 use cma_notifications::{
     service::NotificationLink,
     triggers::{
-        automatic_text_parts, plan_automatic_copy, AutomaticKind, DeletionPolicy, RetainedRuntime,
-        TextPart,
+        approval_copy_matches, approval_copy_owned, automatic_copy_source, automatic_text_parts,
+        plan_automatic_copy, sandbox_copy_snapshot, AutomaticCopySource, AutomaticKind,
+        DeletionPolicy, RetainedRuntime, TextPart,
     },
 };
-use layer2_core::{
-    sandbox::{AgentLogKind, SandboxStatus},
-    AgentId, SandboxId, SubjectId,
-};
+use layer2_core::{sandbox::AgentLogKind, AgentId, SandboxId, SubjectId};
 use mongodb::{bson::Bson, ClientSession};
 
 use crate::store::MongoSandboxStore;
 
-// formal: blocked — Render only the notice action available for the exact owner and retained cause. | MongoDB snapshot and Notifications rule | Read the supplied resource and pending approvals in the inbox session, then apply the typed copy and destination rules. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
+// formal: blocked — Render only the notice action available for the exact owner and retained cause. | MongoDB snapshot and Notifications rules | Use the original kind, subject and resource. For an owned live Agent pass every pending request and the typed cause. For a Sandbox pass its exact owner, status and retained version. Keep the original inbox session and read order. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
 pub(super) async fn automatic(
     stores: &MongoSandboxStore,
     subject: &SubjectId,
@@ -23,7 +21,8 @@ pub(super) async fn automatic(
     session: &mut ClientSession,
 ) -> mongodb::error::Result<Option<(String, Option<NotificationLink>)>> {
     let unavailable = |_| mongodb::error::Error::custom("notification resource is unavailable");
-    if kind == "agent_approval_needed" {
+    let source = automatic_copy_source(kind);
+    if source == AutomaticCopySource::Agent {
         let id = AgentId(object.to_owned());
         let Some(agent) = stores
             .notification_agent(&id, session)
@@ -32,20 +31,24 @@ pub(super) async fn automatic(
         else {
             return Ok(None);
         };
-        if &agent.owner != subject || agent.deleted_at.is_some() {
+        if !approval_copy_owned(
+            subject.as_str(),
+            Some((agent.owner.as_str(), agent.deleted_at.is_some())),
+        ) {
             return Ok(None);
         }
         let pending = stores
             .notification_approvals(&id, session)
             .await
             .map_err(unavailable)?;
-        let Some(cause) = cause.as_str() else {
-            return Ok(None);
-        };
-        if !pending.iter().any(|entry| {
-            matches!(&entry.kind,
-            AgentLogKind::ApprovalRequested { approval_id, .. } if approval_id == cause)
-        }) {
+        let requests = pending
+            .iter()
+            .map(|entry| match &entry.kind {
+                AgentLogKind::ApprovalRequested { approval_id, .. } => Some(approval_id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if !approval_copy_matches(cause.as_str(), &requests) {
             return Ok(None);
         }
         let name = agent
@@ -62,7 +65,7 @@ pub(super) async fn automatic(
         ));
     }
 
-    if kind == "credit_used_up" {
+    if source == AutomaticCopySource::Usage {
         return Ok(render(
             AutomaticKind::CreditUsedUp,
             "",
@@ -79,34 +82,23 @@ pub(super) async fn automatic(
     else {
         return Ok(None);
     };
-    if &sandbox.owner != subject {
-        return Ok(None);
-    }
-    let live = matches!(
-        sandbox.status,
-        SandboxStatus::Active | SandboxStatus::Paused
+    let snapshot = (
+        sandbox.owner.as_str(),
+        sandbox.status.as_str(),
+        sandbox
+            .retained_runtime_binding()
+            .map(|binding| binding.runtime_version.as_str()),
     );
-    let paused = sandbox.status == SandboxStatus::Paused;
-    let kind = match kind {
-        "sandbox_paused" if paused => AutomaticKind::SandboxPaused,
-        "sandbox_runtime_update_finished" if live => AutomaticKind::RuntimeUpdateFinished,
-        "sandbox_runtime_update_failed" if live => AutomaticKind::RuntimeUpdateFailed,
-        _ => return Ok(None),
-    };
-    let runtime = match (sandbox.retained_runtime_binding(), sandbox.status) {
-        (Some(binding), SandboxStatus::Active) => RetainedRuntime::Running {
-            version: &binding.runtime_version,
-        },
-        (Some(binding), SandboxStatus::Paused) => RetainedRuntime::Paused {
-            version: &binding.runtime_version,
-        },
-        _ => RetainedRuntime::Unavailable,
+    let Some((kind, runtime, destination)) =
+        sandbox_copy_snapshot(kind, subject.as_str(), id.as_str(), Some(snapshot))
+    else {
+        return Ok(None);
     };
     Ok(render(
         kind,
         &sandbox.name,
         runtime,
-        NotificationLink::Sandbox(id),
+        NotificationLink::Sandbox(SandboxId(destination.to_owned())),
     ))
 }
 
