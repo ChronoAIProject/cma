@@ -1,0 +1,9 @@
+--- a/src/binding_diagnostics.rs
++++ b/src/binding_diagnostics.rs
+@@ -87,5 +87,5 @@
+ pub fn binding_timing_outcome(deadline_elapsed: bool) -> Outcome {
+     if deadline_elapsed {
+-        Outcome::Deadline
++        Outcome::Cancelled
+     } else {
+         Outcome::Cancelled

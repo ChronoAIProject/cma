@@ -850,3 +850,5 @@ mod released_runtime_client;
 mod transport_authority_client;
 
 mod desktop_owner_client;
+
+mod binding_timing_client;

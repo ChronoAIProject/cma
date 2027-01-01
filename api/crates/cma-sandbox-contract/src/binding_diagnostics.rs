@@ -76,3 +76,18 @@ impl Outcome {
         }
     }
 }
+
+#[cfg(not(verus_keep_ghost))]
+mod scope;
+#[cfg(not(verus_keep_ghost))]
+pub use scope::{adapter, adapter_outcome, measure, scope};
+
+// Rule — An incomplete timing reports deadline only at or after its originally scoped deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_timing_outcome_rule(deadline_elapsed, result)))]
+pub fn binding_timing_outcome(deadline_elapsed: bool) -> Outcome {
+    if deadline_elapsed {
+        Outcome::Deadline
+    } else {
+        Outcome::Cancelled
+    }
+}

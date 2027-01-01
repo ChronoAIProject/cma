@@ -1466,3 +1466,8 @@ items = [
     "desktop_ownership::rules::DesktopPostState::Response",
     "desktop_ownership::rules::desktop_refusal_response",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original scoped diagnostic deadline and binding outcome observations."
+items = ["binding_diagnostics::scope", "binding_diagnostics::measure", "binding_diagnostics::adapter_outcome", "binding_diagnostics::adapter", "binding_diagnostics::binding_timing_outcome"]

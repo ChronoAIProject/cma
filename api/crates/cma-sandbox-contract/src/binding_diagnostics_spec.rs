@@ -31,4 +31,9 @@ pub open spec fn binding_outcome_name(outcome: Outcome, name: &str) -> bool {
     &&& (outcome is Cancelled) == (name@ == "cancelled"@)
 }
 
+
+pub open spec fn binding_timing_outcome_rule(deadline_elapsed: bool, result: Outcome) -> bool {
+    &&& deadline_elapsed ==> result is Deadline
+    &&& !deadline_elapsed ==> result is Cancelled
+}
 }

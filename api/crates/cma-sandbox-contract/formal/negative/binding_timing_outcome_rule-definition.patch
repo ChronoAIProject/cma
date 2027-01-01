@@ -1,0 +1,9 @@
+--- a/src/binding_diagnostics_spec.rs
++++ b/src/binding_diagnostics_spec.rs
+@@ -34,5 +34,5 @@
+ 
+ pub open spec fn binding_timing_outcome_rule(deadline_elapsed: bool, result: Outcome) -> bool {
+-    &&& deadline_elapsed ==> result is Deadline
++    &&& deadline_elapsed ==> true
+     &&& !deadline_elapsed ==> result is Cancelled
+ }
