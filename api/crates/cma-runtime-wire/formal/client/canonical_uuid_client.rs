@@ -1,4 +1,4 @@
-use cma_runtime_wire::canonical_uuid;
+use cma_runtime_wire::{canonical_uuid, canonical_uuid_rule};
 use cma_runtime_wire::runtime_ledger_collection_artifact::LedgerCollectionArtifactReferenceV1;
 
 verus! {
@@ -19,6 +19,7 @@ spec fn expected_uuid(bytes: Seq<u8>) -> bool {
 
 pub fn check_canonical_uuid(text: &str) {
     let admitted = canonical_uuid(text);
+    assert(admitted == canonical_uuid_rule(text.spec_bytes()));
     assert(admitted == expected_uuid(text.spec_bytes())); // checks canonical_uuid_rule with check_canonical_uuid in bounded_text::ledger_uuid_keeps_only_the_canonical_non_nil_form
 }
 

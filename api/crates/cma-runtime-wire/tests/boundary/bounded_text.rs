@@ -118,3 +118,21 @@ fn ledger_binding_byte_and_numeric_boundaries() {
         Err(LedgerBindingRefusal::InvalidEvidence)
     ));
 }
+
+#[test]
+fn public_uuid_validator_requires_the_original_non_nil_spelling() {
+    use cma_runtime_wire::canonical_uuid;
+
+    assert!(canonical_uuid("00000000-0000-0000-0000-00000000000a"));
+    assert!(canonical_uuid("10000000-0000-0000-0000-000000000000"));
+    for invalid in [
+        "00000000-0000-0000-0000-000000000000",
+        "00000000-0000-0000-0000-00000000000A",
+        "0000000000000000000000000000000a",
+        "00000000-0000-0000-0000-00000000000a ",
+        "00000000_0000-0000-0000-00000000000a",
+        "00000000-0000-0000-0000-0000000000é",
+    ] {
+        assert!(!canonical_uuid(invalid), "{invalid}");
+    }
+}

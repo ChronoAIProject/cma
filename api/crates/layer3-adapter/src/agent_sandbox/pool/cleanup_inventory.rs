@@ -1,5 +1,11 @@
 use std::collections::BTreeSet;
 
+use cma_sandbox_adapter::{
+    cleanup_member_owned, direct_pod_absence_version, direct_pod_disposition,
+    inventory_identity_count_allowed, inventory_page_progress, inventory_page_token,
+    inventory_page_version, DirectPodDisposition,
+    NativeOwnerReference, ObservedCleanupMember, DIRECT_POD_ABSENCE_FALLBACK,
+};
 use kube::{
     api::{DynamicObject, ListParams},
     Api, ResourceExt,
@@ -9,7 +15,7 @@ use crate::HomeVolumeAttachment;
 
 use super::{
     api_error, association::owners, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
-    NativePoolMember, Result, API_VERSION,
+    NativePoolMember, Result,
 };
 
 impl AgentSandboxPools {
@@ -40,21 +46,28 @@ impl AgentSandboxPools {
         captured_uid: Option<&str>,
     ) -> Result<Option<String>> {
         let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
-            return Ok(Some("absent-get".into()));
+            return Ok(Some(DIRECT_POD_ABSENCE_FALLBACK.into()));
         };
-        if pod.namespace().as_deref() != Some(&self.config.namespace) {
-            return Err(rejected("native Pod is outside its namespace"));
+        let owner_uids: Vec<_> = owners(&pod)
+            .iter()
+            .map(|owner| owner.uid.as_str())
+            .collect();
+        match direct_pod_disposition(
+            pod.metadata.namespace.as_deref(),
+            &self.config.namespace,
+            pod.metadata.uid.as_deref(),
+            captured_uid,
+            &owner_uids,
+            member_uid,
+        ) {
+            DirectPodDisposition::OutsideNamespace => {
+                Err(rejected("native Pod is outside its namespace"))
+            }
+            DirectPodDisposition::Captured | DirectPodDisposition::MemberOwned => Ok(None),
+            DirectPodDisposition::Unrelated => Ok(Some(
+                direct_pod_absence_version(pod.metadata.resource_version.as_deref()).to_owned(),
+            )),
         }
-        let present = captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
-            || owners(&pod).iter().any(|owner| owner.uid == member_uid);
-        if present {
-            return Ok(None);
-        }
-        Ok(Some(
-            pod.resource_version()
-                .filter(|v| !v.is_empty() && v != "0")
-                .unwrap_or_else(|| "absent-get".into()),
-        ))
     }
 
     pub(in crate::agent_sandbox) async fn member_successor_pod(
@@ -66,17 +79,29 @@ impl AgentSandboxPools {
         let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
             return Err(unavailable("Revive successor Pod is absent"));
         };
-        if pod.namespace().as_deref() != Some(&self.config.namespace) {
-            return Err(rejected("native Pod is outside its namespace"));
+        let owner_uids: Vec<_> = owners(&pod)
+            .iter()
+            .map(|owner| owner.uid.as_str())
+            .collect();
+        match direct_pod_disposition(
+            pod.metadata.namespace.as_deref(),
+            &self.config.namespace,
+            pod.metadata.uid.as_deref(),
+            Some(predecessor_uid),
+            &owner_uids,
+            member_uid,
+        ) {
+            DirectPodDisposition::OutsideNamespace => {
+                Err(rejected("native Pod is outside its namespace"))
+            }
+            DirectPodDisposition::Captured => {
+                Err(unavailable("Revive predecessor Pod remains present"))
+            }
+            DirectPodDisposition::Unrelated => Err(unavailable("Revive successor Pod is absent")),
+            DirectPodDisposition::MemberOwned => pod
+                .try_parse()
+                .map_err(|_| rejected("Revive successor Pod is invalid")),
         }
-        if pod.metadata.uid.as_deref() == Some(predecessor_uid) {
-            return Err(unavailable("Revive predecessor Pod remains present"));
-        }
-        if !owners(&pod).iter().any(|owner| owner.uid == member_uid) {
-            return Err(unavailable("Revive successor Pod is absent"));
-        }
-        pod.try_parse()
-            .map_err(|_| rejected("Revive successor Pod is invalid"))
     }
 
     pub(in crate::agent_sandbox) async fn prove_retirement_volumes_absent(
@@ -123,33 +148,28 @@ impl AgentSandboxPools {
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        let owners = member
-            .metadata
-            .owner_references
-            .as_deref()
-            .unwrap_or_default();
-        if member.namespace().as_deref() != Some(&self.config.namespace)
-            || member.types.as_ref().is_none_or(|kind| {
-                kind.api_version != "agents.x-k8s.io/v1beta1" || kind.kind != "Sandbox"
+        let observed_owners: Vec<_> = owners(member)
+            .iter()
+            .map(|owner| NativeOwnerReference {
+                api_version: &owner.api_version,
+                kind: &owner.kind,
+                uid: &owner.uid,
+                name: &owner.name,
+                controller: owner.controller,
             })
-            || member
-                .uid()
-                .as_deref()
-                .is_none_or(|uid| !super::super::model::dns_label(uid))
-            || member
-                .resource_version()
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || !super::super::model::dns_label(&member.name_any())
-            || owners.len() != 1
-            || !owners.iter().all(|owner| {
-                owner.api_version == API_VERSION
-                    && owner.kind == "SandboxClaim"
-                    && owner.uid == claim.uid
-                    && owner.name == claim.name
-                    && owner.controller == Some(true)
-            })
-        {
+            .collect();
+        let observed = ObservedCleanupMember {
+            namespace: member.metadata.namespace.as_deref(),
+            resource: member
+                .types
+                .as_ref()
+                .map(|kind| (kind.api_version.as_str(), kind.kind.as_str())),
+            name: &member.name_any(),
+            uid: member.metadata.uid.as_deref(),
+            resource_version: member.metadata.resource_version.as_deref(),
+            owners: &observed_owners,
+        };
+        if !cleanup_member_owned(observed, &self.config.namespace, &claim.name, &claim.uid) {
             return Err(rejected("native cleanup member has another owner"));
         }
         Ok(())
@@ -234,7 +254,7 @@ where
 #[derive(Clone, Default)]
 pub(super) struct PageCursor {
     cursor: Option<String>,
-    cursors: BTreeSet<String>,
+    cursors: Vec<String>,
     identities: BTreeSet<String>,
     version: Option<String>,
     pages: usize,
@@ -255,18 +275,12 @@ impl PageCursor {
         // Validate on a temporary checkpoint so an invalid later page cannot
         // partially advance identity, continuation or snapshot authority.
         let mut next = self.clone();
-        let observed = page
-            .metadata
-            .resource_version
-            .as_ref()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| unavailable("native cleanup inventory has no version"))?;
-        if next.version.as_ref().is_some_and(|v| v != observed) {
-            return Err(unavailable(
-                "native cleanup inventory changed between pages",
-            ));
-        }
-        next.version = Some(observed.clone());
+        let observed = inventory_page_version(
+            next.version.as_deref(),
+            page.metadata.resource_version.as_deref(),
+        )
+        .map_err(|reason| unavailable(reason.message()))?;
+        next.version = Some(observed.to_owned());
         for object in &page.items {
             if !next.identities.insert(
                 object
@@ -276,23 +290,20 @@ impl PageCursor {
             ) {
                 return Err(rejected("native cleanup inventory repeats an identity"));
             }
-            if next.identities.len() > 10_000 {
+            if !inventory_identity_count_allowed(next.identities.len()) {
                 return Err(unavailable("native cleanup inventory exceeds its bound"));
             }
         }
         next.pages += 1;
-        next.cursor = page.metadata.continue_.clone().filter(|v| !v.is_empty());
-        if let Some(cursor) = &next.cursor {
-            if cursor.len() > 16_384 || !next.cursors.insert(cursor.clone()) {
-                return Err(unavailable("native cleanup inventory did not advance"));
-            }
-            if next.pages >= 100 {
-                return Err(unavailable(
-                    "native cleanup inventory exceeds its page bound",
-                ));
-            }
+        let cursor = inventory_page_token(page.metadata.continue_.as_deref())
+            .map_err(|reason| unavailable(reason.message()))?;
+        if let Some(cursor) = cursor {
+            inventory_page_progress(&next.cursors, cursor, next.pages)
+                .map_err(|reason| unavailable(reason.message()))?;
+            next.cursors.push(cursor.to_owned());
         }
-        let complete = next.cursor.is_none();
+        let complete = cursor.is_none();
+        next.cursor = cursor.map(str::to_owned);
         *self = next;
         Ok(complete)
     }

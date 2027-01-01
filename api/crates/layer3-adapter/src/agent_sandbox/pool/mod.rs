@@ -61,6 +61,7 @@ use crate::{HomeVolumePolicy, Result};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use control::NativePoolControl;
 pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
+pub(crate) use home_origin::{native_home_storage_reference, validate_native_home_origin};
 pub use management::NativePoolConfiguration;
 pub use model::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,

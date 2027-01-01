@@ -1,3 +1,6 @@
+mod records;
+pub use records::{HomeVolumeAttachment, HomeVolumeAuthority, HomeVolumeReceipt};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -17,12 +20,15 @@ use crate::{AdapterError, Result};
 
 /// Opaque configured provider scope, captured before any physical allocation.
 /// Its digest never exposes provider endpoints or credentials to domain storage.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(transparent))]
 pub struct HomeVolumeScope(String);
 
 impl HomeVolumeScope {
-    // formal: no decision — Borrow the stored provider scope identifier.
+    // Rule — Borrow the complete stored provider scope text.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures volume_scope_view(self, result)))]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -55,8 +61,10 @@ impl HomeVolumeScope {
 }
 
 /// Legacy serialized policies omit the mode, preserving their hashes and routing.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum HomeVolumeMode {
     #[default]
     LegacySnapshot,
@@ -69,16 +77,18 @@ impl HomeVolumeMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeVolumePolicy {
-    #[serde(default, skip_serializing_if = "HomeVolumeMode::is_legacy")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "HomeVolumeMode::is_legacy"))]
     pub mode: HomeVolumeMode,
     pub storage_class: String,
     pub capacity_gib: u32,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "String::is_empty"))]
     pub template_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "String::is_empty"))]
     pub template_generation: String,
 }
 
@@ -127,15 +137,17 @@ impl HomeVolumePolicy {
 }
 
 /// Must be recorded before allocation. A retry keeps the same identity and policy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeVolumeRequest {
     pub volume_id: String,
     pub sandbox_id: String,
     pub policy: HomeVolumePolicy,
     /// Recorded before allocation; absent historical requests belong to the
     /// original local store, never whichever provider is the current default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub scope: Option<HomeVolumeScope>,
 }
 

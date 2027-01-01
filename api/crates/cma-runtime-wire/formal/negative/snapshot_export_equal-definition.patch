@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality_spec.rs
++++ b/src/home_snapshot_equality_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn snapshot_export_equal(left: &HomeSnapshotExportReceipt, right: &HomeSnapshotExportReceipt) -> bool {
+-    &&& left.archive_bytes == right.archive_bytes
++    &&& left.archive_bytes >= right.archive_bytes
+     &&& left.request_sha256@ == right.request_sha256@

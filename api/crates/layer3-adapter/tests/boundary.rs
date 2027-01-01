@@ -2,6 +2,8 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
 #[path = "boundary/prompt_permission.rs"]
 mod prompt_permission;
 #[path = "boundary/sandbox_contract_compatibility.rs"]
