@@ -1,7 +1,7 @@
 use cma_core_store::agent_commands::worker_writes::rules::{
-    claims_observed_interrupt, interrupt_batch, kept_back, lease_write, message_order_held,
-    next_claimable, parent_fence, selects_observed, BatchRefusal, ClaimChange, CommandPosition, LeaseWrite, ParentFence,
-    QueuedRow,
+    claims_observed_interrupt, inline_interrupt_rule, interrupt_batch, kept_back, lease_write,
+    message_order_held, next_claimable, one_answer, parent_fence, selects_observed, BatchRefusal,
+    ClaimChange, CommandPosition, LeaseWrite, ParentFence, QueuedRow,
 };
 use vstd::prelude::*;
 
@@ -69,5 +69,18 @@ verus! {
         let lane = interrupt_batch(Some(1), Some(0), audited);
         let missing = interrupt_batch(None, Some(1), true);
         assert(lane == Err::<(), BatchRefusal>(BatchRefusal::Conflict) && missing == Err::<(), BatchRefusal>(BatchRefusal::Conflict) && (observed.is_ok() <==> command == 1 && audited) && (observed == Err::<(), BatchRefusal>(BatchRefusal::Corrupt) <==> command == 1 && !audited)); // checks interrupt_batch_rule with worker_writes_client::a_batch_needs_both_rows_before_its_audit in worker_writes::a_batch_needs_both_rows_before_its_audit
+    }
+
+    /// The same inputs have one answer.
+    proof fn claims_observed_interrupt_has_one_answer<'a, Command, Same: Fn(&'a Command, &'a Command) -> bool>(
+        current: &'a Command, observed: &'a Command, same: Same, interrupt: bool, expired: bool, one: bool, other: bool,
+    )
+        requires
+            one_answer(same),
+            inline_interrupt_rule(current, observed, same, interrupt, expired, one),
+            inline_interrupt_rule(current, observed, same, interrupt, expired, other),
+        ensures
+            one == other,
+    {
     }
 }

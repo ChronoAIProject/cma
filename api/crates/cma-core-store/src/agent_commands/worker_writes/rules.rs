@@ -63,7 +63,7 @@ pub fn selects_observed(
 
 // Rule — An inline claim takes only the unchanged Interrupt that its dispatcher observed, before its queue deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a Command, right: &'a Command| #[trigger] same.requires((left, right)),
+    requires one_answer(same),
     ensures inline_interrupt_rule(current, observed, same, interrupt, expired, result),
 ))]
 pub fn claims_observed_interrupt<'a, Command, Same: Fn(&'a Command, &'a Command) -> bool>(

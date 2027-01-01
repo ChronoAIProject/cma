@@ -18,8 +18,8 @@ pub struct Proposal<'a, Agent, Logs> {
 // Rule — Under durable ownership, only the exact derived retirement of the latest turn may proceed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        forall |left: &'a Agent, right: &'a Agent| #[trigger] same_agent.requires((left, right)),
-        forall |left: &'a Logs, right: &'a Logs| #[trigger] same_logs.requires((left, right)),
+        one_answer(same_agent),
+        one_answer(same_logs),
     ensures ended_interrupt_proposal(owned, latest_turn, operation_turn, proposed, expected, same_agent, same_logs, result),
 ))]
 pub fn accepts_proposal<
@@ -102,7 +102,7 @@ pub struct DispatchAuthority<Value> {
 
 // Rule — The audit names the same dispatch, Agent, authority, kind and Sandbox at no later command revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a Value, right: &'a Value| #[trigger] same.requires((left, right)),
+    requires one_answer(same),
     ensures ended_interrupt_audit(audit, command, same, result),
 ))]
 pub fn audit_matches<'a, Value, Same: Fn(&'a Value, &'a Value) -> bool>(
@@ -201,7 +201,7 @@ pub fn target_ended(
 
 // Rule — The lane still holds the command's own lease, or neither holds one.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a Lease, right: &'a Lease| #[trigger] same.requires((left, right)),
+    requires one_answer(same),
     ensures ended_interrupt_lease(lane, command, same, result),
 ))]
 pub fn keeps_lease<'a, Lease, Same: Fn(&'a Lease, &'a Lease) -> bool>(

@@ -1,6 +1,6 @@
 --- a/src/agent_commands/ended_interrupt/rules_spec.rs
 +++ b/src/agent_commands/ended_interrupt/rules_spec.rs
-@@ -73,3 +73,3 @@
+@@ -82,3 +82,3 @@
              StopTarget::Guarded(target) => guarded == Some(target),
 -            StopTarget::Unproven => guarded.is_none() && retained.is_some(),
 +            StopTarget::Unproven => guarded.is_none(),

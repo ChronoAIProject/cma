@@ -1,4 +1,13 @@
 verus! {
+    /// The comparison can be asked for every ordered pair and has at most one answer for it.
+    #[verifier::prophetic]
+    pub open spec fn one_answer<'a, Value, Same: Fn(&'a Value, &'a Value) -> bool>(same: Same) -> bool {
+        &&& forall |left: &'a Value, right: &'a Value| #[trigger] same.requires((left, right))
+        &&& forall |left: &'a Value, right: &'a Value, first: bool, second: bool|
+            #[trigger] same.ensures((left, right), first) && #[trigger] same.ensures((left, right), second)
+                ==> first == second
+    }
+
     #[verifier::prophetic]
     pub open spec fn ended_interrupt_proposal<
         'a, Agent, Logs, SameAgent: Fn(&'a Agent, &'a Agent) -> bool, SameLogs: Fn(&'a Logs, &'a Logs) -> bool,

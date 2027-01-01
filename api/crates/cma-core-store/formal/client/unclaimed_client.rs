@@ -1,5 +1,6 @@
 use cma_core_store::agent_commands::unclaimed::rules::{
-    refusal_writes, retains_refusal_identity, revive_owns_command,
+    one_receipt_answer, refusal_writes, retains_refusal_identity, revive_owns_command,
+    unclaimed_refusal_identity,
 };
 use vstd::prelude::*;
 
@@ -40,5 +41,18 @@ verus! {
     pub fn release_is_last_and_the_parent_is_first() {
         let plan = refusal_writes();
         assert(plan@[0] is FenceParent && plan@[1] is WriteCommand && plan@[2] is ReleaseBudget); // checks unclaimed_refusal_write_order with unclaimed_client::release_is_last_and_the_parent_is_first in unclaimed::parent_and_command_must_succeed_before_release
+    }
+
+    /// The same inputs have one answer.
+    proof fn retains_refusal_identity_has_one_answer<'a, Receipt, MatchReceipt: Fn(&'a Receipt, &'a Receipt) -> bool>(
+        observed: &'a Receipt, expected: &'a Receipt, observed_key: &str, expected_key: &str, same_receipt: MatchReceipt, one: bool, other: bool,
+    )
+        requires
+            one_receipt_answer(observed, expected, same_receipt),
+            unclaimed_refusal_identity(observed, expected, observed_key, expected_key, same_receipt, one),
+            unclaimed_refusal_identity(observed, expected, observed_key, expected_key, same_receipt, other),
+        ensures
+            one == other,
+    {
     }
 }

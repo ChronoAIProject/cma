@@ -1,6 +1,6 @@
 --- a/src/agent_commands/worker_writes/rules_spec.rs
 +++ b/src/agent_commands/worker_writes/rules_spec.rs
-@@ -56,3 +56,3 @@
+@@ -65,3 +65,3 @@
              ParentFence::Find => agent && matched.is_some() && matched != Some(1u64) && parent.is_none(),
 -            ParentFence::Lost => agent && matched.is_some() && matched != Some(1u64) && parent == Some(true),
 +            ParentFence::Lost => agent && matched.is_some(),

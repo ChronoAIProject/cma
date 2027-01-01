@@ -1,6 +1,6 @@
 --- a/src/agent_commands/ended_interrupt/rules_spec.rs
 +++ b/src/agent_commands/ended_interrupt/rules_spec.rs
-@@ -96,3 +96,3 @@
+@@ -105,3 +105,3 @@
          } else {
 -            result == (lane.is_none() && command.is_none())
 +            result ==> (lane.is_none() && command.is_none())

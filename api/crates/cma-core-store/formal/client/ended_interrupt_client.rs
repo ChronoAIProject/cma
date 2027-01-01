@@ -1,5 +1,6 @@
 use cma_core_store::agent_commands::ended_interrupt::rules::{
-    accepts_proposal, audit_matches, keeps_lease, retirement, retires_command, sole_row,
+    accepts_proposal, audit_matches, ended_interrupt_audit, ended_interrupt_lease,
+    ended_interrupt_proposal, keeps_lease, one_answer, retirement, retires_command, sole_row,
     stop_target, target_ended, DispatchAuthority, DispatchPosition, Proposal, ResponseState,
     Retirement, RowRefusal, StopCommand, StopTarget, TurnEnd,
 };
@@ -96,5 +97,45 @@ verus! {
         if let Some(next) = observed {
             assert(next.expected_revision < next.revision);
         }
+    }
+
+    /// The same inputs have one answer.
+    proof fn accepts_proposal_has_one_answer<'a, Agent, Logs, SameAgent: Fn(&'a Agent, &'a Agent) -> bool, SameLogs: Fn(&'a Logs, &'a Logs) -> bool>(
+        owned: bool, latest_turn: Option<u64>, operation_turn: u64, proposed: Proposal<'a, Agent, Logs>, expected: Proposal<'a, Agent, Logs>, same_agent: SameAgent, same_logs: SameLogs, one: bool, other: bool,
+    )
+        requires
+            one_answer(same_agent),
+            one_answer(same_logs),
+            ended_interrupt_proposal(owned, latest_turn, operation_turn, proposed, expected, same_agent, same_logs, one),
+            ended_interrupt_proposal(owned, latest_turn, operation_turn, proposed, expected, same_agent, same_logs, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn audit_matches_has_one_answer<'a, Value, Same: Fn(&'a Value, &'a Value) -> bool>(
+        audit: &'a DispatchAuthority<Value>, command: &'a DispatchAuthority<Value>, same: Same, one: bool, other: bool,
+    )
+        requires
+            one_answer(same),
+            ended_interrupt_audit(audit, command, same, one),
+            ended_interrupt_audit(audit, command, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn keeps_lease_has_one_answer<'a, Lease, Same: Fn(&'a Lease, &'a Lease) -> bool>(
+        lane: Option<&'a Lease>, command: Option<&'a Lease>, same: Same, one: bool, other: bool,
+    )
+        requires
+            one_answer(same),
+            ended_interrupt_lease(lane, command, same, one),
+            ended_interrupt_lease(lane, command, same, other),
+        ensures
+            one == other,
+    {
     }
 }

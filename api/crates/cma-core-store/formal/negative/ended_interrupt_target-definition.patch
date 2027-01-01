@@ -1,6 +1,6 @@
 --- a/src/agent_commands/ended_interrupt/rules_spec.rs
 +++ b/src/agent_commands/ended_interrupt/rules_spec.rs
-@@ -86,3 +86,3 @@
+@@ -95,3 +95,3 @@
              && ran.generation == operation.generation && ran.sequence < operation.sequence;
 -        result <==> (bound_agent@ == agent@ && settled_alike && earlier_here)
 +        result ==> (bound_agent@ == agent@ && settled_alike && earlier_here)
