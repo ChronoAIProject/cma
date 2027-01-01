@@ -137,9 +137,10 @@ async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_auth
 async fn original_home_delete_refuses_foreign_scope_or_invalid_operation_before_io() {
     let fixture = serve(Vec::new()).await;
     let original = original(&fixture.store);
-    let mut foreign = original.clone();
-    foreign.provider_scope = crate::HomeVolumeScope::from_authority("direct-pvc", &["foreign"])
-        .unwrap();
+    let mut foreign = serde_json::to_value(&original).unwrap();
+    foreign["provider_scope"] =
+        json!(crate::HomeVolumeScope::from_authority("direct-pvc", &["foreign"]).unwrap());
+    let foreign: HomeProvisionReceipt = serde_json::from_value(foreign).unwrap();
     foreign.validate().unwrap();
     for (pin, operation_id) in [(&original, " leading-space"), (&foreign, "delete-original-home")] {
         assert!(matches!(

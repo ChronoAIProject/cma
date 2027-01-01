@@ -5,7 +5,7 @@ use cma_sandbox_adapter::provider_reclaimer::{
     BatchSandboxReclaimer as Reclaimer,
 };
 use crate::{
-    AdapterError, RuntimeAllocationAbsence, RuntimeFinalityReceipt, RuntimeHandle,
+    RuntimeAllocationAbsence, RuntimeFinalityReceipt, RuntimeHandle,
     RuntimeProvisionReceipt,
 };
 
