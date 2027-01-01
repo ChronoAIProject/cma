@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules_spec.rs
++++ b/src/home_backups/retention_rules_spec.rs
+@@ -27,3 +27,3 @@
+     if id@ == incoming_id@ {
+-        target == Ok(HomeBackupRetentionTarget::Incoming)
++        target is Ok
+     } else {

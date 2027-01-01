@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -164,3 +164,3 @@
+     }
+-    Some(owner_end + 1)
++    Some(owner_end)
+ }

@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. deletion_id validates the requested ID. delete_admission and deletion_revision decide the new-delete path. deletion_owner_read reserves the extra lookup for NotFound. delete_outcome and lost_delete distinguish an applied delete, replay and a missing receipt.
+    // formal: core — Check the deletion request and store outcomes with deletion_id, delete_admission, deletion_owner_read, required_tombstone, deletion_revision, delete_outcome and lost_delete. | rules::document_effects::deletion_owner_read
     pub async fn delete(
         &self,
         caller: &Caller,

@@ -1,0 +1,5 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -86,1 +86,1 @@
+-        ProcStatusField::Threads => proc_count(value, tokens.len() > 1),
++        ProcStatusField::Resident => proc_count(value, tokens.len() > 1),

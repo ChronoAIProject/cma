@@ -1,0 +1,7 @@
+--- a/src/segment_source_points/rules_spec.rs
++++ b/src/segment_source_points/rules_spec.rs
+@@ -7,3 +7,3 @@
+             PointPage::Read { first, last } => legal && after < through
+-                && first as int == after as int + 1 && first <= last
++                && after as int <= first as int <= after as int + 1 && first <= last
+                 && last <= through && last as int <= after as int + limit as int

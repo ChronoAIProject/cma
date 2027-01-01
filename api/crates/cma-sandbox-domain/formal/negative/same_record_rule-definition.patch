@@ -1,0 +1,7 @@
+--- a/src/mutation_guard_spec.rs
++++ b/src/mutation_guard_spec.rs
+@@ -23,3 +23,3 @@
+     match (left, right) {
+-        (Some(left), Some(right)) => equal.ensures((left, right), same),
++        (Some(left), Some(right)) => same || equal.ensures((left, right), same),
+         (None, None) => same,

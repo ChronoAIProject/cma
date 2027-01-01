@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -314,3 +314,3 @@
+         runtime,
+-        max_seconds: 2,
++        max_seconds: 3,
+     }

@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -346,1 +346,1 @@
+-        Some(entry) => Ok(entry),
++        Some(_) => Err(EntryRefusal::Duplicate),

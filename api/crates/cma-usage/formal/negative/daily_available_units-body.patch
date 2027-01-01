@@ -1,0 +1,7 @@
+--- a/src/budget/daily_budget.rs
++++ b/src/budget/daily_budget.rs
+@@ -48,3 +48,3 @@
+     } else {
+-        Ok(policy.owner_day_limit - charged)
++        Ok(policy.owner_day_limit - ledger.spent)
+     }

@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/evidence_rules.rs
++++ b/src/retirement_archive/evidence_rules.rs
+@@ -41,5 +41,5 @@
+         record: "record",
+         lifecycle: "lifecycle",
+-        gate: "retirement_archive",
++        gate: "retirement_archive_verified",
+     }
+ }

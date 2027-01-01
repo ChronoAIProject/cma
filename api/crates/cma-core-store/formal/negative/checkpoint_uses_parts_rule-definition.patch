@@ -1,0 +1,7 @@
+--- a/src/checkpoint_part_layout_spec.rs
++++ b/src/checkpoint_part_layout_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn checkpoint_uses_parts_rule(size: u64, parts: bool) -> bool {
+-    parts == (size > PART_BYTES)
++    parts ==> size > PART_BYTES
+ }

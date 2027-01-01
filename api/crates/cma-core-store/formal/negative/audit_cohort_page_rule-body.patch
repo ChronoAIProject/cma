@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -48,1 +48,1 @@
+-        limit: MAX_ROWS + 1,
++        limit: MAX_ROWS,

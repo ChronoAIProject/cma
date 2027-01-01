@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -387,3 +387,3 @@
+             TitleMutationData::Automatic { source, .. } => *selected == *source,
+-            TitleMutationData::User { .. } => *selected == *user,
++            TitleMutationData::User { .. } => true,
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan_spec.rs
+@@ -38,3 +38,3 @@
+     match result {
+-        ParkRetryRead::Missing => submitted.is_none() && receipt.is_none(),
++        ParkRetryRead::Missing => submitted.is_some() || receipt.is_none(),
+         ParkRetryRead::Display(observed) => submitted.is_none() && receipt == Some(*observed),

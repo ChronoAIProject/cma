@@ -1,0 +1,6 @@
+--- a/src/mutation_guard_spec.rs
++++ b/src/mutation_guard_spec.rs
+@@ -70,3 +70,2 @@
+         &&& same_record_rule(captured.runtime, current.runtime, same_runtime, true)
+-        &&& same_record_rule(captured.background_checkpoint, current.background_checkpoint, same_checkpoint, true)
+     } else {

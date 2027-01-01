@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -40,3 +40,3 @@
+     match status {
+-        AgentStatus::Starting | AgentStatus::Restarting => ToolOpenRead::Pending,
++        AgentStatus::Starting => ToolOpenRead::Pending,
+         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {

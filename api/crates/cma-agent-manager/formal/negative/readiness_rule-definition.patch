@@ -1,0 +1,5 @@
+--- a/src/health_spec.rs
++++ b/src/health_spec.rs
+@@ -34,1 +34,1 @@
+-        None => !dependency_failure && execution_available,
++        None => execution_available,

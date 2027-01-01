@@ -1,0 +1,6 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -14,3 +14,2 @@
+             &&& plan.replacement == next
+-            &&& plan.next as int == if next == u64::MAX { next as int } else { next as int + 1 }
+         },

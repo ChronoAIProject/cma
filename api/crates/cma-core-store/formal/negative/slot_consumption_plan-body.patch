@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -148,3 +148,3 @@
+         holder: ("holder", incumbent.holder.as_str()),
+-        fence: ("fence", incumbent.fence),
++        fence: ("fence", 0),
+     }

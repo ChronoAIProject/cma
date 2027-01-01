@@ -2,4 +2,4 @@
 +++ b/src/resource_execution_protocol/identity.rs
 @@ -170,1 +170,1 @@
 -            Self::Release { release } => &release.receiver,
-+            Self::Release { .. } => panic!("receiver absent"),
++            Self::Release { .. } => { static OTHER: Option<ReceiverKey> = None; OTHER.as_ref().expect("receiver absent") }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence_rules/rules_spec.rs
++++ b/src/agent_log_segments/evidence_rules/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        valid <==> {
++        valid ==> {
+             &&& 1 <= tool.turn < tool.start <= through <= 9_007_199_254_740_991

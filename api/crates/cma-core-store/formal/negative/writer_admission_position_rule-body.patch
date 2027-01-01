@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules.rs
++++ b/src/agent_log_segments/writer_admission_rules.rs
+@@ -111,3 +111,3 @@
+ pub fn signed_admission_position(revision: u64, sequence: u64) -> Option<(i64, i64)> {
+-    if revision > i64::MAX as u64 || sequence > i64::MAX as u64 {
++    if revision >= i64::MAX as u64 || sequence > i64::MAX as u64 {
+         return None;

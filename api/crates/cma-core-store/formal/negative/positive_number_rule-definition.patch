@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Some(number) => value is Some && value->Some_0 > 0 && number as int == value->Some_0 as int,
+-        None => value is None || value->Some_0 <= 0,
++        None => true,
+     }

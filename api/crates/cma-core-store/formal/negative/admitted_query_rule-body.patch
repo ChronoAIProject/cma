@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -128,3 +128,3 @@
+         phase: ("op_lease.phase", ["executing", "fencing_rollback"]),
+-        retry: ("op_retry_at_ms", "$op_retry_at_ms", "$lte"),
++        retry: ("op_retry_at_ms", "$op_retry_at_ms", "$lt"),
+     }

@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/receipt_binding_spec.rs
++++ b/src/agent_capacity_recovery/receipt_binding_spec.rs
+@@ -9,3 +9,4 @@
+ ) -> bool {
+-    result == ((incarnation@, publication_key@) == (expected_incarnation@, expected_key@))
++    if result { incarnation@ == expected_incarnation@ }
++    else { (incarnation@, publication_key@) != (expected_incarnation@, expected_key@) }
+ }

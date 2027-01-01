@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -31,3 +31,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(persisted) => result == Ok(status@ == persisted@),
++                    Ok(persisted) => result is Ok,
+                 },

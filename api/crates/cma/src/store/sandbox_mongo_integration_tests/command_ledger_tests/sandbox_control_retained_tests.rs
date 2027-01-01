@@ -205,6 +205,74 @@ async fn pause_and_revive(owner_limit: Option<u16>) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retained_reuse_blocks_quiescence_on_the_callers_session() {
+    use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
+    use layer2_core::sandbox::{store::SandboxStoreError, SandboxLifecycleBlocker};
+
+    let (client, name) = database("control_same_session_reuse").await;
+    let current = sandbox("sbx_same_session");
+    let db = client.database(&name);
+    db.create_collection("bridge_allocations").await.unwrap();
+    let core = CoreStore::new(db.clone());
+    let allocations = db.collection::<Document>("bridge_allocations");
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    allocations
+        .insert_one(doc! {
+            "_id": "retained-setup",
+            "record": { "placement": { "target": { "sandbox_id": current.id.as_str() } } },
+            "channel_reuse": { "phase": "preparing" },
+        })
+        .session(&mut session)
+        .await
+        .unwrap();
+
+    allocations
+        .insert_one(doc! {
+            "_id": "foreign-setup",
+            "record": { "placement": { "target": { "sandbox_id": "sbx_foreign" } } },
+            "channel_reuse": { "phase": "preparing" },
+        })
+        .session(&mut session)
+        .await
+        .unwrap();
+
+    let mut next = current.clone();
+    for status in [SandboxStatus::Pausing, SandboxStatus::Rotating] {
+        next.status = status;
+        assert!(matches!(
+            core.require_legacy_reuse_quiescence(&current, &next, &mut session)
+                .await,
+            Err(ApplyError::Domain(SandboxStoreError::LifecycleBusy {
+                status: SandboxStatus::Active,
+                reason: SandboxLifecycleBlocker::WorkInProgress,
+            }))
+        ));
+    }
+    next.status = SandboxStatus::Active;
+    core.require_legacy_reuse_quiescence(&current, &next, &mut session)
+        .await
+        .unwrap();
+
+    allocations
+        .update_one(
+            doc! { "_id": "retained-setup" },
+            doc! { "$set": { "channel_reuse.phase": "ready" } },
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    next.status = SandboxStatus::Pausing;
+    core.require_legacy_reuse_quiescence(&current, &next, &mut session)
+        .await
+        .unwrap();
+
+    session.abort_transaction().await.unwrap();
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn durable_pause_rejects_pending_reuse_before_parking_any_agent() {
     let (client, name) = database("control_legacy_setup").await;
     let store = open(&client, &name).await;

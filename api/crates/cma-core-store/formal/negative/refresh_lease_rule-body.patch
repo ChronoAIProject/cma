@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -145,5 +145,5 @@
+         phase: held.phase,
+         fence: held.fence,
+-        originating_fence: held.origin,
++        originating_fence: held.fence,
+         member: held.owner,
+         deadline_at_ms: held.deadline_ms,

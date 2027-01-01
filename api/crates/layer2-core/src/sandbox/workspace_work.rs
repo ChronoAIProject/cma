@@ -61,18 +61,17 @@ impl WorkspaceWorkState {
         now: &str,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        let (fence, next_fence) =
-            match ordinary_write(self.next_fence, holder.trim().is_empty(), now, &expires_at) {
-                OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),
-                OrdinaryWrite::InvalidLease => {
-                    return Err(SandboxModelError::invalid_value("workspace.work.lease"))
-                }
-                OrdinaryWrite::Exhausted => {
-                    return Err(SandboxModelError::invalid_value(
-                        "workspace.work.next_fence",
-                    ))
-                }
-            };
+        let (fence, next_fence) = match ordinary_write(self.next_fence, &holder, now, &expires_at) {
+            OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),
+            OrdinaryWrite::InvalidLease => {
+                return Err(SandboxModelError::invalid_value("workspace.work.lease"))
+            }
+            OrdinaryWrite::Exhausted => {
+                return Err(SandboxModelError::invalid_value(
+                    "workspace.work.next_fence",
+                ))
+            }
+        };
         self.next_fence = next_fence;
         self.lease = Some(WorkspaceWorkLease {
             holder,

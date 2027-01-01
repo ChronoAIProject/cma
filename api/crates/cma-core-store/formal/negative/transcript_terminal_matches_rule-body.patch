@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header.rs
++++ b/src/agent_log_segments/transcript_materialize/header.rs
+@@ -92,3 +92,3 @@
+         (Ending::Completed, Ending::Completed) => source_completed,
+-        (Ending::Completed, Ending::Failed { .. }) => source_completed && lost_frames > 0,
++        (Ending::Completed, Ending::Failed { .. }) => source_completed,
+         (

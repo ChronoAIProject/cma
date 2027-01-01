@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2697,3 +2697,3 @@
+     }
+-    Some(first.saturating_add(longest))
++    Some(asked[asked.len() - 1].saturating_add(longest))
+ }

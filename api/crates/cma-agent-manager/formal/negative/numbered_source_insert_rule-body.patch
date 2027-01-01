@@ -1,0 +1,6 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -70,2 +70,3 @@
+         assert(numbered_source_insert_rule(before, number, entry.1, parts@));
+     }
++    parts.clear();

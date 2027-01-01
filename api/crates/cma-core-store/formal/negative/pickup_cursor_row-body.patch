@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules.rs
++++ b/src/agent_commands/pickup/rules.rs
+@@ -26,3 +26,3 @@
+ pub fn writes_cursor(emitted: usize, limit: u16) -> bool {
+-    limit != 0 && emitted == limit as usize - 1
++    limit != 0 && emitted == limit as usize
+ }

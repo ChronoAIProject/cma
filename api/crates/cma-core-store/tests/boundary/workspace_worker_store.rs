@@ -1,6 +1,5 @@
 use cma_core_store::workspace_worker_store::{
-    due_lease_filter, lease_fences, numbered_lease_documents, numbered_lease_projection,
-    LeaseFences,
+    due_lease_filter, lease_fences, numbered_lease_documents, numbered_lease_lookup, LeaseFences,
 };
 use mongodb::bson::doc;
 
@@ -26,7 +25,8 @@ fn workspace_lease_fence_uses_the_exact_signed_predecessor() {
 #[test]
 fn workspace_numbered_lease_projection_binds_the_prior_fence_and_server_time() {
     let binding = doc! {"$eq": ["$op_lease.op_id", "$workspace_operation_claim.op_id"]};
-    let actual = numbered_lease_projection(binding, lease_fences(12).unwrap());
+    let (filter, actual) = numbered_lease_lookup("wsp_fixture", binding, lease_fences(12).unwrap());
+    assert_eq!(filter, doc! {"_id": "wsp_fixture"});
     let expected = doc! {
         "op_lease": 1,
         "workspace_operation_claim": 1,

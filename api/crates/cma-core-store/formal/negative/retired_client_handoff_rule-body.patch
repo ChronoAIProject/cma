@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn handoff_retired_client(owned_retired: Option<bool>, has_reaper: bool) -> bool {
+-    matches!(owned_retired, Some(true)) && has_reaper
++    matches!(owned_retired, Some(_)) && has_reaper
+ }

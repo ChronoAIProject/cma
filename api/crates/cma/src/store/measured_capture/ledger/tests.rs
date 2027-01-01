@@ -225,22 +225,30 @@ async fn measured_batches_are_immutable_and_corrections_are_idempotent_across_cl
             .await,
         Err(MetricsError::NotFound)
     ));
-    database
-        .collection::<Document>("sandboxes")
-        .insert_one(doc! {"_id":&scope.sandbox_id, "owner":"owner-b"})
-        .await
-        .unwrap();
-    assert!(matches!(
-        reporting
-            .usage_receipt(&owner, &scope.sandbox_id, query)
-            .await,
-        Err(MetricsError::NotFound)
-    ));
-    database
-        .collection::<Document>("sandboxes")
-        .delete_one(doc! {"_id":&scope.sandbox_id})
-        .await
-        .unwrap();
+    // Without a live row the retained owner decides, as above. A live row must name that owner.
+    let sandboxes = database.collection::<Document>("sandboxes");
+    for (live, retained) in [
+        (doc! {"_id":&scope.sandbox_id, "owner":"owner-a"}, true),
+        (doc! {"_id":&scope.sandbox_id, "owner":"owner-b"}, false),
+        (doc! {"_id":&scope.sandbox_id, "owner":7}, false),
+        (doc! {"_id":&scope.sandbox_id}, false),
+    ] {
+        sandboxes.insert_one(live).await.unwrap();
+        for principal in [&owner, &admin] {
+            let result = reporting
+                .usage_receipt(principal, &scope.sandbox_id, query)
+                .await;
+            if retained {
+                assert_eq!(result.unwrap().unwrap().evidence_id, second.evidence_id());
+            } else {
+                assert!(matches!(result, Err(MetricsError::NotFound)));
+            }
+        }
+        sandboxes
+            .delete_one(doc! {"_id":&scope.sandbox_id})
+            .await
+            .unwrap();
+    }
     assert_eq!(
         a.rows
             .find_one(doc! {"_id":first.evidence_id()})

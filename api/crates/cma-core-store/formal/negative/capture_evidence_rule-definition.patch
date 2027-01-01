@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules_spec.rs
++++ b/src/segment_response_advance/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn capture_evidence_rule(checked_history: Option<bool>) -> bool {
+-        checked_history == Some(true)
++        checked_history != Some(false)
+     }

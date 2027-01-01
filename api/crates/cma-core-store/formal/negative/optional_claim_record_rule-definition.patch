@@ -1,0 +1,7 @@
+--- a/src/agent_commands/claim_query_rules_spec.rs
++++ b/src/agent_commands/claim_query_rules_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        Ok(None) => observed is Missing,
++        Ok(None) => observed is Missing || observed is Malformed,
+         Ok(Some(record)) => observed matches JoinedRecord::Document(original) && original == record,

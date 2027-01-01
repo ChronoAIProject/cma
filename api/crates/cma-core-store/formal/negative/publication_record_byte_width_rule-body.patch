@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -105,3 +105,2 @@
+         && agent.len() <= 512
+-        && !key.is_empty()
+         && key.len() <= 512

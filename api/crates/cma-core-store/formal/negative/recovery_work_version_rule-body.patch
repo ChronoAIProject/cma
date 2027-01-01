@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators.rs
+@@ -9,3 +9,3 @@
+ pub fn recovery_work_version_matches(version: Option<i32>) -> bool {
+-    version == Some(1)
++    version == Some(1) || version == Some(2)
+ }

@@ -1,0 +1,9 @@
+--- a/src/agent_tool_admission.rs
++++ b/src/agent_tool_admission.rs
+@@ -23,5 +23,5 @@
+ ) -> bool {
+     managed
+         && agent_tool_lineage_current(lineage)
+-        && agent_tool_runtime_current(stored_runtime, requested_runtime, generation)
++        && agent_tool_runtime_current(stored_runtime, stored_runtime, generation)
+ }

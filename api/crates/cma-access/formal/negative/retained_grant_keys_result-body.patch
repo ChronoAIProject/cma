@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -856,5 +856,3 @@
+     };
+-    if keys.actor_subject.is_some()
+-        || !matches!(keys.share_id, Some(share) if share == family.share_id.as_str())
+-    {
++    if !matches!(keys.share_id, Some(share) if share == family.share_id.as_str()) {
+         return Err(ExecutionError::Corrupt);

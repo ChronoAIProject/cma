@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -388,1 +388,1 @@
+-    previous.checked_add(1)
++    previous.checked_add(0)

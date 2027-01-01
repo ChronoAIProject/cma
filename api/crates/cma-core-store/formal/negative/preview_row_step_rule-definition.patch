@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules_spec.rs
++++ b/src/agent_log_segments/preview_budget/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn preview_row_step_rule(remaining: usize, found: bool) -> usize {
+-    if found { (remaining as int - 1) as usize } else { 0 }
++    if found { remaining } else { 0 }
+ }

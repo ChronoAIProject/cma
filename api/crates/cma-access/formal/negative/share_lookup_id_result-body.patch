@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -302,3 +302,6 @@
+         | ShareChange::SetMode { share_id, .. }
+-        | ShareChange::Revoke { share_id } => share_id.as_str(),
++        | ShareChange::Revoke { share_id } => {
++            let _ = share_id;
++            proposed_id
++        },
+     }

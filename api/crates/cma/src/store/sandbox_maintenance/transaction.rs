@@ -330,6 +330,7 @@ async fn prepare(
         } => (expected_revision, *sandbox, event),
     };
     if store
+        .core()
         .legacy_reuse_blocks_quiescence(&current, &sandbox, session)
         .await
         .map_err(ApplyError::Driver)?

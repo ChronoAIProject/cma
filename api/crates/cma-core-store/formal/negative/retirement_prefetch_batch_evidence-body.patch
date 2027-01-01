@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -68,5 +68,5 @@
+     match agents {
+         Some(agents) => Ok(agents),
+-        None => Err(MissingEvidence::Agents),
++        None => Err(MissingEvidence::AgentId),
+     }
+ }

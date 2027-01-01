@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,5 +150,5 @@
+ ) -> ScopeShareHeader {
+     if !active_shares_allowed(shares.len()) {
+-        return ScopeShareHeader::Capacity;
++        return ScopeShareHeader::Valid;
+     }
+     let Some(revision) = policy_revision else {

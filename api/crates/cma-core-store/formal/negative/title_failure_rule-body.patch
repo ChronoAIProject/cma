@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -214,3 +214,3 @@
+         StoreFailure::InvalidPage => TitleFailure::InvalidPage,
+-        StoreFailure::Corrupt => TitleFailure::Corrupt,
++        StoreFailure::Corrupt => TitleFailure::Unavailable,
+         StoreFailure::Other => TitleFailure::Unavailable,

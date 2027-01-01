@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    matches!(status, AgentStatus::Starting) && ready_at.is_none() && conversation.is_none()
++    matches!(status, AgentStatus::Starting) && ready_at.is_none()
+ }

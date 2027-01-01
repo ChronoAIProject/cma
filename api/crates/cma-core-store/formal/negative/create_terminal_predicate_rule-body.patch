@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -174,3 +174,3 @@
+             ("$record.status", failed),
+-            ("$op_lease.phase", "fencing_rollback"),
++            ("$op_lease.phase", "executing"),
+         ],

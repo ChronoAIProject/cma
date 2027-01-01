@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -328,1 +328,1 @@
+-    if stored_version == proposed_version {
++    if stored_version <= proposed_version {

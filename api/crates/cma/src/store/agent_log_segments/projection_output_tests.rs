@@ -1,4 +1,10 @@
+use super::super::{read_evidence, EvidenceRecord, Head};
 use super::*;
+use cma_core_store::agent_log_segments::projection_output::document;
+use layer2_core::sandbox::agent_output_index::{
+    AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
+};
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
 use std::collections::BTreeMap;
 
 fn start() -> (Head, Option<AgentTurnOutputIndex>) {

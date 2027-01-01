@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -148,3 +148,3 @@
+             && (match result {
+-                Some(kept) => kept@ == id@ && shard == Some(actual as u64),
++                Some(kept) => kept@ == id@,
+                 None => shard != Some(actual as u64),

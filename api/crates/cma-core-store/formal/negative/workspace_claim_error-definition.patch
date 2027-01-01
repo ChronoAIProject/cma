@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn workspace_claim_error<E>(transient: bool, reported: E, result: Result<(), E>) -> bool {
+-    result == (if transient { Ok(()) } else { Err(reported) })
++    result.is_ok() || result == Err(reported)
+ }

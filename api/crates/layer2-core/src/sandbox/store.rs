@@ -88,6 +88,7 @@ pub use agent_admission::{
 mod agent_conversation;
 mod agent_conversation_capacity;
 pub use agent_conversation_capacity::AgentConversationCapacitySettlement;
+pub mod open_send_rules;
 mod stale_turn_settlement;
 pub use stale_turn_settlement::StaleTurnSettlement;
 mod agent_message_checkpoint;
@@ -95,6 +96,7 @@ mod agent_reopen;
 pub use agent_conversation::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
 };
+pub(in crate::sandbox) use agent_message_checkpoint::conversation_position;
 pub use agent_message_checkpoint::{AgentMessageCheckpoint, AgentMessageSnapshot};
 pub use agent_reopen::{AgentReopenGuard, OwnerRestartOutputFence, ReopenRefusalFence};
 mod agent_lifecycle;

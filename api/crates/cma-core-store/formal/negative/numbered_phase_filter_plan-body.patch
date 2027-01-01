@@ -1,0 +1,9 @@
+--- a/src/work_schema/numbered_phase/rules.rs
++++ b/src/work_schema/numbered_phase/rules.rs
+@@ -85,5 +85,5 @@
+         runtime_generation,
+         attempt,
+-        require_lease: facts.require_lease,
++        require_lease: false,
+     })
+ }

@@ -428,7 +428,7 @@ async fn seed_predecessor_park(
     command: &AdmittedAgentCommand,
     reason: &str,
 ) -> Document {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     let marker = doc! {
         "version": 1_i32,
@@ -464,7 +464,7 @@ async fn discovered(store: &MongoSandboxStore, command: &AdmittedAgentCommand) -
 }
 
 async fn retry_after_missing_lane(store: &MongoSandboxStore, command: &AdmittedAgentCommand) {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     let id = &command.receipt.envelope.command_id;
     let lane = store

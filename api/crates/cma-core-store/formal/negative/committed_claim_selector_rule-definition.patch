@@ -1,0 +1,9 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -160,5 +160,5 @@
+         &&& (result.schema_path@, result.schema) == ("document_schema_version"@, 1)
+         &&& (result.owner_path@, result.claim_id@) == ("claim_id"@, claim_id@)
+-        &&& (result.outcome_path@, result.outcome_type@) == ("outcome"@, "binData"@)
++        &&& result.outcome_path@ == "outcome"@
+     }
+ 

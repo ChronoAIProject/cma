@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -24,3 +24,3 @@
+         let old_record = version == ObservedVersion::Missing && stored_fields == Some(3);
+-        &&& ((shape is Exclusive) <==> (known && exclusive))
++        &&& ((shape is Exclusive) ==> (known && exclusive))
+         &&& ((shape is Legacy) <==> (!exclusive && (known || old_record)))

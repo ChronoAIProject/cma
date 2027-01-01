@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "imports": [
+    {
+      "caller": "cma_documents",
+      "caller_kind": "lib",
+      "alias": "cma_conversation_domain",
+      "package": "cma-conversation-domain",
+      "version": "0.1.0",
+      "library": "cma_conversation_domain",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_documents",
+      "caller_kind": "lib",
+      "alias": "cma_conversation_types",
+      "package": "cma-conversation-types",
+      "version": "0.1.0",
+      "library": "cma_conversation_types",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_documents",
+      "caller_kind": "lib",
+      "alias": "cma_types",
+      "package": "cma-types",
+      "version": "0.1.0",
+      "library": "cma_types",
+      "crate_types": ["lib"],
+      "features": []
+    }
+  ]
+}

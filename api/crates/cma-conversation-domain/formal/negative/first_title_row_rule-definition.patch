@@ -1,0 +1,7 @@
+--- a/src/title_fold_spec.rs
++++ b/src/title_fold_spec.rs
+@@ -101,3 +101,3 @@
+     };
+-    &&& forall |i: int| 0 <= i < end ==> !title_start_after(#[trigger] events[i], setup_turn)
++    &&& forall |i: int| 0 <= i < end - 1 ==> !title_start_after(#[trigger] events[i], setup_turn)
+     &&& result.is_some() ==> 0 <= end < events.len() && title_start_after(events[end], setup_turn)

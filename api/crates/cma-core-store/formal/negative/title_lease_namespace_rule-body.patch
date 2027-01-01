@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -330,3 +330,3 @@
+         TitleLeaseNamespace::Regeneration {
+-            parent: REGENERATION_LEASE,
++            parent: "title_lease",
+         }

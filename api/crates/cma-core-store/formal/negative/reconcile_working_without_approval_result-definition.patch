@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -159,3 +159,3 @@
+ ) -> bool {
+-    !result <==> !working || policy == ReconcileApprovalPolicy::Malformed
++    !result ==> !working || policy == ReconcileApprovalPolicy::Malformed
+         || policy == (ReconcileApprovalPolicy::Policy { approval_present: true })

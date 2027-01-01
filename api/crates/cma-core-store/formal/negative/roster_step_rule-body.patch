@@ -1,0 +1,9 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -120,5 +120,5 @@
+         RosterStep::Complete
+     } else if revive_agent_slot_available(rows, page_size) {
+-        RosterStep::Conflict
++        RosterStep::ReadNext
+     } else {
+         RosterStep::ReadNext

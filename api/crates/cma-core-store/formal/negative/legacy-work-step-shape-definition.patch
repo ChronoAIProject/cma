@@ -1,0 +1,7 @@
+--- a/src/work_schema/legacy_work_step/rules_spec.rs
++++ b/src/work_schema/legacy_work_step/rules_spec.rs
+@@ -33,3 +33,3 @@
+         } else {
+-            valid <==> fields == 1 && exists |found: int| 0 <= found < historical_unit_tags().len()
++            valid ==> fields == 1 && exists |found: int| 0 <= found < historical_unit_tags().len()
+                 && #[trigger] historical_unit_tags()[found]@ == kind@

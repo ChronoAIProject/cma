@@ -1,0 +1,7 @@
+--- a/src/conversation_pending_approvals/rules_spec.rs
++++ b/src/conversation_pending_approvals/rules_spec.rs
+@@ -13,3 +13,3 @@
+             Projection::Complete(entries) => pending == Some(entries),
+-            Projection::ReadPrefix(through) => pending.is_none() && through == last,
++            Projection::ReadPrefix(through) => pending.is_none() && through <= last,
+         }

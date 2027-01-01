@@ -14,7 +14,7 @@ use serde_json::json;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
-fn sandbox(id: &str) -> Sandbox {
+pub(super) fn sandbox(id: &str) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId("owner".into()),

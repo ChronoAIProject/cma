@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -4,3 +4,3 @@
+     let remaining = max as int - 1 - proof_reads as int;
+-    result as int == if remaining > 0 { remaining } else { 0 }
++    result as int <= if remaining > 0 { remaining } else { 0 }
+ }

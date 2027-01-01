@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -478,3 +478,3 @@
+             title: Some(value),
+-            source: Some("user"),
++            source: Some("generated"),
+             set_at: Some(created_at),

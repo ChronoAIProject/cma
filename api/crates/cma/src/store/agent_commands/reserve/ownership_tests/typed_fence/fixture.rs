@@ -259,8 +259,9 @@ impl Fixture {
 async fn targeted_interrupt_persists_recheck_disposition() {
     use super::{discovered, pair, retry_after_missing_lane, seed_predecessor_park};
     use crate::store::agent_commands::reconcile_park::{
-        assert_stale_predecessor_park_is_fenced, Reason, FIELD,
+        assert_stale_predecessor_park_is_fenced, Reason,
     };
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     use layer2_core::sandbox::{
         agent_io::{
             AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandFailureCode,
@@ -449,9 +450,8 @@ pub(super) async fn assert_corrupt_predecessor_is_parked(
     fields: Document,
 ) {
     use super::{discovered, seed_predecessor_park};
-    use crate::store::agent_commands::reconcile_park::{
-        assert_stale_predecessor_park_is_fenced, FIELD,
-    };
+    use crate::store::agent_commands::reconcile_park::assert_stale_predecessor_park_is_fenced;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     use layer2_core::sandbox::agent_io::{
         AgentCommandStore, AgentCommandWorkerStore, CommandLedgerError,
     };

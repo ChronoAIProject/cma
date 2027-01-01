@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement_claim_spec.rs
++++ b/src/agent_capacity_recovery/settlement_claim_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_claim_terminal_rule(phase: ResultPhase, terminal: bool) -> bool {
+-    terminal == !(phase is Admitted || phase is Attaching)
++    if terminal { !(phase is Admitted || phase is Attaching) } else { !(phase is Completed) }
+ }

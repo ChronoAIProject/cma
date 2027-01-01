@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn compatibility_page_size(limit: u16, result: bool) -> bool {
+-    result == (1 <= limit <= 200)
++    result ==> (1 <= limit <= 200)
+ }

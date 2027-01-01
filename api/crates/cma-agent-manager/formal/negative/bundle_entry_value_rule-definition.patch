@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -310,1 +310,1 @@
+-        Ok(entry) => !(kind is Unsupported) && previous is None && parsed == Some(entry),
++        Ok(_) => !(kind is Unsupported) && previous is None && parsed is Some,

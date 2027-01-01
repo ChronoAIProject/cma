@@ -1,0 +1,8 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -465,2 +465,3 @@
+-    (result is RenewMember) <==> remaining_ns <= minimum_ns
+-        && (!contained || active_episode == Some(false))
++    (remaining_ns == minimum_ns && result is ReadPlacement)
++        || ((result is RenewMember) <==> remaining_ns <= minimum_ns
++        && (!contained || active_episode == Some(false)))

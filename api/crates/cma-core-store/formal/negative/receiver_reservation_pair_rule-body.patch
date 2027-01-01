@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -390,3 +390,3 @@
+     let rollback = rollback()?;
+-    Ok((executing, rollback))
++    Ok((rollback, executing))
+ }

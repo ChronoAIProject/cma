@@ -1,0 +1,6 @@
+--- a/src/budget/stored_receipt.rs
++++ b/src/budget/stored_receipt.rs
+@@ -40,3 +40,2 @@
+         || !digest(receipt.digest)
+-        || receipt.owner != parent.owner
+         || receipt.agent != parent.agent

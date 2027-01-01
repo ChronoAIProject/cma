@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -97,3 +97,2 @@
+             &&& reserved is Some ==> reserved->0 > 0
+-            &&& predecessor is Some && reserved is Some ==> predecessor->0 < reserved->0
+         }

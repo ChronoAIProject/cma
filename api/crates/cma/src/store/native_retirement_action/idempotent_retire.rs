@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cma_core_store::operation_claims::folded_retirement::{FoldedClaim, FoldedClaimOutcome};
 use layer2_core::sandbox::store::{DirectRetireWithClaim, RetireOutcomeEncoder, SandboxStoreError};
 use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, OperationClaim, SandboxId, SubjectId};
@@ -9,23 +10,13 @@ use layer2_core::{DeterministicKeyTree, OperationClaim, SandboxId, SubjectId};
 use super::transaction::{RetirementAttemptError, RetirementTransactionStart};
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::sandbox_mongo::MongoSandboxStore;
-use crate::store::sandbox_transactions::atomic_retire::claim_fold::{
-    confirm_folded_claim_commit, FoldedClaim, FoldedClaimOutcome,
-};
+use crate::store::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 use crate::store::sandbox_transactions::atomic_retire::{
     seal_in_transaction_with_claim, seal_in_transaction_with_sandbox,
 };
 use crate::store::sandbox_transactions::ApplyError;
 
-#[derive(Debug)]
-pub(super) struct OperationClaimCollision(pub(super) mongodb::error::Error);
-
-pub(in crate::store) fn operation_claim_collision(error: mongodb::error::Error) -> ApplyError {
-    ApplyError::Driver(mongodb::error::Error::custom(OperationClaimCollision(
-        error,
-    )))
-}
+type FoldedRetirement = FoldedClaimOutcome<RetirementOutcome>;
 
 fn seal_in_transaction_with_sandbox_boxed<'a, 's>(
     store: &'a MongoSandboxStore,
@@ -56,7 +47,7 @@ struct ClaimAttemptParams {
 fn run_retire_with_claim_attempt_boxed<'a>(
     params: &'a ClaimAttemptParams,
     tx: &'a mut mongodb::ClientSession,
-) -> futures_util::future::BoxFuture<'a, Result<FoldedClaimOutcome, RetirementAttemptError>> {
+) -> futures_util::future::BoxFuture<'a, Result<FoldedRetirement, RetirementAttemptError>> {
     Box::pin(async move {
         let request = RetireRequest {
             sandbox_id: &params.sandbox_id,
@@ -81,10 +72,20 @@ fn run_retire_with_claim_attempt_boxed<'a>(
 fn confirm_folded_claim_commit_boxed(
     store: MongoSandboxStore,
     claim: OperationClaim,
-    result: FoldedClaimOutcome,
-) -> futures_util::future::BoxFuture<'static, Result<Option<FoldedClaimOutcome>, SandboxStoreError>>
-{
-    Box::pin(confirm_folded_claim_commit(store, claim, result))
+    result: FoldedRetirement,
+) -> futures_util::future::BoxFuture<'static, Result<Option<FoldedRetirement>, SandboxStoreError>> {
+    Box::pin(async move {
+        if !matches!(result, FoldedClaimOutcome::Committed { .. }) {
+            return Ok(Some(result));
+        }
+        let confirmed = wait_for_reconciliation(
+            "folded retirement claim commit",
+            store.core().committed_claim_reader(&claim),
+        )
+        .await
+        .map_err(SandboxStoreError::Unavailable)??;
+        Ok(confirmed.then_some(result))
+    })
 }
 
 impl MongoSandboxStore {

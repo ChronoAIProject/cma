@@ -23,6 +23,10 @@ use crate::store::{
         writer_commit::{AggregateUpdate, PublicationInput},
     },
 };
+use cma_core_store::{
+    restart_ready_custody::{restart_ready_parent_guards, RestartParentRevisions, RestartParents},
+    restart_ready_finish::restart_parents_hold,
+};
 use layer2_core::sandbox::{
     store::{AgentControlStoreError, AgentControlTarget, AgentWorkPublicationLineage},
     AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus, WorktreeStatus,
@@ -36,6 +40,7 @@ pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
     }
 }
 
+// formal: blocked — Finish a Restart only under its parents and on its runtime. | cross-crate call | Core Store proves restart_ready_parent_guards and restart_parents_hold. The snapshot read and the two writes stay here in their order. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::publication_tests::owner_restart_ready_reconciles_ambiguous_commit_and_keeps_history
 pub(super) async fn finish(
     store: &MongoSandboxStore,
     (row, current, next): (&Document, &Agent, &Agent),
@@ -60,20 +65,31 @@ pub(super) async fn finish(
     let snapshot = load_control_snapshot(store, &AgentControlTarget::from(next), session, false)
         .await
         .map_err(lineage_error)?;
-    if snapshot.agent != *next
-        || parents.lineage != AgentWorkPublicationLineage::Authorized
-        || snapshot.sandbox.revision != parents.sandbox_revision
-        || snapshot.workspace.revision != parents.workspace_revision
-        || snapshot.worktree.revision != parents.worktree_revision
-        || snapshot.worktree.revision != source.worktree_revision
-        || snapshot.sandbox.status != SandboxStatus::Active
-        || snapshot.sandbox.operation_lease().is_some()
-        || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
-        || !snapshot.sandbox.credential.delivered
-        || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
-        || snapshot.workspace.status != WorkspaceStatus::Ready
-        || snapshot.worktree.status != WorktreeStatus::Ready
-    {
+    if snapshot.agent != *next || parents.lineage != AgentWorkPublicationLineage::Authorized {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    let guards = restart_ready_parent_guards(
+        RestartParents {
+            sandbox_status: snapshot.sandbox.status.as_str(),
+            workspace_status: snapshot.workspace.status.as_str(),
+            worktree_status: snapshot.worktree.status.name(),
+            sandbox_revision: snapshot.sandbox.revision,
+            workspace_revision: snapshot.workspace.revision,
+            worktree_revision: snapshot.worktree.revision,
+            has_operation: snapshot.sandbox.operation_lease().is_some(),
+            has_checkpoint: snapshot.sandbox.lifecycle.checkpoint_capture.is_some(),
+            credential_delivered: snapshot.sandbox.credential.delivered,
+        },
+        RestartParentRevisions {
+            sandbox: parents.sandbox_revision,
+            workspace: parents.workspace_revision,
+            worktree: parents.worktree_revision,
+        },
+        source.worktree_revision,
+    );
+    if !restart_parents_hold(&guards, || {
+        matches_retained_runtime(&snapshot.sandbox, source.runtime())
+    }) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     fence_restart_lineage(

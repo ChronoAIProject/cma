@@ -1,0 +1,7 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -74,3 +74,3 @@
+         &&& aborted.is_ok() ==> result == sample
+-        &&& aborted.is_err() ==> (result matches Err(label) && label@ == "database"@)
++        &&& aborted.is_err() ==> result == sample
+     }

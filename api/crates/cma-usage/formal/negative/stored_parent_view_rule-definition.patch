@@ -1,0 +1,7 @@
+--- a/src/budget/parent_view_rules_spec.rs
++++ b/src/budget/parent_view_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    allowed == (stored_parent_key_match_rule(expected, key, true)
++    allowed ==> (stored_parent_key_match_rule(expected, key, true)
+         && policy.ensures((), true)

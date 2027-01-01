@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -219,3 +219,3 @@
+         (None, Some(reserved)) => reserved > 0,
+-        (Some(earlier), Some(reserved)) => reserved > earlier,
++        (Some(earlier), Some(reserved)) => reserved >= earlier,
+     };

@@ -1,0 +1,5 @@
+--- a/src/config/startup_schema_spec.rs
++++ b/src/config/startup_schema_spec.rs
+@@ -4,1 +4,1 @@
+-    (mode is Enforce) == enabled
++    (mode is Enforce) ==> enabled

@@ -1,3 +1,12 @@
+use cma_conversation_domain::checkpoint_output::{
+    checkpoint_accepted, checkpoint_digest_valid, CheckpointOutput,
+};
+use cma_conversation_domain::message_checkpoint::{
+    appended_row_valid, checkpoint_advance, checkpoint_current, checkpoint_reanchors,
+    checkpoint_shape_valid, CheckpointAdvance, CheckpointAnchor, CheckpointShape,
+    ConversationPosition,
+};
+
 use crate::sandbox::{
     Agent, AgentMessageAssembly, AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
@@ -26,157 +35,120 @@ pub struct AgentMessageCheckpoint {
 impl AgentMessageCheckpoint {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let invalid = || SandboxStoreError::Corrupt("invalid agent message checkpoint".into());
-        if self.version != 1
-            || uuid::Uuid::parse_str(&self.update_id).is_err()
-            || self.update_fingerprint.len() != 64
-            || !self
-                .update_fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            || self.native_conversation_id.is_empty()
-            || self.native_conversation_id.len() > 4096
-            || self.runtime_generation == 0
-            || self.active_turn == Some(0)
-            || (self.active_turn.is_none() && !self.assembly.is_empty())
-            || self.assembly.content.len() > MAX_DURABLE_AGENT_MESSAGE_BYTES
-            || (self.assembly.text_published && self.assembly.is_empty())
-            || self
-                .assembly
-                .message_id
-                .as_ref()
-                .is_some_and(|id| id.len() > 4096)
-            || self.assembly.pending_update.is_some()
-            || self.assembly.output_state.is_some()
-            || self.outcome.appended.len() > MAX_AGENT_LOG_BATCH_SIZE
-            || self
-                .outcome
-                .appended
-                .iter()
-                .any(|entry| entry.seq == 0 || entry.seq > self.after_seq)
-            || self
-                .outcome
-                .appended
-                .windows(2)
-                .any(|entries| entries[0].seq.checked_add(1) != Some(entries[1].seq))
-        {
+        let shape = CheckpointShape {
+            version: self.version,
+            update_id_valid: uuid::Uuid::parse_str(&self.update_id).is_ok(),
+            fingerprint_valid: checkpoint_digest_valid(&self.update_fingerprint),
+            conversation_id_bytes: self.native_conversation_id.len(),
+            runtime_generation: self.runtime_generation,
+            active_turn: self.active_turn,
+            message_bytes: self.assembly.content.len(),
+            text_published: self.assembly.text_published,
+            message_id_bytes: self.assembly.message_id.as_ref().map(String::len),
+            working_state: self.assembly.pending_update.is_some()
+                || self.assembly.output_state.is_some(),
+            appended_rows: self.outcome.appended.len(),
+        };
+        if !checkpoint_shape_valid(
+            shape,
+            MAX_DURABLE_AGENT_MESSAGE_BYTES,
+            MAX_AGENT_LOG_BATCH_SIZE,
+        ) {
             return Err(invalid());
         }
-        if let Some(output) = &self.output {
-            if output.native_conversation_id != self.native_conversation_id
-                || uuid::Uuid::parse_str(&output.stream_id).is_err()
-                || output.cursor == 0
-                || output.payload_sha256.len() != 64
-                || !output
-                    .payload_sha256
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit())
-            {
+        let mut previous = None;
+        for entry in &self.outcome.appended {
+            if !appended_row_valid(previous, entry.seq, self.after_seq) {
                 return Err(invalid());
             }
+            previous = Some(entry.seq);
         }
-        if serde_json::to_vec(self).map_err(|_| invalid())?.len() > 8 * 1024 * 1024 {
+        let output = self.output.as_ref().map(|output| CheckpointOutput {
+            conversation_id: &output.native_conversation_id,
+            stream_id_valid: uuid::Uuid::parse_str(&output.stream_id).is_ok(),
+            cursor: output.cursor,
+            digest: &output.payload_sha256,
+        });
+        let encoded_bytes = || serde_json::to_vec(self).ok().map(|encoded| encoded.len());
+        if !checkpoint_accepted(&self.native_conversation_id, output, encoded_bytes) {
             return Err(invalid());
         }
         Ok(())
     }
 
+    /// Where this checkpoint was taken, as the Conversation Domain rules read it.
+    pub(in crate::sandbox) fn anchor(&self) -> CheckpointAnchor<'_> {
+        CheckpointAnchor {
+            conversation_id: &self.native_conversation_id,
+            runtime_generation: self.runtime_generation,
+            active_turn: self.active_turn,
+            after_sequence: self.after_seq,
+            empty: self.assembly.is_empty(),
+            text_published: self.assembly.text_published,
+        }
+    }
+
     pub fn matches(&self, agent: &Agent) -> bool {
-        agent.conversation.conversation_id.as_deref() == Some(&self.native_conversation_id)
-            && agent.conversation.runtime_generation == Some(self.runtime_generation)
-            && agent.conversation.active_turn == self.active_turn
-            && agent.conversation.last_seq == self.after_seq
+        checkpoint_current(self.anchor(), conversation_position(agent))
     }
 
     /// Candidate anchor-only repair after the recorder verifies the intervening log.
     /// Preserve the exact update receipt and prefix; never cross a turn or identity.
     pub fn reanchored(&self, agent: &Agent) -> Option<Self> {
-        if self.assembly.is_empty() || self.after_seq >= agent.conversation.last_seq {
-            return None;
-        }
-        let mut next = self.clone();
-        next.after_seq = agent.conversation.last_seq;
-        next.matches(agent).then_some(next)
+        checkpoint_reanchors(self.anchor(), conversation_position(agent)).then(|| {
+            let mut next = self.clone();
+            next.after_seq = agent.conversation.last_seq;
+            next
+        })
     }
 
     /// Other semantic writes may append control evidence while the same message is active.
     /// Carry its anchor in that transaction, but never carry a prefix into a different turn.
+    ///
+    /// A lifecycle recorder may already own replacement-generation output, and publication
+    /// carries that exact durable cursor into ordinary recording. A runtime reconnect can
+    /// advance the generation while the same turn remains active, so already-published text
+    /// stays and turn close can still emit the closing AgentMessage. A new turn right after an
+    /// empty checkpoint keeps its anchor, so stale-turn checks do not reject a prior idle one.
     pub fn advance(&self, current: &Agent, next: &Agent) -> Option<Self> {
-        // A lifecycle recorder may already own replacement-generation output.
-        // Publication carries that exact durable cursor into ordinary recording.
-        if current.conversation.runtime_generation != next.conversation.runtime_generation
-            && next.conversation.runtime_generation == Some(self.runtime_generation)
-            && current.conversation.conversation_id == next.conversation.conversation_id
-            && next.conversation.conversation_id.as_deref() == Some(&self.native_conversation_id)
-            && current.conversation.active_turn.is_none()
-            && next.conversation.active_turn.is_none()
-            && self.active_turn.is_none()
-            && self.assembly.is_empty()
-        {
-            let mut checkpoint = self.clone();
-            checkpoint.after_seq = next.conversation.last_seq;
-            return Some(checkpoint);
-        }
-        // A runtime reconnect can advance runtime_generation while the same turn
-        // remains active. Preserve already-published text so turn close can still
-        // emit the closing AgentMessage and close the open output-index extent.
-        if current.conversation.conversation_id == next.conversation.conversation_id
-            && current.conversation.conversation_id.as_deref() == Some(&self.native_conversation_id)
-            && current.conversation.runtime_generation == Some(self.runtime_generation)
-            && current.conversation.active_turn.is_some()
-            && current.conversation.active_turn == next.conversation.active_turn
-            && self.active_turn == current.conversation.active_turn
-            && current.conversation.runtime_generation != next.conversation.runtime_generation
-            && self.assembly.text_published
-        {
-            if let Some(generation) = next
-                .conversation
-                .runtime_generation
-                .filter(|generation| *generation > 0)
-            {
-                let mut checkpoint = self.clone();
-                checkpoint.runtime_generation = generation;
-                if self.matches(current) && next.conversation.last_seq >= self.after_seq {
-                    checkpoint.after_seq = next.conversation.last_seq;
-                }
-                checkpoint.output = None;
-                return Some(checkpoint);
-            }
-        }
-        // Starting a new turn on the same conversation and generation with no
-        // open assembly keeps the checkpoint anchored so silent timeouts or
-        // stale-turn checks do not reject on a prior idle turn's anchor.
-        if current.conversation.conversation_id == next.conversation.conversation_id
-            && current.conversation.runtime_generation == next.conversation.runtime_generation
-            && current.conversation.active_turn.is_none()
-            && next.conversation.active_turn.is_some_and(|turn| turn > 0)
-            && next.conversation.last_seq >= self.after_seq
-            && self.matches(current)
-            && self.assembly.is_empty()
-        {
-            let mut checkpoint = self.clone();
-            checkpoint.active_turn = next.conversation.active_turn;
-            checkpoint.after_seq = next.conversation.last_seq;
-            return Some(checkpoint);
-        }
-        if current.conversation.conversation_id != next.conversation.conversation_id
-            || current.conversation.runtime_generation != next.conversation.runtime_generation
-            || current.conversation.active_turn != next.conversation.active_turn
-        {
-            let mut checkpoint = self.clone();
-            checkpoint.assembly = AgentMessageAssembly::default();
-            if current.conversation.conversation_id != next.conversation.conversation_id
-                || current.conversation.runtime_generation != next.conversation.runtime_generation
-            {
-                checkpoint.output = None;
-            }
-            return Some(checkpoint);
-        }
-        if !self.matches(current) {
-            return Some(self.clone());
-        }
         let mut checkpoint = self.clone();
-        checkpoint.after_seq = next.conversation.last_seq;
+        match checkpoint_advance(
+            self.anchor(),
+            conversation_position(current),
+            conversation_position(next),
+        ) {
+            CheckpointAdvance::Keep => {}
+            CheckpointAdvance::Follow => {
+                checkpoint.active_turn = next.conversation.active_turn;
+                checkpoint.after_seq = next.conversation.last_seq;
+            }
+            CheckpointAdvance::Reconnect {
+                runtime_generation,
+                after_sequence,
+            } => {
+                checkpoint.runtime_generation = runtime_generation;
+                checkpoint.after_seq = after_sequence;
+                checkpoint.output = None;
+            }
+            CheckpointAdvance::DropMessage { keep_output } => {
+                checkpoint.assembly = AgentMessageAssembly::default();
+                if !keep_output {
+                    checkpoint.output = None;
+                }
+            }
+        }
         Some(checkpoint)
+    }
+}
+
+/// Where the Agent stands, as the Conversation Domain rules read it.
+pub(in crate::sandbox) fn conversation_position(agent: &Agent) -> ConversationPosition<'_> {
+    let conversation = &agent.conversation;
+    ConversationPosition {
+        conversation_id: conversation.conversation_id.as_deref(),
+        runtime_generation: conversation.runtime_generation,
+        active_turn: conversation.active_turn,
+        last_sequence: conversation.last_seq,
     }
 }
 

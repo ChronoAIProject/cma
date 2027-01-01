@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -48,3 +48,3 @@
+             Err(ConfirmationFailure::Unconfirmed(message)) =>
+-                message@ == "turn policy commit outcome unconfirmed"@,
++                true,
+             _ => false,

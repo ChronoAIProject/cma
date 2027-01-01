@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -13,1 +13,1 @@
+-    now_ms < deadline_ms
++    now_ms < deadline_ms && now_ms as i128 + 1 < deadline_ms as i128

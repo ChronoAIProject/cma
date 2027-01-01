@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/batch_spec.rs
++++ b/src/agent_log_segments/writer_plan/batch_spec.rs
+@@ -80,3 +80,3 @@
+                                     Err(error) => result == Err(AssemblyError::Encode(error)) && unchanged,
+-                                    Ok(row) => result == Ok(()) && after == before.push(row) && total as int == next,
++                                    Ok(row) => result == Ok(()) && after == before.push(row) && total as int <= next,
+                                 }

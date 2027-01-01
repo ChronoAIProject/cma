@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage_spec.rs
++++ b/src/store/model_budget/inventory_linkage_spec.rs
+@@ -37,3 +37,3 @@
+         InventoryLink::GenerationChanged => "generation_changed"@,
+-        InventoryLink::MatchingActiveTurn => "matching_active_turn"@,
++        InventoryLink::MatchingActiveTurn => "generation_changed"@,
+     }

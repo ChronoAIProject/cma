@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header.rs
++++ b/src/agent_log_segments/transcript_materialize/header.rs
+@@ -125,3 +125,3 @@
+         metadata: matches!(metadata, Some(position) if position <= watermark),
+-        active: matches!(ending, Some(position) if position > watermark),
++        active: matches!(ending, Some(position) if position >= watermark),
+         echo_owner: owner < turn,

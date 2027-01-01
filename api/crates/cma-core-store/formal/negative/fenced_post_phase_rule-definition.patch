@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -212,3 +212,3 @@
+     pub open spec fn fenced_post_phase_rule(phase: OpExecPhase, open: bool) -> bool {
+-        open <==> phase is FencingRollback
++        open ==> phase is FencingRollback
+     }

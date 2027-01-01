@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -74,5 +74,4 @@
+     &&& (result is Ok <==> observed is Applied || observed is Replayed)
+     &&& (observed matches Confirmed::Applied(cause) ==> result == Ok(cause))
+-    &&& (observed matches Confirmed::Replayed(cause) ==> result == Ok(cause))
+     &&& (result == Err(Outcome::StaleFence) <==> observed is StaleFence)
+     &&& (result == Err(Outcome::Superseded) <==> observed is Superseded)

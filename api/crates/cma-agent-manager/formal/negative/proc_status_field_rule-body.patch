@@ -1,0 +1,5 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -36,1 +36,1 @@
+-        Some(ProcStatusField::Resident)
++        Some(ProcStatusField::File)

@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -72,3 +72,3 @@
+     }
+-    Some(selected)
++    None
+ }

@@ -88,6 +88,9 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     agent
         .validate_prerequisites(&worktree)
         .expect("valid recovery Agent prerequisites");
+    worktree
+        .validate_prerequisites(&workspace)
+        .expect("valid recovery Worktree prerequisites");
     workspace
         .validate_prerequisites(&sandbox)
         .expect("valid recovery Workspace prerequisites");

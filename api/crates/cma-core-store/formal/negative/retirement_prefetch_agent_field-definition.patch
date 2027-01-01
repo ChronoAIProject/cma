@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -5,5 +5,5 @@
+ 
+     pub open spec fn prefetch_agent_field_rule(name: &str, field: AgentField) -> bool {
+-        (field == AgentField::LogTails) == (name@ == "legacy_log_tail"@)
++        (name@ == "legacy_log_tail"@) ==> (field == AgentField::LogTails)
+     }
+ 

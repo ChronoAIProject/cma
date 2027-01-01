@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -264,1 +264,1 @@
+-                && (value@ == "true"@ || value@ == "false"@),
++                && true,

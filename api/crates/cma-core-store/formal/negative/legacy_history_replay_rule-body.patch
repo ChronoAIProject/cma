@@ -1,0 +1,4 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -58,1 +57,0 @@
+-        && expected.digest == stored.digest

@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision_spec.rs
++++ b/src/startup_gate_decision_spec.rs
+@@ -79,1 +79,1 @@
+-    (mode is Disabled && label@ == "disabled"@)
++    (mode is Disabled)

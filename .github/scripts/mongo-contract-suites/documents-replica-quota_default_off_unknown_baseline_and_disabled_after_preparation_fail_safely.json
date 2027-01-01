@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_default_off_unknown_baseline_and_disabled_after_preparation_fail_safely"
+}

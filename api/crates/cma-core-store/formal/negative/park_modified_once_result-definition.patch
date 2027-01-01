@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn park_modified_once_result(modified: u64, result: bool) -> bool {
+-    (modified == 0 || modified >= 2) <==> !result
++    !result ==> (modified == 0 || modified >= 2)
+ }

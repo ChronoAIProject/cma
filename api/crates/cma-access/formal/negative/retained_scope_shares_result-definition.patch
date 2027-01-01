@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -44,4 +44,4 @@
+ pub open spec fn retained_scope_shares_result(scope: &ResourceScope, shares: Seq<ResourceShare>, valid: bool) -> bool {
+-    valid <==> forall |index: int| 0 <= index < shares.len()
+-        ==> retained_scope_share(scope, #[trigger] shares[index])
++    valid || !(forall |index: int| 0 <= index < shares.len()
++        ==> retained_scope_share(scope, #[trigger] shares[index]))
+ }

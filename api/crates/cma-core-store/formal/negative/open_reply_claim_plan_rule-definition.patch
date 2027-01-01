@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/open_reply_loss/rules_spec.rs
++++ b/src/sandbox_storage/open_reply_loss/rules_spec.rs
+@@ -4,3 +4,2 @@
+     &&& plan.sandbox.0@ == "_id"@
+-    &&& plan.sandbox.1@ == sandbox@
+     &&& plan.status.0@ == "status"@

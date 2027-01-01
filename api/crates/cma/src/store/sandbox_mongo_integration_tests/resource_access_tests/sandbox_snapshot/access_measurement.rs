@@ -31,7 +31,7 @@ async fn measure(label: &str, workspaces: u32, per_workspace: u32) {
         seed(&store, &template, &format!("neighbor-{i}"), 16, 16).await;
     }
     let colors_store = Arc::new(
-        crate::store::sandbox_colors::MongoSandboxColorStore::open(&client.database(&name))
+        crate::store::sandbox_color_schema::open(&client.database(&name))
             .await
             .unwrap(),
     );

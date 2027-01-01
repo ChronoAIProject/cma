@@ -1,0 +1,9 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -110,5 +110,5 @@
+ }
+
+-pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { result == (bytes <= 4096) }
++pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { (bytes <= 4096) ==> result }
+
+ pub open spec fn marker_payload_result(line: Seq<u8>, result: Option<&[u8]>) -> bool {

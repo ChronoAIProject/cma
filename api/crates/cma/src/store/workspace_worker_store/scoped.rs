@@ -15,19 +15,17 @@ use crate::store::workspaces::{
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::workspace_worker_store::{
     compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
-    numbered_lease_documents, read_numbered_lease, read_orphan_lease,
+    numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence,
 };
-use cma_operation_runner::claim::{
-    decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
-};
+use cma_operation_runner::claim::{decode_removal_incumbent, workspace_probe};
 use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
 use cma_operation_runner::transaction::{
     finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
     stage_numbered, stage_work, ClaimPlacement, ScopePermit, StagedClaim,
 };
 use cma_operation_runner::writer::{
-    applied, binding, next_revision, page, paired_write, plan_creation, plan_removal, ClaimRequest,
-    Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
+    applied, binding, next_revision, paired_write, plan_creation, ClaimRequest, Commit,
+    CreationSnapshot, ObservedCustody, Page, ParentSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::bson::DateTime;
@@ -50,13 +48,7 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<Workspace, DueKey>, SandboxStoreError> {
-        match page(
-            limit,
-            MAX_PAGE_SIZE,
-            after.is_none_or(|key| scope.accepts_cursor(key)),
-            scope.protocol == PROTOCOL_VERSION,
-            scope.buckets.is_empty(),
-        ) {
+        match scoped_evidence::scoped_page(scope, after, limit) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),
             Page::Empty => {
@@ -197,15 +189,14 @@ impl MongoSandboxStore {
         session: &mut mongodb::ClientSession,
     ) -> Result<ScopedClaim, SandboxStoreError> {
         let workspace = &candidate.id;
-        let parent_filter = doc! {
-            "_id": candidate.sandbox_id.as_str(),
-            "shard_id": i32::from(candidate.shard_id),
-            "owner": workspace.owner.as_str(),
-            "ledger_maintenance": { "$exists": false },
-        };
+        let read = scoped_evidence::rules::parent_read(
+            candidate.sandbox_id.as_str(),
+            candidate.shard_id,
+            workspace.owner.as_str(),
+        );
         let Some(document) = self
             .sandboxes
-            .find_one(parent_filter.clone())
+            .find_one(scoped_evidence::encode_parent_read(&read))
             .session(&mut *session)
             .await
             .map_err(unavailable)?
@@ -230,7 +221,8 @@ impl MongoSandboxStore {
         let Some(parent_permit) = parent_permit(
             scope_permit,
             ParentSnapshot {
-                owner_matches: parent.owner == workspace.owner,
+                parent_owner: parent.owner.as_str(),
+                workspace_owner: workspace.owner.as_str(),
                 create_owns_workspace: Self::create_owns_workspace(&document, workspace),
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),
@@ -244,23 +236,24 @@ impl MongoSandboxStore {
         };
         let revision = signed(parent_permit.revision(), "Workspace parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
+        let (parent_filter, update_parent) = scoped_evidence::parent_lock_documents(
+            scoped_evidence::rules::parent_lock(read, revision),
+        );
         let locked = self
             .sandboxes
-            .update_one(
-                doc! {"$and": [parent_filter, {
-                    "revision": revision,
-                    "$expr": {"$eq":["$shard_id", i32::from(candidate.shard_id)]},
-                }]},
-                doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
-            )
+            .update_one(parent_filter, update_parent)
             .session(&mut *session)
             .await;
         let locked = match locked {
             Ok(result) => result,
-            Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
-                return Ok(ScopedClaim::Declined)
+            Err(error) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
+                return Ok(ScopedClaim::Declined);
             }
-            Err(error) => return Err(unavailable(error)),
         };
         let Some(parent) = parent_locked(parent_permit, locked.matched_count) else {
             return Ok(ScopedClaim::Declined);
@@ -269,10 +262,14 @@ impl MongoSandboxStore {
             .map_err(unavailable)?;
         let row = match compare_and_set_lease(&self.workspaces, session, filter, update).await {
             Ok(row) => row,
-            Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
-                return Ok(ScopedClaim::Declined)
+            Err(error) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
+                return Ok(ScopedClaim::Declined);
             }
-            Err(error) => return Err(unavailable(error)),
         };
         let Some(mut work) = stage_work(
             floor,
@@ -286,12 +283,14 @@ impl MongoSandboxStore {
                     .map_or(ScopedClaim::Declined, ScopedClaim::Claimed))
             }
             Err(ApplyError::Domain(error)) => Err(error),
-            Err(ApplyError::Driver(error) | ApplyError::Retry(error))
-                if crate::store::sandbox_mongo::is_transient(&error) =>
-            {
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
                 Ok(ScopedClaim::Declined)
             }
-            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => Err(unavailable(error)),
         }
     }
 }
@@ -304,11 +303,8 @@ async fn claim_operation(
     workspace: &mut Workspace,
 ) -> Result<bool, ApplyError> {
     let domain = ApplyError::Domain;
-    let work = workspace
-        .work
-        .lease
-        .as_ref()
-        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let work = scoped_evidence::rules::claim_input(workspace.work.lease.as_ref())
+        .map_err(|()| domain(SandboxStoreError::Conflict))?;
     let holder = &work.holder;
     let id = workspace.id.as_str();
     let fences = lease_fences(work.fence).ok_or_else(|| {
@@ -316,7 +312,7 @@ async fn claim_operation(
             "Workspace work fence exceeds the BSON integer range".into(),
         ))
     })?;
-    let row = read_numbered_lease(
+    let observed = read_numbered_lease(
         &store.workspaces,
         tx,
         id,
@@ -324,15 +320,18 @@ async fn claim_operation(
         fences,
     )
     .await
-    .map_err(ApplyError::Driver)?
-    .ok_or(domain(SandboxStoreError::Conflict))?;
+    .map_err(ApplyError::Driver)?;
+    let row = scoped_evidence::rules::claim_input(observed)
+        .map_err(|()| domain(SandboxStoreError::Conflict))?;
     let now = row
         .get_i64("claim_time_ms")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let Some(lease) = (if workspace.status == WorkspaceStatus::Preparing {
-        claim_workspace_creation(workspace, &row, work.fence, holder, now)?
-    } else {
-        claim_workspace_removal(workspace, &row, holder, now)?
+    use scoped_evidence::rules::{claim_path, ClaimPath};
+    let Some(lease) = (match claim_path(workspace.status) {
+        ClaimPath::Creation(preparing) => {
+            claim_workspace_creation(preparing, workspace, &row, work.fence, holder, now)?
+        }
+        ClaimPath::Removal => claim_workspace_removal(workspace, &row, holder, now)?,
     }) else {
         return Ok(false);
     };
@@ -373,8 +372,9 @@ async fn claim_operation(
     Ok(applied)
 }
 
-// formal: blocked — BSON preserves raw key presence and exposes decoding errors after the runner permits inspection. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: blocked — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Runner proves creation_read and creation_result. This function decodes only the selected incumbent and renders the planned create identity. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn claim_workspace_creation(
+    preparing: scoped_evidence::rules::PreparingWorkspace,
     workspace: &Workspace,
     row: &Document,
     work_fence: u64,
@@ -386,29 +386,32 @@ fn claim_workspace_creation(
         row.contains_key("workspace_operation_claim"),
         row.get_bool("incumbent_matches_claim").ok(),
     );
-    let probe = workspace_probe(WorkspaceProbe {
-        operation_present: operation.is_some(),
-        preparing: workspace.status == WorkspaceStatus::Preparing,
-        resolved_commit_present: workspace.resolved_commit.is_some(),
-        prepare_recovery_present: workspace.work.prepare_recovery.is_some(),
-        attempts: workspace.work.attempts,
-        custody: ProbeCustody::Mongo {
-            staged_work_fence: work_fence,
-            binding_matches,
-        },
-    });
+    let probe = workspace_probe(scoped_evidence::rules::preparing_probe_input(
+        preparing,
+        operation.is_some(),
+        workspace.resolved_commit.is_some(),
+        workspace.work.prepare_recovery.is_some(),
+        workspace.work.attempts,
+        work_fence,
+        binding_matches,
+    ));
     let request = ClaimRequest {
         holder: holder.to_owned(),
         now_ms: now,
     };
-    let plan = match (probe, operation) {
-        (Probe::Start, None) => plan_creation(
-            CreationSnapshot::First {
-                operation_id: format!("workspace:{}:create", workspace.id),
-            },
-            request,
-        ),
-        (Probe::Decode, Some(value)) => {
+    use scoped_evidence::lease_choice::{self, CreationRead};
+    let outcome = match lease_choice::creation_read(probe, operation) {
+        CreationRead::Start => {
+            let id = lease_choice::creation_id(workspace.id.as_str());
+            let plan = plan_creation(
+                CreationSnapshot::First {
+                    operation_id: format!("{}{}{}", id.prefix, id.workspace, id.suffix),
+                },
+                request,
+            );
+            lease_choice::creation_result(plan, None)
+        }
+        CreationRead::Decode(value) => {
             let incumbent = decode_incumbent(value)?;
             let custody = mongo_custody(binding_matches, value);
             let plan = plan_creation(
@@ -418,23 +421,14 @@ fn claim_workspace_creation(
                 },
                 request,
             );
-            if matches!(plan, LeasePlan::Resume) {
-                return Ok(Some(incumbent));
-            }
-            plan
+            lease_choice::creation_result(plan, Some(incumbent))
         }
-        _ => return Ok(None),
+        CreationRead::Decline => return Ok(None),
     };
-    match plan {
-        LeasePlan::Replace(lease) => Ok(Some(lease)),
-        LeasePlan::Decline => Ok(None),
-        LeasePlan::Conflict | LeasePlan::Resume | LeasePlan::Restart(_) => {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        }
-    }
+    outcome.map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: blocked — BSON supplies the raw binding and target and decodes the incumbent for the removal planner. | c2_workspace_mid_remove_recreate_survives_tombstone
+// formal: blocked — Reuse the Domain removal identity and preserve the exact Runner removal result. | BSON | Runner proves plan_scoped_removal. This function decodes the incumbent and passes it with the observed Workspace and target. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
@@ -452,36 +446,28 @@ fn claim_workspace_removal(
     else {
         return Ok(None);
     };
-    let plan = plan_removal(
-        RemovalSnapshot {
-            workspace_status: workspace.status,
-            lease: &lease,
-            custody,
-            target_present: row.contains_key("workspace_effect_target"),
-            valid_removal: workspace.has_valid_removal_lease(&lease),
-            successor_id: workspace.removal_successor_id(&lease),
-        },
+    let plan = scoped_evidence::lease_choice::plan_scoped_removal(
+        workspace.id.as_str(),
+        workspace.status,
+        workspace.revision,
+        &lease,
+        custody,
+        row.contains_key("workspace_effect_target"),
         ClaimRequest {
             holder: holder.to_owned(),
             now_ms: now,
         },
     );
-    match plan {
-        LeasePlan::Replace(lease) | LeasePlan::Restart(lease) => Ok(Some(lease)),
-        LeasePlan::Decline => Ok(None),
-        LeasePlan::Conflict | LeasePlan::Resume => {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        }
-    }
+    scoped_evidence::lease_choice::removal_result(plan)
+        .map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | BSON | Core Store proves admitted_origin_present. This function passes it the raw value and keeps the binding answer. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     ObservedCustody::Mongo {
         binding_matches,
-        origin_key_present: raw
-            .as_document()
-            .is_none_or(|lease| lease.contains_key("admitted_fence")),
+        origin_key_present:
+            cma_core_store::workspace_worker_store::scoped_evidence::admitted_origin_present(raw),
     }
 }
 

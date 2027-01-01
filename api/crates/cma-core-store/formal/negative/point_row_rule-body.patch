@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -543,3 +543,3 @@
+         (_, None) => PointRow::Missing,
+-        (Some(budget), Some(row)) => PointRow::Charged(budget, row),
++        (Some(_), Some(row)) => PointRow::Plain(row),
+         (None, Some(row)) => PointRow::Plain(row),

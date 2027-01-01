@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -77,3 +77,3 @@
+     let delta = i128::from(expires_ms) - i128::from(sample_ms);
+-    if delta > 0 && delta <= i128::from(i64::MAX) {
++    if delta >= 0 && delta <= i128::from(i64::MAX) {
+         Some(delta as u64)

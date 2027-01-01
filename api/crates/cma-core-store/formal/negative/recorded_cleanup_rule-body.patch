@@ -1,0 +1,9 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -199,5 +199,5 @@
+         Some(found) => match same(found) {
+             Ok(true) => Ok(Some(found)),
+-            Ok(false) => Ok(None),
++            Ok(false) => Ok(Some(found)),
+             Err(error) => Err(error),
+         },

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -429,3 +429,3 @@
+     match expected_uid {
+-        None => stored.refused,
++        None => !stored.refused,
+         Some(uid) => matches!(stored.object, Some(recorded) if recorded == uid),

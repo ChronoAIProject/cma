@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules_spec.rs
++++ b/src/queued_input_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn queued_edit_rule(input: QueuedInput, allowed: bool) -> bool {
+-    let sender = input.actor is Human || input.actor is Api;
++    let sender = input.actor is Human || input.actor is Api || (input.actor is Trigger && allowed);
+     let excluded = input.continuation || input.launch_grant || input.external_event;

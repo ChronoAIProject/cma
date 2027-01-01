@@ -1,0 +1,11 @@
+--- a/src/checkpoint_publication_replay.rs
++++ b/src/checkpoint_publication_replay.rs
+@@ -48,7 +48,7 @@
+             if !read_prefix()? {
+                 return Ok(CheckpointReplayAction::Refuse);
+             }
+-            if publication_checked {
++            if !publication_checked {
+                 Ok(CheckpointReplayAction::Qualified)
+             } else {
+                 Ok(CheckpointReplayAction::ReadReceipt)

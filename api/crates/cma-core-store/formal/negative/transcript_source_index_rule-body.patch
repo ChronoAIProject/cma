@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header.rs
++++ b/src/agent_log_segments/transcript_materialize/header.rs
+@@ -18,3 +18,3 @@
+         if positions[index] == requested {
+-            return Some(index);
++            return Some(0);
+         }

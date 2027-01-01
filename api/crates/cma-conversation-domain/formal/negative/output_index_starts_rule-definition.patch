@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -93,1 +93,1 @@
+-    starts <==> 1 <= sequence && exact(sequence as int) && event == (AgentOutputEvent::TurnStarted { turn_sequence: sequence })
++    starts ==> 1 <= sequence && exact(sequence as int) && event == (AgentOutputEvent::TurnStarted { turn_sequence: sequence })

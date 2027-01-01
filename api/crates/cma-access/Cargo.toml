@@ -7,16 +7,17 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+bson = { version = "3", features = ["serde"] }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
@@ -71,6 +72,24 @@ items = [
     "OrganizationMembership::organization",
     "OrganizationMembership::role",
     "require_home_mutation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check Guild launch scope, owner standing and current personal ownership before granting one capability."
+items = [
+    "guild_launch",
+    "guild_launch::GuildLaunchAuthorization",
+    "guild_launch::GuildLaunchAuthorization::caller",
+    "guild_launch::GuildLaunchAuthorization::decision",
+    "guild_launch::GuildLaunchAuthorization::snapshot",
+    "guild_launch::GuildLaunchResources",
+    "guild_launch::GuildLaunchResources::Error",
+    "guild_launch::GuildLaunchResources::Snapshot",
+    "guild_launch::GuildLaunchResources::read_snapshot",
+    "guild_launch::GuildLaunchResources::require_standing",
+    "guild_launch::GuildLaunchResources::snapshot_owner",
+    "guild_launch::authorize_guild_launch",
 ]
 
 [[package.metadata.cma.does]]
@@ -274,6 +293,11 @@ items = [
     "revocations::MAX_FAMILY_MEMBERS",
     "revocations::MAX_MEMBER_EFFECTS",
     "revocations::MAX_PAGE_MEMBERS",
+    "revocations::execution_page_limit",
+    "revocations::frozen_member_ordinals",
+    "revocations::member_page_check_tail",
+    "revocations::require_member_page_end",
+    "revocations::require_member_page_ordinal",
     "revocations::next_retained_ordinal",
     "revocations::revocation_effects_supported",
     "revocations::revocation_members_supported",
@@ -359,6 +383,294 @@ items = [
     "audit::authorization_audit",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the stored key and recipient fence for a resource share change."
+items = [
+    "share_mutation",
+    "share_mutation::ShareRecipientFence",
+    "share_mutation::ShareRecipientFence::None",
+    "share_mutation::ShareRecipientFence::Redeemer",
+    "share_mutation::ShareRecipientFence::Redeemer::0",
+    "share_mutation::ShareRecipientFence::Users",
+    "share_mutation::ShareRecipientFence::Users::0",
+    "share_mutation::share_lookup_id",
+    "share_mutation::share_recipient_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build resource access snapshot aggregations from caller-supplied collection names."
+items = [
+    "store_snapshot",
+    "store_snapshot::ANCESTRY_ROWS",
+    "store_snapshot::LineageFenceRows",
+    "store_snapshot::LineageRevision",
+    "store_snapshot::SnapshotAncestry",
+    "store_snapshot::SnapshotAncestry::agent",
+    "store_snapshot::SnapshotAncestry::assigned",
+    "store_snapshot::SnapshotAncestry::policy",
+    "store_snapshot::SnapshotAncestry::sandbox",
+    "store_snapshot::SnapshotAncestry::workspace",
+    "store_snapshot::SnapshotAncestry::worktree",
+    "store_snapshot::SnapshotAncestryError",
+    "store_snapshot::SnapshotAncestryError::Corrupt",
+    "store_snapshot::SnapshotAncestryError::NotFound",
+    "store_snapshot::SnapshotCollections",
+    "store_snapshot::SnapshotCollections::agents",
+    "store_snapshot::SnapshotCollections::resource_policies",
+    "store_snapshot::SnapshotCollections::sandboxes",
+    "store_snapshot::SnapshotCollections::workspaces",
+    "store_snapshot::SnapshotCollections::worktrees",
+    "store_snapshot::SnapshotRowLayout",
+    "store_snapshot::SnapshotRowLayout::Corrupt",
+    "store_snapshot::SnapshotRowLayout::NotFound",
+    "store_snapshot::SnapshotRowLayout::Rows",
+    "store_snapshot::SnapshotRowLayout::Rows::receipt_index",
+    "store_snapshot::SnapshotRowLayout::Rows::share_start",
+    "store_snapshot::SnapshotRoot",
+    "store_snapshot::SnapshotRoot::Agent",
+    "store_snapshot::SnapshotRoot::Sandbox",
+    "store_snapshot::SnapshotRoot::Workspace",
+    "store_snapshot::SnapshotRoot::Worktree",
+    "store_snapshot::ObservationCohort",
+    "store_snapshot::ObservationCohort::Empty",
+    "store_snapshot::ObservationCohort::OverCapacity",
+    "store_snapshot::ObservationCohort::Read",
+    "store_snapshot::ParentInventoryRows",
+    "store_snapshot::ParentInventoryRows::Ancestry",
+    "store_snapshot::ParentInventoryRows::Shares",
+    "store_snapshot::active_shares_allowed",
+    "store_snapshot::inventory_share_scan_limit",
+    "store_snapshot::lineage_fence_filter",
+    "store_snapshot::lineage_fence_rows",
+    "store_snapshot::observation_budget",
+    "store_snapshot::observation_cohort",
+    "store_snapshot::observation_lineage",
+    "store_snapshot::observation_shares",
+    "store_snapshot::observation_shares_allowed",
+    "store_snapshot::snapshot_ancestry",
+    "store_snapshot::parent_inventory_rows_allowed",
+    "store_snapshot::plan",
+    "store_snapshot::plan_with_shares",
+    "store_snapshot::snapshot_fixed_rows_present",
+    "store_snapshot::snapshot_query_rows_allowed",
+    "store_snapshot::snapshot_row_bounds",
+    "store_snapshot::snapshot_row_layout",
+    "store_snapshot::RollbackReceiptPlan",
+    "store_snapshot::RollbackReceiptPlan::conditions",
+    "store_snapshot::RollbackReceiptPlan::retained",
+    "store_snapshot::rollback_receipt_plan",
+    "store_snapshot::StoredSelectorPlan",
+    "store_snapshot::StoredSelectorPlan::list_test",
+    "store_snapshot::StoredSelectorPlan::in_list",
+    "store_snapshot::StoredSelectorPlan::single",
+    "store_snapshot::stored_selector_plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound personal inventory fences and their share queries."
+items = [
+    "store_inventory",
+    "store_inventory::inventory_fence_count_allowed",
+    "store_inventory::sandbox_fence_bounds",
+    "store_inventory::sandbox_fence_shares_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build bounded owned and shared inventory candidate queries in indexed source order."
+items = [
+    "store_discovery",
+    "store_discovery::DiscoveryKind",
+    "store_discovery::DiscoveryKind::Agent",
+    "store_discovery::DiscoveryKind::Sandbox",
+    "store_discovery::DiscoveryScope",
+    "store_discovery::DiscoveryScope::Organization",
+    "store_discovery::DiscoveryScope::Shared",
+    "store_discovery::DiscoverySource",
+    "store_discovery::DiscoverySource::AgentShare",
+    "store_discovery::DiscoverySource::Owner",
+    "store_discovery::DiscoverySource::SandboxShare",
+    "store_discovery::discovery_lookahead",
+    "store_discovery::plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode retained execution identities and decide owner, actor and family erasure scope."
+items = [
+    "execution_erasure",
+    "execution_erasure::ERASURE_KEYS",
+    "execution_erasure::ErasureKeys",
+    "execution_erasure::ErasureKeys::actor_subject",
+    "execution_erasure::ErasureKeys::owner_subject",
+    "execution_erasure::ErasureKeys::retained_keys",
+    "execution_erasure::ErasureKeys::sandbox_id",
+    "execution_erasure::ErasureKeys::share_id",
+    "execution_erasure::ErasureEffect",
+    "execution_erasure::ErasureEffect::Settled",
+    "execution_erasure::ErasureEffect::Corrupt",
+    "execution_erasure::ErasureEffect::Retained",
+    "execution_erasure::ErasureEffectIdentity",
+    "execution_erasure::ErasureEffectIdentity::registration",
+    "execution_erasure::ErasureEffectIdentity::grant",
+    "execution_erasure::ErasureEffectIdentity::execution",
+    "execution_erasure::ErasureMemberIdentity",
+    "execution_erasure::ErasureMemberIdentity::registration",
+    "execution_erasure::ErasureMemberIdentity::basis",
+    "execution_erasure::ErasureMemberIdentity::member",
+    "execution_erasure::ErasureMemberIdentity::effect_count",
+    "execution_erasure::ErasureMemberGeneration",
+    "execution_erasure::ErasureMemberGeneration::Current",
+    "execution_erasure::ErasureMemberGeneration::Earlier",
+    "execution_erasure::ErasureMemberGeneration::Foreign",
+    "execution_erasure::FamilyErasureScan",
+    "execution_erasure::FamilyErasureScan::accepts_row",
+    "execution_erasure::FamilyErasureScan::query_limit",
+    "execution_erasure::MemberErasure",
+    "execution_erasure::MemberErasure::Family",
+    "execution_erasure::MemberErasure::Family::0",
+    "execution_erasure::MemberErasure::Individual",
+    "execution_erasure::MemberErasure::Individual::record_barrier",
+    "execution_erasure::MemberErasure::Retained",
+    "execution_erasure::RetainedErasureKeys",
+    "execution_erasure::RetainedErasureKeys::actor_subject",
+    "execution_erasure::RetainedErasureKeys::owner_subject",
+    "execution_erasure::RetainedErasureKeys::sandbox_id",
+    "execution_erasure::RetainedErasureKeys::share_id",
+    "execution_erasure::RetainedErasureOwner",
+    "execution_erasure::RetainedErasureOwner::expected",
+    "execution_erasure::RetainedErasureOwner::subject",
+    "execution_erasure::attribution_document",
+    "execution_erasure::check_retained_erasure_owner",
+    "execution_erasure::check_retained_grant_origin",
+    "execution_erasure::check_retained_member_target",
+    "execution_erasure::check_retained_revocation_keys",
+    "execution_erasure::erasure_barrier_matches",
+    "execution_erasure::erasure_barrier_updated",
+    "execution_erasure::erasure_effect",
+    "execution_erasure::erasure_effects_deleted",
+    "execution_erasure::erasure_ids_deleted",
+    "execution_erasure::erasure_key_count_supported",
+    "execution_erasure::erasure_key_field_supported",
+    "execution_erasure::erasure_operation_has_origin",
+    "execution_erasure::erasure_effects_complete",
+    "execution_erasure::erasure_family_count_matches",
+    "execution_erasure::erasure_family_scan",
+    "execution_erasure::erasure_member_generation",
+    "execution_erasure::erasure_operation_observed",
+    "execution_erasure::matches_erasure_actor",
+    "execution_erasure::member_erasure",
+    "execution_erasure::owns_erasure_sandbox",
+    "execution_erasure::read_keys",
+    "execution_erasure::retained_erasure_basis",
+    "execution_erasure::retained_grant_keys",
+    "execution_erasure::retained_grant_pair",
+    "execution_erasure::same_erasure_scope",
+    "execution_erasure::erasure_key_fields_supported",
+    "execution_erasure::erasure_member_removable",
+    "execution_erasure::erasure_operation_removable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and write bounded retained resource execution record envelopes."
+items = [
+    "execution_records",
+    "execution_records::decode",
+    "execution_records::encode",
+    "execution_records::update_record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authorize the original personal API message reserved by manual Agent creation."
+items = [
+    "startup_authority",
+    "startup_authority::StartupEnvelope",
+    "startup_authority::StartupEnvelope::owner",
+    "startup_authority::StartupEnvelope::actor",
+    "startup_authority::StartupEnvelope::api_source",
+    "startup_authority::StartupEnvelope::message",
+    "startup_authority::StartupEnvelope::source_reference",
+    "startup_authority::StartupEnvelope::correlation",
+    "startup_authority::StartupEnvelope::continuation",
+    "startup_authority::StartupEnvelope::grant_revision",
+    "startup_authority::StartupEnvelope::replay_principal",
+    "startup_authority::manual_startup_authority",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide initial Agent tool enrollment and match retained runtime attachment authority."
+items = [
+    "agent_tool_authority",
+    "agent_tool_authority::AgentToolLineage",
+    "agent_tool_authority::AgentToolLineage::agent",
+    "agent_tool_authority::AgentToolLineage::agent_status",
+    "agent_tool_authority::AgentToolLineage::attached_agent",
+    "agent_tool_authority::AgentToolLineage::deleted_at",
+    "agent_tool_authority::AgentToolLineage::live_start_fence",
+    "agent_tool_authority::AgentToolLineage::sandbox_status",
+    "agent_tool_authority::AgentToolLineage::stop_requested",
+    "agent_tool_authority::AgentToolLineage::stopped_at",
+    "agent_tool_authority::AgentToolLineage::workspace_status",
+    "agent_tool_authority::AgentToolLineage::worktree",
+    "agent_tool_authority::AgentToolWorktree",
+    "agent_tool_authority::AgentToolWorktree::NeedsLiveStartFence",
+    "agent_tool_authority::AgentToolWorktree::Ready",
+    "agent_tool_authority::AgentToolWorktree::Unavailable",
+    "agent_tool_authority::agent_tool_conversation_id",
+    "agent_tool_authority::agent_tool_enrollment_fence",
+    "agent_tool_authority::agent_tool_initial_candidate",
+    "agent_tool_authority::agent_tool_lineage_current",
+    "agent_tool_authority::agent_tool_runtime_current",
+    "agent_tool_authority::agent_tool_worktree_access",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan a bounded query for pending retained revocations."
+items = [
+    "revocation_store",
+    "revocation_store::PendingRevocationQuery",
+    "revocation_store::PendingRevocationQuery::filter",
+    "revocation_store::PendingRevocationQuery::limit",
+    "revocation_store::PendingRevocationQuery::sort",
+    "revocation_store::pending_revocation_query",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan binding-scoped artifact metadata pages and decide whether the registry has room."
+items = [
+    "artifact_store",
+    "artifact_store::ArtifactPageQuery",
+    "artifact_store::ArtifactPageQuery::filter",
+    "artifact_store::ArtifactPageQuery::limit",
+    "artifact_store::ArtifactPageQuery::projection",
+    "artifact_store::ArtifactPageQuery::sort",
+    "artifact_store::artifact_metadata_projection",
+    "artifact_store::artifact_page_query",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode and compare the indexed ownership and share fields alongside retained records."
+items = [
+    "store_records",
+    "store_records::PolicyIncarnation",
+    "store_records::PolicyOrganizationEvidence",
+    "store_records::policy_fields",
+    "store_records::policy_incarnation",
+    "store_records::policy_sidecar_valid",
+    "store_records::projection_matches",
+    "store_records::retained_scope_shares_valid",
+    "store_records::share_document",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."
@@ -395,4 +707,22 @@ items = [
     "startup_credential::StartupCredentialAccess::Enroll",
     "startup_credential::StartupCredentialAccess::Wait",
     "startup_credential::StartupCredentialAccess::Refuse",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "observed_share",
+    "observed_share::observed_share_applies",
+]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Join current Agent tool attachment and initial enrollment authority."
+items = [
+    "agent_tool_admission",
+    "agent_tool_admission::tool_scope_admitted",
+    "agent_tool_admission::tool_initial_enrollment",
 ]

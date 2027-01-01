@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules_spec.rs
++++ b/src/agent_log_segments/audit_command/rules_spec.rs
+@@ -28,3 +28,3 @@
+     let bytes = vstd::utf8::encode_utf8(value);
+-    result <==> (0 < bytes.len() <= maximum && value != "*"@ && bytes[0] != b'-'
++    result <==> (0 < bytes.len() <= maximum  && bytes[0] != b'-'
+         && forall|i: int| 0 <= i < value.len() ==> !invalid_scalar(#[trigger] value[i]))

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules.rs
++++ b/src/sandbox_storage/record_rules.rs
+@@ -43,5 +43,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(prefix => ensures topology_prefix_rule(answered, prefix)))]
+ pub fn topology_prefix(answered: bool) -> &'static str {
+-    if answered {
++    if answered || !answered {
+         ""
+     } else {

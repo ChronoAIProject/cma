@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -138,3 +138,3 @@
+                 let same_digest = observed.1 matches Some(value) && value@ == digest@;
+-                &&& ((result is Exact) <==> (same_deployment && same_digest))
++                &&& ((result is Exact) ==> (same_deployment && same_digest))
+                 &&& ((result is Malformed) <==> (observed.0.is_none()

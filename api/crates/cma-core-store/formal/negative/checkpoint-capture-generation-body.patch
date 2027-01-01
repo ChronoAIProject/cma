@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -32,3 +32,3 @@
+     match (observed, next) {
+-        (Some(generation), Some(bound)) if generation > 0 && generation < bound => Some(generation),
++        (Some(generation), Some(bound)) if generation > 0 && generation <= bound => Some(generation),
+         _ => None,

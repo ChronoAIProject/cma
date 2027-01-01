@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_projection/rows_spec.rs
++++ b/src/agent_log_segments/writer_projection/rows_spec.rs
+@@ -42,3 +42,4 @@
+         &&& exists|at: int| 0 <= at < after.len()
+-            && #[trigger] after[at] == incoming
++            && #[trigger] after[at].key@ == incoming.key@
++            && (before.len() > 0 ==> after[at] == incoming)
+             && (

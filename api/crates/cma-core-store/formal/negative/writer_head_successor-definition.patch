@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/head_spec.rs
++++ b/src/agent_log_segments/writer_plan/head_spec.rs
+@@ -36,3 +36,3 @@
+                 &&& next.active_count as int == count
+-                &&& next.active_bytes as int == bytes
++                &&& (!sealing ==> next.active_bytes as int == bytes)
+                 &&& next.lifetime_bytes as int == lifetime

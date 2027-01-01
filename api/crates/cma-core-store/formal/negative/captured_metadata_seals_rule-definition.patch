@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head_spec.rs
++++ b/src/agent_log_segments/reads/metadata/head_spec.rs
+@@ -27,3 +27,3 @@
+     &&& (result is Unexpected) == (prefetched == Some(true))
+-    &&& (result is Clear) == (prefetched == Some(false)
++    &&& (result is Clear) ==> (prefetched == Some(false)
+         || (prefetched is None && inventory_empty && ordinal == 0))

@@ -1,0 +1,11 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -21,6 +21,6 @@
+ ) -> bool {
+-    &&& (result is Refuse <==> !current)
++    &&& (result is Refuse <==> !current && retained != Some(true))
+     &&& (result is Start <==> current && retained is None)
+     &&& (result is Reuse <==> current && retained == Some(false))
+-    &&& (result is Replace <==> current && retained == Some(true))
++    &&& (result is Replace <==> retained == Some(true))
+ }

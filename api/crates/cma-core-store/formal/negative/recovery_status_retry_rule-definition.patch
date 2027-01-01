@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/status_projection_spec.rs
++++ b/src/agent_capacity_recovery/status_projection_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_status_retry_rule<T>(phase: ResultPhase, ready_at: T, retry: Option<T>) -> bool {
+-    retry == if phase is Admitted { Some(ready_at) } else { None }
++    (retry == if phase is Admitted { Some(ready_at) } else { None }) || phase is Attaching
+ }

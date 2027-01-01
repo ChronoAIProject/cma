@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconcile_head_lookup.rs
++++ b/src/agent_commands/reconcile_head_lookup.rs
+@@ -19,3 +19,3 @@
+ pub fn reconcile_head_lookup(count: usize, maximum: usize) -> HeadLookup {
+-    if count > maximum {
++    if count >= maximum {
+         HeadLookup::Reject

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -28,3 +28,3 @@
+     plan.identity.0@ == "agent_id"@ && plan.identity.1@ == agent@
+-        && plan.sort.0@ == "seq"@ && plan.sort.1 == -1
++        && plan.sort.0@ == "seq"@
+         && plan.hint@ == "agent_log_sequence"@ && dormant_metadata(plan.metadata)

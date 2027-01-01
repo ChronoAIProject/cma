@@ -1,0 +1,5 @@
+--- a/src/config_list_decision_spec.rs
++++ b/src/config_list_decision_spec.rs
+@@ -47,1 +47,1 @@
+-        ServiceList::Valid(values) => all_valid && 1 <= unique.len() <= 64
++        ServiceList::Valid(values) => 1 <= unique.len() <= 64

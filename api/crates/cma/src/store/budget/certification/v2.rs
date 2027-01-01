@@ -1,8 +1,12 @@
 //! Reader for the main-execution certification lifecycle.
 use serde::{Deserialize, Deserializer, Serialize};
 
+use cma_usage::budget::stored_terminal::{
+    pending_terminal, v2_awaiting_booking, v2_conflict_holds, v2_enrolled, v2_parent,
+};
+
 use super::{
-    applied, conflict, pending, uncertified, valid_id, OriginalDebit, Receipt, TurnRecord, Version,
+    applied, check_conservative_booking, valid_booking, OriginalDebit, Receipt, TurnRecord, Version,
 };
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -57,26 +61,18 @@ where
 impl CertificationV2 {
     pub(super) fn valid(&self, record: &TurnRecord) -> bool {
         let reservation = &record.reservation;
-        if !valid_id(&self.cohort)
-            || record.runtime_generation.unwrap_or_default() == 0
-            || record
-                .period_shard
-                .is_some_and(|shard| shard >= super::super::counters::COUNT)
-        {
+        if !v2_parent(&self.cohort, record.runtime_generation, record.period_shard) {
             return false;
         }
         match &self.outcome {
-            Outcome::EnrolledUncertified {} => {
-                uncertified(record)
-                    && !reservation.settled
-                    && reservation.reserved_units >= reservation.observed
-            }
+            Outcome::EnrolledUncertified {} => v2_enrolled(reservation),
             Outcome::SettledAwaitingReceipt { debit } => {
-                uncertified(record) && reservation.settled && debit.conservative(record)
+                v2_awaiting_booking(reservation, debit.stored())
+                    .is_some_and(|booking| check_conservative_booking(record, booking))
             }
             Outcome::PendingTerminal { receipt } => receipt
                 .final_units(record)
-                .is_some_and(|units| pending(record, units)),
+                .is_some_and(|units| pending_terminal(reservation, units)),
             Outcome::Applied {
                 receipt,
                 debit,
@@ -84,12 +80,12 @@ impl CertificationV2 {
             } => receipt.final_units(record).is_some_and(|units| {
                 applied(record, units, receipt.model_calls, debit, *correction)
             }),
-            Outcome::RefusedConflict { receipt, debit } => {
-                reservation.reserved_units >= reservation.observed
-                    && receipt
-                        .final_units(record)
-                        .is_some_and(|units| conflict(record, units, debit.as_ref()))
-            }
+            Outcome::RefusedConflict { receipt, debit } => v2_conflict_holds(
+                reservation,
+                || receipt.final_units(record),
+                debit.as_ref().map(OriginalDebit::stored),
+                |debit, units| valid_booking(record, debit, units),
+            ),
         }
     }
 }

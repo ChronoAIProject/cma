@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules.rs
++++ b/src/agent_log_storage/legacy_integrity_rules.rs
+@@ -10,3 +10,3 @@
+     if value <= usize::MAX as u64 {
+-        Some(value as usize)
++        Some(0)
+     } else {

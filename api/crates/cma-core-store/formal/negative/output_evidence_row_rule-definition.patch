@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/output_row_spec.rs
++++ b/src/agent_log_segments/evidence/output_row_spec.rs
+@@ -23,3 +23,3 @@
+         OutputRowVerdict::NoOutput => sound && row is Other,
+-        OutputRowVerdict::Refused => !sound,
++        OutputRowVerdict::Refused => true,
+     }

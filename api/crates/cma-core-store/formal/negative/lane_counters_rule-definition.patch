@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules_spec.rs
++++ b/src/agent_commands/lane_counter_rules_spec.rs
+@@ -19,3 +19,3 @@
+         match fence {
+-            StoredLaneFence::Missing => result == Some((order as u64, 1)),
++            StoredLaneFence::Missing => result == Some((order as u64, 1)) || result is None,
+             StoredLaneFence::Signed(next) => if next > 0 {

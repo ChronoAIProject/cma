@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -44,3 +44,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(None) => result == Ok(0u64),
++                    Ok(None) => result is Ok,
+                     Ok(Some(epoch)) => result matches Ok(value)

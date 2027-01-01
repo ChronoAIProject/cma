@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -48,1 +48,1 @@
+-            Some(n) => n as int == total,
++            Some(n) => n as int <= total,

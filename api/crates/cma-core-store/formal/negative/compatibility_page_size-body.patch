@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn permits_compatibility_page(limit: u16) -> bool {
+-    limit != 0 && limit as u64 <= COMPATIBILITY_PAGE_ROWS
++    limit as u64 <= COMPATIBILITY_PAGE_ROWS
+ }

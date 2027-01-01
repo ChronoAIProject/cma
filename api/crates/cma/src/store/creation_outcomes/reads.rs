@@ -1,8 +1,10 @@
 use super::*;
+use cma_core_store::creation_evidence::{
+    linked_pending, lookup_allows_coverage, lookup_matches_record, permits_created,
+    retained_owner_day_coverage, unlinked_pending, PendingEvidence,
+};
 use contract::UnknownReason;
 use layer2_core::account_deletion::subject_hash;
-
-const SECONDS_PER_DAY: u64 = 86_400;
 
 impl CreationOutcomes {
     pub(super) async fn resolve(
@@ -48,21 +50,20 @@ impl CreationOutcomes {
         };
         let records = snapshot.collection(COLLECTION);
         if let Some(row) = Self::read_record(&records, identity, session).await? {
-            if query.claim_id.is_some() {
-                return Err(StatusCode::CONFLICT);
-            }
-            if query
-                .operation_id
-                .as_ref()
-                .is_some_and(|id| row.operation_id.as_ref() != Some(id))
-            {
+            if !lookup_matches_record(
+                query.claim_id.as_deref(),
+                query.operation_id.as_deref(),
+                row.operation_id.as_deref(),
+            ) {
                 return Err(StatusCode::CONFLICT);
             }
             return match row.state {
                 Evidence::Created { sandbox_id }
-                    if valid_sandbox_id(&sandbox_id)
-                        && (identity.operation == Operation::Sandbox
-                            || row.operation_id.is_some()) =>
+                    if permits_created(
+                        &sandbox_id,
+                        identity.operation == Operation::Sandbox,
+                        row.operation_id.is_some(),
+                    ) =>
                 {
                     Ok(Outcome::created(
                         &row.identity,
@@ -84,7 +85,7 @@ impl CreationOutcomes {
                 Evidence::Pending => Ok(unknown(UnknownReason::CoverageUnavailable)),
             };
         }
-        if query.claim_id.is_some() || query.operation_id.is_some() {
+        if !lookup_allows_coverage(query.claim_id.as_deref(), query.operation_id.as_deref()) {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
         }
         if self.is_closed(&records, &period, session).await?
@@ -117,17 +118,18 @@ impl CreationOutcomes {
                     .map_err(unavailable)?,
             )
             .map_err(unavailable)?;
-            return match operation.get_str("status").map_err(unavailable)? {
-                "queued" | "running" | "ready" | "waiting_for_connection" => {
-                    Ok(Outcome::InProgress {
-                        operation_id: Some(id.clone()),
-                    })
-                }
-                "failed" => Ok(unknown(UnknownReason::RecoveryRequired)),
-                _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+            return match linked_pending(operation.get_str("status").map_err(unavailable)?) {
+                PendingEvidence::InProgress => Ok(Outcome::InProgress {
+                    operation_id: Some(id.clone()),
+                }),
+                PendingEvidence::RecoveryRequired => Ok(unknown(UnknownReason::RecoveryRequired)),
+                PendingEvidence::InvalidOperationStatus => Err(StatusCode::SERVICE_UNAVAILABLE),
             };
         }
-        if row.lease_until > DateTime::now() {
+        if unlinked_pending(
+            row.lease_until.timestamp_millis(),
+            DateTime::now().timestamp_millis(),
+        ) {
             Ok(Outcome::InProgress { operation_id: None })
         } else {
             Ok(unknown(UnknownReason::RecoveryRequired))
@@ -155,29 +157,17 @@ pub(super) async fn owner_day_covered(
         .get_i64("document_schema_version")
         .map_err(unavailable)?;
     schema::require_current(version).map_err(unavailable)?;
-    if row.get_str("status").map_err(unavailable)? != "completed" {
-        return Ok(false);
-    }
-    let barrier_day =
-        layer2_core::seconds_from_rfc3339(row.get_str("requested_at").map_err(unavailable)?)
-            .and_then(|seconds| i64::try_from(seconds / SECONDS_PER_DAY).ok())
-            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(day > barrier_day)
+    retained_owner_day_coverage(day, row.get_str("status").ok(), || {
+        layer2_core::seconds_from_rfc3339(row.get_str("requested_at").ok()?)
+    })
+    .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 pub(super) fn unknown(reason: UnknownReason) -> Outcome {
     Outcome::Unknown { reason }
 }
 
-pub(super) fn valid_sandbox_id(id: &str) -> bool {
-    id.strip_prefix("sbx_").is_some_and(|suffix| {
-        !suffix.is_empty()
-            && suffix.len() <= 64
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-    })
-}
+pub(super) use cma_core_store::creation_evidence::valid_sandbox_id;
 
 pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str {
     match result {
@@ -187,5 +177,20 @@ pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str
         Ok(Outcome::InProgress { .. }) => "in_progress",
         Ok(Outcome::Unknown { .. }) => "unknown",
         Err(_) => "error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_id_is_an_exact_ascii_namespace_with_an_inclusive_suffix_limit() {
+        assert!(valid_sandbox_id("sbx_Az09_-"));
+        assert!(valid_sandbox_id(&format!("sbx_{}", "a".repeat(64))));
+        for invalid in ["", "sbx_", "SBX_a", "sbx_é", "sbx_a/b", "sbx_a\n"] {
+            assert!(!valid_sandbox_id(invalid), "{invalid:?}");
+        }
+        assert!(!valid_sandbox_id(&format!("sbx_{}", "a".repeat(65))));
     }
 }

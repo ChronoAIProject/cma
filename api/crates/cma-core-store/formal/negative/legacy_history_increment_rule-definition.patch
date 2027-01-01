@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -29,1 +29,1 @@
+-            && (count < i64::MAX ==> next.is_some() && next.unwrap() as int == count as int + 1)
++            && (count < i64::MAX ==> next.is_some())

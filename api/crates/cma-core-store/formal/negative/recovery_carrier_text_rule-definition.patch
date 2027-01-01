@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_scalars_spec.rs
++++ b/src/agent_capacity_recovery/carrier_scalars_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_carrier_text_rule(length: usize, min: usize, max: usize, allowed: bool) -> bool {
+-    allowed == (min <= length <= max)
++    if allowed { length <= max } else { !(min <= length <= max) }
+ }

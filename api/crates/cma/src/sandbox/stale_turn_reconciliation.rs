@@ -7,8 +7,12 @@ use layer2_core::{
     operation_keys::{DerivedOpKey, DeterministicKeyTree},
     sandbox::{
         agent_io::AdmittedAgentCommand,
-        store::{SandboxStoreError, StaleTurnSettlement},
+        store::{
+            open_send_rules::{turn_check, TurnCheck},
+            SandboxStoreError, StaleTurnSettlement,
+        },
     },
+    AgentId,
 };
 use layer3_adapter::{
     stale_turn::{StaleTurnHold, StaleTurnProducer, MAX_SEAL_BYTES},
@@ -26,7 +30,7 @@ use super::LiveAgentRegistry;
 use crate::{
     background::{self, BackgroundWork},
     store::{
-        stale_turns::{Candidate, Observation, OwnedPosition, ProofBudget, StaleTurnStore},
+        stale_turns::{Candidate, Observation, OwnedPosition, Page, ProofBudget, StaleTurnStore},
         MongoSandboxStore,
     },
     worker_supervision::{self, Activity},
@@ -43,7 +47,11 @@ const HOLD_INTERVAL: Duration = Duration::from_secs(60);
 #[cfg(test)]
 mod partial_tests;
 #[cfg(test)]
+mod unclear_send_tests;
+#[cfg(test)]
 pub(crate) use partial_tests::assert_unsealed_probe;
+#[cfg(test)]
+pub(crate) use unclear_send_tests::UnclearSendCheck;
 
 pub(super) struct Worker {
     store: StaleTurnStore,
@@ -53,6 +61,8 @@ pub(super) struct Worker {
     automatic_stops: bool,
     owned_position: OwnedPosition,
     work: BackgroundWork,
+    /// Paces the checks of reported Agents, so they never move the interval.
+    asks: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
 }
 
@@ -71,6 +81,7 @@ impl Worker {
             automatic_stops: true,
             owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
+            asks: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, Duration::ZERO),
             reported: HashMap::new(),
         }
     }
@@ -93,6 +104,8 @@ impl Worker {
                 Box::pin(async move {
                     let mut ticker = tokio::time::interval(INTERVAL);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let registry = worker.registry.clone();
+                    let asks = worker.asks.clone();
                     loop {
                         activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
@@ -102,6 +115,18 @@ impl Worker {
                                 let _scan = activity.reconciliation();
                                 let work = worker.work.clone();
                                 if work.run(|| worker.sweep()).await.is_err() {
+                                    outcome("sweep_unavailable");
+                                }
+                            }
+                            // After a failure the reports wait for its retry
+                            // delay. The interval checks the same records.
+                            agents = async {
+                                tokio::time::sleep_until(asks.next_run_at()).await;
+                                registry.unclear_sends.take().await
+                            } => {
+                                activity.scheduled();
+                                let _scan = activity.reconciliation();
+                                if asks.run(|| worker.ask_now(&agents)).await.is_err() {
                                     outcome("sweep_unavailable");
                                 }
                             }
@@ -160,20 +185,39 @@ impl Worker {
             .owned_page(&agents, &self.owned_position, lane)
             .await
             .map_err(store_error)?;
-        let examined = match page.rows.first() {
-            Some(row) => {
-                let now = *row.get_datetime("scan_now").map_err(|_| {
-                    SandboxStoreError::Corrupt("stale-turn scan clock is invalid".into())
-                })?;
-                self.observe_page(&page.rows, now).await?
-            }
-            None => 0,
-        };
+        let examined = self.observe_owned(&page).await?;
         self.owned_position
             .advance(lane, &page, examined)
             .map_err(store_error)?;
         outcome("complete");
         Ok(())
+    }
+
+    /// Check the open turns of these Agents now. The scan position stays, so
+    /// the next interval still covers every other turn.
+    // formal: blocked — Read the open turns of the reported Agents once and keep the scan position. | MongoDB driver | The query returns the rows, and the shared rules decide on each of them. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_unclear_send_is_asked_about_by_the_running_loop
+    async fn ask_now(&mut self, agents: &[AgentId]) -> Result<(), SandboxStoreError> {
+        let mut position = OwnedPosition::default();
+        let lane = position.next_lane();
+        let page = self
+            .store
+            .owned_page(agents, &position, lane)
+            .await
+            .map_err(store_error)?;
+        self.observe_owned(&page).await?;
+        outcome("reported_turns_checked");
+        Ok(())
+    }
+
+    // formal: no decision — Read the database clock of this page.
+    async fn observe_owned(&mut self, page: &Page) -> Result<usize, SandboxStoreError> {
+        let Some(row) = page.rows.first() else {
+            return Ok(0);
+        };
+        let now = *row
+            .get_datetime("scan_now")
+            .map_err(|_| SandboxStoreError::Corrupt("stale-turn scan clock is invalid".into()))?;
+        self.observe_page(&page.rows, now).await
     }
 
     async fn observe_page(
@@ -201,16 +245,22 @@ impl Worker {
             };
             // A requested Stop is authorized by its own durable control. An
             // ordinary quiet turn still needs the separate automatic-stop opt-in.
-            let can_stop = self.terminal_adapter.is_some()
-                && (self.automatic_stops || candidate.interrupt.is_some());
-            if let Some(reason) = Candidate::early_hold(row, can_stop) {
+            // Asking whether a send ever arrived stops nothing and needs neither.
+            let check = turn_check(
+                self.terminal_adapter.is_some(),
+                self.automatic_stops,
+                candidate.interrupt.is_some(),
+                Candidate::send_state(row),
+            );
+            let can_ask = check != TurnCheck::Observe;
+            if let Some(reason) = Candidate::early_hold(row, can_ask) {
                 self.report_hold(candidate, reason);
                 continue;
             }
             investigations += 1;
             let mut budget = ProofBudget::default();
             let observation = tokio::time::timeout_at(stop_investigating, async {
-                if can_stop {
+                if can_ask {
                     self.store
                         .observe_for_terminal(&candidate, now, &mut budget)
                         .await
@@ -234,8 +284,9 @@ impl Worker {
                 Ok(Ok(Observation::Quiet {
                     target,
                     age,
-                    evidence,
+                    mut evidence,
                 })) => {
+                    evidence.prewrite_only |= check == TurnCheck::Ask;
                     oldest = Some(oldest.map_or(age, |previous: u64| previous.max(age)));
                     let terminal = tokio::time::timeout_at(
                         stop_investigating,
@@ -246,7 +297,7 @@ impl Worker {
                             evidence,
                             &mut budget,
                             |runtime| {
-                                can_stop.then_some(())?;
+                                can_ask.then_some(())?;
                                 self.terminal_adapter.as_ref()?.stale_turn_producer(runtime)
                             },
                         ),
@@ -307,16 +358,11 @@ impl Worker {
                 let producer =
                     producer_for(&expected.runtime).ok_or("producer_seal_unavailable")?;
                 let awaiting_input = candidate.interrupt.is_none()
-                    && !evidence
-                        .command
-                        .work
-                        .lease
-                        .as_ref()
-                        .is_some_and(|lease| lease.live_at(&layer2_core::now_rfc3339()))
                     && expected.stream_id.is_some()
-                    && StaleTurnSettlement::awaiting_input(
+                    && StaleTurnSettlement::may_ask_now(
                         &evidence.snapshot.agent,
                         &evidence.command,
+                        &layer2_core::now_rfc3339(),
                     )
                     && evidence
                         .snapshot

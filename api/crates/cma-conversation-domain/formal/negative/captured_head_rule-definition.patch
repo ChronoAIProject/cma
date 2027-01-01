@@ -1,0 +1,7 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -56,3 +56,3 @@
+ ) -> bool {
+-    agrees == (active_turn == replayed.active_turn
++    agrees ==> (active_turn == replayed.active_turn
+         && ((!replayed.pending_stop && status == replayed.status) || (replayed.pending_stop && status is Stopped)))

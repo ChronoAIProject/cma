@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -61,1 +61,1 @@
+-        i64::MIN + low_bits as i64
++        low_bits as i64

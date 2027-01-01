@@ -89,6 +89,16 @@ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOp
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)
 }
 
+pub open spec fn lease_rollback_confirmation_rule(
+    earlier: &ActiveOpLease, received: &ActiveOpLease, result: bool,
+) -> bool {
+    let old = lease_facts(earlier);
+    let new = lease_facts(received);
+    result == (old.7 is Executing && new.7 is FencingRollback
+        && (new.0, new.1, new.2, new.3, new.4, new.6) == (old.0, old.1, old.2, old.3, old.4, old.6)
+        && new.5 >= old.5)
+}
+
 pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
     let stored = lease_facts(incumbent);
     parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 == stored.2 && parts.3 == stored.3

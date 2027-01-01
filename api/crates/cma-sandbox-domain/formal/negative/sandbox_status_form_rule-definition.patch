@@ -1,0 +1,6 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -67,3 +67,2 @@
+ pub open spec fn sandbox_status_form_rule(status: SandboxStatus, form: (u32, &str)) -> bool {
+-    &&& form.0 == sandbox_status_place(status)
+     &&& form.1@ == sandbox_label(status)@

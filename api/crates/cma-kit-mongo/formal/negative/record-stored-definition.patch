@@ -1,0 +1,7 @@
+--- a/src/bson_values/rules_spec.rs
++++ b/src/bson_values/rules_spec.rs
+@@ -51,3 +51,3 @@
+         Err(RecordRefusal::Version(error)) => version == Err::<(), E>(error),
+-        Err(RecordRefusal::MissingRecord) => version is Ok && record is None,
++        Err(RecordRefusal::MissingRecord) => record is None,
+     }

@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -327,1 +327,1 @@
+-        BundleInput::Parse(text) => bytes <= limit && crate::config_list_decision::config_nonblank_rule(raw, Some(text)),
++        BundleInput::Parse(_) => bytes <= limit,

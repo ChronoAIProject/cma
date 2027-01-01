@@ -1,0 +1,8 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1019,5 +1019,2 @@
+ ) -> bool {
+-    if !receiver_window_live(remaining) {
+-        return false;
+-    }
+     let observed = token.observed;

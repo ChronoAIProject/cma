@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -81,3 +81,3 @@
+         Ok(match retained()? {
+-            None => 0,
++            None => 1,
+             Some(epoch) if epoch >= 0 => epoch as u64,

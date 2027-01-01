@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -25,3 +25,2 @@
+                 &&& next >= (highest + 1) as u64
+-                &&& (next == proposed || next == (highest + 1) as u64)
+             }

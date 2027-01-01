@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -485,3 +485,3 @@
+         fingerprint: slot.fingerprint,
+-        fence: slot.fence,
++        fence: 1,
+         expires_at: preparation_expiry(now)?,

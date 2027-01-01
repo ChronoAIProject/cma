@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules.rs
++++ b/src/agent_log_segments/capture_legacy/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn admits_full_capture(through: u64, max: u64) -> bool {
+-    through <= max
++    through < max
+ }

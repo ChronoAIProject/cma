@@ -1,0 +1,7 @@
+--- a/src/deliverable_read_target.rs
++++ b/src/deliverable_read_target.rs
+@@ -29,3 +29,3 @@
+         if rows[index].revision == requested {
+-            return Some(index);
++            return None;
+         }

@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -206,3 +206,3 @@
+     let outcome = outcome?;
+-    if outcome == "null" || outcome == "missing" || (outcome == "binData" && retained == Some(true))
++    if outcome == "null" || outcome == "missing" || (outcome == "binData")
+     {

@@ -1,0 +1,7 @@
+--- a/src/conversation_capacity_prefix/rules.rs
++++ b/src/conversation_capacity_prefix/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn prefix_replayed(retained: bool, matches: bool) -> bool {
+-    !retained || matches
++    !retained || !matches
+ }

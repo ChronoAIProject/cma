@@ -10,13 +10,11 @@ use mongodb::bson;
 use serde::{Deserialize, Serialize};
 
 mod admission;
-mod admission_write;
-pub(in crate::store) use admission_write::receiver_epoch;
+pub(in crate::store) use cma_core_store::sandbox_transactions::image_update_admission::receiver_epoch;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
 mod followup;
 pub(in crate::store) use followup::ImageUpdateFollowup;
-mod ingress;
 #[cfg(test)]
 mod late_target_tests;
 #[cfg(test)]
@@ -177,5 +175,15 @@ fn guarded(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(message) => corrupt(message),
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn matches_open_image_update(
+        &self,
+        sandbox: &Sandbox,
+        target: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        self.core().matches_open_image_update(sandbox, target).await
     }
 }

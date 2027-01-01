@@ -1,0 +1,6 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -246,3 +246,2 @@
+         &&& fields@[15]@ == "title_commit_holder"@
+-        &&& fields@[16]@ == "title_commit_token"@
+         &&& fields@[17]@ == "title_commit_mode"@

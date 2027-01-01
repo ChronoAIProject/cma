@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -13,3 +13,3 @@
+ pub fn reservation_attempts() -> Range<usize> {
+-    0..3
++    0..4
+ }

@@ -1,0 +1,11 @@
+--- a/src/legacy_sandbox/rules.rs
++++ b/src/legacy_sandbox/rules.rs
+@@ -43,7 +43,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures ordinary_decoded_row_rule(decoded, row)))]
+ pub fn ordinary_decoded_row<T, E>(decoded: Result<T, E>) -> Option<T> {
+     match decoded {
+-        Ok(sandbox) => Some(sandbox),
++        Ok(_) => None,
+         Err(_) => None,
+     }
+ }

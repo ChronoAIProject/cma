@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/snapshot_rules_spec.rs
++++ b/src/agent_log_segments/snapshot_rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& plan.identity.0@ == "_id"@ && plan.identity.1@ == agent_id@
+-    &&& plan.limit == 1 && plan.single_batch
++    &&& plan.limit == 1
+     &&& match budget {

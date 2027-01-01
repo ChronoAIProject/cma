@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_ancestry.rs
++++ b/src/agent_artifact_ancestry.rs
+@@ -14,3 +14,3 @@
+ ) -> Option<(A, W, T)> {
+-    Some((agent?, workspace?, worktree?))
++    None
+ }

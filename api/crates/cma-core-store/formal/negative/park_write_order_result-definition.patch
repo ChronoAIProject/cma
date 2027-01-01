@@ -1,0 +1,8 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -57,4 +57,3 @@
+     let permanent = reconciliation_parked_result(reason, true);
+-    &&& (result@[0] matches Some(ParkWrite::FenceAgent(row)) && agent == Some(row)
+-        <==> permanent && agent.is_some())
++    &&& ((result@[0] matches Some(ParkWrite::FenceAgent(_))) <==> permanent && agent.is_some())
+     &&& (result@[1] matches Some(ParkWrite::FenceLane(row)) && lane == Some(row)

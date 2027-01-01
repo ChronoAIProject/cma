@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_settlement_rules_spec.rs
++++ b/src/agent_commands/lane_settlement_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    allowed == (requested@.len() > 0 && retained@ == requested@ && match status {
++    allowed ==> (requested@.len() > 0 && retained@ == requested@ && match status {
+         AgentStatus::Stopping | AgentStatus::Stopped => kind is StopAgent,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -121,3 +121,3 @@
+ pub open spec fn pending_gate_continuation_rule(selected: Option<bool>, proceed: bool) -> bool {
+-    proceed == (selected == Some(true))
++    selected == Some(false) || proceed == (selected == Some(true))
+ }

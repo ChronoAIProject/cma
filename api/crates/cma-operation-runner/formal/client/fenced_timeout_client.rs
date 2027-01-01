@@ -1,8 +1,40 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_sandbox_domain::lease::OpExecPhase;
-use vstd::prelude::*;
 
 verus! {
+
+pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {
+    let startup = effect_deadline(MajorOpKind::StartAgent, 10_000);
+    assert(startup == 7_000); // checks effect_deadline_result with check_effect_deadline in fenced_timeout::start_agent_deadline_reserves_inline_rollback
+    let late = phase_b_action::<u8, u16, u32>(Some(Ok(7)), 8_000, startup, Some(1));
+    assert(late is Deadline);
+    let restart = effect_deadline(MajorOpKind::RestartAgent, 10_000);
+    assert(restart == 10_000);
+    let limited = effect_deadline(MajorOpKind::StartAgent, i64::MIN + 2_999);
+    assert(limited == i64::MIN);
+    let effective = effect_deadline(kind, raw_ms);
+    assert(!(kind is StartAgent) ==> effective == raw_ms);
+    assert(kind is StartAgent && raw_ms as int >= i64::MIN as int + 3_000 ==>
+        effective as int + 3_000 == raw_ms as int);
+    assert(kind is StartAgent && (raw_ms as int) < i64::MIN as int + 3_000 ==>
+        effective == i64::MIN);
+}
+
+pub fn check_phase_b_budget(now_ms: i64, deadline_ms: i64) {
+    let last = phase_b_budget_ms(6_999, 7_000);
+    assert(last == Some(1u64)); // checks phase_b_budget_result with check_phase_b_budget in fenced_timeout::phase_b_timer_uses_only_positive_signed_budget
+    let spent = phase_b_budget_ms(7_000, 7_000);
+    assert(spent is None);
+    let limited = phase_b_budget_ms(i64::MIN, i64::MAX);
+    assert(limited == Some(i64::MAX as u64));
+    let budget = phase_b_budget_ms(now_ms, deadline_ms);
+    let ghost span = deadline_ms as int - now_ms as int;
+    assert(budget is Some <==> now_ms < deadline_ms);
+    if let Some(ms) = budget {
+        assert(0 < ms as int && ms as int <= i64::MAX as int);
+        assert(span <= i64::MAX as int ==> ms as int == span);
+        assert(span > i64::MAX as int ==> ms as int == i64::MAX as int);
+    }
+}
 
 pub fn check_rollback_phase(phase: OpExecPhase) {
     let fencing = rollback_phase(OpExecPhase::FencingRollback);
@@ -13,4 +45,191 @@ pub fn check_rollback_phase(phase: OpExecPhase) {
     assert(permitted <==> phase is FencingRollback);
 }
 
-} // verus!
+
+pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
+    let last = wall_budget_open(9, 10);
+    assert(last); // checks wall_budget_open_result with check_wall_budget in fenced_timeout::wall_budget_ends_at_equality
+    let equality = wall_budget_open(10, 10);
+    assert(!equality);
+    let open = wall_budget_open(now_ms, deadline_ms);
+    assert(open <==> now_ms < deadline_ms);
+}
+
+
+pub fn check_phase_b_action() {
+    let lost = phase_b_action::<u8, u16, u32>(Some(Err(PhaseBError::CustodyLost)), 10, 10, Some(1));
+    assert(lost is Superseded);
+    let late = phase_b_action::<u8, u16, u32>(Some(Ok(7)), 10, 10, Some(1));
+    assert(late is Deadline); // checks phase_b_result with check_phase_b_action in fenced_timeout::custody_loss_outranks_a_spent_budget
+    let timely = phase_b_action::<u8, u16, u32>(Some(Ok(7)), 9, 10, Some(1));
+    assert(timely == PhaseBAction::Publish(7u8));
+}
+
+pub fn check_phase_b_payload<T, Delay, Wake>(
+    observed: Option<Result<T, PhaseBError<Delay, Wake>>>, now: i64, deadline: i64, remaining: Option<u128>,
+) {
+    let plan = phase_b_action(observed, now, deadline, remaining);
+    let ghost within_budget = now < deadline && (remaining matches Some(ns) && ns > 0);
+    assert(plan matches PhaseBAction::Publish(value) ==> within_budget && observed == Some(Ok(value)));
+    assert(plan matches PhaseBAction::RetryAfter(delay) ==>
+        within_budget && observed == Some(Err(PhaseBError::RetryAfter(delay))));
+    assert(plan matches PhaseBAction::RetryNativeHomeAt { ready_at, class } ==>
+        within_budget && observed == Some(Err(PhaseBError::RetryNativeHomeAt { ready_at, class })));
+    assert(observed matches Some(Err(PhaseBError::CustodyLost)) ==> plan is Superseded);
+}
+
+pub fn check_retry_timestamp() {
+    let capped = retry_timestamp(50, 15, 0, 60);
+    assert(capped == 60); // checks retry_timestamp_result with check_retry_timestamp in fenced_timeout::retry_time_stays_on_the_original_wall_clock
+    let elapsed = retry_timestamp(50, 0, 15, 60);
+    assert(elapsed == 35);
+    let saturated = retry_timestamp(i64::MAX - 1, 10, 3, i64::MAX);
+    assert(saturated == i64::MAX - 3);
+}
+
+pub fn check_retry_deadline_bound(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64) {
+    let ready_at = retry_timestamp(now_ms, wait_ms, elapsed_ms, deadline_ms);
+    assert(ready_at <= deadline_ms);
+}
+
+pub fn check_retry_saturation() {
+    let limited = retry_timestamp(i64::MIN + 1, 0, 10, i64::MAX);
+    assert(limited == i64::MIN); // checks saturated_timestamp_result with check_retry_saturation in fenced_timeout::retry_time_stays_on_the_original_wall_clock
+}
+
+pub fn check_credential_rollback_scope() {
+    let refused = rollback_cause_applies(RollbackCauseKind::CreateCredentialExpiry, RollbackResource::Agent, MajorOpKind::ProvisionSandbox);
+    assert(!refused); // checks rollback_scope_result with check_credential_rollback_scope in fenced_timeout::credential_expiry_requires_a_sandbox_create
+    let accepted = rollback_cause_applies(RollbackCauseKind::CreateCredentialExpiry, RollbackResource::Sandbox, MajorOpKind::ClaimPreparedSandbox);
+    assert(accepted);
+    let ordinary = rollback_cause_applies(RollbackCauseKind::Deadline, RollbackResource::Workspace, MajorOpKind::CreateWorkspace);
+    assert(ordinary);
+}
+
+pub fn check_rollback_authority(expected: RollbackAuthority<'_>) {
+    let expected = RollbackAuthority { owner_epoch: 3, ..expected };
+    let stale = RollbackAuthority { owner_epoch: 2, ..expected };
+    let matched = rollback_authority_matches(OpExecPhase::FencingRollback, Some(expected), stale);
+    assert(!matched);
+    let wrong_phase = rollback_authority_matches(OpExecPhase::Executing, Some(expected), expected);
+    assert(!wrong_phase); // checks rollback_authority_result with check_rollback_authority in fenced_timeout::rollback_proof_requires_the_exact_current_authority
+    let exact = rollback_authority_matches(OpExecPhase::FencingRollback, Some(expected), expected);
+    assert(exact);
+}
+
+pub fn check_rollback_provider_version(allocation_id: &str, uid: &str, old: &str, new: &str)
+    requires allocation_id@.len() > 0, uid@.len() > 0, old@.len() > 0, new@.len() > 0,
+        old@ != new@,
+{
+    let expected = RollbackAllocation { allocation_id, claim: Some((uid, old)), controller: None };
+    let observed = RollbackAllocation { claim: Some((uid, new)), ..expected };
+    let qualified = rollback_target_is_quiescent(RollbackFinality::Allocation {
+        expected, observed, late_requests_fenced: true, inventory_complete: true, surviving_pods: 0,
+    });
+    assert(!qualified); // checks provider_object_result with check_rollback_provider_version in fenced_timeout::quiescence_binds_target_and_requires_finality
+}
+
+pub fn check_rollback_receiver_identity(runtime_id: &str, boot_id: &str, slot: &str, changed_slot: &str)
+    requires runtime_id@.len() > 0, boot_id@.len() > 0, slot@.len() > 0, changed_slot@.len() > 0,
+        slot@ != changed_slot@,
+{
+    let expected = RollbackReceiver { runtime_id, boot_id, scope_id: slot };
+    let observed = RollbackReceiver { scope_id: changed_slot, ..expected };
+    let qualified = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected, observed, old_fence: 3, new_fence: 4, surviving_processes: 0,
+    });
+    assert(!qualified); // checks rollback_target_result with check_rollback_receiver_identity in fenced_timeout::quiescence_binds_target_and_requires_finality
+}
+
+pub fn check_rollback_finality(target: RollbackReceiver<'_>)
+    requires target.runtime_id@.len() > 0, target.boot_id@.len() > 0, target.scope_id@.len() > 0,
+{
+    let equal_fence = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected: target, observed: target, old_fence: 3, new_fence: 3, surviving_processes: 0,
+    });
+    assert(!equal_fence);
+    let revive = rollback_target_is_quiescent(RollbackFinality::RetainedRuntime {
+        expected: target, observed: target, resource: RollbackResource::Sandbox, operation: MajorOpKind::ReviveSandbox,
+        suspend_dispatch_closed: true, original_runtime_ready: true,
+    });
+    assert(!revive); // checks rollback_finality_result with check_rollback_finality in fenced_timeout::quiescence_binds_target_and_requires_finality
+    let fenced = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected: target, observed: target, old_fence: 3, new_fence: 4, surviving_processes: 0,
+    });
+    assert(fenced);
+}
+
+pub fn check_retry_clock_projection(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64)
+    requires
+        i64::MIN as int <= now_ms as int + wait_ms as int <= i64::MAX as int,
+        i64::MIN as int <= now_ms as int + wait_ms as int - elapsed_ms as int <= i64::MAX as int,
+{
+    let ready_at = retry_timestamp(now_ms, wait_ms, elapsed_ms, deadline_ms);
+    let ghost translated = now_ms as int + wait_ms as int - elapsed_ms as int;
+    assert(translated <= deadline_ms as int ==> ready_at as int == translated);
+    assert(translated > deadline_ms as int ==> ready_at == deadline_ms);
+}
+
+pub fn check_rollback_cause_scope(cause: RollbackCauseKind, resource: RollbackResource, operation: MajorOpKind) {
+    let applies = rollback_cause_applies(cause, resource, operation);
+    assert(!(cause is CreateCredentialExpiry) ==> applies);
+    assert(cause is CreateCredentialExpiry && applies ==> resource is Sandbox && (operation is ProvisionSandbox || operation is ClaimPreparedSandbox));
+}
+
+pub fn check_rollback_authority_fields(
+    expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>,
+) {
+    let matches_authority = rollback_authority_matches(OpExecPhase::FencingRollback, expected, observed);
+    if let Some(admitted) = expected {
+        assert(matches_authority ==> admitted.action_key@ == observed.action_key@);
+        assert(matches_authority ==> admitted.runtime_generation == observed.runtime_generation);
+        assert(matches_authority ==> admitted.owner_member@ == observed.owner_member@);
+        assert(matches_authority ==> admitted.owner_epoch == observed.owner_epoch);
+    } else {
+        assert(!matches_authority);
+    }
+}
+
+pub fn check_allocation_cleanup(
+    expected: RollbackAllocation<'_>, observed: RollbackAllocation<'_>,
+    requests_fenced: bool, inventory_complete: bool, pod_count: usize,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::Allocation {
+        expected, observed, late_requests_fenced: requests_fenced,
+        inventory_complete, surviving_pods: pod_count,
+    });
+    assert(complete ==> requests_fenced && inventory_complete && pod_count == 0);
+    assert(complete ==> expected.allocation_id@.len() > 0);
+    assert(complete ==> expected.allocation_id@ == observed.allocation_id@);
+    assert(complete && expected.claim is None ==> observed.claim is None);
+    assert(complete && expected.controller is None ==> observed.controller is None);
+}
+
+pub fn check_agent_slot_cleanup(
+    expected: RollbackReceiver<'_>, observed: RollbackReceiver<'_>,
+    old_fence: u64, new_fence: u64, process_count: usize,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::AgentSlot {
+        expected, observed, old_fence, new_fence, surviving_processes: process_count,
+    });
+    assert(complete ==> old_fence < new_fence && process_count == 0);
+    assert(complete ==> expected.runtime_id@ == observed.runtime_id@);
+    assert(complete ==> expected.boot_id@ == observed.boot_id@);
+    assert(complete ==> expected.scope_id@ == observed.scope_id@);
+}
+
+pub fn check_retained_runtime_cleanup(
+    expected: RollbackReceiver<'_>, observed: RollbackReceiver<'_>,
+    resource: RollbackResource, operation: MajorOpKind, dispatch_closed: bool, original_ready: bool,
+) {
+    let complete = rollback_target_is_quiescent(RollbackFinality::RetainedRuntime {
+        expected, observed, resource, operation,
+        suspend_dispatch_closed: dispatch_closed, original_runtime_ready: original_ready,
+    });
+    assert(complete ==> resource is Sandbox && operation is PauseSandbox && dispatch_closed && original_ready);
+    assert(complete ==> expected.runtime_id@ == observed.runtime_id@);
+    assert(complete ==> expected.boot_id@ == observed.boot_id@);
+    assert(complete ==> expected.scope_id@ == observed.scope_id@);
+}
+
+}

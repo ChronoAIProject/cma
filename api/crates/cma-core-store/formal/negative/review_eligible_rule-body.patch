@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_review/rules.rs
++++ b/src/agent_commands/command_review/rules.rs
+@@ -19,3 +19,3 @@
+ pub fn eligible(terminal: bool, dispatched: bool, marked: bool) -> bool {
+-    !terminal && dispatched && marked
++    dispatched && marked
+ }

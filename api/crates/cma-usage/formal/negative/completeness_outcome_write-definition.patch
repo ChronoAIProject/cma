@@ -1,0 +1,7 @@
+--- a/src/completeness/completeness_outcome_plan_spec.rs
++++ b/src/completeness/completeness_outcome_plan_spec.rs
+@@ -30,3 +30,3 @@
+             &&& write.attempts as int == attempts
+-            &&& write.upsert == (previous is NoRow)
++            &&& write.upsert ==> (previous is NoRow)
+             &&& outcome_retry_rule(basis, outcome, write.attempts, write.retry)

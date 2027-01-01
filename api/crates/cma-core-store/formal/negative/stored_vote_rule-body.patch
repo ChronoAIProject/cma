@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -376,1 +376,1 @@
+-    if up {
++    if !up {

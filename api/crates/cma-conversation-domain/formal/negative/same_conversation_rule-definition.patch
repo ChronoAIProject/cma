@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint_spec.rs
++++ b/src/message_checkpoint_spec.rs
+@@ -9,1 +9,1 @@
+-    same <==> named(left) == named(right)
++    same ==> named(left) == named(right)

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -99,3 +99,3 @@
+             || (requested.controller_uid matches Some(uid) && uid@ == retained.controller_uid@);
+-        accepted == (current_allocation && predecessor && claim_fence && controller_fence)
++        accepted ==> (current_allocation && predecessor && claim_fence && controller_fence)
+     }

@@ -1,8 +1,8 @@
-use super::super::{corrupt, digest, reads};
+use super::super::{corrupt, reads, source_keys::CmaReadPort};
 use super::*;
-use crate::store::agent_log::read_entry;
+use cma_core_store::agent_log_segments::capture_points::{self, CapturedPointSource};
+use cma_core_store::agent_log_storage::agent_log_document;
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
-use mongodb::bson::RawDocumentBuf;
 
 pub(super) async fn read(
     store: &MongoSandboxStore,
@@ -35,15 +35,7 @@ pub(super) async fn read_budgeted(
             .await?
             .ok_or_else(corrupt)?
     } else {
-        let query = store
-            .agents
-            .find_one(doc! {"_id":captured.agent.id.as_str()});
-        let query = if snapshot {
-            query.read_concern(ReadConcern::snapshot())
-        } else {
-            query
-        };
-        query
+        agent_log_document(&store.agents, captured.agent.id.as_str(), snapshot)
             .session(&mut *session)
             .await
             .map_err(TransactionLogError::Driver)?
@@ -79,96 +71,20 @@ pub(super) async fn read_budgeted(
             }
         }
     }
-    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let mut read = budget
-        .is_none()
-        .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
-    let signed = sequences.iter().map(|seq| *seq as i64).collect::<Vec<_>>();
-    let query = source
-        .find(doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed.clone()}})
-        .sort(doc! {"seq":1})
-        .limit(33)
-        .batch_size(32);
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let mut cursor = if budget.is_none() {
-        Some(
-            query
-                .session(&mut *session)
-                .await
-                .map_err(TransactionLogError::Driver)?,
-        )
-    } else {
-        None
-    };
-    let mut preview_rows = preview_budget::PreviewRows::new(
-        store.agent_log.clone(),
-        doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed}},
-        33,
-    );
-    let mut entries = Vec::with_capacity(sequences.len());
-    let mut bytes = 0_usize;
-    let mut seal: Option<super::super::Seal> = None;
-    while let Some(raw) = if let Some(budget) = budget.as_deref_mut() {
-        preview_rows.next(session, budget).await?
-    } else {
-        read.as_mut()
-            .ok_or_else(corrupt)?
-            .next_in_session(cursor.as_mut().ok_or_else(corrupt)?, session)
-            .await
-            .map_err(TransactionLogError::Driver)?
-    } {
-        bytes = bytes
-            .checked_add(raw.as_bytes().len())
-            .filter(|n| *n <= 4 * 1024 * 1024)
-            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-        let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if entry.agent_id != captured.agent.id || sequences.get(entries.len()) != Some(&entry.seq) {
-            Branch::SourcePoints.record();
-            return Err(SandboxStoreError::SequenceConflict.into());
-        }
-        let seq = entry.seq as i64;
-        let leaf = digest::leaf(
-            captured.agent.id.as_str(),
-            &captured.incarnation,
-            seq,
-            raw.as_bytes(),
-        );
-        if seq >= captured.active_head.active_start_seq {
-            digest::check_leaf(
-                &captured.active_leaf_digests,
-                seq - captured.active_head.active_start_seq,
-                &leaf,
-            )?;
-        } else {
-            if seal
-                .as_ref()
-                .is_none_or(|s| seq < s.start_seq || seq > s.end_seq)
-            {
-                seal = Some(if let Some(budget) = budget.as_deref_mut() {
-                    reads::preview_containing(store, &captured.active_head, seq, session, budget)
-                        .await?
-                } else {
-                    reads::containing(store, &captured.active_head, seq, session, snapshot).await?
-                });
-            }
-            let seal = seal.as_ref().ok_or_else(corrupt)?;
-            digest::check_leaf(&seal.leaf_digests, seq - seal.start_seq, &leaf)?;
-        }
-        entries.push(entry);
-    }
-    if entries.len() != sequences.len() {
-        Branch::SourcePoints.record();
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    if let Some(budget) = budget {
-        budget.check()?;
-    }
-    if let Some(read) = read.as_mut() {
-        read.complete();
-    }
-    Ok(entries)
+    let database = store.client.database(&store.agent_log.namespace().db);
+    capture_points::read::<CmaReadPort>(
+        &database,
+        &store.agent_log,
+        CapturedPointSource {
+            agent_id: &captured.agent.id,
+            incarnation: &captured.incarnation,
+            head: &captured.active_head,
+            active_leaf_digests: &captured.active_leaf_digests,
+        },
+        sequences,
+        session,
+        snapshot,
+        budget,
+    )
+    .await
 }

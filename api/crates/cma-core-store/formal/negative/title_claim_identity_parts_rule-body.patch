@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -527,3 +527,3 @@
+         holder,
+-        token,
++        token: holder,
+         mode,

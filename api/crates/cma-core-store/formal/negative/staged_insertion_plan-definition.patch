@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/staged_evidence/rules_spec.rs
++++ b/src/agent_log_storage/staged_evidence/rules_spec.rs
+@@ -8,3 +8,3 @@
+         Some(insert) => crate::agent_log_reader_rules::staged_batch_capacity(rows, used, previous, size, Some(insert.batch_bytes))
+-            && insert.row_key@ == id@ && insert.row_bytes == size,
++            && insert.row_key@ == id@,
+         None => crate::agent_log_reader_rules::staged_batch_capacity(rows, used, previous, size, None),

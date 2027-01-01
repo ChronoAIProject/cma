@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/lineage_cursor.rs
++++ b/src/agent_capacity_recovery/lineage_cursor.rs
+@@ -14,3 +14,3 @@
+         None => true,
+-        Some(prior) => matches!(compare_key_bytes(prior, current), Ordering::Less),
++        Some(prior) => matches!(compare_key_bytes(prior, current), Ordering::Less | Ordering::Equal),
+     }

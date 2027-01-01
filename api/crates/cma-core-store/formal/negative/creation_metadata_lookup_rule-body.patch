@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/creation.rs
++++ b/src/agent_log_segments/reads/metadata/creation.rs
+@@ -19,3 +19,3 @@
+ pub fn lookup_coordinates(agent: &str) -> (&str, i64) {
+-    (agent, 1)
++    (agent, 0)
+ }

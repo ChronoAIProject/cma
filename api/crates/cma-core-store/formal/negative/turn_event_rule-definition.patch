@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn_spec.rs
++++ b/src/agent_log_codec/turn_spec.rs
+@@ -72,3 +72,3 @@
+         LogEvent::TurnCompleted(turn) => result == TurnEvent::Finished(turn),
+-        LogEvent::TurnFailed(turn) => result == TurnEvent::Finished(turn),
++        LogEvent::TurnFailed(_) => true,
+         LogEvent::TurnInterrupted(turn) => result == TurnEvent::Finished(turn),
