@@ -15,17 +15,19 @@ pub fn check_direct_open_hydration_rule(message: &[u8]) {
 
 pub fn check_direct_open_retry_rule(cache_miss: bool, bound: bool, hydration: Option<bool>) {
     let result = direct_open_retry(cache_miss, bound, hydration);
-    assert((result is Hydrate) == (cache_miss && bound && hydration.is_none())
+    let exact = (result is Hydrate) == (cache_miss && bound && hydration.is_none())
         && (result is Replay) == (cache_miss && bound && hydration == Some(true))
-        && (result is KeepFirst) == (!cache_miss || !bound || hydration == Some(false))); // checks direct_open_retry_rule with check_direct_open_retry_rule in direct_open::direct_open_preserves_retry_and_handoff_order
+        && (result is KeepFirst) == (!cache_miss || !bound || hydration == Some(false));
+    assert(exact); // checks direct_open_retry_rule with check_direct_open_retry_rule in direct_open::direct_open_preserves_retry_and_handoff_order
 }
 
 pub fn check_direct_open_handoff_rule(successor: bool, reply: Result<(), ()>, current: Option<bool>) {
     let result = direct_open_handoff(successor, reply, current);
-    assert((result is Return) == (!successor || reply is Err)
+    let exact = (result is Return) == (!successor || reply is Err)
         && (result is ReadScope) == (successor && reply is Ok && current.is_none())
         && (result is Confirm) == (successor && reply is Ok && current == Some(true))
-        && (result is Superseded) == (successor && reply is Ok && current == Some(false))); // checks direct_open_handoff_rule with check_direct_open_handoff_rule in direct_open::direct_open_preserves_retry_and_handoff_order
+        && (result is Superseded) == (successor && reply is Ok && current == Some(false));
+    assert(exact); // checks direct_open_handoff_rule with check_direct_open_handoff_rule in direct_open::direct_open_preserves_retry_and_handoff_order
 }
 
 }
