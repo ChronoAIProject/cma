@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -27,3 +27,3 @@
+     old_generation > 0
+-        && new_generation > old_generation
++        && new_generation >= old_generation
+         && !member_version.is_empty()

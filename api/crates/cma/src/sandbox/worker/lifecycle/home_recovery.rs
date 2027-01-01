@@ -302,11 +302,41 @@ impl SandboxWorker {
             }
         }
         require_provider_placement(ctx)?;
-        match store
-            .retained_transition_permit(ctx, sandbox, Some(&proposed))
-            .await
-            .map_err(super::support::retained_store_error)?
+        let qualified_stopped = if let Some(stopped) = stopped
+            .as_ref()
+            .filter(|_| sandbox.is_runtime_loss_revive(&ctx.lease))
         {
+            if let Some(policy) = self.dependencies.adapter.retained_startup_policy() {
+                match policy
+                    .verify_retained_predecessor_absent(adoption, stopped)
+                    .await
+                {
+                    Ok(()) => Some(stopped),
+                    Err(error) => {
+                        tracing::debug!(sandbox_id = %sandbox.id, %error, "Complete predecessor observation unavailable");
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        require_provider_placement(ctx)?;
+        let reserved = match qualified_stopped {
+            Some(stopped) => {
+                store
+                    .retained_runtime_loss_resume_permit(ctx, sandbox, &proposed, stopped)
+                    .await
+            }
+            None => {
+                store
+                    .retained_transition_permit(ctx, sandbox, Some(&proposed))
+                    .await
+            }
+        };
+        match reserved.map_err(super::support::retained_store_error)? {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
                 if permit == proposed =>
             {

@@ -10,6 +10,32 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
         home: &crate::HomeVolumeAttachment,
     ) -> Result<crate::RetainedStartupPolicyPredecessor>;
 
+    // formal: no decision — Preserve the refusal when the provider lacks complete inventory.
+    async fn verify_retained_predecessor_absent(
+        &self,
+        _handle: &RuntimeHandle,
+        _home: &crate::HomeVolumeAttachment,
+        _stopped: &crate::RetainedStartupPolicyPredecessor,
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported(
+            "complete retained predecessor observation".into(),
+        ))
+    }
+
+    // formal: no decision — Preserve the refusal when the provider lacks replacement evidence.
+    async fn observe_retained_replacement(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &ProviderSandboxRequest,
+        _home: &crate::HomeVolumeAttachment,
+        _previous_generation: u64,
+        _current_boot: &str,
+    ) -> Result<crate::RetainedRuntimeReplacement> {
+        Err(crate::AdapterError::Unsupported(
+            "retained runtime replacement observation".into(),
+        ))
+    }
+
     async fn upgrade_retained_policy_with_home(
         &self,
         handle: &RuntimeHandle,

@@ -82,6 +82,24 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         workspace_operation_custody::workspace_operation(self.core(), workspace).await
     }
 
+    // formal: no decision — Forward the claimed initialization to the MongoDB settlement path.
+    async fn reconcile_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+        adapter: &dyn layer3_adapter::SandboxAdapter,
+        deployment: &str,
+    ) -> Result<
+        cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
+        SandboxStoreError,
+    > {
+        super::work_publication::workspace::displacement::reconcile(
+            self, claimed, lease, at, adapter, deployment,
+        )
+        .await
+    }
+
     async fn settle_offline_workspace_work(
         &self,
         workspace: &Workspace,

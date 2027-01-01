@@ -4,6 +4,7 @@ use cma_operation_runner::workspace::attempt::{
     initialization_request_allowed, inspection_retry, run_initialization, setup_timeouts,
     InitializationPort, InitializationReply, InitializationSettlement,
 };
+use cma_operation_runner::workspace::displacement::WorkspaceDisplacement;
 use cma_operation_runner::workspace::runtime::RuntimeReply;
 #[cfg(test)]
 use cma_operation_runner::workspace::{runtime::classify_runtime_initialization, Outcome};
@@ -129,6 +130,22 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
+        match self
+            .dependencies
+            .store
+            .reconcile_workspace_initialization(
+                &workspace,
+                &lease,
+                &rfc3339_at(now),
+                self.dependencies.adapter.as_ref(),
+                &self.config.deployment_id,
+            )
+            .await?
+        {
+            WorkspaceDisplacement::Continue => {}
+            WorkspaceDisplacement::WaitForStop => return Err(SandboxStoreError::Conflict),
+            WorkspaceDisplacement::SettleInterrupted => return Ok(()),
+        }
         let phase = lease.phase;
         let attempt = WorkspaceInitialization {
             worker: self,

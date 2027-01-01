@@ -235,3 +235,29 @@ async fn committed_pause_proves_an_older_boot_only_after_both_pod_names_are_abse
     assert_eq!(calls.len(), 4);
     assert!(calls[2].0.contains("/pods/first-boot-pod"));
 }
+
+#[tokio::test]
+async fn retained_member_inventory_keeps_alternate_names_and_the_captured_uid() {
+    let pod = |name: &str, uid: &str, owners: serde_json::Value| {
+        json!({"apiVersion":"v1", "kind":"Pod", "metadata":{
+            "name":name, "uid":uid, "namespace":"cma-test", "ownerReferences":owners
+        }})
+    };
+    let inventory = json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"7"},
+    "items":[
+        pod("other-name", "owned", json!([{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox", "name":"member", "uid":"member-uid"}])),
+        pod("captured-name", "captured", json!([])),
+        pod("unrelated-name", "unrelated", json!([])),
+    ]});
+    let fixture = Fixture::start(vec![(200, inventory)]).await;
+    let uids = fixture
+        .client
+        .member_pod_uids("member-uid", Some("captured"))
+        .await
+        .unwrap();
+    assert_eq!(uids, ["owned", "captured"]);
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].0.contains("/namespaces/cma-test/pods?"));
+    assert!(!calls[0].0.contains("labelSelector"));
+}

@@ -7,6 +7,60 @@ use super::super::{
 use crate::{Result, RuntimeHandle};
 
 impl AgentSandboxClient {
+    // formal: blocked — Snapshot all Pods in the member namespace with no label selector. | Kubernetes resource snapshots | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
+    pub(crate) async fn member_pod_uids(
+        &self,
+        member_uid: &str,
+        captured_uid: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let pods = super::pool::cleanup_inventory::complete(&self.pods).await?;
+        let mut owned = Vec::new();
+        for pod in pods {
+            if pod.namespace().as_deref() != Some(self.config.namespace.as_str()) {
+                return Err(rejected("Pod observation belongs to another namespace"));
+            }
+            if captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
+                || pod
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.uid == member_uid)
+            {
+                owned.push(
+                    pod.uid()
+                        .filter(|uid| !uid.is_empty())
+                        .ok_or_else(|| rejected("owned Pod has no UID"))?,
+                );
+            }
+        }
+        Ok(owned)
+    }
+
+    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | Kubernetes native Home graph | retained_receiver::replacement_requires_a_single_owned_pod
+    pub(crate) async fn verify_stopped_predecessor_member(
+        &self,
+        runtime: &RuntimeHandle,
+        home: &crate::HomeVolumeAttachment,
+        stopped: &crate::RetainedStartupPolicyPredecessor,
+    ) -> Result<()> {
+        let origin = self.native_runtime_home_origin(runtime, home)?;
+        let member = self.pools.prove_native_home(home).await?;
+        if origin.sandbox_uid != stopped.uid
+            || home.identity()? != stopped.home_identity
+            || member.resource_version().as_deref() != Some(stopped.resource_version.as_str())
+            || stopped.resource_version.is_empty()
+            || member
+                .data
+                .pointer("/spec/operatingMode")
+                .and_then(|mode| mode.as_str())
+                != Some("Suspended")
+        {
+            return Err(unavailable("Suspended predecessor authority changed"));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn observe_replacement_receiver(
         &self,
         runtime: &RuntimeHandle,

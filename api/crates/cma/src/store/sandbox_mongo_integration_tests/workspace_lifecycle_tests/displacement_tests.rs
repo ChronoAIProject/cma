@@ -1,0 +1,188 @@
+use super::*;
+use crate::sandbox::binding_lifecycle_test_support::WorkspaceWorker;
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::store::agent_receiver_pause::pause_receipt_sha256;
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
+use std::time::SystemTime;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn replaced_runtime_settles_its_pinned_workspace_once() {
+    let (client, name) = database("workspace_stopped_initialization").await;
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let parent = retained_sandbox("sbx_pinned_workspace_runtime");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    place_sandbox(&store, &parent).await;
+    let mut candidate = workspace(&parent, "wks_pinned_workspace_runtime", "project");
+    candidate.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(candidate.clone());
+    admission.event_at = layer2_core::now_rfc3339();
+    store.admit_workspace(admission).await.unwrap();
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let (original, _, original_calls) =
+        WorkspaceWorker::initialize_reply_loss_takeover_fixture(store.clone(), &parent);
+    assert!(original
+        .run_one(&candidate.id, SystemTime::now())
+        .await
+        .unwrap());
+    assert_eq!(original_calls.lock().unwrap().len(), 1);
+    let original_row = store
+        .workspaces
+        .find_one(doc! {"_id": candidate.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let original_target = original_row
+        .get_document("workspace_effect_target")
+        .unwrap();
+    let original_lease = original_row.get_document("op_lease").unwrap();
+    let pinned = store.get_workspace(&candidate.id).await.unwrap().unwrap();
+    assert_eq!(pinned.status, WorkspaceStatus::Preparing);
+
+    let mut session = client.start_session().await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let (session, pausing, _) = stage_pause(
+        &store,
+        &mut session,
+        &parent,
+        "fixture-workspace-pause",
+        &at,
+    )
+    .await
+    .unwrap_or_else(|_| panic!("admit fixture Pause"));
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let pause = store
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = pause_receipt_sha256(
+        pausing.runtime.as_ref().unwrap(),
+        &pausing.retained_home_recovery().unwrap().home_identity,
+    )
+    .unwrap();
+    assert_eq!(
+        store
+            .publish_retained_pause(&pause, &receipt, |current| {
+                let mut paused = current.clone();
+                paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
+                paused
+                    .transition(SandboxStatus::Paused, at.clone(), None)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                Ok(paused)
+            })
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let reviving = store
+        .admit_provided_credential_revive_fixture(&paused, &layer2_core::now_rfc3339())
+        .await;
+    let revive = store
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let successor = store
+        .publish_original_image_without_followup_fixture(&revive, &reviving)
+        .await;
+    assert_eq!(successor.status, SandboxStatus::Active);
+    assert_ne!(
+        successor.runtime.as_ref().unwrap().boot_id,
+        parent.runtime.as_ref().unwrap().boot_id
+    );
+    assert!(
+        successor.lifecycle.runtime_generation_high_water
+            > parent.lifecycle.runtime_generation_high_water
+    );
+
+    let (replacement, replacement_calls) =
+        WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &successor);
+    store
+        .workspaces
+        .update_one(
+            doc! {"_id": candidate.id.as_str()},
+            doc! {
+                "$set": {"op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": Bson::Null},
+                "$unset": {"record.work.lease": ""},
+            },
+        )
+        .await
+        .unwrap();
+    assert!(replacement
+        .run_one(&candidate.id, SystemTime::now())
+        .await
+        .unwrap());
+    let failed = store.get_workspace(&candidate.id).await.unwrap().unwrap();
+    assert_eq!(failed.status, WorkspaceStatus::Failed);
+    assert_eq!(
+        failed.failed.as_ref().unwrap().class,
+        "workspace_initialization_interrupted"
+    );
+    assert!(failed.work.lease.is_none());
+    assert!(failed.operation_lease().is_none());
+    assert!(failed.resolved_commit.is_none());
+    assert!(replacement_calls.lock().unwrap().is_empty());
+    let old_lease = mongodb::bson::deserialize_from_document(original_lease.clone()).unwrap();
+    assert_eq!(
+        store
+            .publish_workspace_initialization(
+                &pinned,
+                &parent,
+                &old_lease,
+                pinned.clone(),
+                &layer2_core::now_rfc3339(),
+            )
+            .await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert!(!replacement
+        .run_one(&candidate.id, SystemTime::now())
+        .await
+        .unwrap());
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": candidate.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!row.contains_key("workspace_effect_target"));
+    assert!(!row.contains_key("discarded_initialization_lease"));
+    let interrupted = row
+        .get_document("workspace_initialization_interrupted_v1")
+        .unwrap();
+    let captured = interrupted.get_document("stop").unwrap();
+    assert_eq!(
+        captured.get_str("workspace").unwrap(),
+        candidate.id.as_str()
+    );
+    assert_eq!(captured.get_document("target").unwrap(), original_target);
+    let settlement_lease = interrupted.get_document("lease").unwrap();
+    assert_eq!(settlement_lease["op_id"], original_lease["op_id"]);
+    assert_ne!(
+        settlement_lease["owner_member"],
+        original_lease["owner_member"]
+    );
+    assert!(
+        settlement_lease.get_i64("op_fence").unwrap() > original_lease.get_i64("op_fence").unwrap()
+    );
+    assert_eq!(
+        captured.get_i64("originating_fence").unwrap(),
+        original_lease.get_i64("op_fence").unwrap()
+    );
+    let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &candidate.id
+    )).count(), 1);
+    assert!(!events.iter().any(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &candidate.id
+    )));
+    client.database(&name).drop().await.unwrap();
+}
