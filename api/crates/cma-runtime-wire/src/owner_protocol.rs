@@ -190,11 +190,8 @@ pub enum SandboxOwnerRecord {
 
 // Serde ignores the remaining fields of an internally tagged unit variant.
 fn empty_owner_record<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Empty {}
-
-    Empty::deserialize(input).map(|_| ())
+    drop(input);
+    Ok(())
 }
 
 impl SandboxOwnerWatermark {
