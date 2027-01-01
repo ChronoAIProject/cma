@@ -7,14 +7,8 @@ use std::{
     },
 };
 
-/// Reconstructs a challenge without retaining an endpoint or secret.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetirementReceiver {
-    pub runtime: crate::RuntimeHandle,
-    pub pod: crate::RetirementPod,
-    pub owner: crate::owner_protocol::TransportOwner,
-}
+use cma_sandbox_contract::runtime_retirement::retirement_challenge_unavailable;
+pub use cma_sandbox_contract::runtime_retirement::{ChallengeRefusal, RetirementReceiver};
 
 tokio::task_local! {
     static OBSERVATION: Mutex<Option<ObservedFailure>>;
@@ -64,29 +58,6 @@ pub fn capture_attempt<F: Future>(
         ReceiverFailureCapture(slot.clone()),
         CAPTURE.scope((attempt_id, slot), attempt),
     )
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChallengeRefusal {
-    NotFound,
-    ServerError,
-    Authentication,
-    MethodNotAllowed,
-}
-
-impl ChallengeRefusal {
-    pub(crate) fn from_status(status: http::StatusCode) -> Option<Self> {
-        match status {
-            http::StatusCode::NOT_FOUND => Some(Self::NotFound),
-            http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN => {
-                Some(Self::Authentication)
-            }
-            http::StatusCode::METHOD_NOT_ALLOWED => Some(Self::MethodNotAllowed),
-            status if status.is_server_error() => Some(Self::ServerError),
-            _ => None,
-        }
-    }
 }
 
 pub(crate) fn connection_error(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -165,10 +136,7 @@ impl ObservedFailure {
 }
 
 pub(crate) fn unavailable_status(status: http::StatusCode) -> bool {
-    matches!(
-        ChallengeRefusal::from_status(status),
-        Some(ChallengeRefusal::NotFound | ChallengeRefusal::ServerError)
-    )
+    retirement_challenge_unavailable(status.as_u16())
 }
 
 pub(crate) fn record_status(status: http::StatusCode) {

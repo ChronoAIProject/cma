@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement.rs
++++ b/src/runtime_retirement.rs
+@@ -149,3 +149,3 @@
+         405 => Some(ChallengeRefusal::MethodNotAllowed),
+-        500..=599 => Some(ChallengeRefusal::ServerError),
++        500..=598 => Some(ChallengeRefusal::ServerError),
+         _ => None,

@@ -4,12 +4,9 @@ use cma_sandbox_adapter::provider_reclaimer::{
     finality::{self as provider_finality, PreDispatchObservation, ProviderFinalityError},
     BatchSandboxReclaimer as Reclaimer,
 };
-use cma_sandbox_contract::provider_finality::{
-    RuntimeProviderIncarnation as ProviderIncarnation, RuntimeProvisionReceipt as ProvisionReceipt,
-};
 use crate::{
     AdapterError, RuntimeAllocationAbsence, RuntimeFinalityReceipt, RuntimeHandle,
-    RuntimeProviderIncarnation, RuntimeProvisionReceipt,
+    RuntimeProvisionReceipt,
 };
 
 pub(crate) use cma_sandbox_adapter::provider_reclaimer::CapturedSandbox;
@@ -93,19 +90,17 @@ impl BatchSandboxReclaimer {
         expected_metadata: &BTreeMap<String, String>,
         pre_dispatch: PreDispatchObservation,
     ) -> crate::Result<RuntimeProvisionReceipt> {
-        let receipt = self.0
+        self.0
             .capture_for_binding(
-                handle, operation, request_digest, response_digest, expected_metadata, pre_dispatch,
+                handle,
+                operation,
+                request_digest,
+                response_digest,
+                expected_metadata,
+                pre_dispatch,
             )
-            .await?;
-        Ok(RuntimeProvisionReceipt {
-            operation_id: receipt.operation_id().to_owned(),
-            request_sha256: receipt.request_sha256().to_owned(),
-            provider_response_sha256: receipt.provider_response_sha256().to_owned(),
-            handle: receipt.handle().clone(),
-            incarnation: legacy_incarnation(receipt.incarnation()),
-            pre_dispatch_list_version: receipt.pre_dispatch_list_version().to_owned(),
-        })
+            .await
+            .map_err(Into::into)
     }
 
     // formal: blocked — Reobserve the original runtime bound by the receipt. | Kubernetes named GET | Forward the receipt unchanged to the incarnation check. | provider::reclaimer::finality::tests::binding_get_pins_uid_and_rejects_later_replacement_with_copied_labels_without_watch
@@ -113,7 +108,7 @@ impl BatchSandboxReclaimer {
         &self,
         original: &RuntimeProvisionReceipt,
     ) -> crate::Result<()> {
-        self.0.require_bound_runtime(&typed_receipt(original)).await.map_err(Into::into)
+        self.0.require_bound_runtime(original).await.map_err(Into::into)
     }
 
     // formal: blocked — Observe the actual allocation and Pod absence. | Kubernetes lists | Forward the original receipt and preserve exact versions and refusal. | provider::reclaimer::finality::tests::allocation_absence_refuses_original_owner_after_unrelated_pods_and_references
@@ -121,13 +116,10 @@ impl BatchSandboxReclaimer {
         &self,
         original: &RuntimeProvisionReceipt,
     ) -> crate::Result<RuntimeAllocationAbsence> {
-        let absence = self.0.observe_allocation_absence(&typed_receipt(original)).await?;
-        let (runtime, pods) = absence.observation_versions();
-        Ok(RuntimeAllocationAbsence {
-            original: legacy_incarnation(absence.original()),
-            runtime_version: runtime.to_owned(),
-            pods_version: pods.to_owned(),
-        })
+        self.0
+            .observe_allocation_absence(original)
+            .await
+            .map_err(Into::into)
     }
 
     // formal: blocked — Finalize the original bound runtime. | Kubernetes DELETE and lists | Forward the original receipt and operation before the adapter validates acknowledgement and complete absence. | provider::reclaimer::finality::tests::finality_requires_acknowledged_uid_delete_and_complete_absence
@@ -136,49 +128,10 @@ impl BatchSandboxReclaimer {
         original: &RuntimeProvisionReceipt,
         operation: &str,
     ) -> crate::Result<RuntimeFinalityReceipt> {
-        let receipt = self.0.finalize_bound_runtime(&typed_receipt(original), operation).await?;
-        Ok(RuntimeFinalityReceipt {
-            original: original.clone(),
-            delete_operation_id: receipt.delete_operation_id().to_owned(),
-            delete_resource_version: receipt.delete_resource_version().to_owned(),
-            delete_response_sha256: receipt.delete_response_sha256().to_owned(),
-            absent_runtime_list_version: receipt.absent_runtime_list_version().to_owned(),
-            absent_owned_pods_list_version: receipt.absent_owned_pods_list_version().to_owned(),
-        })
-    }
-}
-
-// formal: no decision — Copy every original field into the canonical provider receipt.
-fn typed_receipt(receipt: &RuntimeProvisionReceipt) -> ProvisionReceipt {
-    let identity = &receipt.incarnation;
-    ProvisionReceipt::new(
-        receipt.operation_id.clone(),
-        receipt.request_sha256.clone(),
-        receipt.provider_response_sha256.clone(),
-        receipt.handle.clone(),
-        ProviderIncarnation::new(
-            identity.scope.clone(),
-            identity.namespace.clone(),
-            identity.name.clone(),
-            identity.uid.clone(),
-            identity.generation,
-            identity.binding_resource_version.clone(),
-            identity.identity_sha256.clone(),
-        ),
-        receipt.pre_dispatch_list_version.clone(),
-    )
-}
-
-// formal: no decision — Carry the same recorded incarnation through the Layer 3 compatibility boundary.
-fn legacy_incarnation(identity: &ProviderIncarnation) -> RuntimeProviderIncarnation {
-    RuntimeProviderIncarnation {
-        scope: identity.scope().clone(),
-        namespace: identity.namespace().to_owned(),
-        name: identity.name().to_owned(),
-        uid: identity.uid().to_owned(),
-        generation: identity.generation(),
-        binding_resource_version: identity.binding_resource_version().to_owned(),
-        identity_sha256: identity.identity_sha256().to_owned(),
+        self.0
+            .finalize_bound_runtime(original, operation)
+            .await
+            .map_err(Into::into)
     }
 }
 

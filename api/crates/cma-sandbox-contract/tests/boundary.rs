@@ -15,3 +15,9 @@ mod boundary {
     mod values;
     mod wire_port;
 }
+
+#[path = "boundary/workspace_removal.rs"]
+mod workspace_removal;
+
+#[path = "boundary/runtime_retirement.rs"]
+mod runtime_retirement;
