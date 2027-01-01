@@ -49,7 +49,7 @@ mod admission_tests;
 
 pub(super) type HostedSubscriptionBinding = hosted_subscription_owner::HostedSubscriptionBinding<dyn HostedSubscriptionSource>;
 
-impl hosted_subscription_owner::LegacySubscriptionSource for dyn HostedSubscriptionSource {
+impl hosted_subscription_owner::LegacySubscriptionSource for dyn HostedSubscriptionSource + '_ {
     type Error = crate::AdapterError;
 
     // formal: no decision — Forward the existing provider future directly.
@@ -60,7 +60,7 @@ impl hosted_subscription_owner::LegacySubscriptionSource for dyn HostedSubscript
         agent: &'a AgentSlot,
         force_refresh: bool,
         previous_account: Option<&'a str>,
-    ) -> impl std::future::Future<Output = crate::Result<HostedSubscriptionCredential>> + Send + 'a {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::Result<HostedSubscriptionCredential>> + Send + 'a>> {
         HostedSubscriptionSource::credential(self, sandbox_id, runtime, agent, force_refresh, previous_account)
     }
 

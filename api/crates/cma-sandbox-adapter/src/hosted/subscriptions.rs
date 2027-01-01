@@ -1,5 +1,5 @@
 use super::subscription_policy::{subscription_account_allowed, subscription_warm_allowed};
-use std::{future::Future, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 use cma_runtime_wire::{agent::AgentSlot, runtime::{RuntimeCredential, RuntimeHandle}};
 
 /// Short-lived native access authority. Renewable OAuth secrets stay in CMA.
@@ -15,7 +15,7 @@ pub enum HostedSubscriptionCredential {
 
 /// Borrow the original provider source without introducing another boxed future.
 pub trait LegacySubscriptionSource: Send + Sync {
-    type Error;
+    type Error: Send;
     fn credential<'a>(
         &'a self,
         sandbox_id: &'a str,
@@ -23,7 +23,7 @@ pub trait LegacySubscriptionSource: Send + Sync {
         agent: &'a AgentSlot,
         force_refresh: bool,
         previous_account: Option<&'a str>,
-    ) -> impl Future<Output = Result<HostedSubscriptionCredential, Self::Error>> + Send + 'a;
+    ) -> Pin<Box<dyn Future<Output = Result<HostedSubscriptionCredential, Self::Error>> + Send + 'a>>;
     fn invalid_account() -> Self::Error;
     fn warm_unavailable() -> Self::Error;
 }
