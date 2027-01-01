@@ -68,15 +68,21 @@ pub fn check_token_length(bytes: usize) {
     assert(!empty && largest && !oversized); // checks token_length_rule as token-length with check_token_length in orphan_page_checks_precede_every_catalog_write
 }
 
-pub fn check_worker_registration(enabled: bool, provider: bool, blank: bool, nil: bool) {
-    let registration = worker_registration(enabled, provider, blank, nil);
-    assert(registration is Ready ==> (!enabled || provider) && !blank && !nil);
+pub fn check_worker_registration(enabled: bool, provider: Option<u64>, deployment: &str, incarnation: u128) {
+    let registration = worker_registration(enabled, provider, deployment, incarnation);
+    assert(registration is Ready ==> (!enabled || provider is Some)
+        && cma_types::resource_access::has_non_whitespace(deployment@) && incarnation != 0);
 
-    let both_missing = worker_registration(true, false, true, true);
+    let both_missing = worker_registration(true, None::<u64>, "", 0);
     assert(both_missing is MissingProvider); // checks worker_registration_rule as worker-registration with check_worker_registration in expiry_boundary::registration_requires_the_provider_before_the_worker_identity
-    let blank = worker_registration(true, true, true, false);
-    let nil = worker_registration(false, false, false, true);
-    let ready = worker_registration(false, false, false, false);
+    let blank = worker_registration(true, Some(7u64), "\u{2003}", 1);
+    let nil = worker_registration(false, None::<u64>, "worker", 0);
+    let ready = worker_registration(false, None::<u64>, " worker ", 0x8000_0000_0000_0000_0000_0000_0000_0000);
+    proof {
+        reveal_strlit("\u{2003}");
+        reveal_strlit(" worker ");
+        assert(" worker "@[1] == 'w');
+    }
     assert(blank is InvalidIncarnation && nil is InvalidIncarnation && ready is Ready);
 }
 

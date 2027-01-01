@@ -98,6 +98,11 @@ async fn expiry_holder_is_stable_within_the_worker_incarnation() {
             2,
             "deployment-one:00000000-0000-0000-0000-000000000002",
         ),
+        (
+            "\u{2003}deployment-one\t",
+            1u128 << 127,
+            "\u{2003}deployment-one\t:80000000-0000-0000-0000-000000000000",
+        ),
     ] {
         let cluster = Fixture::new("present");
         let worker = ExpiryWorker::for_registered_worker(

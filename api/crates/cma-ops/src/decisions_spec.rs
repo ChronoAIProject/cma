@@ -161,12 +161,12 @@ pub open spec fn token_length_rule(bytes: usize, allowed: bool) -> bool {
     allowed == (1 <= bytes <= 4096)
 }
 
-pub open spec fn worker_registration_rule(
-    enabled: bool, has_provider: bool, blank_deployment: bool, nil_incarnation: bool,
+pub open spec fn worker_registration_rule<P>(
+    enabled: bool, provider: Option<P>, deployment: &str, incarnation: u128,
     registration: WorkerRegistration,
 ) -> bool {
-    let provider_ready = !enabled || has_provider;
-    let identity_ready = !blank_deployment && !nil_incarnation;
+    let provider_ready = !enabled || provider is Some;
+    let identity_ready = cma_types::resource_access::has_non_whitespace(deployment@) && incarnation != 0;
     &&& (registration is Ready) == (provider_ready && identity_ready)
     &&& (registration is MissingProvider) == !provider_ready
     &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)

@@ -1,8 +1,7 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -80,4 +80,4 @@
+@@ -90,3 +90,3 @@
  ) -> WorkerRegistration {
--    if enabled && !has_provider {
-+    if enabled && !has_provider && !(blank_deployment || nil_incarnation) {
+-    if enabled && provider.is_none() {
++    if enabled && provider.is_none() && cma_types::nonblank(deployment) && incarnation != 0 {
          WorkerRegistration::MissingProvider
-     } else if blank_deployment || nil_incarnation {

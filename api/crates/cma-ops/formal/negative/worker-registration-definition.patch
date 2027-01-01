@@ -1,6 +1,6 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -40,4 +40,4 @@
+@@ -170,4 +170,4 @@
      &&& (registration is Ready) == (provider_ready && identity_ready)
 -    &&& (registration is MissingProvider) == !provider_ready
 -    &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)

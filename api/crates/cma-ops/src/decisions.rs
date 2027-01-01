@@ -80,17 +80,17 @@ pub enum WorkerRegistration {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(registration =>
-    ensures worker_registration_rule(enabled, has_provider, blank_deployment, nil_incarnation, registration)
+    ensures worker_registration_rule(enabled, provider, deployment, incarnation, registration)
 ))]
-pub fn worker_registration(
+pub fn worker_registration<P>(
     enabled: bool,
-    has_provider: bool,
-    blank_deployment: bool,
-    nil_incarnation: bool,
+    provider: Option<P>,
+    deployment: &str,
+    incarnation: u128,
 ) -> WorkerRegistration {
-    if enabled && !has_provider {
+    if enabled && provider.is_none() {
         WorkerRegistration::MissingProvider
-    } else if blank_deployment || nil_incarnation {
+    } else if !cma_types::nonblank(deployment) || incarnation == 0 {
         WorkerRegistration::InvalidIncarnation
     } else {
         WorkerRegistration::Ready
