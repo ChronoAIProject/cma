@@ -9,8 +9,11 @@ publish.workspace = true
 async-trait.workspace = true
 bson = { version = "3.1", features = ["serde"] }
 cma-auth = { path = "../cma-auth" }
+cma-core-store = { path = "../cma-core-store" }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
+cma-service-migrations = { path = "../cma-service-migrations" }
 cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
