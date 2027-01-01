@@ -3,15 +3,14 @@ use std::time::Duration;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
     provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
-    worker_lease_acquisition, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition,
+    worker_lease_acquisition, ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh,
+    ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
 };
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
-use cma_sandbox_ops::worker::receiver_acquisition::reclaim_receiver;
+use cma_sandbox_ops::worker::receiver_acquisition::{reclaim_receiver, settle_displaced_receiver};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_candidate_parent, receiver_operation_admitted,
 };
@@ -40,51 +39,50 @@ pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i6
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
-    // formal: core — Sample placement after displacement, then release before waking the worker if the plan requires both. | receiver::displaced_claim_action
+    // formal: core — Observe displacement, then pass the original lease release and notification to the selected driver. | observe_displaced_claim, settle_displaced_receiver
     pub(in crate::sandbox::worker::scheduling) async fn handle_displaced_claim(
         &self,
         routing: &DispatchRouting,
         claim: &OperationContext,
         candidate: &ScopedCandidate<SandboxId>,
     ) {
-        let status = match observe_displaced_claim(
+        let action = observe_displaced_claim(
             || placement_accepts(routing, candidate),
             |at| routing.snapshot(at),
             |view| view.work_scope(),
             &claim.lease.owner_member,
             candidate.shard_id,
             claim.lease.op_kind,
-        ) {
-            DisplacedClaimAction::Ignore => return,
-            DisplacedClaimAction::Wake => {
-                self.store.notify_sandbox_admitted(&claim.sandbox_id);
-                return;
-            }
-            DisplacedClaimAction::ReleaseThenWake(status) => status,
-        };
-        let phases = self.store.sandbox_phases(status.as_str());
-        match phases.release_displaced_operation_lease(claim).await {
-            Ok(true) => {
-                tracing::info!(
-                    sandbox_id = %claim.sandbox_id,
-                    op_id = %claim.lease.op_id,
-                    op_fence = claim.lease.op_fence,
-                    shard_id = candidate.shard_id,
-                    "Released displaced Sandbox operation lease after placement shift"
-                );
-            }
-            Ok(false) => {}
-            Err(error) => {
-                tracing::warn!(
-                    sandbox_id = %claim.sandbox_id,
-                    op_id = %claim.lease.op_id,
-                    op_fence = claim.lease.op_fence,
-                    error = %error,
-                    "Displaced Sandbox operation lease release failed; successor will reclaim at expiry"
-                );
-            }
-        }
-        self.store.notify_sandbox_admitted(&claim.sandbox_id);
+        );
+        settle_displaced_receiver(
+            action,
+            |status| async move {
+                let phases = self.store.sandbox_phases(status.as_str());
+                match phases.release_displaced_operation_lease(claim).await {
+                    Ok(true) => {
+                        tracing::info!(
+                            sandbox_id = %claim.sandbox_id,
+                            op_id = %claim.lease.op_id,
+                            op_fence = claim.lease.op_fence,
+                            shard_id = candidate.shard_id,
+                            "Released displaced Sandbox operation lease after placement shift"
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            sandbox_id = %claim.sandbox_id,
+                            op_id = %claim.lease.op_id,
+                            op_fence = claim.lease.op_fence,
+                            error = %error,
+                            "Displaced Sandbox operation lease release failed; successor will reclaim at expiry"
+                        );
+                    }
+                }
+            },
+            || self.store.notify_sandbox_admitted(&claim.sandbox_id),
+        )
+        .await;
     }
 
     // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver_candidate_parent, receiver_operation_admitted, receiver::worker_lease_acquisition

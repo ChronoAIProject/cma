@@ -2010,6 +2010,7 @@ items = [
     "worker::create_retry::cold_home_readiness",
     "worker::receiver_acquisition",
     "worker::receiver_acquisition::reclaim_receiver",
+    "worker::receiver_acquisition::settle_displaced_receiver",
     "worker::receiver_acquisition_rules",
     "worker::receiver_acquisition_rules::reclaimed_receiver",
     "worker::receiver_acquisition_rules::receiver_candidate_parent",

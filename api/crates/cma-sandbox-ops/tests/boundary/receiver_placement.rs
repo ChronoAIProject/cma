@@ -527,6 +527,40 @@ async fn displacement_rechecks_the_live_scope_before_releasing() {
     }
 }
 
+#[tokio::test]
+async fn displacement_finishes_release_before_waking_discovery() {
+    use cma_operation_runner::receiver::DisplacedClaimAction;
+    use cma_sandbox_domain::status::SandboxStatus;
+    use cma_sandbox_ops::worker::receiver_acquisition::settle_displaced_receiver;
+    use std::cell::RefCell;
+
+    for (action, expected) in [
+        (DisplacedClaimAction::Ignore, &[][..]),
+        (DisplacedClaimAction::Wake, &["wake"][..]),
+        (
+            DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving),
+            &["release", "released", "wake"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        settle_displaced_receiver(
+            action,
+            |status| {
+                let calls = &calls;
+                async move {
+                    assert_eq!(status, SandboxStatus::Reviving);
+                    calls.borrow_mut().push("release");
+                    tokio::task::yield_now().await;
+                    calls.borrow_mut().push("released");
+                }
+            },
+            || calls.borrow_mut().push("wake"),
+        )
+        .await;
+        assert_eq!(calls.into_inner().as_slice(), expected);
+    }
+}
+
 #[test]
 fn receiver_acquisition_checks_the_parent_and_durable_operation() {
     use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, RetireSandbox, ReviveSandbox};
