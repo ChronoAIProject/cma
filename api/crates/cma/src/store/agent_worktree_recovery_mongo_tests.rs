@@ -194,10 +194,12 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
                 NOW.into(),
             )
             .await;
-        assert!(matches!(
+        assert_eq!(
             result,
-            Err(AgentControlStoreError::CreditRestricted)
-        ));
+            Err(AgentControlStoreError::CreditRestricted),
+            "unexpected recovery verdict for {}",
+            caller.subject.as_str(),
+        );
         expected_calls.extend([
             ("preflight", parent.owner.clone()),
             ("session", parent.owner.clone()),
