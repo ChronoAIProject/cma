@@ -1,18 +1,18 @@
 //! Open one attachment under its explicit transport flow-control policy.
 use super::*;
-use crate::hosted::hosted_control_transport::validate_attachment_ready;
+use crate::hosted::live::hosted_control_transport::validate_attachment_ready;
 use crate::ingress_budget::diagnostic::make;
 use crate::ingress_budget::{
     sizing, AdmittedError, AllocationPlan, IngressClass, IngressWorkScope, OwnedWork, SharedOwned,
 };
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 use sha2::{Digest as _, Sha256};
 
-type RelayPolicy<'a> = (bool, Option<&'a dyn crate::hosted::HostedOpenReplyLoss>);
+type RelayPolicy<'a> = (bool, Option<&'a dyn crate::hosted::live::HostedOpenReplyLoss>);
 
 impl Bridge {
     #[cfg(test)]
-    pub(in crate::hosted) async fn open(
+    pub(in crate::hosted::live) async fn open(
         stream: Socket,
         expected_agent: &str,
         cwd: String,
@@ -32,13 +32,13 @@ impl Bridge {
     }
 
     #[cfg(test)]
-    pub(in crate::hosted) async fn open_with_subscription(
+    pub(in crate::hosted::live) async fn open_with_subscription(
         stream: Socket,
         expected_agent: &str,
         cwd: String,
         (settings, subscription): (
             HostedAgentOpenSettings,
-            Option<crate::hosted::subscriptions::HostedSubscriptionBinding>,
+            Option<crate::hosted::live::subscriptions::HostedSubscriptionBinding>,
         ),
         resume_conversation: Option<String>,
         updates_tx: mpsc::Sender<ConversationUpdate>,
@@ -56,13 +56,13 @@ impl Bridge {
     }
 
     #[cfg(test)]
-    pub(in crate::hosted) async fn open_with_subscription_and_prompt(
+    pub(in crate::hosted::live) async fn open_with_subscription_and_prompt(
         stream: Socket,
         expected_agent: &str,
         cwd: String,
         (settings, subscription): (
             HostedAgentOpenSettings,
-            Option<crate::hosted::subscriptions::HostedSubscriptionBinding>,
+            Option<crate::hosted::live::subscriptions::HostedSubscriptionBinding>,
         ),
         resume_conversation: Option<String>,
         recovered_prompt: Option<PromptIdentity>,
@@ -80,13 +80,13 @@ impl Bridge {
         .await
     }
 
-    pub(in crate::hosted) async fn open_with_relay_policy(
+    pub(in crate::hosted::live) async fn open_with_relay_policy(
         stream: Socket,
         expected_agent: &str,
         cwd: String,
         (settings, subscription, relay): (
             HostedAgentOpenSettings,
-            Option<crate::hosted::subscriptions::HostedSubscriptionBinding>,
+            Option<crate::hosted::live::subscriptions::HostedSubscriptionBinding>,
             RelayPolicy<'_>,
         ),
         resume_conversation: Option<String>,
@@ -112,13 +112,13 @@ impl Bridge {
             reason = "admitted transport composition is supplied by the transport package"
         )
     )]
-    pub(in crate::hosted) async fn open_admitted(
+    pub(in crate::hosted::live) async fn open_admitted(
         stream: ingress::OwnedSocket,
         expected_agent: &str,
         cwd: String,
         (settings, subscription, attachment): (
             HostedAgentOpenSettings,
-            Option<crate::hosted::subscriptions::AdmittedSubscriptionBinding>,
+            Option<crate::hosted::live::subscriptions::AdmittedSubscriptionBinding>,
             crate::ingress_budget::IngressAttachment,
         ),
         resume_conversation: Option<String>,
@@ -132,7 +132,7 @@ impl Bridge {
     > {
         let policy = attachment.into_policy();
         ingress::components::require(&policy)?;
-        cma_sandbox_adapter::acp_open::require_owner(
+        crate::acp_open::require_owner(
             subscription.as_ref(),
             &policy,
             |binding, owner| binding.belongs_to(owner),
@@ -184,7 +184,7 @@ impl Bridge {
         cwd: String,
         (settings, subscription, (bounded, open_reply_loss), ingress): (
             HostedAgentOpenSettings,
-            Option<crate::hosted::subscriptions::SubscriptionBinding>,
+            Option<crate::hosted::live::subscriptions::SubscriptionBinding>,
             RelayPolicy<'_>,
             Option<crate::ingress_budget::IngressOwnershipPolicy>,
         ),
@@ -271,7 +271,7 @@ impl Bridge {
         let output_json_budget = settings.output_json_budget;
         let json_pools = settings
             .retained_json
-            .then(crate::hosted::retained_json::JsonPools::process)
+            .then(crate::hosted::live::retained_json::JsonPools::process)
             .map(|pools| match &ingress {
                 Some(policy) => pools.with_ownership(policy),
                 None => pools.with_aggregate(aggregate.clone()),
@@ -334,7 +334,7 @@ impl Bridge {
                 ));
             }
             let mut state =
-                crate::hosted::permission_state::PermissionState::new(aggregate.clone())?;
+                crate::hosted::live::permission_state::PermissionState::new(aggregate.clone())?;
             if let Some(prompt) = &recovered_prompt {
                 state.begin_prompt(prompt.as_str());
             }
@@ -437,8 +437,8 @@ impl Bridge {
             ingress.as_ref(),
         )?;
         let (updates, relay) = match &ingress {
-            Some(policy) => crate::hosted::update_relay::spawn_admitted(updates_tx, policy)?,
-            None => crate::hosted::update_relay::spawn(updates_tx, bounded),
+            Some(policy) => crate::hosted::live::update_relay::spawn_admitted(updates_tx, policy)?,
+            None => crate::hosted::live::update_relay::spawn(updates_tx, bounded),
         };
         if let Some(session) = &startup_session {
             bridge.activate_session(session.clone(), &updates).await?;

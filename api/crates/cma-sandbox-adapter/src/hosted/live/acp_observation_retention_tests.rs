@@ -1,7 +1,7 @@
 use super::super::tests::stop;
 use super::budget_tests::{open_with_json, retained};
 use super::*;
-use crate::hosted::retained_json::JsonPools;
+use crate::hosted::live::retained_json::JsonPools;
 use futures_util::StreamExt as _;
 use std::time::Duration;
 
@@ -146,7 +146,7 @@ async fn cancelled_blocked_delivery_releases_observation_without_durable_ack() {
     let pool = Arc::new(Semaphore::new(CAPACITY));
     configure(&opened.bridge, pool.clone(), false).await;
     let (output, _receiver) = mpsc::channel(1);
-    let (relay, relay_task) = crate::hosted::update_relay::spawn(output, true);
+    let (relay, relay_task) = crate::hosted::live::update_relay::spawn(output, true);
     for _ in 0..34 {
         relay.send(ConversationUpdate::Lost { frames: 1 }).await;
     }

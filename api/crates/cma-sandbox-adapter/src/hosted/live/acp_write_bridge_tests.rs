@@ -1,7 +1,7 @@
 use futures_util::StreamExt as _;
 
 use super::*;
-use crate::hosted::acp::tests::open_idle_fixture;
+use crate::hosted::live::acp::tests::open_idle_fixture;
 use serde_json::json;
 
 #[tokio::test]

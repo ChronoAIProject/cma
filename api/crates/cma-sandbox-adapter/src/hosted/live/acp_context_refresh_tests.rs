@@ -67,7 +67,7 @@ async fn managed_context_unknown_or_native_goal_never_writes_or_closes_the_threa
             );
         }
     });
-    let (binding, files) = crate::hosted::managed_context::writer_tests::binding(0);
+    let (binding, files) = crate::hosted::live::managed_context::writer_tests::binding(0);
     let mut config = settings(None, false);
     config.context_refresh = Some(binding);
     let (updates, _receiver) = tokio::sync::mpsc::channel(8);
@@ -151,7 +151,7 @@ async fn managed_context_load_survives_the_ordinary_rpc_deadline() {
 async fn refresh_context(slow_load: bool) {
     let (client, mut server) = socket_pair().await;
     send_ready(&mut server, "agent-1").await;
-    let (binding, files) = crate::hosted::managed_context::writer_tests::binding(0);
+    let (binding, files) = crate::hosted::live::managed_context::writer_tests::binding(0);
     let checked_files = files.clone();
     let serving = tokio::spawn(async move {
         let initialize = receive_json(&mut server).await;

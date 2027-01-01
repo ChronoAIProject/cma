@@ -127,7 +127,7 @@ fn isolated_digest_allocation_contract() {
     let servers = [Value::Object(object)];
     let (root, policy) = policy();
     let retained = 67 + crate::ingress_budget::sizing::shared_owner_bytes::<String>();
-    let keys = cma_sandbox_adapter::acp_open_completion::PreparedDigest::prepare("/fixture", &servers)
+    let keys = crate::acp_open_completion::PreparedDigest::prepare("/fixture", &servers)
         .unwrap()
         .keys();
     let peak_bound = retained + keys * size_of::<&String>();

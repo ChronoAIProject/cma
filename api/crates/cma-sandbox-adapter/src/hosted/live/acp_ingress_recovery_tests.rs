@@ -7,7 +7,7 @@ mod instruction_source_tests;
 
 #[test]
 fn recovery_error_inspection_preserves_exact_json_matching() {
-    use crate::hosted::acp_settings::legacy_instruction_resume_failed;
+    use crate::hosted::live::acp_settings::legacy_instruction_resume_failed;
     let fixture = fixture();
     let expected = json!({"code": -32603, "message": "Internal error",
         "data": {"details": "Cannot read properties of undefined (reading 'replace')"}});
@@ -117,7 +117,7 @@ pub(super) fn error_inspection_allocations() {
 
 #[test]
 fn recovery_error_inspection_refuses_under_pressure_without_claiming_no_write() {
-    use crate::hosted::acp_settings::legacy_instruction_resume_failed;
+    use crate::hosted::live::acp_settings::legacy_instruction_resume_failed;
     let fixture = fixture();
     let error = crate::AdapterError::Rejected(format!(
         "cma/agent-instructions: {}",

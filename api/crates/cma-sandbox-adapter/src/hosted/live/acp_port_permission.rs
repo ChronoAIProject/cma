@@ -1,5 +1,5 @@
 use crate::ingress_budget::diagnostic::text;
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 use std::sync::atomic::Ordering;
 
 use super::acp::{Blocked, Bridge};
@@ -22,10 +22,10 @@ impl Bridge {
         else {
             return Ok(None);
         };
-        let cma_sandbox_adapter::acp_permission::Layout {
+        let crate::acp_permission::Layout {
             retained,
             temporary,
-        } = cma_sandbox_adapter::acp_permission::layout(params).ok_or_else(permission_layout)?;
+        } = crate::acp_permission::layout(params).ok_or_else(permission_layout)?;
         // Typed decoding finishes before locator serialization starts. Its
         // retained request has a separate allowance throughout both phases.
         let admission = super::acp::ingress::typed::TypedAdmission::with_alternative_work::<
@@ -249,7 +249,7 @@ impl Bridge {
         // Validate supplied authority even if an answer is already retained.
         let _restored_storage = match (&self.ingress, locator) {
             (Some(_), Some(locator)) => {
-                if !cma_sandbox_adapter::acp_permission::within_limit(locator.as_str()) {
+                if !crate::acp_permission::within_limit(locator.as_str()) {
                     return Err(permission_layout());
                 }
                 // This bounded parser/tree allowance also covers the locator's
@@ -264,7 +264,7 @@ impl Bridge {
             }
             _ => None,
         };
-        let restored = cma_sandbox_adapter::acp_permission::validate_locator(
+        let restored = crate::acp_permission::validate_locator(
             locator,
             |value| value.as_str(),
             || crate::AdapterError::Rejected(text("permission locator exceeds its bound")),
@@ -276,7 +276,7 @@ impl Bridge {
             .expect("enabled permission policy");
         let entry = {
             let mut state = state.lock().await;
-            cma_sandbox_adapter::acp_permission::resolve(
+            crate::acp_permission::resolve(
                 state.get(id),
                 restored.as_ref(),
                 || {

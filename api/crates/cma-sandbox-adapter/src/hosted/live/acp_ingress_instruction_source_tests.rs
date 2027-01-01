@@ -1,6 +1,6 @@
 use super::super::tests::{fixture, Fixture};
 use super::{next_request, reply};
-use crate::hosted::managed_context::instructions_admission::tests::binding;
+use crate::hosted::live::managed_context::instructions_admission::tests::binding;
 use crate::ingress_budget::{sizing, AllocationPlan, IngressClass, IngressWorkScope};
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 use serde_json::json;
@@ -53,7 +53,7 @@ async fn instruction_recovery_uses_admitted_sources_and_preserves_uncertain_outc
         let root = fixture.root.clone();
         let (context, source) = binding(&fixture.policy, fault, "exact instructions", None);
         let (legacy, legacy_source) =
-            crate::hosted::managed_context::writer_tests::owned_binding(&fixture.policy, 0);
+            crate::hosted::live::managed_context::writer_tests::owned_binding(&fixture.policy, 0);
         fixture.bridge.context_refresh = Some(if fault == 255 {
             drop(context);
             legacy

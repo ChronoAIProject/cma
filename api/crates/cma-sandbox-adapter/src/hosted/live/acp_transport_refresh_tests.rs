@@ -11,7 +11,7 @@ async fn closed_context_reconnect_loads_same_conversation_before_settings_and_un
 }
 
 async fn transport_recovery(recovering: bool) {
-    use crate::hosted::{HostedAccessToolBinding, HostedAccessToolSource};
+    use crate::hosted::live::{HostedAccessToolBinding, HostedAccessToolSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Source {
         old: HostedAccessToolBinding,
@@ -81,7 +81,7 @@ async fn transport_recovery(recovering: bool) {
         confirmed: AtomicUsize::new(0),
     });
     let unchanged_tool = serde_json::json!({"name":"owner_tool","type":"http","url":"https://owner.example/mcp","headers":[]});
-    let (context, files) = crate::hosted::managed_context::writer_tests::binding_with_tools(
+    let (context, files) = crate::hosted::live::managed_context::writer_tests::binding_with_tools(
         0,
         vec![old.acp_server(), unchanged_tool.clone()],
     );
@@ -197,7 +197,7 @@ async fn transport_recovery(recovering: bool) {
                     .bridge
                     .drive(
                         refused,
-                        &crate::hosted::update_relay::UpdateRelay::capture().0
+                        &crate::hosted::live::update_relay::UpdateRelay::capture().0
                     )
                     .await,
                 Err(crate::AdapterError::OperationIdentityConflict(_))
@@ -239,7 +239,7 @@ async fn transport_readiness_requires_exact_stable_absence_and_retains_native_go
                 );
             }
         });
-        let (binding, files) = crate::hosted::managed_context::writer_tests::binding(fault);
+        let (binding, files) = crate::hosted::live::managed_context::writer_tests::binding(fault);
         let mut config = settings(None, false);
         config.context_refresh = Some(binding);
         let (updates, _receiver) = tokio::sync::mpsc::channel(8);
@@ -308,7 +308,7 @@ async fn context_recovery_requires_retained_identity_and_control_plane_writer() 
         config.recovered_context_sequence = Some(if fault == "zero_sequence" { 0 } else { 1 });
         if fault != "missing_writer" {
             config.context_refresh =
-                Some(crate::hosted::managed_context::writer_tests::binding(0).0);
+                Some(crate::hosted::live::managed_context::writer_tests::binding(0).0);
         }
         if fault == "active_prompt" {
             config.recovered_prompt = Some(crate::PromptIdentity::new("retained-session", 1, 1));

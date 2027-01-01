@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn acp_mode_ack_requires_a_result_object() {
-    use crate::hosted::{acp_settings::confirm_mode_ack, retained_json::JsonFrame};
+    use crate::hosted::live::{acp_settings::confirm_mode_ack, retained_json::JsonFrame};
     use serde_json::json;
 
     assert!(confirm_mode_ack(&JsonFrame::legacy(json!({}))).is_ok());
@@ -477,7 +477,7 @@ async fn instruction_recovery(scenarios: std::ops::Range<u8>, slow_load: bool) {
                 );
             }
         });
-        let (binding, files) = crate::hosted::managed_context::writer_tests::binding_with_tools(
+        let (binding, files) = crate::hosted::live::managed_context::writer_tests::binding_with_tools(
             if scenario == 5 { 5 } else { 0 },
             tools,
         );

@@ -1,5 +1,5 @@
 use super::Outcome;
-use crate::hosted::acp_turn::{scoped_turn_outcome, turn_outcome_with_policy};
+use crate::hosted::live::acp_turn::{scoped_turn_outcome, turn_outcome_with_policy};
 use crate::{allocation_probe::AllocationProbe, ConversationUpdate, PromptIdentity};
 use serde_json::{json, Value};
 

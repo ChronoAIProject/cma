@@ -1,16 +1,16 @@
 use super::Bridge;
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::PromptIdentity;
 
 pub(super) struct PromptRecovery(
-    cma_sandbox_adapter::acp_recovery::PromptRecovery<
+    crate::acp_recovery::PromptRecovery<
         crate::ConversationUpdate,
         crate::ingress_budget::ReservationBundle,
     >,
 );
 
 impl std::ops::Deref for PromptRecovery {
-    type Target = cma_sandbox_adapter::acp_recovery::PromptRecovery<
+    type Target = crate::acp_recovery::PromptRecovery<
         crate::ConversationUpdate,
         crate::ingress_budget::ReservationBundle,
     >;
@@ -44,7 +44,7 @@ impl PromptRecovery {
             })
             .transpose()?;
         Ok(Self(
-            cma_sandbox_adapter::acp_recovery::PromptRecovery::new(expected, identities),
+            crate::acp_recovery::PromptRecovery::new(expected, identities),
         ))
     }
 }
@@ -54,7 +54,7 @@ impl Bridge {
         let recovery = self.recovery.lock().await;
         let pinned = recovery.expected().is_some_and(|expected| {
             recovery.active_matches(expected.as_str())
-                && crate::hosted::hosted_control_transport::current_attachment_identity()
+                && crate::hosted::live::hosted_control_transport::current_attachment_identity()
                     .is_some_and(|identity| {
                         recovery.pinned(
                             identity.stream_id.is_some(),
@@ -88,7 +88,7 @@ impl Bridge {
     pub(in super::super) async fn recover_prompt_result(
         &self,
         id: &str,
-        frame: &crate::hosted::retained_json::JsonFrame,
+        frame: &crate::hosted::live::retained_json::JsonFrame,
         updates: &UpdateRelay,
     ) -> crate::Result<bool> {
         let mut recovery = self.recovery.lock().await;

@@ -73,7 +73,7 @@ pub(super) async fn socket_pair() -> (Socket, ServerSocket) {
     )
 }
 
-pub(in crate::hosted) async fn open_idle_fixture(
+pub(in crate::hosted::live) async fn open_idle_fixture(
     agent: &str,
     updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
 ) -> (OpenedBridge, ServerSocket) {

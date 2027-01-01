@@ -1,5 +1,5 @@
 //! Hold domain frames through native identity verification, preserving wire order.
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 
 use crate::ingress_budget::diagnostic::text;
 use std::sync::Arc;
@@ -14,12 +14,12 @@ use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{Bridge, LANE_OUTPUT_ACK, MAX_FRAME_BYTES};
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::{AdapterError, ConversationUpdate, RuntimeOutputSource};
 
 const STARTUP_BYTES: usize = 8 * 1024 * 1024;
-use cma_sandbox_adapter::acp_output as native;
-pub(super) use cma_sandbox_adapter::acp_output::HEADER_BYTES;
+use crate::acp_output as native;
+pub(super) use crate::acp_output::HEADER_BYTES;
 
 #[path = "acp_port_output_memory.rs"]
 mod memory;
@@ -38,7 +38,7 @@ pub(super) struct ReliableOutput {
     queued: OutputQueue,
     raw_budget: Option<Arc<Semaphore>>,
     aggregate: Option<IngressBudget>,
-    json_pools: Option<crate::hosted::retained_json::JsonPools>,
+    json_pools: Option<crate::hosted::live::retained_json::JsonPools>,
     queued_bytes: usize,
     acknowledgements: super::ingress::AckSender,
     durable_progress: super::progress::ProgressSender<u64>,
@@ -56,7 +56,7 @@ impl ReliableOutput {
         stream: uuid::Uuid,
         acknowledgements: super::ingress::AckSender,
         bounded: bool,
-        json_pools: Option<crate::hosted::retained_json::JsonPools>,
+        json_pools: Option<crate::hosted::live::retained_json::JsonPools>,
         aggregate: Option<IngressBudget>,
         policy: Option<&crate::ingress_budget::IngressOwnershipPolicy>,
     ) -> crate::Result<Self> {
@@ -96,7 +96,7 @@ impl Bridge {
         })
     }
 
-    pub(in crate::hosted) async fn output_progress(
+    pub(in crate::hosted::live) async fn output_progress(
         &self,
     ) -> Option<tokio::sync::watch::Receiver<u64>> {
         let state = self.output.as_ref()?.lock().await;
@@ -104,7 +104,7 @@ impl Bridge {
         state.durable_progress.legacy_receiver()
     }
 
-    pub(in crate::hosted) async fn output_observation(
+    pub(in crate::hosted::live) async fn output_observation(
         &self,
     ) -> Option<crate::ingress_budget::observation::DeliveryWatchReceiver<u64>> {
         let state = self.output.as_ref()?.lock().await;

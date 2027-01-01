@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{
+use crate::hosted::live::{
     subscriptions::HostedSubscriptionBinding, HostedSubscriptionCredential,
     HostedSubscriptionSource,
 };

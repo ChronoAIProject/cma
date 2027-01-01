@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 use std::sync::atomic::Ordering;
 
 use super::acp::{Bridge, Outcome};
@@ -197,7 +197,7 @@ impl Bridge {
         self.ingress
             .as_ref()
             .map(|policy| {
-                let class = if cma_sandbox_adapter::acp_open_channel::control(input) {
+                let class = if crate::acp_open_channel::control(input) {
                     crate::ingress_budget::IngressClass::Control
                 } else {
                     crate::ingress_budget::IngressClass::Data
@@ -357,7 +357,7 @@ pub(super) fn turn_outcome_with_policy(
     frame: impl std::borrow::Borrow<serde_json::Value>,
     bounded_error_json: bool,
 ) -> Outcome {
-    cma_sandbox_adapter::acp_turn::outcome(
+    crate::acp_turn::outcome(
         frame.borrow(),
         bounded_error_json,
         normalize,

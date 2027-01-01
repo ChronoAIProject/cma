@@ -1,9 +1,9 @@
-use crate::hosted::acp::{
+use crate::hosted::live::acp::{
     channel::{Admitted, Mode},
     ingress::fixture::fixture,
 };
-use crate::hosted::managed_context::{guidance_admission::fixture as files, writer_tests};
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::managed_context::{guidance_admission::fixture as files, writer_tests};
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::{
     sizing, AdmittedConversationSendOutcome as Outcome, AdmittedError, AllocationPlan,
     IngressClass, IngressWorkScope,
@@ -24,7 +24,7 @@ async fn admitted_refresh_channel_selects_sources_and_preserves_delivery_classif
         );
         let (binding, tools) = if (24..=26).contains(&fault) {
             let (binding, source) =
-                crate::hosted::managed_context::transport_admission::tests::attach(
+                crate::hosted::live::managed_context::transport_admission::tests::attach(
                     &fixture.policy,
                     binding,
                     fault == 25,
@@ -49,7 +49,7 @@ async fn admitted_refresh_channel_selects_sources_and_preserves_delivery_classif
         if tools.is_some() {
             let payload = serde_json::to_vec(&json!({"params":{"sessionId":"conversation","update":{"sessionUpdate":"session_info_update","_meta":{"goal":null}}}})).unwrap();
             let frame =
-                crate::hosted::retained_json::JsonFrame::decode_admitted(&payload, &fixture.policy)
+                crate::hosted::live::retained_json::JsonFrame::decode_admitted(&payload, &fixture.policy)
                     .unwrap();
             fixture.bridge.observe_context_frame_goal(&frame).await;
         }

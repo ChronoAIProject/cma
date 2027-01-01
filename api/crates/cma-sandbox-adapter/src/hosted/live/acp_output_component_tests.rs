@@ -1,6 +1,6 @@
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::{permission_state::PermissionState, retained_json::JsonPools};
+use crate::hosted::live::{permission_state::PermissionState, retained_json::JsonPools};
 use crate::ingress_budget::{AllocationPlan, ClassBounds, IngressClass, IngressOwnershipPolicy};
 
 #[test]
@@ -40,8 +40,8 @@ fn isolated_conversation_manifest_covers_cold_process_component_storage() {
         drop(json.decode(b"null").unwrap());
         drop(PermissionState::new(Some(policy.budget(IngressClass::Data))).unwrap());
         for pool in [
-            crate::hosted::sign_in_retention::process_pool(),
-            crate::hosted::observation_retention::process_pool(),
+            crate::hosted::live::sign_in_retention::process_pool(),
+            crate::hosted::live::observation_retention::process_pool(),
         ] {
             drop(pool.try_acquire_owned().unwrap());
         }
@@ -162,7 +162,7 @@ struct UnpolledSocket;
 
 #[tokio::test]
 async fn admitted_open_refuses_a_subscription_from_another_attachment() {
-    use crate::hosted::subscriptions::AdmittedSubscriptionBinding;
+    use crate::hosted::live::subscriptions::AdmittedSubscriptionBinding;
     use crate::ingress_budget::{sizing, AdmissionRefusal, AdmittedError};
     use futures_util::FutureExt;
 
@@ -193,7 +193,7 @@ async fn admitted_open_refuses_a_subscription_from_another_attachment() {
             .unwrap(),
         )
         .unwrap()
-        .initialize(|| crate::hosted::source_ownership::HostedPayload(NeverSubscription));
+        .initialize(|| crate::hosted::live::source_ownership::HostedPayload(NeverSubscription));
     let binding = AdmittedSubscriptionBinding::new(
         first.policy(),
         source.into(),
@@ -257,7 +257,7 @@ async fn admitted_open_refuses_a_context_from_another_attachment() {
     let first = policy.admit_attachment().unwrap();
     let second = policy.admit_attachment().unwrap();
     let (context, source) =
-        crate::hosted::managed_context::receipt_admission::tests::binding(first.policy(), 0, None);
+        crate::hosted::live::managed_context::receipt_admission::tests::binding(first.policy(), 0, None);
     drop(source);
     let mut settings = super::super::tests::settings(None, false);
     settings.context_refresh = Some(context);
@@ -296,7 +296,7 @@ async fn admitted_open_refuses_a_context_from_another_attachment() {
 struct NeverSubscription;
 
 #[async_trait::async_trait]
-impl crate::hosted::HostedSubscriptionSource for NeverSubscription {
+impl crate::hosted::live::HostedSubscriptionSource for NeverSubscription {
     async fn credential(
         &self,
         _: &str,
@@ -304,7 +304,7 @@ impl crate::hosted::HostedSubscriptionSource for NeverSubscription {
         _: &crate::AgentSlot,
         _: bool,
         _: Option<&str>,
-    ) -> crate::Result<crate::hosted::HostedSubscriptionCredential> {
+    ) -> crate::Result<crate::hosted::live::HostedSubscriptionCredential> {
         panic!("foreign binding cannot invoke its source");
     }
 }

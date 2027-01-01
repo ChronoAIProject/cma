@@ -57,7 +57,7 @@ fn maximal_invalid_reply_is_refused_before_copying_its_identity() {
     outer["result"]["sessionId"] = json!("x".repeat(length));
     let encoded = serde_json::to_vec(&outer).unwrap();
     assert_eq!(encoded.len(), 4 * 1024 * 1024);
-    crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     for bounded in [false, true] {
         let mut probe = AllocationProbe::new();
         // Measure projection plus the common identity rule; other activation

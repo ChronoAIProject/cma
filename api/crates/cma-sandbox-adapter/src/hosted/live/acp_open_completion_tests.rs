@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedOpenCompletionProtocol;
+use crate::hosted::live::HostedOpenCompletionProtocol;
 
 #[path = "acp_retained_resume_tests.rs"]
 mod retained_resume;
@@ -335,14 +335,14 @@ async fn an_open_still_in_flight_is_retried_never_duplicated() {
 struct OneShot(std::sync::atomic::AtomicUsize);
 
 #[async_trait::async_trait]
-impl crate::hosted::HostedOpenReplyLoss for OneShot {
+impl crate::hosted::live::HostedOpenReplyLoss for OneShot {
     async fn claim(&self) -> bool {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0
     }
 }
 
 async fn fresh_with_reply_loss(
-    claim: Option<&dyn crate::hosted::HostedOpenReplyLoss>,
+    claim: Option<&dyn crate::hosted::live::HostedOpenReplyLoss>,
     proof: &'static str,
     drop_reply: bool,
 ) {

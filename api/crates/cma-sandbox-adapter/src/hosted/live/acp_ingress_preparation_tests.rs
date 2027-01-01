@@ -3,7 +3,7 @@ use crate::allocation_probe::AllocationProbe;
 use crate::ingress_budget::{AllocationPlan, IngressClass};
 
 pub(super) fn configuration_request_allocations() {
-    use crate::hosted::acp_settings::{ModelChoice, SettingsRequest};
+    use crate::hosted::live::acp_settings::{ModelChoice, SettingsRequest};
     use serde_json::json;
     let session = "s".repeat(1024);
     let model = "m".repeat(256);
@@ -123,7 +123,7 @@ pub(super) fn steering_pressure_before_probe() {
     let fixture = super::super::tests::fixture();
     runtime.block_on(fixture.activate());
     let (updates, captured) =
-        crate::hosted::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+        crate::hosted::live::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
     let available = fixture.policy.budget(IngressClass::Data).available_bytes();
     // Permit the existing session copy, but no request-preparation allocation.
     let blocker = fixture
@@ -168,7 +168,7 @@ async fn admitted_steering_preserves_support_probe_and_result() {
         let fixture = super::super::tests::fixture();
         fixture.activate().await;
         let (updates, captured) =
-            crate::hosted::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+            crate::hosted::live::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
         let baseline = fixture.root.available_bytes();
         let peer = async {
             for step in 0..if supported { 2 } else { 1 } {
@@ -321,7 +321,7 @@ pub(super) fn handshake_pressure_before_preparation() {
         .unwrap();
     let fixture = super::super::tests::fixture();
     let (updates, captured) =
-        crate::hosted::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+        crate::hosted::live::update_relay::UpdateRelay::capture_admitted(&fixture.policy).unwrap();
     let available = fixture.policy.budget(IngressClass::Data).available_bytes();
     let blocker = fixture
         .policy
@@ -335,13 +335,13 @@ pub(super) fn handshake_pressure_before_preparation() {
     let warm = runtime.block_on(fixture.bridge.handshake(
         None,
         "/fixture".into(),
-        crate::hosted::acp::tests::settings(None, false),
+        crate::hosted::live::acp::tests::settings(None, false),
         &updates,
         None,
     ));
     assert!(matches!(warm, Err(crate::AdapterError::AtCapacity(_))));
     drop(warm);
-    let settings = crate::hosted::acp::tests::settings(None, false);
+    let settings = crate::hosted::live::acp::tests::settings(None, false);
     let cwd = format!("/{}", "x".repeat(4095));
     let pending = fixture
         .bridge

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
-use crate::hosted::{acp::ingress::fixture::fixture, retained_json::JsonFrame};
+use crate::hosted::live::{acp::ingress::fixture::fixture, retained_json::JsonFrame};
 use crate::PromptIdentity;
 
 const REFUSAL: &str = r#"unexpected status 402 Payment Required: {"error":"insufficient_credits","error_code":11300,"message":"PRIVATE_BODY_SENTINEL","payer":"PRIVATE_PAYER_SENTINEL","wallet":"PRIVATE_WALLET_SENTINEL"} https://private.invalid X-Private-Header"#;

@@ -1,7 +1,7 @@
 use super::super::tests::stop;
 use super::budget_tests::{open_with_json, retained};
 use super::*;
-use crate::hosted::retained_json::{JsonFrame, JsonPools};
+use crate::hosted::live::retained_json::{JsonFrame, JsonPools};
 use futures_util::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
 

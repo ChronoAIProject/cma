@@ -121,7 +121,7 @@ impl Mode for Admitted {
             let updates = writer_updates.clone();
             let policy = policy.clone();
             async move {
-                let class = if cma_sandbox_adapter::acp_open_channel::control(&input) {
+                let class = if crate::acp_open_channel::control(&input) {
                     IngressClass::Control
                 } else {
                     IngressClass::Data

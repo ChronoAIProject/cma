@@ -7,7 +7,7 @@ use super::ingress::{Ack, AckReceiver, BridgeSource, IncomingFrame};
 use super::{
     gap_count, unframe, Bridge, LANE_CONVERSATION, LANE_CONVERSATION_GAP, LANE_RETAINED_OUTPUT,
 };
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ConversationUpdate;
 
 pub(super) fn spawn(
@@ -122,7 +122,7 @@ async fn run_bounded(
     ack_tasks: &mut tokio::task::JoinSet<()>,
     operation: impl std::future::Future<Output = bool>,
 ) -> bool {
-    cma_sandbox_adapter::acp_reader::run_bounded(
+    crate::acp_reader::run_bounded(
         updates.bounded(),
         updates.closed(),
         ack_tasks,
@@ -134,7 +134,7 @@ async fn run_bounded(
 async fn output_activated(
     activation: &mut Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>>,
 ) -> bool {
-    cma_sandbox_adapter::acp_reader::activated(activation).await
+    crate::acp_reader::activated(activation).await
 }
 
 async fn drain_output(reader: &Bridge, updates: &UpdateRelay) -> bool {
@@ -205,7 +205,7 @@ async fn dispatch_inner(
     match &*frame {
         Message::Binary(bytes) => match unframe(bytes) {
             Some((LANE_CONVERSATION, payload)) => {
-                if !cma_sandbox_adapter::acp_reader::legacy_lane(reader.output.is_some()) {
+                if !crate::acp_reader::legacy_lane(reader.output.is_some()) {
                     tracing::error!("negotiated runtime output arrived without a receipt");
                     return false;
                 }
@@ -231,7 +231,7 @@ async fn dispatch_inner(
                 if let Some(frames) = frames {
                     updates.send(ConversationUpdate::Lost { frames }).await;
                 }
-                if !cma_sandbox_adapter::acp_reader::legacy_lane(reader.output.is_some()) {
+                if !crate::acp_reader::legacy_lane(reader.output.is_some()) {
                     return false;
                 }
             }

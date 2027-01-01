@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use crate::hosted::live::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
 #[path = "acp_retained_subscription_tests.rs"]
@@ -67,7 +67,7 @@ async fn pinned_rejoin(terminal_in_prefix: bool) {
     let (updates, mut receiver) = mpsc::channel(256);
     let mut configured = settings(Some("read-only"), false);
     configured.access_tool = Some(super::super::access_tool_tests::binding(Some("retained")));
-    configured.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
+    configured.open_completion = Some(crate::hosted::live::HostedOpenCompletionProtocol::V1);
     let opened = tokio::time::timeout(
         Duration::from_secs(2),
         scope(
@@ -186,7 +186,7 @@ async fn exercise_next_prompt_permission(accepted: bool) {
     let mut config = settings(Some("agent-full-access"), false);
     config.retained_permission = Some(crate::PermissionLevel::Guarded);
     config.access_tool = Some(super::super::access_tool_tests::binding(Some("retained")));
-    config.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
+    config.open_completion = Some(crate::hosted::live::HostedOpenCompletionProtocol::V1);
     let opening = Bridge::open_with_relay_policy(
         client,
         "agent-1",

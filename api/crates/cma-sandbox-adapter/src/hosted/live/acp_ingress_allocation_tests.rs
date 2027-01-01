@@ -1,6 +1,6 @@
 use super::typed::TypedAdmission;
 use crate::allocation_probe::AllocationProbe;
-use crate::hosted::{retained_json::JsonPools, runtime_decode};
+use crate::hosted::live::{retained_json::JsonPools, runtime_decode};
 use crate::ingress_budget::{
     AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
 };
