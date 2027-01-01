@@ -342,6 +342,34 @@ async fn a_new_open_is_recorded_with_its_agent() {
 }
 
 #[tokio::test]
+async fn every_receipt_of_another_effect_stays_in_its_order() {
+    let cases: [(&[bool], &[usize]); 4] = [
+        (&[], &[]),
+        (&[true, true], &[]),
+        (&[false, false], &[0, 1]),
+        (&[true, false, true, false, false], &[1, 3, 4]),
+    ];
+    for (effects, kept) in cases {
+        assert_eq!(kept_receipts(effects), kept);
+    }
+    let case = case().with(|case| {
+        case.base.agent.work.receipts = vec![
+            receipt(AgentEffect::AddWorktree),
+            receipt(AgentEffect::OpenConversation),
+            receipt(AgentEffect::MaterializeHome),
+            receipt(AgentEffect::CloseProcess),
+        ];
+    });
+    let (ended, _) = run(&case, None, done()).await;
+    let mut next = case.next();
+    next.work.receipts = vec![
+        receipt(AgentEffect::AddWorktree),
+        receipt(AgentEffect::MaterializeHome),
+    ];
+    assert_eq!(recorded(ended), next);
+}
+
+#[tokio::test]
 async fn a_recorded_open_is_used_again_without_a_write() {
     let new = case();
     let case = new.recorded(&new.request.open);

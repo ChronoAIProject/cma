@@ -79,4 +79,15 @@ pub open spec fn restart_dispatch_publication_rule(found: Option<bool>, proved: 
     proved <==> found != Some(false)
 }
 
+pub open spec fn keeps_receipt(kept: Seq<usize>, row: int) -> bool {
+    exists |place: int| 0 <= place < kept.len() && #[trigger] kept[place] as int == row
+}
+
+pub open spec fn restart_kept_receipts_rule(process_effects: Seq<bool>, end: int, kept: Seq<usize>) -> bool {
+    &&& forall |place: int| 0 <= place < kept.len()
+        ==> (#[trigger] kept[place] as int) < end && !process_effects[kept[place] as int]
+    &&& forall |left: int, right: int| 0 <= left < right < kept.len() ==> #[trigger] kept[left] < #[trigger] kept[right]
+    &&& forall |row: int| 0 <= row < end && !#[trigger] process_effects[row] ==> keeps_receipt(kept, row)
+}
+
 }

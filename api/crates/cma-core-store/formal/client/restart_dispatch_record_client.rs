@@ -54,6 +54,31 @@ fn only_a_written_record_is_read_back() {
     assert(recorded is Recorded && found is Recorded && retry is Again && unknown == DispatchEnd::ReadBack(7u64) && repeated is Again && failed == DispatchEnd::Failed(7u64)); // checks restart_dispatch_end_rule with restart_dispatch_record_client::only_a_written_record_is_read_back in restart_dispatch_record::a_commit_decides_what_happens_next
 }
 
+fn every_receipt_of_another_effect_stays() {
+    let effects = [true, false, true, false, false];
+    let kept = kept_receipts(&effects);
+    assert(effects@[0] && !effects@[1] && effects@[2] && !effects@[3] && !effects@[4]);
+    assert(keeps_receipt(kept@, 1) && keeps_receipt(kept@, 3) && keeps_receipt(kept@, 4)); // checks restart_kept_receipts_rule with restart_dispatch_record_client::every_receipt_of_another_effect_stays in restart_dispatch_record::every_receipt_of_another_effect_stays_in_its_order
+    let ghost first = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 1;
+    let ghost second = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 3;
+    let ghost third = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 4;
+    proof {
+        if first > 0 {
+            assert(kept@[0] < kept@[first] && !effects@[kept@[0] as int]);
+        }
+        if second > 1 {
+            assert(kept@[first] < kept@[1] && kept@[1] < kept@[second] && !effects@[kept@[1] as int]);
+        }
+        if third > 2 {
+            assert(kept@[second] < kept@[2] && kept@[2] < kept@[third]);
+        }
+        if kept@.len() > 3 {
+            assert(kept@[third] < kept@[3]);
+        }
+    }
+    assert(kept@ =~= seq![1usize, 3usize, 4usize]);
+}
+
 fn a_missing_publication_proves_nothing() {
     let legacy = publication_proved(None);
     let kept = publication_proved(Some(true));

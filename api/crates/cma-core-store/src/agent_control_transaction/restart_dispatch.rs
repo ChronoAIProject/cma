@@ -55,8 +55,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    dispatch_end, dispatch_permitted, dispatch_step, publication_proved, DispatchEnd,
-    DispatchParents, DispatchStep, DispatchTimes,
+    dispatch_end, dispatch_permitted, dispatch_step, kept_receipts, publication_proved,
+    DispatchEnd, DispatchParents, DispatchStep, DispatchTimes,
 };
 
 /// The options with which the application starts this Agent.
@@ -272,14 +272,19 @@ fn repeated_filter(agent: &Agent, work: &AgentRestartWork) -> Result<Document, S
 }
 
 /// The Agent at its next revision, whose only unresolved process effect is this Open.
-// formal: core — Give the Agent the next revision. | Layer 2 Agent | A full revision is a conflict. The receipts of earlier process effects end, and the Open becomes a debt. | agent_worker_store::work_claim::rules::next_revision
+// formal: core — Give the Agent the next revision. | Layer 2 Agent | A full revision is a conflict. The receipts of earlier process effects end, and the Open becomes a debt. Also decided by agent_control_transaction::restart_dispatch::rules::kept_receipts. | agent_worker_store::work_claim::rules::next_revision
 fn opening(agent: &Agent, request: &AgentRestartDispatch) -> Result<Agent, SandboxStoreError> {
     let mut next = agent.clone();
     let revision = next_revision(next.revision);
     next.revision = revision.ok_or(SandboxStoreError::Conflict)?;
     next.updated_at.clone_from(&request.dispatched_at);
-    let receipts = &mut next.work.receipts;
-    receipts.retain(|receipt| !receipt.is_process_effect());
+    let receipts = &agent.work.receipts;
+    let effects: Vec<_> = receipts
+        .iter()
+        .map(|receipt| receipt.is_process_effect())
+        .collect();
+    let kept = kept_receipts(&effects);
+    next.work.receipts = kept.iter().map(|&at| receipts[at].clone()).collect();
     let open = &request.open;
     let debt = AgentCleanupDebt::open(open.operation_id.clone(), open.request_sha256.clone());
     next.work.cleanup_debt.push(debt);
