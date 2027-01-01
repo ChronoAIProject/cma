@@ -1,4 +1,4 @@
-use cma_sandbox_contract::ingress_budget::failure::{reservation_result, AdmissionRefusal};
+use cma_sandbox_contract::ingress_budget::failure::{initialized_reservation, reservation_result, AdmissionRefusal};
 use vstd::prelude::*;
 
 verus! {
@@ -29,6 +29,14 @@ pub fn check_reservation_result() {
     assert(at_capacity == Err(capacity_refusal) && invalid_split == Err(split_refusal)); // checks reservation_result_rule with ingress_failure_client::check_reservation_result in ingress_failure::reservation_outcomes_keep_the_original_owner_or_refusal
     let acquired = reservation_result(Some(17u16), capacity_refusal);
     assert(acquired == Ok(17u16));
+}
+
+pub fn check_initialized_reservation() {
+    let refusal = AdmissionRefusal::InvalidPlan { phase: "decode retained value" };
+    let failed = initialized_reservation(Err::<u16, _>(refusal), 19u8);
+    assert(failed == Err(refusal)); // checks initialized_reservation_rule with ingress_failure_client::check_initialized_reservation in ingress_failure::static_initialization_preserves_payload_or_exact_refusal
+    let success = initialized_reservation(Ok(29u16), 41u8);
+    assert(success == Ok((29u16, 41u8)));
 }
 
 }

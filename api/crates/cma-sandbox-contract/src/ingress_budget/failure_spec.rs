@@ -25,4 +25,14 @@ pub open spec fn reservation_result_rule<R>(
     }
 }
 
+pub open spec fn initialized_reservation_rule<T, R>(
+    initialized: Result<T, AdmissionRefusal>, reservation: R,
+    result: Result<(T, R), AdmissionRefusal>,
+) -> bool {
+    match initialized {
+        Ok(value) => result == Ok((value, reservation)),
+        Err(refusal) => result == Err(refusal),
+    }
+}
+
 }

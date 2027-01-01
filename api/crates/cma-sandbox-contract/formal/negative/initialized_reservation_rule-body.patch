@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -56,3 +56,3 @@
+         Ok(value) => Ok((value, reservation)),
+-        Err(refusal) => Err(refusal),
++        Err(_) => Err(AdmissionRefusal::AtCapacity { phase: "initialization" }),
+     }

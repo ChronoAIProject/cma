@@ -53,3 +53,43 @@ fn reservation_outcomes_keep_the_original_owner_or_refusal() {
     drop(exact);
     assert_eq!(root.available_bytes(), baseline);
 }
+
+#[test]
+fn static_initialization_preserves_payload_or_exact_refusal() {
+    use cma_sandbox_contract::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+
+    let root = IngressBudget::new(8192);
+    let plan = AllocationPlan::checked("retained decoder", &[1024]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), plan, plan).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let baseline = root.available_bytes();
+    let mut calls = 0;
+
+    let refusal = AdmissionRefusal::InvalidPlan { phase: "decode retained value" };
+    let source = policy.admit(IngressClass::Data, plan).unwrap();
+    let error = source
+        .try_initialize_static(|| {
+            calls += 1;
+            assert_eq!(root.available_bytes(), baseline - 1024);
+            Err::<u16, _>(refusal)
+        })
+        .unwrap_err();
+    assert_eq!(error, refusal);
+    assert_eq!(root.available_bytes(), baseline);
+
+    let source = policy.admit(IngressClass::Data, plan).unwrap();
+    let payload = source
+        .try_initialize_static(|| {
+            calls += 1;
+            assert_eq!(root.available_bytes(), baseline - 1024);
+            Ok(29u16)
+        })
+        .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(*payload, 29);
+    assert_eq!(root.available_bytes(), baseline - 1024);
+    drop(payload);
+    assert_eq!(root.available_bytes(), baseline);
+}
