@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn nonexecuting_proof_version_rule(has_idle: bool, result: u32) -> bool {
+-    result == (if has_idle { 2u32 } else { 1u32 })
++    result == (if has_idle { 1u32 } else { 1u32 })
+ }

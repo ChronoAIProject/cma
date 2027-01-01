@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    delivered == observed && failed && elapsed_nanos <= FAST_STARTUP_NANOS as i128
++    delivered == observed && failed && elapsed_nanos < FAST_STARTUP_NANOS as i128
+ }

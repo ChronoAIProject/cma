@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -47,3 +47,3 @@
+     if !native_runtime_proof_identity(retained_request, observed_request) {
+-        return Some(false);
++        return None;
+     }

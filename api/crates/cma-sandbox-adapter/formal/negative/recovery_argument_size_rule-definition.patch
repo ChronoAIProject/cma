@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy_spec.rs
++++ b/src/agent_sandbox/runtime_recovery_policy_spec.rs
+@@ -8,3 +8,3 @@
+     let size = total as int + next;
+-    result == if size <= ARGUMENT_LIMIT {
++    result == if size < ARGUMENT_LIMIT {
+         Some(size as usize)

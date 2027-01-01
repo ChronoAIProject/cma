@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -53,3 +53,3 @@
+ ) -> bool {
+-    boot == current_boot && !inspected && delivered_process == observed_process
++    boot == current_boot && delivered_process == observed_process
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn nonexecuting_observed_image_matches_rule(image: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == (match image { Some(value) => value@ == expected@, None => false })
++    result == (match image { Some(value) => value@ != expected@, None => false })
+ }

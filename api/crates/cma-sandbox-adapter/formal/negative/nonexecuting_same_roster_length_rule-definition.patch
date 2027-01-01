@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn nonexecuting_same_roster_length_rule(actual: usize, expected: usize, result: bool) -> bool {
+-    result == (actual == expected)
++    result == (actual >= expected)
+ }

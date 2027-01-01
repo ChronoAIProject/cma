@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_proof_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_proof_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> requested@ == desired@ && claimed_uid.is_some() && claimed_uid.unwrap()@ == retained_uid@
++    result <==> claimed_uid.is_some() && claimed_uid.unwrap()@ == retained_uid@
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -116,3 +116,3 @@
+         Some(recorded) => {
+-            observed.2 >= recorded.2 && !startup_incarnation_matches(recorded, observed)
++            observed.2 > recorded.2 && !startup_incarnation_matches(recorded, observed)
+         }

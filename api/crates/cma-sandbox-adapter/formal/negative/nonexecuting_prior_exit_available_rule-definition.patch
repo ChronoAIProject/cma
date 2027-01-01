@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn nonexecuting_prior_exit_available_rule(running: bool, waiting: bool, terminated: bool, result: bool) -> bool {
+-    result == (!running && !waiting && terminated)
++    result == (!waiting && terminated)
+ }

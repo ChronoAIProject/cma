@@ -1,42 +1,25 @@
-//! A single read of each known, durable native-home authority resource.
-use super::{
-    api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
-    NativePoolHomeOrigin, NATIVE_HOME_ANNOTATION,
-};
+//! Layer 3 authority and port errors for native home proof.
+
+pub(crate) use cma_sandbox_adapter::native_home_proof::NativeHomeRevision;
+use cma_sandbox_adapter::native_home_proof::{self, NativeHomeProofError, NativeHomeRead};
+
+use super::native_home_recovery::member_spec_error;
+use super::{api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim};
 use crate::{AdapterError, HomeVolumeAttachment, Result};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
-use kube::{api::DynamicObject, Resource, ResourceExt};
-
-/// A previously validated set of Kubernetes object incarnations and versions.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct NativeHomeRevision([(String, String); 3]);
-
-fn revision(object: &impl Resource) -> Option<(String, String)> {
-    let metadata = object.meta();
-    if metadata.deletion_timestamp.is_some() {
-        return None;
-    }
-    Some((
-        metadata.uid.clone().filter(|uid| !uid.is_empty())?,
-        metadata
-            .resource_version
-            .clone()
-            .filter(|version| !version.is_empty())?,
-    ))
-}
+use kube::api::DynamicObject;
 
 impl AgentSandboxPools {
+    // formal: blocked — Read the original Claim and keep only its live creation time. | Layer 3 Claim validation and provider read | Use the named, owned Claim before projecting its time. | agent_sandbox::pool::native_admission_read_tests::pre_bind_exit_two_exhausts_the_budget_on_the_third_start
     pub(in crate::agent_sandbox) async fn claim_creation_timestamp(
         &self,
         expected: &NativePoolClaim,
     ) -> Option<Time> {
         let (_, claim) = self.observe_claim_resource(expected).await.ok()?;
-        if claim.metadata.deletion_timestamp.is_some() {
-            return None;
-        }
-        claim.metadata.creation_timestamp
+        native_home_proof::claim_creation_timestamp(claim)
     }
 
+    // formal: blocked — Request the original full check without a reusable revision. | Layer 3 Home and named provider observations | Keep the result of the complete proof and carry its errors. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_reads_all_four_known_resources_in_one_round
     pub(crate) async fn prove_native_home(
         &self,
         home: &HomeVolumeAttachment,
@@ -46,6 +29,7 @@ impl AgentSandboxPools {
             .map(|(member, _, _)| member)
     }
 
+    // formal: blocked — Validate the persisted origin before starting exact Claim, Sandbox and PVC reads. | Layer 3 Home receipts and provider reads | Supply the exact origin, expected member and attachment checks to Adapter. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_context_shares_dispatch_reads_but_revalidates_after_each_reply
     pub(crate) async fn prove_native_home_version(
         &self,
         home: &HomeVolumeAttachment,
@@ -62,79 +46,127 @@ impl AgentSandboxPools {
             &self.config.deployment,
             &home.request,
         )?;
-        let name = origin
+        let member_name = origin
             .claim
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
         let volume_name = origin.storage_reference()?;
-        // These names and UIDs come from the persisted attachment, not fresh
-        // unvalidated Claim metadata. Preserve Claim/member/volume precedence.
-        let (claim, member, volume) = tokio::join!(
-            self.claims.get_opt(&origin.claim.name),
-            self.members.get_opt(name),
-            self.volumes.get_opt(&volume_name),
-        );
-        let claim = claim
-            .map_err(api_error)?
-            .ok_or_else(|| unavailable("native claim no longer exists"))?;
-        // Equality of UID and resourceVersion proves the live objects still
-        // carry the facts validated on the previous read. A missing revision,
-        // deletion, replacement or update always goes through full validation.
-        let current_revision = revision(&claim).and_then(|claim| {
-            let member = revision(member.as_ref().ok()?.as_ref()?)?;
-            let volume = revision(volume.as_ref().ok()?.as_ref()?)?;
-            Some(NativeHomeRevision([claim, member, volume]))
-        });
-        if current_revision
-            .as_ref()
-            .is_some_and(|current| prior == Some(current))
-        {
-            let member = member
-                .map_err(api_error)?
-                .ok_or_else(|| unavailable("native Sandbox no longer exists"))?;
-            return Ok((member, current_revision, true));
-        }
-        let desired = model::claim_for_receipt(&self.config, &origin.claim)?;
-        claims::verify_claim(&claim, &desired)?;
-        if origin.claim.name != desired.name_any()
-            || claim.uid().as_deref() != Some(&origin.claim.uid)
-        {
-            return Err(rejected("native claim UID changed"));
-        }
-        let current = claims::receipt(&origin.claim.request, &claim)?;
-        if current.sandbox_name != origin.claim.sandbox_name {
-            return Err(rejected("native claim changed its assigned Sandbox"));
-        }
-        let recorded: NativePoolHomeOrigin = serde_json::from_str(
-            claim
-                .annotations()
-                .get(NATIVE_HOME_ANNOTATION)
-                .ok_or_else(|| rejected("native claim home authority missing"))?,
+
+        native_home_proof::prove_native_home_version(
+            NativeHomeRead {
+                claims: &self.claims,
+                claim_name: &origin.claim.name,
+                claim_uid: &origin.claim.uid,
+                member_name,
+                members: &self.members,
+                volume_name: &volume_name,
+                volumes: &self.volumes,
+                origin,
+                home,
+            },
+            prior,
+            || model::claim_for_receipt(&self.config, &origin.claim),
+            claims::verify_claim,
+            |claim| Ok(claims::receipt(&origin.claim.request, claim)?.sandbox_name),
+            |member| {
+                self.member_owned(member, &origin.claim)?;
+                Ok(self
+                    .member_spec(member, origin, false)
+                    .map_err(member_spec_error))
+            },
+            |volume| self.native_attachment(origin, volume),
         )
-        .map_err(|_| rejected("invalid native home authority"))?;
-        if recorded != *origin {
-            return Err(rejected("native claim home authority changed"));
+        .await
+        .map_err(home_proof_error)
+    }
+}
+
+// formal: blocked — Present native proof refusals through the existing port. | Kubernetes Error and existing Layer 3 error constructors | Keep provider and authority errors, unavailable and rejected text, and typed spec drift. | agent_sandbox::pool::native_proof::error_tests::home_proof_error_preserves_every_raw_variant
+fn home_proof_error(error: NativeHomeProofError<AdapterError>) -> AdapterError {
+    match error {
+        NativeHomeProofError::Provider(error) => api_error(error),
+        NativeHomeProofError::Unavailable(message) => unavailable(message),
+        NativeHomeProofError::Rejected(message) => rejected(message),
+        NativeHomeProofError::Authority(error) => error,
+        NativeHomeProofError::Drifted => AdapterError::AdmittedSandboxSpecDrift,
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn provider(mapping: impl Fn(kube::Error) -> AdapterError) {
+        for (code, reason, expected) in [
+            (
+                429,
+                "TooManyRequests",
+                AdapterError::AtCapacity("Kubernetes API throttled the request".into()),
+            ),
+            (
+                409,
+                "Conflict",
+                AdapterError::Unavailable(
+                    "Kubernetes Sandbox resource changed; retry after revalidation".into(),
+                ),
+            ),
+            (
+                409,
+                "AlreadyExists",
+                AdapterError::Rejected("Kubernetes rejected Sandbox operation (409)".into()),
+            ),
+            (
+                403,
+                "Forbidden",
+                AdapterError::Rejected("Kubernetes rejected Sandbox operation (403)".into()),
+            ),
+            (
+                500,
+                "InternalError",
+                AdapterError::Unavailable("Kubernetes Sandbox operation failed".into()),
+            ),
+        ] {
+            let response = serde_json::from_value(json!({
+                "status":"Failure","message":"upstream fixture","reason":reason,"code":code,
+            }))
+            .unwrap();
+            assert_eq!(
+                mapping(kube::Error::Api(response)),
+                expected,
+                "{code} {reason}"
+            );
         }
-        let member = member
-            .map_err(api_error)?
-            .ok_or_else(|| unavailable("native Sandbox no longer exists"))?;
-        self.member_owned(&member, &origin.claim)?;
-        let drifted = match self.member_spec(&member, origin, false) {
-            Ok(true) => false,
-            Ok(false) => return Err(rejected("native Sandbox home authority changed")),
-            Err(AdapterError::AdmittedSandboxSpecDrift) => true,
-            Err(error) => return Err(error),
-        };
-        let volume = volume
-            .map_err(api_error)?
-            .ok_or_else(|| unavailable("native PVC no longer exists"))?;
-        if self.native_attachment(origin, &volume)? != *home {
-            return Err(rejected("native home identity changed"));
-        }
-        if drifted {
-            return Err(AdapterError::AdmittedSandboxSpecDrift);
-        }
-        Ok((member, current_revision, false))
+        assert_eq!(
+            mapping(kube::Error::BuildRequest(
+                kube::core::request::Error::Validation("fixture request".into())
+            )),
+            AdapterError::Unavailable("Kubernetes Sandbox operation failed".into()),
+        );
+    }
+
+    #[test]
+    fn home_proof_error_preserves_every_raw_variant() {
+        provider(|error| home_proof_error(NativeHomeProofError::Provider(error)));
+        let authority = AdapterError::StaleFence { current_fence: 42 };
+        assert_eq!(
+            home_proof_error(NativeHomeProofError::Authority(authority.clone())),
+            authority
+        );
+        assert_eq!(
+            home_proof_error(NativeHomeProofError::Unavailable(
+                "fixture home unavailable"
+            )),
+            AdapterError::Unavailable("fixture home unavailable".into()),
+        );
+        assert_eq!(
+            home_proof_error(NativeHomeProofError::Rejected("fixture home refusal")),
+            AdapterError::Rejected("fixture home refusal".into()),
+        );
+        assert_eq!(
+            home_proof_error(NativeHomeProofError::Drifted),
+            AdapterError::AdmittedSandboxSpecDrift
+        );
     }
 }

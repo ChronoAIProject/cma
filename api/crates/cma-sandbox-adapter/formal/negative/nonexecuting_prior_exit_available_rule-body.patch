@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -167,3 +167,3 @@
+ pub fn prior_exit_available(running: bool, waiting: bool, terminated: bool) -> bool {
+-    !running && !waiting && terminated
++    !waiting && terminated
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn startup_boot_replaced_rule(recorded: Option<&str>, current: &str, result: bool) -> bool {
+-    result <==> recorded.is_some() && recorded.unwrap()@ != current@
++    result <==> recorded.is_some() && recorded.unwrap()@ == current@
+ }

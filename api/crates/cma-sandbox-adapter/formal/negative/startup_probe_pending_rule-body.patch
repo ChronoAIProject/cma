@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -83,3 +83,3 @@
+ pub fn startup_probe_pending(remaining_nanos: Option<u128>) -> bool {
+-    matches!(remaining_nanos, Some(remaining) if remaining > 0)
++    matches!(remaining_nanos, Some(remaining) if remaining > 1)
+ }

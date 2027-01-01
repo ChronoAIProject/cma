@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -27,3 +27,3 @@
+ pub fn inspection_mode(mode: Option<&str>) -> bool {
+-    !matches!(mode, Some(mode) if mode == "Suspended")
++    matches!(mode, Some(mode) if mode == "Suspended")
+ }

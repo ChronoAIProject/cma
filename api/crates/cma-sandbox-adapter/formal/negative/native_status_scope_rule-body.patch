@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -46,3 +46,2 @@
+         && requested.1 == retained.1
+-        && matches!(retained.2, Some(home) if home == requested.2)
+ }

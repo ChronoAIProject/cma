@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -58,3 +58,3 @@
+ pub fn startup_delivery_pending(inspected: Option<bool>) -> bool {
+-    inspected == Some(false)
++    inspected.is_some()
+ }

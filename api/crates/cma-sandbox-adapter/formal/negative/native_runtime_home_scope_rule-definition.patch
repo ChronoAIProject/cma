@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_runtime_home_scope_rule(native_vct: bool, observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> native_vct && observed.is_some() && observed.unwrap()@ == expected@
++    result <==> observed.is_some() && observed.unwrap()@ == expected@
+ }

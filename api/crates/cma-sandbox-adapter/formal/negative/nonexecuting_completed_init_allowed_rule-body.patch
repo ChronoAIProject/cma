@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -129,3 +129,3 @@
+ pub fn completed_init_allowed(running: bool, waiting: bool, exit: Option<(i32, bool)>) -> bool {
+-    !running && !waiting && matches!(exit, Some((0, true)))
++    !running && !waiting && matches!(exit, Some((0, _)))
+ }

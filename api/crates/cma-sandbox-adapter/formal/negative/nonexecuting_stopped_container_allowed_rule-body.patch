@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -48,3 +48,3 @@
+ pub fn stopped_container_allowed(ready: bool, started: Option<bool>, restart: i32) -> bool {
+-    !ready && !matches!(started, Some(true)) && restart >= 0
++    !ready && !matches!(started, Some(true)) && restart > 0
+ }

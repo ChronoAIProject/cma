@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -16,3 +16,3 @@
+     ))]
+-    while index < observations.len() {
++    while index < observations.len() && index == 0 {
+         if observations[index] == expected {

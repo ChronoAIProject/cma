@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_proof_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_proof_policy_spec.rs
+@@ -10,3 +10,3 @@
+         && uid.is_some() && uid.unwrap()@.len() > 0
+-        && version.is_some() && version.unwrap()@.len() > 0 {
++        && version.is_some() {
+         Some((uid.unwrap(), version.unwrap()))

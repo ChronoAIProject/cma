@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -276,3 +276,3 @@
+         && env_equal
+-        && env_from_equal
++
+ }

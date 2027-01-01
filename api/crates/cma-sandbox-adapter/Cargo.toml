@@ -3521,3 +3521,158 @@ items = [
     "startup_termination_policy::startup_exhaustion_eligible",
     "startup_termination_policy::startup_failure_class", "startup_termination_policy::startup_history_time",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the exact stopped or idle native Runtime evidence and suspend only with the original retained proof and provider CAS."
+items = [
+    "nonexecuting", "nonexecuting::InspectionError", "nonexecuting::InspectionError::Provider",
+    "nonexecuting::InspectionError::Rejected", "nonexecuting::InspectionError::Unavailable",
+    "nonexecuting::InspectionTarget", "nonexecuting::InspectionTarget::name",
+    "nonexecuting::InspectionTarget::image", "nonexecuting::InspectionTarget::storage",
+    "nonexecuting::InspectionObservation", "nonexecuting::InspectionObservation::member",
+    "nonexecuting::InspectionObservation::pod", "nonexecuting::InspectionObservation::container_id",
+    "nonexecuting::InspectionObservation::restart_count", "nonexecuting::InspectionObservation::idle",
+    "nonexecuting::InspectionObservation::version", "nonexecuting::InspectionObservation::encoded_state",
+    "nonexecuting::inspect_runtime", "nonexecuting::suspend_runtime", "nonexecuting::identifier",
+    "nonexecuting::validated_runtime_container", "nonexecuting_policy", "nonexecuting_policy::ExitSource",
+    "nonexecuting_policy::ExitSource::Current", "nonexecuting_policy::ExitSource::Previous",
+    "nonexecuting_policy::ExitSource::None", "nonexecuting_policy::identifier_allowed",
+    "nonexecuting_policy::inspectable_phase", "nonexecuting_policy::inspection_mode",
+    "nonexecuting_policy::single_runtime", "nonexecuting_policy::observed_image_matches",
+    "nonexecuting_policy::home_mount_matches", "nonexecuting_policy::stopped_container_allowed",
+    "nonexecuting_policy::stopped_exit_source", "nonexecuting_policy::stopped_exit_allowed",
+    "nonexecuting_policy::reported_container_matches", "nonexecuting_policy::ephemeral_status_allowed",
+    "nonexecuting_policy::ephemeral_exit_allowed", "nonexecuting_policy::same_optional_identifier",
+    "nonexecuting_policy::completed_init_allowed", "nonexecuting_policy::proof_version",
+    "nonexecuting_policy::proof_length_allowed", "nonexecuting_policy::valid_sandbox_generation",
+    "nonexecuting_policy::idle_reread_matches", "nonexecuting_policy::suspension_evidence_matches",
+    "nonexecuting_policy::prior_exit_available", "nonexecuting_policy::timestamps_ordered",
+    "nonexecuting_policy::same_roster_length", "nonexecuting_policy::unique_status_index",
+    "nonexecuting_policy::ContainerFields", "nonexecuting_policy::ContainerFields::name",
+    "nonexecuting_policy::ContainerFields::image", "nonexecuting_policy::ContainerFields::command",
+    "nonexecuting_policy::ContainerFields::args", "nonexecuting_policy::same_text_sequence",
+    "nonexecuting_policy::same_container_fields", "nonexecuting_policy::MountFields",
+    "nonexecuting_policy::MountFields::name", "nonexecuting_policy::MountFields::path",
+    "nonexecuting_policy::MountFields::read_only", "nonexecuting_policy::MountFields::sub_path",
+    "nonexecuting_policy::MountFields::sub_path_expr", "nonexecuting_policy::MountFields::propagation",
+    "nonexecuting_policy::MountFields::recursive_read_only", "nonexecuting_policy::same_mount_fields",
+    "nonexecuting_policy::contains_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run the trusted native recovery command under the same retained Sandbox and Pod identity with bounded command and output bytes."
+items = [
+    "runtime_recovery", "runtime_recovery::IO_LIMIT", "runtime_recovery::RECOVERY_TIMEOUT",
+    "runtime_recovery::RecoveryCommand", "runtime_recovery::RecoveryCommand::program",
+    "runtime_recovery::RecoveryCommand::args", "runtime_recovery::RecoveryCommand::input",
+    "runtime_recovery::RecoveryError", "runtime_recovery::RecoveryError::Provider",
+    "runtime_recovery::RecoveryError::Provider::0", "runtime_recovery::RecoveryError::Rejected",
+    "runtime_recovery::RecoveryError::Rejected::0", "runtime_recovery::RecoveryError::Unavailable",
+    "runtime_recovery::RecoveryError::Unavailable::0", "runtime_recovery::run_owned_recovery",
+    "runtime_recovery::inspect_pod", "runtime_recovery_policy", "runtime_recovery_policy::IO_LIMIT",
+    "runtime_recovery_policy::ARGUMENT_LIMIT", "runtime_recovery_policy::recovery_arg_no_nul",
+    "runtime_recovery_policy::recovery_argument_size", "runtime_recovery_policy::recovery_command_allowed",
+    "runtime_recovery_policy::recovery_sandbox_matches",
+    "runtime_recovery_policy::recovery_output_fits",
+    "runtime_recovery_policy::retained_pod_binding_matches", "runtime_recovery_policy::RetainedPodBinding",
+    "runtime_recovery_policy::RetainedPodBinding::sandbox_name", "runtime_recovery_policy::RetainedPodBinding::sandbox_uid",
+    "runtime_recovery_policy::RetainedPodBinding::pod_name", "runtime_recovery_policy::RetainedPodBinding::pod_uid",
+    "runtime_recovery_policy::RetainedPodBinding::ipv6", "runtime_recovery_policy::RetainedPodBinding::address",
+    "runtime_recovery_policy::RetainedPodBinding::generation", "runtime_recovery_policy::RetainedPodBinding::container",
+    "runtime_recovery_policy::RetainedPodBinding::restarts",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-observe the native home resources and reuse only the exact adjacent custody revision."
+items = [
+    "native_home_proof",
+    "native_home_proof::NativeHomeRevision",
+    "native_home_proof::NativeHomeProofError",
+    "native_home_proof::NativeHomeProofError::Provider",
+    "native_home_proof::NativeHomeProofError::Unavailable",
+    "native_home_proof::NativeHomeProofError::Rejected",
+    "native_home_proof::NativeHomeProofError::Authority",
+    "native_home_proof::NativeHomeProofError::Drifted",
+    "native_home_proof::NativeHomeRead",
+    "native_home_proof::NativeHomeRead::claims",
+    "native_home_proof::NativeHomeRead::claim_name",
+    "native_home_proof::NativeHomeRead::claim_uid",
+    "native_home_proof::NativeHomeRead::member_name",
+    "native_home_proof::NativeHomeRead::members",
+    "native_home_proof::NativeHomeRead::volume_name",
+    "native_home_proof::NativeHomeRead::volumes",
+    "native_home_proof::NativeHomeRead::origin",
+    "native_home_proof::NativeHomeRead::home",
+    "native_home_proof::claim_creation_timestamp",
+    "native_home_proof::prove_native_home_version",
+    "native_proof_policy",
+    "native_proof_policy::native_home_resource_revision",
+    "native_proof_policy::native_home_claim_matches",
+    "native_proof_policy::native_home_revision_reusable",
+    "native_proof_policy::NativeRevisionView",
+    "native_proof_policy::NativeRevisionView::claim",
+    "native_proof_policy::NativeRevisionView::member",
+    "native_proof_policy::NativeRevisionView::volume",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe call-local native runtime proof and qualify its retained Home identities and policy."
+items = [
+    "native_runtime_proof",
+    "native_runtime_proof::NativeRuntimeProof",
+    "native_runtime_proof::NativeRuntimeProof::member",
+    "native_runtime_proof::NativeRuntimeProof::pod",
+    "native_runtime_proof::NativeRuntimeProof::home_revision",
+    "native_runtime_proof::NativeRuntimeProof::home_reused",
+    "native_runtime_proof::NativeRuntimeProof::matches_identities",
+    "native_runtime_proof::prove_native_runtime",
+    "native_runtime_proof::native_status_reply_is_current",
+    "native_runtime_proof::native_status_target",
+    "runtime_proof_policy",
+    "runtime_proof_policy::native_runtime_home_scope",
+    "runtime_proof_policy::native_runtime_origin_matches",
+    "runtime_proof_policy::native_runtime_template",
+    "runtime_proof_policy::native_runtime_proof_identity",
+    "runtime_proof_policy::native_runtime_identities",
+    "runtime_proof_policy::native_status_scope",
+    "runtime_proof_policy::native_status_reply",
+    "runtime_proof_policy::native_status_requires_assignment",
+    "runtime_proof_policy::native_status_admission",
+    "runtime_proof_policy::NativeStatusAdmission",
+    "runtime_proof_policy::NativeStatusAdmission::InvalidPlan",
+    "runtime_proof_policy::NativeStatusAdmission::RequiresAdmittedReads",
+    "runtime_proof_policy::NativeStatusAdmission::Exchange",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Track the process-local native startup breaker and issue advisory holds for exact acknowledged runtime evidence."
+items = [
+    "startup_breaker", "startup_breaker::StartupBreaker", "startup_breaker::Delivery",
+    "startup_breaker::StartupBreaker::needs_recovery", "startup_breaker::StartupBreaker::recover",
+    "startup_breaker::StartupBreaker::reset", "startup_breaker::StartupBreaker::reset_boot",
+    "startup_breaker::StartupBreaker::failure", "startup_breaker::StartupBreaker::hold_before_wait",
+    "startup_breaker::StartupBreaker::evidence_needed",
+    "startup_breaker::StartupBreaker::has_uninspected_delivery",
+    "startup_breaker::StartupBreaker::observe_waiting", "startup_breaker::StartupBreaker::observe",
+    "startup_breaker::StartupBreaker::admit", "startup_breaker::StartupBreaker::delivered",
+    "startup_breaker::RuntimeStartupFailure", "startup_breaker::RuntimeStartupFailure::class",
+    "startup_breaker::RuntimeStartupFailure::consecutive", "startup_breaker::RuntimeStartupFailure::START_LIMIT",
+    "startup_breaker::RuntimeStartupFailure::new", "startup_breaker::RuntimeStartupFailure::with_probe",
+    "startup_breaker::RuntimeStartupFailure::probe", "startup_breaker::RuntimeStartupProbe",
+    "startup_breaker::RuntimeStartupProbe::runtime", "startup_breaker::RuntimeStartupProbe::sandbox_id",
+    "startup_breaker::RuntimeStartupProbe::generation", "startup_breaker::RuntimeStartupProbe::next_probe_at",
+    "startup_breaker_policy", "startup_breaker_policy::START_LIMIT",
+    "startup_breaker_policy::MAX_RECORDS", "startup_breaker_policy::FIRST_PROBE_SECONDS",
+    "startup_breaker_policy::startup_restart_limit", "startup_breaker_policy::startup_recovery_history",
+    "startup_breaker_policy::startup_record_eviction", "startup_breaker_policy::startup_boot_replaced",
+    "startup_breaker_policy::startup_evidence_needed", "startup_breaker_policy::startup_waiting_matches",
+    "startup_breaker_policy::startup_delivery_pending", "startup_breaker_policy::startup_fast_failure",
+    "startup_breaker_policy::startup_count_failure", "startup_breaker_policy::startup_probe_pending",
+    "startup_breaker_policy::startup_probe_backoff", "startup_breaker_policy::startup_record_matches",
+    "startup_breaker_policy::startup_incarnation_matches", "startup_breaker_policy::startup_replace_delivery",
+]

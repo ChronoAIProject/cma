@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn startup_recovery_history_rule(restarts: u32, elapsed_nanos: u128, result: bool) -> bool {
+-    result <==> restarts >= 3 && 0 < elapsed_nanos < 120_000_000_000
++    result <==> restarts >= 3 && 0 < elapsed_nanos <= 120_000_000_000
+ }

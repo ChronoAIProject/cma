@@ -2,41 +2,41 @@
 use super::*;
 use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
 
-pub(crate) struct NativeRuntimeProof {
-    member: DynamicObject,
-    pod: PodBinding,
-    request_sha256: String,
-    home_identity: String,
-    home_revision: Option<NativeHomeRevision>,
-    home_reused: bool,
+use cma_sandbox_adapter::{
+    native_runtime_proof::{self, NativeRuntimeProof as AdapterRuntimeProof},
+    runtime_proof_policy::{
+        native_runtime_home_scope, native_runtime_origin_matches, native_runtime_template,
+    },
+};
+
+pub(crate) struct NativeRuntimeProof(AdapterRuntimeProof);
+
+impl std::ops::Deref for NativeRuntimeProof {
+    type Target = AdapterRuntimeProof;
+
+    // formal: no decision — Borrow the original call-local proof for the existing accessors.
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
+
 impl NativeRuntimeProof {
-    pub(crate) fn member(&self) -> &DynamicObject {
-        &self.member
-    }
-    pub(crate) fn pod(&self) -> &PodBinding {
-        &self.pod
-    }
-    pub(crate) fn home_revision(&self) -> Option<&NativeHomeRevision> {
-        self.home_revision.as_ref()
-    }
-    pub(crate) fn home_reused(&self) -> bool {
-        self.home_reused
-    }
+    // formal: blocked — Supply the original serialized request and Home identities to Adapter. | Typed Layer 3 request and Home digest operations | Preserve the request-first resolution and the original proof. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_context_with_routed_home_accepts_only_configured_authority
     pub(crate) fn matches(
         &self,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<bool> {
-        Ok(
-            self.request_sha256 == crate::provider_request_digest(request)?
-                && self.home_identity == home.identity()?,
+        self.0.matches_identities(
+            || crate::provider_request_digest(request),
+            || home.identity(),
         )
     }
 }
 impl AgentSandboxClient {
     /// Discover no identity from mutable metadata: the persisted home fixes all
     /// graph names, while the current resources authorize this adoption attempt.
+    // formal: blocked — Reuse the verified Home authority and compare the same rendered runtime. | Layer 3 retained Home, provider read and original runtime rendering | Check the authorized Home and match the live member against the same rendered request. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_context_rejects_changed_authority_before_status
     pub(crate) async fn validate_native_request_with_home(
         &self,
         runtime: &RuntimeHandle,
@@ -53,6 +53,7 @@ impl AgentSandboxClient {
         Ok(actual)
     }
 
+    // formal: blocked — Read the original Home and use its exact scope and retained runtime name and UID. | Layer 3 typed Home receipt and request validation | Apply the scope check before using the retained name and UID. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_context_with_routed_home_accepts_only_configured_authority
     pub(super) fn native_runtime_home_origin<'a>(
         &self,
         runtime: &RuntimeHandle,
@@ -60,9 +61,11 @@ impl AgentSandboxClient {
     ) -> Result<&'a NativePoolHomeOrigin> {
         let (name, uid) = parse_handle(runtime)?;
         home.validate_for(&home.request.sandbox_id)?;
-        if !home.request.policy.is_native_vct()
-            || home.request.scope.as_ref() != Some(&self.native_home_scope)
-        {
+        if !native_runtime_home_scope(
+            home.request.policy.is_native_vct(),
+            home.request.scope.as_ref().map(|scope| scope.as_str()),
+            self.native_home_scope.as_str(),
+        ) {
             return Err(rejected("native VCT belongs to another authority"));
         }
         let origin = home
@@ -70,7 +73,12 @@ impl AgentSandboxClient {
             .native_authority
             .as_deref()
             .ok_or_else(|| rejected("native home authority missing"))?;
-        if origin.claim.sandbox_name.as_deref() != Some(name) || origin.sandbox_uid != uid {
+        if !native_runtime_origin_matches(
+            origin.claim.sandbox_name.as_deref(),
+            &origin.sandbox_uid,
+            name,
+            uid,
+        ) {
             return Err(rejected("native runtime differs from its persisted home"));
         }
         origin.validate_for(
@@ -81,6 +89,7 @@ impl AgentSandboxClient {
         Ok(origin)
     }
 
+    // formal: blocked — Validate the recorded Home before the existing template lookup. | Layer 3 retained Home and provider template read | The original authorized binding supplies the template name. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_context_rejects_changed_authority_before_status
     pub(crate) async fn verify_native_runtime_policy(
         &self,
         runtime: &RuntimeHandle,
@@ -94,6 +103,7 @@ impl AgentSandboxClient {
             .await
     }
 
+    // formal: core — Pass the actual retained-upgrade observation and original template result to the decision. | cma_sandbox_adapter::runtime_proof_policy::native_runtime_template
     pub(crate) fn complete_native_runtime_policy(
         &self,
         home: &HomeVolumeAttachment,
@@ -105,13 +115,13 @@ impl AgentSandboxClient {
             .native_authority
             .as_deref()
             .ok_or_else(|| rejected("native home authority missing"))?;
-        if self.pools.retained_upgrade_policy(member, origin)? {
-            Ok(())
-        } else {
-            template_policy
-        }
+        native_runtime_template(
+            self.pools.retained_upgrade_policy(member, origin)?,
+            template_policy,
+        )
     }
 
+    // formal: blocked — Use the verified graph without a prior revision. | Layer 3 retained Home and provider reads | Forward the same Runtime, request and Home for a fresh proof. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_reads_all_four_known_resources_in_one_round
     pub(crate) async fn native_runtime_proof(
         &self,
         runtime: &RuntimeHandle,
@@ -122,6 +132,7 @@ impl AgentSandboxClient {
             .await
     }
 
+    // formal: blocked — Pass the original Home, Pod and receipt validators into the Adapter observation. | Layer 3 validation, provider reads and retained revision | Preserve the original proof subject and the named read order. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::native_proof_reads_all_four_known_resources_in_one_round
     pub(crate) async fn native_runtime_proof_with_revision(
         &self,
         runtime: &RuntimeHandle,
@@ -131,23 +142,21 @@ impl AgentSandboxClient {
     ) -> Result<NativeRuntimeProof> {
         let origin = self.native_runtime_home_origin(runtime, home)?;
         let (name, _) = parse_handle(runtime)?;
-        let (member, pod) = tokio::join!(
+        native_runtime_proof::prove_native_runtime(
+            &self.pods,
+            name,
             self.pools.prove_native_home_version(home, prior),
-            self.pods.get_opt(name)
-        );
-        let (member, home_revision, home_reused) = member?;
-        let desired = self
-            .pools
-            .runtime_desired_for_member(origin, home, request, name, &member)?;
-        self.matches(&member, &desired)?;
-        let pod = self.pod_binding_from_opt(&member, pod.map_err(api_error)?)?;
-        Ok(NativeRuntimeProof {
-            member,
-            pod,
-            request_sha256: crate::provider_request_digest(request)?,
-            home_identity: home.identity()?,
-            home_revision,
-            home_reused,
-        })
+            |member| {
+                let desired = self
+                    .pools
+                    .runtime_desired_for_member(origin, home, request, name, member)?;
+                self.matches(member, &desired)
+            },
+            |member, pod| self.pod_binding_from_opt(member, pod.map_err(api_error)?),
+            || crate::provider_request_digest(request),
+            || home.identity(),
+        )
+        .await
+        .map(NativeRuntimeProof)
     }
 }

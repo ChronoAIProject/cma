@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn nonexecuting_home_mount_matches_rule(name: &str, pvc: Option<(&str, Option<bool>)>, storage: &str, result: bool) -> bool {
+-    result == (name@ == "home"@ && match pvc { Some((claim, read_only)) => claim@ == storage@ && read_only != Some(true), None => false })
++    result == (name@ == "home"@ && match pvc { Some((claim, read_only)) => claim@ == storage@ && read_only == Some(true), None => false })
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -131,3 +131,3 @@
+         && actual.read_only == expected.read_only && actual.sub_path@ == expected.sub_path@
+-        && actual.sub_path_expr@ == expected.sub_path_expr@
++
+         && nonexecuting_same_optional_identifier_rule(actual.propagation, expected.propagation, true)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -43,3 +43,3 @@
+     name == "home"
+-        && matches!(pvc, Some((claim, read_only)) if claim == storage && !matches!(read_only, Some(true)))
++        && matches!(pvc, Some((claim, read_only)) if claim == storage && matches!(read_only, Some(true)))
+ }

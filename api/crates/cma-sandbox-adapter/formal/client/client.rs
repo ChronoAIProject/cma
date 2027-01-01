@@ -640,3 +640,12 @@ mod claim_readiness;
 mod pool_claim_guard;
 
 mod native_startup_termination;
+mod startup_breaker_client;
+
+#[path = "nonexecuting_policy_client.rs"]
+mod nonexecuting_policy;
+
+mod native_home_proof;
+mod native_runtime_recovery;
+#[path = "native_runtime_proof_client.rs"]
+mod native_runtime_proof;

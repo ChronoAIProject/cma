@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy.rs
++++ b/src/agent_sandbox/runtime_recovery_policy.rs
+@@ -43,3 +43,3 @@
+         || args.len() > 64
+-        || input_len > IO_LIMIT
++        || input_len >= IO_LIMIT
+     {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -172,3 +172,3 @@
+ pub fn timestamps_ordered(start: Option<i128>, finish: Option<i128>) -> bool {
+-    matches!((start, finish), (Some(start), Some(finish)) if start <= finish)
++    matches!((start, finish), (Some(start), Some(finish)) if start < finish)
+ }

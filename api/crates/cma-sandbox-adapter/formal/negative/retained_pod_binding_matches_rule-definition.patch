@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy_spec.rs
++++ b/src/agent_sandbox/runtime_recovery_policy_spec.rs
+@@ -67,3 +67,3 @@
+         == (expected.sandbox_name@, expected.sandbox_uid@, expected.pod_name@, expected.pod_uid@)
+-        && (actual.ipv6, actual.address) == (expected.ipv6, expected.address)
++        && actual.ipv6 == expected.ipv6
+         && actual.generation == expected.generation

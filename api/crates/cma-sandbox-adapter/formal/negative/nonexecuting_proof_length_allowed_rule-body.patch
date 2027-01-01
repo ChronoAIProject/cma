@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -143,3 +143,3 @@
+ pub fn proof_length_allowed(bytes: usize) -> bool {
+-    bytes <= 4096
++    bytes < 4096
+ }

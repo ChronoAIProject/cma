@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn nonexecuting_suspension_evidence_matches_rule(equality: Option<bool>, result: bool) -> bool {
+-    result == (equality == Some(true))
++    result == (equality is Some)
+ }

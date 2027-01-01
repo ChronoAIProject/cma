@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn nonexecuting_stopped_exit_source_rule(running: bool, waiting: Option<Option<&str>>, current: bool, restart: i32, result: ExitSource) -> bool {
+-    result == (if running { ExitSource::None } else { match (waiting, current) { (None, true) => ExitSource::Current, (Some(Some(reason)), false) if reason@ == "CrashLoopBackOff"@ && restart > 0 => ExitSource::Previous, _ => ExitSource::None } })
++    result == (if running { ExitSource::None } else { match (waiting, current) { (None, true) => ExitSource::Current, (Some(Some(reason)), false) if reason@ == "CrashLoopBackOff"@ && restart >= 0 => ExitSource::Previous, _ => ExitSource::None } })
+ }

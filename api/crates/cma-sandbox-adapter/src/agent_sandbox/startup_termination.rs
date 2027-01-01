@@ -245,7 +245,7 @@ pub fn startup_history(pod: &Pod, expected: &PodBinding) -> Option<StartupHistor
 }
 
 // formal: blocked — Convert the sampled wall clock to signed Unix nanoseconds. | SystemTime epoch and Duration conversion | Preserve the sign and the full nanosecond precision, including pre-epoch samples. | startup_termination::tests::wall_clock_observation_keeps_signed_nanoseconds
-fn system_time_nanos(time: SystemTime) -> i128 {
+pub(super) fn system_time_nanos(time: SystemTime) -> i128 {
     match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(duration) => duration.as_nanos() as i128,
         Err(error) => -(error.duration().as_nanos() as i128),

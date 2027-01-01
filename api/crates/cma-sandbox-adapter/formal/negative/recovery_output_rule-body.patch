@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy.rs
++++ b/src/agent_sandbox/runtime_recovery_policy.rs
+@@ -93,3 +93,3 @@
+ pub fn recovery_output_fits(bytes: usize) -> bool {
+-    bytes <= IO_LIMIT
++    bytes < IO_LIMIT
+ }

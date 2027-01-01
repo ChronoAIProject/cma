@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn nonexecuting_ephemeral_exit_allowed_rule(running: bool, waiting: bool, started: bool, finished: bool, ordered: bool, result: bool) -> bool {
+-    result == (!running && !waiting && started && finished && ordered)
++    result == (!running && !waiting && started && finished)
+ }

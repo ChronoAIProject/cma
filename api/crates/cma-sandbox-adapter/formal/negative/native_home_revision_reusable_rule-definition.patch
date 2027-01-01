@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/native_proof_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_proof_policy_spec.rs
+@@ -29,3 +29,2 @@
+             &&& current.volume.0@ == prior.volume.0@
+-            &&& current.volume.1@ == prior.volume.1@
+         }

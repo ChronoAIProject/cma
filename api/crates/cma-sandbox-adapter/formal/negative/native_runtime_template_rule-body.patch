@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -27,3 +27,3 @@
+ ) -> Result<(), E> {
+-    if retained_upgrade {
++    if !retained_upgrade {
+         Ok(())

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn nonexecuting_stopped_container_allowed_rule(ready: bool, started: Option<bool>, restart: i32, result: bool) -> bool {
+-    result == (!ready && started != Some(true) && restart >= 0)
++    result == (!ready && started != Some(true) && restart > 0)
+ }

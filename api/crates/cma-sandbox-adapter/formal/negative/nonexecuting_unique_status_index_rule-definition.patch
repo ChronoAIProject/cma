@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -105,3 +105,3 @@
+ ) -> bool {
+-    let admits_name = !require_nonempty || name@.len() > 0;
++    let admits_name = true;
+     match result {

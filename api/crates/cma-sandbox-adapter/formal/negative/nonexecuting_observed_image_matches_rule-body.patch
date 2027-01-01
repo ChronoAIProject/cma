@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -37,3 +37,3 @@
+ pub fn observed_image_matches(image: Option<&str>, expected: &str) -> bool {
+-    matches!(image, Some(value) if value == expected)
++    matches!(image, Some(value) if value != expected)
+ }

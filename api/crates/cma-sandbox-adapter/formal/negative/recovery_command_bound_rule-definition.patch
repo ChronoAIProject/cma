@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy_spec.rs
++++ b/src/agent_sandbox/runtime_recovery_policy_spec.rs
+@@ -35,3 +35,3 @@
+         && recovery_arg_no_nul_rule(program, true) && program.len() <= ARGUMENT_LIMIT
+-        && args.len() <= 64 && input_len <= IO_LIMIT
++        && args.len() <= 64 && input_len < IO_LIMIT
+         && (forall |i: int| 0 <= i < args.len()

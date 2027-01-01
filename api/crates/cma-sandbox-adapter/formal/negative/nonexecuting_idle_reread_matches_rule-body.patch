@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -157,3 +157,3 @@
+ ) -> bool {
+-    pod_equal && same_optional_identifier(fresh_version, original_version)
++    pod_equal
+ }

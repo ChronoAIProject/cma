@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy.rs
++++ b/src/agent_sandbox/runtime_recovery_policy.rs
+@@ -29,3 +29,3 @@
+ pub fn recovery_argument_size(total: usize, next: usize) -> Option<usize> {
+-    if total > ARGUMENT_LIMIT || next > ARGUMENT_LIMIT - total {
++    if total > ARGUMENT_LIMIT || next >= ARGUMENT_LIMIT - total {
+         None

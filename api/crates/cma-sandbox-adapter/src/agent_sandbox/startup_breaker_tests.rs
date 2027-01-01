@@ -1,3 +1,4 @@
+use super::super::startup_breaker_policy::MAX_RECORDS;
 use super::*;
 use std::sync::{Arc, Barrier};
 
@@ -50,13 +51,10 @@ async fn three_failed_incarnations_open_and_concurrent_admission_claims_one_prob
             next_probe_at: Instant::now() + Duration::from_secs(minutes * 60),
         };
         tokio::time::advance(Duration::from_secs(minutes * 60 - 1)).await;
-        for error in [
+        for failure in [
             breaker.hold_before_wait(&handle).unwrap(),
             breaker.admit(&handle).unwrap_err(),
         ] {
-            let AdapterError::RuntimeStartupHold(failure) = error else {
-                panic!("the closed breaker must report a startup hold");
-            };
             assert_eq!(failure.probe(), Some(&expected));
         }
         assert_eq!(breaker.failure(&handle).unwrap().probe(), Some(&expected));
@@ -71,10 +69,9 @@ async fn three_failed_incarnations_open_and_concurrent_admission_claims_one_prob
         for task in tasks {
             match task.await.unwrap() {
                 Ok(()) => admitted += 1,
-                Err(AdapterError::RuntimeStartupHold(failure)) => {
+                Err(failure) => {
                     assert_eq!(failure.consecutive, 3);
                 }
-                other => panic!("unexpected admission: {other:?}"),
             }
         }
         assert_eq!(admitted, 1);
@@ -219,6 +216,8 @@ async fn desktop_budget_85s_crash_trips_and_maintains_breaker_instead_of_clearin
 
     // Cold recovery history of 85s also qualifies under the 120s FAST window.
     let recovered = StartupBreaker::default();
+    assert!(!recovered.needs_recovery(&handle, &identity(2)));
+    assert!(recovered.needs_recovery(&handle, &identity(3)));
     recovered.recover(
         &handle,
         &identity(3),
@@ -229,6 +228,7 @@ async fn desktop_budget_85s_crash_trips_and_maintains_breaker_instead_of_clearin
             duration: Duration::from_secs(85),
         },
     );
+    assert!(!recovered.needs_recovery(&handle, &identity(3)));
     delivered(&recovered, &handle, 3);
     fail(&recovered, &handle, 3, 85, true);
     assert!(recovered.failure(&handle).is_some());

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -82,3 +82,3 @@
+         None => true,
+-        Some(previous) => previous.2 <= observed.2 && !startup_same_incarnation(previous, observed),
++        Some(previous) => previous.2 < observed.2 && !startup_same_incarnation(previous, observed),
+     }

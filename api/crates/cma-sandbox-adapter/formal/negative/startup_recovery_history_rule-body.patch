@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn startup_recovery_history(restarts: u32, elapsed_nanos: u128) -> bool {
+-    startup_restart_limit(restarts) && elapsed_nanos > 0 && elapsed_nanos < FAST_STARTUP_NANOS
++    startup_restart_limit(restarts) && elapsed_nanos > 0 && elapsed_nanos <= FAST_STARTUP_NANOS
+ }

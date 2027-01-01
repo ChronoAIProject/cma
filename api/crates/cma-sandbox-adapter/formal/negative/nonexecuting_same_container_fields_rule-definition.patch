@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -125,3 +125,3 @@
+         && nonexecuting_same_text_sequence_rule(actual.args@, expected.args@, true)
+-        && env_equal && env_from_equal)
++        && env_equal)
+ }

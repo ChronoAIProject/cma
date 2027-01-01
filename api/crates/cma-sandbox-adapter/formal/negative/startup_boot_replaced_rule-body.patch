@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn startup_boot_replaced(recorded: Option<&str>, current: &str) -> bool {
+-    matches!(recorded, Some(boot) if boot != current)
++    matches!(recorded, Some(boot) if boot == current)
+ }

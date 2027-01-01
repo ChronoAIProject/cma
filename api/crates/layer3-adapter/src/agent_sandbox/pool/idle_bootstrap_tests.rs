@@ -62,7 +62,15 @@ async fn idle_proof_requires_exact_graph_then_inspects_without_assignment_or_wri
 
 #[tokio::test]
 async fn idle_refuses_process_change_replacement_assignment_and_unproved_binary() {
-    for case in ["busy", "binary", "unknown", "restart", "pod", "request"] {
+    for case in [
+        "busy",
+        "binary",
+        "unknown",
+        "restart",
+        "pod",
+        "member_version",
+        "request",
+    ] {
         let (bound, home) = idle().await;
         let proof = bound
             .backend
@@ -90,6 +98,11 @@ async fn idle_refuses_process_change_replacement_assignment_and_unproved_binary(
                     POD.into(),
                     "/metadata/uid".into(),
                     json!("replacement"),
+                )),
+                "member_version" => state.exec_mutations.push((
+                    MEMBER.into(),
+                    "/metadata/resourceVersion".into(),
+                    json!("999"),
                 )),
                 "request" => {
                     state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"]

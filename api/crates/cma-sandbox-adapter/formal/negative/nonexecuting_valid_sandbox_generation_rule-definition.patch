@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn nonexecuting_valid_sandbox_generation_rule(generation: i64, result: bool) -> bool {
+-    result == (generation > 0)
++    result == (generation >= 0)
+ }

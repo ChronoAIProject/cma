@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -88,3 +88,3 @@
+     result == (match (start, finish) {
+-        (Some(start), Some(finish)) => start <= finish,
++        (Some(start), Some(finish)) => start < finish,
+         _ => false,

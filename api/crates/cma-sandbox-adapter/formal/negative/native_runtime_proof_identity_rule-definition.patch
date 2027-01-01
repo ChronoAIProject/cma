@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn native_runtime_proof_identity_rule(retained: &str, observed: &str, result: bool) -> bool {
+-    result <==> retained@ == observed@
++    result <==> retained@ != observed@
+ }

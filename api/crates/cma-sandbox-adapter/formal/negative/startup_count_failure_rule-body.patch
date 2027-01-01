@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -78,3 +78,3 @@
+     };
+-    (count, !open && (relearned || startup_restart_limit(count)))
++    (count, relearned || (!open && startup_restart_limit(count)))
+ }

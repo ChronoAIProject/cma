@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -296,3 +296,2 @@
+         && actual.sub_path == expected.sub_path
+-        && actual.sub_path_expr == expected.sub_path_expr
+         && same_optional_identifier(actual.propagation, expected.propagation)

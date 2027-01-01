@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -47,3 +47,3 @@
+     let count = if previous == u32::MAX { u32::MAX as int } else { previous as int + 1 };
+-    result.0 == count && (result.1 <==> !open && (relearned || 3 <= count))
++    result.0 == count && (result.1 <==> relearned || (!open && 3 <= count))
+ }

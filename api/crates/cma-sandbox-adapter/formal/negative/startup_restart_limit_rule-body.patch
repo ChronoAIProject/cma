@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy.rs
++++ b/src/agent_sandbox/startup_breaker_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn startup_restart_limit(restarts: u32) -> bool {
+-    restarts >= START_LIMIT
++    restarts > START_LIMIT
+ }

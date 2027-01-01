@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result <==> pod_matches && assignment_matches == Some(true)
++    result <==> assignment_matches == Some(true)
+ }

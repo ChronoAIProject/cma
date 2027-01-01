@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn nonexecuting_completed_init_allowed_rule(running: bool, waiting: bool, exit: Option<(i32, bool)>, result: bool) -> bool {
+-    result == (!running && !waiting && exit == Some((0, true)))
++    result == (!running && !waiting && exit == Some((0, true)) || (!running && !waiting && exit == Some((0, false))))
+ }

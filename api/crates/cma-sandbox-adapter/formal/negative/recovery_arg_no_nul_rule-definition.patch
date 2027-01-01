@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_recovery_policy_spec.rs
++++ b/src/agent_sandbox/runtime_recovery_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_arg_no_nul_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> (forall |i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 0)
++    result <==> (forall |i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 1)
+ }

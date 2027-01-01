@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn nonexecuting_ephemeral_status_allowed_rule(duplicate: bool, ready: bool, started: Option<bool>, restart: i32, previous: bool, result: bool) -> bool {
+-    result == (!duplicate && !ready && started != Some(true) && restart == 0 && !previous)
++    result == (!duplicate && !ready && started != Some(true) && restart == 0 )
+ }

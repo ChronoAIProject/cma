@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn nonexecuting_identifier_allowed_rule(bytes: usize, control: bool, result: bool) -> bool {
+-    result == (1 <= bytes <= 512 && !control)
++    result == (1 <= bytes < 512 && !control)
+ }

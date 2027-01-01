@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn startup_delivery_pending_rule(inspected: Option<bool>, result: bool) -> bool {
+-    result <==> inspected.is_some() && !inspected.unwrap()
++    result <==> inspected.is_some()
+ }

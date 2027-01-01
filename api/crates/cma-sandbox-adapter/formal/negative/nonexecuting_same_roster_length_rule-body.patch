@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -177,3 +177,3 @@
+ pub fn same_roster_length(actual: usize, expected: usize) -> bool {
+-    actual == expected
++    actual >= expected
+ }

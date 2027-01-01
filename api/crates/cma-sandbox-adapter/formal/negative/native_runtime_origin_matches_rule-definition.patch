@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -9,3 +9,2 @@
+         && recorded_name.unwrap()@ == runtime_name@
+-        && recorded_uid@ == runtime_uid@
+ }

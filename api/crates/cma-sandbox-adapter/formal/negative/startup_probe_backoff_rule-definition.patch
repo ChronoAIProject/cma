@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -56,3 +56,3 @@
+     let doubled = 2 * interval_seconds as int;
+-    result == if doubled <= 3_600 { doubled } else { 3_600 }
++    result == if doubled <= 3_602 { doubled } else { 3_600 }
+ }

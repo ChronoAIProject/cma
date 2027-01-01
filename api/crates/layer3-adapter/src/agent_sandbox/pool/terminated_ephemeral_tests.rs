@@ -55,6 +55,7 @@ async fn ephemeral_execution_or_incomplete_identity_never_proves_nonexecution() 
         "extra_status",
         "duplicate_status",
         "duplicate_spec",
+        "empty_name",
         "foreign_name",
         "ready",
         "started",
@@ -64,6 +65,7 @@ async fn ephemeral_execution_or_incomplete_identity_never_proves_nonexecution() 
         "missing_started",
         "missing_finished",
         "reversed_times",
+        "reversed_nanos",
         "previous_execution",
     ] {
         let (bound, home) = crashed().await;
@@ -78,6 +80,13 @@ async fn ephemeral_execution_or_incomplete_identity_never_proves_nonexecution() 
                     let mut extra = pod["status"]["ephemeralContainerStatuses"][0].clone();
                     if change == "extra_status" {
                         extra["name"] = json!("foreign");
+                    } else {
+                        let mut second = pod["spec"]["ephemeralContainers"][0].clone();
+                        second["name"] = json!("diagnostic-two");
+                        pod["spec"]["ephemeralContainers"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(second);
                     }
                     pod["status"]["ephemeralContainerStatuses"]
                         .as_array_mut()
@@ -96,6 +105,10 @@ async fn ephemeral_execution_or_incomplete_identity_never_proves_nonexecution() 
                         .as_array_mut()
                         .unwrap()
                         .push(extra);
+                }
+                "empty_name" => {
+                    pod["spec"]["ephemeralContainers"][0]["name"] = json!("");
+                    pod["status"]["ephemeralContainerStatuses"][0]["name"] = json!("");
                 }
                 _ => {
                     let status = &mut pod["status"]["ephemeralContainerStatuses"][0];
@@ -125,6 +138,12 @@ async fn ephemeral_execution_or_incomplete_identity_never_proves_nonexecution() 
                         "reversed_times" => {
                             status["state"]["terminated"]["finishedAt"] =
                                 json!("2026-10-26T06:00:00Z")
+                        }
+                        "reversed_nanos" => {
+                            status["state"]["terminated"]["startedAt"] =
+                                json!("2026-10-27T06:00:01.000000001Z");
+                            status["state"]["terminated"]["finishedAt"] =
+                                json!("2026-10-27T06:00:01Z");
                         }
                         "previous_execution" => status["lastState"] = json!({"running":{}}),
                         _ => unreachable!(),

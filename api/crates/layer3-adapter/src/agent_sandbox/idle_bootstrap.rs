@@ -6,7 +6,9 @@ use cma_sandbox_adapter::idle_bootstrap::{
 use k8s_openapi::api::core::v1::Pod;
 use kube::ResourceExt;
 
-use super::{nonexecuting::validated_runtime_container, rejected, AgentSandboxClient};
+use cma_sandbox_adapter::nonexecuting::validated_runtime_container;
+
+use super::{rejected, AgentSandboxClient};
 use crate::{
     hosted::{IdleBootstrapProof, RuntimeRecoveryCommand},
     provider::ProviderSandboxRequest,
@@ -14,7 +16,7 @@ use crate::{
 };
 
 impl AgentSandboxClient {
-    // formal: core — Inspect only the qualified image and owned running container, and retain the original process proof. | cma_sandbox_adapter::idle_bootstrap::decode_idle_bootstrap
+    // formal: blocked — Inspect only the qualified image and owned running container, and retain the original process proof. | Layer 3 provider inspection and bootstrap decoding | Preserve the existing image and runtime evidence checks before the fixed read. | agent_sandbox::pool::backend_tests::assignment_cache::nonexecuting::idle_bootstrap::idle_proof_requires_exact_graph_then_inspects_without_assignment_or_write
     pub(super) async fn inspect_idle_bootstrap(
         &self,
         pod: &Pod,
@@ -25,7 +27,13 @@ impl AgentSandboxClient {
         if !idle_bootstrap_image(request.image.uri.as_bytes()) {
             return Ok(None);
         }
-        let Some(container) = validated_runtime_container(pod, member, home, request)? else {
+        let Some(container) = validated_runtime_container(
+            pod,
+            member,
+            &request.image.uri,
+            &home.receipt.storage_reference,
+        )?
+        else {
             return Ok(None);
         };
         let Some((id, restarts)) = idle_bootstrap_container(container).map_err(rejected)? else {

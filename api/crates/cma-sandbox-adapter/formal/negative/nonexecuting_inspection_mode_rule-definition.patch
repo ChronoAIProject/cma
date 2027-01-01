@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn nonexecuting_inspection_mode_rule(mode: Option<&str>, result: bool) -> bool {
+-    result == (match mode { Some(value) => value@ != "Suspended"@, None => true })
++    result == (match mode { Some(value) => value@ == "Suspended"@, None => true })
+ }

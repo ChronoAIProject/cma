@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -86,3 +86,4 @@
+     match (belongs, needs_status_reads) {
+-        (false, _) => NativeStatusAdmission::InvalidPlan,
++        (false, true) => NativeStatusAdmission::RequiresAdmittedReads,
++        (false, false) => NativeStatusAdmission::InvalidPlan,
+         (true, true) => NativeStatusAdmission::RequiresAdmittedReads,

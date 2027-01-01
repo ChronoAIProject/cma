@@ -95,17 +95,24 @@ async fn nonexecuting_proof_rejects_execution_uncertainty_and_foreign_authority(
     for change in [
         "running",
         "ready",
+        "ready_last",
         "init_running",
         "init_missing",
+        "init_foreign_name",
+        "init_extra_status",
         "ephemeral",
         "success",
         "signal",
         "no_finished",
+        "prior_running",
+        "prior_waiting",
+        "prior_reversed_nanos",
         "unknown_wait",
         "missing_container",
         "container_identity",
         "image",
         "home_mount",
+        "mount_sub_path_expr",
         "foreign_pod",
         "foreign_volume",
         "foreign_claim",
@@ -143,11 +150,27 @@ async fn nonexecuting_proof_rejects_execution_uncertainty_and_foreign_authority(
                             pod["status"]["containerStatuses"][0]["state"] = json!({"running":{}})
                         }
                         "ready" => pod["status"]["conditions"][0]["status"] = json!("True"),
+                        "ready_last" => {
+                            pod["status"]["conditions"] = json!([
+                                {"type":"Ready","status":"False"},
+                                {"type":"PodScheduled","status":"True"},
+                                {"type":"Ready","status":"True"}
+                            ]);
+                        }
                         "init_running" => {
                             pod["status"]["initContainerStatuses"][0]["state"] =
                                 json!({"running":{}})
                         }
                         "init_missing" => pod["status"]["initContainerStatuses"] = json!([]),
+                        "init_foreign_name" => {
+                            pod["status"]["initContainerStatuses"][0]["name"] = json!("other");
+                        }
+                        "init_extra_status" => {
+                            let statuses = pod["status"]["initContainerStatuses"]
+                                .as_array_mut()
+                                .unwrap();
+                            statuses.push(statuses[0].clone());
+                        }
                         "ephemeral" => {
                             pod["status"]["ephemeralContainerStatuses"] = json!([{"name":"debug","image":"runtime","imageID":"id","ready":true,"restartCount":0,"state":{"running":{}}}])
                         }
@@ -165,6 +188,20 @@ async fn nonexecuting_proof_rejects_execution_uncertainty_and_foreign_authority(
                                 .unwrap()
                                 .remove("finishedAt");
                         }
+                        "prior_running" => {
+                            pod["status"]["containerStatuses"][0]["lastState"]["running"] =
+                                json!({});
+                        }
+                        "prior_waiting" => {
+                            pod["status"]["containerStatuses"][0]["lastState"]["waiting"] =
+                                json!({"reason":"ContainerCreating"});
+                        }
+                        "prior_reversed_nanos" => {
+                            let exit = &mut pod["status"]["containerStatuses"][0]["lastState"]
+                                ["terminated"];
+                            exit["startedAt"] = json!("2026-10-28T06:00:01.000000001Z");
+                            exit["finishedAt"] = json!("2026-10-28T06:00:01Z");
+                        }
                         "unknown_wait" => {
                             pod["status"]["containerStatuses"][0]["state"]["waiting"]["reason"] =
                                 json!("Unknown")
@@ -178,6 +215,10 @@ async fn nonexecuting_proof_rejects_execution_uncertainty_and_foreign_authority(
                         "home_mount" => {
                             pod["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] =
                                 json!("foreign")
+                        }
+                        "mount_sub_path_expr" => {
+                            pod["spec"]["containers"][0]["volumeMounts"][0]["subPathExpr"] =
+                                json!("foreign");
                         }
                         "foreign_pod" => {
                             pod["metadata"]["ownerReferences"][0]["uid"] = json!("foreign")
@@ -273,10 +314,15 @@ async fn nonexecuting_inspection_shares_bounded_capacity_and_never_queues() {
     let client = client(&bound.fixture, false);
     let clone = client.clone();
     let permits: Vec<_> = (0..32)
-        .map(|_| client.runtime_capacity.try_acquire(
-            crate::agent_sandbox::RuntimePermitKind::Request,
-            crate::agent_sandbox::RuntimeWorkloadClass::Control,
-        ).unwrap())
+        .map(|_| {
+            client
+                .runtime_capacity
+                .try_acquire(
+                    crate::agent_sandbox::RuntimePermitKind::Request,
+                    crate::agent_sandbox::RuntimeWorkloadClass::Control,
+                )
+                .unwrap()
+        })
         .collect();
     assert!(matches!(
         clone

@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/runtime_recovery_policy.rs
++++ b/src/agent_sandbox/runtime_recovery_policy.rs
+@@ -125,3 +125,2 @@
+         && actual.ipv6 == expected.ipv6
+-        && actual.address == expected.address
+         && actual.generation == expected.generation

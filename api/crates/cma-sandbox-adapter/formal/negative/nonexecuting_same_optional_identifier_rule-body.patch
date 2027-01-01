@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -121,3 +121,3 @@
+     match (observed, recorded) {
+-        (Some(observed), Some(recorded)) => observed == recorded,
++        (Some(observed), Some(recorded)) => observed != recorded,
+         (None, None) => true,

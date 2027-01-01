@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn nonexecuting_single_runtime_rule(count: usize, first: Option<&str>, result: bool) -> bool {
+-    result == (count == 1 && match first { Some(value) => value@ == "runtime"@, None => false })
++    result == (match first { Some(value) => value@ == "runtime"@, None => false })
+ }

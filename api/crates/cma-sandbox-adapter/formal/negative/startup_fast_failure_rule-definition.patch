@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    result <==> failed && delivered@ == observed@ && elapsed_nanos <= 120_000_000_000
++    result <==> failed && delivered@ == observed@ && elapsed_nanos < 120_000_000_000
+ }

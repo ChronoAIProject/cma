@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -22,3 +22,3 @@
+ pub fn inspectable_phase(deleting: bool, phase: Option<&str>) -> bool {
+-    !deleting && matches!(phase, Some(phase) if phase == "Running" || phase == "Failed")
++    matches!(phase, Some(phase) if phase == "Running" || phase == "Failed")
+ }

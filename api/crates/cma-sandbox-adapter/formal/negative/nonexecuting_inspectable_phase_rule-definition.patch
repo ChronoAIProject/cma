@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn nonexecuting_inspectable_phase_rule(deleting: bool, phase: Option<&str>, result: bool) -> bool {
+-    result == (!deleting && match phase { Some(value) => value@ == "Running"@ || value@ == "Failed"@, None => false })
++    result == (match phase { Some(value) => value@ == "Running"@ || value@ == "Failed"@, None => false })
+ }

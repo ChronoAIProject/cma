@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -92,3 +92,3 @@
+         Some(value) => value == expected,
+-        None => true,
++        None => false,
+     }

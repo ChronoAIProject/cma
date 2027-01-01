@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -11,4 +11,4 @@
+ ) -> bool {
+-    &&& (result is InvalidPlan <==> !belongs)
+-    &&& (result is RequiresAdmittedReads <==> belongs && needs_status_reads)
++    &&& (result is InvalidPlan <==> !belongs && !needs_status_reads)
++    &&& (result is RequiresAdmittedReads <==> needs_status_reads)
+     &&& (result is Exchange <==> belongs && !needs_status_reads)

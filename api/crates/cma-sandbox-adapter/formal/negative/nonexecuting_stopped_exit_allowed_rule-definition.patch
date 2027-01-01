@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn nonexecuting_stopped_exit_allowed_rule(reason: Option<&str>, code: i32, signal: Option<i32>, started: bool, finished: bool, reversed: bool, result: bool) -> bool {
+-    result == ((match reason { Some(value) => value@ == "Error"@, None => false }) && code > 0 && (signal == None || signal == Some(0)) && started && finished && !reversed)
++    result == ((match reason { Some(value) => value@ == "Error"@, None => false }) && code > 0 && (signal == None || signal == Some(0)) && started && finished )
+ }

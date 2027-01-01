@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -258,3 +258,3 @@
+         if actual[index].as_str() != expected[index].as_str() {
+-            return false;
++            return true;
+         }

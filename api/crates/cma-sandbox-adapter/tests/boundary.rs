@@ -1076,3 +1076,18 @@ mod pool_claim_guard;
 
 #[path = "boundary/native_startup_termination.rs"]
 mod native_startup_termination;
+
+#[path = "boundary/startup_breaker_policy.rs"]
+mod startup_breaker_policy;
+
+#[path = "boundary/nonexecuting_policy.rs"]
+mod nonexecuting_policy;
+
+#[path = "boundary/native_home_proof.rs"]
+mod native_home_proof;
+
+#[path = "boundary/native_runtime_proof.rs"]
+mod native_runtime_proof;
+
+#[path = "boundary/native_runtime_recovery.rs"]
+mod native_runtime_recovery;

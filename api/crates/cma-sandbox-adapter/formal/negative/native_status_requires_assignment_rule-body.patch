@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -72,3 +72,3 @@
+ pub fn native_status_requires_assignment(prepared: bool, native_home: bool) -> bool {
+-    prepared || native_home
++    prepared && native_home
+ }

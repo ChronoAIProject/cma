@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -104,3 +104,3 @@
+ ) -> bool {
+-    !duplicate && !ready && !matches!(started, Some(true)) && restart == 0 && !previous
++    !duplicate && !ready && !matches!(started, Some(true)) && restart == 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -183,3 +183,3 @@
+     if require_nonempty && name.is_empty() {
+-        return None;
++        return Some(0);
+     }

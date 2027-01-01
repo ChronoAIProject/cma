@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn identifier_allowed(bytes: usize, control: bool) -> bool {
+-    bytes > 0 && bytes <= 512 && !control
++    bytes > 0 && bytes < 512 && !control
+ }

@@ -236,3 +236,9 @@ pub use agent_sandbox::{claim_guard as claim_readiness, claim_readiness_policy};
 pub use agent_sandbox::pool::{claim_guard as pool_claim_guard, pool_claim_guard_policy};
 
 pub use agent_sandbox::{startup_termination, startup_termination_policy};
+pub use agent_sandbox::{startup_breaker, startup_breaker_policy};
+
+pub use agent_sandbox::{nonexecuting, nonexecuting_policy};
+
+pub use agent_sandbox::pool::{native_proof as native_home_proof, native_proof_policy};
+pub use agent_sandbox::{native_runtime_proof, runtime_proof_policy, runtime_recovery, runtime_recovery_policy};

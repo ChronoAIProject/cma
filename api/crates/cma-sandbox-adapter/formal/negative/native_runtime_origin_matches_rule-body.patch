@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    matches!(recorded_name, Some(name) if name == runtime_name) && recorded_uid == runtime_uid
++    matches!(recorded_name, Some(name) if name == runtime_name)
+ }

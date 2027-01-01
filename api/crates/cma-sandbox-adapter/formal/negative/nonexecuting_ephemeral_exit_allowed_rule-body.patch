@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    !running && !waiting && started && finished && ordered
++    !running && !waiting && started && finished
+ }

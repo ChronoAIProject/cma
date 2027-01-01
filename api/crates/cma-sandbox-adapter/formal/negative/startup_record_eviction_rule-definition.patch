@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn startup_record_eviction_rule(count: usize, recorded: bool, result: bool) -> bool {
+-    result <==> !recorded && count >= 1024
++    result <==> !recorded && count > 1024
+ }

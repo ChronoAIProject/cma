@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy_spec.rs
++++ b/src/agent_sandbox/nonexecuting_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn nonexecuting_reported_container_matches_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == (match observed { Some(value) => value@ == expected@, None => true })
++    result == (match observed { Some(value) => value@ == expected@, None => false })
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy.rs
++++ b/src/agent_sandbox/runtime_proof_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn native_runtime_home_scope(native_vct: bool, observed: Option<&str>, expected: &str) -> bool {
+-    native_vct && matches!(observed, Some(scope) if scope == expected)
++    matches!(observed, Some(scope) if scope == expected)
+ }

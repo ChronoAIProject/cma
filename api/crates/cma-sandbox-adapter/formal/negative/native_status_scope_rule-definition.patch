@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_proof_policy_spec.rs
++++ b/src/agent_sandbox/runtime_proof_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> requested.0@ == retained.0@ && requested.1 == retained.1
++    result <==> requested.0@ == retained.0@
+         && match retained.2 {

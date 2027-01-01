@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/nonexecuting_policy.rs
++++ b/src/agent_sandbox/nonexecuting_policy.rs
+@@ -148,3 +148,3 @@
+ pub fn valid_sandbox_generation(generation: i64) -> bool {
+-    generation > 0
++    generation >= 0
+ }

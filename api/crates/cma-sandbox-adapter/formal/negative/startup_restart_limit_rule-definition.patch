@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_breaker_policy_spec.rs
++++ b/src/agent_sandbox/startup_breaker_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn startup_restart_limit_rule(restarts: u32, result: bool) -> bool {
+-    result <==> restarts >= 3
++    result <==> restarts > 3
+ }
