@@ -145,4 +145,24 @@ pub open spec fn instruction_decode_capacity_rule(encoded: usize, result: usize)
     result as int == ((encoded as int + 3) / 4) * 3
 }
 
+
+pub open spec fn context_transport_selection_rule<T>(
+    explicit: Option<T>, installed: Option<T>, selected: Option<T>,
+) -> bool {
+    match explicit {
+        Some(value) => selected == Some(value),
+        None => selected == installed,
+    }
+}
+
+pub open spec fn context_tool_refusal_rule(
+    observed: Option<&AdapterError>, refusal: Option<&'static str>,
+) -> bool {
+    match observed {
+        Some(AdapterError::Rejected(_)) =>
+            refusal == Some("retained tool transport authority refused maintenance"),
+        _ => refusal is None,
+    }
+}
+
 }

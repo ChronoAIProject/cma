@@ -1,5 +1,6 @@
 //! Check the original managed context ownership and exact runtime receipts.
 use cma_runtime_wire::wire::WireOperation;
+use cma_sandbox_contract::error::AdapterError;
 use super::exchange_policy::exchange_reply_matches;
 use cma_sandbox_contract::ingress_budget::{
     admitted_error::AdmittedError, AdmissionRefusal,
@@ -294,4 +295,22 @@ pub fn instruction_reply_route(
 pub fn instruction_decode_capacity(encoded: usize) -> usize {
     let groups = encoded / 4 + if encoded % 4 == 0 { 0 } else { 1 };
     groups * 3
+}
+
+/// Rule — Prefer the supplied tool transport, otherwise keep the installed binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures context_transport_selection_rule(explicit, installed, selected)))]
+pub fn context_transport_selection<T>(explicit: Option<T>, installed: Option<T>) -> Option<T> {
+    match explicit {
+        Some(value) => Some(value),
+        None => installed,
+    }
+}
+
+/// Rule — Only a provider rejection becomes the fixed maintenance refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures context_tool_refusal_rule(observed, refusal)))]
+pub fn context_tool_refusal(observed: Option<&AdapterError>) -> Option<&'static str> {
+    match observed {
+        Some(AdapterError::Rejected(_)) => Some("retained tool transport authority refused maintenance"),
+        _ => None,
+    }
 }

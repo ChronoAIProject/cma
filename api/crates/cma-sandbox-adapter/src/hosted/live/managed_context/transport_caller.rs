@@ -16,7 +16,9 @@ pub(in crate::hosted::live) type ToolTransport =
 mod ingress_tests;
 
 use crate::managed_context_transport::{select, unique_tool_index, ToolRoute};
+use crate::hosted_managed_context_policy::{context_tool_refusal, context_transport_selection};
 
+// formal: blocked — Render the actual Access or Provider tool descriptor. | ACP JSON descriptor construction | Use the original selected source binding without changing its authority. | hosted::live::managed_context::transport::ingress_tests::explicit_transport_replaces_the_matching_tool_before_the_installed_transport
 fn server(transport: &ToolTransport) -> serde_json::Value {
     match transport.binding() {
         ToolRoute::Access(binding) => binding.acp_server(),
@@ -25,6 +27,7 @@ fn server(transport: &ToolTransport) -> serde_json::Value {
 }
 
 impl HostedContextRefresh {
+    // formal: blocked — Keep the existing optional policy and its original descriptor frame. | JSON construction and counted frame storage | Delegate the admitted case to the original tool encoder, preserving the legacy output otherwise. | hosted::live::managed_context::transport::ingress_tests::isolated_managed_tool_copy_contract
     pub(in crate::hosted::live) fn tools_frame(
         &self,
         policy: Option<&crate::ingress_budget::IngressOwnershipPolicy>,
@@ -37,6 +40,7 @@ impl HostedContextRefresh {
         self.tools_frame_for_transport(None, policy)
     }
 
+    // formal: blocked — Encode the selected exact tool transport after admitting its original descriptor and list. | RwLock, JSON descriptor sizing and counted allocation | Keep one installed snapshot, select the original explicit or installed binding, and replace only its unique matched tool. | hosted::live::managed_context::transport::ingress_tests::explicit_transport_replaces_the_matching_tool_before_the_installed_transport
     pub(in crate::hosted::live) fn tools_frame_for_transport(
         &self,
         transport: Option<&ToolTransport>,
@@ -57,7 +61,7 @@ impl HostedContextRefresh {
             .installed_transport
             .read()
             .expect("transport state lock");
-        let transport = transport.or(installed.as_ref());
+        let transport = context_transport_selection(transport, installed.as_ref());
         let replacement = if let Some(transport) = transport {
             let index = unique_tool_index(&self.0.tools, transport.name()).ok_or_else(|| {
                 AdapterError::Unsupported("managed tool connection is ambiguous".into())
@@ -129,14 +133,13 @@ impl HostedContextRefresh {
                 "conversation has no unique tool transport authority".into(),
             )),
         };
-        result.map(Some).map_err(|error| match error {
-            AdapterError::Rejected(_) => AdapterError::Unsupported(
-                "retained tool transport authority refused maintenance".into(),
-            ),
-            other => other,
+        result.map(Some).map_err(|error| match context_tool_refusal(Some(&error)) {
+            Some(reason) => AdapterError::Unsupported(reason.into()),
+            None => error,
         })
     }
 
+    // formal: blocked — Replace only the unique tool of the original selected binding. | RwLock and JSON copying | Prefer the supplied transport and apply the checked unique index before replacing the descriptor. | hosted::live::managed_context::transport::ingress_tests::explicit_transport_replaces_the_matching_tool_before_the_installed_transport
     pub(in crate::hosted::live) fn tools_for_transport(
         &self,
         transport: Option<&ToolTransport>,
@@ -148,7 +151,7 @@ impl HostedContextRefresh {
             .expect("transport state lock")
             .clone();
         let mut tools = self.0.tools.clone();
-        if let Some(transport) = transport.or(installed.as_ref()) {
+        if let Some(transport) = context_transport_selection(transport, installed.as_ref()) {
             let index = unique_tool_index(&tools, transport.name()).ok_or_else(|| {
                 AdapterError::Unsupported("managed tool connection is ambiguous".into())
             })?;

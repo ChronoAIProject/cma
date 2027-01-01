@@ -34,6 +34,7 @@ pub(in crate::hosted::live) struct ContextSources {
 pub(in crate::hosted::live) type ContextInput<'a> =
     crate::managed_context_binding::ContextInput<'a, RuntimeHandle>;
 
+// formal: no decision — Construct the original fixed binding ownership refusal.
 fn invalid() -> AdmissionRefusal {
     AdmissionRefusal::InvalidPlan {
         phase: "context binding ownership",
@@ -47,6 +48,7 @@ impl HostedContextRefresh {
         dead_code,
         reason = "admitted construction is supplied by the transport package"
     )]
+    // formal: blocked — Retain the original context identity and exact admitted tool sources. | Counted allocation and provider field/JSON validation | Check ownership before validating and sizing the original binding and transferring its source owners. | hosted::live::managed_context::binding_membership_tests::context_rejects_foreign_optional_source_and_binding_owners
     pub(in crate::hosted::live) fn new_admitted(
         policy: &IngressOwnershipPolicy,
         sources: ContextSources,
@@ -144,6 +146,7 @@ impl HostedContextRefresh {
         Ok(Self(Shared::Admitted(binding)))
     }
 
+    // formal: blocked — Require the original context and all actual optional source owners. | Counted Arc custody | Observe the original root and sources in checked order; only admitted bindings under the same policy pass. | hosted::live::managed_context::binding_membership_tests::erased_backend_and_binding_keep_exact_attachment_custody
     pub(in crate::hosted::live) fn require_owner(
         &self,
         policy: &IngressOwnershipPolicy,

@@ -6,12 +6,14 @@ use crate::ingress_budget::{
 };
 use crate::managed_context_admitted_transport::complete_owned;
 use crate::managed_context_transport::{select, ToolRoute};
+use crate::hosted_managed_context_policy::context_tool_refusal;
 
 pub(super) trait TransportAttachment: Sized {
     fn clone_admitted(&self, policy: &IngressOwnershipPolicy) -> Result<Self, AdmittedError>;
 }
 
 impl TransportAttachment for ToolTransport {
+    // formal: blocked — Clone the selected held tool transport under the original policy. | Counted ownership and clone of live source | Use the actual Access or Provider binding and require its original owner. | hosted::live::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation
     fn clone_admitted(&self, policy: &IngressOwnershipPolicy) -> Result<Self, AdmittedError> {
         self.attach(
             |value| value.clone_admitted(policy),
@@ -77,10 +79,9 @@ impl HostedContextRefresh {
             )),
         };
         result.map(Some).map_err(|error| {
-            if matches!(error.as_adapter(), Some(AdapterError::Rejected(_))) {
-                AdmittedError::Unsupported("retained tool transport authority refused maintenance")
-            } else {
-                error
+            match context_tool_refusal(error.as_adapter()) {
+                Some(reason) => AdmittedError::Unsupported(reason),
+                None => error,
             }
         })
     }
@@ -128,6 +129,7 @@ impl HostedContextRefresh {
     }
 }
 
+// formal: blocked — Complete the original counted source and result under the same policy. | Counted async operation | Check both original owners and preserve the original source error. | hosted::live::managed_context::transport_admission::tests::admitted_tool_foreign_sources_and_cancelled_work_release_without_installation
 async fn complete<T>(
     operation: Result<AdmittedOperation<'_, T>, AdmittedError>,
     policy: &IngressOwnershipPolicy,
@@ -152,6 +154,7 @@ async fn complete<T>(
     .await
 }
 
+// formal: blocked — Retain the same tool binding under its original counted owner. | Counted storage allocation | Admit the original retained layout before converting to shared custody. | hosted::live::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation
 fn share<T>(
     value: OwnedWork<T>,
     policy: &IngressOwnershipPolicy,

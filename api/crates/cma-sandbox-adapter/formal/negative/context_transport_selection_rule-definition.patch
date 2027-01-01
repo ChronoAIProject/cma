@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -152,3 +152,3 @@
+     match explicit {
+-        Some(value) => selected == Some(value),
++        Some(_) => true,
+         None => selected == installed,

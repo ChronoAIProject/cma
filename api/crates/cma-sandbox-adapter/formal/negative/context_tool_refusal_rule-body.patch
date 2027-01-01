@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -312,3 +312,3 @@
+     match observed {
+-        Some(AdapterError::Rejected(_)) => Some("retained tool transport authority refused maintenance"),
++        Some(_) => Some("retained tool transport authority refused maintenance"),
+         _ => None,

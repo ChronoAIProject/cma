@@ -184,3 +184,29 @@ fn instruction_decode_capacity_counts_complete_and_partial_quartets() {
         assert_eq!(instruction_decode_capacity(bytes), bytes.div_ceil(4) * 3);
     }
 }
+
+#[test]
+fn explicit_tool_transport_precedes_installed() {
+    assert_eq!(context_transport_selection(Some(7u64), Some(9u64)), Some(7));
+    assert_eq!(context_transport_selection(None, Some(9u64)), Some(9));
+    assert_eq!(context_transport_selection(Some(7u64), None), Some(7));
+    assert_eq!(context_transport_selection(None::<u64>, None), None);
+}
+
+#[test]
+fn only_rejected_tool_errors_change_category() {
+    use cma_sandbox_contract::error::AdapterError;
+    let refusal = AdapterError::Rejected("provider refusal".into());
+    assert_eq!(
+        context_tool_refusal(Some(&refusal)),
+        Some("retained tool transport authority refused maintenance")
+    );
+    assert_eq!(context_tool_refusal(None), None);
+    for error in [
+        AdapterError::AccessRevoked,
+        AdapterError::Unavailable("provider unavailable".into()),
+        AdapterError::Unsupported("provider unavailable".into()),
+    ] {
+        assert_eq!(context_tool_refusal(Some(&error)), None);
+    }
+}

@@ -1,4 +1,5 @@
 use cma_runtime_wire::wire::WireOperation;
+use cma_sandbox_contract::error::AdapterError;
 use cma_sandbox_contract::ingress_budget::{admitted_error::AdmittedError, AdmissionRefusal};
 use cma_sandbox_adapter::hosted_managed_context_policy::*;
 use vstd::prelude::*;
@@ -217,6 +218,28 @@ pub fn instruction_decode(encoded: usize) {
     let quartet = instruction_decode_capacity(4);
     let next = instruction_decode_capacity(5);
     assert(actual as int == (encoded as int + 3) / 4 * 3 && empty == 0 && partial == 3 && quartet == 3 && next == 6); // checks instruction_decode_capacity_rule with managed_context_policy::instruction_decode in managed_context_policy::instruction_decode_capacity_counts_complete_and_partial_quartets
+}
+
+
+pub fn context_transport(explicit: Option<u64>, installed: Option<u64>) {
+    let actual = context_transport_selection(explicit, installed);
+    let chosen = context_transport_selection(Some(7u64), Some(9u64));
+    let fallback = context_transport_selection(None, Some(9u64));
+    let absent = context_transport_selection(None::<u64>, None);
+    assert((match explicit { Some(value) => actual == Some(value), None => actual == installed }) && chosen == Some(7u64) && fallback == Some(9u64) && absent is None); // checks context_transport_selection_rule with managed_context_policy::context_transport in managed_context_policy::explicit_tool_transport_precedes_installed
+}
+
+pub fn tool_refusal(observed: Option<&AdapterError>) {
+    let actual = context_tool_refusal(observed);
+    let absent = context_tool_refusal(None);
+    let revoked_error = AdapterError::AccessRevoked;
+    let revoked = context_tool_refusal(Some(&revoked_error));
+    let ghost original = match observed {
+        Some(AdapterError::Rejected(_)) => actual matches Some(reason)
+            && reason@ == "retained tool transport authority refused maintenance"@,
+        _ => actual is None,
+    };
+    assert(original && absent is None && revoked is None); // checks context_tool_refusal_rule with managed_context_policy::tool_refusal in managed_context_policy::only_rejected_tool_errors_change_category
 }
 
 }

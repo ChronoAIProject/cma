@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -303,3 +303,3 @@
+     match explicit {
+-        Some(value) => Some(value),
++        Some(_) => installed,
+         None => installed,

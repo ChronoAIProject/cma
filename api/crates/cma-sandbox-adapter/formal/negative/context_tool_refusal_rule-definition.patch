@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -163,3 +163,3 @@
+             refusal == Some("retained tool transport authority refused maintenance"),
+-        _ => refusal is None,
++        _ => true,
+     }
