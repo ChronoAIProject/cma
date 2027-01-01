@@ -20,7 +20,7 @@ use crate::store::{
 use super::SandboxWorker;
 
 impl SandboxWorker {
-    // formal: core — Read the current MongoDB target and derive exact turn controls from its bounded Agent roster. | owner_pause::credit_pause_target_matches
+    // formal: blocked — Recheck the exact MongoDB target before deriving Interrupts from its bounded Agent roster. | Async MongoDB target and roster reads | Pass the supplied payer, birth and generation and the actual stored coordinates to credit_pause_target_matches before reading the roster. | sandbox::worker_tests::lifecycle_queue_tests::credit_pause_worker_checks_the_original_payer_and_generation
     pub(crate) async fn drain_and_admit_credit_pause(
         &self,
         store: &MongoSandboxStore,
