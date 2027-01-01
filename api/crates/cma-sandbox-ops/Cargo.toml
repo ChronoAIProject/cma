@@ -5245,6 +5245,8 @@ items = [
     "lifecycle_managed_repository_rules::LifecycleRepositoryPublication::setup",
     "lifecycle_managed_repository_rules::lifecycle_managed_repository_publication",
     "lifecycle_managed_repository",
+    "lifecycle_legacy_repository",
+    "lifecycle_legacy_repository::legacy_repository_preflight",
     "lifecycle_managed_repository::publish_managed_repository",
     "lifecycle_managed_repository_rules::LifecycleRepositoryProof",
     "lifecycle_managed_repository_rules::LifecycleRepositoryProof::commit",

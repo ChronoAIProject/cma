@@ -1725,3 +1725,171 @@ fn repository_connection_repair_requires_original_error() {
         assert_eq!(lifecycle_repository_connection_action(observed), expected);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn legacy_repository_reads_then_resolves_then_pins() {
+    use cma_sandbox_ops::lifecycle_legacy_repository::legacy_repository_preflight;
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::{
+        LifecycleAuthoringRefusal as Refusal, LifecycleAuthoringResolution as Seen,
+    };
+    use std::{cell::RefCell, future, time::Duration};
+    const ORIGINAL: &str = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
+
+    fn observe<'a>(reply: Result<&'a &'static str, &'a &'static str>) -> Seen<'a> {
+        match reply {
+            Ok(commit) => Seen::Resolved(commit.as_bytes()),
+            Err(_) => Seen::RepositoryNotFound,
+        }
+    }
+
+    let cases = [
+        (
+            false,
+            false,
+            None,
+            true,
+            true,
+            None,
+            true,
+            Ok(None),
+            &[][..],
+        ),
+        (true, true, None, true, true, None, true, Ok(None), &[][..]),
+        (
+            false,
+            true,
+            None,
+            false,
+            true,
+            None,
+            true,
+            Ok(None),
+            &[][..],
+        ),
+        (
+            true,
+            true,
+            Some(ORIGINAL),
+            true,
+            false,
+            None,
+            true,
+            Ok(Some(vec![b'f'; 40])),
+            &[][..],
+        ),
+        (
+            false,
+            true,
+            Some("bad"),
+            true,
+            false,
+            None,
+            true,
+            Err("unavailable"),
+            &[][..],
+        ),
+        (
+            false,
+            true,
+            None,
+            true,
+            false,
+            Some(Ok(ORIGINAL)),
+            true,
+            Err("readiness"),
+            &["read"][..],
+        ),
+        (
+            false,
+            true,
+            None,
+            true,
+            true,
+            None,
+            true,
+            Err("unavailable"),
+            &["read", "resolve"][..],
+        ),
+        (
+            false,
+            true,
+            None,
+            true,
+            true,
+            Some(Err("provider")),
+            true,
+            Err("repository"),
+            &["read", "resolve"][..],
+        ),
+        (
+            false,
+            true,
+            None,
+            true,
+            true,
+            Some(Ok(ORIGINAL)),
+            false,
+            Err("write"),
+            &["read", "resolve", "persist"][..],
+        ),
+        (
+            false,
+            true,
+            None,
+            true,
+            true,
+            Some(Ok(ORIGINAL)),
+            true,
+            Ok(Some(vec![b'f'; 40])),
+            &["read", "resolve", "persist"][..],
+        ),
+    ];
+    for (marked, has_task, retained, provider, ready, reply, save, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let before = tokio::time::Instant::now();
+        let resolver = || async {
+            calls.borrow_mut().push("resolve");
+            match reply {
+                Some(result) => result,
+                None => future::pending().await,
+            }
+        };
+        let result = legacy_repository_preflight(
+            marked,
+            has_task,
+            retained,
+            || async {
+                calls.borrow_mut().push("read");
+                if ready {
+                    Ok(())
+                } else {
+                    Err("readiness")
+                }
+            },
+            provider.then_some(resolver),
+            observe,
+            async |bytes: &[u8]| {
+                assert_eq!(bytes, &[b'f'; 40]);
+                calls.borrow_mut().push("persist");
+                if save {
+                    Ok(())
+                } else {
+                    Err("write")
+                }
+            },
+            |refusal| match refusal {
+                Refusal::VerificationUnavailable => "unavailable",
+                Refusal::RepositoryUnavailable => "repository",
+                Refusal::ReferenceUnavailable => "reference",
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(calls.into_inner(), order);
+        if order.last() == Some(&"resolve") && reply.is_none() {
+            assert_eq!(before.elapsed(), Duration::from_secs(8));
+        } else {
+            assert!(before.elapsed().is_zero());
+        }
+    }
+}

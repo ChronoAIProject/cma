@@ -2,6 +2,7 @@
 
 use crate::store::{PublicRepositoryPin, RepositoryAccessPin};
 use crate::trigger::{GitHubRepositoryCheck, GitHubScopeCheck, GITHUB_SERVICE};
+use cma_sandbox_ops::lifecycle_legacy_repository::legacy_repository_preflight;
 use layer1_public::rest::{
     AgentLifecycleRepository, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
 };
@@ -15,17 +16,16 @@ use layer2_core::sandbox::{
 use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
 use cma_sandbox_ops::lifecycle_managed_repository::publish_managed_repository;
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
-    lifecycle_legacy_repository, lifecycle_legacy_repository_response, lifecycle_managed_image,
-    lifecycle_managed_repository_enabled, lifecycle_managed_repository_matches,
-    lifecycle_managed_repository_response, lifecycle_repository_connection_action,
-    lifecycle_repository_preflight, lifecycle_repository_profile_adds_github,
-    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleLegacyRepository,
-    LifecycleManagedImage, LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
-    LifecycleRepositoryConnection, LifecycleRepositoryConnectionAction,
-    LifecycleRepositoryConnectionObservation, LifecycleRepositoryMode,
-    LifecycleRepositoryObservation, LifecycleRepositoryPinAction, LifecycleRepositoryPreflight,
-    LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
-    LifecycleRepositoryRoute, LifecycleRepositorySetup,
+    lifecycle_managed_image, lifecycle_managed_repository_enabled,
+    lifecycle_managed_repository_matches, lifecycle_managed_repository_response,
+    lifecycle_repository_connection_action, lifecycle_repository_preflight,
+    lifecycle_repository_profile_adds_github, LifecycleAuthoringRefusal,
+    LifecycleAuthoringResolution, LifecycleManagedImage, LifecycleManagedRepositoryPin,
+    LifecycleManagedRepositoryRequest, LifecycleRepositoryConnection,
+    LifecycleRepositoryConnectionAction, LifecycleRepositoryConnectionObservation,
+    LifecycleRepositoryMode, LifecycleRepositoryObservation, LifecycleRepositoryPinAction,
+    LifecycleRepositoryPreflight, LifecycleRepositoryProof, LifecycleRepositoryRepair,
+    LifecycleRepositoryResponse, LifecycleRepositoryRoute, LifecycleRepositorySetup,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
@@ -164,43 +164,51 @@ impl InlineAgentLifecycle {
             .await
     }
 
-    // formal: blocked — Resolve and pin the legacy task's original commit with the existing provider and Store. | managed repository checks, Store and provider deadline | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_legacy_repository | lifecycle_validation::legacy_repository_retains_commit_without_a_probe
+    // formal: blocked — Bind the original caller, repository and lifecycle lease to Ops legacy resolution and publication. | RepositoryReadiness and lifecycle Store | cma_sandbox_ops::lifecycle_legacy_repository::legacy_repository_preflight | lifecycle_validation::legacy_repository_reads_then_resolves_then_pins
     async fn preflight_legacy_repository(
         &self,
         caller: &Caller,
         input: &mut ProvisionInput,
         retained_commit: Option<&str>,
     ) -> Result<(), AgentLifecycleProvisioningError> {
-        let probe = self.repository_preflight.get();
-        let commit = match lifecycle_legacy_repository(
+        let provider = self.repository_preflight.get();
+        let repository = input
+            .request
+            .repository
+            .as_ref()
+            .expect("repository checked by caller");
+        let commit = legacy_repository_preflight(
+            input.existing_sandbox_id.is_some(),
             input.request.initial_message.is_some(),
             retained_commit,
-            input.existing_sandbox_id.is_some(),
-            probe.is_some(),
-        ) {
-            LifecycleLegacyRepository::Skip => return Ok(()),
-            LifecycleLegacyRepository::ExistingCommit(commit) => valid_commit(commit)?,
-            LifecycleLegacyRepository::Resolve => {
-                let probe = probe.expect("selected repository readiness provider");
-                self.require_repository_connections(caller, input).await?;
-                let repository = input
-                    .request
-                    .repository
-                    .as_ref()
-                    .expect("repository checked by caller");
-                let commit = resolve(probe.as_ref(), &caller.subject, repository).await?;
+            || self.require_repository_connections(caller, input),
+            provider.map(|probe| move || probe.resolve_for_runtime(&caller.subject, repository)),
+            legacy_repository_observation,
+            async |commit: &[u8]| {
+                let text = std::str::from_utf8(commit)
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
                 self.operations
-                    .pin_repository_commit(&input.lease, &commit)
+                    .pin_repository_commit(&input.lease, text)
                     .await
                     .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
                 tracing::debug!(
                     "Repository admission pinned the verified commit before allocation"
                 );
-                commit
-            }
-        };
-        if let Some(repository) = &mut input.request.repository {
-            repository.reference = Some(commit);
+                Ok(())
+            },
+            legacy_repository_refusal,
+        )
+        .await?;
+        if let Some(commit) = commit {
+            let repository = input
+                .request
+                .repository
+                .as_mut()
+                .expect("repository checked by caller");
+            repository.reference = Some(
+                String::from_utf8(commit)
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?,
+            );
         }
         Ok(())
     }
@@ -552,22 +560,14 @@ impl InlineAgentLifecycle {
     }
 }
 
-// formal: blocked — Read the original provider with the established deadline and project its result through the exact refusal rule. | RepositoryReadiness async trait and Tokio time | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_legacy_repository_response | lifecycle_validation::legacy_repository_provider_dispositions_are_exact
-async fn resolve(
-    probe: &dyn RepositoryReadiness,
-    owner: &SubjectId,
-    repository: &AgentLifecycleRepository,
-) -> Result<String, AgentLifecycleProvisioningError> {
-    let result = tokio::time::timeout(
-        Duration::from_secs(8),
-        probe.resolve_for_runtime(owner, repository),
-    )
-    .await;
+// formal: no decision — Project each original authoring variant without changing the provider error.
+fn legacy_repository_observation<'a>(
+    result: Result<&'a String, &'a AuthoringSourceError>,
+) -> LifecycleAuthoringResolution<'a> {
     use LifecycleAuthoringResolution as Seen;
-    let observed = match &result {
-        Err(_) => Seen::TimedOut,
-        Ok(Ok(commit)) => Seen::Resolved(commit.as_bytes()),
-        Ok(Err(error)) => match error {
+    match result {
+        Ok(commit) => Seen::Resolved(commit.as_bytes()),
+        Err(error) => match error {
             AuthoringSourceError::Unavailable(_) => Seen::Unavailable,
             AuthoringSourceError::InvalidResponse(_) => Seen::InvalidResponse,
             AuthoringSourceError::InvalidQuery(_) => Seen::InvalidQuery,
@@ -575,35 +575,29 @@ async fn resolve(
             AuthoringSourceError::RepositoryNotFound => Seen::RepositoryNotFound,
             AuthoringSourceError::ReferenceNotFound => Seen::ReferenceNotFound,
         },
-    };
-    match lifecycle_legacy_repository_response(observed) {
-        Ok(commit) => {
-            String::from_utf8(commit).map_err(|_| AgentLifecycleProvisioningError::Unavailable)
-        }
-        Err(LifecycleAuthoringRefusal::RepositoryUnavailable) => {
-            Err(AgentLifecycleProvisioningError::Conflict(
-                "repository_unavailable: The repository could not be read by this connection."
-                    .into(),
-            ))
-        }
-        Err(LifecycleAuthoringRefusal::ReferenceUnavailable) => {
-            Err(AgentLifecycleProvisioningError::Conflict(
-                "repository_ref_not_found: The requested repository ref could not be read.".into(),
-            ))
-        }
-        Err(LifecycleAuthoringRefusal::VerificationUnavailable) => {
-            Err(AgentLifecycleProvisioningError::Unavailable)
-        }
     }
 }
 
-// formal: blocked — Convert the proved normalized commit bytes to Rust UTF-8 text. | String::from_utf8 | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_normalized_commit | lifecycle_validation::managed_repository_normalizes_only_valid_object_ids
-fn valid_commit(commit: &str) -> Result<String, AgentLifecycleProvisioningError> {
-    let bytes = cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_normalized_commit(
-        commit.as_bytes(),
-    )
-    .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
-    String::from_utf8(bytes).map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+// formal: no decision — Translate each already selected refusal into its original public payload.
+fn legacy_repository_refusal(
+    refusal: LifecycleAuthoringRefusal,
+) -> AgentLifecycleProvisioningError {
+    match refusal {
+        LifecycleAuthoringRefusal::RepositoryUnavailable => {
+            AgentLifecycleProvisioningError::Conflict(
+                "repository_unavailable: The repository could not be read by this connection."
+                    .into(),
+            )
+        }
+        LifecycleAuthoringRefusal::ReferenceUnavailable => {
+            AgentLifecycleProvisioningError::Conflict(
+                "repository_ref_not_found: The requested repository ref could not be read.".into(),
+            )
+        }
+        LifecycleAuthoringRefusal::VerificationUnavailable => {
+            AgentLifecycleProvisioningError::Unavailable
+        }
+    }
 }
 
 #[cfg(test)]
