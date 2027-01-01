@@ -131,15 +131,22 @@ async fn run_bounded(
     .await
 }
 
+impl cma_sandbox_adapter::acp_reader::ActivationReceiver
+    for crate::ingress_budget::observation::DeliveryWatchReceiver<bool>
+{
+    fn take_latest(&mut self) -> bool {
+        crate::ingress_budget::observation::DeliveryWatchReceiver::take_latest(self)
+    }
+
+    async fn changed(&mut self) -> bool {
+        crate::ingress_budget::observation::DeliveryWatchReceiver::changed(self).await.is_ok()
+    }
+}
+
 async fn output_activated(
     activation: &mut Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>>,
 ) -> bool {
-    cma_sandbox_adapter::acp_reader::activated(
-        activation,
-        |watch| watch.take_latest(),
-        async |watch| watch.changed().await.is_ok(),
-    )
-    .await
+    cma_sandbox_adapter::acp_reader::activated(activation).await
 }
 
 async fn drain_output(reader: &Bridge, updates: &UpdateRelay) -> bool {

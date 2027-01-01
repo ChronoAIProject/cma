@@ -24,23 +24,25 @@ pub fn legacy_lane(retained: bool) -> bool {
     !retained
 }
 
+/// The original activation receiver retains its state across each notification.
+pub trait ActivationReceiver: Send {
+    fn take_latest(&mut self) -> bool;
+    fn changed(&mut self) -> impl Future<Output = bool> + Send + '_;
+}
+
 // formal: blocked — Stay pending for the legacy stream, otherwise deliver a latched signal and fail closed on the first dropped owner. | Owned transport watch | Keep activation in the original read loop and preserve the closed receiver branch. | acp_evidence_tests::activation_consumes_one_latch_or_fails_on_close
-pub async fn activated<W>(
-    receiver: &mut Option<W>,
-    take: impl Fn(&mut W) -> bool,
-    mut changed: impl AsyncFnMut(&mut W) -> bool,
-) -> bool {
+pub async fn activated<W: ActivationReceiver>(receiver: &mut Option<W>) -> bool {
     let Some(activation) = receiver else {
         return std::future::pending().await;
     };
-    if take(activation) {
+    if activation.take_latest() {
         return true;
     }
     loop {
-        if !changed(activation).await {
+        if !activation.changed().await {
             return false;
         }
-        if take(activation) {
+        if activation.take_latest() {
             return true;
         }
     }

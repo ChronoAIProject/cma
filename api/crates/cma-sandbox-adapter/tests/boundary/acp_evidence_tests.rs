@@ -399,8 +399,8 @@ mod public_custody {
             let result = restore(
                 "original",
                 true,
-                async || Ok(Box::new(reply)),
-                async || {
+                || async move { Ok(Box::new(reply)) },
+                || async {
                     loads.fetch_add(1, Ordering::Relaxed);
                     Ok(Box::new(json!({"sessionId":"original"})))
                 },
@@ -420,8 +420,8 @@ mod public_custody {
         let lost = restore(
             "original",
             true,
-            async || Err::<Box<Value>, _>("timeout"),
-            async || panic!("ambiguous native resume must not retry"),
+            || async { Err::<Box<Value>, _>("timeout") },
+            || async { panic!("ambiguous native resume must not retry") },
             Ok,
             || "foreign",
         )
@@ -591,16 +591,21 @@ mod storage_custody {
 
     #[tokio::test]
     async fn activation_consumes_one_latch_or_fails_on_close() {
-        let mut signal = Some(false);
-        assert!(
-            acp_reader::activated(&mut signal, std::mem::take, async |v| {
-                *v = true;
-                true
-            })
-            .await
-        );
-        assert_eq!(signal, Some(false));
-        assert!(!acp_reader::activated(&mut signal, std::mem::take, async |_| false).await);
+        struct Signal { latched: bool, open: bool }
+        impl acp_reader::ActivationReceiver for Signal {
+            fn take_latest(&mut self) -> bool {
+                std::mem::take(&mut self.latched)
+            }
+            async fn changed(&mut self) -> bool {
+                self.latched = self.open;
+                self.open
+            }
+        }
+        let mut signal = Some(Signal { latched: false, open: true });
+        assert!(acp_reader::activated(&mut signal).await);
+        assert!(!signal.as_ref().unwrap().latched);
+        signal.as_mut().unwrap().open = false;
+        assert!(!acp_reader::activated(&mut signal).await);
         assert!(acp_reader::legacy_lane(false));
         assert!(!acp_reader::legacy_lane(true));
     }

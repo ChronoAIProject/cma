@@ -27,11 +27,8 @@ impl Bridge {
         cma_sandbox_adapter::acp_retained_resume::restore(
             session,
             resume,
-            async || {
-                self.call_frame_within("session/resume", params(), RETAINED_HISTORY_IDLE_DEADLINE)
-                    .await
-            },
-            async || self.load_retained_session(params()).await,
+            || self.call_frame_within("session/resume", params(), RETAINED_HISTORY_IDLE_DEADLINE),
+            || self.load_retained_session(params()),
             |frame| rpc_result("session/resume", frame),
             || AdapterError::Rejected(text("runtime resumed a different conversation")),
         )
