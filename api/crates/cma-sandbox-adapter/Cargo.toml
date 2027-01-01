@@ -5845,3 +5845,40 @@ items = [
     "home_port_rules::home_preparation_route", "home_port_rules::selected_home_route",
     "home_port_rules::native_finality_scope", "home_port_rules::home_scope_matches", "home_port_rules::home_scope_observed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the sealed Create allocation finality and journal custody with its native provider owner."
+items = [
+    "create_allocation",
+    "create_allocation::AllocationDispatchJournal",
+    "create_allocation::AllocationDispatchJournal::begin_post",
+    "create_allocation::AllocationDispatchJournal::observe_post",
+    "create_allocation::AllocationDispatchJournal::refuse_post",
+    "create_allocation::AllocationObject",
+    "create_allocation::AllocationPost",
+    "create_allocation::AllocationResource",
+    "create_allocation::AllocationRollbackJournal",
+    "create_allocation::AllocationRollbackJournal::checkpoint_claim_cleanup",
+    "create_allocation::AllocationRollbackJournal::fenced_post",
+    "create_allocation::AllocationSend",
+    "create_allocation::CreateAllocation",
+    "create_allocation::CreateAllocationClaim",
+    "create_allocation::CreateAllocationFinality",
+    "create_allocation::CreateAllocationFinality::claim",
+    "create_allocation::CreateAllocationFinality::claim_cleanup",
+    "create_allocation::CreateAllocationFinality::claim_compute_inventory",
+    "create_allocation::CreateAllocationFinality::claim_list_version",
+    "create_allocation::CreateAllocationFinality::controller",
+    "create_allocation::CreateAllocationFinality::fixture_absent",
+    "create_allocation::CreateAllocationFinality::fixture_claim_absent",
+    "create_allocation::CreateAllocationFinality::inventory_versions",
+    "create_allocation::CreateAllocationFinality::matches",
+    "create_allocation::CreateAllocationRollback",
+    "create_allocation::PreparedClaimRollbackJournal",
+    "create_allocation::PreparedClaimRollbackJournal::checkpoint_prepared_cleanup",
+    "create_allocation::PreparedClaimRollbackJournal::prepared_cleanup",
+    "create_allocation::RecordedAllocationPost",
+    "create_allocation::with_allocation_dispatch",
+    "create_allocation::create_dispatch_active",
+]

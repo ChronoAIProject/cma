@@ -1176,6 +1176,7 @@ items = [
     "create_allocation::PreparedClaimRollbackJournal::prepared_cleanup",
     "create_allocation::RecordedAllocationPost",
     "create_allocation::with_allocation_dispatch",
+    "create_allocation::create_dispatch_active",
     "hosted",
     "hosted::AgentSandboxBackend",
     "hosted::AgentSandboxBackend::new",

@@ -323,9 +323,7 @@ impl SandboxAdapter for HostedAdapter {
         self.inspect_prepared_agent_status(handle, request).await
     }
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
-        if crate::create_allocation::ALLOCATION_DISPATCH
-            .try_with(|_| ())
-            .is_err()
+        if !crate::create_allocation::create_dispatch_active()
         {
             return self
                 .provision_exact(
