@@ -235,3 +235,5 @@ mod environment_service_tests;
 
 pub mod file_rename;
 pub mod file_rename_rules;
+
+pub mod outbound_wake_admission;

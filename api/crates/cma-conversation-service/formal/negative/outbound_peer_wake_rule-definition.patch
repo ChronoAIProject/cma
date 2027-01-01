@@ -1,0 +1,5 @@
+--- a/src/outbound_wake_admission_spec.rs
++++ b/src/outbound_wake_admission_spec.rs
+@@ -14,1 +14,1 @@
+-        OutboundWakeAdmission::Insert => !pending && total_room && peers is Some && !peer_full,
++        OutboundWakeAdmission::Insert => !pending && total_room && peers is Some,

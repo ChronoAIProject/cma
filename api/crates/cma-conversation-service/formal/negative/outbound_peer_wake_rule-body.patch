@@ -1,0 +1,5 @@
+--- a/src/outbound_wake_admission.rs
++++ b/src/outbound_wake_admission.rs
+@@ -38,1 +38,1 @@
+-                if relay_pending_peer_count(peers, peer) < peer_limit {
++                if relay_pending_peer_count(peers, peer) <= peer_limit {

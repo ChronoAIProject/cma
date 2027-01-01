@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use crate::{
-    reconcile_wake_policy::relay_pending_peer_count,
+    outbound_wake_admission::{OutboundWakeAdmission, outbound_peer_wake},
     runtime_update_wake_policy::{
-        local_runtime_wake, outbound_runtime_wake, runtime_wake_hint_valid, LocalWake,
+        local_runtime_wake, runtime_wake_hint_valid, LocalWake,
     },
 };
 
@@ -100,7 +100,7 @@ impl Drop for OutboundReservation {
 
 impl RuntimeUpdateHandoff {
     /// Check the pending key and the total and per-peer limits while holding the outbound lock.
-    // formal: core — Coalesce the exact key before capacity, count the peer only with total capacity, and release the guard before fallback. | runtime_update_wake_policy::outbound_runtime_wake
+    // formal: core — Coalesce the exact key before capacity, count the peer only with total capacity, and release the guard before fallback. | outbound_wake_admission::outbound_peer_wake
     pub fn reserve_outbound(
         self: &Arc<Self>,
         key: (String, SandboxId, String),
@@ -112,18 +112,23 @@ impl RuntimeUpdateHandoff {
             let mut outbound = self.outbound.lock().unwrap_or_else(PoisonError::into_inner);
             let pending = outbound.contains(&key);
             let count = if pending { 0 } else { outbound.len() };
-            let admission = outbound_runtime_wake(pending, count, total_limit);
-            if admission == LocalWake::AlreadyQueued {
-                report(OutboundRefusal::Coalesced);
-                return Err(OutboundRefusal::Coalesced);
-            }
-            if admission == LocalWake::Full || {
-                let peers: Vec<&str> = outbound.iter().map(|(peer, _, _)| peer.as_str()).collect();
-                let count = relay_pending_peer_count(&peers, &key.0);
-                outbound_runtime_wake(false, count, peer_limit) == LocalWake::Full
-            } {
-                report(OutboundRefusal::Full);
-                return Err(OutboundRefusal::Full);
+            let admission = outbound_peer_wake(pending, count, total_limit, None, &key.0, peer_limit);
+            let admission = match admission {
+                OutboundWakeAdmission::ObservePeers => {
+                    let peers: Vec<&str> = outbound.iter().map(|(peer, _, _)| peer.as_str()).collect();
+                    outbound_peer_wake(pending, count, total_limit, Some(&peers), &key.0, peer_limit)
+                }
+                admission => admission,
+            };
+            let refusal = match admission {
+                OutboundWakeAdmission::Coalesced => Some(OutboundRefusal::Coalesced),
+                OutboundWakeAdmission::Full => Some(OutboundRefusal::Full),
+                OutboundWakeAdmission::Insert => None,
+                OutboundWakeAdmission::ObservePeers => unreachable!("the peer queue has been observed"),
+            };
+            if let Some(refusal) = refusal {
+                report(refusal);
+                return Err(refusal);
             }
             outbound.insert(key.clone());
         }

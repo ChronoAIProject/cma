@@ -3298,3 +3298,6 @@ fn provider_tool_decoded_fields_keep_empty_and_matching_text_distinct() {
     assert!(!provider_decoded_fields_reflect(&[], b""));
     assert!(provider_decoded_fields_reflect(&[b""], b""));
 }
+
+#[path = "boundary/outbound_wake_admission.rs"]
+mod outbound_wake_admission;

@@ -3423,3 +3423,8 @@ items = [
     "file_rename_rules::RenameRejection",
     "file_rename_rules::file_rename_rejection",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain exact runtime wake coalescing and capacity admission."
+items = ["outbound_wake_admission", "outbound_wake_admission::OutboundWakeAdmission", "outbound_wake_admission::outbound_peer_wake"]

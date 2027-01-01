@@ -117,3 +117,4 @@ mod browser_observation_rules_client;
 mod environment_rules_client;
 mod environment_release_rules_client;
 mod file_rename_rules_client;
+mod outbound_wake_admission_client;
