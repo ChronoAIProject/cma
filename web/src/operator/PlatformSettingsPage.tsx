@@ -18,36 +18,47 @@ import {
 } from './settingsSections';
 import { navigateAppPath } from '../routing/navigationGuard';
 import { WarmPools } from './WarmPools';
+import { NotificationComposer } from '../notifications/NotificationComposer';
+import type { NotificationsClient } from '../data/notifications/queries';
+import { notificationCopy } from '../vocabulary/notificationCopy';
+import { EmptyState } from '../ui/EmptyState';
 import styles from './SettingsLayout.module.css';
 
 export function PlatformSettingsPage({
   client,
   canReadAudit,
+  notifications,
+  canSearchRecipients,
   section,
   item,
 }: {
   readonly client: OperatorClient;
   readonly canReadAudit: boolean;
+  readonly notifications?: NotificationsClient;
+  readonly canSearchRecipients: boolean;
   readonly section: SettingsSection;
   readonly item?: SettingsItemId;
 }) {
-  const read = usePlatformSettings(client, section !== 'warm-pools');
+  const read = usePlatformSettings(client, section !== 'warm-pools' && section !== 'notifications');
+  const copy = notificationCopy();
   const shows = (id: SettingsItemId) => showsSettingsItem(section, item, id);
   // Reserve the full section until its initial editor read settles. Independent
   // panels keep fetching in parallel, including when the editor is unavailable.
   const pendingSection = !item && !read.editorBasis && read.isFetching && !read.error;
-  const links = settingsSections.map(({ id, label }) => ({
-    id,
-    label,
-    href: settingsSectionHref(id),
-    children: settingsSectionItems(id)
-      .filter((child) => supportsSetting(child.id, read.data?.settings))
-      .map((child) => ({
-        ...child,
-        label: settingsLinkTitle(child.label),
-        href: settingsItemHref(child.id),
-      })),
-  }));
+  const links = settingsSections
+    .filter(({ id }) => id !== 'notifications' || notifications !== undefined)
+    .map(({ id, label }) => ({
+      id,
+      label: id === 'notifications' ? copy.inbox : label,
+      href: settingsSectionHref(id),
+      children: settingsSectionItems(id)
+        .filter((child) => supportsSetting(child.id, read.data?.settings))
+        .map((child) => ({
+          ...child,
+          label: settingsLinkTitle(child.label),
+          href: settingsItemHref(child.id),
+        })),
+    }));
   const choices = links.flatMap(({ id, label, href, children }) => [
     { id, label, href },
     ...children,
@@ -76,7 +87,16 @@ export function PlatformSettingsPage({
         />
       </div>
       <div className="operator-settings-content">
-        {section === 'warm-pools' ? (
+        {section === 'notifications' ? (
+          notifications ? (
+            <NotificationComposer
+              api={notifications}
+              operator={canSearchRecipients ? client : undefined}
+            />
+          ) : (
+            <EmptyState title={copy.composeUnavailable} />
+          )
+        ) : section === 'warm-pools' ? (
           <WarmPools client={client} />
         ) : (
           <PlatformSettingsView
