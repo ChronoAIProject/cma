@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -181,5 +181,3 @@
+         }),
+-        LeaseWriteOutcome::ReconciledAcquisition(Some(token)) => {
+-            Some(ReplacementAcquisition::Reconciled(token))
+-        }
++        LeaseWriteOutcome::ReconciledAcquisition(Some(_)) => None,
+         _ => None,

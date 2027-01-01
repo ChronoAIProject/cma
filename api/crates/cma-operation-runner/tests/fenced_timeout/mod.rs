@@ -418,20 +418,14 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
     );
     assert!(!successor.renews_receiver_operation(&context));
 
-    let child = OperationContext {
-        resource: OperationResource::Workspace("same-child-id".into()),
-        quiescence_target: agent_slot,
-        ..context
-    };
-    assert_eq!(child.resource_id(), "same-child-id");
-    assert_eq!(child.rollback_resource(), RollbackResource::Workspace);
     let agent = OperationContext {
         resource: OperationResource::Agent("same-child-id".into()),
-        ..child.clone()
+        quiescence_target: agent_slot,
+        ..context.clone()
     };
     assert_eq!(agent.resource_id(), "same-child-id");
     assert_eq!(agent.rollback_resource(), RollbackResource::Agent);
-    assert!(!agent.renews_receiver_operation(&child));
+    assert!(!agent.renews_receiver_operation(&context));
 }
 
 mod retained_pause;

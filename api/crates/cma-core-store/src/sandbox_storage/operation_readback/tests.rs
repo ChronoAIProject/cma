@@ -164,7 +164,7 @@ fn live_filter_forwards_the_observed_sandbox_context() {
         })),
     );
 
-    context.resource = OperationResource::Workspace("ws-other".into());
+    context.resource = OperationResource::Agent("agent-other".into());
     assert!(matches!(
         live_sandbox_phase_filter("reviving", &context),
         Err(SandboxStoreError::InvalidTransaction(

@@ -257,7 +257,7 @@ async fn admitted_sandbox_kind_selects_one_handler() {
     }
 
     let mut child = operation(RemoveWorkspace);
-    child.resource = OperationResource::Workspace("workspace-fixture".into());
+    child.resource = OperationResource::Agent("agent-fixture".into());
     let execution = Execution::default();
     let dispatcher = SandboxOperationDispatcher::new(&execution, &|| 1, &execution);
     assert!(matches!(

@@ -1,0 +1,13 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -767,3 +767,4 @@
+     let allocation = target is Allocation && !image;
+-    (result is CheckReviveReplacement <==> replacement && observed == admitted)
++    (result is CheckReviveReplacement ==> replacement)
++        && (replacement && observed == admitted ==> result is CheckReviveReplacement)
+         && (result is CheckRetainedReceiver <==> retained)
+@@ -771,3 +772,3 @@
+         && (result is Admit <==> allocation && observed == admitted)
+-        && (result is Refuse <==> target is AgentSlot || ((replacement || allocation) && observed != admitted))
++        && (result is Refuse ==> target is AgentSlot || ((replacement || allocation) && observed != admitted))
+ }

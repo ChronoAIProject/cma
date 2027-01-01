@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -9,1 +9,1 @@
+-        || chosen == (LifecycleResource::Agent, names.agent@)
++        || resource is Agent

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -42,1 +42,1 @@
+-    serving && same_owner && current
++    serving && current

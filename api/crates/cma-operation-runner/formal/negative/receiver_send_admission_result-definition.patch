@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -1002,1 +1002,1 @@
+-    holds <==> pinned@ == requested@ && remaining > 0
++    holds ==> pinned@ == requested@ && remaining > 0

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules.rs
++++ b/src/agent_ownership/member_view_rules.rs
+@@ -17,1 +17,1 @@
+-    taken >= limit
++    taken > limit

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/heartbeat_diagnostics_spec.rs
++++ b/src/agent_ownership/heartbeat_diagnostics_spec.rs
+@@ -10,1 +10,1 @@
+-        ||| error is Deadline && driver_code == Some(50) && label == "server_deadline"@
++        ||| error is Deadline && driver_code == Some(50)

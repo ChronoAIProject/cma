@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/diagnostic_rules.rs
++++ b/src/agent_ownership/diagnostic_rules.rs
+@@ -55,1 +55,1 @@
+-        None => false,
++        None => true,

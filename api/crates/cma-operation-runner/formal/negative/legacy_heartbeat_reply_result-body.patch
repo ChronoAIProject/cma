@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/heartbeat_receipt.rs
++++ b/src/agent_ownership/heartbeat_receipt.rs
+@@ -29,3 +29,3 @@
+         Some(Err(HeartbeatError::Store(error @ OwnershipError::Unavailable(_)))) => {
+-            LegacyHeartbeatReply::Unavailable(error)
++            LegacyHeartbeatReply::Refused(error)
+         }

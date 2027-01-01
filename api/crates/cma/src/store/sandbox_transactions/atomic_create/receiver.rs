@@ -161,6 +161,70 @@ mod tests {
     use mongodb::bson::{self, doc, Bson, DateTime};
 
     #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn a_missing_held_row_requires_phase_confirmation_before_any_grant() {
+        use crate::agent_manager::{
+            shard_router::{DispatchFixture, DispatchRouting},
+            takeover::MongoOperationGrant,
+        };
+        use cma_operation_runner::receiver::operation_takeover::observe_operation;
+        use mongodb::{options::ClientOptions, Client};
+        use std::sync::Arc;
+
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+        let admin = Client::with_uri_str(&uri).await.unwrap();
+        let name = format!("missing_held_{}", uuid::Uuid::new_v4().simple());
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(name.clone());
+        let client = Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let mut parent = sandbox("sbx_missing_held");
+        parent.status = SandboxStatus::Provisioning;
+        parent.credential.key_generation = 0;
+        parent.credential.delivered = false;
+        parent.credential.current = None;
+        let ctx =
+            super::super::create_admission_context(&store, &parent, false, None, DateTime::now())
+                .unwrap();
+        let mut row = crate::store::sandboxes::sandbox_document(&parent, 0).unwrap();
+        // The same target decodes successfully, but the phase filter requires the exact BSON
+        // document. Move its first field to the end so only the admitted context is returned.
+        let mut target = bson::serialize_to_document(&ctx.quiescence_target).unwrap();
+        let kind = target.remove("kind").unwrap();
+        target.insert("kind", kind);
+        row.extend(doc! {
+            "op_lease": bson::serialize_to_document(&ctx.lease).unwrap(),
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+            "owner_epoch": 1_i64, "runtime_generation": 1_i64,
+            "op_quiescence_target": target,
+        });
+        store.sandboxes.insert_one(row).await.unwrap();
+        let (persisted, now, held) = store.receiver_operation_observation(&ctx).await.unwrap().unwrap();
+        assert!(persisted.renews_receiver_operation(&ctx));
+        assert!(now < persisted.lease.lease_until_ms && now < persisted.lease.deadline_at_ms);
+        assert!(held.is_none());
+
+        let routing = DispatchRouting::fixture();
+        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        let grant = MongoOperationGrant { store: Arc::new(store), routing };
+        let admin_db = admin.database("admin");
+        // The lease observation is an aggregate. Only the subsequent phase read uses find.
+        admin_db.run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"appName": &name, "failCommands": ["find"], "errorCode": 1_i32},
+        }).await.unwrap();
+        let refused = observe_operation(&grant, &scope, &ctx).await;
+        admin_db.run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await.unwrap();
+        let no_grant = observe_operation(&grant, &scope, &ctx).await;
+        client.database(&name).drop().await.unwrap();
+        assert!(matches!(refused, Err(SandboxStoreError::Unavailable(_))));
+        assert!(no_grant.unwrap().is_none());
+    }
+
+    #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn wpv2_detached_create_receiver_requires_exact_authority_in_both_phases() {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");

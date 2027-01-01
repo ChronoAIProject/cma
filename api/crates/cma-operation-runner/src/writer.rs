@@ -370,6 +370,12 @@ pub fn next_revision(previous: u64) -> Option<u64> {
     previous.checked_add(1)
 }
 
+/// Rule — A committed revision follows the previous one exactly once, with no wraparound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures committed_revision_follows_result(previous, committed, result)))]
+pub fn committed_revision_follows(previous: u64, committed: u64) -> bool {
+    matches!(next_revision(previous), Some(next) if next == committed)
+}
+
 /// Parent authority carried by a publication request or read under the lock.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PublicationParent<'a> {

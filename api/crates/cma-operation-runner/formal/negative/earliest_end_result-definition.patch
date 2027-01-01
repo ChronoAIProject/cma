@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -44,1 +44,1 @@
+-    &&& (first matches Some(first) ==> forall|i: int| 0 <= i < first ==> ends_ns[first as int] < #[trigger] ends_ns[i])
++    &&& true

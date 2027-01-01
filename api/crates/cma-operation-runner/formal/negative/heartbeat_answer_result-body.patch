@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -302,1 +302,1 @@
+-        None => Err(HeartbeatError::Deadline),
++        None => Err(HeartbeatError::Store(OwnershipError::Stale)),

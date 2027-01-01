@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    !matched <==> member_generation != view_generation
++    matched ==> member_generation == view_generation
+ }

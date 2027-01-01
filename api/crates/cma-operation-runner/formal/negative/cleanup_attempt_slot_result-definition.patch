@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -24,1 +24,2 @@
+-    !admitted <==> agent_active || active_count >= capacity
++    &&& ((agent_active || active_count > capacity) ==> !admitted)
++    &&& (!admitted ==> agent_active || active_count >= capacity)

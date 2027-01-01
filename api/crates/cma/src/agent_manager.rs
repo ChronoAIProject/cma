@@ -14,7 +14,15 @@ mod maintenance;
 pub(crate) mod relay;
 mod renewal;
 mod retirement;
-pub(crate) mod shard_router;
+pub(crate) mod shard_router {
+    pub(crate) use cma_operation_runner::shard_router::{
+        preferred_member, DispatchRouting, ShardRouter, ShardView,
+    };
+    #[cfg(test)]
+    mod tests;
+    #[cfg(test)]
+    pub(crate) use tests::DispatchFixture;
+}
 pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
 #[cfg(test)]

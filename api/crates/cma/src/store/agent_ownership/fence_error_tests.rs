@@ -20,7 +20,10 @@ fn ownership_fence_known_abort_is_a_retryable_store_conflict() {
     let error = labelled_error(&[TRANSIENT_TRANSACTION_ERROR]);
     assert!(error.contains_label(TRANSIENT_TRANSACTION_ERROR));
     assert!(known_aborted(&error));
-    assert_eq!(fence_write_error(error), SandboxStoreError::Conflict);
+    assert_eq!(
+        fence_write_error::<SandboxStoreError>(error),
+        SandboxStoreError::Conflict
+    );
 }
 
 #[test]
@@ -39,12 +42,12 @@ fn ownership_fence_unknown_outcomes_and_unlabelled_errors_stay_unavailable() {
             "uncertain outcomes must never replay"
         );
         assert!(matches!(
-            fence_write_error(error),
+            fence_write_error::<SandboxStoreError>(error),
             SandboxStoreError::Unavailable(_)
         ));
     }
     assert!(matches!(
-        fence_write_error(Error::custom("unavailable")),
+        fence_write_error::<SandboxStoreError>(Error::custom("unavailable")),
         SandboxStoreError::Unavailable(_)
     ));
 }

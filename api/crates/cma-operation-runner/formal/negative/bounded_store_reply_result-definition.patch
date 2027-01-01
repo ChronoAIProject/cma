@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -7,4 +7,3 @@
+     &&& (observed matches Some(completed) ==> result == completed)
+-    &&& (observed is None ==> (result matches Err(OwnershipError::Unavailable(message))
+-        && message@ == "ownership operation exceeded its deadline"@))
++    &&& (observed is None ==> result is Err)
+ }

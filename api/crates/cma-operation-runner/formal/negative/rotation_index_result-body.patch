@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -70,1 +70,1 @@
+-        Some(offset - (count - start))
++        Some(offset)

@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/batch_commit_spec.rs
++++ b/src/agent_ownership/batch_commit_spec.rs
+@@ -10,3 +10,4 @@
+         BatchCommitAction::ReadBack(error) => outcome == Err(BatchCommitUnacknowledged::Unknown(error)),
+-        BatchCommitAction::Fail(error) => outcome == Err(BatchCommitUnacknowledged::Failed(error)),
++        BatchCommitAction::Fail(error) => outcome == Err(BatchCommitUnacknowledged::Failed(error))
++            || outcome == Err(BatchCommitUnacknowledged::Unknown(error)),
+     }

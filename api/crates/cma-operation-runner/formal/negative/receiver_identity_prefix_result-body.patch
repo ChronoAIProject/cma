@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/receiver_binding.rs
++++ b/src/agent_ownership/receiver_binding.rs
+@@ -40,1 +40,1 @@
+-    [first, second, third, fourth, fifth, sixth, seventh, eighth]
++    [second, first, third, fourth, fifth, sixth, seventh, eighth]

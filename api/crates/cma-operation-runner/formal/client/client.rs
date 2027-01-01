@@ -479,7 +479,10 @@ pub fn check_effect_first_replacement(lease: ActiveOpLease) {
 
 pub fn check_removal_decode(decode: impl FnOnce(u8) -> Result<u8, u8>) {
     let result = decode_removal_incumbent(Some(7), Some(false), decode);
-    assert(result == Ok::<Option<u8>, u8>(None)); // checks removal_decode_result with check_removal_decode in writer::removal_decode_checks_binding_before_running_the_decoder
+    proof {
+        removal_decode_has_one_answer(Some(7u8), Some(false), decode, result, Ok(None));
+    }
+    assert(result == Ok::<Option<u8>, u8>(None));
 }
 
 pub fn check_discovery_row(rows: &mut Vec<u8>, scope: &WorkScope<'_>,
@@ -728,6 +731,43 @@ pub fn check_concrete_removal_decode() {
     assert(corrupt == Err(31u8));
 }
 
+proof fn removal_decode_has_one_answer<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D,
+    first: Result<Option<L>, E>, second: Result<Option<L>, E>,
+)
+    requires
+        removal_decoder_ready(raw, binding_matches, decode),
+        removal_decode_result(raw, binding_matches, decode, first),
+        removal_decode_result(raw, binding_matches, decode, second),
+    ensures first == second,
+{
+    if raw is Some && binding_matches != Some(false) {
+        match (first, second) {
+            (Ok(Some(a)), Ok(Some(b))) => {
+                assert(Ok::<L, E>(a) == Ok::<L, E>(b));
+            }
+            (Ok(Some(a)), Err(b)) => {
+                assert(Ok::<L, E>(a) == Err::<L, E>(b));
+            }
+            (Err(a), Ok(Some(b))) => {
+                assert(Err::<L, E>(a) == Ok::<L, E>(b));
+            }
+            (Err(a), Err(b)) => {
+                assert(Err::<L, E>(a) == Err::<L, E>(b));
+            }
+            _ => { assert(false); }
+        }
+    }
+    assert(first == second); // checks removal_decode_result with removal_decode_has_one_answer in writer::removal_decode_checks_binding_before_running_the_decoder
+}
+
+fn an_ambiguous_removal_decoder_is_refused_when_asked() {
+    let vague = |_: u8| -> (answer: Result<u8, u8>) ensures true { Ok(0) };
+    assert(vague.ensures((7u8,), Ok(0u8)) && vague.ensures((7u8,), Err(0u8)));
+    assert(!removal_decoder_ready(Some(7u8), None, vague));
+    assert(removal_decoder_ready(Some(7u8), Some(false), vague));
+}
+
 }
 
 include!("workspace_client.rs");
@@ -749,3 +789,106 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+verus! {
+
+pub fn check_connection_page_read(limit: u16, maximum: u16, buckets: Option<&[u16]>) {
+    let empty: &[u16] = &[];
+    let scoped = connection_page_read(1, 9, Some(empty));
+    assert(scoped is Empty); // checks connection_page_read_result with check_connection_page_read in writer::connection_page_keeps_shard_and_lookahead
+    let invalid = connection_page_read(0, 9, Some(empty));
+    assert(invalid is Invalid);
+    let fleet = connection_page_read(u16::MAX, u16::MAX, None);
+    assert(fleet matches ConnectionPageRead::Read { buckets: None, limit: admitted }
+        && admitted_connection_page_size(&admitted) == u16::MAX);
+    let actual = connection_page_read(limit, maximum, buckets);
+    assert(actual matches ConnectionPageRead::Read { buckets: observed, limit: admitted }
+        ==> observed == buckets && admitted_connection_page_size(&admitted) == limit);
+}
+
+pub fn check_connection_page_query_limit(limit: &ConnectionPageLimit) {
+    let actual = connection_page_query_limit(limit);
+    let fleet = connection_page_read(u16::MAX, u16::MAX, None);
+    if let ConnectionPageRead::Read { limit: widest, .. } = fleet {
+        let query = connection_page_query_limit(&widest);
+        assert(query == 65_536 && actual as int == (admitted_connection_page_size(limit) as int) + 1); // checks connection_page_query_limit_result with check_connection_page_query_limit in writer::connection_page_keeps_shard_and_lookahead
+    }
+}
+
+pub fn check_connection_page_has_more(rows: usize, limit: &ConnectionPageLimit) {
+    let page = connection_page_read(2, 9, None);
+    if let ConnectionPageRead::Read { limit: admitted, .. } = page {
+        let equal = connection_page_has_more(2, &admitted);
+        assert(!equal); // checks connection_page_has_more_result with check_connection_page_has_more in writer::connection_page_keeps_shard_and_lookahead
+        let extra = connection_page_has_more(3, &admitted);
+        assert(extra);
+    }
+    let actual = connection_page_has_more(rows, limit);
+    assert(rows as int > admitted_connection_page_size(limit) as int ==> actual);
+}
+
+pub fn check_committed_revision_follows(previous: u64, committed: u64) {
+    let skipped = committed_revision_follows(41, 43);
+    assert(!skipped); // checks committed_revision_follows_result with check_committed_revision_follows in writer::write_results_preserve_errors_and_both_expiries
+    let last = committed_revision_follows(u64::MAX - 1, u64::MAX);
+    assert(last);
+    let wrapped = committed_revision_follows(u64::MAX, 0);
+    assert(!wrapped);
+    let result = committed_revision_follows(previous, committed);
+    assert(result == (committed as int - previous as int == 1));
+}
+
+} // verus!
+
+include!("member_turns_client.rs");
+include!("member_write_diagnostics_client.rs");
+include!("member_session_rules_client.rs");
+include!("challenge_rules_client.rs");
+include!("owner_observation_client.rs");
+include!("acquisition_rules_client.rs");
+include!("store_renewal_rules_client.rs");
+include!("maintenance_rules_client.rs");
+include!("coordinator_rules_client.rs");
+include!("transport_rules_client.rs");
+include!("diagnostic_rules_client.rs");
+include!("readiness_rules_client.rs");
+include!("settlement_rules_client.rs");
+include!("handoff_rules_client.rs");
+include!("acquire_rules_client.rs");
+include!("local_custody_rules_client.rs");
+include!("member_view_rules_client.rs");
+include!("effect_owner_rules_client.rs");
+include!("member_store_rules_client.rs");
+include!("membership_lifecycle_client.rs");
+include!("record_rules_client.rs");
+include!("retry_schedule_client.rs");
+include!("local_validity_client.rs");
+include!("lease_operation_client.rs");
+include!("cleanup_pacing_client.rs");
+include!("receiver_binding_client.rs");
+include!("coordinator_reconciliation_client.rs");
+include!("coordinator_lifecycle_client.rs");
+include!("acquisition_ops_client.rs");
+include!("batch_commit_client.rs");
+include!("incarnation_client.rs");
+include!("renewal_settlement_client.rs");
+#[path = "batch_observation_client.rs"]
+mod batch_observation_client;
+#[path = "batch_write_client.rs"]
+mod batch_write_client;
+#[path = "heartbeat_receipt_client.rs"]
+mod heartbeat_receipt_client;
+#[path = "membership_watch_client.rs"]
+mod membership_watch_client;
+#[path = "late_acquisition_client.rs"]
+mod late_acquisition_client;
+#[path = "legacy_handoff_client.rs"]
+mod legacy_handoff_client;
+#[path = "acquisition_placement_client.rs"]
+mod acquisition_placement_client;
+#[path = "receiver_containment_client.rs"]
+mod receiver_containment_client;
+#[path = "shard_lifecycle_client.rs"]
+mod shard_lifecycle_client;
+#[path = "shard_assignment_client.rs"]
+mod shard_assignment_client;

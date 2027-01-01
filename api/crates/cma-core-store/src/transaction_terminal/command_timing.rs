@@ -1,29 +1,19 @@
 //! Debug records for transaction and Manager member commands.
 //! A driver session can be reused. Join command intervals in order within
 //! each replica and session hash, ending at its next terminal command.
-use std::time::Duration;
-
 use cma_kit_mongo::transactions::driver_code;
 use mongodb::{
     bson::{Bson, Document},
     error::Error,
 };
-use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use super::terminal_rules::{command_outcome, CommandOutcome};
 
-pub const TARGET: &str = "cma_member_write";
-
-// formal: no decision — Read the subscriber's debug switch for the member write target.
-pub fn enabled() -> bool {
-    tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
-}
-
-// formal: no decision — Format the SHA-256 digest of the original bytes.
-pub fn hash(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
+/// Permits and commands take their numbers from one counter.
+pub use cma_operation_runner::agent_ownership::member_timing::{
+    enabled, hash, micros, next_id, TARGET,
+};
 
 // formal: no decision — Hash the driver's binary session ID and omit any other shape.
 fn session_hash(session: &Document) -> Option<String> {
@@ -31,18 +21,6 @@ fn session_hash(session: &Document) -> Option<String> {
         Bson::Binary(id) => Some(hash(&id.bytes)),
         _ => None,
     }
-}
-
-// formal: no decision — Take the next process-local diagnostic number.
-pub fn next_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
-    SEQUENCE.fetch_add(1, Ordering::Relaxed)
-}
-
-// formal: no decision — Report whole microseconds and saturate at the largest value.
-pub fn micros(duration: Duration) -> u64 {
-    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
 pub struct CommandTiming {

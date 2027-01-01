@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::auth::keys::KeyIssuer;
 use crate::dependency_test_support::Peer;
 use crate::outbox::home::tests::settle_claimed_home;

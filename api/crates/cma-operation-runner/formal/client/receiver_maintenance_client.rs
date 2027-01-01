@@ -1,5 +1,4 @@
 use cma_operation_runner::receiver_maintenance::*;
-use cma_sandbox_domain::status::AgentStatus;
 
 verus! {
 

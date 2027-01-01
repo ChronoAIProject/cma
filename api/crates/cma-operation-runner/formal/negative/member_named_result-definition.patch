@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -72,1 +72,1 @@
+-    named <==> member@.len() > 0
++    named ==> member@.len() > 0

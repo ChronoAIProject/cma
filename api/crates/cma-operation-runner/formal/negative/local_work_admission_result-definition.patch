@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -62,3 +62,3 @@
+     &&& (result is Admit <==> live && count < usize::MAX)
+-    &&& (result matches LocalWorkAdmission::Admit(next) ==> next as int == (count as int) + 1)
++    &&& (result matches LocalWorkAdmission::Admit(next) ==> next as int >= count as int)
+ }

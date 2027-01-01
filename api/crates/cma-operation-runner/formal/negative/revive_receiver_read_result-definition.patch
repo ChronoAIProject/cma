@@ -1,7 +1,9 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -12,3 +12,3 @@
+@@ -538,5 +538,5 @@
+     match plan {
          ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
--        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
-+        ReviveReceiverRead::IdleReopen => allocation,
-         ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,
+-        ReviveReceiverRead::IdleReopen => dispatch is None && target is Allocation,
++        ReviveReceiverRead::IdleReopen => target is Allocation,
+         ReviveReceiverRead::NoReceiver => dispatch is None && !(target is Allocation),
+     }

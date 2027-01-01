@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -82,1 +82,1 @@
+-        Some(Err(error @ OwnershipError::Unavailable(_))) => LeaseWriteReceipt::Uncertain(error),
++        Some(Err(error @ OwnershipError::Unavailable(_))) => LeaseWriteReceipt::RenewalRefused(error),

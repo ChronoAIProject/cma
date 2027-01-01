@@ -906,17 +906,26 @@ name = "cma-operation-runner"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-kit-mongo",
  "cma-operation",
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
  "cma-types",
+ "futures-util",
+ "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
+ "mongodb",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]

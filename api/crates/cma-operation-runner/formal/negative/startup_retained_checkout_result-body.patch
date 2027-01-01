@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1273,3 +1273,3 @@
+ pub fn startup_retained_checkout_pin<T>(key: &str, observed: (&str, &str), pin: Option<T>) -> Option<T> {
+-    if observed.0 == key && !observed.1.is_empty() {
++    if observed.0 == key {
+         pin

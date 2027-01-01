@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -169,1 +169,1 @@
+-    lease_span_is_live(member_remaining_ns) && obsolete
++    obsolete

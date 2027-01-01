@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/diagnostic_rules.rs
++++ b/src/agent_ownership/diagnostic_rules.rs
+@@ -127,1 +127,1 @@
+-            warns: false,
++            warns: true,

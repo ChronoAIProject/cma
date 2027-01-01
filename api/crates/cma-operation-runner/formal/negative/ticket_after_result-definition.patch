@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& (ticket == u64::MAX ==> next == 0)
++    &&& true

@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn shard_sample_window_result(start_span_ns: i128, expiry_span_ns: i128, live: bool) -> bool {
+-    !live <==> start_span_ns > 0 || expiry_span_ns <= 0
++    live ==> start_span_ns <= 0 && expiry_span_ns > 0
+ }

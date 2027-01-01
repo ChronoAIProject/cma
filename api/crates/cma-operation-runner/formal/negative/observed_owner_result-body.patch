@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules.rs
++++ b/src/agent_ownership/member_view_rules.rs
+@@ -50,1 +50,1 @@
+-    owner_row_counts(requested, repeated) && named
++    owner_row_counts(requested, repeated)

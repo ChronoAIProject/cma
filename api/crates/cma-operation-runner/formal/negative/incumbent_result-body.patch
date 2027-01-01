@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -66,1 +66,1 @@
+-        _ if terminated => Incumbent::Open,
++        _ if !terminated => Incumbent::Open,

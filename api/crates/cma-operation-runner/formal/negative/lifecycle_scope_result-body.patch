@@ -1,0 +1,5 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -329,1 +329,1 @@
+-        && lifecycle_scope_windows(member_span_ns, view_span_ns)
++        || lifecycle_scope_windows(member_span_ns, view_span_ns)

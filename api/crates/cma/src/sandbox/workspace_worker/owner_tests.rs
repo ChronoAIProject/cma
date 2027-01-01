@@ -1,5 +1,6 @@
 use super::*;
-use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
+use crate::agent_manager::shard_router::DispatchFixture;
+use crate::agent_manager::takeover::confirmed_for_tests;
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::credential_rotation::tests::{
     acknowledged_receiver, bootstrapped_runtime,
@@ -56,16 +57,9 @@ impl WorkspaceReceiverCustody for FixtureCustody {
         if self.unavailable {
             return Err(SandboxStoreError::Unavailable("fixture custody".into()));
         }
-        Ok(Some(RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle: self.handle.clone(),
-                acknowledgement: self.acknowledgement.clone(),
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
-                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-            },
-            sandbox,
-            scope.placement_revision,
-        )))
+        let (handle, owner) = (self.handle.clone(), self.acknowledgement.clone());
+        let receiver = confirmed_for_tests(handle, owner, sandbox, scope).await;
+        Ok(Some(receiver))
     }
 
     /// This fixture never renews: a send that reaches its renewal point ends.
@@ -220,22 +214,11 @@ async fn owner_lease_passing_during_lookup_sends_nothing() {
     let routing = DispatchRouting::fixture();
     // The receiver is pinned at the current placement, so its renewal reaches
     // the custody, which refuses it.
-    let placement_revision = routing
-        .snapshot(tokio::time::Instant::now())
-        .and_then(|view| view.work_scope().map(|scope| scope.placement_revision))
-        .unwrap();
+    let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
     let parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
     let owner = SandboxOwnerAuthority::Renewing(Box::new(RenewingSandboxOwner {
-        receiver: RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle: handle.clone(),
-                acknowledgement,
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
-                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-            },
-            &parent,
-            placement_revision,
-        ),
+        receiver: confirmed_for_tests(handle.clone(), acknowledgement, &parent, &scope).await,
         custody: custody.clone(),
         routing,
     }));

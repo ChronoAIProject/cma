@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -7,1 +7,1 @@
+-        ==> result == OwnershipError::Unavailable(detail))
++        ==> result == OwnershipError::Unavailable(detail) || result == OwnershipError::Invalid(detail))

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/transport_rules_spec.rs
++++ b/src/agent_ownership/transport_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    &&& (refusal is Unsettled <==> failure is Deadline || failure is Unavailable)
++    &&& (refusal is Unsettled <== failure is Deadline || failure is Unavailable)

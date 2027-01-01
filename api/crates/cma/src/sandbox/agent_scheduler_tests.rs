@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use tokio::sync::Notify;
 
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 
 #[derive(Clone)]
 pub(super) enum Behavior {

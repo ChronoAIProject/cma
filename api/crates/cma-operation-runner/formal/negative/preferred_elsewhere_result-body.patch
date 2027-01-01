@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -84,1 +84,1 @@
+-        Some((member, can_claim)) => member != own && can_claim,
++        Some((member, _)) => member != own,

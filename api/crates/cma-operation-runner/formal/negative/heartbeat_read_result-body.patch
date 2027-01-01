@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -98,1 +98,1 @@
+-        Some(longest_ns)
++        None

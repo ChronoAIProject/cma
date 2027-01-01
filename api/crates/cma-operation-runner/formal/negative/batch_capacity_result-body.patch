@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_observation.rs
++++ b/src/agent_ownership/batch_observation.rs
+@@ -24,3 +24,3 @@
+         if member.instance_id.as_str() == local && member.max_owned_agents as usize >= owners {
+-            return true;
++            return member.max_owned_agents as usize > owners;
+         }

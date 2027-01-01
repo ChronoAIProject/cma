@@ -1,6 +1,6 @@
 --- a/src/claim_spec.rs
 +++ b/src/claim_spec.rs
-@@ -75,3 +75,3 @@
+@@ -86,3 +86,3 @@
          },
 -        _ => result == Ok(None),
 +        _ => true,

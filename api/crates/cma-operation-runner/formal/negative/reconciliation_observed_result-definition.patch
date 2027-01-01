@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_reconciliation_spec.rs
++++ b/src/agent_ownership/coordinator_reconciliation_spec.rs
+@@ -42,1 +42,1 @@
+-    holds <==> serving && skipped == 0
++    holds ==> serving && skipped == 0

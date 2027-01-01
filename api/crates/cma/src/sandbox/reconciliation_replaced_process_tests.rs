@@ -1,5 +1,6 @@
 //! Exercise retained runtime inspection and recovery through routed binding pages.
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use tokio::time::Instant;
 

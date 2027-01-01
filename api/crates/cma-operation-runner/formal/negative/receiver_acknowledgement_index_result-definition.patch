@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/receiver_binding_spec.rs
++++ b/src/agent_ownership/receiver_binding_spec.rs
+@@ -32,4 +32,3 @@
+     &&& (result matches Some(index) ==> index < acknowledged@.len()
+-        && acknowledged@[index as int]@ == name@
+-        && (forall |i: int| 0 <= i < index ==> (#[trigger] acknowledged@[i])@ != name@))
++        && acknowledged@[index as int]@ == name@)
+ }

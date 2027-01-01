@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -59,1 +59,1 @@
+-        OwnershipError::IncompatibleProtocol => HeartbeatOutcome::Invalid,
++        OwnershipError::IncompatibleProtocol => HeartbeatOutcome::Stale,

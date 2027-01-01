@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/validity.rs
++++ b/src/agent_ownership/validity.rs
+@@ -161,1 +161,1 @@
+-    (next, matches!(action, AuthoritySignalAction::Expire { .. }))
++    (next, false)

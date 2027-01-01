@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -103,3 +103,3 @@
+     match work {
+-        DiscoveredWork::Take => Some(candidate),
++        DiscoveredWork::Take => None,
+         _ => None,

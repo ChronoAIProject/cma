@@ -38,7 +38,7 @@ use tracing::Instrument as _;
 
 use super::b3_mongo_contracts::{retained_worker, retained_worker_with_funding};
 use super::retained_provider_fixture::{retained_fixture_scope, RetainedFixtureReceiver};
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, site, Capture, Site, Workers, TWO_MIB,
 };

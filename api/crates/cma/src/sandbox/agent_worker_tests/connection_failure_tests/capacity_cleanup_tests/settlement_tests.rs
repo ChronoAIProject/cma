@@ -1,6 +1,6 @@
 use super::direct_retry_tests::{make_retry_due, pending_stop};
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
 use crate::sandbox::agent_worker_tests::connection_contention_tests::with_heartbeat;

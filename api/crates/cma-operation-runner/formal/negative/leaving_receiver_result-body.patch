@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -172,1 +172,1 @@
+-        ReceiverCleanup::NoReceiver => false,
++        ReceiverCleanup::NoReceiver => true,

@@ -7,6 +7,7 @@
 //! worker inline. The sweep is built and polled inside that task, as in
 //! production; each poll records its thread and that thread's OS stack size.
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use std::cell::RefCell;
 use std::future::Future;

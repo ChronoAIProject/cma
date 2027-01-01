@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/validity_spec.rs
++++ b/src/agent_ownership/validity_spec.rs
+@@ -57,1 +57,1 @@
+-        (!result.1 || result.0 == Validity::Expired { previous_until: until, mark: heartbeat_mark }))
++        (!result.1 || result.0 == Validity::Expired { previous_until: until, mark: heartbeat_mark } || result.0 is Unpublished))

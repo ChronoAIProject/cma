@@ -1,0 +1,8 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -39,4 +39,3 @@
+ ) -> bool {
+-    (result as int) + (behind.0 as int) * 1_000_000_000 + (behind.1 as int)
+-        == (ahead.0 as int) * 1_000_000_000 + (ahead.1 as int)
++    ahead == behind ==> result == 0
+ }

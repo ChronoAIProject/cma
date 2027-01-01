@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/context_spec.rs
 +++ b/src/fenced_timeout/context_spec.rs
 @@ -9,1 +9,1 @@
--        OperationResource::Workspace(id) => result@ == id@,
-+        OperationResource::Workspace(_) => true,
+-        OperationResource::Workspace { id } => result@ == id@,
++        OperationResource::Workspace { .. } => true,

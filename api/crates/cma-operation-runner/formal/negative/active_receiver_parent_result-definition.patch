@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn active_receiver_parent_result(status: SandboxStatus, result: bool) -> bool {
+-    result <==> status is Active
++    result ==> status is Active
+ }

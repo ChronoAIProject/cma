@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -596,3 +596,3 @@
+     let prefix = b"agent-sandbox:";
+-    if runtime.len() <= prefix.len() {
++    if runtime.len() <= prefix.len() + 1 {
+         return false;

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/record_rules.rs
++++ b/src/agent_ownership/record_rules.rs
+@@ -24,1 +24,1 @@
+-    if epoch == 0 || instance.is_empty() {
++    if epoch == 0 && instance.is_empty() && protocol == PROTOCOL_VERSION {

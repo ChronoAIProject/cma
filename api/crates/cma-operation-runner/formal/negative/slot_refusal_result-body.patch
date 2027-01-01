@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules.rs
++++ b/src/agent_ownership/acquire_rules.rs
+@@ -157,1 +157,1 @@
+-            if !known && slots >= capacity {
++            if slots >= capacity {

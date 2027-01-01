@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules_spec.rs
++++ b/src/agent_ownership/handoff_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    admitted <==> !contained && draining
++    admitted ==> !contained && draining

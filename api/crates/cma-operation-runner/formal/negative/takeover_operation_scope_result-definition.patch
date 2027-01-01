@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    read <==> (*resource is Sandbox && epoch > 0 && member@ == scope_member@)
++    (*resource is Sandbox && epoch > 0 && member@ == scope_member@) ==> read
+ }

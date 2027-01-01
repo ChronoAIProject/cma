@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -64,1 +64,1 @@
+-    draining && !contained && !failed && remaining_ns > 0
++    draining && !contained && !failed && remaining_ns >= 0

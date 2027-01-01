@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -101,1 +101,1 @@
+-            slots: 0,
++            slots: 1,

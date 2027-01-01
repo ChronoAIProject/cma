@@ -1,6 +1,6 @@
 //! Count complete-log Mongo reads through the fenced Agent control writer.
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::{
     admit_delete, ScopedDeleteFixture,

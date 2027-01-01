@@ -1,0 +1,10 @@
+--- a/src/agent_ownership/coordinator_reconciliation_spec.rs
++++ b/src/agent_ownership/coordinator_reconciliation_spec.rs
+@@ -30,4 +30,5 @@
+     let expired = remaining_ns matches Some(remaining) && remaining <= 0;
+-    &&& (result is Skip <==> deadline is None || expired
+-        || (live && (ready == Some(false) || (ready == Some(true) && has_slot == Some(true)))))
++    &&& (result is Skip ==> deadline is None || expired
++        || (live && (ready == Some(false) || (ready == Some(true) && has_slot is Some))))
++    &&& ((deadline is None || expired || (live && (ready == Some(false) || (ready == Some(true) && has_slot == Some(true))))) ==> result is Skip)
+     &&& (result is SampleSpan <==> deadline is Some && remaining_ns is None)

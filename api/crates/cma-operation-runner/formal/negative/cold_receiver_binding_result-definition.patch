@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -1008,1 +1008,1 @@
+-    holds <==> generation == anchor && valid_boot
++    holds ==> generation == anchor && valid_boot

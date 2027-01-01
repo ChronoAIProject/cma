@@ -10,7 +10,7 @@ use super::phase_c_log::{
 use super::public_pause::assert_public_pause_refused;
 use super::roster_fixtures::{assert_nothing_published, observe_withheld, PinnedCreate};
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, Document};

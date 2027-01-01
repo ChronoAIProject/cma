@@ -3,6 +3,7 @@ use super::*;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
 use crate::sandbox::worker::fenced_timeout::{OperationResource, ProviderObjectVersion};
+use cma_operation_runner::{receiver_renewal::renewal_lead_ms, routing::takeover_scope_contains};
 use layer2_core::agent_ownership::{ConfirmedMembership, Member, Membership, MembershipUpdate};
 use layer2_core::{
     agent_ownership::PROTOCOL_VERSION,
@@ -19,6 +20,11 @@ use std::sync::{
 use tokio::sync::Notify;
 
 use crate::agent_manager::takeover::tests::home;
+
+/// When the Runner starts the renewal of this lease.
+fn renewal_due(valid_until: Instant, lease: SandboxReceiverLease) -> Instant {
+    valid_until - Duration::from_millis(renewal_lead_ms(lease))
+}
 
 const BOOT: &str = "cccccccccccccccccccccccccccccccc";
 const GRANT: Duration = Duration::from_secs(3);
@@ -120,13 +126,15 @@ impl Grants {
                 home_identity.clone(),
             )?
         } else {
-            ReceiverTarget::allocated_operation(ctx, &self.parent)?
+            ReceiverTarget::allocated_operation(ctx, &TakeoverParent(&self.parent))?
         };
-        super::super::mongo::renews_operation(current, ctx).then(|| ReceiverGrant {
-            target,
-            write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
-        })
+        current
+            .renews_receiver_operation(ctx)
+            .then(|| ReceiverGrant {
+                target,
+                write_fence: ctx.lease.op_fence,
+                until: Instant::now() + Duration::from_secs(4),
+            })
     }
 }
 
@@ -173,11 +181,13 @@ impl ReceiverGrantStore for Grants {
             return Ok(None);
         }
         Ok(
-            ReceiverTarget::active(sandbox, &row.member, row.epoch).map(|target| ReceiverGrant {
-                target,
-                write_fence: row.write_fence,
-                until: row.expires_at,
-            }),
+            ReceiverTarget::active(&TakeoverParent(sandbox), &row.member, row.epoch).map(
+                |target| ReceiverGrant {
+                    target,
+                    write_fence: row.write_fence,
+                    until: row.expires_at,
+                },
+            ),
         )
     }
 
@@ -351,11 +361,11 @@ impl Harness {
         receiver: &RenewableSandboxReceiver,
         duration: Duration,
     ) -> Option<Result<(), layer3_adapter::AdapterError>> {
-        let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+        let runtime = receiver.receiver().acknowledgement.owner.runtime.clone();
         let scope = self.scope("member-a");
         let (custody, scope_ref) = (&self.custody, &scope);
         receiver
-            .receiver
+            .receiver()
             .send_renewing(
                 &handle(),
                 self.port.effect(&runtime, "workspace", duration),
@@ -391,12 +401,12 @@ pub(super) fn gate_effects(port: &ReceiverGatePort) -> Vec<(u64, Instant, Instan
 async fn active_custody_reads_the_established_epoch_and_refuses_lost_grant_renewal() {
     let harness = Harness::new(Grants::new(active_parent()));
     let first = harness.confirm("member-a").await;
-    assert_eq!(first.receiver.acknowledgement.owner.epoch, 1);
+    assert_eq!(first.receiver().acknowledgement.owner.epoch, 1);
     let established = harness.grants.row();
 
     let confirmed = harness.confirm("member-a").await;
     assert_eq!(
-        confirmed.receiver.acknowledgement.owner.epoch,
+        confirmed.receiver().acknowledgement.owner.epoch,
         established.epoch
     );
     assert_eq!(harness.grants.row(), established);
@@ -409,7 +419,7 @@ async fn active_custody_reads_the_established_epoch_and_refuses_lost_grant_renew
         .renew(
             &harness.scope("member-a"),
             &confirmed,
-            confirmed.receiver.valid_until,
+            confirmed.receiver().valid_until,
         )
         .await
         .unwrap()
@@ -445,7 +455,7 @@ async fn a_failed_renewal_store_call_cannot_be_counted_as_lost_custody() {
         ..Grants::new(active_parent())
     });
     let receiver = harness.confirm("member-a").await;
-    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 1);
+    assert_eq!(receiver.receiver().acknowledgement.owner.epoch, 1);
 
     let reply = harness.send(&receiver, Duration::from_millis(450)).await;
     panic!("renewal fixture swallowed the store error: {reply:?}");
@@ -455,7 +465,7 @@ async fn a_failed_renewal_store_call_cannot_be_counted_as_lost_custody() {
 async fn renewal_keeps_one_long_effect_owned_past_both_leases() {
     let harness = Harness::new(Grants::new(active_parent()));
     let receiver = harness.confirm("member-a").await;
-    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 1);
+    assert_eq!(receiver.receiver().acknowledgement.owner.epoch, 1);
     let started = Instant::now();
 
     let reply = harness.send(&receiver, Duration::from_millis(3_700)).await;
@@ -499,7 +509,7 @@ async fn a_late_send_renews_at_once_from_the_acknowledged_lease() {
     // than a third of a lease after the send began, when the lease is gone.
     let harness = Harness::new(Grants::new(active_parent()));
     let receiver = harness.confirm("member-a").await;
-    tokio::time::sleep_until(receiver.receiver.valid_until - Duration::from_millis(250)).await;
+    tokio::time::sleep_until(receiver.receiver().valid_until - Duration::from_millis(250)).await;
     let entered = Instant::now();
 
     let reply = harness.send(&receiver, Duration::from_millis(1_500)).await;
@@ -610,17 +620,17 @@ async fn delayed_send(
     held.release.notify_one();
     let receiver = Arc::new(confirming.await.unwrap());
     assert_eq!(challenged.elapsed(), acknowledged);
-    assert_eq!(receiver.receiver.valid_until, challenged + LEASE);
+    assert_eq!(receiver.receiver().valid_until, challenged + LEASE);
 
     let renewals = Arc::new(Mutex::new(Vec::new()));
     let send = tokio::spawn({
         let (harness, renewals) = (harness.clone(), renewals.clone());
         async move {
-            let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+            let runtime = receiver.receiver().acknowledgement.owner.runtime.clone();
             let scope = harness.scope("member-a");
             let (custody, scope, renewable) = (&harness.custody, &scope, &*receiver);
             receiver
-                .receiver
+                .receiver()
                 .send_renewing(
                     &handle(),
                     harness
@@ -722,10 +732,10 @@ async fn an_unrenewed_effect_is_abandoned_at_its_first_lease() {
     // Without renewal, cloning takes longer than the initial one-second lease.
     let harness = Harness::new(Grants::new(active_parent()));
     let receiver = harness.confirm("member-a").await;
-    let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+    let runtime = receiver.receiver().acknowledgement.owner.runtime.clone();
     let started = Instant::now();
     let reply = receiver
-        .receiver
+        .receiver()
         .send(
             &handle(),
             harness
@@ -834,13 +844,13 @@ async fn a_loss_between_preproof_and_acknowledgement_serializes_the_successor() 
         }
     };
     assert_eq!(
-        successor.receiver.acknowledgement.owner.instance_id,
+        successor.receiver().acknowledgement.owner.instance_id,
         "member-b"
     );
-    assert!(successor.receiver.acknowledgement.owner.epoch > 1);
-    let runtime = successor.receiver.acknowledgement.owner.runtime.clone();
+    assert!(successor.receiver().acknowledgement.owner.epoch > 1);
+    let runtime = successor.receiver().acknowledgement.owner.runtime.clone();
     let successor_reply = successor
-        .receiver
+        .receiver()
         .send(
             &handle(),
             harness
@@ -905,7 +915,7 @@ async fn renewal_never_reserves_and_refuses_another_owner_or_deadline() {
     let harness = Harness::new(Grants::new(active_parent()));
     let receiver = harness.confirm("member-a").await;
     let scope = harness.scope("member-a");
-    let previous = receiver.receiver.valid_until;
+    let previous = receiver.receiver().valid_until;
     assert!(harness
         .custody
         .renew(&scope, &receiver, previous)
@@ -941,7 +951,7 @@ async fn renewal_never_reserves_and_refuses_another_owner_or_deadline() {
     let replaced = harness.grants.row();
     assert!(harness
         .custody
-        .renew(&scope, &receiver, receiver.receiver.valid_until)
+        .renew(&scope, &receiver, receiver.receiver().valid_until)
         .await
         .unwrap()
         .is_none());
@@ -996,12 +1006,12 @@ async fn send_across_placement(
         .await
         .unwrap()
         .unwrap();
-    let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+    let runtime = receiver.receiver().acknowledgement.owner.runtime.clone();
     let started = Instant::now();
     let send = async {
         let reply = receiver
             .send_placed(
-                &harness.custody,
+                &harness.custody as &dyn WorkspaceReceiverCustody,
                 &routing,
                 &handle(),
                 harness
@@ -1018,9 +1028,9 @@ async fn send_across_placement(
     let ((reply, ended), ()) = tokio::join!(send, membership);
     let current = routing.snapshot(Instant::now()).unwrap();
     // The Sandbox's bucket is owned at both placements.
-    assert!(scope_contains(
+    assert!(takeover_scope_contains(
         &current.work_scope().unwrap(),
-        &harness.parent.id
+        sandbox_shard_id(harness.parent.id.as_str())
     ));
     (
         reply,
@@ -1097,11 +1107,11 @@ async fn provisioning_renewal_proves_the_same_create_operation_and_epoch() {
     *grants.admitted.lock().unwrap() = Some(ctx.clone());
     let harness = Harness::new(grants);
     let receiver = harness.confirm("member-a").await;
-    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 2);
+    assert_eq!(receiver.receiver().acknowledgement.owner.epoch, 2);
     let scope = harness.scope("member-a");
     let renewed = harness
         .custody
-        .renew(&scope, &receiver, receiver.receiver.valid_until)
+        .renew(&scope, &receiver, receiver.receiver().valid_until)
         .await
         .unwrap()
         .expect("the same Create operation renews its receiver");

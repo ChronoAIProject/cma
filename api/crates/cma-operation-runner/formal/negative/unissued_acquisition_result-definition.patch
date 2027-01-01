@@ -1,0 +1,11 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -86,5 +86,6 @@
+     &&& (result is SampleDraining <==> can_ignore_stale && draining is None)
+-    &&& (result is IgnoreDraining <==> can_ignore_stale && draining == Some(true))
++    &&& (result is IgnoreDraining ==> can_ignore_stale && draining == Some(true))
+     &&& (result is LogContained <==> contains)
+-    &&& (result is ReturnError <==> !contains && (!can_ignore_stale || draining == Some(false)))
++    &&& (result is ReturnError ==> !contains && (!can_ignore_stale || draining is Some))
++    &&& (!contains && (!can_ignore_stale || draining == Some(false)) ==> result is ReturnError)
+ }

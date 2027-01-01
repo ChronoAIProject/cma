@@ -1,5 +1,28 @@
+use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, allocated_receiver_home_matches,
+    active_grant_numbers_match, active_image_update_source_matches, allocated_home_route,
+    claimed_receiver_may_renew, cold_binding_names_receiver, installed_receiver_may_renew,
+    receiver_grant_names_target, receiver_refresh_may_start, receiver_send_is_admitted,
+    replacement_source_matches, takeover_operation_scope, undispatched_create_scope,
+    AllocatedHomeRoute,
+};
+use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
+use cma_operation_runner::receiver::renewing_send::{
+    receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
+};
+use cma_operation_runner::receiver::{receiver_identity_evidence_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_operation_runner::ownership::OwnerIdentity;
+use cma_operation_runner::receiver::{
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_reply_matches,
+    startup_open_request_matches, startup_provenance_matches,
+    startup_purge_fence_is_newer, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches, startup_retained_checkout_pin, startup_runtime_target,
+    StartupOpenIdentity, StartupOpenResources, StartupProvenance,
+};
+use cma_operation_runner::receiver::{
+    advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
+    allocated_receiver_home_matches,
     anchored_receiver_generation_matches, cached_receiver_has_headroom, cached_receiver_matches,
     cold_receiver_parent_matches, cold_rollback_step, cooperative_retirement_eligible,
     displaced_claim_action, displaced_lease_owned_by, drain_failure_phase,
@@ -11,14 +34,16 @@ use cma_operation_runner::receiver::{
     provider_startup_window_required, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_epoch_requires_binding,
     receiver_grant_matches, receiver_grant_plan, receiver_native_claim_matches,
-    receiver_operation_expiry, receiver_operation_renews, receiver_placement_renewal,
+    receiver_operation_expiry, receiver_operation_renews, receiver_owner_echo_matches, receiver_placement_renewal,
     receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
     receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
     renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
-    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+    sandbox_worker_status, startup_conversation_generation, takeover_read, valid_open_conversation_id,
+    worker_claim_matches,
+    worker_lease_acquisition, worker_receiver_authorizes, worker_receiver_token,
+    worker_unbound_create_authorizes,
     CachedReceiver, ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead,
     DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
     ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
@@ -28,7 +53,7 @@ use cma_operation_runner::receiver::{
     ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim, ReceiverPlacementRenewal,
     ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan,
     ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, RetirementTimerAction,
-    ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead,
     WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_operation_runner::receiver::{
@@ -39,14 +64,122 @@ use cma_operation_runner::receiver::{
 use cma_operation_runner::receiver::{
     provider_object_frame_matches, receiver_claim_context_matches,
 };
-use cma_operation_runner::receiver::{ReceiverQuiescence, ReceiverResource};
+use cma_operation_runner::receiver::{
+    active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+    image_update_replacement_ids_match, image_update_replacement_receipt_matches,
+    ReceiverQuiescence, ReceiverResource,
+};
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
-    status::SandboxStatus,
+    status::{AgentStatus, SandboxStatus},
 };
+
+#[test]
+fn image_update_replacement_checks_home_only_for_its_ids() {
+    let expected = ("runtime", "sandbox");
+    for (observed, ids_match) in [
+        (("runtime", "sandbox"), true),
+        (("other", "sandbox"), false),
+        (("runtime", "other"), false),
+    ] {
+        let mut home_reads = 0;
+        let accepted = image_update_replacement_ids_match(expected, observed)
+            && {
+                home_reads += 1;
+                image_update_replacement_receipt_matches(
+                    ("home", "home"), Some("old"), "new", (7, 7),
+                )
+            };
+        assert_eq!(accepted, ids_match);
+        assert_eq!(home_reads, usize::from(ids_match));
+    }
+    for (home, prior, boot, generation, expected) in [
+        (("home", "home"), Some("old"), "new", (7, 7), true),
+        (("home", "other"), Some("old"), "new", (7, 7), false),
+        (("home", "home"), Some("old"), "old", (7, 7), false),
+        (("home", "home"), Some("old"), "new", (7, 8), false),
+        (("home", "home"), None, "", (7, 7), true),
+    ] {
+        assert_eq!(
+            image_update_replacement_receipt_matches(home, prior, boot, generation),
+            expected
+        );
+    }
+}
+
+#[test]
+fn takeover_receiver_uses_exact_parent_and_retained_identity() {
+    assert!(active_receiver_parent(SandboxStatus::Active));
+    assert!(!active_receiver_parent(SandboxStatus::Paused));
+    assert!(!active_receiver_parent(SandboxStatus::Provisioning));
+
+    let pinned = ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+        runtime: "fixture-runtime",
+        boot: "",
+        home: "",
+    });
+    let retained = retained_sandbox_receiver(ReceiverResource::Sandbox, pinned).unwrap();
+    assert_eq!(
+        (retained.runtime, retained.boot, retained.home),
+        ("fixture-runtime", "", "")
+    );
+    for other in [
+        ReceiverResource::Agent("fixture-agent"),
+        ReceiverResource::Workspace("fixture-workspace"),
+    ] {
+        assert!(retained_sandbox_receiver(other, pinned).is_none());
+    }
+    let allocation = ReceiverQuiescence::Allocation {
+        id: "fixture-allocation",
+        claim: None,
+        controller: None,
+    };
+    assert!(retained_sandbox_receiver(ReceiverResource::Sandbox, allocation).is_none());
+    let empty = ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+        runtime: "",
+        boot: "fixture-boot",
+        home: "fixture-home",
+    });
+    assert!(retained_sandbox_receiver(ReceiverResource::Sandbox, empty).is_none());
+}
+
+#[test]
+fn cold_native_handle_preserves_exact_formatted_bytes() {
+    for (name, uid) in [
+        ("fixture", "uid"),
+        ("", ""),
+        ("fixture:with:colons", ""),
+        ("", "fixture:uid"),
+        ("café", "水"),
+    ] {
+        let exact = format!("agent-sandbox:{name}:{uid}");
+        assert!(cold_native_handle_matches(
+            exact.as_bytes(),
+            name.as_bytes(),
+            uid.as_bytes()
+        ));
+        let with_suffix = format!("{exact}:foreign");
+        assert!(!cold_native_handle_matches(
+            with_suffix.as_bytes(),
+            name.as_bytes(),
+            uid.as_bytes()
+        ));
+    }
+    assert!(!cold_native_handle_matches(
+        b"agent-sandbox:fixture:other",
+        b"fixture",
+        b"uid"
+    ));
+    assert!(!cold_native_handle_matches(
+        b"agent-sandbox:fixture;uid",
+        b"fixture",
+        b"uid"
+    ));
+    assert!(!cold_native_handle_matches(b"agent-sandbox:", b"", b""));
+}
 
 #[test]
 fn cold_rollback_evidence_advances_only_on_absent_reads() {
@@ -104,6 +237,352 @@ fn worker_status_matches_persisted_sandbox_transitions() {
         (DeleteAgent, None),
     ] {
         assert_eq!(sandbox_worker_status(kind), expected);
+    }
+}
+
+#[test]
+fn agent_worker_checks_every_operation_and_status() {
+    use AgentStatus::*;
+    use MajorOpKind::*;
+
+    for (kind, expected) in [
+        (StartAgent, Some(Starting)),
+        (StopAgent, Some(Stopping)),
+        (RestartAgent, Some(Restarting)),
+        (DeleteAgent, Some(Deleting)),
+        (Turn, None),
+        (CreateWorkspace, None),
+        (RemoveWorkspace, None),
+        (ClaimPreparedSandbox, None),
+        (ProvisionSandbox, None),
+        (PauseSandbox, None),
+        (ReviveSandbox, None),
+        (UpdateSandboxImage, None),
+        (RetireSandbox, None),
+    ] {
+        for status in [
+            Starting, Ready, Working, WaitingApproval, Paused, Stopping, Stopped, Restarting,
+            Deleting, Failed, Deleted,
+        ] {
+            assert_eq!(
+                agent_worker_status_matches(kind, status),
+                expected == Some(status)
+            );
+        }
+    }
+}
+
+#[test]
+fn startup_generation_advances_or_refuses_overflow() {
+    assert_eq!(startup_conversation_generation(None), Some(1));
+    assert_eq!(startup_conversation_generation(Some(0)), Some(1));
+    assert_eq!(startup_conversation_generation(Some(7)), Some(8));
+    assert_eq!(
+        startup_conversation_generation(Some(u64::MAX - 1)),
+        Some(u64::MAX)
+    );
+    assert_eq!(startup_conversation_generation(Some(u64::MAX)), None);
+}
+
+#[test]
+fn open_conversation_ids_preserve_the_wire_text_limits() {
+    assert!(valid_open_conversation_id("a"));
+    assert!(valid_open_conversation_id("a\u{a0}b"));
+    assert!(valid_open_conversation_id(&"é".repeat(256)));
+    assert!(!valid_open_conversation_id(&format!("{}x", "é".repeat(256))));
+    for malformed in [
+        "",
+        "\u{2003}a",
+        "a\u{a0}",
+        "a\u{1f}b",
+        "a\u{7f}b",
+        "a\u{80}b",
+    ] {
+        assert!(!valid_open_conversation_id(malformed), "{malformed:?}");
+    }
+}
+
+#[test]
+fn startup_receiver_needs_the_ready_agent_and_recorded_epoch() {
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "member",
+        epoch: 7,
+        protocol: 1,
+    };
+    assert!(startup_receiver_owner_matches(owner, "agent", Some(7)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", None));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(6)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(8)));
+    assert!(!startup_receiver_owner_matches(owner, "other", Some(7)));
+    assert!(startup_receiver_owner_matches(
+        OwnerIdentity { epoch: 0, ..owner },
+        "agent",
+        Some(0),
+    ));
+}
+
+#[test]
+fn startup_reconnect_requires_the_verified_open_conversation() {
+    let expected = "conversation-é";
+    assert!(startup_reconnect_conversation_matches(
+        expected,
+        Some(expected),
+    ));
+    for received in [None, Some(""), Some("conversation-e\u{301}"), Some("other")] {
+        assert!(!startup_reconnect_conversation_matches(expected, received));
+    }
+}
+
+#[test]
+fn startup_inspection_confirms_only_a_new_executing_fence() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_inspection_needs_confirmation(admitted.observe()));
+    let mut successor = admitted.take_over("successor".into(), 200).unwrap();
+    assert!(startup_inspection_needs_confirmation(successor.observe()));
+    let mut older = successor.observe();
+    older.fence = older.origin - 1;
+    assert!(!startup_inspection_needs_confirmation(older));
+    successor.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_inspection_needs_confirmation(successor.observe()));
+}
+
+#[test]
+fn startup_successor_fence_comes_from_the_retained_lease() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_lease_is_successor(&original.observe()));
+    original.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_lease_is_successor(&original.observe()));
+    let successor = original.take_over("successor".into(), 200).unwrap();
+    assert!(startup_lease_is_successor(&successor.observe()));
+}
+
+#[test]
+fn startup_provenance_keeps_original_parent_and_runtime() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    let lease = admitted.take_over("successor".into(), 200).unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 2,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 8,
+        attempt: 1,
+    };
+    let origin = StartupProvenance {
+        sandbox: "sandbox",
+        generation: 8,
+        boot: "boot",
+        home: "home",
+        workspace: Some("workspace"),
+        origin: 1,
+    };
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        1
+    ));
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        0
+    ));
+    for changed in [
+        StartupProvenance {
+            sandbox: "other",
+            ..origin
+        },
+        StartupProvenance {
+            generation: 7,
+            ..origin
+        },
+        StartupProvenance {
+            boot: "other",
+            ..origin
+        },
+        StartupProvenance {
+            home: "other",
+            ..origin
+        },
+        StartupProvenance {
+            workspace: Some("other"),
+            ..origin
+        },
+        StartupProvenance {
+            workspace: None,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 0,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 2,
+            ..origin
+        },
+    ] {
+        assert!(!startup_provenance_matches(
+            claim,
+            "workspace",
+            "home",
+            changed,
+            2
+        ));
+    }
+    let missing_home = StartupProvenance { home: "", ..origin };
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "",
+        missing_home,
+        2
+    ));
+    let other_target = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation {
+            id: "runtime",
+            claim: None,
+            controller: None,
+        },
+        ..claim
+    };
+    assert!(!startup_provenance_matches(
+        other_target,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+}
+
+#[test]
+fn startup_purge_requires_a_strictly_newer_fence() {
+    assert!(!startup_purge_fence_is_newer(8, 7));
+    assert!(!startup_purge_fence_is_newer(8, 8));
+    assert!(startup_purge_fence_is_newer(8, 9));
+    assert!(startup_purge_fence_is_newer(u64::MAX - 1, u64::MAX));
+    assert!(!startup_purge_fence_is_newer(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn startup_retained_checkout_needs_exact_key_detail_and_pin() {
+    let key = "original-open";
+    let pin = "digest".to_owned();
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, "partial checkout"), Some(pin.clone())),
+        Some(pin.clone()),
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, " "), Some(pin.clone())),
+        Some(pin.clone()),
+    );
+    assert_eq!(
+        startup_retained_checkout_pin::<String>(key, (key, "detail"), None),
+        None
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, ""), Some(pin.clone())),
+        None
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, ("successor-open", "detail"), Some(pin)),
+        None
+    );
+}
+
+#[test]
+fn agent_candidate_claim_rejects_any_changed_binding() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 9,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 1,
+        attempt: 1,
+    };
+    assert!(agent_candidate_claim_matches(
+        claim, "agent", "sandbox", "member", 7, "owner", "worktree"
+    ));
+    for (agent, sandbox, member, epoch, owner, worktree) in [
+        ("other", "sandbox", "member", 7, "owner", "worktree"),
+        ("agent", "other", "member", 7, "owner", "worktree"),
+        ("agent", "sandbox", "other", 7, "owner", "worktree"),
+        ("agent", "sandbox", "member", 6, "owner", "worktree"),
+        ("agent", "sandbox", "member", 8, "owner", "worktree"),
+        ("agent", "sandbox", "member", 7, "", "worktree"),
+        ("agent", "sandbox", "member", 7, "owner", ""),
+    ] {
+        assert!(!agent_candidate_claim_matches(claim, agent, sandbox, member, epoch, owner, worktree));
+    }
+    for changed in [
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("agent"),
+            ..claim
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::AgentSlot {
+                runtime: "runtime",
+                boot: "boot",
+                slot: "other",
+                fence: 9,
+            },
+            ..claim
+        },
+    ] {
+        assert!(!agent_candidate_claim_matches(
+            changed, "agent", "sandbox", "member", 7, "owner", "worktree"
+        ));
     }
 }
 
@@ -590,42 +1069,49 @@ fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
         boot: "new",
         home: "home",
     };
-    let source = ReviveFrom::RetainedRuntime {
-        runtime: "runtime",
-        boot: "old",
-        home: "home",
+    let source = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "old".into(),
+        home_identity: "home".into(),
+    };
+    let allocation = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(), claim: None, controller: None,
+    };
+    let agent = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(), boot_id: "old".into(), slot: "agent".into(),
+        authority_fence: 1,
     };
     let check = matches_revive_replacement;
     let revive = MajorOpKind::ReviveSandbox;
     let executing = OpExecPhase::Executing;
-    assert!(check(revive, executing, 2, source, replacement()));
+    assert!(check(revive, executing, 2, &source, replacement()));
     assert!(check(
         revive,
         executing,
         2,
-        ReviveFrom::Allocation,
+        &allocation,
         replacement()
     ));
     assert!(!check(
         revive,
         executing,
         2,
-        ReviveFrom::AgentSlot,
+        &agent,
         replacement()
     ));
-    assert!(!check(revive, executing, 0, source, replacement()));
+    assert!(!check(revive, executing, 0, &source, replacement()));
     assert!(!check(
         revive,
         OpExecPhase::FencingRollback,
         2,
-        source,
+        &source,
         replacement()
     ));
     assert!(!check(
         MajorOpKind::ProvisionSandbox,
         executing,
         2,
-        source,
+        &source,
         replacement()
     ));
     for denied in [
@@ -646,7 +1132,7 @@ fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
             ..replacement()
         },
     ] {
-        assert!(!check(revive, executing, 2, source, denied));
+        assert!(!check(revive, executing, 2, &source, denied));
     }
 }
 
@@ -885,15 +1371,64 @@ fn drain_labels_and_first_outcome_are_exact() {
     assert_eq!(drain_outcome_to_publish(&Some(Err("first")), Ok(())), None);
 }
 
+fn wire_owner() -> SandboxOwnerToken<'static> {
+    SandboxOwnerToken {
+        protocol: 1,
+        member: "manager",
+        epoch: 9,
+        sandbox: "sandbox",
+        generation: 2,
+        boot: "boot",
+        home: "home",
+    }
+}
+
+#[test]
+fn wire_owner_echo_checks_every_coordinate() {
+    let owner = wire_owner();
+    assert!(receiver_owner_echo_matches(owner, owner));
+    for different in [
+        SandboxOwnerToken {
+            protocol: 2,
+            ..owner
+        },
+        SandboxOwnerToken {
+            member: "elsewhere",
+            ..owner
+        },
+        SandboxOwnerToken { epoch: 8, ..owner },
+        SandboxOwnerToken {
+            sandbox: "other-sandbox",
+            ..owner
+        },
+        SandboxOwnerToken {
+            generation: 1,
+            ..owner
+        },
+        SandboxOwnerToken {
+            boot: "old-boot",
+            ..owner
+        },
+        SandboxOwnerToken {
+            home: "old-home",
+            ..owner
+        },
+    ] {
+        assert!(!receiver_owner_echo_matches(owner, different));
+    }
+}
+
 #[test]
 fn receiver_challenge_refuses_invalid_identity_before_deadline() {
+    let owner = wire_owner();
     let challenge = || ReceiverChallenge {
-        owner_matches: true,
-        nonce_present: true,
+        requested_owner: owner,
+        echoed_owner: owner,
+        nonce: "nonce",
         advertised_lease_ms: 1_000,
         required_lease_ms: 1_000,
-        local_window_live: true,
-        grant_covers_lease: true,
+        local_remaining_ns: Some(1),
+        grant_headroom_ns: 1,
     };
     assert_eq!(
         receiver_challenge_admission(challenge()),
@@ -901,19 +1436,29 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
     );
     assert_eq!(
         receiver_challenge_admission(ReceiverChallenge {
-            grant_covers_lease: false,
+            grant_headroom_ns: 0,
             ..challenge()
         }),
         ChallengeAdmission::GrantTooShort
     );
+    assert_eq!(
+        receiver_challenge_admission(ReceiverChallenge {
+            local_remaining_ns: None,
+            ..challenge()
+        }),
+        ChallengeAdmission::Admit
+    );
     for invalid in [
         ReceiverChallenge {
-            nonce_present: false,
-            grant_covers_lease: false,
+            nonce: "",
+            grant_headroom_ns: 0,
             ..challenge()
         },
         ReceiverChallenge {
-            owner_matches: false,
+            echoed_owner: SandboxOwnerToken {
+                boot: "old-boot",
+                ..owner
+            },
             ..challenge()
         },
         ReceiverChallenge {
@@ -921,7 +1466,7 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
             ..challenge()
         },
         ReceiverChallenge {
-            local_window_live: false,
+            local_remaining_ns: Some(0),
             ..challenge()
         },
     ] {
@@ -932,59 +1477,114 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
     }
 }
 
+fn takeover_test_allocation(claim: bool, controller: bool) -> QuiescenceTarget {
+    let provider = || ProviderObjectVersion {
+        uid: "object".into(),
+        resource_version: "17".into(),
+    };
+    QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(),
+        claim: claim.then(provider),
+        controller: controller.then(provider),
+    }
+}
+
+fn takeover_test_retained() -> QuiescenceTarget {
+    QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
+    }
+}
+
+fn takeover_test_agent() -> QuiescenceTarget {
+    QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "agent".into(),
+        authority_fence: 1,
+    }
+}
+
 #[test]
 fn takeover_reads_follow_operation_before_retained_fallback() {
     use MajorOpKind::{
         ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox, ReviveSandbox, UpdateSandboxImage,
     };
 
-    let cold = TakeoverTarget::Allocation {
-        claim_present: false,
-        controller_present: false,
-    };
+    let cold = takeover_test_allocation(false, false);
+    let claim = takeover_test_allocation(true, false);
+    let controller = takeover_test_allocation(false, true);
+    let both = takeover_test_allocation(true, true);
+    let retained = takeover_test_retained();
+    let slot = takeover_test_agent();
     for (operation, target, expected) in [
-        (
-            ReviveSandbox,
-            TakeoverTarget::RetainedRuntime,
-            TakeoverRead::Revive,
-        ),
-        (
-            ReviveSandbox,
-            TakeoverTarget::AgentSlot,
-            TakeoverRead::Revive,
-        ),
-        (
-            UpdateSandboxImage,
-            TakeoverTarget::RetainedRuntime,
-            TakeoverRead::Retained,
-        ),
-        (UpdateSandboxImage, cold, TakeoverRead::ImageUpdate),
-        (ProvisionSandbox, cold, TakeoverRead::ColdCreate),
-        (ClaimPreparedSandbox, cold, TakeoverRead::AllocatedCreate),
-        (
-            ProvisionSandbox,
-            TakeoverTarget::Allocation {
-                claim_present: false,
-                controller_present: true,
-            },
-            TakeoverRead::AllocatedCreate,
-        ),
-        (
-            ProvisionSandbox,
-            TakeoverTarget::Allocation {
-                claim_present: true,
-                controller_present: false,
-            },
-            TakeoverRead::AllocatedCreate,
-        ),
-        (CreateWorkspace, cold, TakeoverRead::NoReceiver),
-        (
-            ProvisionSandbox,
-            TakeoverTarget::AgentSlot,
-            TakeoverRead::NoReceiver,
-        ),
+        (ReviveSandbox, &retained, TakeoverRead::Revive),
+        (ReviveSandbox, &slot, TakeoverRead::Revive),
+        (UpdateSandboxImage, &retained, TakeoverRead::Retained),
+        (UpdateSandboxImage, &cold, TakeoverRead::ImageUpdate),
+        (ProvisionSandbox, &cold, TakeoverRead::ColdCreate),
+        (ClaimPreparedSandbox, &cold, TakeoverRead::AllocatedCreate),
+        (ProvisionSandbox, &controller, TakeoverRead::AllocatedCreate),
+        (ProvisionSandbox, &claim, TakeoverRead::AllocatedCreate),
+        (ProvisionSandbox, &both, TakeoverRead::AllocatedCreate),
+        (CreateWorkspace, &cold, TakeoverRead::NoReceiver),
+        (ProvisionSandbox, &slot, TakeoverRead::NoReceiver),
     ] {
         assert_eq!(takeover_read(operation, target), expected);
+    }
+}
+
+#[test]
+fn confirmed_operation_grant_requires_every_receiver_coordinate() {
+    use ReceiverIdentityEvidence::{Grant, Target};
+    let pinned = ReceiverTargetIdentity {
+        handle: "handle", sandbox: "sandbox", member: "member", epoch: 7,
+        generation: 13, boot: "boot", home: "home",
+    };
+    let grant = |target, write_fence| Grant { target, write_fence };
+    let matches = receiver_identity_evidence_matches;
+    assert!(matches(Target(pinned), Target(pinned)));
+    assert!(matches(grant(pinned, 11), grant(pinned, 11)));
+    assert!(!matches(grant(pinned, 11), grant(pinned, 12)));
+    assert!(!matches(grant(pinned, 11), Target(pinned)));
+    assert!(!matches(Target(pinned), grant(pinned, 11)));
+    let changes: &[fn(&mut ReceiverTargetIdentity<'_>)] = &[
+        |candidate| candidate.handle = "another handle",
+        |candidate| candidate.sandbox = "another sandbox",
+        |candidate| candidate.member = "another member",
+        |candidate| candidate.epoch = 8,
+        |candidate| candidate.generation = 14,
+        |candidate| candidate.boot = "another boot",
+        |candidate| candidate.home = "another home",
+    ];
+    for change in changes {
+        let mut candidate = pinned;
+        change(&mut candidate);
+        assert!(!matches(Target(pinned), Target(candidate)));
+        assert!(!matches(grant(pinned, 11), grant(candidate, 11)));
+    }
+}
+
+#[test]
+fn operation_grants_route_the_exact_target_and_generation() {
+    use MajorOpKind::{ClaimPreparedSandbox, ReviveSandbox, UpdateSandboxImage};
+    use OperationGrantRoute::*;
+
+    let retained = takeover_test_retained();
+    let allocation = takeover_test_allocation(true, false);
+    let slot = takeover_test_agent();
+
+    for (kind, target, observed, expected) in [
+        (ReviveSandbox, &retained, 2, CheckReviveReplacement),
+        (ReviveSandbox, &retained, 3, Refuse),
+        (UpdateSandboxImage, &retained, 3, CheckRetainedReceiver),
+        (UpdateSandboxImage, &allocation, 3, CheckImageGeneration),
+        (ClaimPreparedSandbox, &allocation, 2, Admit),
+        (ClaimPreparedSandbox, &allocation, 3, Refuse),
+        (ReviveSandbox, &slot, 2, Refuse),
+    ] {
+        assert_eq!(operation_grant_route(kind, target, 2, observed), expected);
     }
 }
 
@@ -1008,6 +1608,86 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
         receiver_operation_expiry(FencingRollback, 120, 100, 120),
         None
     );
+}
+
+#[test]
+fn undispatched_create_admits_only_unbound_provisioning() {
+    use MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
+
+    let present = || ProviderObjectVersion {
+        uid: "uid".into(),
+        resource_version: "9".into(),
+    };
+    for claim in [None, Some(present())] {
+        for controller in [None, Some(present())] {
+            let expected = claim.is_none() && controller.is_none();
+            let allocation = QuiescenceTarget::Allocation {
+                allocation_id: "sandbox".into(),
+                claim: claim.clone(),
+                controller,
+            };
+            assert_eq!(
+                undispatched_create_scope(Some(ProvisionSandbox), &allocation),
+                expected
+            );
+            assert!(!undispatched_create_scope(
+                Some(ClaimPreparedSandbox),
+                &allocation
+            ));
+            assert_eq!(undispatched_create_scope(None, &allocation), expected);
+        }
+    }
+    let retained = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
+    };
+    assert!(!undispatched_create_scope(
+        Some(ProvisionSandbox),
+        &retained
+    ));
+    assert!(!undispatched_create_scope(None, &retained));
+}
+
+#[test]
+fn active_grant_readback_pins_both_numbers() {
+    assert!(active_grant_numbers_match((3, 9), (3, 9)));
+    assert!(!active_grant_numbers_match((3, 8), (3, 9)));
+    assert!(!active_grant_numbers_match((4, 9), (3, 9)));
+    assert!(!active_grant_numbers_match((9, 3), (3, 9)));
+    assert!(active_grant_numbers_match((0, u64::MAX), (0, u64::MAX)));
+}
+
+#[test]
+fn active_image_update_needs_the_exact_binding_and_nonempty_boot() {
+    let original = RuntimeBinding {
+        boot_id: Some("legacy boot".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(3),
+        bound_at: "prior binding".into(),
+    };
+    assert!(active_image_update_source_matches(&original, &original));
+    for boot_id in [None, Some(String::new())] {
+        let missing = RuntimeBinding { boot_id, ..original.clone() };
+        assert!(!active_image_update_source_matches(&missing, &missing));
+    }
+    for changed in [
+        RuntimeBinding { bound_at: "later binding".into(), ..original.clone() },
+        RuntimeBinding { runtime_version: "another image".into(), ..original.clone() },
+    ] {
+        assert!(!active_image_update_source_matches(&changed, &original));
+    }
+}
+
+#[test]
+fn takeover_scope_requires_the_numbered_sandbox_and_exact_member() {
+    assert!(takeover_operation_scope(&OperationResource::Sandbox, 1, "m", "m"));
+    assert!(takeover_operation_scope(&OperationResource::Sandbox, u64::MAX, "m", "m"));
+    assert!(!takeover_operation_scope(&OperationResource::Sandbox, 0, "m", "m"));
+    assert!(!takeover_operation_scope(&OperationResource::Sandbox, 1, "m", "other"));
+    let agent = OperationResource::Agent("agent".into());
+    assert!(!takeover_operation_scope(&agent, 1, "m", "m"));
 }
 
 #[test]
@@ -1039,7 +1719,12 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
         epoch: 4,
         fence: 10,
     };
-    assert!(receiver_grant_matches("sandbox", pinned(), valid()));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
+        pinned(),
+        valid()
+    ));
     for changed in [
         ReceiverGrantObservation {
             fence: 9,
@@ -1066,14 +1751,36 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
             ..valid()
         },
     ] {
-        assert!(!receiver_grant_matches("sandbox", pinned(), changed));
+        assert!(!receiver_grant_matches(
+            "sandbox",
+            "member",
+            pinned(),
+            changed
+        ));
     }
-    assert!(!receiver_grant_matches("other", pinned(), valid()));
+    assert!(!receiver_grant_matches(
+        "other",
+        "member",
+        pinned(),
+        valid()
+    ));
 
     let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
-    assert!(receiver_grant_matches("sandbox", active(), valid()));
     assert!(receiver_grant_matches(
         "sandbox",
+        "member",
+        active(),
+        valid()
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        "other",
+        active(),
+        valid()
+    ));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 5,
@@ -1082,6 +1789,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 3,
@@ -1090,6 +1798,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             fence: 0,
@@ -1130,6 +1839,103 @@ fn provisioning_receiver_requires_the_pinned_readback() {
     foreign.op_fence = pin.op_fence;
     foreign.phase = OpExecPhase::FencingRollback;
     assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}
+
+#[test]
+fn startup_open_reply_requires_the_bound_slot_and_all_resources() {
+    let expected = StartupOpenResources {
+        agent_slot: "agent",
+        worktree_path: "tree",
+        branch: "branch",
+        base_commit: "base",
+        home: "home",
+    };
+    let accepts =
+        |slot: &str, key: &str, resources: &StartupOpenResources<'_>, conversation: &str| {
+            startup_open_reply_matches("open", slot, &expected, key, resources, conversation)
+        };
+    assert!(accepts("agent", "open", &expected, "conversation"));
+    assert!(!accepts("other", "open", &expected, "conversation"));
+    assert!(!accepts("agent", "other", &expected, "conversation"));
+    assert!(!accepts("agent", "open", &expected, "a\u{80}b"));
+
+    let wrong_slot = StartupOpenResources {
+        agent_slot: "other",
+        ..expected
+    };
+    assert!(!accepts("other", "open", &wrong_slot, "conversation"));
+    for observed in [
+        StartupOpenResources {
+            worktree_path: "other-tree",
+            ..expected
+        },
+        StartupOpenResources {
+            branch: "other-branch",
+            ..expected
+        },
+        StartupOpenResources {
+            base_commit: "other-base",
+            ..expected
+        },
+        StartupOpenResources {
+            home: "other-home",
+            ..expected
+        },
+    ] {
+        assert!(!accepts("agent", "open", &observed, "conversation"));
+    }
+}
+
+#[test]
+fn startup_open_request_requires_every_pinned_coordinate() {
+    let original = || StartupOpenIdentity {
+        key: "open",
+        agent_slot: "agent",
+        workspace: "workspace",
+        worktree: "tree",
+        base_commit: "base",
+    };
+    assert!(startup_open_request_matches(original(), original()));
+    for foreign in [
+        StartupOpenIdentity {
+            key: "other-open",
+            ..original()
+        },
+        StartupOpenIdentity {
+            agent_slot: "other-agent",
+            ..original()
+        },
+        StartupOpenIdentity {
+            workspace: "other-workspace",
+            ..original()
+        },
+        StartupOpenIdentity {
+            worktree: "other-tree",
+            ..original()
+        },
+        StartupOpenIdentity {
+            base_commit: "other-base",
+            ..original()
+        },
+    ] {
+        assert!(!startup_open_request_matches(original(), foreign));
+    }
+}
+
+#[test]
+fn startup_target_keeps_the_recorded_generation_and_boot() {
+    assert_eq!(
+        startup_runtime_target(Some(1), Some("boot")),
+        Some((1, "boot"))
+    );
+    assert_eq!(
+        startup_runtime_target(Some(u64::MAX), Some(" ")),
+        Some((u64::MAX, " "))
+    );
+    assert_eq!(startup_runtime_target(None, Some("boot")), None);
+    assert_eq!(startup_runtime_target(Some(0), Some("boot")), None);
+    assert_eq!(startup_runtime_target(Some(1), None), None);
+    assert_eq!(startup_runtime_target(Some(1), Some("")), None);
 }
 
 #[test]
@@ -1176,7 +1982,7 @@ fn cold_receiver_parent_rejects_a_changed_lease_or_parent() {
 #[test]
 fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
     assert!(allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1184,7 +1990,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1192,7 +1998,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         true
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1200,7 +2006,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "other",
         "allocation",
@@ -1208,13 +2014,25 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        false,
+        &OperationResource::Agent("agent".into()),
         "sandbox",
         "sandbox",
         "allocation",
         "allocation",
         false
     ));
+}
+
+#[test]
+fn allocated_home_requires_a_plain_or_paired_native_receipt() {
+    for pool in [false, true] {
+        for (claim, authority) in [(Some(3), None), (None, Some(9))] {
+            assert!(matches!(allocated_home_route(claim, authority, pool), AllocatedHomeRoute::Refuse));
+        }
+        assert!(matches!(allocated_home_route(Some(3), Some(9), pool), AllocatedHomeRoute::Native(3, 9)));
+    }
+    assert!(matches!(allocated_home_route::<u64, u64>(None, None, false), AllocatedHomeRoute::Plain));
+    assert!(matches!(allocated_home_route::<u64, u64>(None, None, true), AllocatedHomeRoute::Refuse));
 }
 
 #[test]
@@ -1643,20 +2461,22 @@ fn revive_dispatch_is_decoded_only_during_execution() {
 
 #[test]
 fn revive_dispatch_precedes_idle_allocation_reopen() {
-    for allocation in [false, true] {
+    let allocation = takeover_test_allocation(false, false);
+    let bound = takeover_test_allocation(true, true);
+    let retained = takeover_test_retained();
+    let slot = takeover_test_agent();
+    for (target, absent) in [
+        (&allocation, ReviveReceiverRead::IdleReopen),
+        (&bound, ReviveReceiverRead::IdleReopen),
+        (&retained, ReviveReceiverRead::NoReceiver),
+        (&slot, ReviveReceiverRead::NoReceiver),
+    ] {
         assert_eq!(
-            revive_receiver_read(Some(12), allocation),
+            revive_receiver_read(Some(12u64), target),
             ReviveReceiverRead::VerifyDispatch(12)
         );
+        assert_eq!(revive_receiver_read::<u64>(None, target), absent);
     }
-    assert_eq!(
-        revive_receiver_read::<u64>(None, true),
-        ReviveReceiverRead::IdleReopen
-    );
-    assert_eq!(
-        revive_receiver_read::<u64>(None, false),
-        ReviveReceiverRead::NoReceiver
-    );
 }
 
 #[test]
@@ -2003,31 +2823,23 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
 
 #[test]
 fn worker_unbound_create_rejects_claim_controller_and_expiry() {
-    let cold = TakeoverTarget::Allocation {
-        claim_present: false,
-        controller_present: false,
-    };
+    let cold = takeover_test_allocation(false, false);
     let provision = MajorOpKind::ProvisionSandbox;
-    assert!(worker_unbound_create_authorizes(provision, cold, 1));
-    assert!(!worker_unbound_create_authorizes(provision, cold, 0));
+    assert!(worker_unbound_create_authorizes(provision, &cold, 1));
+    assert!(!worker_unbound_create_authorizes(provision, &cold, 0));
     assert!(!worker_unbound_create_authorizes(
         MajorOpKind::ClaimPreparedSandbox,
-        cold,
+        &cold,
         1
     ));
     for target in [
-        TakeoverTarget::Allocation {
-            claim_present: true,
-            controller_present: false,
-        },
-        TakeoverTarget::Allocation {
-            claim_present: false,
-            controller_present: true,
-        },
-        TakeoverTarget::RetainedRuntime,
-        TakeoverTarget::AgentSlot,
+        takeover_test_allocation(true, false),
+        takeover_test_allocation(false, true),
+        takeover_test_allocation(true, true),
+        takeover_test_retained(),
+        takeover_test_agent(),
     ] {
-        assert!(!worker_unbound_create_authorizes(provision, target, 1));
+        assert!(!worker_unbound_create_authorizes(provision, &target, 1));
     }
 }
 
@@ -2136,4 +2948,127 @@ fn receiver_window_requires_positive_remaining_time() {
     assert!(!receiver_window_live(0));
     assert!(receiver_window_live(1));
     assert!(receiver_window_live(u128::MAX));
+}
+
+mod confirmation;
+mod custody;
+mod image_update_takeover;
+mod targets;
+
+#[test]
+fn workspace_receiver_route_is_exact_for_every_status() {
+    use cma_operation_runner::receiver::{workspace_receiver_route, WorkspaceReceiverRoute};
+    use SandboxStatus::{Active, Failed, Paused, Pausing, Provisioning, Retired, Retiring, Reviving, Rotating};
+    use WorkspaceReceiverRoute::{ActiveEpoch, ExecutingCreate, Refuse};
+
+    for (status, route) in [
+        (Active, ActiveEpoch),
+        (Provisioning, ExecutingCreate),
+        (Pausing, Refuse),
+        (Paused, Refuse),
+        (Reviving, Refuse),
+        (Rotating, Refuse),
+        (Retiring, Refuse),
+        (Failed, Refuse),
+        (Retired, Refuse),
+    ] {
+        assert_eq!(workspace_receiver_route(status), route);
+    }
+}
+
+#[test]
+fn renewing_send_keeps_a_reply_behind_renewal() {
+    use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
+
+    assert!(receiver_reply_can_publish(false));
+    assert!(!receiver_reply_can_publish(true));
+    assert_eq!(receiver_renewal_completion::<u64>(None, false), Stop);
+    assert_eq!(receiver_renewal_completion::<u64>(None, true), Stop);
+    assert_eq!(receiver_renewal_completion(Some(7), true), ReleaseReply);
+    assert_eq!(receiver_renewal_completion(Some(7), false), Reschedule(7));
+    assert_eq!(
+        receiver_renewal_completion(Some(u64::MAX), false),
+        Reschedule(u64::MAX)
+    );
+}
+
+#[test]
+fn a_refresh_needs_a_live_window_and_its_exact_grant() {
+    assert!(receiver_refresh_may_start(1, true));
+    assert!(!receiver_refresh_may_start(0, true));
+    assert!(!receiver_refresh_may_start(1, false));
+}
+
+#[test]
+fn a_grant_is_named_by_its_custody_and_its_target() {
+    let grant = ReceiverGrantObservation {
+        sandbox: "sandbox",
+        member: "member",
+        epoch: 5,
+        fence: 9,
+        generation: 1,
+        boot: "boot",
+        home: "home",
+    };
+    let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
+    let operation = |fence| ReceiverGrantCustody::Operation {
+        member: "member",
+        epoch: 5,
+        fence,
+    };
+    let names = |member, custody, target| {
+        receiver_grant_names_target("sandbox", member, custody, grant, target)
+    };
+    assert!(names("member", active(), true));
+    assert!(names("member", operation(9), true));
+    assert!(!names("member", active(), false));
+    assert!(!names("member", operation(9), false));
+    assert!(!names("foreign", active(), true));
+    assert!(!names("member", operation(8), true));
+}
+
+#[test]
+fn an_installed_receiver_keeps_its_owner_handle_and_placement() {
+    let owner = wire_owner();
+    let foreign = SandboxOwnerToken {
+        boot: "other",
+        ..owner
+    };
+    assert!(installed_receiver_may_renew(owner, owner, "pin", "pin", true));
+    assert!(!installed_receiver_may_renew(owner, foreign, "pin", "pin", true));
+    assert!(!installed_receiver_may_renew(owner, owner, "pin", "other", true));
+    assert!(!installed_receiver_may_renew(owner, owner, "pin", "pin", false));
+}
+
+#[test]
+fn a_claimed_receiver_needs_its_scope_a_valid_owner_and_a_handle() {
+    assert!(claimed_receiver_may_renew(true, true, "pin"));
+    assert!(!claimed_receiver_may_renew(false, true, "pin"));
+    assert!(!claimed_receiver_may_renew(true, false, "pin"));
+    assert!(!claimed_receiver_may_renew(true, true, ""));
+}
+
+#[test]
+fn a_send_needs_the_exact_handle_and_a_live_lease() {
+    assert!(receiver_send_is_admitted("pin", "pin", 1));
+    assert!(!receiver_send_is_admitted("pin", "other", 1));
+    assert!(!receiver_send_is_admitted("pin", "pin", 0));
+}
+
+#[test]
+fn a_cold_binding_needs_its_generation_and_a_valid_boot() {
+    assert!(cold_binding_names_receiver(7, 7, true));
+    assert!(!cold_binding_names_receiver(6, 7, true));
+    assert!(!cold_binding_names_receiver(8, 7, true));
+    assert!(!cold_binding_names_receiver(7, 7, false));
+}
+
+#[test]
+fn a_suspended_source_needs_its_binding_and_a_valid_receipt() {
+    assert!(replacement_source_matches(Some(true), false, None));
+    assert!(!replacement_source_matches(Some(false), true, Some(true)));
+    assert!(replacement_source_matches(None, true, Some(true)));
+    assert!(!replacement_source_matches(None, true, Some(false)));
+    assert!(!replacement_source_matches(None, true, None));
+    assert!(!replacement_source_matches(None, false, Some(true)));
 }

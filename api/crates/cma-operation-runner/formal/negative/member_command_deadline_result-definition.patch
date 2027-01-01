@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics_spec.rs
++++ b/src/agent_ownership/member_write_diagnostics_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn member_command_deadline_result(finished: bool, result: &str) -> bool {
+-    finished && result@ == "deadline"@
++    result@ == "deadline"@
+ }

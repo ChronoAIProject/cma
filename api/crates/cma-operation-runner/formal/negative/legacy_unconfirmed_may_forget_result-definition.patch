@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -192,3 +192,3 @@
+ ) -> bool {
+-    !result <==> (observed matches Some(owner) && owner_identity_result(retained, owner, true))
++    !result ==> (observed matches Some(owner) && owner_identity_result(retained, owner, true))
+ }

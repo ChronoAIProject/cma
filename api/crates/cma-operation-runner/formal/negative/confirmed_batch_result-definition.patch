@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules_spec.rs
++++ b/src/agent_ownership/store_renewal_rules_spec.rs
+@@ -55,1 +55,1 @@
+-    confirmed <==> found == proposed.len() && observed.len() == proposed.len()
++    confirmed ==> found == proposed.len() && observed.len() == proposed.len()

@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -978,1 +978,1 @@
+-    holds <==> remaining > 0 && granted
++    holds ==> remaining > 0 && granted

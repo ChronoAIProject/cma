@@ -1,0 +1,10 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -9,4 +9,5 @@
+     &&& (result is CheckLive <==> admitted && live is None)
+-    &&& (result is SkipExpired <==> admitted && live == Some(false))
+-    &&& (result is Renew <==> admitted && live == Some(true))
++    &&& (result is SkipExpired ==> admitted && live is Some)
++    &&& (admitted && live == Some(false) ==> result is SkipExpired)
++    &&& (result is Renew ==> admitted && live == Some(true))
+ }

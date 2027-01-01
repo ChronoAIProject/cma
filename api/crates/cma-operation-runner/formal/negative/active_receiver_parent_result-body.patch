@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -589,3 +589,3 @@
+ pub fn active_receiver_parent(status: SandboxStatus) -> bool {
+-    matches!(status, SandboxStatus::Active)
++    matches!(status, SandboxStatus::Paused)
+ }

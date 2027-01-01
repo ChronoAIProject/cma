@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -690,4 +690,4 @@
+     let paired = claim is Some && authority is Some;
+-    &&& (result is Plain <==> plain)
+-    &&& (result is Refuse <==> !plain && !paired)
++    &&& (plain ==> result is Plain)
++    &&& (result is Refuse ==> !plain && !paired)
+     &&& (result matches AllocatedHomeRoute::Native(pinned_claim, receipt_authority)

@@ -1,0 +1,7 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result.0 as u128) == whole % (1u128 << 64)
+-    &&& (result.1 as u128) == fraction
++    &&& result.1 as u128 <= fraction
+     &&& result.1 < 1_000_000_000

@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -28,1 +28,2 @@
+-    !intervention <==> failures < 10
++    &&& (failures < 10 ==> !intervention)
++    &&& (failures > 10 ==> intervention)

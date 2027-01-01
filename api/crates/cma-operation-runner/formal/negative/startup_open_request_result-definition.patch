@@ -1,0 +1,6 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -6,2 +6,2 @@
+     &&& (same_target && same_base ==> result)
+-    &&& (result ==> same_target && same_base)
++    &&& (result ==> same_target)

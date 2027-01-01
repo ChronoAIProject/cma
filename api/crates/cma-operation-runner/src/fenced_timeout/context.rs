@@ -21,8 +21,11 @@ include!("context_spec.rs");
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationResource {
     Sandbox,
-    /// A Workspace resource presented to the shared dispatcher.
-    Workspace(String),
+    /// Reserved for the shared RemoveWorkspace dispatcher.
+    #[non_exhaustive]
+    Workspace {
+        id: String,
+    },
     Agent(String),
 }
 
@@ -55,7 +58,7 @@ impl OperationContext {
     pub fn receiver_claim(&self) -> ReceiverClaim<'_> {
         let resource = match &self.resource {
             OperationResource::Sandbox => ReceiverResource::Sandbox,
-            OperationResource::Workspace(id) => ReceiverResource::Workspace(id.as_str()),
+            OperationResource::Workspace { id } => ReceiverResource::Workspace(id.as_str()),
             OperationResource::Agent(id) => ReceiverResource::Agent(id.as_str()),
         };
         let target = match &self.quiescence_target {
@@ -107,7 +110,7 @@ impl OperationContext {
     pub fn rollback_resource(&self) -> RollbackResource {
         match &self.resource {
             OperationResource::Sandbox => RollbackResource::Sandbox,
-            OperationResource::Workspace(_) => RollbackResource::Workspace,
+            OperationResource::Workspace { .. } => RollbackResource::Workspace,
             OperationResource::Agent(_) => RollbackResource::Agent,
         }
     }
@@ -119,7 +122,8 @@ impl OperationContext {
     pub fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),
-            OperationResource::Workspace(id) | OperationResource::Agent(id) => id.as_str(),
+            OperationResource::Workspace { id } => id.as_str(),
+            OperationResource::Agent(id) => id.as_str(),
         }
     }
 
@@ -202,5 +206,62 @@ pub fn projected_provider_object(version: &Option<ProviderObjectVersion>) -> Opt
     match version {
         None => None,
         Some(record) => Some(record.identity()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    #[test]
+    fn workspace_context_preserves_identity_and_rejects_an_agent_renewal() {
+        let context = OperationContext {
+            sandbox_id: SandboxId("sandbox".into()),
+            resource: OperationResource::Workspace {
+                id: "same-child-id".into(),
+            },
+            lease: ActiveOpLease::successor(
+                None,
+                "remove".into(),
+                MajorOpKind::RemoveWorkspace,
+                "worker".into(),
+                100,
+            )
+            .unwrap(),
+            owner_epoch: 3,
+            runtime_generation: 5,
+            attempt: 7,
+            quiescence_target: QuiescenceTarget::RetainedRuntime {
+                runtime_id: "runtime".into(),
+                boot_id: "boot".into(),
+                home_identity: "home".into(),
+            },
+        };
+        assert_eq!(context.resource_id(), "same-child-id");
+        assert_eq!(context.rollback_resource(), RollbackResource::Workspace);
+        assert!(matches!(
+            context.receiver_claim().resource,
+            ReceiverResource::Workspace("same-child-id")
+        ));
+        let agent = OperationContext {
+            resource: OperationResource::Agent("same-child-id".into()),
+            ..context.clone()
+        };
+        assert!(!agent.renews_receiver_operation(&context));
+        assert!(!crate::receiver::takeover_operation_scope(
+            &context.resource,
+            1,
+            "m",
+            "m"
+        ));
+        assert!(!crate::receiver::allocated_receiver_home_matches(
+            &context.resource,
+            "sandbox",
+            "sandbox",
+            "allocation",
+            "allocation",
+            false,
+        ));
     }
 }

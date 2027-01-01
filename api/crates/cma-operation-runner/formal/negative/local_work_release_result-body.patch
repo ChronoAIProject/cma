@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -69,3 +69,3 @@
+ pub fn local_work_release(count: usize) -> Option<usize> {
+-    count.checked_sub(1)
++    count.checked_sub(2)
+ }

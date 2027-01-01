@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/owner_observation_spec.rs
++++ b/src/agent_ownership/owner_observation_spec.rs
+@@ -9,1 +9,1 @@
+-    &&& (text.names_one_owner <==> batch_owners is None)
++    &&& (text.names_one_owner ==> batch_owners is None)

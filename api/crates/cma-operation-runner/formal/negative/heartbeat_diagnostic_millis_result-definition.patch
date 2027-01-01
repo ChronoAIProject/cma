@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/heartbeat_diagnostics_spec.rs
++++ b/src/agent_ownership/heartbeat_diagnostics_spec.rs
+@@ -3,3 +3,4 @@
+ pub open spec fn heartbeat_diagnostic_millis_result(millis: u128, result: u64) -> bool {
+-    (result as u128) == millis % (1u128 << 64)
++    &&& (millis <= u64::MAX as u128 ==> result as u128 == millis)
++    &&& (millis > u64::MAX as u128 ==> (result as u128) <= millis)
+ }

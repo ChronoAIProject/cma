@@ -1,7 +1,76 @@
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
+use cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub open spec fn active_receiver_parent_result(status: SandboxStatus, result: bool) -> bool {
+    result <==> status is Active
+}
+
+pub open spec fn workspace_receiver_route_result(status: SandboxStatus, result: WorkspaceReceiverRoute) -> bool {
+    &&& (result is ActiveEpoch <==> status is Active)
+    &&& (result is ExecutingCreate <==> status is Provisioning)
+    &&& (result is Refuse <==> !(status is Active || status is Provisioning))
+}
+
+pub open spec fn cold_native_handle_bytes(name: Seq<u8>, uid: Seq<u8>) -> Seq<u8> {
+    (b"agent-sandbox:")@ + name + seq![58u8] + uid
+}
+
+pub open spec fn cold_native_handle_prefix(runtime: Seq<u8>, name: Seq<u8>, uid: Seq<u8>, end: int) -> bool {
+    forall |index: int| 0 <= index < end ==>
+        #[trigger] runtime[index] == cold_native_handle_bytes(name, uid)[index]
+}
+
+pub open spec fn cold_native_handle_result(runtime: &[u8], name: &[u8], uid: &[u8], result: bool) -> bool {
+    result <==> runtime@ =~= cold_native_handle_bytes(name@, uid@)
+}
+
+pub open spec fn takeover_operation_scope_result(
+    resource: &OperationResource,
+    epoch: u64,
+    member: &str,
+    scope_member: &str,
+    read: bool,
+) -> bool {
+    read <==> (*resource is Sandbox && epoch > 0 && member@ == scope_member@)
+}
+
+pub open spec fn active_image_update_source_result(
+    observed: &RuntimeBinding,
+    original: &RuntimeBinding,
+    eligible: bool,
+) -> bool {
+    eligible <==> (exact_runtime_binding_fields(observed) == exact_runtime_binding_fields(original)
+        && (&observed.boot_id matches Some(boot) && boot@.len() != 0))
+}
+
+pub open spec fn undispatched_create_scope_result(
+    store_kind: Option<MajorOpKind>,
+    target: &QuiescenceTarget,
+    read: bool,
+) -> bool {
+    let unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    read <==> unbound && (store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox)
+}
+
+pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
+    matches <==> observed == pinned
+}
+
+pub open spec fn retained_sandbox_receiver_result(
+    resource: ReceiverResource<'_>,
+    target: ReceiverQuiescence<'_>,
+    result: Option<ReceiverIdentity<'_>>,
+) -> bool {
+    &&& (result is Some <==> resource is Sandbox
+        && (target matches ReceiverQuiescence::RetainedRuntime(identity)
+            && identity.runtime@.len() > 0))
+    &&& (result matches Some(returned)
+        ==> target matches ReceiverQuiescence::RetainedRuntime(identity) && returned == identity)
+}
 
 pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<SandboxStatus>) -> bool {
     match status {
@@ -14,6 +83,123 @@ pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<
             || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent,
         _ => false,
     }
+}
+
+pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStatus, result: bool) -> bool {
+    result <==> ((status is Starting && kind is StartAgent)
+        || (status is Stopping && kind is StopAgent)
+        || (status is Restarting && kind is RestartAgent)
+        || (status is Deleting && kind is DeleteAgent))
+}
+
+pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
+    let previous = match recorded {
+        None => 0int,
+        Some(generation) => generation as int,
+    };
+    &&& (result is None <==> previous == u64::MAX as int)
+    &&& (result matches Some(generation) ==> generation as int == previous + 1)
+}
+
+pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool {
+    let text = value@;
+    let bounded = 1 <= value.spec_bytes().len() <= 512;
+    let unpadded = text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace());
+    let no_controls = forall |index: int| 0 <= index < text.len() ==> {
+        let scalar = (#[trigger] text[index]) as u32;
+        32 <= scalar && (scalar < 127 || 160 <= scalar)
+    };
+    &&& (bounded && unpadded && no_controls ==> result)
+    &&& (result ==> bounded && unpadded && no_controls)
+}
+
+pub open spec fn startup_receiver_owner_result(
+    owner: OwnerIdentity<'_>, agent: &str, claim_epoch: Option<u64>, result: bool,
+) -> bool {
+    let recorded = Some(owner.epoch);
+    &&& ((agent@, claim_epoch) == (owner.agent_id@, recorded) ==> result)
+    &&& (result ==> agent@ == owner.agent_id@ && claim_epoch == recorded)
+}
+
+pub open spec fn startup_reconnect_conversation_result(
+    expected: &str, received: Option<&str>, result: bool,
+) -> bool {
+    &&& (received is Some && received->Some_0@ == expected@ ==> result)
+    &&& (result ==> received is Some && received->Some_0@ == expected@)
+}
+
+pub open spec fn startup_open_request_result(
+    expected: &StartupOpenIdentity<'_>, submitted: &StartupOpenIdentity<'_>, result: bool,
+) -> bool {
+    let same_target = (submitted.key@, submitted.agent_slot@, submitted.workspace@, submitted.worktree@)
+        == (expected.key@, expected.agent_slot@, expected.workspace@, expected.worktree@);
+    let same_base = submitted.base_commit@ == expected.base_commit@;
+    &&& (same_target && same_base ==> result)
+    &&& (result ==> same_target && same_base)
+}
+
+pub open spec fn startup_open_reply_result(
+    expected_key: &str, bound_slot: &str, expected: &StartupOpenResources<'_>,
+    reply_key: &str, observed: &StartupOpenResources<'_>, conversation_id: &str, result: bool,
+) -> bool {
+    let target = (reply_key@, observed.agent_slot@, observed.worktree_path@, observed.branch@, observed.base_commit@)
+        == (expected_key@, expected.agent_slot@, expected.worktree_path@, expected.branch@, expected.base_commit@)
+        && observed.agent_slot@ == bound_slot@;
+    let valid_id = open_conversation_id_result(conversation_id, true);
+    let same_home = observed.home@ == expected.home@;
+    &&& (target && valid_id && same_home ==> result)
+    &&& (result ==> target && valid_id && same_home)
+}
+
+pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<'_>, result: bool) -> bool {
+    &&& (lease.phase is Executing && lease.origin < lease.fence ==> result)
+    &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)
+}
+
+pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, result: bool) -> bool {
+    &&& (lease.origin < lease.fence ==> result)
+    &&& (result ==> lease.origin < lease.fence)
+}
+
+pub open spec fn startup_provenance_result(
+    claim: ReceiverClaim<'_>, workspace: &str, home: &str,
+    observed: StartupProvenance<'_>, authority: u64, accepted: bool,
+) -> bool {
+    let receiver = claim.target matches ReceiverQuiescence::AgentSlot { boot, .. }
+        && (observed.sandbox@, observed.generation, observed.boot@, observed.home@)
+            == (claim.sandbox@, claim.generation, boot@, home@)
+        && home@.len() > 0;
+    let parent = observed.workspace is Some && observed.workspace->Some_0@ == workspace@;
+    let origin = 0 < observed.origin <= authority
+        && cma_sandbox_domain::lease::lease_origin_rule(claim.lease, observed.origin);
+    &&& (receiver && parent && origin ==> accepted)
+    &&& (accepted ==> receiver && parent && origin)
+}
+
+pub open spec fn startup_purge_fence_result(pinned: u64, reserved: u64, accepted: bool) -> bool {
+    &&& (pinned < reserved ==> accepted)
+    &&& (accepted ==> pinned < reserved)
+}
+
+pub open spec fn startup_retained_checkout_result<T>(
+    key: &str, observed: (&str, &str), pin: Option<T>, result: Option<T>,
+) -> bool {
+    let matching_report = observed.0@ == key@ && observed.1@.len() > 0;
+    &&& (matching_report && pin is Some ==> result is Some)
+    &&& (result is Some ==> matching_report && result == pin)
+}
+
+pub open spec fn agent_candidate_claim_result(
+    claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
+    owner_epoch: u64, owner: &str, worktree: &str, result: bool,
+) -> bool {
+    let identity = claimed.sandbox@ == sandbox@
+        && lease_facts(claimed.lease).4 == member@
+        && (claimed.resource matches ReceiverResource::Agent(id) && id@ == agent@)
+        && (claimed.target matches ReceiverQuiescence::AgentSlot { slot, .. } && slot@ == agent@)
+        && owner@.len() > 0 && worktree@.len() > 0;
+    &&& (identity && claimed.epoch == owner_epoch ==> result)
+    &&& (result ==> identity && claimed.epoch == owner_epoch)
 }
 
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,
@@ -297,10 +483,10 @@ pub open spec fn worker_receiver_authority_result(operation: MajorOpKind,
     result <==> remaining >= 1 && (operation is PauseSandbox ==> retained_matches)
 }
 
-pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
+pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: &QuiescenceTarget,
     remaining: u128, admitted: bool) -> bool {
-    admitted <==> remaining > 0 && (operation, target) == (MajorOpKind::ProvisionSandbox,
-        TakeoverTarget::Allocation { claim_present: false, controller_present: false })
+    admitted <==> remaining > 0 && operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. }
 }
 
 pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
@@ -353,12 +539,12 @@ pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> 
     read <==> phase is Executing
 }
 
-pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, allocation: bool,
+pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, target: &QuiescenceTarget,
     plan: ReviveReceiverRead<D>) -> bool {
     match plan {
         ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
-        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
-        ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,
+        ReviveReceiverRead::IdleReopen => dispatch is None && target is Allocation,
+        ReviveReceiverRead::NoReceiver => dispatch is None && !(target is Allocation),
     }
 }
 
@@ -503,10 +689,34 @@ pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Opti
     (result ==> eligible && same) && (eligible && same ==> result)
 }
 
-pub open spec fn allocated_receiver_home_result(sandbox_operation: bool, parent: &str, expected_parent: &str,
+pub open spec fn allocated_receiver_home_result(resource: &OperationResource, parent: &str, expected_parent: &str,
     allocation: &str, expected_allocation: &str, controller_present: bool, result: bool) -> bool {
-    result <==> (parent@, allocation@, sandbox_operation, controller_present)
-        == (expected_parent@, expected_allocation@, true, false)
+    result <==> (*resource is Sandbox && !controller_present
+        && (parent@, allocation@) == (expected_parent@, expected_allocation@))
+}
+
+pub open spec fn allocated_home_route_result<Claim, Authority>(
+    claim: Option<Claim>,
+    authority: Option<Authority>,
+    pool_present: bool,
+    result: AllocatedHomeRoute<Claim, Authority>,
+) -> bool {
+    let plain = claim is None && authority is None && !pool_present;
+    let paired = claim is Some && authority is Some;
+    &&& (result is Plain <==> plain)
+    &&& (result is Refuse <==> !plain && !paired)
+    &&& (result matches AllocatedHomeRoute::Native(pinned_claim, receipt_authority)
+        ==> (claim, authority) == (Some(pinned_claim), Some(receipt_authority)))
+}
+
+pub open spec fn startup_runtime_target_result(generation: Option<u64>, boot: Option<&str>,
+    result: Option<(u64, &str)>) -> bool {
+    match result {
+        Some((number, identity)) => generation == Some(number) && number > 0
+            && boot == Some(identity) && identity@.len() > 0,
+        None => generation is None || generation == Some(0u64)
+            || boot is None || boot->Some_0@.len() == 0,
+    }
 }
 
 pub open spec fn receiver_runtime_binding_result(generation: Option<u64>, boot: Option<&str>, runtime: &str,
@@ -532,14 +742,15 @@ pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLea
         == (observed_parent@, actual.0, actual.1, actual.2, actual.7, actual.4)
 }
 
-pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
+pub open spec fn receiver_grant_matches_result(sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
     let pinned = match custody {
         ReceiverGrantCustody::Operation { member, epoch, fence } =>
             (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
         ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,
     };
-    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+    result <==> pinned && (grant.sandbox@, grant.member@) == (sandbox@, scope_member@)
+        && grant.epoch > 0 && grant.generation > 0
         && grant.boot@.len() > 0 && grant.home@.len() > 0
 }
 
@@ -553,45 +764,93 @@ pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_unti
     }
 }
 
+pub open spec fn receiver_target_frame(target: ReceiverTargetIdentity<'_>) -> (Seq<char>, Seq<char>, Seq<char>, u64, u64, Seq<char>, Seq<char>) {
+    (target.handle@, target.sandbox@, target.member@, target.epoch, target.generation, target.boot@, target.home@)
+}
+
+pub open spec fn receiver_identity_evidence_result(
+    pinned: ReceiverIdentityEvidence<'_>, readback: ReceiverIdentityEvidence<'_>, same: bool,
+) -> bool {
+    match (pinned, readback) {
+        (ReceiverIdentityEvidence::Target(expected), ReceiverIdentityEvidence::Target(actual)) =>
+            same <==> receiver_target_frame(expected) == receiver_target_frame(actual),
+        (ReceiverIdentityEvidence::Grant { target: expected, write_fence },
+         ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence }) =>
+            same <==> (receiver_target_frame(expected), write_fence) == (receiver_target_frame(actual), observed_fence),
+        _ => !same,
+    }
+}
+
+pub open spec fn operation_grant_route_result(
+    kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64, result: OperationGrantRoute,
+) -> bool {
+    let replacement = kind is ReviveSandbox && target is RetainedRuntime;
+    let retained = target is RetainedRuntime && !replacement;
+    let image = kind is UpdateSandboxImage && target is Allocation;
+    let allocation = target is Allocation && !image;
+    (result is CheckReviveReplacement <==> replacement && observed == admitted)
+        && (result is CheckRetainedReceiver <==> retained)
+        && (result is CheckImageGeneration <==> image)
+        && (result is Admit <==> allocation && observed == admitted)
+        && (result is Refuse <==> target is AgentSlot || ((replacement || allocation) && observed != admitted))
+}
+
 pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms: i64, result: Option<u64>) -> bool {
     let remaining = expires_at_ms as int - server_now_ms as int;
     (result is Some <==> 0 <= remaining <= i64::MAX)
         && (result is Some ==> result->Some_0 as int == remaining)
 }
 
-pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
-    let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+pub open spec fn cold_receiver_read_result<T>(cold: Option<Option<T>>, result: ColdReceiverRead<T>) -> bool {
+    (result is ReadAllocation <==> cold is None)
+        && (result matches ColdReceiverRead::Observed(target) ==> cold == Some(target))
+}
+
+pub open spec fn takeover_read_result(operation: MajorOpKind, target: &QuiescenceTarget, result: TakeoverRead) -> bool {
+    let cold_create = operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
     let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
     (result is Revive <==> operation is ReviveSandbox)
         && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
-        && (result is ColdCreate <==> cold && operation is ProvisionSandbox)
-        && (result is AllocatedCreate <==> target is Allocation && create && !(cold && operation is ProvisionSandbox))
+        && (result is ColdCreate <==> cold_create)
+        && (result is AllocatedCreate <==> target is Allocation && create && !cold_create)
         && (result is ImageUpdate <==> target is Allocation && operation is UpdateSandboxImage)
         && (result is NoReceiver <==> !(operation is ReviveSandbox) && !(target is RetainedRuntime)
             && !(target is Allocation && (create || operation is UpdateSandboxImage)))
 }
 
-pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
-    let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
+pub open spec fn receiver_wire_owner_coordinates(owner: SandboxOwnerToken<'_>) -> (u32, Seq<char>, u64, Seq<char>, u64, Seq<char>, Seq<char>) {
+    (owner.protocol, owner.member@, owner.epoch, owner.sandbox@, owner.generation, owner.boot@, owner.home@)
+}
+
+pub open spec fn receiver_owner_echo_result(
+    requested: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>, same: bool,
+) -> bool {
+    same <==> receiver_wire_owner_coordinates(requested) == receiver_wire_owner_coordinates(echoed)
+}
+
+pub open spec fn receiver_challenge_result(observed: ReceiverChallenge<'_>, result: ChallengeAdmission) -> bool {
+    let valid = receiver_wire_owner_coordinates(observed.requested_owner) == receiver_wire_owner_coordinates(observed.echoed_owner)
+        && observed.nonce@.len() > 0 && observed.local_remaining_ns != Some(0)
         && observed.advertised_lease_ms == observed.required_lease_ms;
     match result {
         ChallengeAdmission::InvalidChallenge => !valid,
-        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
-        ChallengeAdmission::Admit => valid && observed.grant_covers_lease,
+        ChallengeAdmission::GrantTooShort => valid && observed.grant_headroom_ns == 0,
+        ChallengeAdmission::Admit => valid && observed.grant_headroom_ns > 0,
     }
 }
 
 pub open spec fn revive_replacement_result(
     kind: MajorOpKind, phase: OpExecPhase, generation: u64,
-    source: ReviveFrom<'_>, replacement: ReceiverIdentity<'_>, accepted: bool,
+    source: &QuiescenceTarget, replacement: ReceiverIdentity<'_>, accepted: bool,
 ) -> bool {
     let valid_identity = replacement.runtime@.len() > 0 && replacement.boot@.len() > 0
         && replacement.home@.len() > 0;
     let addressable = match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
-            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity } =>
+            (replacement.runtime@, replacement.home@) == (runtime_id@, home_identity@) && replacement.boot@ != boot_id@,
+        QuiescenceTarget::AgentSlot { .. } => false,
     };
     accepted <==> addressable && valid_identity && generation > 0
         && kind is ReviveSandbox && phase is Executing
@@ -610,6 +869,25 @@ pub open spec fn image_update_generation_result(phase: OpExecPhase, target: u64,
     let expected = target + shift;
     (result is Some <==> expected <= u64::MAX)
         && (result is Some ==> result->Some_0 == expected)
+}
+
+pub open spec fn image_update_replacement_ids_result(
+    expected: (&str, &str),
+    observed: (&str, &str),
+    result: bool,
+) -> bool {
+    result <==> (expected.0@, expected.1@) == (observed.0@, observed.1@)
+}
+
+pub open spec fn image_update_replacement_receipt_result(
+    home: (&str, &str),
+    prior_boot: Option<&str>,
+    boot: &str,
+    generation: (u64, u64),
+    result: bool,
+) -> bool {
+    result <==> (home.0@, generation.0) == (home.1@, generation.1)
+        && !(prior_boot matches Some(previous) && previous@ == boot@)
 }
 
 pub open spec fn image_update_grant_generation_result(
@@ -692,6 +970,48 @@ pub open spec fn drain_label_result(cause: DrainCause, result: &str) -> bool {
 
 pub open spec fn drain_publish_result<T>(retained: &Option<T>, proposed: T, publish: Option<T>) -> bool {
     (publish is Some <==> retained is None) && (publish is Some ==> publish->Some_0 == proposed)
+}
+
+pub open spec fn receiver_refresh_start_result(
+    remaining: u128, granted: bool, holds: bool,
+) -> bool {
+    holds <==> remaining > 0 && granted
+}
+
+pub open spec fn receiver_grant_target_result(
+    sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>, target: bool, holds: bool,
+) -> bool {
+    holds <==> receiver_grant_matches_result(sandbox, scope_member, custody, grant, true) && target
+}
+
+pub open spec fn installed_receiver_renewal_result(
+    owner: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>, pinned: &str, requested: &str, placed: bool, holds: bool,
+) -> bool {
+    holds <==> receiver_wire_owner_coordinates(owner) == receiver_wire_owner_coordinates(echoed) && pinned@ == requested@ && placed
+}
+
+pub open spec fn claimed_receiver_renewal_result(
+    scoped: bool, valid_owner: bool, handle: &str, holds: bool,
+) -> bool {
+    holds <==> scoped && valid_owner && handle@.len() > 0
+}
+
+pub open spec fn receiver_send_admission_result(
+    pinned: &str, requested: &str, remaining: u128, holds: bool,
+) -> bool {
+    holds <==> pinned@ == requested@ && remaining > 0
+}
+
+pub open spec fn cold_receiver_binding_result(
+    generation: u64, anchor: u64, valid_boot: bool, holds: bool,
+) -> bool {
+    holds <==> generation == anchor && valid_boot
+}
+
+pub open spec fn replacement_source_result(
+    active: Option<bool>, suspended: bool, recovery: Option<bool>, holds: bool,
+) -> bool {
+    holds <==> match active { Some(same) => same, None => suspended && recovery == Some(true) }
 }
 
 }

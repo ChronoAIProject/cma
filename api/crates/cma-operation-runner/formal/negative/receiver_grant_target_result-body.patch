@@ -1,0 +1,5 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -2294,1 +2294,1 @@
+-    receiver_grant_matches(sandbox, scope_member, custody, grant) && target
++    receiver_grant_matches(sandbox, scope_member, custody, grant)

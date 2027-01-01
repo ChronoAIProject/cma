@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules.rs
++++ b/src/agent_ownership/acquire_rules.rs
+@@ -136,1 +136,1 @@
+-    } else if held {
++    } else if !held {

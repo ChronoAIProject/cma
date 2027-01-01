@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -228,3 +228,3 @@
+     match receiver {
+-        Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
++        Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch.saturating_sub(1)),
+         _ => None,
