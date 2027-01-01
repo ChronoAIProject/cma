@@ -4,7 +4,6 @@
 //! Hosted implementations transport those requests to a runtime supervisor;
 //! agent-specific filesystem and launch conventions remain in their own module.
 
-mod adapter;
 use cma_runtime_wire::agent;
 pub use agent_process_identity::AgentProcessAction;
 use cma_runtime_wire::agent_process_identity;
@@ -251,7 +250,7 @@ pub mod wire {
     }
 }
 
-pub use adapter::SandboxAdapter;
+pub use cma_sandbox_contract::adapter::SandboxAdapter;
 pub use agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
     AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,

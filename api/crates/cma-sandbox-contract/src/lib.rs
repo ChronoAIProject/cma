@@ -10,6 +10,7 @@ use cma_runtime_wire::{
 pub mod agent_sandbox {
     pub mod model_pod_binding;
 }
+pub mod adapter;
 pub mod agent_provider;
 pub mod assigned_home;
 pub mod binding_diagnostics;

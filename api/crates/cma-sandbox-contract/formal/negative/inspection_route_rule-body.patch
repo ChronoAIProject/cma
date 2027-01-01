@@ -1,0 +1,11 @@
+--- a/src/adapter/default_rules.rs
++++ b/src/adapter/default_rules.rs
+@@ -60,7 +60,7 @@
+     if observed_handle != request_handle
+         || observed_scope.0 != request_scope.0
+         || observed_scope.1 != request_scope.1
+-        || !is_running(state)
++        || is_running(state)
+     {
+         return InspectionRoute::Refuse;
+     }

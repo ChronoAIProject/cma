@@ -1,52 +1,10 @@
 //! Optional exact finality for an owner-admitted whole-runtime retirement.
-use crate::{Result, RuntimeAdoptionRequest};
 
 pub use cma_sandbox_contract::runtime_retirement::{
     RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence,
 };
 
-#[async_trait::async_trait]
-pub trait RuntimeRetirement: Send + Sync {
-    /// Observe a valid challenge or three consecutive failures on an unchanged owned Pod.
-    /// This probe grants no authority to confirm or renew a runtime lease.
-    async fn probe_retirement_receiver(
-        &self,
-        _request: &RuntimeAdoptionRequest,
-        _owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<RetirementReceiverProbe> {
-        Ok(RetirementReceiverProbe::Inconclusive)
-    }
-
-    /// Repeat one ownership challenge without confirming or renewing it.
-    /// A correlated failure for the exact native receiver returns true.
-    async fn challenge_retirement_receiver(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        receiver: &crate::receiver_failure::RetirementReceiver,
-    ) -> Result<bool>;
-
-    /// Validate the original request/home, then perform ordinary fenced deletion.
-    /// A missing control endpoint never proves that the original processes stopped.
-    async fn retire_unreachable(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        receiver: &RetirementPod,
-    ) -> Result<()>;
-
-    /// Suspend the original runtime and prove no Pods retain its owner UID.
-    async fn suspend_for_retirement(&self, request: &RuntimeAdoptionRequest) -> Result<()>;
-
-    /// Delete the original runtime only after its suspended mode and Pod absence are proved.
-    async fn retire_suspended(&self, request: &RuntimeAdoptionRequest) -> Result<()>;
-
-    /// Fresh read-only proof that the original runtime, processes and claims are absent.
-    /// Call after capturing the observation boundary, even after successful deletion.
-    async fn verify_retired(&self, request: &RuntimeAdoptionRequest) -> Result<()>;
-
-    /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
-    /// for `handle` without deleting the remote runtime or mutating its binding state.
-    async fn release_idle_transport(&self, _handle: &crate::RuntimeHandle) {}
-}
+pub use cma_sandbox_contract::runtime_retirement::RuntimeRetirement;
 
 #[cfg(test)]
 mod tests {

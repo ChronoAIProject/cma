@@ -1,0 +1,11 @@
+--- a/src/adapter/default_rules.rs
++++ b/src/adapter/default_rules.rs
+@@ -19,7 +19,7 @@
+ // Rule — Refuse funded creation first, then distinguish zero, initial and later generations.
+ #[cfg_attr(verus_keep_ghost, verus_spec(route => ensures provision_route_rule(funded, generation, route)))]
+ pub fn provision_route(funded: bool, generation: u64) -> ProvisionRoute {
+-    if funded {
++    if !funded {
+         ProvisionRoute::Funded
+     } else {
+         match generation {

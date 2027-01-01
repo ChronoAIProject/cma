@@ -1,0 +1,11 @@
+--- a/src/adapter/default_rules_spec.rs
++++ b/src/adapter/default_rules_spec.rs
+@@ -17,7 +17,7 @@
+ }
+ 
+ pub open spec fn retained_context_rule(sequence: u64, admitted: bool) -> bool {
+-    admitted <==> sequence > 0
++    sequence == 0 || admitted
+ }
+ 
+ 

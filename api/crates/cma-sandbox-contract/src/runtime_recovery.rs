@@ -1,3 +1,8 @@
+use cma_runtime_wire::{runtime::RuntimeHandle, runtime_status::RuntimeStatusRequest};
+use crate::{
+    adapter::{RuntimeAdoptionRequest, RuntimeObservation, RuntimeTransitionPermit, SandboxAdapterTypes},
+    error::{AdapterError, Result},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,4 +57,90 @@ pub struct NonexecutingRecoveryVerification<Adoption> {
     pub source: Adoption,
     pub provider_plan: serde_json::Value,
     pub provider_plan_sha256: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeRecoveryInspectionError {
+    #[error("original runtime recovery evidence is incomplete or changed")]
+    Refused,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
+impl From<RuntimeRecoveryInspectionError> for AdapterError {
+    fn from(error: RuntimeRecoveryInspectionError) -> Self {
+        match error {
+            RuntimeRecoveryInspectionError::Refused => Self::Rejected(error.to_string()),
+            RuntimeRecoveryInspectionError::Adapter(error) => error,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
+    /// Read-only exact provider observation for one persisted runtime handle
+    /// using a named provider GET without issuing any fleet inventory LIST.
+    async fn observe_runtime(&self, _handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        Err(AdapterError::Unsupported(
+            "exact runtime observation is unavailable".into(),
+        ))
+    }
+
+    /// Read-only proof for reopening already restored, idle conversations.
+    /// Requires complete settled history and no Agent/unowned process. This
+    /// grants no authority to stop a process or suspend the retained runtime.
+    async fn inspect_idle_reopen(
+        &self,
+        _request: &RuntimeRecoveryInspectionRequest<RuntimeHandle, RuntimeStatusRequest>,
+    ) -> Result<RuntimeRecoveryInspection> {
+        Err(AdapterError::Unsupported(
+            "idle conversation reopening proof is unavailable".into(),
+        ))
+    }
+
+    /// Read-only provider proof for the complete, empty-Agent case. Callers must
+    /// establish that scope transactionally; this method grants no mutation authority.
+    async fn inspect_nonexecuting_recovery(
+        &self,
+        _request: &RuntimeAdoptionRequest<F>,
+    ) -> Result<Option<RuntimeRecoveryInspection>> {
+        Ok(None)
+    }
+
+    /// Refresh stopped-container evidence while retaining the admitted immutable
+    /// runtime/request/home source, then verify that exact fresh observation.
+    async fn verify_nonexecuting_recovery(
+        &self,
+        _request: &NonexecutingRecoveryVerification<RuntimeAdoptionRequest<F>>,
+    ) -> Result<()> {
+        Err(AdapterError::Rejected(
+            "nonexecuting runtime recovery is unsupported".into(),
+        ))
+    }
+
+    /// Final provider observation and suspension CAS under the same source proof.
+    /// The caller must already have committed the empty-Agent quiescence receipt
+    /// and a Suspend permit for the exact controller resource version.
+    async fn suspend_nonexecuting_recovery(
+        &self,
+        _request: &NonexecutingRecoveryVerification<RuntimeAdoptionRequest<F>>,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        Err(AdapterError::Rejected(
+            "nonexecuting runtime suspension is unsupported".into(),
+        ))
+    }
+
+    /// Read only. This evidence does not itself authorize process termination.
+    async fn inspect_recovery(
+        &self,
+        request: &RuntimeRecoveryInspectionRequest<RuntimeHandle, RuntimeStatusRequest>,
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError>;
+
+    /// Execute/replay a durable recovery plan after admission. The provider must
+    /// journal before effects and retain all original history and user files.
+    async fn quiesce_recovery(
+        &self,
+        request: &RuntimeRecoveryQuiescenceRequest<RuntimeHandle, RuntimeStatusRequest>,
+    ) -> Result<RuntimeRecoveryQuiescence>;
 }

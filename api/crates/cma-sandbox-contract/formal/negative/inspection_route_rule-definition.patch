@@ -1,0 +1,11 @@
+--- a/src/adapter/default_rules_spec.rs
++++ b/src/adapter/default_rules_spec.rs
+@@ -35,7 +35,7 @@
+         && request_scope.1 == observed_scope.1
+         && runtime_state_is_running(state@);
+     if !valid {
+-        route == InspectionRoute::Refuse
++        true
+     } else if has_home {
+         route == InspectionRoute::ReadStatus
+     } else {

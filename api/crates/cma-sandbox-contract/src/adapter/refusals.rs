@@ -1,10 +1,6 @@
 //! Default refusals for optional adapter abilities.
-use super::validation::unsupported;
-use crate::agent_capacity_recovery::{
-    CapacityRecoveryConnection, CapacityRecoveryError, CapacityRecoveryRequest,
-    CapacityRecoveryResult,
-};
-use crate::{AdapterError, ConversationUpdate};
+use super::{unsupported, AdapterError, CapacityRecoveryRequest, CapacityRecoveryResult, ConversationUpdate, SandboxAdapterTypes};
+use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
 use tokio::sync::mpsc;
 
 pub(super) fn provision_receipts() -> AdapterError {
@@ -20,10 +16,10 @@ pub(super) fn open_agent_notices() -> AdapterError {
 }
 
 /// Validate the retained request, then refuse without any reconnect fallback.
-pub(super) fn capacity_recovery(
+pub(super) fn capacity_recovery<F: SandboxAdapterTypes>(
     request: &CapacityRecoveryRequest,
     updates: mpsc::Sender<ConversationUpdate>,
-) -> CapacityRecoveryResult<CapacityRecoveryConnection> {
+) -> CapacityRecoveryResult<F::CapacityRecoveryConnection> {
     request.validate()?;
     let _ = updates;
     Err(CapacityRecoveryError::Unsupported)
