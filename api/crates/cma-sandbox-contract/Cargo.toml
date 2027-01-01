@@ -1378,6 +1378,7 @@ items = [
     "ingress_budget::watch::AdmittedWatchSender::send_if_modified",
     "ingress_budget::watch::AdmittedWatchSender::send_replace",
     "ingress_budget::watch::AdmittedWatchSender::subscribe",
+    "ingress_budget::failure::reservation_result",
 ]
 
 [[package.metadata.cma.does]]

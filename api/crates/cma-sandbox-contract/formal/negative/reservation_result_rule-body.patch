@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -44,3 +44,3 @@
+         Some(owner) => Ok(owner),
+-        None => Err(refusal),
++        None => Err(AdmissionRefusal::InvalidPlan { phase: "reservation" }),
+     }
