@@ -36,3 +36,37 @@ pub fn connection_maintenance<'a>(
         ConnectionMaintenance::Fresh { desired, origin }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MaintenanceRuntime {
+    ReadReadiness,
+    Continue,
+    Defer,
+}
+
+/// Rule — Only an existing ordinary guidance connection needs readiness.
+/// A local negative hint defers ordinary guidance and never defers migration.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_runtime_rule(migration, connection, ready, result)))]
+pub fn maintenance_runtime(
+    migration: bool,
+    connection: bool,
+    ready: Option<bool>,
+) -> MaintenanceRuntime {
+    if migration || !connection {
+        MaintenanceRuntime::Continue
+    } else {
+        match ready {
+            None => MaintenanceRuntime::ReadReadiness,
+            Some(true) => MaintenanceRuntime::Continue,
+            Some(false) => MaintenanceRuntime::Defer,
+        }
+    }
+}
+
+/// Rule — An installed migration consumes its attempt before provider IO.
+/// Only a successful no-write response releases that same attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_migration_refund_rule(migration, result_value, result)))]
+pub fn maintenance_migration_refund(migration: bool, result_value: Option<bool>) -> bool {
+    migration && matches!(result_value, Some(false))
+}

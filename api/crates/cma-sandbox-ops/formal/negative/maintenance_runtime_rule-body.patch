@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_maintenance_rules.rs
++++ b/src/agent_worker/connection_maintenance_rules.rs
+@@ -61,3 +61,3 @@
+             Some(true) => MaintenanceRuntime::Continue,
+-            Some(false) => MaintenanceRuntime::Defer,
++            Some(false) => MaintenanceRuntime::Continue,
+         }

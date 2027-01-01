@@ -23,7 +23,6 @@ use cma_sandbox_ops::agent_worker::{
     capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
     connection_batch_rules::CONNECTION_SLICE_PAGE_SIZE,
     connection_demand_rules::{connection_demand, ConnectionDemand},
-    connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     reconcile::{
         maintenance,
         ownership::{acquire_connection_owner, defer_connection_ownership},
@@ -33,7 +32,6 @@ use cma_sandbox_ops::agent_worker::{
 };
 pub(super) use maintenance::MaintenanceChecks;
 
-const MANAGED_GUIDANCE_REVISION: u64 = 1;
 // Check between candidates. The background deadline still bounds a single slow
 // operation and its cancellation must leave the cursor at the preceding Agent.
 const SLICE_BUDGET: Duration = Duration::from_secs(1);
@@ -253,79 +251,47 @@ impl AgentWorker {
                     .access_transport_migration
                     .as_ref()
                     .filter(|migration| migration.includes(candidate.agent_id.as_str()));
-                let (desired_revision, origin) = match connection_maintenance(
-                    candidate.managed_guidance_revision,
-                    candidate.managed_context_eligible,
-                    MANAGED_GUIDANCE_REVISION,
+                maintenance::maintain_attached_connection(
+                    &candidate,
                     migration.map(|migration| (migration.revision, migration.origin.as_str())),
-                    counts.transport_attempts,
-                ) {
-                    ConnectionMaintenance::Current => {
-                        counts.context_current += 1;
-                        return Ok(());
-                    }
-                    ConnectionMaintenance::Deferred => {
-                        counts.context_deferred += 1;
-                        return Ok(());
-                    }
-                    ConnectionMaintenance::Fresh { desired, origin } => (desired, origin),
-                };
-                let runtime_target = layer2_core::sandbox::AgentRuntimeTarget {
-                    agent_id: candidate.agent_id.clone(),
-                    conversation_id: candidate.conversation_id.clone(),
-                    runtime_generation: candidate.runtime_generation,
-                };
-                if let Ok(connection) = layer2_core::sandbox::AgentRuntimeRegistry::resolve(
-                    self.dependencies.registry.as_ref(),
-                    &runtime_target,
-                )
-                .await
-                {
-                    // A local refusal grants no authority and performs no
-                    // runtime IO. Recheck it every sweep; a positive hint
-                    // still takes the ordinary fresh admission/write path.
-                    // Explicit transport migration can prove native-goal
-                    // absence after reattachment without a replayed goal
-                    // snapshot. Leave that proof behind fresh admission.
-                    if origin.is_none() && !connection.input.managed_context_may_be_ready().await {
-                        counts.context_runtime_deferred += 1;
-                        return Ok(());
-                    }
-                }
-                // Do not record a maintenance throttle for a local
-                // refusal: the attachment may become ready before the
-                // retry interval, and the next sweep must observe it.
-                if !self.maintenance.should_check(&candidate, desired_revision) {
-                    counts.context_throttled += 1;
-                    return Ok(());
-                }
-                counts.context_checks += 1;
-                // Retain the charge when cancellation leaves the outcome uncertain.
-                if origin.is_some() {
-                    counts.transport_attempts += 1;
-                }
-                let result = Box::pin(
-                    self.dependencies
-                        .operations
-                        .refresh_managed_context_at_origin(
-                            &candidate.agent_id,
-                            desired_revision,
-                            crate::agent_lifecycle::guidance::managed_v3(),
-                            &[
-                                crate::agent_lifecycle::guidance::managed_v3().into(),
-                                crate::agent_lifecycle::guidance::managed_v2().into(),
-                                crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
-                            ],
-                            origin,
-                        ),
+                    counts,
+                    || async {
+                        let target = layer2_core::sandbox::AgentRuntimeTarget {
+                            agent_id: candidate.agent_id.clone(),
+                            conversation_id: candidate.conversation_id.clone(),
+                            runtime_generation: candidate.runtime_generation,
+                        };
+                        layer2_core::sandbox::AgentRuntimeRegistry::resolve(
+                            self.dependencies.registry.as_ref(),
+                            &target,
+                        )
+                        .await
+                        .ok()
+                        .map(|connection| connection.input)
+                    },
+                    |input| async move { input.managed_context_may_be_ready().await },
+                    |candidate, desired| self.maintenance.should_check(candidate, desired),
+                    |desired, origin| {
+                        let agent_id = &candidate.agent_id;
+                        async move {
+                            self.dependencies
+                                .operations
+                                .refresh_managed_context_at_origin(
+                                    agent_id,
+                                    desired,
+                                    cma_sandbox_ops::lifecycle_guidance::managed_v3(),
+                                    &[
+                                        cma_sandbox_ops::lifecycle_guidance::managed_v3().into(),
+                                        cma_sandbox_ops::lifecycle_guidance::managed_v2().into(),
+                                        cma_sandbox_ops::lifecycle_guidance::GITHUB_API_V1.into(),
+                                    ],
+                                    origin,
+                                )
+                                .await
+                        }
+                    },
                 )
                 .await;
-                if origin.is_some() && matches!(&result, Ok(false)) {
-                    counts.transport_attempts -= 1;
-                }
-                if let Err(error) = result {
-                    tracing::debug!(agent_id=%candidate.agent_id, error=%error, "managed context refresh deferred");
-                }
             }
             return Ok(());
         }

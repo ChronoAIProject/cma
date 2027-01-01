@@ -20,4 +20,20 @@ pub open spec fn connection_maintenance_rule<'a>(
     }
 }
 
+
+pub open spec fn maintenance_runtime_rule(
+    migration: bool, connection: bool, ready: Option<bool>, result: MaintenanceRuntime,
+) -> bool {
+    let reads = !migration && connection;
+    &&& (result is ReadReadiness <==> reads && ready is None)
+    &&& (result is Defer <==> reads && ready == Some(false))
+    &&& (result is Continue <==> !reads || ready == Some(true))
+}
+
+pub open spec fn maintenance_migration_refund_rule(
+    migration: bool, result_value: Option<bool>, result: bool,
+) -> bool {
+    result <==> migration && result_value == Some(false)
+}
+
 }

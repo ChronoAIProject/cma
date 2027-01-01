@@ -1496,3 +1496,122 @@ async fn connection_sweep_merges_parallel_results_in_visit_order() {
     ]);
     assert_eq!(sweep.finish(), (1, Some(started + Duration::from_millis(5))));
 }
+#[tokio::test]
+async fn connection_maintenance_reads_runtime_before_throttle() {
+    use std::{cell::RefCell, future::ready};
+
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        maintenance::maintain_attached_connection, sweep::ReconcileCounts,
+    };
+    use layer2_core::{sandbox::store::AgentConnectionRecoveryCandidate, AgentId, SandboxId};
+
+    let mut candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("original-agent".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: true,
+    };
+    let observations = RefCell::new(Vec::new());
+    let mut counts = ReconcileCounts::default();
+    for (connection, ready_hint, throttle_allowed, expected) in [
+        (Some("input"), false, true, &["resolve", "ready"][..]),
+        (Some("input"), true, false, &["resolve", "ready", "throttle"][..]),
+        (None, false, true, &["resolve", "throttle", "refresh"][..]),
+    ] {
+        maintain_attached_connection(
+            &candidate, None, &mut counts,
+            || {
+                observations.borrow_mut().push("resolve");
+                ready(connection)
+            },
+            |input| {
+                assert_eq!(input, "input");
+                observations.borrow_mut().push("ready");
+                ready(ready_hint)
+            },
+            |observed, desired| {
+                assert_eq!(observed.agent_id.as_str(), "original-agent");
+                assert_eq!(desired, 1);
+                observations.borrow_mut().push("throttle");
+                throttle_allowed
+            },
+            |desired, origin| {
+                assert_eq!((desired, origin), (1, None));
+                observations.borrow_mut().push("refresh");
+                ready(Ok::<_, &str>(true))
+            },
+        ).await;
+        assert_eq!(observations.take(), expected);
+    }
+    assert_eq!(counts.context_runtime_deferred, 1);
+    assert_eq!(counts.context_throttled, 1);
+    assert_eq!(counts.context_checks, 1);
+
+    candidate.managed_guidance_revision = 1;
+    maintain_attached_connection(
+        &candidate, None, &mut counts,
+        || -> std::future::Ready<Option<&str>> { panic!("current guidance may not resolve") },
+        |_| ready(false), |_, _| false, |_, _| ready(Ok::<_, &str>(false)),
+    ).await;
+    assert_eq!(counts.context_current, 1);
+}
+
+#[tokio::test]
+async fn connection_migration_refunds_only_the_confirmed_no_write() {
+    use std::{cell::RefCell, future::ready};
+
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        maintenance::maintain_attached_connection, sweep::ReconcileCounts,
+    };
+    use layer2_core::{sandbox::store::AgentConnectionRecoveryCandidate, AgentId, SandboxId};
+
+    let candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("original-agent".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 1,
+        managed_context_eligible: true,
+    };
+    let observations = RefCell::new(Vec::new());
+    let mut counts = ReconcileCounts::default();
+    for (result, attempts) in [(Ok(false), 0), (Ok(true), 1), (Err("unknown"), 2)] {
+        maintain_attached_connection(
+            &candidate, Some((2, "origin")), &mut counts,
+            || {
+                observations.borrow_mut().push("resolve");
+                ready(Some("input"))
+            },
+            |_| -> std::future::Ready<bool> { panic!("migration may not read readiness") },
+            |observed, desired| {
+                assert_eq!(observed.agent_id.as_str(), "original-agent");
+                assert_eq!(desired, 2);
+                observations.borrow_mut().push("throttle");
+                true
+            },
+            |desired, origin| {
+                assert_eq!((desired, origin), (2, Some("origin")));
+                observations.borrow_mut().push("refresh");
+                ready(result)
+            },
+        ).await;
+        assert_eq!(observations.take(), ["resolve", "throttle", "refresh"]);
+        assert_eq!(counts.transport_attempts, attempts);
+    }
+    maintain_attached_connection(
+        &candidate, Some((2, "origin")), &mut counts,
+        || -> std::future::Ready<Option<&str>> { panic!("at the cap, do no runtime reads") },
+        |_| ready(false), |_, _| false, |_, _| ready(Ok::<_, &str>(false)),
+    ).await;
+    assert_eq!(counts.context_deferred, 1);
+    assert_eq!(counts.context_checks, 3);
+    assert_eq!(counts.transport_attempts, 2);
+}

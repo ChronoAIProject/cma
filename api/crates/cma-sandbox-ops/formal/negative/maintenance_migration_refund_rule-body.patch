@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_maintenance_rules.rs
++++ b/src/agent_worker/connection_maintenance_rules.rs
+@@ -70,3 +70,3 @@
+ pub fn maintenance_migration_refund(migration: bool, result_value: Option<bool>) -> bool {
+-    migration && matches!(result_value, Some(false))
++    migration && !matches!(result_value, Some(true))
+ }

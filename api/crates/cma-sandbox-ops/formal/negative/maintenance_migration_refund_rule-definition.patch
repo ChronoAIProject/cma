@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_maintenance_rules_spec.rs
++++ b/src/agent_worker/connection_maintenance_rules_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    result <==> migration && result_value == Some(false)
++    result ==> migration && result_value == Some(false)
+ }
