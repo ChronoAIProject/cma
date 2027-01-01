@@ -9,7 +9,7 @@ impl ProgressAdmission<u64> for Admitted {
     type Receiver = watch::Receiver<u64>;
     type Error = ();
 
-    fn admit(initial: u64, _: &()) -> Result<Self, ()> {
+    fn reserve_progress(initial: u64, _: &()) -> Result<Self, ()> {
         Ok(Self(watch::channel(initial).0))
     }
 

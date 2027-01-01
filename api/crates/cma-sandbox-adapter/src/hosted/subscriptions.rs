@@ -28,12 +28,23 @@ pub trait LegacySubscriptionSource: Send + Sync {
     fn warm_unavailable() -> Self::Error;
 }
 
-#[derive(Clone)]
 pub struct HostedSubscriptionBinding<S: ?Sized> {
     pub source: Arc<S>,
     pub sandbox_id: String,
     pub runtime: RuntimeHandle,
     pub agent: AgentSlot,
+}
+
+impl<S: ?Sized> Clone for HostedSubscriptionBinding<S> {
+    // formal: no decision — Preserve the original source and clone the original binding fields.
+    fn clone(&self) -> Self {
+        Self {
+            source: self.source.clone(),
+            sandbox_id: self.sandbox_id.clone(),
+            runtime: self.runtime.clone(),
+            agent: self.agent.clone(),
+        }
+    }
 }
 
 impl<S: LegacySubscriptionSource + ?Sized> HostedSubscriptionBinding<S> {

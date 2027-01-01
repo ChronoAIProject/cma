@@ -27,7 +27,7 @@ fn actual_shared_owner_routes_and_preserves_reference_identity() {
     impl SharedAdmission<u32> for Owner {
         type Policy = u8;
         type Error = ();
-        fn admit(value: u32, policy: &u8, _: &'static str) -> Result<Self,()> {
+        fn reserve_shared(value: u32, policy: &u8, _: &'static str) -> Result<Self,()> {
             Ok(Self { value: Arc::new(value), policy: *policy })
         }
         fn belongs_to_policy(&self, policy: &u8) -> bool { self.policy == *policy }

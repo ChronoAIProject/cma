@@ -7,7 +7,7 @@ pub trait ProgressAdmission<T: Copy>: Clone {
     type Receiver;
     type Error;
 
-    fn admit(initial: T, policy: &Self::Policy) -> Result<Self, Self::Error>;
+    fn reserve_progress(initial: T, policy: &Self::Policy) -> Result<Self, Self::Error>;
     fn replace(&self, value: T);
     fn modify(&self, update: impl FnOnce(&mut T) -> bool);
     fn subscribe(&self) -> Self::Receiver;
@@ -27,7 +27,7 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
         policy: Option<&A::Policy>,
     ) -> Result<Self, A::Error> {
         match policy {
-            Some(policy) => A::admit(initial, policy).map(Self::Admitted),
+            Some(policy) => A::reserve_progress(initial, policy).map(Self::Admitted),
             None => Ok(Self::Legacy(watch::channel(initial).0)),
         }
     }

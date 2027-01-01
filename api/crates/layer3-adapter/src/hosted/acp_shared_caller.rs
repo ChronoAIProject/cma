@@ -12,7 +12,7 @@ impl<T: ?Sized> SharedAdmission<T> for SharedOwned<T> {
     type Error = AdmissionRefusal;
 
     // formal: blocked — Reserve the original outer allocation before installing its actual owner. | Ingress ownership and admission allocation | Keep the original data class, phase and exact shared allocation size. | hosted::acp::shared::tests::isolated_shared_container_lifetime_and_legacy_allocation_control
-    fn admit(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
     where T: Sized {
         Ok(policy
             .admit(

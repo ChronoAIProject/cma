@@ -10,7 +10,7 @@ pub trait SharedAdmission<T: ?Sized>: Deref<Target = T> + Clone {
     type Policy;
     type Error;
 
-    fn admit(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
     where T: Sized;
     fn belongs_to_policy(&self, policy: &Self::Policy) -> bool;
     fn same_owner(&self, other: &Self) -> bool;
@@ -26,7 +26,7 @@ impl<T, A: SharedAdmission<T>> Shared<T, A> {
     // formal: blocked — Preserve allocation admission before construction in the admitted route. | Provider-specific admitted storage and Arc allocation | Use the original supplied policy and phase, or legacy ownership when no policy exists. | acp_shared_policy::actual_shared_owner_routes_and_preserves_reference_identity
     pub fn new(value: T, policy: Option<&A::Policy>, phase: &'static str) -> Result<Self, A::Error> {
         match policy {
-            Some(policy) => A::admit(value, policy, phase).map(Self::Admitted),
+            Some(policy) => A::reserve_shared(value, policy, phase).map(Self::Admitted),
             None => Ok(Self::Legacy(Arc::new(value))),
         }
     }

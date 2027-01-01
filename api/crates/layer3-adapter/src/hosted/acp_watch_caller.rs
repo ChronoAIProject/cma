@@ -17,7 +17,7 @@ impl<T: Copy> ProgressAdmission<T> for WatchOwner<T> {
     type Error = AdmissionRefusal;
 
     // formal: blocked — Allocate the original watch at the original data class. | Tokio and ingress budget | Call the same typed owner and preserve its error and receipt. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
-    fn admit(initial: T, policy: &Self::Policy) -> Result<Self, Self::Error> {
+    fn reserve_progress(initial: T, policy: &Self::Policy) -> Result<Self, Self::Error> {
         AdmittedWatchSender::channel(policy, IngressClass::Data, initial).map(|(sender, _)| Self(sender))
     }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::RuntimeCredential;
 
 use crate::{AgentSlot, RuntimeHandle};
-use cma_sandbox_adapter::hosted_subscription_owner::{self, LegacySubscriptionSource};
+use cma_sandbox_adapter::hosted_subscription_owner;
 pub use hosted_subscription_owner::HostedSubscriptionCredential;
 
 #[path = "subscriptions_reply.rs"]
@@ -53,7 +53,7 @@ mod admission_tests;
 
 pub(super) type HostedSubscriptionBinding = hosted_subscription_owner::HostedSubscriptionBinding<dyn HostedSubscriptionSource>;
 
-impl LegacySubscriptionSource for dyn HostedSubscriptionSource {
+impl hosted_subscription_owner::LegacySubscriptionSource for dyn HostedSubscriptionSource {
     type Error = crate::AdapterError;
 
     // formal: no decision — Forward the existing provider future directly.
