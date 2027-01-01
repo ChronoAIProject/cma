@@ -253,6 +253,52 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read, claim and end the late mint watch of a settled debt under its stored conditions."
+items = [
+    "outbox_watch_storage",
+    "outbox_watch_storage::ReadWatch",
+    "outbox_watch_storage::ReadWatch::debt_key",
+    "outbox_watch_storage::ReadWatch::sandbox_id",
+    "outbox_watch_storage::ReadWatch::owner_id",
+    "outbox_watch_storage::ReadWatch::shard_id",
+    "outbox_watch_storage::ReadWatch::attempts",
+    "outbox_watch_storage::ReadWatch::next_patrol_at_ms",
+    "outbox_watch_storage::ReadWatch::stored_claim",
+    "outbox_watch_storage::ReadWatch::stored_claim_revision",
+    "outbox_watch_storage::WatchClaim",
+    "outbox_watch_storage::WatchClaim::debt_key",
+    "outbox_watch_storage::WatchClaim::member",
+    "outbox_watch_storage::WatchClaim::revision",
+    "outbox_watch_storage::WatchClaim::lease_until_ms",
+    "outbox_watch_storage::WatchFinish",
+    "outbox_watch_storage::WatchFinish::Revoked",
+    "outbox_watch_storage::WatchFinish::Revoked::targets",
+    "outbox_watch_storage::WatchFinish::Revoked::revoked_keys",
+    "outbox_watch_storage::WatchFinish::Revoked::after_horizon",
+    "outbox_watch_storage::WatchFinish::Rescheduled",
+    "outbox_watch_storage::WatchFinish::Rescheduled::targets",
+    "outbox_watch_storage::WatchFinish::Rescheduled::next_patrol_at_ms",
+    "outbox_watch_storage::WatchFinish::Rescheduled::last_error",
+    "outbox_watch_storage::WatchFinish::Exhausted",
+    "outbox_watch_storage::WatchFinish::Exhausted::targets",
+    "outbox_watch_storage::WatchedRow",
+    "outbox_watch_storage::WatchedRow::debt_key",
+    "outbox_watch_storage::WatchedRow::closed",
+    "outbox_watch_storage::OwnerWatches",
+    "outbox_watch_storage::OwnerWatches::rows",
+    "outbox_watch_storage::OwnerWatches::companions",
+    "outbox_watch_storage::WatchRows",
+    "outbox_watch_storage::WatchRows::debts",
+    "outbox_watch_storage::closed_watch_filter",
+    "outbox_watch_storage::WatchRows::each_due",
+    "outbox_watch_storage::WatchRows::claim",
+    "outbox_watch_storage::WatchRows::write_targets",
+    "outbox_watch_storage::WatchRows::finish",
+    "outbox_watch_storage::WatchRows::of_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Carry the stored BSON retirement prefetch, ordered outbox writes and original driver errors."
 items = [
     "outbox_debt_storage",

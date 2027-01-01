@@ -3001,6 +3001,16 @@ mod outbox_record_storage;
 #[path = "boundary/outbox_debt_evidence.rs"]
 mod outbox_debt_evidence;
 
+#[allow(dead_code)]
+#[path = "../../cma-core-store/tests/boundary/scripted_server.rs"]
+mod scripted_server;
+
+#[path = "boundary/outbox_claim.rs"]
+mod outbox_claim;
+
+#[path = "boundary/outbox_late_mint_patrol.rs"]
+mod outbox_late_mint_patrol;
+
 #[path = "boundary/outbox_late_mint_watch.rs"]
 mod outbox_late_mint_watch;
 

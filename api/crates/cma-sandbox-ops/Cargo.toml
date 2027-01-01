@@ -6976,6 +6976,41 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide which page of due rows is read, and when a row may be claimed and tried again."
+items = [
+    "outbox_claim_rules",
+    "outbox_claim_rules::OutboxPage",
+    "outbox_claim_rules::OutboxPage::Read",
+    "outbox_claim_rules::OutboxPage::Empty",
+    "outbox_claim_rules::OutboxPage::UnknownShard",
+    "outbox_claim_rules::OutboxPage::TooLarge",
+    "outbox_claim_rules::outbox_page",
+    "outbox_claim_rules::claim_admitted",
+    "outbox_claim_rules::retry_due",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how a late mint watch is claimed and ended, and which watches still hold an erasure."
+items = [
+    "outbox_late_mint_patrol_rules",
+    "outbox_late_mint_patrol_rules::NextWatchRevision",
+    "outbox_late_mint_patrol_rules::NextWatchRevision::Claim",
+    "outbox_late_mint_patrol_rules::NextWatchRevision::Claim::0",
+    "outbox_late_mint_patrol_rules::NextWatchRevision::Exhausted",
+    "outbox_late_mint_patrol_rules::NextWatchRevision::Missing",
+    "outbox_late_mint_patrol_rules::next_watch_revision",
+    "outbox_late_mint_patrol_rules::watch_ends_revoked",
+    "outbox_late_mint_patrol_rules::EmptyTarget",
+    "outbox_late_mint_patrol_rules::EmptyTarget::exhausted",
+    "outbox_late_mint_patrol_rules::EmptyTarget::observed_keys",
+    "outbox_late_mint_patrol_rules::EmptyTarget::revoked_keys",
+    "outbox_late_mint_patrol_rules::watch_ends_exhausted",
+    "outbox_late_mint_patrol_rules::open_watches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when a late mint watch starts, who may claim it and when it is closed."
 items = [
     "outbox_late_mint_watch_rules",

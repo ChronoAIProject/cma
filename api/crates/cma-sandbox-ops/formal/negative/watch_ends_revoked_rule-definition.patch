@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules_spec.rs
++++ b/src/outbox_late_mint_patrol_rules_spec.rs
+@@ -8,7 +8,7 @@
+ }
+ 
+ pub open spec fn watch_ends_revoked_rule(revoked_keys: usize, targets: Seq<EndedTarget>, result: bool) -> bool {
+-    result == (revoked_keys > 0 && forall|i: int| 0 <= i < targets.len() ==> (#[trigger] targets[i]).closed)
++    result ==> (revoked_keys > 0 && forall|i: int| 0 <= i < targets.len() ==> (#[trigger] targets[i]).closed)
+ }
+ 
+ pub open spec fn target_is_empty(target: EmptyTarget) -> bool {

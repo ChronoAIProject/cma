@@ -375,5 +375,80 @@ pub(crate) use credential_authority::*;
 #[path = "outbox_debts/retire_plan_port.rs"]
 mod retire_plan;
 pub(in crate::store) use retire_plan::DebtWriteOp;
-mod late_mint_watch;
-pub(crate) use late_mint_watch::*;
+#[cfg(test)]
+#[path = "outbox_debts/late_mint_watch_tests.rs"]
+mod late_mint_watch_tests;
+use cma_core_store::outbox_watch_storage::WatchRows;
+use cma_sandbox_ops::outbox_records::late_mint_patrol as patrol;
+pub(crate) use cma_sandbox_ops::outbox_records::late_mint_patrol::{
+    LATE_MINT_WATCH_HORIZON_MS, LATE_MINT_WATCH_INITIAL_DELAY_MS, LATE_MINT_WATCH_LEASE_MS,
+};
+use cma_sandbox_ops::outbox_records::late_mint_watch::settled_with_watch_fields;
+pub(crate) use cma_sandbox_ops::outbox_records::late_mint_watch::{
+    LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim, LateMintWatchHandoff,
+    LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState,
+};
+
+/// The late mint watch of settled debts, under the names that the workers use.
+impl OutboxDebtStore {
+    // formal: no decision — Lend the debt rows to the watch functions.
+    fn watches(&self) -> WatchRows<'_> {
+        WatchRows { debts: &self.rows }
+    }
+
+    /// Blocks the physical erasure of an account while any owner or linked debt is unsettled or
+    /// holds a watch that is not closed. The ordinary retirement of a Sandbox is not blocked.
+    // formal: no decision — Join the unsettled debts with the open watches, read on the same session.
+    pub(in crate::store) async fn erasure_closed_for_owner(
+        &self,
+        tx: &mut ClientSession,
+        owner: &SubjectId,
+    ) -> Result<SettlementGate, WriterError> {
+        let gate = self.settled_for_owner(tx, owner).await?;
+        let watches = self.watches();
+        let watches = watches.of_owner(tx, owner.as_str(), patrol::watch_is_closed);
+        Ok(patrol::erasure_gate(gate, watches.await?))
+    }
+
+    // formal: no decision — Forward the page to Sandbox Ops.
+    pub(crate) async fn due_late_mint_watches_in(
+        &self,
+        buckets: &[u16],
+        now_ms: i64,
+        limit: u16,
+    ) -> Result<Vec<LateMintWatchCandidate>, WriterError> {
+        patrol::due_watches(self.watches(), buckets, now_ms, limit).await
+    }
+
+    // formal: no decision — Forward the claim to Sandbox Ops.
+    pub(crate) async fn claim_late_mint_watch(
+        &self,
+        watch: &LateMintWatchCandidate,
+        member: &str,
+        now_ms: i64,
+        lease_until_ms: i64,
+    ) -> Result<Option<LateMintWatchClaim>, WriterError> {
+        patrol::claim_watch(self.watches(), watch, member, now_ms, lease_until_ms).await
+    }
+
+    /// Persist the observed provider keys before the first deletion, so that a restart knows them.
+    // formal: no decision — Forward the observed keys to Sandbox Ops.
+    pub(crate) async fn persist_late_mint_observed_keys(
+        &self,
+        claim: &LateMintWatchClaim,
+        targets: &[LateMintWatchTargetState],
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        patrol::persist_observed_keys(self.watches(), claim, targets, now_ms).await
+    }
+
+    // formal: no decision — Forward the end of a patrol to Sandbox Ops.
+    pub(crate) async fn finish_late_mint_watch(
+        &self,
+        claim: &LateMintWatchClaim,
+        outcome: LateMintWatchOutcome,
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        patrol::finish_watch(self.watches(), claim, outcome, now_ms).await
+    }
+}

@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules.rs
++++ b/src/outbox_late_mint_patrol_rules.rs
+@@ -73,7 +73,7 @@
+     ))]
+     while index < targets.len() {
+         let target = targets[index];
+-        if !target.exhausted || target.observed_keys != 0 || target.revoked_keys != 0 {
++        if !target.exhausted || target.observed_keys != 0 {
+             return false;
+         }
+         index += 1;

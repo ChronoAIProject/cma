@@ -1,5 +1,7 @@
 use super::*;
-use cma_sandbox_ops::outbox_records::late_mint_watch::encode_initial_watch;
+use cma_sandbox_ops::outbox_records::late_mint_watch::{
+    encode_initial_watch, LATE_MINT_WATCH_FIELD,
+};
 
 fn initial_watch(settled_at_ms: i64) -> Document {
     encode_initial_watch(

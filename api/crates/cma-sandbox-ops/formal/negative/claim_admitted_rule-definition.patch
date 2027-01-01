@@ -1,0 +1,11 @@
+--- a/src/outbox_claim_rules_spec.rs
++++ b/src/outbox_claim_rules_spec.rs
+@@ -14,7 +14,7 @@
+ }
+ 
+ pub open spec fn claim_admitted_rule(now_ms: i64, lease_until_ms: i64, next_at_ms: i64, result: bool) -> bool {
+-    result == (lease_until_ms > now_ms && next_at_ms <= now_ms)
++    result ==> (lease_until_ms > now_ms && next_at_ms <= now_ms)
+ }
+ 
+ pub open spec fn retry_due_rule(now_ms: i64, next_at_ms: i64, result: bool) -> bool {

@@ -397,15 +397,11 @@ impl OutboxDebtStore {
             }
             AttemptResult::Settled { evidence_id } => (
                 SETTLED,
-                super::late_mint_watch::settled_with_watch_fields(&evidence_id, None, now_ms)?,
+                settled_with_watch_fields(&evidence_id, None, now_ms)?,
             ),
             AttemptResult::SettledWithLateMintWatch { evidence_id, watch } => (
                 SETTLED,
-                super::late_mint_watch::settled_with_watch_fields(
-                    &evidence_id,
-                    Some(&watch),
-                    now_ms,
-                )?,
+                settled_with_watch_fields(&evidence_id, Some(&watch), now_ms)?,
             ),
             // The eligible due time stays; a successor re-reads and qualifies.
             AttemptResult::Readmit { admission } => {

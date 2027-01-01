@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules_spec.rs
++++ b/src/outbox_late_mint_patrol_rules_spec.rs
+@@ -32,7 +32,7 @@
+ }
+ 
+ pub open spec fn open_watches_rule(closed: Seq<bool>, result: Seq<usize>) -> bool {
+-    result.map_values(|place: usize| place as int) =~= open_places(closed, closed.len() as int)
++    result.len() <= closed.len() || result.map_values(|place: usize| place as int) =~= open_places(closed, closed.len() as int)
+ }
+ 
+ }

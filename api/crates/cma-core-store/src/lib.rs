@@ -35,6 +35,7 @@ pub mod outbox_debt_state;
 pub mod outbox_debt_storage;
 pub mod outbox_debt_transaction;
 pub mod outbox_effect_match;
+pub mod outbox_watch_storage;
 pub mod retirement_archive;
 pub mod rules;
 pub mod sandbox_colors;

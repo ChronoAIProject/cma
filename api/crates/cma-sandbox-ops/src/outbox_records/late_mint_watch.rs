@@ -234,13 +234,7 @@ fn read_ended_watch(watch: &Document) -> Result<EndedRecord, WriterError> {
         integer(watch, "expires_at_ms")?,
     );
     let targets = decode_watch_targets(watch)?;
-    let ended: Vec<EndedTarget> = targets
-        .iter()
-        .map(|target| EndedTarget {
-            closed: target.is_closed(),
-            exhausted: target.status == LateMintTargetStatus::Exhausted,
-        })
-        .collect();
+    let ended: Vec<EndedTarget> = targets.iter().map(ended_target).collect();
     let end = match status {
         "exhausted" => WatchEnd::Exhausted {
             at_ms: integer(watch, "exhausted_at_ms")?,
@@ -275,6 +269,14 @@ pub fn encode_targets(targets: &[LateMintWatchTargetState]) -> Result<Bson, Writ
         validate_target_state(target)?;
     }
     bson::serialize_to_bson(targets).map_err(|_| WriterError::Invalid("late mint watch targets"))
+}
+
+// formal: core — Ask the target whether it is closed. | outbox_late_mint_state::LateMintWatchTargetState::is_closed
+pub(super) fn ended_target(target: &LateMintWatchTargetState) -> EndedTarget {
+    EndedTarget {
+        closed: target.is_closed(),
+        exhausted: target.status == LateMintTargetStatus::Exhausted,
+    }
 }
 
 // formal: core — Read the active watch, its targets, its attempts, its revision and then its claim. | outbox_late_mint_watch_rules::watch_revision

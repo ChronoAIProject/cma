@@ -732,5 +732,8 @@ mod outbox_authority_storage;
 #[path = "boundary/outbox_debt_transaction.rs"]
 mod outbox_debt_transaction;
 
+#[path = "boundary/outbox_watch_storage.rs"]
+mod outbox_watch_storage;
+
 #[path = "boundary/scripted_server.rs"]
 mod scripted_server;

@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules_spec.rs
++++ b/src/outbox_late_mint_patrol_rules_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+ 
+ pub open spec fn next_watch_revision_rule(last: Option<i64>, attempts: u64, claim_stored: bool, revision_stored: bool, result: NextWatchRevision) -> bool {
+-    result == match last {
++    last is Some ==> result == match last {
+         Some(last) => if last == i64::MAX { NextWatchRevision::Exhausted } else { NextWatchRevision::Claim((last + 1) as i64) },
+         None => if attempts == 0 && !claim_stored && !revision_stored { NextWatchRevision::Claim(1) } else { NextWatchRevision::Missing },
+     }

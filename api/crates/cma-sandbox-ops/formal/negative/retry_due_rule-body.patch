@@ -1,0 +1,9 @@
+--- a/src/outbox_claim_rules.rs
++++ b/src/outbox_claim_rules.rs
+@@ -48,5 +48,5 @@
+ /// Rule — The next attempt lies after the present one.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_due_rule(now_ms, next_at_ms, result)))]
+ pub fn retry_due(now_ms: i64, next_at_ms: i64) -> bool {
+-    next_at_ms > now_ms
++    next_at_ms >= now_ms
+ }
