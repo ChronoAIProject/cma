@@ -1,9 +1,10 @@
 use cma_core_store::agent_commands::targeted_control_fences::{
-    advance_response_fence,
+    advance_response_fence, revision_mode,
     rules::{
         earliest_floor, output_fence, resource_order, OutputFence, ResourceFence, RevisionMode,
     },
 };
+use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
 use mongodb::bson::doc;
 
 #[test]
@@ -37,6 +38,18 @@ fn paired_interrupt_keeps_its_presentation_floor_and_current_is_excluded() {
     assert!(!output_fence(PublicCancel, Some(7), Some(9), 6, 11).observed_advance);
     assert!(!output_fence(PublicCancel, Some(7), Some(9), 11, 11).observed_advance);
     assert!(!output_fence(PairedInterrupt, Some(7), None, 7, 11).has_presentation);
+}
+
+#[test]
+fn each_original_policy_keeps_its_own_fresh_floor() {
+    for (policy, floor) in [
+        (ControlRevisionPolicy::PublicCancel, Some(7)),
+        (ControlRevisionPolicy::PairedInterrupt, Some(9)),
+        (ControlRevisionPolicy::Exact, None),
+    ] {
+        let fence = output_fence(revision_mode(policy), Some(7), Some(9), 10, 11);
+        assert_eq!(fence.fresh_floor, floor, "{policy:?}");
+    }
 }
 
 #[test]

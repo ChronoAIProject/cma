@@ -6361,6 +6361,7 @@ items = [
     "agent_commands::targeted_control_fences::advance_response_fence",
     "agent_commands::targeted_control_fences::resources",
     "agent_commands::targeted_control_fences::response",
+    "agent_commands::targeted_control_fences::revision_mode",
     "agent_commands::targeted_control_fences::rules",
     "agent_commands::targeted_control_fences::rules::OutputFence",
     "agent_commands::targeted_control_fences::rules::OutputFence::fresh_floor",

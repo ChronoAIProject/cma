@@ -4,9 +4,7 @@ use layer2_core::sandbox::agent_io::validate_command_reservation_policy;
 use layer2_core::sandbox::Sandbox;
 
 use cma_core_store::agent_commands::targeted_control_fences::{
-    self,
-    rules::{output_fence, RevisionMode},
-    ResourceWriteError,
+    self, revision_mode, rules::output_fence, ResourceWriteError,
 };
 
 use layer2_core::sandbox::agent_io::{
@@ -501,7 +499,6 @@ async fn current_control_resources(
             )
         })
         .flatten();
-    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
     let presentation = request
         .permits_cancel_output_advance()
         .then(|| {
@@ -512,13 +509,8 @@ async fn current_control_resources(
             )
         })
         .flatten();
-    let mode = match request.revision_policy {
-        ControlRevisionPolicy::PublicCancel => RevisionMode::PublicCancel,
-        ControlRevisionPolicy::PairedInterrupt => RevisionMode::PairedInterrupt,
-        ControlRevisionPolicy::Exact => RevisionMode::Exact,
-    };
     let observed = output_fence(
-        mode,
+        revision_mode(request.revision_policy),
         text_floor,
         presentation,
         request.observed_agent_revision,

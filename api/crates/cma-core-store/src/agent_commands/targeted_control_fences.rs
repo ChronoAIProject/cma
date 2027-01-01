@@ -2,7 +2,7 @@
 
 use cma_kit_mongo::{record_bson, signed};
 use layer2_core::sandbox::{
-    agent_io::{AdmittedAgentCommand, CommandLedgerError},
+    agent_io::{AdmittedAgentCommand, CommandLedgerError, ControlRevisionPolicy},
     Sandbox,
 };
 use mongodb::{
@@ -16,7 +16,17 @@ use crate::DOCUMENT_SCHEMA_VERSION;
 #[doc(hidden)]
 pub mod rules;
 
-use rules::{next_response_fence, resource_order, ResourceFence, ResponseFenceField};
+use rules::{next_response_fence, resource_order, ResourceFence, ResponseFenceField, RevisionMode};
+
+/// The output rule mode of the policy that the original reservation carries.
+// formal: blocked — Translate the retained Layer 2 policy into the mode of the proved output rule. | Layer 2 enum | Each policy keeps its own variant, and output_fence decides. | targeted_control_fences::each_original_policy_keeps_its_own_fresh_floor
+pub fn revision_mode(policy: ControlRevisionPolicy) -> RevisionMode {
+    match policy {
+        ControlRevisionPolicy::PublicCancel => RevisionMode::PublicCancel,
+        ControlRevisionPolicy::PairedInterrupt => RevisionMode::PairedInterrupt,
+        ControlRevisionPolicy::Exact => RevisionMode::Exact,
+    }
+}
 
 #[derive(Debug)]
 pub enum ResourceWriteError {
@@ -79,7 +89,7 @@ pub async fn resources(
 }
 
 #[doc(hidden)]
-// formal: core — Distinguish absent, Int64 and malformed response fence fields. | BSON | Feed the retained signed value to the fence increment. | agent_commands::targeted_control_fences::rules::next_response_fence
+// formal: blocked — Distinguish absent, Int64 and malformed response fence fields. | BSON | next_response_fence decides on the exact signed value. | targeted_control_fences::response_fence_requires_positive_int64_and_refuses_overflow
 pub fn advance_response_fence(row: &Document) -> Option<u64> {
     let field = match row.get("explicit_control_admission_fence") {
         None => ResponseFenceField::Absent,
