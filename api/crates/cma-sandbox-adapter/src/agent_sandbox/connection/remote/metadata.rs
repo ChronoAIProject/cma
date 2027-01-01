@@ -26,7 +26,7 @@ mod transport;
 #[cfg(test)]
 use super::token_policy::RESPONSE_LIMIT;
 
-// formal: core — Build the metadata layer for the configured cluster and fixed token endpoint. | kube and HTTP | The request uses the checked authority before token acquisition. | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
+// formal: blocked — Build the metadata layer for the configured cluster and fixed token endpoint. | kube and HTTP | Bind the supplied cluster URL to the fixed token endpoint and timeout. | agent_sandbox::connection::remote::metadata::tests::metadata_client_builds_with_the_configured_cluster
 pub(super) fn client(config: kube::Config) -> Result<kube::Client> {
     let layer = MetadataLayer {
         target: config.cluster_url.clone(),

@@ -98,6 +98,48 @@ fn client(endpoint: &Endpoint, tokens: Arc<MetadataTokens>) -> kube::Client {
     };
     transport::client(config, &layer).unwrap()
 }
+#[tokio::test]
+async fn metadata_client_builds_with_the_configured_cluster() {
+    let config = kube::Config::new("https://127.0.0.1:1".parse().unwrap());
+    assert!(super::client(config).is_ok());
+}
+
+#[tokio::test]
+async fn standard_client_retries_only_enabled_reads() {
+    for retry in [false, true] {
+        let mut timeout = pods();
+        timeout.status = 504;
+        timeout.body = json!({
+            "apiVersion": "v1", "kind": "Status", "status": "Failure",
+            "reason": "Timeout", "message": "fixture timeout", "code": 504
+        })
+        .to_string();
+        let mut replies = vec![timeout];
+        if retry {
+            replies.push(pods());
+        }
+        let mut cluster = Endpoint::new(replies).await;
+        let mut config = kube::Config::new(cluster.origin.parse().unwrap());
+        config.default_retry = retry;
+        let client = crate::connection::standard_client(config).unwrap();
+        let api: Api<Pod> = Api::namespaced(client, "fixture");
+        let result =
+            tokio::time::timeout(Duration::from_secs(10), api.list(&ListParams::default()))
+                .await
+                .unwrap();
+        if retry {
+            assert!(result.unwrap().items.is_empty());
+        } else {
+            assert!(matches!(result, Err(kube::Error::Api(error)) if error.code == 504));
+        }
+        let requests = cluster.finish().await;
+        assert_eq!(requests.len(), if retry { 2 } else { 1 });
+        assert!(requests
+            .iter()
+            .all(|request| request.starts_with("get /api/v1/namespaces/fixture/pods")));
+    }
+}
+
 async fn expire(tokens: &MetadataTokens) {
     tokens.cache.lock().await.as_mut().unwrap().refresh_at =
         Instant::now() - Duration::from_secs(1);
@@ -169,8 +211,7 @@ async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit
         "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "fixture"},
     }))
     .unwrap();
-    let request =
-        crate::connection::single_create_request(&api, &pod).unwrap();
+    let request = crate::connection::single_create_request(&api, &pod).unwrap();
     let mut trace = PoolReconcileTrace::default();
     trace.create_sent(ProviderWrite::PoolCreate);
     let result = api.into_client().request::<Pod>(request).await;

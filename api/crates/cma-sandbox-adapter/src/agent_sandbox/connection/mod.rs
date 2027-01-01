@@ -17,7 +17,7 @@ pub use remote::{
     NativeKubernetesConnection, RemoteKubernetesAuth, RemoteKubernetesConfig,
 };
 
-// formal: core — Build the kube service and instantiate the configured retry layer with the existing clone policy. | kube and Tower | Retry decisions are made in agent_sandbox::connection::retry::permits_retry_clone. | agent_sandbox::connection::retry::permits_retry_clone
+// formal: blocked — Build the kube service with the configured retry layer. | kube and Tower | Install the existing retry policy when enabled and send through the original transport. | agent_sandbox::connection::remote::metadata::tests::standard_client_retries_only_enabled_reads
 pub fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
     let retry_enabled = std::mem::take(&mut config.default_retry);
     // Count below the retry layer so each resend is its own attempt.
