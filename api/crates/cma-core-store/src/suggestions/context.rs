@@ -1,6 +1,7 @@
 //! The current lineage and the finished turn behind one suggestion.
 use std::future::Future;
 
+use cma_kit_mongo::snapshot_collection;
 use layer2_core::sandbox::{
     store::SandboxStoreError,
     suggestions::{work_from_turn, work_is_current, SuggestionWork, MAX_CONTEXT_EVENTS},
@@ -132,8 +133,8 @@ impl CoreStore {
         session: &mut ClientSession,
         snapshot: bool,
     ) -> Result<Option<(Agent, Sandbox)>, ContextError> {
-        let Some(row) = self
-            .agents()
+        let agents = snapshot_collection(&self.agents(), snapshot);
+        let Some(row) = agents
             .find_one(doc! {"_id": work.agent_id.as_str()})
             .session(&mut *session)
             .await
@@ -144,8 +145,8 @@ impl CoreStore {
         let agent = source
             .read_agent(&row)
             .map_err(|error| ContextError::Domain(unavailable(error)))?;
-        let Some(row) = self
-            .sandboxes()
+        let sandboxes = snapshot_collection(&self.sandboxes(), snapshot);
+        let Some(row) = sandboxes
             .find_one(doc! {"_id": agent.sandbox_id.as_str()})
             .session(&mut *session)
             .await
@@ -163,8 +164,8 @@ impl CoreStore {
         ) {
             return Ok(None);
         }
-        let newer = self
-            .command_rows()
+        let commands = snapshot_collection(&self.command_rows(), snapshot);
+        let newer = commands
             .find_one(newer_message_filter(work))
             .session(&mut *session)
             .await

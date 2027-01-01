@@ -2,13 +2,19 @@
 
 use std::time::Duration;
 
-use cma_core_store::guarded::GuardedWriteError;
+use cma_core_store::sandbox_transactions::operator_retirement::{
+    create_guard_answer, CreateGuard, OperatorRetirementRecords,
+};
 use cma_core_store::sandbox_transactions::retirement_seal::rules::{
     retirement_home_release_expected, RetirementDebtIdentity, RetirementSealIdentity,
 };
 use cma_core_store::sandbox_transactions::retirement_seal::{
     authorizes_retirement_credential, decode_retirement_origin_fence, decode_retirement_parent,
     read_retirement_parent, read_retirement_seal, read_retirement_snapshot,
+};
+use cma_core_store::sandbox_transactions::takeover_guards;
+use cma_sandbox_ops::outbox_shared_values::{
+    outbox_settlement_closed, retirement_home_release_key,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -18,6 +24,7 @@ use mongodb::bson::Document;
 use mongodb::ClientSession;
 use serde::Serialize;
 
+use super::takeover_guard_calls::stored_guard;
 use super::{append_in_transaction, ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
@@ -26,13 +33,8 @@ use crate::sandbox::native_retire::{
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
 };
-use crate::store::outbox_debts::{
-    DebtResource, DebtWriter, ExpectedDebtGroups, GuardRef, Origin, WriterError,
-};
+use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
-use cma_core_store::sandbox_transactions::operator_retirement::{
-    CreateGuard, OperatorRetirementRecords,
-};
 
 impl OperatorRetirementRecords for MongoSandboxStore {
     fn readable_versions(&self) -> Document {
@@ -51,35 +53,17 @@ impl OperatorRetirementRecords for MongoSandboxStore {
         row.contains_key(crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY)
     }
 
+    // formal: blocked — Read the validated Create guard on the original session. | MongoDB driver and outbox storage errors | Preserve missing, stored and driver outcomes before operator_retirement_rules::create_guard_clear checks the result. | operator_retirement::an_unsettled_create_keeps_its_sandbox
     fn create_guard<'a>(
         &'a self,
         session: &'a mut ClientSession,
         current: &'a Sandbox,
         create: &'a ActiveOpLease,
     ) -> futures_util::future::BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
-        let origin = Origin {
-            resource: DebtResource::Sandbox(current.id.clone()),
-            sandbox_id: current.id.clone(),
-            owner_id: current.owner.clone(),
-            op_id: create.op_id.clone(),
-            op_fence: create.originating_fence(),
-            write_fence: create.op_fence,
-        };
-        let guard = GuardRef {
-            debt_key: origin.debt_key(layer2_core::CompensationDebtKind::CredentialRevoke),
-            mint_key: origin.key_tree().credential_issuance_key(),
-            origin,
-        };
+        let guard = stored_guard(takeover_guards::create_guard(create, current));
         Box::pin(async move {
-            match self.outbox_debts().read_guard(session, &guard).await {
-                Ok(row) => Ok(CreateGuard::Stored {
-                    debt_key: guard.debt_key,
-                    row,
-                }),
-                Err(WriterError::Missing) => Ok(CreateGuard::Missing),
-                Err(WriterError::Mongo(error)) => Err(error),
-                Err(_) => Ok(CreateGuard::Refused),
-            }
+            let result = self.outbox_debts().read_guard(session, &guard).await;
+            create_guard_answer(guard.debt_key, result)
         })
     }
 }
@@ -155,24 +139,24 @@ pub(in crate::store) fn retirement_origin_fence(
 impl Seal {
     // formal: blocked — Compare the original release key and fence with the complete Home group. | SHA-256 key derivation | Decided by cma_core_store::sandbox_transactions::retirement_seal::rules::retirement_home_release_expected. | store::sandbox_transactions::atomic_retire::home_release_tests::only_the_sealed_home_release_is_owned
     pub(in crate::store) fn owns_home_release(&self) -> bool {
-        let fence = self.receipt.op_fence;
-        let key = origin(&self.receipt, fence)
-            .debt_key(layer2_core::CompensationDebtKind::HomeStorageRelease);
-        retirement_home_release_expected(&self.debts, &key, fence)
+        let receipt = &self.receipt;
+        let key = retirement_home_release_key(receipt);
+        retirement_home_release_expected(&self.debts, &key, receipt.op_fence)
     }
 
+    // formal: no decision — Pass the same session and sealed groups to the outbox writer and ask its settlement gate whether the debts are closed.
     pub(in crate::store) async fn is_settled(
         &self,
         store: &MongoSandboxStore,
         tx: &mut ClientSession,
         write_fence: u64,
     ) -> Result<bool, ApplyError> {
-        Ok(store
+        let gate = store
             .outbox_debts()
             .settled_for_fence(tx, &origin(&self.receipt, write_fence), &self.debts)
             .await
-            .map_err(debt_writer_error)?
-            .is_closed())
+            .map_err(debt_writer_error)?;
+        Ok(outbox_settlement_closed(&gate))
     }
 
     // formal: no decision — Supply the stored debt identity and its origin to the seal reader.
@@ -195,6 +179,7 @@ impl Seal {
         authorizes_retirement_credential(row, &self.debts, &self.receipt, candidate, origin)
     }
 
+    // formal: no decision — Supply the Sandbox decoder and expected-debt check to the stored snapshot reader.
     pub(in crate::store) fn read_snapshot(
         row: &Document,
     ) -> Result<(layer2_core::sandbox::Sandbox, ActiveOpLease, Self), SandboxStoreError> {
@@ -256,11 +241,4 @@ pub(super) fn encode(value: &impl Serialize) -> Result<Document, ApplyError> {
 
 pub(in crate::store) fn corrupt(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-}
-
-pub(in crate::store) fn guard_error(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(error) => corrupt(error),
-    }
 }

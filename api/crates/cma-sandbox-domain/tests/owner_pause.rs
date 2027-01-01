@@ -686,3 +686,15 @@ fn credit_interrupt_apply_stages_only_a_reserved_command() {
     assert_eq!(credit_interrupt_apply_effect(Outcome::Missing), Effect::Corrupt);
     assert_eq!(credit_interrupt_apply_effect(Outcome::MissingAfterOutputAdvance), Effect::Corrupt);
 }
+#[test]
+fn credit_pause_requires_every_reply_to_settle_in_order() {
+    use cma_sandbox_domain::owner_pause::drain::credit_drain_completion;
+
+    assert_eq!(credit_drain_completion(vec![None, Some(23)]), None);
+    assert_eq!(credit_drain_completion(vec![Some(17), None]), None);
+    assert_eq!(
+        credit_drain_completion(vec![Some(17), Some(23)]),
+        Some(vec![17, 23])
+    );
+    assert_eq!(credit_drain_completion::<u64>(vec![]), Some(vec![]));
+}

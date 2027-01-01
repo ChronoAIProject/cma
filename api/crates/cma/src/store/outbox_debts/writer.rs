@@ -2,15 +2,6 @@ use super::*;
 
 mod pending_auth;
 
-impl From<GuardedWriteError> for WriterError {
-    fn from(error: GuardedWriteError) -> Self {
-        match error {
-            GuardedWriteError::Mongo(error) => Self::Mongo(error),
-            GuardedWriteError::Invalid(_) => Self::Invalid("lifecycle fence"),
-        }
-    }
-}
-
 impl PendingIntent {
     pub(super) fn immutable_payload(
         &self,

@@ -6,6 +6,22 @@ pub open spec fn command_credit_preflight_rule<D, E>(
     read == (!(kind is Interrupt) && !(receipt matches Some(Ok(Some(_)))))
 }
 
+pub open spec fn command_credit_dispatch_rule(
+    kind: AgentOperationKind, standing_installed: bool, read: bool,
+) -> bool {
+    read == (standing_installed && !(kind is Interrupt))
+}
+
+pub open spec fn command_credit_reservation_rule(
+    requested: AgentOperationKind, replacement: Option<AgentOperationKind>,
+    pending_startup: bool, standing_installed: bool, read: bool,
+) -> bool {
+    read == (standing_installed && !pending_startup && match replacement {
+        Some(kind) => !(kind is Interrupt),
+        None => !(requested is Interrupt),
+    })
+}
+
 pub open spec fn lifecycle_credit_payer_rule<P, O>(
     parent: Option<P>, owner: O, payer: LifecycleCreditPayer<P, O>,
 ) -> bool {

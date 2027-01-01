@@ -249,6 +249,17 @@ async fn credit_drain_preserves_pending_and_stops_on_changed_authority() {
         ),
         (
             Recorder::new(
+                [Some((17, 12))],
+                [
+                    settled_turn(&first, "cmd_first"),
+                    CreditInterruptProgress::Pending,
+                ],
+            ),
+            PendingDrain,
+            vec![CreditCall::Refresh, first_call.clone(), second_call.clone()],
+        ),
+        (
+            Recorder::new(
                 [Some((17, 12)), None],
                 [
                     settled_turn(&first, "cmd_first"),

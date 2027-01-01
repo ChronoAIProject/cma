@@ -1,7 +1,7 @@
 use super::retained_decisions::sandbox;
 use super::retained_revive_readback::unreachable_session;
 use cma_core_store::sandbox_transactions::operator_retirement::{
-    require_clear_create_effects, CreateGuard, OperatorRetirementRecords,
+    create_guard_answer, require_clear_create_effects, CreateGuard, OperatorRetirementRecords,
 };
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
     adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
@@ -313,4 +313,44 @@ async fn an_unsettled_create_keeps_its_sandbox() {
         require_clear_create_effects(&refused, &mut session, &doc! {}, &created).await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
+}
+
+#[test]
+fn a_retirement_guard_preserves_the_exact_read_answer() {
+    use cma_core_store::guarded::GuardedWriteError;
+    use cma_core_store::outbox_debt_storage::WriterError;
+    use mongodb::error::Error;
+
+    let key = "fixture-guard".to_owned();
+    let row = doc! {"debt_key": &key, "status": "guard_pending"};
+    let found = create_guard_answer(key.clone(), Ok(row.clone())).unwrap();
+    assert!(matches!(
+        found,
+        CreateGuard::Stored { debt_key, row: stored } if debt_key == key && stored == row
+    ));
+    assert!(matches!(
+        create_guard_answer(key.clone(), Err(WriterError::Missing)).unwrap(),
+        CreateGuard::Missing
+    ));
+    for refusal in [
+        WriterError::Invalid("fixture"),
+        WriterError::StaleFence,
+        WriterError::Superseded,
+        WriterError::DuplicateConflict,
+    ] {
+        assert!(matches!(
+            create_guard_answer(key.clone(), Err(refusal)).unwrap(),
+            CreateGuard::Refused
+        ));
+    }
+    assert!(matches!(
+        WriterError::from(GuardedWriteError::Invalid("fixture fence".to_owned())),
+        WriterError::Invalid("lifecycle fence")
+    ));
+    let original = Error::custom("fixture read failed");
+    let writer_error = WriterError::from(GuardedWriteError::Mongo(original));
+    let Err(observed) = create_guard_answer(key, Err(writer_error)) else {
+        panic!("the driver error must be returned");
+    };
+    assert_eq!(observed.get_custom::<&str>(), Some(&"fixture read failed"));
 }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receipt_reconciliation.rs
++++ b/src/sandbox_transactions/receipt_reconciliation.rs
+@@ -37,5 +37,5 @@
+             agent_matches,
+             event_stored,
+-        } => worktree_matches && agent_matches && event_stored,
++        } => worktree_matches && event_stored,
+         ReceiptReadback::SaveSandbox {
+             repair_matches,

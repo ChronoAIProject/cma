@@ -11,6 +11,7 @@ use super::phase_write::{
 use super::phase_write_rules::{
     phase_next, phase_outcome, readback_outcome, MeasuredOutcome, PhaseNext, PhaseResult,
 };
+use super::receipt_reconciliation::{receipt_reconciles, ReceiptReadback};
 use super::repository_failure::{
     qualify_retirement_seal, seal_answer, seal_filter, RepositoryFailure, RepositoryFailureCalls,
 };
@@ -52,8 +53,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    aggregate_refusal, body_failure, child_rows_are_stored, commit_wakes, readback_next,
-    repair_is_measured, save_payer, seal_wakes, AggregateChange, AggregateEvent, AggregateOrigin,
+    aggregate_refusal, body_failure, commit_wakes, readback_next, repair_is_measured,
+    row_is_stored, save_payer, seal_wakes, AggregateChange, AggregateEvent, AggregateOrigin,
     AggregateRefusal, CommitWakes, FoundPart, ReadbackNext, SavePayer,
 };
 
@@ -409,7 +410,7 @@ impl CoreStore {
     }
 
     #[doc(hidden)]
-    // formal: blocked — Read what the receipt names in one snapshot. | MongoDB driver | No choice here. A receipt of another command is corrupt. | aggregate_commit::an_unanswered_readback_confirms_nothing
+    // formal: blocked — Read what the receipt names in one snapshot and ask the receipt rule. | MongoDB driver | receipt_reconciliation::receipt_reconciles decides confirmation. A receipt of another command is corrupt. | aggregate_commit::an_unanswered_readback_confirms_nothing
     pub async fn read_aggregate_back<S: Sync, G: Sync, O, M>(
         &self,
         store: &S,
@@ -434,20 +435,40 @@ impl CoreStore {
                 },
                 AggregateReceipt::Children(event),
             ) => {
-                let rows = self
-                    .children_are_stored(session, worktree, agent, calls.read_agent)
+                let (worktree_matches, agent_matches) = self
+                    .read_children_back(session, worktree, agent, calls.read_agent)
                     .await?;
-                self.event_after_rows(session, rows, &event, None).await
+                let event_stored = self
+                    .event_stored_after_rows(session, agent_matches, &event)
+                    .await?;
+                Ok(receipt_readback(
+                    ReceiptReadback::Create {
+                        worktree_matches,
+                        agent_matches,
+                        event_stored,
+                    },
+                    None,
+                ))
             }
             (
                 SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
                 AggregateReceipt::Sandbox(saved),
             ) => {
-                let rows = self
-                    .saved_sandbox_is_stored(store, session, sandbox, &saved, calls)
+                let (repair_matches, revival_matches, sandbox_matches) = self
+                    .saved_sandbox_readback(store, session, sandbox, &saved, calls)
                     .await?;
-                self.event_after_rows(session, rows, &saved.event, None)
-                    .await
+                let event_stored = self
+                    .event_stored_after_rows(session, sandbox_matches, &saved.event)
+                    .await?;
+                Ok(receipt_readback(
+                    ReceiptReadback::SaveSandbox {
+                        repair_matches,
+                        revival_matches,
+                        sandbox_matches,
+                        event_stored,
+                    },
+                    None,
+                ))
             }
             (
                 SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. },
@@ -458,13 +479,28 @@ impl CoreStore {
                     .as_ref()
                     .map(read_workspace)
                     .transpose()?;
-                let rows = workspace_matches(stored.as_ref(), workspace);
-                match self.event_after_rows(session, rows, &event, seal).await? {
-                    Readback::Confirmed(Some(seal)) => {
-                        self.seal_is_stored(session, seal, calls.read_seal).await
+                let workspace_matches = workspace_matches(stored.as_ref(), workspace);
+                let event_stored = self
+                    .event_stored_after_rows(session, workspace_matches, &event)
+                    .await?;
+                let (retirement_matches, retirement) = match seal {
+                    Some(seal) if event_stored => {
+                        match self.seal_is_stored(session, seal, calls.read_seal).await? {
+                            Readback::Confirmed(retirement) => (Some(true), retirement),
+                            Readback::Missing => (Some(false), None),
+                        }
                     }
-                    found => Ok(found),
-                }
+                    Some(_) => (Some(false), None),
+                    None => (None, None),
+                };
+                Ok(receipt_readback(
+                    ReceiptReadback::SaveWorkspace {
+                        workspace_matches,
+                        event_stored,
+                        retirement_matches,
+                    },
+                    retirement,
+                ))
             }
             _ => Err(SandboxStoreError::Corrupt(
                 "transaction receipt kind does not match its command".into(),
@@ -472,14 +508,14 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | Decided by sandbox_transactions::aggregate_commit::rules::child_rows_are_stored. | aggregate_commit::an_unanswered_readback_confirms_nothing
-    async fn children_are_stored(
+    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | The checked readback progression stops after a Worktree mismatch, row_is_stored compares each row and receipt_reconciliation::receipt_reconciles decides confirmation. | aggregate_commit::an_unanswered_readback_confirms_nothing
+    async fn read_children_back(
         &self,
         session: &mut ClientSession,
         worktree: &Worktree,
         agent: &Agent,
         read_agent: Decoder<Agent>,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<(bool, bool), SandboxStoreError> {
         let stored_worktree = snapshot_row(&self.worktree_rows(), worktree.id.as_str(), session)
             .await?
             .as_ref()
@@ -490,24 +526,29 @@ impl CoreStore {
             .as_ref()
             .map(read_agent)
             .transpose()?;
-        Ok(child_rows_are_stored(
-            (stored_worktree.as_ref(), worktree),
-            |stored, written| stored == written,
-            (stored_agent.as_ref(), agent),
-            |stored, written| stored == written,
-        ))
+        let worktree_matches =
+            row_is_stored(stored_worktree.as_ref(), worktree, |stored, written| {
+                stored == written
+            });
+        if readback_next(FoundPart::Rows(worktree_matches)) == ReadbackNext::Missing {
+            return Ok((false, false));
+        }
+        let agent_matches = row_is_stored(stored_agent.as_ref(), agent, |stored, written| {
+            stored == written
+        });
+        Ok((worktree_matches, agent_matches))
     }
 
     /// The repair, the receipt of the command and the Sandbox itself, in this order.
     // formal: blocked — Read the row and ask every receipt of the save. | MongoDB driver and Layer 2 Sandbox aggregate | Decided by sandbox_transactions::aggregate_commit::rules::readback_next. | aggregate_commit::an_unanswered_readback_confirms_nothing
-    async fn saved_sandbox_is_stored<S: Sync, G: Sync, O, M>(
+    async fn saved_sandbox_readback<S: Sync, G: Sync, O, M>(
         &self,
         store: &S,
         session: &mut ClientSession,
         sandbox: &Sandbox,
         saved: &SavedSandbox<RevivalReceipt, G>,
         calls: &AggregateCalls<S, G, O, M>,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<(bool, bool, bool), SandboxStoreError> {
         let row = snapshot_row(&self.sandboxes(), sandbox.id.as_str(), session).await?;
         if let Some(repair) = &saved.repair {
             let found = repair_is_stored(
@@ -519,7 +560,7 @@ impl CoreStore {
             )
             .await?;
             if readback_next(FoundPart::Repair(found)) == ReadbackNext::Missing {
-                return Ok(false);
+                return Ok((false, false, false));
             }
         }
         let stored = row.as_ref().map(calls.read_sandbox).transpose()?;
@@ -527,13 +568,29 @@ impl CoreStore {
             .confirm_command_revival(session, saved.revival.as_ref())
             .await?;
         if readback_next(FoundPart::Command(command)) == ReadbackNext::Missing {
+            return Ok((true, false, false));
+        }
+        Ok((true, true, sandbox_matches(stored.as_ref(), sandbox)))
+    }
+
+    // formal: blocked — Look for the event only after its rows. | MongoDB driver | Decided by sandbox_transactions::aggregate_commit::rules::readback_next. | aggregate_commit::rows_that_differ_need_no_event
+    async fn event_stored_after_rows(
+        &self,
+        session: &mut ClientSession,
+        rows: bool,
+        event: &SandboxEvent,
+    ) -> Result<bool, SandboxStoreError> {
+        if readback_next(FoundPart::Rows(rows)) == ReadbackNext::Missing {
             return Ok(false);
         }
-        Ok(sandbox_matches(stored.as_ref(), sandbox))
+        Ok(self
+            .confirm_sandbox_event_in(event, session)
+            .await?
+            .is_some())
     }
 
     #[doc(hidden)]
-    // formal: blocked — Look for the event only after its rows. | MongoDB driver | Decided by sandbox_transactions::aggregate_commit::rules::readback_next. | aggregate_commit::rows_that_differ_need_no_event
+    // formal: blocked — Use the observed event to retain the receipt's seal. | MongoDB driver | Decided by sandbox_transactions::aggregate_commit::rules::readback_next. | aggregate_commit::rows_that_differ_need_no_event
     pub async fn event_after_rows(
         &self,
         session: &mut ClientSession,
@@ -541,14 +598,8 @@ impl CoreStore {
         event: &SandboxEvent,
         seal: Option<RetirementOutcome>,
     ) -> Result<Readback, SandboxStoreError> {
-        if readback_next(FoundPart::Rows(rows)) == ReadbackNext::Missing {
-            return Ok(Readback::Missing);
-        }
         let part = FoundPart::Event {
-            found: self
-                .confirm_sandbox_event_in(event, session)
-                .await?
-                .is_some(),
+            found: self.event_stored_after_rows(session, rows, event).await?,
             sealed: seal.is_some(),
         };
         Ok(match readback_next(part) {
@@ -579,6 +630,15 @@ impl CoreStore {
             }
             _ => Ok(Readback::Missing),
         }
+    }
+}
+
+// formal: core — Keep the retirement only if the exact observations confirm the receipt. | MongoDB readback evidence | The receipt rule decides success for each kind. | sandbox_transactions::receipt_reconciliation::receipt_reconciles
+fn receipt_readback(evidence: ReceiptReadback, retirement: Option<RetirementOutcome>) -> Readback {
+    if receipt_reconciles(evidence) {
+        Readback::Confirmed(retirement)
+    } else {
+        Readback::Missing
     }
 }
 

@@ -426,6 +426,71 @@ fn graceful_receipt_must_match_original_operation_boot_plan_and_conversations() 
 }
 
 #[test]
+fn recovery_evidence_covers_all_conversations_in_either_order() {
+    let mut held = snapshot(true);
+    let mut second = agent("agt_recovery_two", "native-original-two", 0);
+    second.status = AgentStatus::Paused;
+    second.conversation.runtime_generation = Some(1);
+    second.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", second.id),
+        "d".repeat(64),
+        NOW.into(),
+    ));
+    held.agents.push(second);
+    held.validate().unwrap();
+    let original = request(held.clone());
+    for reverse in [false, true] {
+        let mut proposed = original.clone();
+        if reverse {
+            proposed.proof.conversations.reverse();
+        }
+        proposed.proof.validate_for(&held).unwrap();
+        let mut admitted =
+            apply_unpublished_runtime_recovery(&held, &proposed, recovery_successor(&held.sandbox))
+                .unwrap()
+                .sandbox;
+        let fence = admitted.in_flight_operation().unwrap().op_fence;
+        let state = admitted.lifecycle.unpublished_recovery.as_ref().unwrap();
+        state.validate_for(&admitted).unwrap();
+        let mut duplicate_state = state.clone();
+        duplicate_state.proof.conversations[1] = duplicate_state.proof.conversations[0].clone();
+        assert!(duplicate_state.validate_for(&admitted).is_err());
+
+        let mut completion = quiescence(&admitted);
+        completion.conversations.reverse();
+        let mut extra = completion.clone();
+        let mut foreign = extra.conversations[0].clone();
+        foreign.agent_id = AgentId("agt_outside_recovery".into());
+        foreign.conversation_id = "foreign-conversation".into();
+        extra.conversations.push(foreign);
+        let mut duplicate = completion.clone();
+        duplicate.conversations[1] = duplicate.conversations[0].clone();
+        let mut malformed = completion.clone();
+        malformed.conversations[1].history_sha256 = "F".repeat(64);
+        let mut missing = completion.clone();
+        missing.conversations.pop();
+        for rejected in [duplicate, malformed, missing, extra] {
+            let old = admitted.clone();
+            assert!(admitted
+                .complete_unpublished_runtime_quiescence(rejected, HOLDER, fence, NOW.into())
+                .is_err());
+            assert_eq!(admitted, old);
+        }
+        admitted
+            .complete_unpublished_runtime_quiescence(completion, HOLDER, fence, NOW.into())
+            .unwrap();
+    }
+    let mut wrong_digest = original.proof.clone();
+    wrong_digest.conversations[1].history_sha256 = "f".repeat(63);
+    assert!(matches!(
+        wrong_digest.validate_for(&held),
+        Err(SandboxStoreError::InvalidTransaction(
+            "unpublished runtime recovery proof is not complete"
+        ))
+    ));
+}
+
+#[test]
 fn evidence_cannot_survive_concurrent_queue_or_child_changes() {
     let held = snapshot(true);
     let request = request(held.clone());

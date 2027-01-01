@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "retirement_archive_release::evidence_write_requires_whole_values_in_mongodb"
+}

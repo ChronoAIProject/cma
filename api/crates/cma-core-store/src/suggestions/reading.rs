@@ -1,5 +1,6 @@
 //! What a reader sees of a suggestion, and which Sandbox its result will fence.
 
+use cma_kit_mongo::snapshot_collection;
 use layer2_core::{
     sandbox::{
         agent_io::AnswerContext,
@@ -28,8 +29,10 @@ impl CoreStore {
         scope: &AnswerContext,
     ) -> Result<SuggestionReading, AgentReadError> {
         let mut session = self.suggestion_snapshot().await?;
-        let work = self.read_suggestion_work(owner, agent, scope, &mut session);
-        let Some(work) = work.await? else {
+        let rows = snapshot_collection(&self.suggestion_rows(), true);
+        let Some(work) =
+            Self::read_suggestion_work_from(&rows, owner, agent, scope, &mut session).await?
+        else {
             return Ok(SuggestionReading {
                 status: SuggestionStatus::Unavailable,
                 set: None,

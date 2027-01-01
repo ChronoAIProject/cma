@@ -2,7 +2,7 @@
 use super::{context::Context, *};
 use crate::store::{
     durability::majority_collection,
-    outbox_debts::{OutboxDebtStore, WriterError},
+    outbox_debts::{OutboxDebtStore, SettlementGateExt as _, WriterError},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };

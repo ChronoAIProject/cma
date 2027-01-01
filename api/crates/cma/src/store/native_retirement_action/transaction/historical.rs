@@ -6,6 +6,9 @@ use crate::store::outbox_debts::{
     decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget,
 };
 use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
+    home_history_covers, home_release_pending,
+};
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 use layer2_core::CompensationDebtKind;
 use mongodb::bson::Document;
@@ -80,6 +83,7 @@ impl HistoricalObligations {
         Ok(())
     }
 
+    // formal: blocked — Collect the original unpaid Home targets in read order. | MongoDB BSON and provider Home projections | Pass the original evidence and targets to home_history_covers and home_release_pending before scheduling the targets. | store::native_retirement_action::transaction::historical::tests::receiptless_home_debt_requires_the_exact_superseded_dispatch
     pub(in crate::store::native_retirement_action) fn unpaid_homes(
         &self,
         sandbox: &Sandbox,
@@ -123,10 +127,7 @@ impl HistoricalObligations {
                 }
                 let original = dispatched_home(parent, home)?;
                 if parent.get_str("status").ok() == Some("failed")
-                    && !self
-                        .homes
-                        .iter()
-                        .any(|p| retirement_home_payload_covers(p, &original))
+                    && !home_history_covers(&self.homes, &original, retirement_home_payload_covers)
                 {
                     return Err(invalid());
                 }
@@ -139,13 +140,14 @@ impl HistoricalObligations {
                             && operation_id == Some(&reservation.operation_id)
                     });
                 }
-                if !prior_home
-                    && !self
-                        .homes
-                        .iter()
-                        .any(|payload| retirement_home_payload_covers(payload, &target))
-                    && !unpaid.contains(&target)
-                {
+                if home_release_pending(
+                    prior_home,
+                    &self.homes,
+                    &target,
+                    &unpaid,
+                    retirement_home_payload_covers,
+                    PartialEq::eq,
+                ) {
                     unpaid.push(target);
                 }
             }
@@ -274,6 +276,41 @@ mod tests {
                 ))
             ));
         }
+        let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id.as_str());
+        sandbox.lifecycle.home = Some(Box::new(home.clone()));
+        let mut failed = parent.clone();
+        failed.insert("status", "failed");
+        let payload = |dispatch| {
+            doc! {
+                "targets": mongodb::bson::serialize_to_bson(&[
+                    HomeReleaseTarget::Dispatched(Box::new(dispatch)),
+                ]).unwrap(),
+            }
+        };
+        let unrelated = payload(DispatchedHome {
+            operation_id: "create-other".into(),
+            ..target.clone()
+        });
+        let mut historical = HistoricalObligations::default();
+
+        assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
+        historical.homes.push(unrelated);
+        assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
+        assert_eq!(
+            historical.unpaid_homes(&sandbox, None, &parent).unwrap(),
+            vec![HomeReleaseTarget::Dispatched(Box::new(target.clone()))],
+        );
+        historical.homes.push(payload(target));
+        for _ in 0..2 {
+            for row in [&failed, &parent] {
+                assert!(historical
+                    .unpaid_homes(&sandbox, None, row)
+                    .unwrap()
+                    .is_empty());
+            }
+            historical.homes.reverse();
+        }
+
         parent.insert("runtime_generation", 2_i64);
         assert!(dispatched_home(&parent, &home).is_err());
     }

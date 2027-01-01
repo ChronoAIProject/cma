@@ -1,13 +1,13 @@
 //! A local replica set proves recovery does not duplicate or destroy retained work.
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     AgentControlStore, AgentControlStoreError, AgentProvenanceStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentCleanupDebt, AgentStatus, FirstMessageRecord, TypedFailure, WorktreeStatus,
+    worktree_add_cleanup_debt, Agent, AgentStatus, FirstMessageRecord, TypedFailure, WorktreeStatus,
 };
 use layer2_core::{Authorization, Caller, Capability};
-use layer3_adapter::WorktreeRequest;
 
 fn owner() -> Caller {
     Caller::new(
@@ -24,28 +24,35 @@ async fn fail_created(
     fail_retained(store, created.creation().agent.clone(), workspace).await
 }
 
-async fn fail_retained(
-    store: &MongoSandboxStore,
-    mut agent: Agent,
-    workspace: &Workspace,
-) -> Agent {
-    let mut worktree = store
-        .get_worktree(&agent.worktree_id)
+async fn fail_retained(store: &MongoSandboxStore, agent: Agent, workspace: &Workspace) -> Agent {
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let row = store
+        .agents
+        .find_one(
+            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
+        )
+        .session(&mut session)
         .await
         .unwrap()
         .unwrap();
-    let request = WorktreeRequest::new(
-        format!("worktree:{}:{}:add:v1", workspace.name, worktree.name),
-        workspace.name.clone(),
-        worktree.name.clone(),
-        worktree.base_commit.clone(),
-    );
-    agent.work.cleanup_debt.push(AgentCleanupDebt::worktree(
-        request.operation_id,
-        request.request_sha256,
-    ));
+    let current = crate::store::agents::read_agent(&row).unwrap();
+    let startup = current.operation_lease().unwrap();
+    assert_eq!(startup.op_kind, MajorOpKind::StartAgent);
+    let worktree_row = store
+        .worktrees
+        .find_one(doc! {"_id": current.worktree_id.as_str()})
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut worktree = crate::store::worktrees::read_worktree(&worktree_row).unwrap();
+    let mut agent = current.clone();
+    agent
+        .work
+        .cleanup_debt
+        .push(worktree_add_cleanup_debt(workspace, &worktree));
     agent.work.settle(NOW.into());
-    let revision = agent.revision;
     agent
         .fail(
             TypedFailure {
@@ -55,10 +62,54 @@ async fn fail_retained(
             NOW.into(),
         )
         .unwrap();
-    store.save_agent(revision, agent.clone()).await.unwrap();
-    let revision = worktree.revision;
+    agent.hydrate_operation_lease(None);
+    let mut fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    crate::store::agent_log_integrity::carry_integrity_for_revision(
+        &row,
+        &current,
+        &agent,
+        &mut fields,
+    )
+    .unwrap();
+    let fence = i64::try_from(startup.op_fence).unwrap();
+    // Seed the numbered rollback's durable preimage for the recovery test.
+    fields.insert("op_lease", doc! {"op_fence": fence});
+    fields.insert(
+        "agent_settled_operation",
+        doc! {
+            "operation_id": &startup.op_id,
+            "op_fence": fence,
+            "observation_generation": i64::try_from(agent.revision).unwrap(),
+        },
+    );
+    let written = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "revision": row.get_i64("revision").unwrap(),
+            "op_lease": row.get_document("op_lease").unwrap()},
+            doc! {"$set": fields},
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(written.matched_count, 1);
+    let revision = i64::try_from(worktree.revision).unwrap();
     worktree.transition(WorktreeStatus::Failed).unwrap();
-    store.save_worktree(revision, worktree).await.unwrap();
+    let written = store
+        .worktrees
+        .update_one(
+            doc! {"_id": worktree.id.as_str(), "revision": revision},
+            doc! {"$set": crate::store::worktrees::worktree_replacement_fields(&worktree).unwrap()},
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(written.matched_count, 1);
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
     agent
 }
 async fn failed_fixture(
@@ -221,6 +272,37 @@ async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_fail
         .save_agent(next.revision, deleted.clone())
         .await
         .unwrap();
+    // The generic save does not settle the numbered startup lease of the recovered Agent.
+    let startup = next.operation_lease().unwrap();
+    assert_eq!(startup.op_kind, MajorOpKind::StartAgent);
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let row = store
+        .agents
+        .find_one(
+            doc! {"_id": deleted.id.as_str(), "revision": i64::try_from(deleted.revision).unwrap()},
+        )
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted = crate::store::agents::read_agent(&row).unwrap();
+    assert_eq!(persisted.operation_lease(), Some(startup));
+    store
+        .core()
+        .settle_retired_agent(
+            &mut session,
+            &deleted,
+            row.get_document("op_lease").unwrap(),
+            startup.op_fence,
+        )
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        store.get_agent(&deleted.id).await.unwrap().as_ref(),
+        Some(&deleted)
+    );
     store
         .workspaces
         .update_one(

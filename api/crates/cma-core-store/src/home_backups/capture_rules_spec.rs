@@ -123,6 +123,18 @@ pub open spec fn home_backup_capture_step_rule(
     allowed == (forward && (pointer_changed ==> backup is Ready))
 }
 
+pub open spec fn home_backup_capture_transition_rule(
+    claimed: &HomeBackupSchedule, previous: &HomeBackup, schedule: &HomeBackupSchedule,
+    backup: &HomeBackup, allowed: bool,
+) -> bool {
+    let original_scope = home_backup_capture_schedule_rule(claimed, schedule, true)
+        && home_backup_capture_intent_rule(previous, backup, true);
+    let permitted_step = home_backup_capture_step_rule(
+        claimed, previous.state, schedule, backup.state, true,
+    );
+    allowed <==> original_scope && permitted_step
+}
+
 pub open spec fn home_backup_capture_retention_rule(state: HomeBackupState, fixes: bool) -> bool {
     fixes == (state is Ready)
 }

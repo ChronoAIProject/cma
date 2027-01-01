@@ -621,6 +621,87 @@ async fn rows_that_differ_need_no_event() {
 }
 
 #[tokio::test]
+async fn a_create_receipt_checks_both_rows_and_the_event_on_one_snapshot() {
+    use super::mongo_peer::{batch, Peer};
+    use cma_core_store::sandbox_storage::agent_records::{
+        agent_document, read_agent, AgentRowRepairs,
+    };
+    use cma_core_store::sandbox_storage::event_records::event_document;
+    use cma_core_store::worktrees::worktree_document;
+    use cma_core_store::CoreStore;
+
+    let transaction = children();
+    let SandboxTransaction::CreateWorktreeAndAgent {
+        worktree, agent, ..
+    } = &transaction
+    else {
+        unreachable!();
+    };
+    let mut changed_worktree = worktree.as_ref().clone();
+    changed_worktree.revision += 1;
+    let mut changed_agent = agent.as_ref().clone();
+    changed_agent.revision += 1;
+    let calls = AggregateCalls {
+        read_agent: |row| {
+            read_agent(
+                row,
+                AgentRowRepairs {
+                    bind_first_message: |_, _| Ok(()),
+                    settle_purged_first_message: |_, _| {},
+                },
+            )
+        },
+        ..unread()
+    };
+
+    for (stored_worktree, stored_agent, event_reply, confirmed) in [
+        (worktree.as_ref(), agent.as_ref(), Some(true), true),
+        (&changed_worktree, agent.as_ref(), None, false),
+        (worktree.as_ref(), &changed_agent, None, false),
+        (worktree.as_ref(), agent.as_ref(), Some(false), false),
+    ] {
+        let mut replies = vec![
+            batch("worktrees", [worktree_document(stored_worktree).unwrap()]),
+            batch("agents", [agent_document(stored_agent).unwrap()]),
+        ];
+        if let Some(found) = event_reply {
+            replies.push(batch(
+                "sandbox_events",
+                found.then(|| event_document(&event()).unwrap()),
+            ));
+        }
+        let peer = Peer::start(replies).await;
+        let store = CoreStore::new(peer.client.database("peer"));
+        let result = store
+            .read_aggregate_back(
+                &(),
+                &transaction,
+                AggregateReceipt::Children(event()),
+                SNAPSHOT,
+                &calls,
+            )
+            .await
+            .unwrap();
+        match (confirmed, result) {
+            (true, Readback::Confirmed(None)) | (false, Readback::Missing) => {}
+            _ => panic!("the readback disagreed with the stored evidence"),
+        }
+        let commands = peer.commands();
+        let collections = ["worktrees", "agents", "sandbox_events"];
+        let expected = if event_reply.is_some() { 3 } else { 2 };
+        assert_eq!(commands.len(), expected);
+        let session = commands[0].get_document("lsid").unwrap();
+        for (command, collection) in commands.iter().zip(collections) {
+            assert_eq!(command.get_str("find").unwrap(), collection);
+            assert_eq!(command.get_document("lsid").unwrap(), session);
+            let concern = command.get_document("readConcern").unwrap();
+            assert_eq!(concern.get_str("level").unwrap(), "snapshot");
+            assert_eq!(concern.get_timestamp("atClusterTime").unwrap(), SNAPSHOT);
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_unanswered_readback_confirms_nothing() {
     let store = unreachable_store().await;
     let sandbox = save_sandbox(SandboxStatus::Active, REPAIRED);

@@ -253,6 +253,7 @@ mod runtime_recovery_agents;
 mod unpublished_recovery;
 mod unpublished_recovery_legacy;
 mod unpublished_recovery_reservation;
+pub mod unpublished_recovery_rules;
 mod unpublished_recovery_state;
 mod unpublished_recovery_transition;
 pub use unpublished_recovery::{

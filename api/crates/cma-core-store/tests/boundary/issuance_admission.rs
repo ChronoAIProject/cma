@@ -26,7 +26,7 @@ use cma_sandbox_domain::{
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus};
 use layer2_core::{DeterministicKeyTree, SandboxId, SubjectId};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, serialize_to_document, Bson, Document};
 use mongodb::{Client, ClientSession, Collection};
 use std::sync::{Arc, Mutex};
 
@@ -418,8 +418,10 @@ async fn each_operation_writes_only_the_sandbox_that_it_holds() {
         let ctx = request.operation.as_ref().ok().unwrap();
         assert!(has("_id", "sbx_lifecycle"), "{fields:?}");
         assert!(has("status", status), "{fields:?}");
-        assert!(has("owner", "owner"), "{fields:?}");
-        assert!(has("record.credential", "key_generation"), "{fields:?}");
+        assert!(has("$expr", "$owner"), "{fields:?}");
+        assert!(has("$expr", "$record.credential"), "{fields:?}");
+        assert!(has("$expr", "$literal"), "{fields:?}");
+        assert!(has("$expr", "key_generation"), "{fields:?}");
         assert!(has("$expr", "$op_lease.deadline_at_ms"), "{fields:?}");
         assert!(
             fields
@@ -559,7 +561,9 @@ async fn a_result_is_staged_after_the_sandbox() {
     let record = |intent| document(intent).unwrap().get("record").cloned().unwrap();
     assert_eq!(
         write.get_document("q").unwrap(),
-        &doc! {"_id": "sbx_lifecycle", "record": record(&request.intent)}
+        &doc! {"_id": "sbx_lifecycle", "$expr": {
+            "$eq": ["$record", {"$literal": record(&request.intent)}],
+        }}
     );
     let mut accepted = request.intent.clone();
     accepted.state = IssuanceState::Accepted;
@@ -583,6 +587,105 @@ async fn a_result_is_staged_after_the_sandbox() {
     let mut fixture = Fixture::new().await;
     fixture.owners.active = || Ok(TransitionOutcome::Superseded);
     assert_eq!(fixture.accept(&Request::active()).await, Ok(false));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable MongoDB"]
+async fn issuance_writes_require_whole_values_in_mongodb() {
+    use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB URI");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!("cma_issuance_{}", uuid::Uuid::new_v4().simple()));
+    let sandboxes = database.collection::<Document>("sandboxes");
+    let issuances = database.collection::<Document>("issuances");
+
+    for (mut request, status) in [
+        (Request::create(), "provisioning"),
+        (Request::revive(), "reviving"),
+    ] {
+        {
+            let ctx = request.operation.as_mut().ok().unwrap();
+            ctx.lease.deadline_at_ms = i64::MAX;
+            ctx.lease.lease_until_ms = i64::MAX;
+        }
+        let fixture = Fixture::new().await;
+        assert_eq!(fixture.accept(&request).await, Ok(true));
+        let sent = take(&fixture.server);
+        let parent = update_of(&sent, "sandboxes");
+        let predicate = parent.get_document("q").unwrap();
+        let mutation = parent.get_document("u").unwrap();
+
+        let sandbox = &request.sandbox;
+        let ctx = request.operation.as_ref().ok().unwrap();
+        let credential = serialize_to_document(&sandbox.credential).unwrap();
+        let mut exact = doc! {
+            "_id": sandbox.id.as_str(),
+            "owner": sandbox.owner.as_str(),
+            "record": {"credential": &credential},
+            "status": status,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+            "op_lease": serialize_to_document(&ctx.lease).unwrap(),
+            "owner_epoch": ctx.owner_epoch as i64,
+            "runtime_generation": ctx.runtime_generation as i64,
+            "op_attempt": i64::from(ctx.attempt),
+            "op_quiescence_target": serialize_to_document(&ctx.quiescence_target).unwrap(),
+        };
+        if status == "reviving" {
+            let renewal = ReviveCredentialRenewal::for_next_generation(sandbox).unwrap();
+            exact.insert(
+                "op_revive_credential_renewal",
+                serialize_to_document(&renewal).unwrap(),
+            );
+        }
+
+        let mut wrapped_owner = exact.clone();
+        wrapped_owner.insert("owner", vec![sandbox.owner.as_str()]);
+        let mut wrapped_credential = exact.clone();
+        wrapped_credential.insert("record", doc! {"credential": [&credential]});
+        let mut wrapped_record = exact.clone();
+        wrapped_record.insert("record", vec![doc! {"credential": &credential}]);
+        let mut cases = vec![
+            ("exact", exact.clone(), 1),
+            ("owner array", wrapped_owner, 0),
+            ("credential array", wrapped_credential, 0),
+            ("Sandbox record array", wrapped_record, 0),
+        ];
+        if status == "reviving" {
+            let renewal = exact.get("op_revive_credential_renewal").unwrap().clone();
+            let mut wrapped_renewal = exact;
+            wrapped_renewal.insert("op_revive_credential_renewal", vec![renewal]);
+            cases.push(("renewal array", wrapped_renewal, 0));
+        }
+        for (case, row, matched) in cases {
+            sandboxes.insert_one(row).await.unwrap();
+            let result = sandboxes
+                .update_one(predicate.clone(), mutation.clone())
+                .await
+                .unwrap();
+            assert_eq!(result.matched_count, matched, "{status}, {case}");
+            sandboxes.delete_many(doc! {}).await.unwrap();
+        }
+
+        let replace = update_of(&sent, "issuances");
+        let exact = document(&request.intent).unwrap();
+        let mut wrapped_record = exact.clone();
+        let record: Bson = exact.get("record").unwrap().clone();
+        wrapped_record.insert("record", vec![record]);
+        for (case, row, matched) in [("exact", exact, 1), ("request array", wrapped_record, 0)] {
+            issuances.insert_one(row).await.unwrap();
+            let result = issuances
+                .replace_one(
+                    replace.get_document("q").unwrap().clone(),
+                    replace.get_document("u").unwrap().clone(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.matched_count, matched, "{status}, {case}");
+            issuances.delete_many(doc! {}).await.unwrap();
+        }
+    }
+    database.drop().await.unwrap();
 }
 
 #[tokio::test]

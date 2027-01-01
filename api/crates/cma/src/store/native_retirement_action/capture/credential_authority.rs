@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::store::sandbox_credentials::custody::retirement_writer_error;
 use crate::store::sandbox_credentials::{SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS};
 use cma_auth::auth::keys::valid_provider_key_id;
 use cma_core_store::retired_credentials::identity::{
@@ -64,7 +65,8 @@ impl OriginalIssuance {
                     &retire.owner_id,
                     valid_provider_key_id,
                 )
-                .map_err(|error| super::debt_writer_error(error.into()))?;
+                .map_err(retirement_writer_error)
+                .map_err(super::debt_writer_error)?;
                 keys.insert((key, None));
             }
             return Ok(());
@@ -103,7 +105,8 @@ impl OriginalIssuance {
                 &retire.owner_id,
                 valid_provider_key_id,
             )
-            .map_err(|error| super::debt_writer_error(error.into()))?;
+            .map_err(retirement_writer_error)
+            .map_err(super::debt_writer_error)?;
             keys.insert((key, None));
         }
         Ok(())
@@ -117,7 +120,8 @@ impl OriginalIssuance {
     ) -> Result<(), RetirementApplyError> {
         let generation = row
             .qualify(&retire.sandbox_id, &retire.owner_id, valid_provider_key_id)
-            .map_err(|error| super::debt_writer_error(error.into()))?;
+            .map_err(retirement_writer_error)
+            .map_err(super::debt_writer_error)?;
         if self
             .issuance
             .as_ref()

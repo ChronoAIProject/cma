@@ -781,6 +781,7 @@ mod command_revival_client;
 mod agent_lifecycle_task_client;
 mod repository_failure_client;
 mod aggregate_commit_client;
+mod receipt_reconciliation_client;
 mod revive_rollback_client;
 mod retained_agents_client;
 mod revive_publication_client;

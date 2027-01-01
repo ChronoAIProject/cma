@@ -110,7 +110,7 @@ pub(super) async fn automatic(
     ))
 }
 
-// formal: core — Render only the selected copy and exact typed application destination. | cma_notifications::triggers::automatic_text_parts
+// formal: blocked — Render the selected notice and its typed destination. | Notifications copy rules and String assembly | Use plan_automatic_copy and automatic_text_parts on the supplied kind, name and runtime with deletion disabled. | composition::notifications::routes::copy::tests::render_keeps_the_exact_runtime_copy_and_destination
 fn render(
     kind: AutomaticKind,
     name: &str,
@@ -126,4 +126,40 @@ fn render(
         }
     }
     Some((text, Some(destination)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_keeps_the_exact_runtime_copy_and_destination() {
+        let destination = NotificationLink::Sandbox(SandboxId("sbx_notice".into()));
+        for (runtime, suffix) in [
+            (RetainedRuntime::Running { version: "v7" }, "running"),
+            (RetainedRuntime::Paused { version: "v7" }, "paused"),
+        ] {
+            assert_eq!(
+                render(
+                    AutomaticKind::RuntimeUpdateFailed,
+                    "Example",
+                    runtime,
+                    destination.clone(),
+                ),
+                Some((
+                    format!("The runtime update for Sandbox Example failed. It is now on v7 and is {suffix}."),
+                    Some(destination.clone()),
+                ))
+            );
+        }
+        assert_eq!(
+            render(
+                AutomaticKind::RuntimeUpdateFailed,
+                "Example",
+                RetainedRuntime::Unavailable,
+                destination,
+            ),
+            None
+        );
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules_spec.rs
++++ b/src/sandbox/unpublished_recovery_rules_spec.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    accepted == (observed.deep_view().no_duplicates()
++    accepted ==> (observed.deep_view().no_duplicates()
+         && observed.deep_view().to_set() == expected.deep_view().to_set())

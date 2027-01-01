@@ -396,25 +396,37 @@ pub fn evidence_kept(
 }
 
 /// Match exactly the archive that was read, without evidence.
-// formal: blocked — Bind the gate, the lease and every kept object of the row that was read. | BSON | No choice here: a missing field is refused, and a leased row must hold the fence of its retirement. | retirement_archive_release::evidence_binds_the_exact_archive_that_was_read
+// formal: blocked — Bind the gate, the lease and every kept object of the row that was read. | BSON | MongoDB compares whole values, including the released owner slot on a leased row. | retirement_archive_release::evidence_binds_the_exact_archive_that_was_read
 pub fn evidence_filter(row: &Document, parent: &Sandbox) -> Result<Document> {
-    leased_fence(row)?;
+    let leased = leased_fence(row)?.is_some();
     let gate = row
         .get_document("record")
         .and_then(|record| record.get_document("lifecycle"))
         .and_then(|lifecycle| lifecycle.get_document("retirement_archive"))
         .map_err(|_| REFUSED)?;
     let kept = |field| row.get(field).cloned().ok_or(REFUSED);
+    let status = row.get_str("status").map_err(|_| REFUSED)?;
+    let revision = signed(parent.revision, "archive revision").map_err(|_| REFUSED)?;
+    let lease = if leased {
+        doc! { "$and": [
+            { "$eq": ["$op_lease", { "$literal": kept("op_lease")? }] },
+            { "$eq": ["$owner_slot_released", { "$literal": true }] },
+        ] }
+    } else {
+        doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] }
+    };
     Ok(doc! {
         "_id": parent.id.as_str(),
-        "status": row.get_str("status").map_err(|_| REFUSED)?,
-        "owner": parent.owner.as_str(),
-        "op_lease": row.get("op_lease").cloned().unwrap_or(Bson::Null),
-        "revision": signed(parent.revision, "archive revision").map_err(|_| REFUSED)?,
-        "record.lifecycle.retirement_archive": gate,
-        ORIGINAL: kept(ORIGINAL)?,
-        MANIFEST: kept(MANIFEST)?,
-        RESTORE: kept(RESTORE)?,
+        "$expr": { "$and": [
+            lease,
+            { "$eq": ["$status", { "$literal": status }] },
+            { "$eq": ["$owner", { "$literal": parent.owner.as_str() }] },
+            { "$eq": ["$revision", { "$literal": revision }] },
+            { "$eq": ["$record.lifecycle.retirement_archive", { "$literal": gate }] },
+            { "$eq": [format!("${ORIGINAL}"), { "$literal": kept(ORIGINAL)? }] },
+            { "$eq": [format!("${MANIFEST}"), { "$literal": kept(MANIFEST)? }] },
+            { "$eq": [format!("${RESTORE}"), { "$literal": kept(RESTORE)? }] },
+        ] },
         RESTORE_EVIDENCE: { "$exists": false },
     })
 }

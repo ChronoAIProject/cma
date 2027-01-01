@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receipt_reconciliation_spec.rs
++++ b/src/sandbox_transactions/receipt_reconciliation_spec.rs
+@@ -4,5 +4,5 @@
+     match readback {
+         ReceiptReadback::Create { worktree_matches, agent_matches, event_stored } =>
+-            confirmed <==> worktree_matches && agent_matches && event_stored,
++            confirmed ==> worktree_matches && agent_matches && event_stored,
+         ReceiptReadback::SaveSandbox { repair_matches, revival_matches, sandbox_matches, event_stored } =>
+             confirmed <==> repair_matches && revival_matches && sandbox_matches && event_stored,

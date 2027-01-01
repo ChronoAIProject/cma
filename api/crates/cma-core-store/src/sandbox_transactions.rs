@@ -77,6 +77,8 @@ pub mod pause_source;
 pub mod phase_write;
 #[doc(hidden)]
 pub mod phase_write_rules;
+#[doc(hidden)]
+pub mod receipt_reconciliation;
 pub mod receiver_incarnation;
 #[doc(hidden)]
 pub mod receiver_incarnation_rules;

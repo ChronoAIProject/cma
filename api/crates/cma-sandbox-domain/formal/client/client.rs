@@ -1,6 +1,7 @@
 mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod owner_pause_client;
+mod credit_drain_client;
 mod workspace_bootstrap_client;
 
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};

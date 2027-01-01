@@ -3,6 +3,7 @@
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 use cma_types::{AgentId, SandboxId};
 
+pub mod drain;
 pub mod episode_receipts;
 pub mod interrupt_authority;
 pub mod interrupt_reservation;
