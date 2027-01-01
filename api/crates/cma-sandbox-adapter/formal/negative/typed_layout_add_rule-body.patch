@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy.rs
++++ b/src/hosted/acp_typed_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn typed_layout_add(a: usize, b: usize) -> Option<usize> {
+-    a.checked_add(b)
++    Some(a)
+ }

@@ -5522,3 +5522,8 @@ items = ["hosted_acp_socket", "hosted_acp_socket_policy"]
 check = "exports"
 text = "Retain the original pending RPC and correlation allocation bounds."
 items = ["hosted_acp_identity", "hosted_acp_identity_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count typed ACP schema storage and decode overlap from the original observed shapes."
+items = ["hosted_acp_typed", "hosted_acp_typed_policy"]

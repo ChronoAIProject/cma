@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy.rs
++++ b/src/hosted/acp_typed_policy.rs
+@@ -11,3 +11,3 @@
+ pub fn typed_shape_allowed(nodes: usize, depth: usize) -> bool {
+-    nodes <= MAX_NODES && depth <= 64
++    nodes <= MAX_NODES
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy_spec.rs
++++ b/src/hosted/acp_typed_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn typed_string_rule(bytes: usize, maximum: usize, allowed: bool) -> bool {
+-    allowed <==> bytes <= maximum
++    allowed ==> bytes <= maximum
+ }

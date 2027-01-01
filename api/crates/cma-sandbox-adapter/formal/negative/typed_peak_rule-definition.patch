@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy_spec.rs
++++ b/src/hosted/acp_typed_policy_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn typed_peak_rule(a: usize, b: usize, result: usize) -> bool {
+-    result == if a >= b { a } else { b }
++    result <= if a >= b { a } else { b }
+ }

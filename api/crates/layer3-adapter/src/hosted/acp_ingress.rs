@@ -6,7 +6,7 @@ use crate::ingress_budget::AdmittedSocket;
 use crate::ingress_budget::{IngressWorkScope, SharedOwned};
 use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
 
-#[path = "acp_ingress_typed.rs"]
+#[path = "acp_ingress_typed_caller.rs"]
 pub(in crate::hosted) mod typed;
 
 #[path = "acp_ingress_identity_caller.rs"]

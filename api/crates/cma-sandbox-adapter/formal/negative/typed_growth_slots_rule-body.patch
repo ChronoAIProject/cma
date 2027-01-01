@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy.rs
++++ b/src/hosted/acp_typed_policy.rs
+@@ -35,3 +35,3 @@
+     let expanded = length.checked_mul(factor)?;
+-    Some(if expanded < 4 { 4 } else { expanded })
++    Some(expanded)
+ }
