@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_retry_rules.rs
++++ b/src/agent_worker/control_retry_rules.rs
+@@ -26,5 +26,5 @@
+         ControlRetryCustody::CheckClaim(lease) => match claim {
+             None => ControlRetryAdmission::CheckClaim,
+-            Some(false) => ControlRetryAdmission::Superseded,
++            Some(false) => ControlRetryAdmission::Publish(lease),
+             Some(true) => ControlRetryAdmission::Publish(lease),
+         },

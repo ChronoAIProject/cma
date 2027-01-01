@@ -8,14 +8,16 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
-    control_retry_custody::{control_retry_custody, ControlRetryCustody},
     delete_agent::{execute_agent_delete, DeleteAgentPort},
-    delete_agent_rules::{control_retry_delay, control_retry_write_delay, DeletePurgeFailure},
+    delete_agent_rules::DeletePurgeFailure,
     stop_agent::{execute_agent_stop, StopAgentPort},
     stop_agent_rules::{StopDispatch, StopReply},
 };
 use layer2_core::agent_ownership::TrackedLifecycleLease;
-use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent};
+use layer2_core::sandbox::{
+    lifecycle::ActiveOpLease, store::SandboxStoreError, Agent, AgentLogEntry,
+};
+use layer2_core::AgentId;
 use layer3_adapter::{
     wire::v4::{
         PurgeAgentSlotRequest, PurgeAgentSlotResponse, StopAgentRequest, StopAgentResponse,
@@ -24,6 +26,7 @@ use layer3_adapter::{
 };
 
 use cma_sandbox_ops::agent_worker::{
+    control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
     restart_rules::restart_remaining_ms,
     scoped_control_rules::{
         scoped_agent_control_claim_matches, scoped_agent_control_slot_matches,
@@ -444,60 +447,62 @@ impl AgentWorker {
             _ => Err(ExecError::MismatchedProof),
         }
     }
+    // formal: blocked — Bind the existing Store and worker retry settings to the scoped retry driver. | application Store and wall clock | cma_sandbox_ops::agent_worker::control_retry::run_control_retry | scoped_agent_control::control_retry_preserves_custody_and_tail_order
     async fn retry_control_receiver(
         &self,
         store: &crate::store::MongoSandboxStore,
-        agent: &layer2_core::sandbox::Agent,
-        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-        error: layer3_adapter::AdapterError,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::Outcome,
-        layer2_core::sandbox::store::SandboxStoreError,
-    > {
-        use crate::sandbox::worker::fenced_timeout::Outcome;
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
-        use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
-
-        let Some(current) = store.get_agent(&agent.id).await? else {
-            return Ok(Outcome::Superseded);
-        };
-        let live = match control_retry_custody(
-            current.operation_fence(),
-            current.operation_lease(),
-            lease,
-        ) {
-            ControlRetryCustody::StaleFence => return Ok(Outcome::StaleFence),
-            ControlRetryCustody::Superseded => return Ok(Outcome::Superseded),
-            ControlRetryCustody::CheckClaim(live) => live,
-        };
-        if !super::super::cleanup_retry::same_cleanup_claim(
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        error: AdapterError,
+    ) -> Result<Outcome, SandboxStoreError> {
+        run_control_retry(
+            &ControlRetryEffects(store),
             agent,
-            &current,
-            &lease.owner_member,
-            std::time::SystemTime::now(),
-        ) {
-            return Ok(Outcome::Superseded);
-        }
-        let agent = &current;
-        let lease = live;
-
-        let failure = super::super::support::cleanup_failure(error);
-        let configured = self.config.retry_delay;
-        let base_delay = control_retry_delay(
-            failure.is_runtime_hold(),
-            lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent,
-            configured.as_nanos(),
+            lease,
+            error,
+            ControlRetryConfig {
+                delay: self.config.retry_delay,
+                policy_enabled: self.config.work_retry_policy_enabled,
+            },
+            std::time::SystemTime::now,
         )
-        .map_or(configured, std::time::Duration::from_secs);
-        let decision = self.retry_decision(agent, &failure, base_delay);
-        // The guarded writer preserves configured delays above its normal cap.
-        // Use the parked interval as that floor once maintenance exhausts its budget.
-        let base_delay = control_retry_write_delay(base_delay, decision.delay, decision.parked);
-        let tail = store
-            .agent_log_entry(&agent.id, agent.conversation.last_seq)
-            .await?;
-        let result = store
-            .retry_scoped_agent_control(agent, lease, tail.as_ref(), failure.class(), base_delay)
+        .await
+    }
+}
+
+struct ControlRetryEffects<'a>(&'a crate::store::MongoSandboxStore);
+
+impl ControlRetryPort for ControlRetryEffects<'_> {
+    // formal: blocked — Read the original Agent through the concrete MongoDB Store. | MongoDB Agent read | scoped_agent_control::control_retry_preserves_custody_and_tail_order
+    async fn read_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        use layer2_core::sandbox::store::AgentStore as _;
+
+        self.0.get_agent(id).await
+    }
+
+    // formal: blocked — Read the original current Agent and log sequence. | MongoDB Agent log read | scoped_agent_control::control_retry_preserves_custody_and_tail_order
+    async fn read_tail(
+        &self,
+        id: &AgentId,
+        sequence: u64,
+    ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+        use layer2_core::sandbox::store::AgentLogStore as _;
+
+        self.0.agent_log_entry(id, sequence).await
+    }
+
+    // formal: blocked — Forward the original qualified Agent, lease, tail, class and delay to the fenced writer. | MongoDB write and tracing | Confirmed::resolve | scoped_agent_control::control_retry_preserves_custody_and_tail_order
+    async fn write_retry(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        tail: Option<&AgentLogEntry>,
+        failure_class: &str,
+        delay: std::time::Duration,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let result = self
+            .0
+            .retry_scoped_agent_control(agent, lease, tail, failure_class, delay)
             .await?;
         tracing::debug!(
             agent_id = %agent.id,
@@ -505,12 +510,10 @@ impl AgentWorker {
             ?result,
             "Processed Agent control receiver retry"
         );
-        let confirmation = match result {
-            TransitionOutcome::Applied => Confirmed::Applied(()),
-            TransitionOutcome::StaleFence => Confirmed::StaleFence,
-            TransitionOutcome::Superseded => Confirmed::Superseded,
-        };
-        Ok(confirmation.resolve(Outcome::RetryScheduled))
+        Ok(super::super::restart_rollback_ports::confirmed_transition(
+            result,
+            (),
+        ))
     }
 }
 

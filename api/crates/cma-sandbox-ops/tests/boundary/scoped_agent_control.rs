@@ -661,3 +661,212 @@ fn control_confirmation_binds_original_owner_before_readback() {
         ScopedControlConfirmation::Superseded
     );
 }
+
+#[tokio::test]
+async fn control_retry_preserves_custody_and_tail_order() {
+    use std::{
+        sync::Mutex,
+        time::{Duration, SystemTime},
+    };
+
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::agent_worker::control_retry::{
+        run_control_retry, ControlRetryConfig, ControlRetryPort,
+    };
+    use layer2_core::{
+        sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus},
+        AgentId,
+    };
+    use layer3_adapter::AdapterError;
+
+    struct Recorder {
+        observed: Option<Agent>,
+        tail: AgentLogEntry,
+        tail_unavailable: bool,
+        write_result: Confirmed<()>,
+        delay: Duration,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl ControlRetryPort for Recorder {
+        async fn read_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+            assert_eq!(*id, self.tail.agent_id);
+            self.calls.lock().unwrap().push("agent");
+            Ok(self.observed.clone())
+        }
+
+        async fn read_tail(
+            &self,
+            id: &AgentId,
+            sequence: u64,
+        ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+            assert_eq!(*id, self.tail.agent_id);
+            assert_eq!(sequence, self.tail.seq);
+            self.calls.lock().unwrap().push("tail");
+            if self.tail_unavailable {
+                return Err(SandboxStoreError::Unavailable("tail unavailable".into()));
+            }
+            Ok(Some(self.tail.clone()))
+        }
+
+        async fn write_retry(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+            tail: Option<&AgentLogEntry>,
+            failure_class: &str,
+            delay: Duration,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            self.calls.lock().unwrap().push("write");
+            let observed = self.observed.as_ref().unwrap();
+            assert_eq!(agent, observed);
+            assert_eq!(Some(lease), observed.operation_lease());
+            assert_eq!(tail, Some(&self.tail));
+            assert_eq!(failure_class, "agent_cleanup_unavailable");
+            assert_eq!(delay, self.delay);
+            Ok(self.write_result)
+        }
+    }
+
+    for (kind, status, delay) in [
+        (
+            MajorOpKind::StopAgent,
+            AgentStatus::Stopping,
+            Duration::from_secs(1),
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            AgentStatus::Deleting,
+            Duration::from_millis(4250),
+        ),
+    ] {
+        let mut claimed = super::retained_agent_fixture::agent_fixture();
+        claimed.status = status;
+        let lease =
+            ActiveOpLease::successor(None, "control".into(), kind, "member".into(), 1).unwrap();
+        claimed.hydrate_operation_lease(Some(lease.clone()));
+        let mut current = claimed.clone();
+        let mut renewed = lease.clone();
+        renewed.lease_until_ms += 2000;
+        assert!(renewed.renews(&lease));
+        current.hydrate_operation_lease(Some(renewed));
+        current.revision += 1;
+        current.conversation.last_seq += 1;
+
+        let mut newer = current.clone();
+        newer.hydrate_operation_fence(lease.op_fence + 1);
+        let mut changed = current.clone();
+        changed.worktree_id.0.push_str("-changed");
+        let tail = AgentLogEntry {
+            agent_id: claimed.id.clone(),
+            seq: current.conversation.last_seq,
+            appended_at: claimed.updated_at.clone(),
+            kind: AgentLogKind::OwnerMessage {
+                content: "recorded".into(),
+            },
+        };
+
+        for (observed, unavailable, write_result, now_ms, expected, calls) in [
+            (
+                None,
+                false,
+                Confirmed::Applied(()),
+                2,
+                Some(Outcome::Superseded),
+                &["agent"][..],
+            ),
+            (
+                Some(newer),
+                false,
+                Confirmed::Applied(()),
+                2,
+                Some(Outcome::StaleFence),
+                &["agent"][..],
+            ),
+            (
+                Some(changed),
+                false,
+                Confirmed::Applied(()),
+                2,
+                Some(Outcome::Superseded),
+                &["agent", "clock"][..],
+            ),
+            (
+                Some(current.clone()),
+                false,
+                Confirmed::Applied(()),
+                lease.lease_until_ms + 2000,
+                Some(Outcome::Superseded),
+                &["agent", "clock"][..],
+            ),
+            (
+                Some(current.clone()),
+                true,
+                Confirmed::Applied(()),
+                2,
+                None,
+                &["agent", "clock", "tail"][..],
+            ),
+            (
+                Some(current.clone()),
+                false,
+                Confirmed::Applied(()),
+                2,
+                Some(Outcome::RetryScheduled),
+                &["agent", "clock", "tail", "write"][..],
+            ),
+            (
+                Some(current.clone()),
+                false,
+                Confirmed::StaleFence,
+                2,
+                Some(Outcome::StaleFence),
+                &["agent", "clock", "tail", "write"][..],
+            ),
+            (
+                Some(current.clone()),
+                false,
+                Confirmed::Superseded,
+                2,
+                Some(Outcome::Superseded),
+                &["agent", "clock", "tail", "write"][..],
+            ),
+        ] {
+            let recorder = Recorder {
+                observed,
+                tail: tail.clone(),
+                tail_unavailable: unavailable,
+                write_result,
+                delay,
+                calls: Mutex::new(vec![]),
+            };
+            let request = run_control_retry(
+                &recorder,
+                &claimed,
+                &lease,
+                AdapterError::Unavailable("retry after fixture refusal".into()),
+                ControlRetryConfig {
+                    delay: Duration::from_millis(4250),
+                    policy_enabled: false,
+                },
+                || {
+                    recorder.calls.lock().unwrap().push("clock");
+                    SystemTime::UNIX_EPOCH + Duration::from_millis(now_ms as u64)
+                },
+            );
+            // The application dispatches this future across an async trait boundary.
+            fn require_send<T: Send>(future: T) -> T {
+                future
+            }
+            let result = require_send(request).await;
+            match expected {
+                Some(outcome) => assert_eq!(result.unwrap(), outcome),
+                None => assert!(
+                    matches!(result, Err(SandboxStoreError::Unavailable(detail)) if detail == "tail unavailable")
+                ),
+            }
+            assert_eq!(*recorder.calls.lock().unwrap(), calls);
+        }
+    }
+}

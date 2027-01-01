@@ -202,7 +202,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
 }
 
 // formal: blocked — Bind every actual Mongo transition to its exact Runner custody tag. | Mongo TransitionOutcome and Runner Confirmed | cma_sandbox_ops::agent_worker::restart_rules::restart_rollback_reservation | restart_rollback_ports::transition_keeps_the_original_confirmation
-fn confirmed_transition<T>(result: TransitionOutcome, value: T) -> Confirmed<T> {
+pub(super) fn confirmed_transition<T>(result: TransitionOutcome, value: T) -> Confirmed<T> {
     match result {
         TransitionOutcome::Applied => Confirmed::Applied(value),
         TransitionOutcome::Superseded => Confirmed::Superseded,

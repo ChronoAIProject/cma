@@ -1028,6 +1028,7 @@ include!("workspace_observations.rs");
 include!("workspace_receiver.rs");
 include!("capacity_reconnect.rs");
 include!("scoped_agent_control.rs");
+include!("control_retry_client.rs");
 include!("retirement.rs");
 
 include!("home_retirement_client.rs");
