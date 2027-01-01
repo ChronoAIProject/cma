@@ -119,4 +119,19 @@ pub fn check_live_skill_parents_rule(
     assert(ready == ((sandbox is Active || restored == Some(true)) && delivered && workspace is Ready && worktree is Ready)); // checks live_skill_parents_rule with check_live_skill_parents_rule in skill_publication::live_install_parents_preserve_restored_readiness
 }
 
+pub fn check_live_skill_runtime_rule(
+    current: &str, expected: &str, generation: u64, boot: &str,
+) {
+    let result = live_skill_runtime(Some((current, Some(generation), Some(boot))), expected);
+    let ghost exact = if current@ == expected@ && generation > 0 { Some((generation, boot)) } else { None };
+    assert(result == exact); // checks live_skill_runtime_rule with check_live_skill_runtime_rule in skill_publication::live_install_requires_the_exact_runtime_binding
+    let missing = live_skill_runtime(Some((current, Some(generation), None)), expected);
+    assert(missing.is_none());
+}
+
+pub fn check_live_skill_reply_rule(fence: u64, reported_fence: u64, expected: &str, reported: &str) {
+    let matches = live_skill_reply_matches(fence, reported_fence, expected, reported);
+    assert(matches == (fence == reported_fence && expected@ == reported@)); // checks live_skill_reply_rule with check_live_skill_reply_rule in skill_publication::live_install_requires_the_exact_reply_envelope
+}
+
 }

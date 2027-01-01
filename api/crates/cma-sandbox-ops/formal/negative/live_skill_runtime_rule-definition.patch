@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -87,3 +87,3 @@
+             result == Some((generation, boot)),
+-        _ => result.is_none(),
++        _ => true,
+     }

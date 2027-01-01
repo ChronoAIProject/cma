@@ -305,3 +305,24 @@ fn live_install_parents_preserve_restored_readiness() {
     assert!(!live_skill_parents_ready(active, None, true, WorkspaceStatus::Preparing, worktree));
     assert!(!live_skill_parents_ready(active, None, true, workspace, WorktreeStatus::Creating));
 }
+
+#[test]
+fn live_install_requires_the_exact_runtime_binding() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::live_skill_runtime;
+
+    assert_eq!(live_skill_runtime(Some(("runtime", Some(7), Some("boot"))), "runtime"), Some((7, "boot")));
+    assert_eq!(live_skill_runtime(Some(("other", Some(7), Some("boot"))), "runtime"), None);
+    assert_eq!(live_skill_runtime(Some(("runtime", Some(0), Some("boot"))), "runtime"), None);
+    assert_eq!(live_skill_runtime(Some(("runtime", None, Some("boot"))), "runtime"), None);
+    assert_eq!(live_skill_runtime(Some(("runtime", Some(7), None)), "runtime"), None);
+    assert_eq!(live_skill_runtime(None, "runtime"), None);
+}
+
+#[test]
+fn live_install_requires_the_exact_reply_envelope() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::live_skill_reply_matches;
+
+    assert!(live_skill_reply_matches(7, 7, "install", "install"));
+    assert!(!live_skill_reply_matches(7, 6, "install", "install"));
+    assert!(!live_skill_reply_matches(7, 7, "install", "foreign"));
+}

@@ -7,7 +7,7 @@ use cma_sandbox_ops::agent_worker::{
     skill_publication::current_skill_fence,
     skill_publication_rules::{
         live_skill_needs_restored, live_skill_origin_is_current, live_skill_parents_ready,
-        live_skill_release_matches,
+        live_skill_release_matches, live_skill_reply_matches, live_skill_runtime,
     },
     skill_request,
 };
@@ -169,17 +169,15 @@ impl AgentWorker {
             None => None,
         };
         let install = skill_request::request(&agent, runtime_skills[0].clone(), previous);
-        let runtime = context
-            .sandbox
-            .runtime
-            .as_ref()
-            .filter(|binding| binding.runtime_id == context.runtime.as_str())
+        let binding = context.sandbox.runtime.as_ref().map(|binding| {
+            (
+                binding.runtime_id.as_str(),
+                binding.provision_generation,
+                binding.boot_id.as_deref(),
+            )
+        });
+        let (generation, boot_id) = live_skill_runtime(binding, context.runtime.as_str())
             .ok_or(SandboxStoreError::Conflict)?;
-        let generation = runtime
-            .provision_generation
-            .filter(|generation| *generation > 0)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let boot_id = runtime.boot_id.clone().ok_or(SandboxStoreError::Conflict)?;
         let home_identity = context
             .sandbox
             .lifecycle
@@ -207,7 +205,7 @@ impl AgentWorker {
                     sandbox_id: context.sandbox.id.to_string(),
                     generation,
                     home_identity,
-                    boot_id,
+                    boot_id: boot_id.to_owned(),
                 },
                 workspace_id: Some(context.workspace.id.to_string()),
             },
@@ -229,9 +227,12 @@ impl AgentWorker {
             .await
         {
             Ok(reply)
-                if reply.authority_fence == fence
-                    && reply.receipt.rt_op_id == key.as_str()
-                    && reply.receipt.installed.matches(&request.request.install) =>
+                if live_skill_reply_matches(
+                    fence,
+                    reply.authority_fence,
+                    key.as_str(),
+                    &reply.receipt.rt_op_id,
+                ) && reply.receipt.installed.matches(&request.request.install) =>
             {
                 None
             }

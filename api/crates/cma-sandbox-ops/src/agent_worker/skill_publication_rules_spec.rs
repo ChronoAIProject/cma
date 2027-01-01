@@ -78,4 +78,21 @@ pub open spec fn live_skill_parents_rule(
         && delivered && workspace == WorkspaceStatus::Ready && worktree == WorktreeStatus::Ready
 }
 
+pub open spec fn live_skill_runtime_rule(
+    binding: Option<(&str, Option<u64>, Option<&str>)>,
+    expected: &str, result: Option<(u64, &str)>,
+) -> bool {
+    match binding {
+        Some((runtime, Some(generation), Some(boot))) if runtime@ == expected@ && generation > 0 =>
+            result == Some((generation, boot)),
+        _ => result.is_none(),
+    }
+}
+
+pub open spec fn live_skill_reply_rule(
+    fence: u64, reported_fence: u64, operation: &str, reported_operation: &str, result: bool,
+) -> bool {
+    result <==> fence == reported_fence && operation@ == reported_operation@
+}
+
 }

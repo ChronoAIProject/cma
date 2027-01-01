@@ -137,3 +137,30 @@ pub fn live_skill_parents_ready(
         && matches!(workspace, WorkspaceStatus::Ready)
         && matches!(worktree, WorktreeStatus::Ready)
 }
+
+// Rule — Send the Skill request only to the exact stored runtime with its positive generation and present boot identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_runtime_rule(binding, expected, result)))]
+pub fn live_skill_runtime<'a>(
+    binding: Option<(&str, Option<u64>, Option<&'a str>)>,
+    expected: &str,
+) -> Option<(u64, &'a str)> {
+    let (runtime, Some(generation), Some(boot)) = binding? else {
+        return None;
+    };
+    if runtime == expected && generation > 0 {
+        Some((generation, boot))
+    } else {
+        None
+    }
+}
+
+// Rule — Only the exact authority fence and outer runtime operation may reach the installed Skill receipt check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_reply_rule(fence, reported_fence, operation, reported_operation, result)))]
+pub fn live_skill_reply_matches(
+    fence: u64,
+    reported_fence: u64,
+    operation: &str,
+    reported_operation: &str,
+) -> bool {
+    fence == reported_fence && operation == reported_operation
+}

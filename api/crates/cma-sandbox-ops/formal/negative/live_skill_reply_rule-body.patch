@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -164,3 +164,3 @@
+ ) -> bool {
+-    fence == reported_fence && operation == reported_operation
++    fence == reported_fence
+ }
