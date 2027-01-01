@@ -8,7 +8,7 @@ use cma_operation_runner::fenced_timeout::{
         ReviveRollbackParent, ReviveRollbackPublication, ReviveRollbackSource,
         revive_needs_dispatch_read, revive_original_stop, revive_renewal_matches, revive_replacement_step,
         revive_publication_credential_matches,
-        revive_predecessor_custody, revive_predecessor_inspection,
+        revive_predecessor_custody, revive_predecessor_inspection, revive_stopped_predecessor_matches,
         revive_resume_fence, revive_resume_read, revive_resume_route, revive_rollback_claim,
         revive_rollback_lookup, ReviveBoot, ReviveInspection, ReviveInspectionRoute, ReviveOriginalStop,
         ReviveReplacementObservation, ReviveReplacementStep, ReviveResumeFence, ReviveResumeRead,
@@ -142,6 +142,24 @@ pub fn check_revive_predecessor_inspection(
     assert(accepted ==> expected@ == observed@ && previous@ != boot@); // checks revive_predecessor_inspection_result with revive_client::check_revive_predecessor_inspection in fenced_timeout::retained_revive::revive_suspends_only_a_running_replacement_boot
     let same = revive_predecessor_inspection(expected, expected, state, boot, boot);
     assert(!same);
+}
+
+pub fn check_revive_stopped_predecessor(
+    uid: &str, observed_uid: &str, home: Option<&str>, observed_home: &str,
+    generation: u64, observed_generation: u64, image: Option<&str>, observed_image: &str,
+    version: &str,
+) {
+    let accepted = revive_stopped_predecessor_matches(
+        (uid, observed_uid), (home, observed_home), (generation, observed_generation),
+        (image, observed_image), version,
+    );
+    assert(accepted <==> (
+        uid@ == observed_uid@
+        && (home matches Some(expected) && expected@ == observed_home@)
+        && generation == observed_generation
+        && (image matches Some(expected) && expected@ == observed_image@)
+        && version@.len() > 0
+    )); // checks revive_stopped_predecessor_result with revive_client::check_revive_stopped_predecessor in fenced_timeout::retained_revive::stopped_predecessor_requires_its_exact_provider_observation
 }
 
 pub fn check_revive_predecessor_custody(admission: &u64, stored: &u64, live: bool) {

@@ -594,6 +594,33 @@ pub fn revive_predecessor_controller_matches(permit: &str, retained: &str) -> bo
     permit == retained
 }
 
+// Rule — A stopped observation belongs to the retained controller, Home, image
+// and generation, and names the provider revision that was inspected.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_stopped_predecessor_result(controller, home, generation, image, version, accepted),
+))]
+pub fn revive_stopped_predecessor_matches(
+    controller: (&str, &str),
+    home: (Option<&str>, &str),
+    generation: (u64, u64),
+    image: (Option<&str>, &str),
+    version: &str,
+) -> bool {
+    let home_matches = match home.0 {
+        Some(retained) => retained == home.1,
+        None => false,
+    };
+    let image_matches = match image.0 {
+        Some(retained) => retained == image.1,
+        None => false,
+    };
+    controller.0 == controller.1
+        && home_matches
+        && generation.0 == generation.1
+        && image_matches
+        && !version.is_empty()
+}
+
 // Rule — Every Agent being published must retain both the original Sandbox and owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_roster_parent_rule(parent, roster@, accepted)))]
 pub fn revive_roster_parent_matches(parent: (&str, &str), roster: &[(&str, &str)]) -> bool {

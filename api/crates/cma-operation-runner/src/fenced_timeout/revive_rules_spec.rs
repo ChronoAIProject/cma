@@ -252,6 +252,17 @@ pub open spec fn revive_predecessor_reservation_boot_result<'a, C: Fn() -> bool>
 }
 
 
+pub open spec fn revive_stopped_predecessor_result(
+    controller: (&str, &str), home: (Option<&str>, &str), generation: (u64, u64),
+    image: (Option<&str>, &str), version: &str, accepted: bool,
+) -> bool {
+    accepted <==> (controller.0@ == controller.1@
+        && (home.0 matches Some(retained) && retained@ == home.1@)
+        && generation.0 == generation.1
+        && (image.0 matches Some(retained) && retained@ == image.1@)
+        && version@.len() > 0)
+}
+
 pub open spec fn revive_predecessor_controller_result(permit: &str, retained: &str, matches: bool) -> bool {
     matches <==> (permit@ == retained@)
 }

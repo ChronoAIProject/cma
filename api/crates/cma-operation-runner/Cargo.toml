@@ -1713,6 +1713,7 @@ items = [
     "fenced_timeout::revive_rules::ReviveAttachmentTarget::sandbox_parent",
     "fenced_timeout::revive_rules::ReviveAttachmentTarget::status",
     "fenced_timeout::revive_rules::revive_predecessor_controller_matches",
+    "fenced_timeout::revive_rules::revive_stopped_predecessor_matches",
     "fenced_timeout::revive_rules::revive_needs_dispatch_read",
     "fenced_timeout::revive_rules::revive_resume_read",
     "fenced_timeout::revive_rules::revive_resume_route",

@@ -2,7 +2,7 @@ use super::super::support::retained_phase_b_error;
 use super::*;
 use cma_operation_runner::fenced_timeout::revive_rules::{
     revive_predecessor_controller_matches, revive_predecessor_custody, revive_predecessor_inspection,
-    revive_predecessor_reservation_boot,
+    revive_predecessor_reservation_boot, revive_stopped_predecessor_matches,
 };
 use layer3_adapter::{RuntimeStatusRequest, RuntimeTransitionAction};
 
@@ -127,12 +127,14 @@ impl SandboxWorker {
                     .map_err(retained_phase_b_error)?
             }
         };
-        if observed.uid != native.sandbox_uid
-            || home.identity().ok().as_ref() != Some(&observed.home_identity)
-            || observed.generation != source.generation
-            || source.expected_image.as_ref() != Some(&observed.image)
-            || observed.resource_version.is_empty()
-        {
+        let home_identity = home.identity().ok();
+        if !revive_stopped_predecessor_matches(
+            (&native.sandbox_uid, &observed.uid),
+            (home_identity.as_deref(), &observed.home_identity),
+            (source.generation, observed.generation),
+            (source.expected_image.as_deref(), &observed.image),
+            &observed.resource_version,
+        ) {
             return Ok(None);
         }
         let reread = store

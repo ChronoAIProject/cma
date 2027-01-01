@@ -1,6 +1,29 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn stopped_predecessor_requires_its_exact_provider_observation() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_stopped_predecessor_matches;
+
+    for (uid, home, generation, image, version, expected) in [
+        ("uid", Some("home"), 8, Some("image"), "revision", true),
+        ("other", Some("home"), 8, Some("image"), "revision", false),
+        ("uid", Some("other"), 8, Some("image"), "revision", false),
+        ("uid", None, 8, Some("image"), "revision", false),
+        ("uid", Some("home"), 7, Some("image"), "revision", false),
+        ("uid", Some("home"), 8, Some("other"), "revision", false),
+        ("uid", Some("home"), 8, None, "revision", false),
+        ("uid", Some("home"), 8, Some("image"), "", false),
+    ] {
+        assert_eq!(
+            revive_stopped_predecessor_matches(
+                ("uid", uid), (home, "home"), (generation, 8), (image, "image"), version,
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
 fn revive_attachment_presence_follows_ready_status() {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_attachment_presence_matches;
     use cma_sandbox_domain::status::AgentStatus::{Failed, Ready};
