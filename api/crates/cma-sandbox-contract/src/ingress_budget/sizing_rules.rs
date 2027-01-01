@@ -164,3 +164,37 @@ pub fn channel_capacity(
     let block = slots.checked_mul(element_size)?.checked_add(header)?.checked_add(alignment)?;
     blocks.checked_mul(block)?.checked_add(channel)
 }
+
+// Rule — Refuse unsupported extension layout before computing any charge and preserve the requested phase on overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_extension_storage_rule(
+    supported, phase, payload, node, lock, result,
+)))]
+pub fn scope_extension_storage(
+    supported: bool,
+    phase: &'static str,
+    payload: usize,
+    node: usize,
+    lock: usize,
+) -> Result<usize, &'static str> {
+    if !supported {
+        return Err("unsupported scope extension platform layout");
+    }
+    let layouts = [payload, node, lock];
+    let total = allocation_total(&layouts);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_with_fuel(allocation_size_suffix, 4);
+        assert(allocation_size_suffix(layouts@, 0)
+            == payload as nat + node as nat + lock as nat);
+    }
+    total.ok_or(phase)
+}
+
+// Rule — Remove exactly the two resident charges from the original metadata allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(bytes =>
+    requires root as int + classes as int <= metadata as int,
+    ensures process_storage_capacity_rule(metadata, root, classes, bytes),
+))]
+pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
+    metadata - root - classes
+}

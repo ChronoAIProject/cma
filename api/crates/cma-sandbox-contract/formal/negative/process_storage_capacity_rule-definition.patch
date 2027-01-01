@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -140,3 +140,3 @@
+ ) -> bool {
+-    bytes as int == metadata as int - root as int - classes as int
++    bytes as int <= metadata as int - root as int
+ }

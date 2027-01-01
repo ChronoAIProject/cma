@@ -1,6 +1,6 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, same_class_bounds, semaphore_storage_capacity,
+    data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
     split_fits, with_process_floor,
 };
 use vstd::prelude::*;
@@ -116,6 +116,24 @@ pub fn check_channel_capacity() {
     assert(small_word == Some(251));
     let overflow = channel_capacity(1, usize::MAX, 64, 0, 0, 0, 0);
     assert(overflow is None);
+}
+
+
+pub fn check_scope_extension_storage() {
+    let unsupported = scope_extension_storage(false, "extra", usize::MAX, 5, 13);
+    assert(unsupported matches Err(reason) && reason@ == "unsupported scope extension platform layout"@); // checks scope_extension_storage_rule with sizing_rules_client::check_scope_extension_storage in sizing_rules::scope_extension_preserves_layout_first_and_original_overflow_phase
+    let fits = scope_extension_storage(true, "extra", 3, 5, 13);
+    assert(fits == Ok(21));
+    let overflow = scope_extension_storage(true, "extra", usize::MAX, 5, 13);
+    assert(overflow matches Err(reason) && reason@ == "extra"@);
+}
+
+
+pub fn check_process_storage_capacity() {
+    let retained = process_storage_capacity(23, 5, 7);
+    assert(retained == 11); // checks process_storage_capacity_rule with sizing_rules_client::check_process_storage_capacity in sizing_rules::process_storage_reports_only_the_added_bytes
+    let original = process_storage_capacity(12, 5, 7);
+    assert(original == 0);
 }
 
 }

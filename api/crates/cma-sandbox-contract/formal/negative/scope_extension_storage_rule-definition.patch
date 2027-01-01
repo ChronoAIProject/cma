@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -127,5 +127,5 @@
+     let total = payload as int + node as int + lock as int;
+     if !supported {
+-        result matches Err(reason) && reason@ == "unsupported scope extension platform layout"@
++        result is Err
+     } else if total <= u32::MAX as int && total <= usize::MAX as int {
+         result matches Ok(bytes) && bytes as int == total
