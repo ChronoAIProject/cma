@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -73,3 +73,3 @@
+             }
+-            return true;
++            return false;
+         }

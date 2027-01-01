@@ -1,6 +1,52 @@
 use super::*;
 
 #[tokio::test]
+async fn managed_context_busy_checks_every_pending_prompt() {
+    let (updates, _receiver) = tokio::sync::mpsc::channel(4);
+    let (opened, _server) = open_idle_fixture("agent-1", updates).await;
+    let bridge = &opened.bridge;
+
+    let (first, second, prompt, later_id) = {
+        let mut pending = bridge.pending.lock().await;
+        let first = pending.register("a", false).unwrap();
+        let second = pending.register("z", false).unwrap();
+        let later = pending.values().last().unwrap();
+        let later_id = if std::ptr::eq(later, pending.get("a").unwrap()) {
+            "a"
+        } else {
+            "z"
+        };
+        let prompt = pending.register(later_id, true).unwrap();
+        assert_eq!(pending.values().map(|call| call.prompt).collect::<Vec<_>>(), vec![false, true]);
+        (first, second, prompt, later_id)
+    };
+    assert!(bridge.context_busy().await);
+    bridge.pending.lock().await.remove(later_id);
+    assert!(!bridge.context_busy().await);
+    drop((first, second, prompt));
+
+    let pending = bridge.pending.lock().await;
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        bridge.context_readiness_receipt(0, true),
+    )
+    .await
+    .unwrap()
+    .is_none());
+
+    bridge.owned_prompt_waiters.store(1, std::sync::atomic::Ordering::SeqCst);
+    assert!(tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        bridge.context_busy(),
+    )
+    .await
+    .unwrap());
+    bridge.owned_prompt_waiters.store(0, std::sync::atomic::Ordering::SeqCst);
+    drop(pending);
+    stop(opened).await;
+}
+
+#[tokio::test]
 async fn managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread() {
     let (client, mut server) = socket_pair().await;
     send_ready(&mut server, "agent-1").await;

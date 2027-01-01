@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -22,3 +22,3 @@
+ pub fn context_goal_safe(observed: ContextGoalState<'_>, session: &str) -> bool {
+-    observed.safe && matches!(observed.session, Some(retained) if retained == session)
++    observed.safe
+ }

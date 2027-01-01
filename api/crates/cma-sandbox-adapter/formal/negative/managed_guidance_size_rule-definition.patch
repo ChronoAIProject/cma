@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -47,3 +47,3 @@
+         Some(bytes) => total <= 32 * 1024 && bytes == total,
+-        None => total > 32 * 1024,
++        None => true,
+     }

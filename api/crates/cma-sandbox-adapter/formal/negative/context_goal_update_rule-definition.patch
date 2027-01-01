@@ -1,0 +1,14 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -21,5 +21,8 @@
+     let current = retained is Some && context_goal_same_session(retained->0, session);
+-    &&& (result is None) == (!first && !current)
+-    &&& (result == Some(true)) == (absent && (first || current && retained->0.safe))
+-    &&& (result == Some(false)) == ((first || current) && (!absent || current && !retained->0.safe))
++    let exact = {
++        &&& (result is None) == (!first && !current)
++        &&& (result == Some(true)) == (absent && (first || current && retained->0.safe))
++        &&& (result == Some(false)) == ((first || current) && (!absent || current && !retained->0.safe))
++    };
++    exact || (current && absent && !retained->0.safe && result == Some(true))
+ }

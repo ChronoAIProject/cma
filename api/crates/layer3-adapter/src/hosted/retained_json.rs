@@ -13,11 +13,12 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::output_json_budget;
+use cma_sandbox_adapter::hosted_retained_json_policy::{retained_json_nodes, retained_json_payload_allowed, retained_json_scratch, retained_json_shareable, retained_json_string, retained_json_tree};
 use crate::AdapterError;
 
 const TREE_BYTES: usize = 32 * 1024 * 1024;
 const SCRATCH_BYTES: usize = 13 * 1024 * 1024;
-const NODE_ALLOWANCE: usize = 1024;
+#[cfg(test)]
 const FIXED_ALLOWANCE: usize = 1024;
 
 #[derive(Clone)]
@@ -80,7 +81,7 @@ impl JsonPools {
     }
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
-        if payload.len() > 4 * 1024 * 1024 {
+        if !retained_json_payload_allowed(payload.len()) {
             return Err(output_json_budget::Refusal::Bytes.adapter_error());
         }
         // The borrowed preflight may allocate an unescape scratch Vec. Reserve
@@ -124,24 +125,14 @@ pub(super) struct JsonAdmission {
     _scratch: IngressReservation,
 }
 
+// formal: core — Use the checked original scratch size before admission. | hosted_retained_json_policy::retained_json_scratch
 fn scratch_allowance(bytes: usize) -> crate::Result<usize> {
-    bytes
-        .checked_mul(3)
-        .and_then(|v| v.checked_add(FIXED_ALLOWANCE))
-        .ok_or_else(capacity)
+    retained_json_scratch(bytes).ok_or_else(capacity)
 }
 
-fn string_allowance(bytes: usize) -> crate::Result<usize> {
-    bytes
-        .checked_mul(2)
-        .and_then(|v| v.checked_add(FIXED_ALLOWANCE))
-        .ok_or_else(capacity)
-}
-
+// formal: core — Use the checked original retained tree size before admission. | hosted_retained_json_policy::retained_json_tree
 fn tree_allowance(bytes: usize, nodes: usize) -> crate::Result<usize> {
-    string_allowance(bytes)?
-        .checked_add(nodes.checked_mul(NODE_ALLOWANCE).ok_or_else(capacity)?)
-        .ok_or_else(capacity)
+    retained_json_tree(bytes, nodes).ok_or_else(capacity)
 }
 
 fn acquire(
@@ -192,12 +183,15 @@ impl JsonFrame {
         let invalid = || AdmissionRefusal::InvalidPlan {
             phase: "admitted source JSON",
         };
-        if payload.len() > 4 * 1024 * 1024 {
+        if !retained_json_payload_allowed(payload.len()) {
             return Err(invalid().into());
         }
         let _scratch = policy.admit(
             IngressClass::Transformation,
-            AllocationPlan::checked("source JSON scratch", &[3 * payload.len(), FIXED_ALLOWANCE])?,
+            AllocationPlan::checked(
+                "source JSON scratch",
+                &[retained_json_scratch(payload.len()).ok_or_else(invalid)?],
+            )?,
         )?;
         let shape = output_json_budget::inspect(payload).map_err(|_| invalid())?;
         let tree = policy.admit(
@@ -205,12 +199,8 @@ impl JsonFrame {
             AllocationPlan::checked(
                 "source JSON tree",
                 &[
-                    2 * payload.len(),
-                    FIXED_ALLOWANCE,
-                    shape
-                        .nodes
-                        .checked_mul(NODE_ALLOWANCE)
-                        .ok_or_else(invalid)?,
+                    retained_json_string(payload.len()).ok_or_else(invalid)?,
+                    retained_json_nodes(shape.nodes).ok_or_else(invalid)?,
                 ],
             )?,
         )?;
@@ -294,9 +284,10 @@ impl JsonFrame {
 
     /// Share only admitted storage; legacy values must not be deep-cloned here.
     pub(super) fn shared(&self) -> Option<Self> {
-        match &self.storage {
-            Storage::Accounted(_) | Storage::Admitted(_) => Some(self.clone()),
-            Storage::Legacy(_) => None,
+        if retained_json_shareable(matches!(&self.storage, Storage::Legacy(_))) {
+            Some(self.clone())
+        } else {
+            None
         }
     }
 

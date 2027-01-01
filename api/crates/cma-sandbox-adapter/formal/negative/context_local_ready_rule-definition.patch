@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn context_local_ready_rule(busy: bool, safe: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> !busy && safe == Some(true)
++    allowed <==> safe == Some(true)
+ }

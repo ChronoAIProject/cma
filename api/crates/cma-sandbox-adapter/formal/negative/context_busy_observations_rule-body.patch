@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -85,3 +85,3 @@
+         || matches!(blocked, Some(true))
+-        || matches!(pending, Some(true))
++        || false
+ }

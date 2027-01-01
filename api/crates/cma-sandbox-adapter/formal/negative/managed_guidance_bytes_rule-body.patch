@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -47,3 +47,3 @@
+     if bytes.is_empty() || bytes.len() > 16 * 1024 {
+-        return false;
++        return true;
+     }

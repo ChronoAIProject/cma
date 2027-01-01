@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn retained_json_string(bytes: usize) -> Option<usize> {
+-    bytes.checked_mul(2)?.checked_add(1024)
++    bytes.checked_mul(2)?.checked_add(2048)
+ }

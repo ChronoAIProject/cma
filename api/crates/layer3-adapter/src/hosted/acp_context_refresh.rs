@@ -3,6 +3,10 @@ use crate::ingress_budget::diagnostic::text;
 use std::sync::atomic::Ordering;
 
 use super::acp::{Bridge, CALL_DEADLINE};
+use cma_sandbox_adapter::hosted_context_goal_policy::{
+    context_busy_observations, context_local_ready, context_pending_prompt, context_readiness,
+    context_receipt_allowed, context_refresh_admitted, ContextReadiness,
+};
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
 #[derive(serde::Serialize)]
@@ -35,13 +39,15 @@ struct RefreshRequest<'a> {
 }
 
 impl Bridge {
+    // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
     pub(super) async fn context_readiness_receipt(
         &self,
         sequence: u64,
         transport: bool,
     ) -> Option<String> {
         let session = self.session().await.ok()?;
-        if sequence == 0 || self.context_busy().await {
+        let busy = if sequence == 0 { None } else { Some(self.context_busy().await) };
+        if !context_receipt_allowed(sequence, busy) {
             return None;
         }
         let binding = self.context_refresh.as_ref()?;
@@ -51,37 +57,63 @@ impl Bridge {
             .await
             .as_ref()
             .map(|goal| goal.is_safe_for(&session));
-        match observed {
-            Some(true) => {}
-            None if transport && binding.transport_goal_absent(&session).await.is_ok() => {}
-            _ => return None,
+        match context_readiness(observed, transport) {
+            ContextReadiness::Confirmed => {}
+            ContextReadiness::InspectTransport => binding.transport_goal_absent(&session).await.ok()?,
+            ContextReadiness::Refuse => return None,
         }
         binding.readiness_receipt(&session, sequence).await.ok()
     }
 
     /// Inspect only this attachment's local state. Receipt issuance and all
     /// runtime IO remain behind the caller's fresh admission checks.
+    // formal: blocked — Read the locally retained readiness for the active session. | Tokio lock and current session read | Use the checked busy and exact observed safe-goal decision before returning the session. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
     pub(super) async fn context_readiness_session(&self) -> Option<String> {
         self.context_refresh.as_ref()?;
         let session = self.session().await.ok()?;
-        if self.context_busy().await
-            || !self
-                .context_goal
-                .lock()
-                .await
-                .as_ref()
-                .is_some_and(|goal| goal.is_safe_for(&session))
-        {
+        let busy = self.context_busy().await;
+        let safe = if busy {
+            None
+        } else {
+            self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(&session))
+        };
+        if !context_local_ready(busy, safe) {
             return None;
         }
         Some(session)
     }
 
+    // formal: blocked — Determine whether any original prompt or permission work is active. | Tokio locks, atomics and pending map | Observe each source only if earlier observations permit it, then supply every pending prompt flag to the checked fold and busy decision. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
     pub(super) async fn context_busy(&self) -> bool {
-        self.owned_prompt_waiters.load(Ordering::SeqCst) != 0
-            || self.orphaned_prompt_response.load(Ordering::SeqCst)
-            || !self.blocked.lock().await.is_empty()
-            || self.pending.lock().await.values().any(|call| call.prompt)
+        let waiters = self.owned_prompt_waiters.load(Ordering::SeqCst);
+        let orphaned = (waiters == 0)
+            .then(|| self.orphaned_prompt_response.load(Ordering::SeqCst));
+        let blocked = if orphaned == Some(false) {
+            Some(!self.blocked.lock().await.is_empty())
+        } else {
+            None
+        };
+        let pending = if blocked == Some(false) {
+            let guard = self.pending.lock().await;
+            // Admitted correlation is bounded to 128 entries. Observe its complete
+            // held roster without allocating uncharged transformation storage.
+            let mut flags = [false; 128];
+            let count = guard.values().count();
+            let pending = if count <= flags.len() {
+                for (flag, call) in flags.iter_mut().zip(guard.values()) {
+                    *flag = call.prompt;
+                }
+                context_pending_prompt(&flags[..count])
+            } else {
+                // Legacy correlation predates the bounded ownership policy.
+                let flags: Vec<_> = guard.values().map(|call| call.prompt).collect();
+                context_pending_prompt(&flags)
+            };
+            Some(pending)
+        } else {
+            None
+        };
+        context_busy_observations(waiters, orphaned, blocked, pending)
     }
 
     pub(super) async fn observe_context_frame_goal(&self, frame: &super::retained_json::JsonFrame) {
@@ -194,14 +226,13 @@ impl Bridge {
             working_directory,
             service_origin,
         } = request;
-        if self.context_busy().await
-            || self
-                .context_goal
-                .lock()
-                .await
-                .as_ref()
-                .is_some_and(|goal| !goal.is_safe_for(session))
-        {
+        let busy = self.context_busy().await;
+        let safe = if busy {
+            None
+        } else {
+            self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(session))
+        };
+        if !context_refresh_admitted(busy, safe) {
             return Err(AdapterError::OperationIdentityConflict(text(
                 "conversation must settle before managed context refresh",
             ))
@@ -226,14 +257,13 @@ impl Bridge {
         // Unsubscribe first, then load its persisted ID. This neither stops the
         // sandbox process nor creates a new conversation or home.
         let refreshed = async {
-            if self.context_busy().await
-                || self
-                    .context_goal
-                    .lock()
-                    .await
-                    .as_ref()
-                    .is_some_and(|goal| !goal.is_safe_for(session))
-            {
+            let busy = self.context_busy().await;
+            let safe = if busy {
+                None
+            } else {
+                self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(session))
+            };
+            if !context_refresh_admitted(busy, safe) {
                 return Err(AdapterError::OperationIdentityConflict(text(
                     "conversation became busy before managed context reload",
                 ))

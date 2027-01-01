@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn retained_json_tree(bytes: usize, nodes: usize) -> Option<usize> {
+-    retained_json_string(bytes)?.checked_add(retained_json_nodes(nodes)?)
++    retained_json_string(bytes)?.checked_add(nodes.checked_mul(512)?)
+ }

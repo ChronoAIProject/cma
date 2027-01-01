@@ -1,52 +1,63 @@
 //! Keep context identity tied to its admitted frame instead of copying its string.
 
-use super::retained_json::JsonFrame;
+use crate::hosted_context_goal_policy::{
+    context_goal_safe, context_goal_update, context_goal_update_kind, ContextGoalState,
+};
 use serde_json::Value;
 
-enum Session {
-    Legacy(String),
-    // The entire original tree stays charged, including unused siblings.
-    Admitted(JsonFrame),
+/// A retained frame can return another charged reference to the same tree.
+pub trait ContextGoalFrame: std::ops::Deref<Target = Value> + Sized {
+    fn shared_context_frame(&self) -> Option<Self>;
 }
 
-pub(super) struct ContextGoal {
-    session: Session,
+enum Session<F> {
+    Legacy(String),
+    // The entire original tree stays charged, including unused siblings.
+    Admitted(F),
+}
+
+pub struct ContextGoal<F> {
+    session: Session<F>,
     safe: bool,
 }
 
-impl ContextGoal {
-    fn matches_session(&self, session: &str) -> bool {
-        match &self.session {
-            Session::Legacy(id) => id == session,
-            Session::Admitted(frame) => {
-                frame
-                    .get("params")
-                    .and_then(|params| params.get("sessionId"))
-                    .and_then(Value::as_str)
-                    == Some(session)
-            }
+impl<F: ContextGoalFrame> ContextGoal<F> {
+    // formal: no decision — Borrow the retained session identifier and safety flag.
+    fn state(&self) -> ContextGoalState<'_> {
+        let session = match &self.session {
+            Session::Legacy(id) => Some(id.as_str()),
+            Session::Admitted(frame) => frame
+                .get("params")
+                .and_then(|params| params.get("sessionId"))
+                .and_then(Value::as_str),
+        };
+        ContextGoalState {
+            session,
+            safe: self.safe,
         }
     }
 
-    pub(super) fn is_safe_for(&self, session: &str) -> bool {
-        self.safe && self.matches_session(session)
+    // formal: core — Project the retained frame before checking the current session. | hosted_context_goal_policy::context_goal_safe
+    pub fn is_safe_for(&self, session: &str) -> bool {
+        context_goal_safe(self.state(), session)
     }
 }
 
 // Borrow the fields before taking shared state so unrelated updates never wait
 // for a context-goal reader or writer, including with retention disabled.
-pub(super) struct Observation<'a> {
-    frame: &'a JsonFrame,
+pub struct Observation<'a, F> {
+    frame: &'a F,
     session: &'a str,
     absent: bool,
 }
 
-impl<'a> Observation<'a> {
-    pub(super) fn read(frame: &'a JsonFrame) -> Option<Self> {
+impl<'a, F: ContextGoalFrame> Observation<'a, F> {
+    // formal: blocked — Read the original JSON session, update tag and goal node. | Serde JSON projection | Apply context_goal_update_kind to the actual optional tag and preserve the actual null marker. | hosted::context_goal::tests::malformed_or_unrelated_observations_do_not_retain_a_frame
+    pub fn read(frame: &'a F) -> Option<Self> {
         let params = frame.get("params")?;
         let session = params.get("sessionId")?.as_str()?;
         let update = params.get("update")?;
-        if update.get("sessionUpdate").and_then(Value::as_str) != Some("session_info_update") {
+        if !context_goal_update_kind(update.get("sessionUpdate").and_then(Value::as_str)) {
             return None;
         }
         let goal = update.get("_meta")?.get("goal")?;
@@ -57,29 +68,22 @@ impl<'a> Observation<'a> {
         })
     }
 
-    pub(super) fn record(self, observed: &mut Option<ContextGoal>) {
+    // formal: core — Apply the checked session update while retaining the original JSON frame. | hosted_context_goal_policy::context_goal_update
+    pub fn record(self, observed: &mut Option<ContextGoal<F>>) {
         let Self {
             frame,
             session,
             absent,
         } = self;
-        if observed
-            .as_ref()
-            .is_some_and(|goal| !goal.matches_session(session))
-        {
+        let Some(safe) =
+            context_goal_update(observed.as_ref().map(ContextGoal::state), session, absent)
+        else {
             return;
-        }
-        // Native work vetoes maintenance until reconnection, even if a later
-        // observation reports null while that work can still be running.
-        let safe = absent && observed.as_ref().is_none_or(|goal| goal.safe);
-        let session = match frame.shared() {
+        };
+        let session = match frame.shared_context_frame() {
             Some(frame) => Session::Admitted(frame),
             None => Session::Legacy(session.to_owned()),
         };
         *observed = Some(ContextGoal { session, safe });
     }
 }
-
-#[cfg(test)]
-#[path = "context_goal_tests.rs"]
-mod tests;

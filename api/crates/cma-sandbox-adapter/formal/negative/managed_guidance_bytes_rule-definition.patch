@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn managed_guidance_bytes_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> guidance_bytes_allowed(bytes)
++    allowed ==> guidance_bytes_allowed(bytes)
+ }

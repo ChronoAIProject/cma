@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn retained_json_sharing_rule(legacy: bool, result: bool) -> bool {
+-    result <==> !legacy
++    result <==> true
+ }

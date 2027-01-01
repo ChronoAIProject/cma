@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn managed_status_ready(identity: bool, filesystem: bool, credential: bool, restoring: bool) -> bool {
+-    identity && filesystem && credential && !restoring
++    filesystem && credential && !restoring
+ }

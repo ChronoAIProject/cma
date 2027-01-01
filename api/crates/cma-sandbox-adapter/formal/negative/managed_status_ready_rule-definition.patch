@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn managed_status_ready_rule(identity: bool, filesystem: bool, credential: bool, restoring: bool, ready: bool) -> bool {
+-    ready <==> identity && filesystem && credential && !restoring
++    ready <==> filesystem && credential && !restoring
+ }

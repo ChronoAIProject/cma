@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -17,3 +17,3 @@
+         None => true,
+-        Some(owner) => owner.source && matches!(owner.binding, Some(true)),
++        Some(owner) => owner.source,
+     }

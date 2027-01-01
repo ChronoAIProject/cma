@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -90,3 +90,3 @@
+ pub fn context_receipt_allowed(sequence: u64, busy: Option<bool>) -> bool {
+-    sequence != 0 && matches!(busy, Some(false))
++    matches!(busy, Some(false))
+ }

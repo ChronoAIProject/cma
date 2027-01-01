@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn retained_json_scratch(bytes: usize) -> Option<usize> {
+-    bytes.checked_mul(3)?.checked_add(1024)
++    bytes.checked_mul(4)?.checked_add(1024)
+ }

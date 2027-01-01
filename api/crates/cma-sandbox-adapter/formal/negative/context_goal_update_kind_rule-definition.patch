@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn context_goal_update_kind_rule(observed: Option<&str>, result: bool) -> bool {
+-    result == (observed is Some && observed->0@ == "session_info_update"@)
++    result ==> (observed is Some && observed->0@ == "session_info_update"@)
+ }

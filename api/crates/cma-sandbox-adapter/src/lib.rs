@@ -263,3 +263,8 @@ pub use hosted::provider_ownership_recovery_policy as hosted_provider_ownership_
 pub use hosted::native_session_admission_policy as hosted_native_session_admission_policy;
 
 pub use hosted::stale_turn_transport_policy as hosted_stale_turn_transport_policy;
+
+pub use hosted::context_goal_policy as hosted_context_goal_policy;
+pub use hosted::retained_json_policy as hosted_retained_json_policy;
+pub use hosted::managed_context_policy as hosted_managed_context_policy;
+pub use hosted::context_goal as hosted_context_goal;

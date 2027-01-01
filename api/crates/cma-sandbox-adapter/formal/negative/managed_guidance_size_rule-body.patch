@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -98,3 +98,3 @@
+     let Some(total) = combined.checked_add(separator) else { return None; };
+-    if total <= 32 * 1024 { Some(total) } else { None }
++    if total < 32 * 1024 { Some(total) } else { None }
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn context_source_owner_rule(observed: Option<ContextSourceOwner>, owned: bool) -> bool {
+-    owned <==> context_source_owned_view(observed)
++    owned ==> context_source_owned_view(observed)
+ }

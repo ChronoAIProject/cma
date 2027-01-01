@@ -1,4 +1,7 @@
 use super::{Binding, HostedContextRefresh, Shared};
+use cma_sandbox_adapter::hosted_managed_context_policy::{
+    context_binding_owned, context_source_owned, ContextSourceOwner,
+};
 use crate::hosted::{
     acp::ingress::typed::Shape, HostedAccessToolBinding, HostedAccessToolSource, HostedBackend,
     HostedProviderToolBinding, HostedProviderToolSource,
@@ -74,14 +77,20 @@ impl HostedContextRefresh {
         sources: ContextSources,
         input: ContextInput<'_>,
     ) -> Result<Self, AdmittedError> {
-        if !sources.backend.belongs_to(policy)
-            || sources.access.as_ref().is_some_and(|(source, binding)| {
-                !source.belongs_to(policy) || !binding.belongs_to(policy)
+        let backend = sources.backend.belongs_to(policy);
+        let access = if backend {
+            sources.access.as_ref().map(|(source, binding)| {
+                let owned = source.belongs_to(policy);
+                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
             })
-            || sources.provider.as_ref().is_some_and(|(source, binding)| {
-                !source.belongs_to(policy) || !binding.belongs_to(policy)
+        } else { None };
+        let provider = if backend && context_source_owned(access) {
+            sources.provider.as_ref().map(|(source, binding)| {
+                let owned = source.belongs_to(policy);
+                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
             })
-        {
+        } else { None };
+        if !context_binding_owned(true, Some(backend), access, provider) {
             return Err(invalid().into());
         }
         // Existing domain validation allocates fixed diagnostics on failure.
@@ -165,15 +174,21 @@ impl HostedContextRefresh {
         &self,
         policy: &IngressOwnershipPolicy,
     ) -> Result<(), AdmissionRefusal> {
-        if !self.0.belongs_to(policy)
-            || !self.0.backend.belongs_to(policy)
-            || self.0.access.as_ref().is_some_and(|(source, binding)| {
-                !source.belongs_to(policy) || !binding.belongs_to(policy)
+        let root = self.0.belongs_to(policy);
+        let backend = root.then(|| self.0.backend.belongs_to(policy));
+        let access = if backend == Some(true) {
+            self.0.access.as_ref().map(|(source, binding)| {
+                let owned = source.belongs_to(policy);
+                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
             })
-            || self.0.provider.as_ref().is_some_and(|(source, binding)| {
-                !source.belongs_to(policy) || !binding.belongs_to(policy)
+        } else { None };
+        let provider = if backend == Some(true) && context_source_owned(access) {
+            self.0.provider.as_ref().map(|(source, binding)| {
+                let owned = source.belongs_to(policy);
+                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
             })
-        {
+        } else { None };
+        if !context_binding_owned(root, backend, access, provider) {
             return Err(invalid());
         }
         Ok(())

@@ -1,0 +1,85 @@
+use cma_sandbox_adapter::hosted_managed_context_policy::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn source_owner(observed: Option<ContextSourceOwner>) {
+    let exact = context_source_owned(observed);
+    let missing = context_source_owned(None);
+    let valid = context_source_owned(Some(ContextSourceOwner { source: true, binding: Some(true) }));
+    let foreign = context_source_owned(Some(ContextSourceOwner { source: false, binding: Some(true) }));
+    let foreign_binding = context_source_owned(Some(ContextSourceOwner { source: true, binding: Some(false) }));
+    let ghost expected = match observed { None => true, Some(owner) => owner.source && owner.binding == Some(true) };
+    assert(exact == expected && missing && valid && !foreign && !foreign_binding); // checks context_source_owner_rule with managed_context_policy::source_owner in managed_context_policy::context_binding_requires_every_present_source_and_binding
+}
+
+pub fn binding_owner(root: bool, backend: Option<bool>, access: Option<ContextSourceOwner>, provider: Option<ContextSourceOwner>) {
+    let exact = context_binding_owned(root, backend, access, provider);
+    let accepted = context_binding_owned(true, Some(true), None, None);
+    let wrong_root = context_binding_owned(false, Some(true), None, None);
+    let wrong_backend = context_binding_owned(true, Some(false), None, None);
+    let wrong_access = context_binding_owned(true, Some(true), Some(ContextSourceOwner { source: false, binding: None }), None);
+    let wrong_provider = context_binding_owned(true, Some(true), None, Some(ContextSourceOwner { source: true, binding: Some(false) }));
+    let ghost all_access = match access { None => true, Some(o) => o.source && o.binding == Some(true) };
+    let ghost all_provider = match provider { None => true, Some(o) => o.source && o.binding == Some(true) };
+    assert(exact == (root && backend == Some(true) && all_access && all_provider) && accepted && !wrong_root && !wrong_backend && !wrong_access && !wrong_provider); // checks context_binding_owner_rule with managed_context_policy::binding_owner in managed_context_policy::context_binding_requires_every_present_source_and_binding
+}
+
+pub fn status(identity: bool, filesystem: bool, credential: bool, restoring: bool) {
+    let actual = managed_status_ready(identity, filesystem, credential, restoring);
+    let ready = managed_status_ready(true, true, true, false);
+    let no_files = managed_status_ready(true, false, true, false);
+    let no_key = managed_status_ready(true, true, false, false);
+    let pending = managed_status_ready(true, true, true, true);
+    let wrong_identity = managed_status_ready(false, true, true, false);
+    assert(actual == (identity && filesystem && credential && !restoring) && ready && !no_files && !no_key && !pending && !wrong_identity); // checks managed_status_ready_rule with managed_context_policy::status in managed_context_policy::managed_status_receipt_and_write_are_exact
+}
+
+pub fn receipt(sequence: u64, matches: Option<bool>) {
+    let actual = managed_receipt_gate(sequence, matches);
+    let zero = managed_receipt_gate(0, Some(true));
+    let missing = managed_receipt_gate(1, None);
+    let other = managed_receipt_gate(1, Some(false));
+    let exact = managed_receipt_gate(1, Some(true));
+    assert(actual == (sequence > 0 && matches == Some(true)) && !zero && !missing && !other && exact); // checks managed_receipt_gate_rule with managed_context_policy::receipt in managed_context_policy::managed_status_receipt_and_write_are_exact
+}
+
+pub fn write_receipt(path: bool, digest: Option<bool>, bytes: Option<bool>) {
+    let actual = managed_instruction_write_matches(path, digest, bytes);
+    let wrong_path = managed_instruction_write_matches(false, Some(true), Some(true));
+    let wrong_digest = managed_instruction_write_matches(true, Some(false), Some(true));
+    let wrong_size = managed_instruction_write_matches(true, Some(true), Some(false));
+    let valid = managed_instruction_write_matches(true, Some(true), Some(true));
+    assert(actual == (path && digest == Some(true) && bytes == Some(true)) && valid && !wrong_path && !wrong_digest && !wrong_size); // checks managed_instruction_write_rule with managed_context_policy::write_receipt in managed_context_policy::managed_status_receipt_and_write_are_exact
+}
+
+pub fn guidance_bytes(bytes: &[u8]) {
+    let actual = managed_guidance_allowed(bytes);
+    let valid = managed_guidance_allowed(&[1,2]);
+    let late_null = managed_guidance_allowed(&[1,0]);
+    let empty = managed_guidance_allowed(&[]);
+    assert(actual == (0 < bytes@.len() <= 16*1024 && forall |i: int| 0 <= i < bytes@.len() ==> bytes@[i] != 0) && valid && !late_null && !empty); // checks managed_guidance_bytes_rule with managed_context_policy::guidance_bytes in managed_context_policy::guidance_checks_original_bytes_and_complete_history
+}
+
+pub fn guidance_history(count: usize, rows: &[&[u8]]) {
+    let actual = managed_guidance_history_allowed(count, rows);
+    let good: &[u8] = &[1,2];
+    let bad: &[u8] = &[1,0];
+    let valid = managed_guidance_history_allowed(2, &[good,good]);
+    let unsafe_second = managed_guidance_history_allowed(2, &[good,bad]);
+    let empty = managed_guidance_history_allowed(0, &[]);
+    let missing = managed_guidance_history_allowed(3, &[good,good]);
+    assert(actual == (rows@.len() == count <= 8 && forall |i: int| 0 <= i < rows@.len() ==> guidance_bytes_allowed(#[trigger] rows@[i]@)) && valid && !unsafe_second && empty && !missing); // checks managed_guidance_history_rule with managed_context_policy::guidance_history in managed_context_policy::guidance_checks_original_bytes_and_complete_history
+}
+
+pub fn guidance_size(guidance: usize, owner: usize) {
+    let actual = managed_guidance_size(guidance, owner);
+    let exact = managed_guidance_size(16384, 16382);
+    let excess = managed_guidance_size(16384, 16383);
+    let empty = managed_guidance_size(16384, 0);
+    let overflow = managed_guidance_size(usize::MAX, 1);
+    let ghost total = guidance as int + owner as int + if owner == 0 { 0 } else { 2 };
+    assert((match actual { Some(bytes) => total <= 32768 && bytes == total, None => total > 32768 }) && exact == Some(32768) && excess == None && empty == Some(16384) && overflow == None); // checks managed_guidance_size_rule with managed_context_policy::guidance_size in managed_context_policy::guidance_size_preserves_separator_and_exact_limit
+}
+
+}

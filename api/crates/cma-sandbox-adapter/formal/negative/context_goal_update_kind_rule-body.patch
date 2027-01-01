@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn context_goal_update_kind(observed: Option<&str>) -> bool {
+-    matches!(observed, Some(kind) if kind == "session_info_update")
++    matches!(observed, Some(kind) if kind == "session_info")
+ }

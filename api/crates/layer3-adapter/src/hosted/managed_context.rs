@@ -167,7 +167,7 @@ impl HostedContextRefresh {
             return Err(AdapterError::unexpected_reply("managed context runtime"));
         };
         status.validate_for(&self.0.identity)?;
-        if !status.agent_filesystem || !status.credential_ready || status.restore_pending {
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(true, status.agent_filesystem, status.credential_ready, status.restore_pending) {
             return Err(AdapterError::Unsupported(text(
                 "runtime is not ready for managed context refresh",
             )));
@@ -219,13 +219,13 @@ impl HostedContextRefresh {
         guidance: &str,
         previous: &[String],
     ) -> crate::Result<()> {
-        if guidance.is_empty() || guidance.len() > 16 * 1024 || guidance.contains('\0') {
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_allowed(guidance.as_bytes()) {
             return Err(AdapterError::Unsupported(text(
                 "managed guidance is invalid",
             )));
         }
         let status = self.status().await?;
-        if sequence == 0 || self.receipt(&status, session, sequence) != readiness_receipt {
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_receipt_gate(sequence, (sequence != 0).then(|| self.receipt(&status, session, sequence) == readiness_receipt)) {
             return Err(AdapterError::OperationIdentityConflict(text(
                 "managed context readiness belongs to another runtime identity",
             )));
@@ -274,10 +274,10 @@ impl HostedContextRefresh {
         else {
             return Err(AdapterError::unexpected_reply("managed instructions write"));
         };
-        if receipt.path != self.0.path
-            || receipt.sha256 != sha
-            || receipt.size_bytes != updated.len() as u64
-        {
+        let path = receipt.path == self.0.path;
+        let digest = path.then(|| receipt.sha256 == sha);
+        let bytes = digest.filter(|same| *same).map(|_| receipt.size_bytes == updated.len() as u64);
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_instruction_write_matches(path, digest, bytes) {
             return Err(AdapterError::Rejected(text(
                 "runtime did not confirm managed instructions",
             )));
@@ -291,11 +291,15 @@ fn replace_managed_prefix(
     guidance: &str,
     previous: &[String],
 ) -> crate::Result<Option<String>> {
-    if previous.len() > 8
-        || previous
-            .iter()
-            .any(|prefix| prefix.is_empty() || prefix.len() > 16 * 1024 || prefix.contains('\0'))
-    {
+    let mut history = [&[][..]; 8];
+    let observed = previous.len().min(history.len());
+    for (bytes, prefix) in history.iter_mut().zip(previous) {
+        *bytes = prefix.as_bytes();
+    }
+    if !cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_history_allowed(
+        previous.len(),
+        &history[..observed],
+    ) {
         return Err(AdapterError::Unsupported(text(
             "managed guidance history is invalid",
         )));
@@ -316,11 +320,7 @@ fn replace_managed_prefix(
         })
         .max_by_key(|(len, _)| *len)
         .map_or(original, |(_, owner)| owner);
-    let bytes = guidance
-        .len()
-        .checked_add(owner.len())
-        .and_then(|bytes| bytes.checked_add(if owner.is_empty() { 0 } else { 2 }));
-    let Some(bytes) = bytes.filter(|bytes| *bytes <= 32 * 1024) else {
+    let Some(bytes) = cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_size(guidance.len(), owner.len()) else {
         return Err(AdapterError::Unsupported(text(
             "Agent instructions have no capacity for managed guidance",
         )));

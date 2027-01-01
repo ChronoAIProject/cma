@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -26,3 +26,3 @@
+         && context_source_owned(access)
+-        && context_source_owned(provider)
++        && true
+ }

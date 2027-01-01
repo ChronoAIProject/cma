@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn managed_receipt_gate(sequence: u64, matches: Option<bool>) -> bool {
+-    sequence != 0 && matches == Some(true)
++    matches == Some(true)
+ }

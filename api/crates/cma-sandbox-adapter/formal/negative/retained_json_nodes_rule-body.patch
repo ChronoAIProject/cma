@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -28,3 +28,3 @@
+ pub fn retained_json_nodes(nodes: usize) -> Option<usize> {
+-    nodes.checked_mul(1024)
++    nodes.checked_mul(512)
+ }

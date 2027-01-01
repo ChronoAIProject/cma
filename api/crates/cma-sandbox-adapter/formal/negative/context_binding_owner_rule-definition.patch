@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -16,3 +16,3 @@
+     owned <==> root && backend == Some(true)
+-        && context_source_owned_view(access) && context_source_owned_view(provider)
++        && context_source_owned_view(access)
+ }

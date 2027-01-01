@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn context_pending_prompt_rule(rows: Seq<bool>, found: bool) -> bool {
+-    found <==> exists |i: int| 0 <= i < rows.len() && rows[i]
++    found <==> rows.len() > 0 && rows[0]
+ }

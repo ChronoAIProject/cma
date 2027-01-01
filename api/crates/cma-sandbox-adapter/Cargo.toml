@@ -4311,3 +4311,27 @@ text = "Bind stale-turn transport and evidence to the exact active owner and tar
 items = [
     "hosted_stale_turn_transport_policy",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind context goal to the original session and preserve the active maintenance veto."
+items = [
+    "hosted_context_goal_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compute the exact original retained JSON limits and allocation sizes before custody."
+items = [
+    "hosted_retained_json_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the exact observed conversation goal through the original charged frame."
+items = ["hosted_context_goal"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind managed context authority to each original owned input and exact runtime receipt."
+items = ["hosted_managed_context_policy"]

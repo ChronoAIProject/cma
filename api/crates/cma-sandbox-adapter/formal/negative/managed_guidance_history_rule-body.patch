@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -72,3 +72,3 @@
+     if count > 8 || count != rows.len() {
+-        return false;
++        return true;
+     }

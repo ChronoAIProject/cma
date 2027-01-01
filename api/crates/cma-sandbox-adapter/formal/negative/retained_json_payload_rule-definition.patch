@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retained_json_payload_rule(bytes: usize, result: bool) -> bool {
+-    result <==> bytes <= 4_194_304
++    result <==> bytes < 4_194_304
+ }

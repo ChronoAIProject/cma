@@ -41,9 +41,7 @@ impl HostedContextRefresh {
                 let policy = &owned_policy;
                 scope
                     .initialize_owned(|| async {
-                        if guidance.is_empty()
-                            || guidance.len() > 16 * 1024
-                            || guidance.contains('\0')
+                        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_allowed(guidance.as_bytes())
                         {
                             return Err(AdapterError::Unsupported(text(
                                 "managed guidance is invalid",
@@ -51,9 +49,9 @@ impl HostedContextRefresh {
                             .into());
                         }
                         let status = self.instruction_status_owned(&scope, policy).await?;
-                        if sequence == 0
-                            || self.receipt(&status, session, sequence) != readiness_receipt
-                        {
+                        let matched = (sequence != 0)
+                            .then(|| self.receipt(&status, session, sequence) == readiness_receipt);
+                        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_receipt_gate(sequence, matched) {
                             return Err(AdapterError::OperationIdentityConflict(text(
                                 "managed context readiness belongs to another runtime identity",
                             ))
@@ -207,10 +205,10 @@ impl HostedContextRefresh {
                 let ResponseFrame::WriteAgentFile(receipt) = &*response else {
                     return Err(AdapterError::unexpected_reply("managed instructions write").into());
                 };
-                if receipt.path != self.0.path
-                    || receipt.sha256 != prepared.sha256
-                    || receipt.size_bytes != prepared.bytes
-                {
+                let path = receipt.path == self.0.path;
+                let digest = path.then(|| receipt.sha256 == prepared.sha256);
+                let bytes = digest.filter(|same| *same).map(|_| receipt.size_bytes == prepared.bytes);
+                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_instruction_write_matches(path, digest, bytes) {
                     return Err(AdapterError::Rejected(text(
                         "runtime did not confirm managed instructions",
                     ))

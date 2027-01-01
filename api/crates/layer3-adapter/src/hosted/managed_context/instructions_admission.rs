@@ -93,7 +93,7 @@ impl HostedContextRefresh {
                     return Err(AdapterError::unexpected_reply("managed context runtime"));
                 };
                 status.validate_for(&self.0.identity)?;
-                if !status.agent_filesystem || !status.credential_ready || status.restore_pending {
+                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(true, status.agent_filesystem, status.credential_ready, status.restore_pending) {
                     return Err(AdapterError::Unsupported(text(
                         "runtime is not ready for managed context refresh",
                     )));

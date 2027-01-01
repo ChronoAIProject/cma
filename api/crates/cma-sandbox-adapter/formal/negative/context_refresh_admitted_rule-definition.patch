@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn context_refresh_admitted_rule(busy: bool, safe: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> !busy && safe != Some(false)
++    allowed <==> !busy
+ }

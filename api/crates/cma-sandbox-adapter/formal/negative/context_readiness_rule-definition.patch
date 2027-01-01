@@ -1,0 +1,9 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -30,4 +30,4 @@
+     &&& (result is Confirmed) == (observed == Some(true))
+-    &&& (result is InspectTransport) == (observed is None && transport)
+-    &&& (result is Refuse) == (observed == Some(false) || observed is None && !transport)
++    &&& (result is InspectTransport) == (observed != Some(true) && transport)
++    &&& (result is Refuse) == (observed != Some(true) && !transport)
+ }

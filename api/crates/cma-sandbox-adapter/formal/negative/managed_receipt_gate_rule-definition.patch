@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn managed_receipt_gate_rule(sequence: u64, matches: Option<bool>, exact: bool) -> bool {
+-    exact <==> sequence > 0 && matches == Some(true)
++    exact <==> matches == Some(true)
+ }

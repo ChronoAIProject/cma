@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn retained_json_scratch_rule(bytes: usize, result: Option<usize>) -> bool {
+-    let total = 3 * bytes as int + 1024;
++    let total = 4 * bytes as int + 1024;
+     match result {

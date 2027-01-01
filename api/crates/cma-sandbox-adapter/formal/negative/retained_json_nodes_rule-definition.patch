@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn retained_json_nodes_rule(nodes: usize, result: Option<usize>) -> bool {
+-    let total = 1024 * nodes as int;
++    let total = 512 * nodes as int;
+     match result {

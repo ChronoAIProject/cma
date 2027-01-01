@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy_spec.rs
++++ b/src/hosted/retained_json_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn retained_json_tree_rule(bytes: usize, nodes: usize, result: Option<usize>) -> bool {
+-    let total = 2 * bytes as int + 1024 + 1024 * nodes as int;
++    let total = 2 * bytes as int + 1024 + 512 * nodes as int;
+     match result {

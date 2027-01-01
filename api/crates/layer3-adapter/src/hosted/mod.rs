@@ -60,6 +60,7 @@ mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
 mod channel_tools;
 mod checkpoint_store;
+#[path = "context_goal_caller.rs"]
 mod context_goal;
 mod control_correlation;
 #[cfg(test)]

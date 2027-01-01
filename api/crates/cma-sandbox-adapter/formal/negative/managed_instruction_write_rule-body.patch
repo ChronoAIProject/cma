@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -41,3 +41,3 @@
+ pub fn managed_instruction_write_matches(path: bool, digest: Option<bool>, bytes: Option<bool>) -> bool {
+-    path && digest == Some(true) && bytes == Some(true)
++    path && digest == Some(true)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -55,3 +55,3 @@
+         Some(true) => ContextReadiness::Confirmed,
+-        None if transport => ContextReadiness::InspectTransport,
++        _ if transport => ContextReadiness::InspectTransport,
+         _ => ContextReadiness::Refuse,

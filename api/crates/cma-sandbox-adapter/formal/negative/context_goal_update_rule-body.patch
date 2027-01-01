@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -36,3 +36,3 @@
+         Some(state) if matches!(state.session, Some(id) if id == session) => {
+-            Some(absent && state.safe)
++            Some(absent)
+         }

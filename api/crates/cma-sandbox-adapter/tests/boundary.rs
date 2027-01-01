@@ -1171,3 +1171,10 @@ mod native_session_admission;
 
 #[path = "boundary/stale_turn_transport.rs"]
 mod stale_turn_transport;
+
+#[path = "boundary/context_goal_policy.rs"]
+mod context_goal_policy;
+#[path = "boundary/retained_json_policy.rs"]
+mod retained_json_policy;
+#[path = "boundary/managed_context_policy.rs"]
+mod managed_context_policy;

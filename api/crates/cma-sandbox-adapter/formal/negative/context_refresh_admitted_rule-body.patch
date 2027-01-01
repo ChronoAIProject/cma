@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -100,3 +100,3 @@
+ pub fn context_refresh_admitted(busy: bool, safe: Option<bool>) -> bool {
+-    !busy && !matches!(safe, Some(false))
++    !busy
+ }

@@ -72,10 +72,13 @@ impl HostedContextRefresh {
                 }
                 let ready = match &*response {
                     ResponseFrame::RuntimeStatus(status) => {
-                        status.validate_for(&self.0.identity).is_ok()
-                            && status.agent_filesystem
-                            && status.credential_ready
-                            && !status.restore_pending
+                        let valid = status.validate_for(&self.0.identity).is_ok();
+                        cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(
+                            valid,
+                            status.agent_filesystem,
+                            status.credential_ready,
+                            status.restore_pending,
+                        )
                     }
                     _ => false,
                 };

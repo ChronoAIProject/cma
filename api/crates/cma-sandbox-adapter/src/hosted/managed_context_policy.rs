@@ -1,0 +1,100 @@
+//! Check the original managed context ownership and exact runtime receipts.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("managed_context_policy_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ContextSourceOwner {
+    pub source: bool,
+    pub binding: Option<bool>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(owned => ensures context_source_owner_rule(observed, owned)))]
+pub fn context_source_owned(observed: Option<ContextSourceOwner>) -> bool {
+    match observed {
+        None => true,
+        Some(owner) => owner.source && matches!(owner.binding, Some(true)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(owned => ensures context_binding_owner_rule(root, backend, access, provider, owned)))]
+pub fn context_binding_owned(root: bool, backend: Option<bool>,
+    access: Option<ContextSourceOwner>, provider: Option<ContextSourceOwner>) -> bool {
+    root && matches!(backend, Some(true))
+        && context_source_owned(access)
+        && context_source_owned(provider)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures managed_status_ready_rule(identity, filesystem, credential, restoring, ready)))]
+pub fn managed_status_ready(identity: bool, filesystem: bool, credential: bool, restoring: bool) -> bool {
+    identity && filesystem && credential && !restoring
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures managed_receipt_gate_rule(sequence, matches, exact)))]
+pub fn managed_receipt_gate(sequence: u64, matches: Option<bool>) -> bool {
+    sequence != 0 && matches == Some(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures managed_instruction_write_rule(path, digest, bytes, exact)))]
+pub fn managed_instruction_write_matches(path: bool, digest: Option<bool>, bytes: Option<bool>) -> bool {
+    path && digest == Some(true) && bytes == Some(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures managed_guidance_bytes_rule(bytes@, allowed)))]
+pub fn managed_guidance_allowed(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 16 * 1024 {
+        return false;
+    }
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes@.len(),
+            0 < bytes@.len() <= 16 * 1024,
+            forall |i: int| 0 <= i < index ==> bytes@[i] != 0,
+        decreases bytes@.len() - index,
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == 0 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < bytes@.len() && bytes@[i] == 0);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures managed_guidance_history_rule(count, rows@, allowed)))]
+pub fn managed_guidance_history_allowed(count: usize, rows: &[&[u8]]) -> bool {
+    if count > 8 || count != rows.len() {
+        return false;
+    }
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows@.len() == count <= 8,
+            forall |i: int| 0 <= i < index ==> guidance_bytes_allowed(#[trigger] rows@[i]@),
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        if !managed_guidance_allowed(rows[index]) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < rows@.len() && !guidance_bytes_allowed(#[trigger] rows@[i]@));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_guidance_size_rule(guidance, owner, result)))]
+pub fn managed_guidance_size(guidance: usize, owner: usize) -> Option<usize> {
+    let separator = if owner == 0 { 0 } else { 2 };
+    let Some(combined) = guidance.checked_add(owner) else { return None; };
+    let Some(total) = combined.checked_add(separator) else { return None; };
+    if total <= 32 * 1024 { Some(total) } else { None }
+}

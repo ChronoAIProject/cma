@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -95,3 +95,3 @@
+ pub fn context_local_ready(busy: bool, safe: Option<bool>) -> bool {
+-    !busy && matches!(safe, Some(true))
++    matches!(safe, Some(true))
+ }

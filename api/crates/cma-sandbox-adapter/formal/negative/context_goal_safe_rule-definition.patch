@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    result == (observed.safe && context_goal_same_session(observed, session))
++    result ==> (observed.safe && context_goal_same_session(observed, session))
+ }

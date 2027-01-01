@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn retained_json_payload_allowed(bytes: usize) -> bool {
+-    bytes <= 4 * 1024 * 1024
++    bytes < 4 * 1024 * 1024
+ }
