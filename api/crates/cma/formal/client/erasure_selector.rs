@@ -109,18 +109,41 @@ fn general_selector_diagnostic_requires_its_key_even_with_an_owned_sandbox() {
 }
 
 fn general_selector_preserves_a_late_unreadable_serialized_field() {
+    let identities: &[&str] = &["other", "digest"];
     let fields: &[SerializedSelectorField] = &[
         SerializedSelectorField::Missing,
-        SerializedSelectorField::Decoded(false),
+        SerializedSelectorField::Decoded(vec![]),
         SerializedSelectorField::Unreadable,
     ];
+    let first: &[SerializedSelectorField] = &[
+        SerializedSelectorField::Decoded(vec!["digest", "unrelated"]),
+    ];
+    let last: &[SerializedSelectorField] = &[
+        SerializedSelectorField::Decoded(vec!["unrelated", "digest"]),
+    ];
     assert(fields@.len() == 3);
-    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_names_identity(#[trigger] fields@[i])) by {
-        assert(selector_field_names_identity(fields@[2]));
+    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_names_identity(#[trigger] fields@[i], identities@)) by {
+        assert(selector_field_names_identity(fields@[2], identities@));
     }
-    let found = selector_serialized_residue(fields);
-    let clear = selector_serialized_residue(&[]);
-    assert(found && !clear); // checks erasure_selector_serialized_rule with general_selector_preserves_a_late_unreadable_serialized_field in store::account_erasure::selectors::json_residue_tests::serialized_selector_keeps_a_late_unreadable_or_matching_field
+    assert(exists |i: int| 0 <= i < first@.len() && selector_field_names_identity(#[trigger] first@[i], identities@)) by {
+        let strings = first@[0]->Decoded_0;
+        assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
+            assert(strings@[0]@ == identities@[1]@);
+        }
+        assert(selector_field_names_identity(first@[0], identities@));
+    }
+    assert(exists |i: int| 0 <= i < last@.len() && selector_field_names_identity(#[trigger] last@[i], identities@)) by {
+        let strings = last@[0]->Decoded_0;
+        assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
+            assert(strings@[1]@ == identities@[1]@);
+        }
+        assert(selector_field_names_identity(last@[0], identities@));
+    }
+    let found = selector_serialized_residue(fields, identities);
+    let first_found = selector_serialized_residue(first, identities);
+    let last_found = selector_serialized_residue(last, identities);
+    let clear = selector_serialized_residue(&[], identities);
+    assert(found && first_found && last_found && !clear); // checks erasure_selector_serialized_rule with general_selector_preserves_a_late_unreadable_serialized_field in store::account_erasure::selectors::json_residue_tests::serialized_selector_keeps_a_late_unreadable_or_matching_field
 }
 
 

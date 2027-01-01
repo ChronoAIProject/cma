@@ -335,27 +335,32 @@ pub fn selector_join(observed: JoinedSelector) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum SerializedSelectorField {
+pub enum SerializedSelectorField<'a> {
     Missing,
     Unreadable,
-    Decoded(bool),
+    Decoded(Vec<&'a str>),
 }
 
 /// A malformed present field or any matching decoded field prevents proving absence.
-#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_selector_serialized_rule(fields@, found)))]
-pub fn selector_serialized_residue(fields: &[SerializedSelectorField]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_selector_serialized_rule(fields@, identities@, found)))]
+pub fn selector_serialized_residue(fields: &[SerializedSelectorField<'_>], identities: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= fields.len(),
-            forall |i: int| 0 <= i < index ==> !selector_field_names_identity(#[trigger] fields@[i]),
+            forall |i: int| 0 <= i < index ==> !selector_field_names_identity(#[trigger] fields@[i], identities@),
         decreases fields.len() - index,
     ))]
     while index < fields.len() {
-        if matches!(fields[index], SerializedSelectorField::Unreadable | SerializedSelectorField::Decoded(true)) {
+        let found = match &fields[index] {
+            SerializedSelectorField::Missing => false,
+            SerializedSelectorField::Unreadable => true,
+            SerializedSelectorField::Decoded(leaves) => selector_names_overlap(leaves.as_slice(), identities),
+        };
+        if found {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(erasure_selector_serialized_rule(fields@, true)) by {
-                    assert(selector_field_names_identity(fields@[index as int]));
+                assert(erasure_selector_serialized_rule(fields@, identities@, true)) by {
+                    assert(selector_field_names_identity(fields@[index as int], identities@));
                 }
             }
             return true;

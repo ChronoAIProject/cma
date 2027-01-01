@@ -116,25 +116,39 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
         SelectorRead::Absence(paths, scope) => has(paths, &absence_names(context, scope)),
         SelectorRead::SerializedAbsence(fields, scope) => {
             let names = absence_names(context, scope);
-            let observed: Vec<_> = fields
+            enum ParsedField<'a> {
+                Missing,
+                Unreadable,
+                Bson(&'a Bson),
+                Json(serde_json::Value),
+            }
+            let parsed: Vec<_> = fields
                 .iter()
                 .map(|field| match row.get(*field) {
-                    None => SerializedSelectorField::Missing,
+                    None => ParsedField::Missing,
                     Some(Bson::String(text)) => {
                         match serde_json::from_str::<serde_json::Value>(text) {
-                            Ok(value) => {
-                                SerializedSelectorField::Decoded(json_names(&value, &names))
-                            }
-                            Err(_) => SerializedSelectorField::Unreadable,
+                            Ok(value) => ParsedField::Json(value),
+                            Err(_) => ParsedField::Unreadable,
                         }
                     }
                     Some(value @ (Bson::Document(_) | Bson::Array(_))) => {
-                        SerializedSelectorField::Decoded(bson_names(value, &names))
+                        ParsedField::Bson(value)
                     }
-                    Some(_) => SerializedSelectorField::Unreadable,
+                    Some(_) => ParsedField::Unreadable,
                 })
                 .collect();
-            selector_serialized_residue(&observed)
+            let observed: Vec<_> = parsed.iter().map(|field| {
+                let mut leaves = Vec::new();
+                match field {
+                    ParsedField::Missing => return SerializedSelectorField::Missing,
+                    ParsedField::Unreadable => return SerializedSelectorField::Unreadable,
+                    ParsedField::Bson(value) => bson_string_leaves(value, &mut leaves),
+                    ParsedField::Json(value) => json_string_leaves(value, &mut leaves),
+                }
+                SerializedSelectorField::Decoded(leaves)
+            }).collect();
+            selector_serialized_residue(&observed, &names)
         }
         SelectorRead::Activity(path, kind, id, expected_kind) => {
             let observed = super::context::value(row, path)
@@ -234,23 +248,39 @@ pub(super) const PROTECTION_PATHS: &[&str] = &[
     "record.launch_id",
 ];
 
-// formal: core — Visit the actual BSON value's string leaves. | BSON driver | Forward all array elements and document values to the same exact text check. | store::account_erasure::selector_rules::selector_names_overlap
-fn bson_names(value: &Bson, values: &[&str]) -> bool {
+// formal: core — Project all string leaves of the actual BSON value. | BSON driver | Visit every array item and document value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn bson_string_leaves<'a>(value: &'a Bson, leaves: &mut Vec<&'a str>) {
     match value {
-        Bson::String(text) => selector_names_overlap(&[text.as_str()], values),
-        Bson::Array(items) => items.iter().any(|item| bson_names(item, values)),
-        Bson::Document(row) => row.values().any(|item| bson_names(item, values)),
-        _ => false,
+        Bson::String(text) => leaves.push(text),
+        Bson::Array(items) => {
+            for item in items {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        Bson::Document(row) => {
+            for item in row.values() {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
-// formal: core — Visit the decoded JSON string leaves. | serde_json | Forward all array elements and object values to the same exact text check. | store::account_erasure::selector_rules::selector_names_overlap
-fn json_names(value: &serde_json::Value, values: &[&str]) -> bool {
+// formal: core — Project all string leaves of the decoded JSON value. | serde_json | Visit every array item and object value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn json_string_leaves<'a>(value: &'a serde_json::Value, leaves: &mut Vec<&'a str>) {
     match value {
-        serde_json::Value::String(text) => selector_names_overlap(&[text.as_str()], values),
-        serde_json::Value::Array(items) => items.iter().any(|item| json_names(item, values)),
-        serde_json::Value::Object(map) => map.values().any(|item| json_names(item, values)),
-        _ => false,
+        serde_json::Value::String(text) => leaves.push(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                json_string_leaves(item, leaves);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                json_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -460,6 +490,17 @@ mod json_residue_tests {
             &doc! {"second":[{"link":"d1gest"}]},
             &context
         ));
+        for stored in [
+            doc! {"second":[{"nested":{"digest":"d1gest"}}, {"nested":{"digest":"other"}}]},
+            doc! {"second":[{"nested":{"digest":"other"}}, {"nested":{"digest":"d1gest"}}]},
+            doc! {"second":r#"[{"nested":{"digest":"d1gest"}},{"nested":{"digest":"other"}}]"#},
+            doc! {"second":r#"[{"nested":{"digest":"other"}},{"nested":{"digest":"d1gest"}}]"#},
+        ] {
+            assert!(matches(rule, &stored, &context));
+        }
+        assert!(!matches(rule, &doc! {}, &context));
+        assert!(!matches(rule, &doc! {"second":[]}, &context));
+        assert!(!matches(rule, &doc! {"second":"[]"}, &context));
         assert!(matches(rule, &doc! {"second":null}, &context));
     }
 
