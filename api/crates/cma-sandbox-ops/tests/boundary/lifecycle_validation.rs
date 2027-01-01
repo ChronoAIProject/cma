@@ -2133,3 +2133,51 @@ fn canary_write_refusals_keep_the_original_public_dispositions() {
         assert_eq!(runtime_canary_write_refusal(observed), expected);
     }
 }
+
+#[tokio::test]
+async fn canary_replay_resumes_exact_operation_before_scheduling() {
+    use cma_sandbox_ops::runtime_canary_admission::dispatch_runtime_canary;
+    use cma_sandbox_ops::runtime_canary_admission_rules::RuntimeCanaryRedemption::{
+        Created, Retained,
+    };
+    use std::cell::RefCell;
+
+    for (redemption, accepted, expected, order) in [
+        (
+            Created("fresh"),
+            true,
+            Ok("fresh"),
+            &["created", "schedule:fresh"][..],
+        ),
+        (
+            Retained("recorded"),
+            true,
+            Ok("recorded"),
+            &["resume:recorded", "schedule:recorded"][..],
+        ),
+        (
+            Retained("recorded"),
+            false,
+            Err("refused"),
+            &["resume:recorded"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result = dispatch_runtime_canary(
+            redemption,
+            || calls.borrow_mut().push("created".into()),
+            async |id: &str| {
+                calls.borrow_mut().push(format!("resume:{id}"));
+                if accepted {
+                    Ok(())
+                } else {
+                    Err("refused")
+                }
+            },
+            |id| calls.borrow_mut().push(format!("schedule:{id}")),
+        )
+        .await;
+        assert_eq!(result.as_deref().map_err(|error| *error), expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}

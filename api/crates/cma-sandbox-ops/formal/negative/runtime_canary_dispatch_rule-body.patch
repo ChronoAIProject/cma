@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -62,2 +62,2 @@
+         RuntimeCanaryRedemption::Created(id) => RuntimeCanaryDispatch::Schedule(id),
+-        RuntimeCanaryRedemption::Retained(id) => RuntimeCanaryDispatch::ResumeThenSchedule(id),
++        RuntimeCanaryRedemption::Retained(id) => RuntimeCanaryDispatch::Schedule(id),

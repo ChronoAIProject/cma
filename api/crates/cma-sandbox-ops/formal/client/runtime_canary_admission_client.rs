@@ -15,4 +15,14 @@ pub fn check_runtime_canary_write_refusal_rule() {
     assert(closed == Refusal::Closed && conflict == Refusal::Conflict && forbidden == Refusal::Forbidden && store == Refusal::Unavailable && driver == Refusal::Unavailable && unresolved == Refusal::Unavailable); // checks runtime_canary_write_refusal_rule with runtime_canary_admission_client::check_runtime_canary_write_refusal_rule in lifecycle_validation::canary_write_refusals_keep_the_original_public_dispositions
 }
 
+
+pub fn check_runtime_canary_dispatch_rule() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::{
+        runtime_canary_dispatch, RuntimeCanaryDispatch, RuntimeCanaryRedemption,
+    };
+    let created = runtime_canary_dispatch(RuntimeCanaryRedemption::Created("new operation"));
+    let replay = runtime_canary_dispatch(RuntimeCanaryRedemption::Retained("retained operation"));
+    assert(created == RuntimeCanaryDispatch::Schedule("new operation") && replay == RuntimeCanaryDispatch::ResumeThenSchedule("retained operation")); // checks runtime_canary_dispatch_rule with runtime_canary_admission_client::check_runtime_canary_dispatch_rule in lifecycle_validation::canary_replay_resumes_exact_operation_before_scheduling
+}
+
 }

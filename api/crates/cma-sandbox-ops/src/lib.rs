@@ -175,6 +175,7 @@ pub mod lifecycle_profile_refusal_rules;
 pub mod lifecycle_legacy_repository;
 pub mod lifecycle_managed_repository;
 pub mod lifecycle_managed_repository_rules;
+pub mod runtime_canary_admission;
 pub mod runtime_canary_admission_rules;
 pub mod lifecycle_public_repository;
 pub mod lifecycle_public_repository_rules;

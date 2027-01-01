@@ -5,6 +5,8 @@ use crate::store::runtime_canary::{
     CanaryLane, CanaryPolicy, CanaryWriteError, FreshCanaryGrant, FreshCanaryRedemption,
     PrepareCanaryGrant, PreparedCanaryRedemption, RevokeCanaryGrant,
 };
+use cma_sandbox_ops::runtime_canary_admission::dispatch_runtime_canary;
+use cma_sandbox_ops::runtime_canary_admission_rules::RuntimeCanaryRedemption;
 use layer1_public::rest::runtime_canary::{
     CanaryGrantRequest, CanaryGrantView, CanaryPolicyRequest, CanaryPolicyView,
     CanaryRedeemRequest, CanaryRefusal, CanaryRevokeRequest, RuntimeCanaryService,
@@ -172,20 +174,22 @@ impl RuntimeCanaryService for Canaries {
             )
             .await
             .map_err(refusal)?;
-        let id = match accepted {
-            CreateResult::Created(id) => {
-                tracing::info!(parent: None, "runtime canary admission committed");
-                id
-            }
-            CreateResult::Existing(row) => {
-                store
-                    .resume_connection(owner, &row.id)
-                    .await
-                    .map_err(|_| CanaryRefusal::Unavailable)?;
-                row.id
-            }
+        let redemption = match &accepted {
+            CreateResult::Created(id) => RuntimeCanaryRedemption::Created(id.as_str()),
+            CreateResult::Existing(row) => RuntimeCanaryRedemption::Retained(row.id.as_str()),
         };
-        self.lifecycle.spawn_worker(id.clone());
+        let id = dispatch_runtime_canary(
+            redemption,
+            || tracing::info!(parent: None, "runtime canary admission committed"),
+            async |id: &str| {
+                store
+                    .resume_connection(owner, id)
+                    .await
+                    .map_err(|_| CanaryRefusal::Unavailable)
+            },
+            |id| self.lifecycle.spawn_worker(id.to_owned()),
+        )
+        .await?;
         Ok(AgentLifecycleCreateReceipt {
             id,
             status: "provisioning".into(),

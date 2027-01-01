@@ -37,3 +37,29 @@ pub enum RuntimeCanaryRefusal {
     Forbidden,
     Unavailable,
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeCanaryRedemption<'a> {
+    Created(&'a str),
+    Retained(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeCanaryDispatch<'a> {
+    Schedule(&'a str),
+    ResumeThenSchedule(&'a str),
+}
+
+// Rule — Newly created operations schedule immediately. A retained redemption
+// resumes the exact recorded operation before it schedules.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_dispatch_rule(redemption, result)))]
+pub fn runtime_canary_dispatch(
+    redemption: RuntimeCanaryRedemption<'_>,
+) -> RuntimeCanaryDispatch<'_> {
+    match redemption {
+        RuntimeCanaryRedemption::Created(id) => RuntimeCanaryDispatch::Schedule(id),
+        RuntimeCanaryRedemption::Retained(id) => RuntimeCanaryDispatch::ResumeThenSchedule(id),
+    }
+}
