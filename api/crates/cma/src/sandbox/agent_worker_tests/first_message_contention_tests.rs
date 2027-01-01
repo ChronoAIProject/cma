@@ -265,7 +265,6 @@ pub(in crate::sandbox) mod scoped_startup {
             let mut harness =
                 Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
                     .await;
-            harness.registry.install_ownership(coordinator.clone());
             harness.backend.record_receiver_observations();
             harness.now = SystemTime::now();
             let (notify, wake) = tokio::sync::broadcast::channel(8);
@@ -275,6 +274,13 @@ pub(in crate::sandbox) mod scoped_startup {
             if parent_wake {
                 config = config.with_parent_readiness(store.agent_parent_ready.clone());
             }
+            let config = configure(config);
+            if config.lazy_idle_attachments.is_some() {
+                // The harness worker already filled the original registry's
+                // connection-loss slot. Install the on-demand handler once.
+                harness.registry = Arc::new(LiveAgentRegistry::default());
+            }
+            harness.registry.install_ownership(coordinator.clone());
             harness.worker = AgentWorker::new(
                 AgentWorkerDependencies {
                     store: store.clone(),
@@ -284,7 +290,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     updates: harness.updates.clone(),
                     operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
                 },
-                configure(config),
+                config,
             );
             harness
                 .worker
