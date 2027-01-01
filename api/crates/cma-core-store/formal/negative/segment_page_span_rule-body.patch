@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -384,3 +384,3 @@
+         },
+-        continued: after != first,
++        continued: after == first,
+     })

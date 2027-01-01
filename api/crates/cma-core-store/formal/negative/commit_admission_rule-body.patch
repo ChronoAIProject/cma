@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules.rs
++++ b/src/transaction_terminal/publication_rules.rs
+@@ -66,5 +66,5 @@
+     match refusal {
+         None => CommitAdmission::Send,
+-        Some(refusal) => CommitAdmission::AbortUnsent(refusal),
++        Some(_) => CommitAdmission::Send,
+     }
+ }

@@ -1,13 +1,39 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
 
-mod settlement;
-use settlement::settle_lifecycle;
+mod claim_rules;
+#[cfg(test)]
+mod claim_tests;
+
+pub(in crate::store) use claim_rules::claim_fence;
+use claim_rules::claim_token;
+
+async fn settle_lifecycle(
+    operations: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    filter: &Document,
+    update: &Document,
+) -> Result<bool, GuardedWriteError> {
+    cma_core_store::creation_settlement::settle_lifecycle(
+        operations,
+        session,
+        id,
+        filter,
+        update,
+        async |operations, session, id, token, predicate, update| {
+            transition_claimed_outcome(operations, session, id, token, predicate, update)
+                .await
+                .map(|outcome| outcome == TransitionOutcome::Applied)
+        },
+        claim_identity,
+        |message| GuardedWriteError::Invalid(message.into()),
+    )
+    .await
+}
 
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
 
@@ -16,15 +42,10 @@ enum ClaimGuard {
     Denied(TransitionOutcome),
 }
 
-pub(in crate::store) fn claim_fence(token: &str) -> Option<u64> {
-    let (_, fence) = claim_identity(token)?;
-    u64::try_from(fence).ok()
-}
-
+// formal: core — Slice the holder and return the signed fence. | Rust UTF-8 slice | The checked ASCII prefix and last colon establish both character boundaries. | store::creation_outcomes::publication::claim_rules::claim_token
 pub(in crate::store) fn claim_identity(token: &str) -> Option<(&str, i64)> {
-    let (holder, fence) = token.strip_prefix("claim:")?.rsplit_once(':')?;
-    let fence = fence.parse::<i64>().ok()?;
-    (!holder.is_empty() && fence > 0).then_some((holder, fence))
+    let claim = claim_token(token.as_bytes())?;
+    Some((&token[6..claim.separator], claim.fence as i64))
 }
 
 pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
@@ -114,8 +135,7 @@ pub(in crate::store) async fn transition_claimed_outcome(
         ClaimGuard::Current(fence) => fence,
         ClaimGuard::Denied(outcome) => return Ok(outcome),
     };
-    cma_am_mongo_primitives::guarded_update!(operations, session, id, fence, "running", update,)
-        .await
+    cma_core_store::guarded_update!(operations, session, id, fence, "running", update,).await
 }
 
 fn lifecycle_write_error(error: GuardedWriteError) -> StoreError {

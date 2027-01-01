@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
+@@ -80,3 +80,3 @@
+     match claimed.receipt {
+-        Some(command) => end == if waits { CommandEnd::Nothing } else { CommandEnd::Fail(command) },
++        Some(command) => waits ==> end is Nothing,
+         None => end == if claimed.hold is Some { CommandEnd::HoldWithoutCommand } else { CommandEnd::Nothing },

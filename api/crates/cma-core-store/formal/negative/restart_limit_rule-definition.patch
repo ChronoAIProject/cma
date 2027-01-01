@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -65,3 +65,3 @@
+         None => live < limit,
+-        Some(named) => live >= limit && named == if live > 255 { 255 } else { live as int },
++        Some(named) => live >= limit,
+     }

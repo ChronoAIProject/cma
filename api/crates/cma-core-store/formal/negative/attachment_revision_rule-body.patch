@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/attachment/rules.rs
++++ b/src/trigger_first_messages/attachment/rules.rs
+@@ -42,3 +42,3 @@
+ pub fn next_launch_revision(current: i64) -> Option<i64> {
+-    current.checked_add(1)
++    Some(current.wrapping_add(1))
+ }

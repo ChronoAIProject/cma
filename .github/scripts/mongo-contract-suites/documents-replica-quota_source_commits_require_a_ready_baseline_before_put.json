@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "source_admission::document_quota_source_commits_require_a_ready_baseline_before_put"
+}

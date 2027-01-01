@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -172,5 +172,5 @@
+ ) -> IntegrityRecord<H> {
+     IntegrityRecord {
+-        head_seq: measured.entries,
++        head_seq: revision,
+         entry_count: measured.entries,
+         encoded_bytes: measured.bytes,

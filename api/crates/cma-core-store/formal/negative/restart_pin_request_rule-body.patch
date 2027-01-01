@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_pin/rules.rs
++++ b/src/agent_control_transaction/restart_pin/rules.rs
+@@ -44,3 +44,2 @@
+         && request.payload_agent == agent
+-        && request.attached_agent == request.payload_agent
+ }

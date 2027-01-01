@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -78,3 +78,3 @@
+     match fence {
+-        FenceCheck::StaleFence => TransitionOutcome::StaleFence,
++        FenceCheck::StaleFence => TransitionOutcome::Superseded,
+         FenceCheck::Current | FenceCheck::Superseded => TransitionOutcome::Superseded,

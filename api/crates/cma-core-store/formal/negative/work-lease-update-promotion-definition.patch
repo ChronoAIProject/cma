@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules_spec.rs
++++ b/src/work_lease_update/rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn promotion_rule(migration: i64, image_origin: i64, managed_machine: i64, plan: PromotionPlan) -> bool {
+-    forall |stored: int, submitted: int, protocol: Option<Seq<char>>|
++    forall |stored: int, submitted: int, protocol: Option<Seq<char>>| stored != 3 ==>
+         #[trigger] promoted_row(plan, stored, submitted, protocol) == (

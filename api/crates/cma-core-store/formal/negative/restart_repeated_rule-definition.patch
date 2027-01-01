@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn restart_repeated_rule(stored: &RepeatedRestart<'_>, agent: &str, revision: u64, answers: bool) -> bool {
+-    answers <==> {
++    answers <== {
+         &&& stored.agent@ == agent@

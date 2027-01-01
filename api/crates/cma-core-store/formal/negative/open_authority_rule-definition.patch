@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules_spec.rs
++++ b/src/agent_restart_work/rules_spec.rs
+@@ -27,3 +27,3 @@
+         AuthorityStanding::Invalid => !valid,
+-        AuthorityStanding::Stale => valid && !same,
++        AuthorityStanding::Stale => valid,
+         AuthorityStanding::Current => valid && same,

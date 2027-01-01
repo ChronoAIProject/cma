@@ -1,0 +1,8 @@
+--- a/src/store/creation_outcomes/publication/claim_rules_spec.rs
++++ b/src/store/creation_outcomes/publication/claim_rules_spec.rs
+@@ -52,3 +52,4 @@
+         Some(result) => {
+-            let separator = result.separator as int;
++            let reported = result.separator as int;
++            let separator = if valid_claim(token, reported) { reported } else { reported - 1 };
+             &&& valid_claim(token, separator)

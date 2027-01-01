@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -163,3 +163,3 @@
+ pub fn observer_serves(live: bool, draining: bool) -> bool {
+-    live && !draining
++    live
+ }

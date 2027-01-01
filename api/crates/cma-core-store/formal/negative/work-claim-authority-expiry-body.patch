@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules.rs
++++ b/src/work_claim_authority/rules.rs
+@@ -93,3 +93,3 @@
+         read: "$work_lease_expires_at",
+-        copy: "$record.work.lease.expires_at",
++        copy: "$work_lease_expires_at",
+         expiry: StoredTime::Held,

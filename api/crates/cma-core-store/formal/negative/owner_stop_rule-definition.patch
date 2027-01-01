@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -33,3 +33,3 @@
+     let running = {
+-        &&& lease.kind is StopAgent && lease.phase is Executing
++        &&& lease.kind is StopAgent
+         &&& agent.trimmed is Some && agent.trimmed->0@.len() > 0

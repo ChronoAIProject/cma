@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -217,3 +217,3 @@
+                 && tail.origin == failed.origin
+-                && tail.class == failed.class
++                && tail.class == tail.class
+         }

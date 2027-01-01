@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -267,5 +267,5 @@
+                 Err(error) => return Err(error),
+             };
+-            let image = if expected.generation == target.generation {
++            let image = if expected.generation <= target.generation {
+                 target.target_image
+             } else {

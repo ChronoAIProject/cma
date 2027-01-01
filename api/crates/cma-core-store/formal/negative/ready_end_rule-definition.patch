@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn ready_end_rule(released: TransitionOutcome, answer: ReadyAnswer) -> bool {
+-    if released is Applied { answer is Committed } else { answer is Superseded }
++    if released is Applied { answer is Committed } else { true }
+ }

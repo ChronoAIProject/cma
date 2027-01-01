@@ -1,14 +1,20 @@
 //! Fenced Pause on the original retained home.
 
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_operation_runner::fenced_timeout::{
+    pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
+    pause_rules::{
+        pause_action, pause_cancellation_binding, pause_cancellation_runtime_ready,
+        pause_cancellation_snapshot_matches, pause_publication_receipt, pause_snapshot_read,
+        pause_suspend_eligibility, pause_suspend_source, PauseAction, PauseCancellationRuntime,
+        PauseCancellationSnapshot, PauseSuspendError, PauseSuspendSourceError,
+    },
+};
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{AdapterError, Result};
 
 use crate::sandbox::runtime_attachment::retained_runtime_request;
-use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, PhaseBError,
-};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::store::MongoSandboxStore;
 
 use super::{support::RetainedEffectError, SandboxWorker};
@@ -21,6 +27,7 @@ pub(in crate::sandbox) struct RetainedPauseReceipt {
 impl RetainedPauseReceipt {
     /// Prepare the paused aggregate from newly checked durable state and the
     /// exact provider suspension receipt. The caller publishes it under Op 6.
+    // formal: blocked — Require the exact retained receipt and actual locked lease before the existing Pause transition. | cross-crate call | cma_operation_runner::fenced_timeout::pause_rules::pause_publication_receipt checks the real receipt and locked lease before the Layer 2 transition. | sandbox::worker::lifecycle::pause::tests::forward_pause_publication_refuses_a_changed_runtime_binding
     pub(super) fn prepare_publication(
         self,
         current: &Sandbox,
@@ -28,18 +35,18 @@ impl RetainedPauseReceipt {
     ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
         use layer2_core::sandbox::store::SandboxStoreError;
 
-        if current.status != SandboxStatus::Pausing
-            || current.runtime.as_ref() != Some(&self.runtime)
-            || current
+        let lease = pause_publication_receipt(
+            &self.runtime,
+            &self.home_identity,
+            current.status,
+            current.runtime.as_ref(),
+            current
                 .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != self.home_identity)
-            || layer2_core::seconds_from_rfc3339(at).is_none()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let lease = current
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
+                .map(|home| home.home_identity.as_str()),
+            layer2_core::seconds_from_rfc3339(at),
+            current.in_flight_operation(),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let mut next = current.clone();
         next.complete_lifecycle_runtime_suspension(
             &lease.owner_member,
@@ -51,61 +58,131 @@ impl RetainedPauseReceipt {
     }
 }
 
-impl SandboxWorker {
-    pub(in crate::sandbox) async fn execute_retained_pause(
-        &self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-    ) -> std::result::Result<RetainedPauseReceipt, PhaseBError> {
-        use std::time::Duration;
+struct PauseEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    sandbox: &'a Sandbox,
+    ctx: &'a OperationContext,
+}
 
-        let wait = || PhaseBError::RetryAfter(Duration::from_secs(1));
-        let sandbox = store
-            .get_sandbox(&ctx.sandbox_id)
-            .await
-            .map_err(|_| wait())?
-            .ok_or(PhaseBError::CustodyLost)?;
-        let receipt = self
-            .suspend_admitted_sandbox(store, &sandbox, ctx)
-            .await
-            .map_err(RetainedEffectError::phase_b)?;
-        self.funding
-            .settle(&sandbox, std::time::SystemTime::now())
-            .await
-            .map_err(|_| wait())?;
-        Ok(receipt)
+struct PauseInputs<'a> {
+    runtime: &'a layer2_core::sandbox::RuntimeBinding,
+    home_identity: &'a str,
+    adoption: layer3_adapter::RuntimeAdoptionRequest,
+    permit: layer3_adapter::RuntimeTransitionPermit,
+    agents: Vec<layer2_core::sandbox::Agent>,
+}
+
+impl<'a> RetainedPausePort for PauseEffects<'a> {
+    type Prepared = PauseInputs<'a>;
+    type Finality = RetainedPauseReceipt;
+    type Error = PhaseBError;
+
+    fn observations(&self) -> PauseObservation<'_> {
+        pause_observation(self.sandbox, self.ctx)
     }
 
-    async fn suspend_admitted_sandbox(
+    async fn prepare(&self) -> std::result::Result<Self::Prepared, Self::Error> {
+        self.prepare_suspend()
+            .await
+            .map_err(RetainedEffectError::phase_b)
+    }
+
+    fn refused(&self) -> Self::Error {
+        PhaseBError::CustodyLost
+    }
+
+    fn roster(&self, prepared: &Self::Prepared) -> Vec<layer2_core::sandbox::AgentStatus> {
+        prepared.agents.iter().map(|agent| agent.status).collect()
+    }
+
+    fn fence_receiver(&self, prepared: &Self::Prepared, index: usize) {
+        let agent = &prepared.agents[index];
+        self.worker.dependencies.registry.fence(
+            &agent.id,
+            agent.conversation.runtime_generation,
+            agent.work.next_fence,
+        );
+    }
+
+    fn check_placement(&self, _: &Self::Prepared) -> std::result::Result<(), Self::Error> {
+        super::home_recovery::require_provider_placement(self.ctx)
+            .map_err(RetainedEffectError::phase_b)
+    }
+
+    async fn suspend(&self, prepared: &Self::Prepared) -> std::result::Result<(), Self::Error> {
+        self.worker
+            .dependencies
+            .adapter
+            .suspend_runtime_with_permit(&prepared.adoption, &prepared.permit)
+            .await
+            .map_err(|error| RetainedEffectError::from(error).phase_b())
+    }
+
+    async fn verify_suspended(
         &self,
-        store: &MongoSandboxStore,
-        sandbox: &Sandbox,
-        ctx: &OperationContext,
-    ) -> std::result::Result<RetainedPauseReceipt, RetainedEffectError> {
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || sandbox.status != SandboxStatus::Pausing
-        {
-            return Err(RetainedEffectError::CustodyLost);
-        }
-        let runtime = sandbox
-            .runtime
-            .as_ref()
-            .ok_or_else(|| AdapterError::Rejected("Op 6 runtime binding is absent".into()))?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or_else(|| AdapterError::Rejected("Op 6 retained home is absent".into()))?;
-        home.validate_for(sandbox)
-            .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if runtime.provision_generation != Some(ctx.runtime_generation) {
-            return Err(RetainedEffectError::CustodyLost);
-        }
-        let adoption = retained_runtime_request(sandbox, runtime, &self.config.deployment_id)?;
+        prepared: &Self::Prepared,
+    ) -> std::result::Result<Self::Finality, Self::Error> {
+        self.worker
+            .dependencies
+            .adapter
+            .verify_suspended_runtime(&prepared.adoption)
+            .await
+            .map_err(|error| RetainedEffectError::from(error).phase_b())?;
+        tracing::info!(
+            sandbox_id = %self.sandbox.id,
+            operation_id = %self.ctx.lease.op_id,
+            fence = self.ctx.lease.op_fence,
+            generation = prepared.adoption.generation,
+            home_identity = %prepared.home_identity,
+            deadline_at_ms = self.ctx.lease.deadline_at_ms,
+            "Pause confirmed provider compute absence"
+        );
+        Ok(RetainedPauseReceipt {
+            runtime: prepared.runtime.clone(),
+            home_identity: prepared.home_identity.to_owned(),
+        })
+    }
+
+    async fn settle_funding(&self) -> std::result::Result<(), Self::Error> {
+        self.worker
+            .funding
+            .settle(self.sandbox, std::time::SystemTime::now())
+            .await
+            .map_err(|_| PhaseBError::RetryAfter(pause_retry_delay()))
+    }
+}
+
+impl<'a> PauseEffects<'a> {
+    // formal: blocked — Preserve Home failure ahead of stale custody before reading the permit and roster. | async Store and provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_source and cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_eligibility decide source availability and eligibility before the permit and roster reads. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
+    async fn prepare_suspend(&self) -> std::result::Result<PauseInputs<'a>, RetainedEffectError> {
+        let sandbox = self.sandbox;
+        let ctx = self.ctx;
+        let (runtime, home) =
+            pause_suspend_source(sandbox.runtime.as_ref(), sandbox.retained_home_recovery())
+                .map_err(|missing| {
+                    let message = match missing {
+                        PauseSuspendSourceError::MissingRuntime => "Op 6 runtime binding is absent",
+                        PauseSuspendSourceError::MissingHome => "Op 6 retained home is absent",
+                    };
+                    AdapterError::Rejected(message.into())
+                })?;
+        pause_suspend_eligibility(
+            home.validate_for(sandbox),
+            runtime.provision_generation,
+            ctx.runtime_generation,
+        )
+        .map_err(|failure| match failure {
+            PauseSuspendError::Home(error) => {
+                RetainedEffectError::from(AdapterError::Rejected(error.to_string()))
+            }
+            PauseSuspendError::CustodyLost => RetainedEffectError::CustodyLost,
+        })?;
+        let adoption =
+            retained_runtime_request(sandbox, runtime, &self.worker.config.deployment_id)?;
         let (permit, agents) = tokio::try_join!(
-            self.retained_transition_permit(
-                store,
+            self.worker.retained_transition_permit(
+                self.store,
                 ctx,
                 sandbox,
                 &adoption,
@@ -113,43 +190,56 @@ impl SandboxWorker {
                 "pause.suspend",
             ),
             async {
-                self.lifecycle_agents(sandbox).await.map_err(|error| {
-                    RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
-                })
+                self.worker
+                    .lifecycle_agents(sandbox)
+                    .await
+                    .map_err(|error| {
+                        RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
+                    })
             },
         )?;
-        for agent in agents
-            .iter()
-            .filter(|agent| agent.status == layer2_core::sandbox::AgentStatus::Paused)
-        {
-            self.dependencies.registry.fence(
-                &agent.id,
-                agent.conversation.runtime_generation,
-                agent.work.next_fence,
-            );
-        }
-        super::home_recovery::require_provider_placement(ctx)?;
-        self.dependencies
-            .adapter
-            .suspend_runtime_with_permit(&adoption, &permit)
-            .await?;
-        self.dependencies
-            .adapter
-            .verify_suspended_runtime(&adoption)
-            .await?;
-        tracing::info!(
-            sandbox_id = %sandbox.id,
-            operation_id = %ctx.lease.op_id,
-            fence = ctx.lease.op_fence,
-            generation = adoption.generation,
-            home_identity = %home.home_identity,
-            deadline_at_ms = ctx.lease.deadline_at_ms,
-            "Pause confirmed provider compute absence"
-        );
-        Ok(RetainedPauseReceipt {
-            runtime: runtime.clone(),
-            home_identity: home.home_identity.clone(),
+        Ok(PauseInputs {
+            runtime,
+            home_identity: &home.home_identity,
+            adoption,
+            permit,
+            agents,
         })
+    }
+}
+
+fn pause_observation<'a>(sandbox: &'a Sandbox, ctx: &'a OperationContext) -> PauseObservation<'a> {
+    PauseObservation {
+        resource: &ctx.resource,
+        claimed_id: ctx.sandbox_id.as_str(),
+        observed_id: sandbox.id.as_str(),
+        kind: ctx.lease.op_kind,
+        phase: ctx.lease.phase,
+        status: sandbox.status,
+    }
+}
+
+// formal: no decision — Return the existing one-second retry interval.
+fn pause_retry_delay() -> std::time::Duration {
+    std::time::Duration::from_secs(1)
+}
+
+impl SandboxWorker {
+    // formal: blocked — Use the exact Store read outcome before invoking the retained Suspend port. | MongoDB and async provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_snapshot_read qualifies the actual Store result before the Suspend port runs. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
+    pub(in crate::sandbox) async fn execute_retained_pause(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+    ) -> std::result::Result<RetainedPauseReceipt, PhaseBError> {
+        let observed = store.get_sandbox(&ctx.sandbox_id).await;
+        let sandbox = pause_snapshot_read(observed, pause_retry_delay())?;
+        suspend_retained(&PauseEffects {
+            worker: self,
+            store,
+            sandbox: &sandbox,
+            ctx,
+        })
+        .await
     }
 
     pub(in crate::sandbox) async fn publish_admitted_pause(
@@ -187,6 +277,7 @@ impl SandboxWorker {
 
     /// Op 6 can restore Active only after the DB closes dispatch and the
     /// provider confirms the original boot can still serve.
+    // formal: blocked — Apply the observed Pause action before reading the retained permit and checking physical finality. | MongoDB and async provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_action and cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_binding qualify the action and runtime before the permit read and provider observation. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
     pub(in crate::sandbox) async fn fence_retained_pause_for_cancellation(
         &self,
         store: &MongoSandboxStore,
@@ -197,43 +288,55 @@ impl SandboxWorker {
             QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
         };
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || sandbox.status != SandboxStatus::Pausing
+        let observed = pause_observation(sandbox, ctx);
+        if pause_action(
+            observed.resource,
+            observed.claimed_id,
+            observed.observed_id,
+            observed.kind,
+            observed.phase,
+            observed.status,
+        ) != PauseAction::ConfirmCancellation
         {
             return Ok(None);
         }
-        let binding = sandbox
-            .runtime
-            .as_ref()
-            .filter(|runtime| runtime.provision_generation == Some(ctx.runtime_generation))
+        let binding = pause_cancellation_binding(sandbox.runtime.as_ref(), ctx.runtime_generation)
             .ok_or_else(|| AdapterError::Rejected("Op 6 original runtime changed".into()))?;
         let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         let adapter = self.dependencies.adapter.as_ref();
-        match store
+        let observed_permit = store
             .retained_transition_permit(ctx, sandbox, None)
             .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
-        {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+        let Some((handle, status)) = confirm_retained_cancellation(
+            observed_permit,
+            |permit| async move {
                 if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 adapter.fence_runtime_transition(&request, &permit).await?;
-            }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
-            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
-        }
-        let (handle, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
-            adapter,
-            sandbox,
-            &self.config.deployment_id,
+                Ok(true)
+            },
+            || async {
+                crate::sandbox::runtime_attachment::inspect_bound_runtime(
+                    adapter,
+                    sandbox,
+                    &self.config.deployment_id,
+                )
+                .await
+                .map(Some)
+            },
         )
-        .await?;
+        .await?
+        else {
+            return Ok(None);
+        };
         let Some(status) = status.filter(|status| {
-            status.installation_ready && status.credential_ready && !status.restore_pending
+            pause_cancellation_runtime_ready(
+                status.installation_ready,
+                status.credential_ready,
+                status.restore_pending,
+            )
         }) else {
             return Ok(None);
         };
@@ -271,36 +374,36 @@ impl SandboxWorker {
     }
 }
 
+// formal: blocked — Check the locked snapshot against the exact original runtime before the existing transition. | cross-crate transition | cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_snapshot_matches checks the actual locked Sandbox and parsed clock value before the Layer 2 transition. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
 pub(in crate::sandbox) fn cancelled_pause_snapshot(
     current: &Sandbox,
     ctx: &OperationContext,
     at: &str,
 ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
-    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
     use layer2_core::sandbox::store::SandboxStoreError;
 
-    let QuiescenceTarget::RetainedRuntime {
-        runtime_id,
-        boot_id,
-        home_identity,
-    } = &ctx.quiescence_target
-    else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    let original = current
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    if current.id != ctx.sandbox_id
-        || current.status != SandboxStatus::Pausing
-        || original.runtime_id != *runtime_id
-        || original.boot_id.as_ref() != Some(boot_id)
-        || original.provision_generation != Some(ctx.runtime_generation)
-        || current
+    let observed = PauseCancellationSnapshot {
+        sandbox: current.id.as_str(),
+        status: current.status,
+        runtime: current
+            .runtime
+            .as_ref()
+            .map(|runtime| PauseCancellationRuntime {
+                id: &runtime.runtime_id,
+                boot: runtime.boot_id.as_deref(),
+                generation: runtime.provision_generation,
+            }),
+        home: current
             .retained_home_recovery()
-            .is_none_or(|home| home.home_identity != *home_identity)
-        || layer2_core::seconds_from_rfc3339(at).is_none()
-    {
+            .map(|home| home.home_identity.as_str()),
+    };
+    if !pause_cancellation_snapshot_matches(
+        ctx.sandbox_id.as_str(),
+        ctx.runtime_generation,
+        &ctx.quiescence_target,
+        &observed,
+        layer2_core::seconds_from_rfc3339(at),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     let mut next = current.clone();
@@ -311,4 +414,69 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
     next.validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    #[test]
+    fn forward_pause_publication_refuses_a_changed_runtime_binding() {
+        let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let at = "2026-09-06T00:00:20Z";
+        let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
+        let lease = ActiveOpLease::successor(
+            active.operation_lease(),
+            "receipt-pause".into(),
+            MajorOpKind::PauseSandbox,
+            "fixture-member".into(),
+            now_ms,
+        )
+        .unwrap();
+        let mut current = active;
+        current.begin_pause(at.into(), None, lease).unwrap();
+        let runtime = current.runtime.as_ref().unwrap().clone();
+        let home = current
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone();
+        let receipt = |runtime| RetainedPauseReceipt {
+            runtime,
+            home_identity: home.clone(),
+        };
+
+        let paused = receipt(runtime.clone())
+            .prepare_publication(&current, at)
+            .unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert_eq!(
+            paused.lifecycle.suspended_runtime.as_deref(),
+            Some(&runtime)
+        );
+        assert!(paused.runtime.is_none());
+
+        for changed in [
+            layer2_core::sandbox::RuntimeBinding {
+                runtime_version: "different-image".into(),
+                ..runtime.clone()
+            },
+            layer2_core::sandbox::RuntimeBinding {
+                bound_at: "2026-09-05T00:00:01Z".into(),
+                ..runtime.clone()
+            },
+        ] {
+            assert_ne!(&changed, &runtime);
+            assert_eq!(
+                receipt(changed).prepare_publication(&current, at),
+                Err(SandboxStoreError::Conflict)
+            );
+        }
+        assert_eq!(
+            receipt(runtime).prepare_publication(&current, "invalid"),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -24,3 +24,3 @@
+         Some(WorkIndex::Paced) => paced && !ordinary,
+-        None => !ordinary && !paced,
++        None => true,
+     }

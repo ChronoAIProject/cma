@@ -1,0 +1,6 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -309,3 +309,2 @@
+     operation.sequence == reported
+-        && operation.message
+         && active_turn == Some(operation.turn)

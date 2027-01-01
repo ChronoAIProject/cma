@@ -1,0 +1,7 @@
+--- a/src/rules/reconciliation_spec.rs
++++ b/src/rules/reconciliation_spec.rs
+@@ -37,3 +37,3 @@
+         Ok(record) => Ok(Some(record)),
+-        Err(DocumentError::NotFound) => Ok(None),
++        Err(DocumentError::NotFound) => Err(DocumentError::NotFound),
+         Err(error) => Err(error),

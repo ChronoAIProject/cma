@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -56,3 +56,3 @@
+ pub fn park_holds(named: bool, active: bool) -> bool {
+-    named && active
++    named || active
+ }

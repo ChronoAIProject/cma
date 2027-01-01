@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules.rs
++++ b/src/sandbox_transactions/recovery_pause_rules.rs
+@@ -37,5 +37,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(needed => ensures literal_integer_rule(literal, needed)))]
+ pub fn literal_needs_integer(literal: LiteralKind) -> bool {
+-    matches!(literal, LiteralKind::Int64)
++    matches!(literal, LiteralKind::Int32)
+ }
+ 

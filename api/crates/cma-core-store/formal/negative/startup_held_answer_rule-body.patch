@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -269,4 +269,3 @@
+         Settled::Committed(_) => Ok(Confirmed::Applied(())),
+-        Settled::Lapsed => Ok(Confirmed::Superseded),
+-        Settled::Known(known) => Ok(known),
++        Settled::Lapsed | Settled::Known(_) => Ok(Confirmed::Superseded),
+         Settled::Unknown(expected, error) => Err((expected, error)),

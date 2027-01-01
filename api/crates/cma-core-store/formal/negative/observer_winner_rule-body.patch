@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -38,3 +38,3 @@
+     }
+-    Ok(lease.expires > membership.now_ms && serving_index(lease.instance_id, membership).is_some())
++    Ok(lease.expires >= membership.now_ms && serving_index(lease.instance_id, membership).is_some())
+ }

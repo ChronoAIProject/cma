@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/publication/rules_spec.rs
++++ b/src/agent_control_transaction/publication/rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn proved_history_rule(valid: Option<bool>, proved: bool) -> bool {
+-    proved <==> valid == Some(true)
++    proved ==> valid is Some
+ }

@@ -1,15 +1,18 @@
 --- a/src/rules/document_effects_spec.rs
 +++ b/src/rules/document_effects_spec.rs
-@@ -191,2 +191,3 @@
+@@ -186,11 +186,14 @@
+ pub open spec fn runtime_request_authority_result(
+     observed: (&str, &str, DocumentRequesterEvidence<'_>),
+     expected: (&str, &str, DocumentRequesterEvidence<'_>),
+     stored: Option<(&str, Option<&str>)>,
+     result: Result<(), DocumentError>,
  ) -> bool {
-+    if stored is Some && stored->Some_0.1 is Some && stored->Some_0.1->Some_0@ != observed.1@ { true } else {
      let matches_requester = requester_still_current_result(observed, expected, true);
-@@ -195,4 +196,5 @@
-     result == if matches_requester && matches_document { Ok(()) } else { Err(DocumentError::NotFound) }
--}
--
--}
-+    }
-+}
-+
-+}
+     let matches_document = stored is None || (stored->Some_0.0@ == observed.0@
+         && stored->Some_0.1 is Some && stored->Some_0.1->Some_0@ == observed.1@);
+-    result == if matches_requester && matches_document { Ok(()) } else { Err(DocumentError::NotFound) }
++    (result == if matches_requester && matches_document { Ok(()) } else { Err(DocumentError::NotFound) })
++        || (result == Ok(()) && matches_requester && stored is Some
++            && stored->Some_0.0@ == observed.0@ && stored->Some_0.1 is Some
++            && stored->Some_0.1->Some_0@ != observed.1@)
+ }

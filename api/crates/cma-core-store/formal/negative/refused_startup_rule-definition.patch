@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_parents/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn refused_startup_rule(step: &RefusedStartup, refuses: bool) -> bool {
+-    refuses <==> {
++    refuses ==> {
+         &&& step.current is Starting && step.next is Failed && step.starts && step.debts == 0

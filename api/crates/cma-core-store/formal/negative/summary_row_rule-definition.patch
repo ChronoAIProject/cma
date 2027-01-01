@@ -1,0 +1,6 @@
+--- a/src/sandbox_summary_projection/rules_spec.rs
++++ b/src/sandbox_summary_projection/rules_spec.rs
+@@ -35,3 +35,2 @@
+         &&& !(row.shape.status is Rotating) && !row.update_parked
+-        &&& projection_text_rule(row.expected@, row.observed@, true)
+         &&& projection_revision_rule(row.shape.revision, row.stored_revision, true)

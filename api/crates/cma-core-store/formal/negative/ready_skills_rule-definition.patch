@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn ready_skills_rule(named: Option<bool>, kept: bool) -> bool {
+-    kept <==> named != Some(false)
++    kept ==> named != Some(false)
+ }

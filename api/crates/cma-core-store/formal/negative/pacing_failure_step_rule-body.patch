@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -98,3 +98,3 @@
+ pub fn connection_failure_step(kind: Option<&str>, step: Option<&str>) -> bool {
+-    kind == Some("work_step_failed") && step == Some("publish_connection")
++    step == Some("publish_connection")
+ }

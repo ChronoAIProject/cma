@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
+@@ -101,3 +101,3 @@
+     match position {
+-        Some(position) => notice_named(stored, expected) && 0 < position <= last
++        Some(position) => notice_named(stored, expected) && 0 < position
+             && (head matches Some(head) && head as int == position as int),

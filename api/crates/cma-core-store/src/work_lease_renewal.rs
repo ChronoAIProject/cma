@@ -5,7 +5,10 @@ use mongodb::bson::{doc, DateTime, Document};
 use mongodb::options::ReturnDocument;
 
 pub mod rules;
-use rules::{legacy_remaining_millis, renewal_deadline, renewal_expiry_millis, RenewalDeadline};
+use rules::{
+    deadline_plan, legacy_remaining_millis, renewal_deadline, renewal_expiry_millis,
+    RenewalDeadline, TermCap,
+};
 
 #[derive(Debug)]
 pub enum RenewalError {
@@ -111,23 +114,22 @@ async fn extend(
 }
 
 /// MongoDB applies the same cap and expiry floor in both renewal entry points.
-// formal: core — Render the checked deadline mode with MongoDB date expressions. | work_lease_renewal::rules::renewal_deadline
+// formal: core — Render the proved deadline plan with MongoDB date expressions. | MongoDB date expressions | Write the cap, its row test and the floor of the stored expiry. | work_lease_renewal::rules::deadline_plan
 pub fn render_renewal_deadline(requested_until: DateTime, short: bool) -> Document {
-    let capped = doc! {"$min":[requested_until,
+    let plan = deadline_plan(short, WORK_LEASE_SECONDS);
+    let capped = doc! {(plan.capped):[requested_until,
     {"$dateAdd":{"startDate":"$$NOW","unit":"second",
-        "amount":WORK_LEASE_SECONDS as i64}}]};
-    let requested = match renewal_deadline(short) {
-        RenewalDeadline::Short => capped,
-        RenewalDeadline::Legacy => {
-            // A compatible OFF caller cannot bypass a retained short-claim floor
-            // through the older expiry-only API. Never-activated rows stay legacy.
-            doc! {"$cond":[{"$eq":["$record.work.authority_protocol","renewed_v1"]},
+        "amount":plan.term_seconds as i64}}]};
+    let requested = match plan.cap {
+        TermCap::Always => capped,
+        TermCap::Protocol(name) => {
+            doc! {"$cond":[{"$eq":["$record.work.authority_protocol",name]},
             capped, requested_until]}
         }
     };
     let deadline = doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ",
     "date":requested,"timezone":"UTC"}};
-    doc! {"$max":["$work_lease_expires_at",deadline]}
+    doc! {(plan.kept):["$work_lease_expires_at",deadline]}
 }
 
 // Legacy callers retain their expiry-only receipt and long-lease semantics.

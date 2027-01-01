@@ -385,13 +385,11 @@ async fn observe_takeover(
                 .is_none(),
             "claim transaction itself refuses the parked Stop operation"
         );
-        assert!(crate::store::agent_inspection_park::recovery::consume(
-            &second.agents,
-            agent.id.as_str(),
-            park_id
-        )
-        .await
-        .unwrap());
+        assert!(second
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), park_id)
+            .await
+            .unwrap());
         let (claimed, parent, _, _, lease, status, _) = second_authority
             .run(Box::pin(second.claim_scoped_agent_control(
                 &scope,
@@ -446,13 +444,11 @@ async fn observe_takeover(
             .unwrap();
 
         assert!(second.agent_inspection_parked(&agent.id).await.unwrap());
-        assert!(!crate::store::agent_inspection_park::recovery::consume(
-            &second.agents,
-            agent.id.as_str(),
-            park_id
-        )
-        .await
-        .unwrap());
+        assert!(!second
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), park_id)
+            .await
+            .unwrap());
         let second_owners = second.agent_ownership.as_ref().unwrap();
         second_owners.heartbeat("second", true).await?;
         tokio::time::timeout(Duration::from_secs(18), async {
@@ -501,16 +497,19 @@ async fn observe_takeover(
         return Ok(());
     }
 
-    use crate::store::agent_inspection_park::recovery::consume;
-    assert!(
-        !consume(&second.agents, agent.id.as_str(), "expired-review")
-            .await
-            .unwrap()
-    );
-    assert!(consume(&second.agents, agent.id.as_str(), park_id)
+    assert!(!second
+        .core()
+        .requeue_inspection_park(agent.id.as_str(), "expired-review")
         .await
         .unwrap());
-    assert!(!consume(&second.agents, agent.id.as_str(), park_id)
+    assert!(second
+        .core()
+        .requeue_inspection_park(agent.id.as_str(), park_id)
+        .await
+        .unwrap());
+    assert!(!second
+        .core()
+        .requeue_inspection_park(agent.id.as_str(), park_id)
         .await
         .unwrap());
     if crash_after_close {

@@ -1,13 +1,19 @@
 //! Preserve legacy CAS, joining an owner fence for scoped transport effects.
 use super::super::native_retirement_action;
 use super::super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, record_bson, signed, start_transaction, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::*;
+use super::{agent_replacement_fields, read_agent};
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_ownership::FenceError;
+use crate::store::agent_title_state::record_title_value;
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-use layer2_core::SandboxId;
+use cma_core_store::sandbox_storage::agent_records::classify_agent_miss;
+use layer2_core::ids::{AgentId, SandboxId};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::Agent;
+use mongodb::bson::{doc, Bson, Document};
 
 pub(super) async fn save(
     store: &MongoSandboxStore,
@@ -77,7 +83,7 @@ pub(super) async fn save(
     if result.matched_count == 1 {
         Ok(())
     } else {
-        Err(classify_miss(&store.agents, &agent.id).await?)
+        Err(classify_agent_miss(&store.agents, &agent.id).await?)
     }
 }
 

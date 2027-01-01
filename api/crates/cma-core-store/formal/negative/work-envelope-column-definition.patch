@@ -1,0 +1,6 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -55,3 +55,2 @@
+     &&& (column is Unprojected <==> !(status is Active) && !(status is Paused))
+-    &&& (status is Paused ==> column == GenerationColumn::Generation(high_water))
+     &&& (status is Active ==> match bound {

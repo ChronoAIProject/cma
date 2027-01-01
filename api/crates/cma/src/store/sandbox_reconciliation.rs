@@ -1,9 +1,10 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
-use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError, MemberPermit};
 use crate::store::transaction_terminal::{
     run_admitted_until_settled, AdmittedTransaction, GuardedTerminal as _,
 };
+use cma_core_store::sandbox_storage::startup_containment;
 use futures_util::future::BoxFuture;
 #[cfg(test)]
 use futures_util::TryStreamExt;
@@ -33,7 +34,6 @@ use super::{
 use transaction::{apply, ApplyError, RecoveryApplication};
 
 mod agents;
-mod containment;
 #[cfg(test)]
 mod mongo_integration_tests;
 mod reconciliation;
@@ -41,6 +41,34 @@ mod telemetry;
 mod transaction;
 
 pub(super) const RUNTIME_LOSS_IMAGE: &str = "runtime_loss_image";
+
+impl MongoSandboxStore {
+    /// A malformed reservation is held during startup containment, never reclaimed.
+    pub(in crate::store) fn hold_corrupt_reservation(
+        &self,
+        collection: &mongodb::Collection<mongodb::bson::Document>,
+        id: &layer2_core::SandboxId,
+        error: &SandboxStoreError,
+    ) -> bool {
+        startup_containment::hold_corrupt_reservation(
+            self.startup_document_containment,
+            error,
+            || {
+                super::schema::log_held_document(
+                    collection.name(),
+                    Some(&mongodb::bson::Bson::String(id.to_string())),
+                )
+            },
+        )
+    }
+
+    async fn legacy_warm_residue(
+        &self,
+        id: &layer2_core::SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        startup_containment::legacy_warm_residue(&self.warm_sandboxes, id).await
+    }
+}
 
 /// Build suspended reopening settlement in its own frame and move it to the
 /// heap before the admission transaction polls it. Boxing inside that async
@@ -361,8 +389,9 @@ async fn recover(
             Err(error) => return Err(error.into_store()),
         };
         // Keep cancellation cleanup armed even when the member admission switch is off.
-        let admission =
-            admission.or_else(|| member.map(|_| AdmittedTransaction::with_permit(None, &session)));
+        let admission = admission.or_else(|| {
+            member.map(|_| AdmittedTransaction::with_permit(None::<MemberPermit>, &session))
+        });
         let result = run_admitted_until_settled(
             admission,
             || async {
@@ -492,7 +521,7 @@ async fn apply_attempt(
     retirement: Option<&RetirementAction>,
     session: &mut mongodb::ClientSession,
 ) -> Result<RecoveryApplication, ApplyError> {
-    if sandbox_uses_segments(store, &request.sandbox_id).await? {
+    if sandbox_uses_segments(store.logs(), &request.sandbox_id).await? {
         let scope = TransactionScope::start(session)
             .await
             .map_err(ApplyError::Driver)?;

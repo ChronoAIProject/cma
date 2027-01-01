@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules_spec.rs
++++ b/src/agent_control_transaction/restart_plan/rules_spec.rs
+@@ -63,3 +63,3 @@
+         &&& log.started == Some(turn)
+-        &&& log.ended == Some(turn)
++        &&& proved
+         &&& log.reason matches Some(reason) && reason@ == "owner"@

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -133,3 +133,3 @@
+ pub fn expiry_ms(lease_until_ms: i64, deadline_at_ms: i64) -> Option<u64> {
+-    let ends = if lease_until_ms <= deadline_at_ms {
++    let ends = if lease_until_ms >= deadline_at_ms {
+         lease_until_ms

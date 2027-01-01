@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules.rs
++++ b/src/agent_log_segments/terminal/rules.rs
+@@ -140,3 +140,3 @@
+         RowEvidence::Unread => TerminalEvidence::Open,
+-        RowEvidence::Other => TerminalEvidence::Corrupt,
++        RowEvidence::Other => TerminalEvidence::Unproved,
+         RowEvidence::Absent | RowEvidence::Unneeded => TerminalEvidence::Unproved,

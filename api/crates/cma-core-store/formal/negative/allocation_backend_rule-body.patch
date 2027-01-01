@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules.rs
++++ b/src/sandbox_storage/runtime_route/rules.rs
+@@ -19,3 +19,3 @@
+ pub fn allocation_backend(agent_sandbox: bool) -> Backend {
+-    if agent_sandbox {
++    if !agent_sandbox {
+         Backend::AgentSandbox

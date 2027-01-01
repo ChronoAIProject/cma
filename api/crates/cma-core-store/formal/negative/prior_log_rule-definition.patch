@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -71,3 +71,3 @@
+             last: proved.last,
+-            head: if proved.last is Some { proved.last } else { proved.scanned },
++            head: prior.head,
+         },

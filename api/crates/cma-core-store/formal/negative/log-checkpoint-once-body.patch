@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -130,3 +130,3 @@
+ pub fn settles_once<G, P>(authority: &Authority<G, P>, published: bool) -> bool {
+-    published || !matches!(authority, Authority::StaleTurn | Authority::TurnPolicy)
++    published || !matches!(authority, Authority::StaleTurn)
+ }

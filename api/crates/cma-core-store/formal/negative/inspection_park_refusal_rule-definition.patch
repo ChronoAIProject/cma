@@ -1,0 +1,9 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -199,4 +199,4 @@
+             &&& #[trigger] inspection_park_holds_rule(prior, current.connection, current.binding, equal, held)
+-            &&& #[trigger] inspection_park_fields_rule(
+-                prior.marker, current.marker, inspection_park_retained_fields(), same_field, same_report)
++            &&& (held || #[trigger] inspection_park_fields_rule(
++                prior.marker, current.marker, inspection_park_retained_fields(), same_field, same_report))
+             &&& inspection_park_refused(Some(prior.flags), held, same_report, reason, result)

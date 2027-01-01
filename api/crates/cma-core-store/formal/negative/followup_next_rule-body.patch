@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -156,5 +156,5 @@
+             FollowupRefusal::Other => FollowupNext::Refuse,
+         },
+-        FollowupResult::CommitUnresolved => FollowupNext::Refuse,
++        FollowupResult::CommitUnresolved => FollowupNext::Retry,
+     }
+ }

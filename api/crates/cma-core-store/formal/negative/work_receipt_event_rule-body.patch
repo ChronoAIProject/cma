@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules.rs
+@@ -87,3 +87,3 @@
+ pub fn event_confirmed(published: bool, stored: bool) -> bool {
+-    !published || stored
++    published || stored
+ }

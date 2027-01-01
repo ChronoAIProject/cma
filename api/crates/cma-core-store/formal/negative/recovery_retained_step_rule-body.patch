@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/restart/rules.rs
++++ b/src/agent_capacity_recovery/restart/rules.rs
+@@ -24,3 +24,3 @@
+         (Some(stored), Some(ResultPhase::Completed)) => RetainedStep::Prove(stored),
+-        (Some(_), Some(_)) => RetainedStep::Next,
++        (Some(_), Some(_)) => RetainedStep::Wait,
+         _ => RetainedStep::Wait,

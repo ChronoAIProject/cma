@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/maintenance_reconciliation/rules.rs
++++ b/src/sandbox_storage/maintenance_reconciliation/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn maintenance_readback_query(sandbox: &str) -> (&'static str, &str) {
+-    ("_id", sandbox)
++    ("owner", sandbox)
+ }

@@ -27,7 +27,7 @@ impl AgentReadQueryStore for MongoSandboxStore {
         if !self.legacy_answer_proofs {
             return Ok(None);
         }
-        let mut session = super::agent_log_reads::snapshot_session(self).await?;
+        let mut session = super::agent_log_reads::snapshot_session(self.logs()).await?;
         super::legacy_answer::read(self, agent, sequence, &mut session).await
     }
 
@@ -66,10 +66,10 @@ impl AgentReadQueryStore for MongoSandboxStore {
             .await
             .map_err(unavailable)?;
         let head = CapturedIntegrity(agent)
-            .read_head(self, &agent.id, &mut session)
+            .read_head(&self.logs(), &agent.id, &mut session)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        let start = verify_command_at(self, binding, &head, &mut session).await?;
+        let start = verify_command_at(self.logs(), binding, &head, &mut session).await?;
         let row = self
             .agents
             .find_one(doc! {"_id": agent.id.as_str()})
@@ -142,9 +142,10 @@ async fn append_retained_evidence(
     }
     if head.segmented.is_some() {
         for sequence in after + 1..=through {
-            let row = super::agent_log_store::point_at(store, &agent.id, sequence, head, session)
-                .await?
-                .ok_or(SandboxStoreError::SequenceConflict)?;
+            let row =
+                super::agent_log_store::point_at(store.logs(), &agent.id, sequence, head, session)
+                    .await?
+                    .ok_or(SandboxStoreError::SequenceConflict)?;
             if append(row)? {
                 break;
             }

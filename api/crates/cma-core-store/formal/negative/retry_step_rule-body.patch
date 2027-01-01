@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -224,3 +224,3 @@
+                 },
+-                repeats: if stored.repeats < 4 {
++                repeats: if stored.repeats < 5 {
+                     stored.repeats + 1

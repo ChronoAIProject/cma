@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -96,3 +96,3 @@
+         ControlKind::Stop => result@ == "workspace_child_stop"@,
+-        ControlKind::Delete => result@ == "workspace_child_delete"@,
++        ControlKind::Delete => true,
+     }

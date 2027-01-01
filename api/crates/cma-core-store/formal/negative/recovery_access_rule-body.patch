@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/authority/rules.rs
++++ b/src/agent_capacity_recovery/authority/rules.rs
+@@ -71,3 +71,2 @@
+         && lineage(current.lineage, granted.lineage)
+-        && shares(current.shares, granted.shares)
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules_spec.rs
++++ b/src/workspace_removal_preparation/rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (request is Unknown <==> owner@ != caller@)
+-    &&& (request is Superseded <==> owner@ == caller@ && claim_matches is Some
++    &&& (request is Superseded ==> owner@ == caller@ && claim_matches is Some
+         && !(status is Removing && claim_matches == Some(true)))

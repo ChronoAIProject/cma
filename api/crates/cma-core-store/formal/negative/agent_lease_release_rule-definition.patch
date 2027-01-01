@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/displaced_lease/rules_spec.rs
++++ b/src/agent_worker_store/displaced_lease/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match release {
+-        LeaseRelease::Unowned => owner@.len() == 0,
++        LeaseRelease::Unowned => true,
+         LeaseRelease::Unreadable => owner@.len() > 0 && fence > i64::MAX,

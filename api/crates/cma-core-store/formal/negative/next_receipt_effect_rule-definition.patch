@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules_spec.rs
++++ b/src/lifecycle_transaction/readback_rules_spec.rs
+@@ -57,5 +57,5 @@
+     match next {
+         Some(effect) => receipt_effect_recorded(counts, effect) && receipt_effect_place(counts, effect) == place,
+-        None => place == receipt_effect_total(counts),
++        None => place <= receipt_effect_total(counts),
+     }
+ }

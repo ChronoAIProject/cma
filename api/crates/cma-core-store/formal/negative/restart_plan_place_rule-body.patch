@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -209,3 +209,3 @@
+ pub fn entry_place(last: u64, planned: u64, index: u64) -> Option<u64> {
+-    if last < planned && index < planned - last {
++    if last < planned && index <= planned - last && last + index < u64::MAX {
+         Some(last + index + 1)

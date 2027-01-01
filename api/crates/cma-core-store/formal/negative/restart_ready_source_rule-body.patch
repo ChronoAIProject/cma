@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -134,3 +134,3 @@
+         && stored_text(agent.conversation, reply.conversation)
+-        && stored_text(effect.resume, source.conversation);
++        && effect.resume.is_some();
+     same_runtime && same_conversation && retained() && pinned()

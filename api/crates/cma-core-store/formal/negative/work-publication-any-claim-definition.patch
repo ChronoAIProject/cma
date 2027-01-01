@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    held <==> exists |i: int| 0 <= i < claims@.len() && claim_holds_workspace(#[trigger] claims@[i], observed)
++    held <==> exists |i: int| 0 <= i < claims@.len() && i < 1 && claim_holds_workspace(#[trigger] claims@[i], observed)
+ }

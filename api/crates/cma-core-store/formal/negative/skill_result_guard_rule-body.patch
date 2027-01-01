@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/skill_result/rules.rs
++++ b/src/agent_worker_transaction/skill_result/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn needed_guard<G>(required: bool, guard: Option<G>) -> Result<Option<G>, SkillResultRefusal> {
+-    if required == guard.is_some() {
++    if !required || guard.is_some() {
+         Ok(guard)

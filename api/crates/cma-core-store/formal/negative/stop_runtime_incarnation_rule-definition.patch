@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -176,3 +176,3 @@
+     let closed_on = if earlier is Some { earlier->0 } else { origin(stop) };
+-    incarnation == if same_start(&closed_on, pause) && agent.incarnation != Some(0u64) { agent.incarnation } else { None }
++    incarnation is None || incarnation == if same_start(&closed_on, pause) && agent.incarnation != Some(0u64) { agent.incarnation } else { None }
+ }

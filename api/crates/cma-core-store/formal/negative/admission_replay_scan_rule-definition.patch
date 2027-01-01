@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules_spec.rs
++++ b/src/agent_admission_replay_source/rules_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (plan == ReplaySourcePlan::SnapshotReportOnly ==> scan.caller == ScanCaller::UnknownCommitProof)
+-    &&& (plan == ReplaySourcePlan::SnapshotReportOnly ==> scan.failure_policy == IntegrityFailurePolicy::ReportOnly)
++    &&& (plan == ReplaySourcePlan::SnapshotReportOnly ==> scan.failure_policy == IntegrityFailurePolicy::ReportOnly || scan.failure_policy == IntegrityFailurePolicy::Quarantine)
+     &&& (plan != ReplaySourcePlan::SnapshotReportOnly ==> scan.caller == ScanCaller::CommandAdmission)

@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules.rs
++++ b/src/workspace_numbered_renewal/rules.rs
+@@ -24,3 +24,3 @@
+         claimed_admitted: "$workspace_operation_claim.admitted_fence",
+-        origin: "$workspace_operation_claim.originating_fence",
++        origin: "$workspace_operation_claim.admitted_fence",
+     }

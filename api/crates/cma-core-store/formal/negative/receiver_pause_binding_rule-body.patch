@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -415,3 +415,2 @@
+     receipted
+-        && bound.binding.generation == Some(generation)
+         && stored_text(bound.binding.boot, boot)

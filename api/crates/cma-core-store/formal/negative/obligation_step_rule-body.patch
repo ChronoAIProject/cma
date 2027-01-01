@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules.rs
++++ b/src/agent_worker_transaction/publication_apply/rules.rs
+@@ -118,3 +118,3 @@
+         Some(true) => ObligationStep::Publish,
+-        Some(false) => ObligationStep::Refuse,
++        Some(false) => ObligationStep::Publish,
+     }

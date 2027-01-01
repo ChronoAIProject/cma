@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -67,3 +67,3 @@
+             Some(resolved) => tree.base == resolved,
+-            None => false,
++            None => true,
+         }

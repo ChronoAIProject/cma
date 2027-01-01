@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules_spec.rs
++++ b/src/agent_capacity_recovery/worker/rules_spec.rs
+@@ -7,3 +7,3 @@
+         &&& crate::agent_capacity_recovery::receipt_read::recovery_receipt_request_rule(claimed, requested, true)
+-        &&& agent@ == requested.identity.agent@
++        &&& result
+     }

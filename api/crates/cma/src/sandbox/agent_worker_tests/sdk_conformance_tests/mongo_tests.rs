@@ -303,10 +303,9 @@ async fn long_window_interrupt_accepted_by_public_route_stops_the_running_turn()
     let client = Client::with_uri_str(uri).await.unwrap();
     let fixture = Fixture::new(client.clone()).await;
     let result = std::panic::AssertUnwindSafe(async {
-        let records =
-            crate::store::MongoOperationStore::open_for_test(&client, fixture.database.name())
-                .await
-                .unwrap();
+        let records = crate::store::open_operation_ledger(&client, fixture.database.name())
+            .await
+            .unwrap();
         let admitted = fixture.admit("interrupt-route", None).await;
         fixture.run_startup(&admitted.id).await;
         let agent = fixture.stored(&admitted.id).await;
@@ -332,7 +331,7 @@ async fn long_window_interrupt_accepted_by_public_route_stops_the_running_turn()
 async fn exercise_long_interrupt<S: FixtureStore>(
     harness: &Harness<S>,
     agent: &Agent,
-    records: Option<crate::store::MongoOperationStore>,
+    records: Option<cma_core_store::CoreStore>,
 ) {
     use layer1_public::rest::{agent_router, AgentRoutesState};
     use layer2_core::resource_access::ResourceAccessService;

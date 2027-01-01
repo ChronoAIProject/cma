@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -140,3 +140,3 @@
+         StoredReservation::Absent => fence == Some(successor),
+-        StoredReservation::Unreadable => fence is None,
++        StoredReservation::Unreadable => fence is None || fence == Some(successor),
+         StoredReservation::Named { operation: named, fence: reserved } => {

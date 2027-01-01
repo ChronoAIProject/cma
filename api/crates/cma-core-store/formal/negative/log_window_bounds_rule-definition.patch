@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -21,3 +21,3 @@
+             let end = vstd::math::min(through as int, after + limit);
+-            &&& (bounds is Some) == (after <= through && (end == after || end <= head))
++            &&& (bounds is Some) == (after <= through && end <= head)
+             &&& bounds matches Some(found) ==> found.0 == after && found.1 == end

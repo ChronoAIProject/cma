@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules.rs
++++ b/src/agent_worker_transaction/startup_source/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn command_waits(same: bool, admitted: bool, pending: bool, hold: bool) -> bool {
+-    same && (!admitted || pending) && hold
++    same && hold
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -89,3 +89,3 @@
+         Some(earlier) if permitted => Replaced::Witness(earlier),
+-        Some(_) => Replaced::Refused,
++        Some(earlier) => Replaced::Witness(earlier),
+     }

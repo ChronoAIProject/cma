@@ -5,9 +5,11 @@ mod review;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
-use cma_am_mongo_primitives::{
-    guarded::{preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome},
-    transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
+use cma_am_mongo_primitives::transactions::{
+    commit_with, CommitFailure, CommitOperation, CommitResolution,
+};
+use cma_core_store::guarded::{
+    preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
 };
 use cma_service_migrations::{atomic_lifecycle, operator_role, Release};
 use layer2_core::{

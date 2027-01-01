@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules_spec.rs
++++ b/src/sandbox_transactions/recovery_pause_rules_spec.rs
+@@ -138,5 +138,5 @@
+         same && forall|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) ==> answered(stored, name, true)
+     } else {
+-        !same || exists|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) && answered(stored, name, false)
++        true
+     }
+ }

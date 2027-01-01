@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -213,3 +213,3 @@
+     match through.checked_add(rows) {
+-        Some(last) => Some((through + 1, last)),
++        Some(last) => Some((through, last)),
+         None => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules.rs
++++ b/src/agent_worker_transaction/publication_step/rules.rs
+@@ -106,3 +106,3 @@
+ pub fn needs_live_lease(starts: bool, stops: bool, untouched: bool, same_receipts: bool) -> bool {
+-    (starts && untouched) || (stops && !untouched && same_receipts)
++    (starts && untouched) || (stops && same_receipts)
+ }

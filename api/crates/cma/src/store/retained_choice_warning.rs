@@ -87,7 +87,7 @@ impl MongoSandboxStore {
         if !rules::records_attempt(
             outcome,
             attempt.agent.revision,
-            latest.retained_choice_application_revision,
+            latest.choice.application_revision,
             writer_published,
         ) {
             return;
@@ -148,10 +148,10 @@ impl MongoSandboxStore {
         let Some(value) = observation(&witness.agent, &scope, outcome)? else {
             return Ok(());
         };
-        if witness.retained_choice_observation.as_ref() == Some(&value) {
+        if witness.choice.observation.as_ref() == Some(&value) {
             return Ok(());
         }
-        let previous_observation = match &witness.retained_choice_observation {
+        let previous_observation = match &witness.choice.observation {
             Some(previous) => doc! {"$exists": true, "$eq": previous},
             None => doc! {"$exists": false},
         };
@@ -272,7 +272,7 @@ fn matches_restart_receipt(
         },
         before.conversation.runtime_generation,
         attachment.conversation_generation,
-        witness.retained_choice_application_revision,
+        witness.choice.application_revision,
     )
 }
 

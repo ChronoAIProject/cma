@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -104,3 +104,3 @@
+ pub fn workspace_follows(held: u64, claimed: u64, same_otherwise: impl FnOnce() -> bool) -> bool {
+-    held >= claimed && same_otherwise()
++    held > claimed && same_otherwise()
+ }

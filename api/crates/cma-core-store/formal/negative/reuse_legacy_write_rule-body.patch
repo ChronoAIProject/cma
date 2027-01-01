@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_history/rules.rs
++++ b/src/agent_admission/reuse_history/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn legacy_reuse(entries: usize) -> LegacyReuse {
+-    if entries == 0 {
++    if entries <= 1 {
+         LegacyReuse::Prove

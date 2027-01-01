@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn refusal_admitted(kind: MajorOpKind, phase: OpExecPhase, untouched: bool) -> bool {
+-    matches!(kind, MajorOpKind::StartAgent) && matches!(phase, OpExecPhase::Executing) && untouched
++    matches!(kind, MajorOpKind::StartAgent) && matches!(phase, OpExecPhase::Executing)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_store/rules_spec.rs
++++ b/src/agent_log_store/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn requested_position_rule(sequence: u64, head: u64, inside: bool) -> bool {
+-    inside == (0 < sequence <= head)
++    inside ==> sequence <= head
+ }

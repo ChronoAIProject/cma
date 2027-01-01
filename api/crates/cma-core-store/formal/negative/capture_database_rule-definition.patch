@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules_spec.rs
++++ b/src/agent_log_segments/capture/rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn capture_database_rule(captured: &str, current: &str, same: bool) -> bool {
+-    same == (captured@ == current@)
++    captured@ == current@ ==> same
+ }

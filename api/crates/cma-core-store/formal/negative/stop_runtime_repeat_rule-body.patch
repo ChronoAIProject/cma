@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -200,3 +200,3 @@
+     match stored {
+-        Some(stored) => stored >= revision,
++        Some(stored) => stored > revision,
+         None => false,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -141,5 +141,5 @@
+ pub fn other_incarnation_field(phase: OpExecPhase) -> &'static str {
+     match phase {
+-        OpExecPhase::Executing => ROLLBACK,
++        OpExecPhase::Executing => EXECUTING,
+         OpExecPhase::FencingRollback => EXECUTING,
+     }

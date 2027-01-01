@@ -1,0 +1,6 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -669,3 +669,2 @@
+         || request.expected_last_seq >= current.last_seq
+-        || request.expected_revision < first
+         || !request.interrupts

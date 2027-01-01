@@ -10,7 +10,7 @@ use layer2_core::{
 use mongodb::{bson::doc, Client};
 use std::sync::Arc;
 
-use super::super::{batch::pipeline, read_workspace};
+use cma_core_store::agent_task_status::batch::{pipeline, read_batch};
 
 fn retained_connection_publication() -> AgentLogKind {
     AgentLogKind::Historical {
@@ -284,7 +284,9 @@ async fn task_activity_batches_project_headers_and_use_existing_index_with_head_
         .await
         .unwrap();
     trace.lock().unwrap().clear();
-    let actual = read_workspace(&store, &agents, &mut session).await.unwrap();
+    let actual = read_batch(store.core(), &agents, &mut session, true)
+        .await
+        .unwrap();
     assert_eq!(actual.len(), 101);
     assert!(actual
         .values()
@@ -333,7 +335,7 @@ async fn task_activity_batches_project_headers_and_use_existing_index_with_head_
         .await
         .unwrap();
     assert_eq!(
-        read_workspace(&store, &agents[..1], &mut session)
+        read_batch(store.core(), &agents[..1], &mut session, true)
             .await
             .unwrap()[&changed.id]
             .activity_at
@@ -345,9 +347,14 @@ async fn task_activity_batches_project_headers_and_use_existing_index_with_head_
         .await
         .unwrap();
     assert_eq!(
-        read_workspace(&store, std::slice::from_ref(&changed), &mut session)
-            .await
-            .unwrap()[&changed.id]
+        read_batch(
+            store.core(),
+            std::slice::from_ref(&changed),
+            &mut session,
+            true
+        )
+        .await
+        .unwrap()[&changed.id]
             .activity_at
             .as_deref(),
         Some(TODAY)

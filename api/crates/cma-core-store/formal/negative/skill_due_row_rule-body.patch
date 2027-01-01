@@ -1,0 +1,9 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -135,5 +135,5 @@
+     let same_shard = match row.stored_shard {
+         StoredShard::Int32(stored) => stored == row.shard as i32,
+         StoredShard::Int64(stored) => stored == row.shard as i64,
+-        StoredShard::Other => false,
++        StoredShard::Other => true,
+     };

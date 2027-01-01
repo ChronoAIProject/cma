@@ -1,0 +1,11 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
+@@ -73,7 +73,7 @@
+     }
+     match &facts.log_refusal {
+         None => return RetirementStep::ReadLogBudget,
+-        Some(Some(_)) => return RetirementStep::Refuse,
++        Some(Some(_)) => {}
+         Some(None) => {}
+     }
+     match facts.workspaces_settled {

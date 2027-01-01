@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -25,3 +25,3 @@
+     &&& (admission is RequireSettledDelete <==> agent.status@ == "deleted"@)
+-    &&& (admission is Live <==> (worktree matches Some(tree) && live_pair(agent, tree)))
++    &&& (admission is Live ==> (worktree matches Some(tree) && live_pair(agent, tree)))
+ }

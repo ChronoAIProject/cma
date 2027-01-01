@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -24,5 +24,5 @@
+         &&& ((result is Refused) <==>
+             (retained matches Some(stored) && (predecessor is None || !same_launch_lineage(stored, original))))
+-        &&& ((result is Reconstruct) <==> (
++        &&& ((result is Reconstruct) ==> (
+             (retained matches Some(stored) && predecessor is Some && same_launch_lineage(stored, original))
+             || (retained is None && (predecessor matches Some(prior) && same_launch_lineage(prior, original)))

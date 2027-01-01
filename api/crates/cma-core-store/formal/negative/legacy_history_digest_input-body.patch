@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/metadata_rules.rs
++++ b/src/agent_log_storage/metadata_rules.rs
+@@ -29,4 +29,4 @@
+             created_at,
++            creation_worktree,
+             workspace,
+-            creation_worktree,
+         ],

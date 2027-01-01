@@ -434,7 +434,7 @@ async fn unresolved_duplicate_allocation_keeps_the_same_retirement_debt_pending(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send() {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::store::HomeDispatch;
+    use cma_core_store::create_rollback::home_dispatch::HomeDispatch;
     let fixture = ColdHomeFixture::new(vec![]).await;
     let provider = DelayedHome {
         homes: fixture.homes.clone(),
@@ -447,6 +447,7 @@ async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send(
     assert!(matches!(
         fixture
             .store
+            .core()
             .dispatch_cold_home(ctx, request)
             .await
             .unwrap(),
@@ -462,6 +463,7 @@ async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send(
     let ack = ack.unwrap();
     fixture
         .store
+        .core()
         .retain_home_ack(ctx, parent.owner.as_str(), &ack)
         .await
         .unwrap();
@@ -489,7 +491,7 @@ async fn takeover_preserves_the_ack_for_retirement_before_another_provider_send(
         panic!("expected successor");
     };
     assert!(
-        matches!(fixture.store.dispatch_cold_home(&next,request).await.unwrap(),Some(HomeDispatch::Accepted(a)) if *a == ack)
+        matches!(fixture.store.core().dispatch_cold_home(&next,request).await.unwrap(),Some(HomeDispatch::Accepted(a)) if *a == ack)
     );
     let writer = fixture.store.outbox_debts();
     fixture

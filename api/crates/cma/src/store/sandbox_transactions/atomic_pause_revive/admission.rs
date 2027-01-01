@@ -1,5 +1,7 @@
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
+use cma_core_store::sandbox_transactions::pause_source::can_admit_inactivity_pause;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
@@ -61,10 +63,11 @@ impl MongoSandboxStore {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
             RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
-                let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
-                if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
-                    || expected.profile.always_on == Some(true)
-                {
+                if !can_admit_inactivity_pause(
+                    layer2_core::seconds_from_rfc3339(request.at),
+                    layer2_core::seconds_from_rfc3339(eligible_at),
+                    expected.profile.always_on,
+                ) {
                     return Err(conflict());
                 }
                 ("inactivity", Bson::from(eligible_at))
@@ -161,8 +164,9 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::AgentLogEntry;
 
         // A durable command can commit a terminal refusal only before any child has been parked.
-        if scope
-            .pending_legacy_reuse(self, expected)
+        if self
+            .core()
+            .pending_legacy_reuse(&expected.id, scope.session())
             .await
             .map_err(ApplyError::Driver)?
         {
@@ -272,7 +276,7 @@ impl MongoSandboxStore {
         use super::guarded_error;
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use cma_am_mongo_primitives::guarded::FenceCheck;
+        use cma_core_store::guarded::FenceCheck;
 
         if lease.op_kind != MajorOpKind::UpdateSandboxImage
             || scope

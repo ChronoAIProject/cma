@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -187,3 +187,3 @@
+         Some(epoch) => ClaimOwner::Epoch(epoch),
+-        None => ClaimOwner::Refused,
++        None => ClaimOwner::Unowned,
+     }

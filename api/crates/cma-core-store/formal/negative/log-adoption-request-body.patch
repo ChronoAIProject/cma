@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules.rs
++++ b/src/agent_log_segments/conversation/adoption/rules.rs
+@@ -32,3 +32,3 @@
+     while index < logs.len() {
+-        if let Some(AgentOperationKind::Interrupt) = delivered(&logs[index]) {
++        if let Some(AgentOperationKind::Steer) = delivered(&logs[index]) {
+             return false;

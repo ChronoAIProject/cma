@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -309,3 +309,2 @@
+     let ended = matches!(status, SandboxStatus::Paused)
+-        && !running
+         && matches!(lease.kind, MajorOpKind::ReviveSandbox)

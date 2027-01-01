@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -235,3 +235,3 @@
+         (Some(created), Some(bound), Some(current)) => {
+-            created == created_at && bound == current && stored.through == Some(revision)
++            bound == current && stored.through == Some(revision)
+         }

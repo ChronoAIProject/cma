@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -163,3 +163,3 @@
+     match published {
+-        Some(published) if startup => published,
++        Some(published) => published,
+         _ => stored,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -71,3 +71,3 @@
+         Ok(Some(_)) => log is Written,
+-        Ok(None) => log is Missing,
++        Ok(None) => log is Missing || log is Written,
+         Err(error) => match log {

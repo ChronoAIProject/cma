@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/rules.rs
+@@ -24,3 +24,3 @@
+ pub fn audit_fresh(age_nanos: u128) -> bool {
+-    age_nanos < AUDIT_INTERVAL_NANOS
++    age_nanos <= AUDIT_INTERVAL_NANOS
+ }

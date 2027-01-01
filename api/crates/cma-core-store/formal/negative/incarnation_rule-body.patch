@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -151,3 +151,2 @@
+         && current.creation_fingerprint == expected.creation_fingerprint
+-        && current.created_at == expected.created_at
+         && same_profile(current.profile, expected.profile)

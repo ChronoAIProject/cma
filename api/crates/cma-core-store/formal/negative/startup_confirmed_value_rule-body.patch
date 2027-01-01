@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -17,3 +17,3 @@
+         Confirmed::Applied(()) => Confirmed::Applied(value),
+-        Confirmed::Replayed(()) => Confirmed::Replayed(value),
++        Confirmed::Replayed(()) => Confirmed::Applied(value),
+         Confirmed::StaleFence => Confirmed::StaleFence,

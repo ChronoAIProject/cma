@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules.rs
++++ b/src/agent_failure_pacing/ownership/query_rules.rs
+@@ -321,3 +321,3 @@
+         ],
+-        archive_settled: true,
++        archive_settled: false,
+     };

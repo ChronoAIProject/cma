@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules_spec.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules_spec.rs
+@@ -93,3 +93,3 @@
+     &&& forall |left: int, right: int| 0 <= left < right < kept.len() ==> #[trigger] kept[left] < #[trigger] kept[right]
+-    &&& forall |row: int| 0 <= row < end && restart_process_effect_rule(#[trigger] effects[row], false) ==> keeps_receipt(kept, row)
++    &&& forall |row: int| 0 <= row < end && row < 2 && restart_process_effect_rule(#[trigger] effects[row], false) ==> keeps_receipt(kept, row)
+ }

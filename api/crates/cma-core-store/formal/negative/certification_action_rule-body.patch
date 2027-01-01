@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules.rs
++++ b/src/sandbox_storage/inactivity_certification/rules.rs
+@@ -39,3 +39,3 @@
+         Evidence::Missing => CertificationAction::Defer(match seen {
+-            Progress::Preparing => Progress::Preparing,
++            Progress::Preparing => Progress::Missing,
+             _ => Progress::Missing,

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    if matches!(status, AgentStatus::Deleted) && !settled() {
++    if !matches!(status, AgentStatus::Deleted) && !settled() {
+         return false;

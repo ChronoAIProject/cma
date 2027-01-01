@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -139,3 +139,3 @@
+     };
+-    stopped == if kept { Some(home) } else { None }
++    stopped is Some ==> kept && stopped == Some(home)
+ }

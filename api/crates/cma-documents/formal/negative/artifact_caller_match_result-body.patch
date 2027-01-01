@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -41,3 +41,3 @@
+     while index < caller.1.len() {
+-        if caller.1[index] != context.1[index] {
++        if caller.1[index] == context.1[index] {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -162,3 +162,3 @@
+         Some(digest) => digest_recorded(StoredDigest::Text(digest)),
+-        None => false,
++        None => true,
+     }

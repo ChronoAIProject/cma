@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -142,3 +142,3 @@
+                 && matches!(lease.phase, OpExecPhase::Executing)
+-                && lease.fence == fence
++                && lease.fence <= fence
+                 && lease.owner == holder

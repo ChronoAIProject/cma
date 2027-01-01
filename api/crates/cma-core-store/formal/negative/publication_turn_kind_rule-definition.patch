@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/rules_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn publication_turn_kind_rule(kind: &str, turn: bool) -> bool {
+-    turn == (kind@ == "turn"@)
++    kind@ == "turn"@ ==> turn
+ }

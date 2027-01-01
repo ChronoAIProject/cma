@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -95,5 +95,5 @@
+ ) -> bool {
+     match (dispatch, origin) {
+-        (Some(dispatch), Some(origin)) => same(dispatch, single) && same(origin, single),
++        (Some(dispatch), Some(origin)) => same(dispatch, single) || same(origin, single),
+         _ => false,
+     }

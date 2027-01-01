@@ -1,0 +1,37 @@
+verus! {
+
+pub open spec fn reuse_mode_rule(requested: bool, origin: ReuseOrigin, mode: Option<ReuseMode>) -> bool {
+    match mode {
+        Some(ReuseMode::Requested) => requested,
+        Some(ReuseMode::Prepared) => !requested && origin is Trigger,
+        Some(ReuseMode::Filled) => !requested && origin is Profile,
+        None => !requested && origin is Other,
+    }
+}
+
+pub open spec fn reuse_unused_rule(mode: ReuseMode, unused: bool) -> bool {
+    unused <==> mode is Prepared
+}
+
+pub open spec fn reuse_used_rule(mode: ReuseMode, used: bool, turned_away: bool) -> bool {
+    turned_away <==> mode is Prepared && used
+}
+
+pub open spec fn reuse_message_rule(status: AgentStatus, attaches: bool, step: MessageStep) -> bool {
+    &&& step.settles <==> status is Ready
+    &&& step.keeps <==> attaches
+}
+
+pub open spec fn reuse_parents_rule(mode: ReuseMode, advances: bool) -> bool {
+    advances <==> !(mode is Filled)
+}
+
+pub open spec fn reuse_binding_needed_rule(mode: ReuseMode, published: bool, binds: bool) -> bool {
+    !binds <==> mode is Filled && !published
+}
+
+pub open spec fn reuse_binding_version_rule(published: bool, version: i64) -> bool {
+    version == if published { 2i64 } else { 1i64 }
+}
+
+} // verus!

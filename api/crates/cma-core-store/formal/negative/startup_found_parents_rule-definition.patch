@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
+@@ -63,3 +63,3 @@
+         },
+-        _ => if refused is Some { step is Conflict } else { step is Keep },
++        _ => !(step is Reject),
+     }

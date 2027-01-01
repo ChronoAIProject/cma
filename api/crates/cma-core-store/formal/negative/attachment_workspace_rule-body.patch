@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -331,3 +331,3 @@
+ pub fn workspace_attached(ready: bool, stored: &str, sandbox: &str) -> bool {
+-    ready && stored == sandbox
++    stored == sandbox
+ }

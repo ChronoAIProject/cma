@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::agent_ownership::{
         Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
     };

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn first_startup_command_rule(has_command: bool, pending: bool, waits: bool) -> bool {
+-    waits <==> (has_command ==> pending)
++    (has_command ==> pending) ==> waits
+ }

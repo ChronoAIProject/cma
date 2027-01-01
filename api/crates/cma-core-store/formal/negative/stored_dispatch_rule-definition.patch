@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -36,5 +36,5 @@
+ ) -> bool {
+     &&& (stored is Record) == (existing_is_same is None)
+-    &&& (stored is Recorded) == (existing_is_same == Some(true))
++    &&& (stored is Recorded) == (existing_is_same is Some)
+ }
+ 

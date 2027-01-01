@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -95,3 +95,3 @@
+ pub fn parent_is_newer(rebuilt: bool, found: bool) -> bool {
+-    rebuilt && found
++    rebuilt || found
+ }

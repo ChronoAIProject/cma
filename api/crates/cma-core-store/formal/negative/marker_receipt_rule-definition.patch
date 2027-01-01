@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -39,5 +39,5 @@
+ 
+ pub open spec fn marker_receipt_rule<T>(written: Confirmed<()>, receipt: T, result: Confirmed<T>) -> bool {
+-    &&& written is Applied ==> result == Confirmed::Applied(receipt)
++    &&& written is Applied ==> result is Applied
+     &&& written is Replayed ==> result == Confirmed::Replayed(receipt)
+     &&& (written is StaleFence) == (result is StaleFence)

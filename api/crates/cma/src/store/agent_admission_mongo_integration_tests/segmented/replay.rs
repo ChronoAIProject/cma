@@ -211,7 +211,7 @@ async fn ambiguous_reuse_keeps_the_original_attempt_timestamp_strict() {
     let before = retained_rows(&store).await;
     let mut changed = receipt.recorded.clone();
     changed.operation.appended_at = LATER.into();
-    let result = crate::store::agent_admission::reuse_reconciliation::after_unknown(
+    let result = crate::store::agent_admission_records::reconcile_reused(
         &store,
         &request,
         Box::new(ReusedReceipt {
@@ -224,11 +224,9 @@ async fn ambiguous_reuse_keeps_the_original_attempt_timestamp_strict() {
     assert_eq!(result, Err(SandboxStoreError::Conflict));
     let expected = AgentAdmissionResult::Existing(receipt.creation.clone());
     assert_eq!(
-        crate::store::agent_admission::reuse_reconciliation::after_unknown(
-            &store, &request, receipt, at,
-        )
-        .await
-        .unwrap(),
+        crate::store::agent_admission_records::reconcile_reused(&store, &request, receipt, at,)
+            .await
+            .unwrap(),
         expected
     );
     assert_eq!(retained_rows(&store).await, before);

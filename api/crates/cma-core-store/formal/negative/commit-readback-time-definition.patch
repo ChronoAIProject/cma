@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -89,3 +89,3 @@
+@@ -342,3 +342,3 @@
          &&& match observation {
 -            CommitObservation::Ambiguous(Some(at)) => plan == CommitPlan::ReadSnapshotAt(at),
 +            CommitObservation::Ambiguous(Some(_)) => true,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -118,3 +118,3 @@
+         Some(stored) => stored >= 0 && stored as u64 == expected,
+-        None => false,
++        None => true,
+     }

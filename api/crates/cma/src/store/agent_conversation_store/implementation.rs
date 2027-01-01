@@ -397,7 +397,7 @@ pub(super) mod mongo_cases {
     }
 
     pub(in crate::store::agent_conversation_store) async fn reconnect(segmented: bool) {
-        use crate::store::agent_log_store::{replay_fixture::replay_frames, seek_turn};
+        use crate::store::agent_log_store::replay_fixture::{replay_frames, seek_turn};
         use crate::store::sandbox_mongo_integration_tests::resource_access_tests;
         use crate::store::skill_result_test_support::{assert_format, enable_segments};
         use layer2_core::resource_access::ResourceTarget;

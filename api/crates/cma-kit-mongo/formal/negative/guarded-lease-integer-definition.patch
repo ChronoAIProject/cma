@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -126,3 +126,3 @@
+     &&& (observed is Some && observed->Some_0 < 0) ==>
+-        (result is Err && result->Err_0@ == "op_fence must not be negative"@)
++        (result is Err)
+ }

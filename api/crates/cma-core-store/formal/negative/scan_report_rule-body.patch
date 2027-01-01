@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -268,3 +268,3 @@
+     if changed {
+-        Some(outcome_label(success))
++        Some(outcome_label(true))
+     } else {

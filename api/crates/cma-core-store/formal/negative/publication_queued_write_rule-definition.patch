@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -96,3 +96,3 @@
+ pub open spec fn publication_queued_write_rule<P>(permit: Option<&P>, queued: bool) -> bool {
+-    queued == (permit is None)
++    permit is None ==> queued
+ }
