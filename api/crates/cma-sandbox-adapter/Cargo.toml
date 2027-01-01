@@ -3227,3 +3227,42 @@ items = [
     "permanent_custody::upload_policy::CustodyUploadDisposition::Refuse",
     "permanent_custody::upload_policy::custody_upload_authorized",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Operate the bounded OpenSandbox HTTP transport and preserve the original provider cleanup routes."
+items = [
+    "provider_client",
+    "provider_client::OpenSandboxHttp",
+    "provider_client::OpenSandboxHttp::new",
+    "provider_client::OpenSandboxHttp::base_url",
+    "provider_client::OpenSandboxHttp::auth_header",
+    "provider_client::OpenSandboxHttp::create_receipted",
+    "provider_client::OpenSandboxHttp::get",
+    "provider_client::OpenSandboxHttp::endpoint",
+    "provider_client::OpenSandboxHttp::list",
+    "provider_client::OpenSandboxHttp::delete_unfenced",
+    "provider_client_policy",
+    "provider_client_policy::cleanup_authority_allows",
+    "provider_client_policy::cleanup_preflight",
+    "provider_client_policy::cleanup_delete_route",
+    "provider_client_policy::CleanupDeleteRoute",
+    "provider_client_policy::CleanupDeleteRoute::Fenced",
+    "provider_client_policy::CleanupDeleteRoute::Fenced::0",
+    "provider_client_policy::CleanupDeleteRoute::Fenced::1",
+    "provider_client_policy::CleanupDeleteRoute::Unfenced",
+    "provider_client_policy::CleanupDeleteRoute::Unfenced::0",
+    "provider_response_policy",
+    "provider_response_policy::provider_body_chunk_allowed",
+    "provider_response_policy::provider_declared_length_allowed",
+    "provider_response_policy::provider_detail_prefix",
+    "provider_response_policy::provider_http_delete_complete",
+    "provider_response_policy::provider_http_success",
+    "provider_response_policy::provider_page_action",
+    "provider_response_policy::ProviderPageAction",
+    "provider_response_policy::ProviderPageAction::Complete",
+    "provider_response_policy::ProviderPageAction::Continue",
+    "provider_response_policy::ProviderPageAction::Incomplete",
+    "provider_response_policy::ProviderPageAction::Incomplete::pages",
+    "provider_response_policy::ProviderPageAction::Incomplete::page_size",
+]

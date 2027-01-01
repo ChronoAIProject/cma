@@ -30,6 +30,9 @@ mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider {
+    pub mod client;
+    pub mod client_policy;
+    pub mod response_policy;
     pub mod runtime_dispatch_policy;
     pub mod home_snapshot_identity;
     pub mod home_snapshots;
@@ -71,6 +74,8 @@ mod provider {
     pub mod volumes;
 }
 pub use provider::{
+    client as provider_client, client_policy as provider_client_policy,
+    response_policy as provider_response_policy,
     runtime_dispatch_policy,
     home_snapshot_identity, home_snapshot_identity_policy,
     home_snapshots, home_snapshot_capture_progress,

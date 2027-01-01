@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy.rs
++++ b/src/provider/response_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn provider_http_success(code: u16) -> bool {
+-    matches!(code, 200..=299)
++    matches!(code, 200..=298)
+ }

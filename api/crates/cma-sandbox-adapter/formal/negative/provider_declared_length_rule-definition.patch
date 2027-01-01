@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn provider_declared_length_rule(length: Option<u64>, allowed: bool) -> bool {
+-    allowed <==> (length is None || length->Some_0 <= 4_194_304u64)
++    allowed ==> (length is None || length->Some_0 <= 4_194_304u64)
+ }

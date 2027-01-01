@@ -1,0 +1,7 @@
+--- a/src/provider/client_policy_spec.rs
++++ b/src/provider/client_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn cleanup_authority_rule(verification: Option<bool>, allowed: bool) -> bool {
+-    allowed == (verification is None || verification == Some(true))
++    allowed == (verification == Some(true))
+ }

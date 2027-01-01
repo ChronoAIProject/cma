@@ -1,0 +1,7 @@
+--- a/src/provider/client_policy.rs
++++ b/src/provider/client_policy.rs
+@@ -29,3 +29,3 @@
+     match reclaimer {
+-        Some(reclaimer) => CleanupDeleteRoute::Fenced(reclaimer, handle),
++        Some(_) => CleanupDeleteRoute::Unfenced(handle),
+         None => CleanupDeleteRoute::Unfenced(handle),

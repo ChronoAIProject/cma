@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn provider_body_chunk_rule(held: usize, additional: usize, allowed: bool) -> bool {
+-    allowed <==> (held as int + additional as int <= 4_194_304)
++    allowed ==> (held as int + additional as int <= 4_194_304)
+ }

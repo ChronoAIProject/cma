@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn provider_detail_prefix_rule(body: Seq<char>, prefix: Seq<char>, suffix: &str) -> bool {
+-    let end = if body.len() > 300 { 300 } else { body.len() as int };
++    let end = if body.len() > 299 { 299 } else { body.len() as int };
+     &&& prefix == body.take(end)

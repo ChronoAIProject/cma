@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn provider_http_delete_rule(code: u16, complete: bool) -> bool {
+-    complete <==> (200 <= code <= 299 || code == 404)
++    complete ==> (200 <= code <= 299 || code == 404)
+ }

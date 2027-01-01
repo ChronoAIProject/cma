@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy.rs
++++ b/src/provider/response_policy.rs
+@@ -12,3 +12,3 @@
+     match length {
+-        Some(length) => length <= RESPONSE_BYTES as u64,
++        Some(length) => length < RESPONSE_BYTES as u64,
+         None => true,

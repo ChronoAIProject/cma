@@ -623,3 +623,5 @@ mod custody_upload;
 mod custody_configuration;
 mod custody_key;
 mod custody_readback;
+
+mod provider_http;

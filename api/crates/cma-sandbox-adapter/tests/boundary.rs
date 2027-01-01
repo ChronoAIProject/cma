@@ -1059,3 +1059,6 @@ mod archive_core;
 
 #[path = "boundary/permanent_custody.rs"]
 mod permanent_custody;
+
+#[path = "boundary/provider_http.rs"]
+mod provider_http;

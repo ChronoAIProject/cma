@@ -1,0 +1,7 @@
+--- a/src/provider/client_policy_spec.rs
++++ b/src/provider/client_policy_spec.rs
+@@ -6,3 +6,3 @@
+     selection == match (authority, reclaimer) {
+-        (Some(authority), Some(reclaimer)) => Some((authority, reclaimer)),
++        (Some(_), Some(_)) => None,
+         _ => None,

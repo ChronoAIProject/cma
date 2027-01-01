@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn provider_http_status_rule(code: u16, successful: bool) -> bool {
+-    successful <==> (200 <= code <= 299)
++    successful ==> (200 <= code <= 299)
+ }

@@ -1,0 +1,7 @@
+--- a/src/provider/client_policy.rs
++++ b/src/provider/client_policy.rs
+@@ -10,3 +10,3 @@
+     match (authority, reclaimer) {
+-        (Some(authority), Some(reclaimer)) => Some((authority, reclaimer)),
++        (Some(_), Some(_)) => None,
+         _ => None,

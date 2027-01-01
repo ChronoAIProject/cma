@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy.rs
++++ b/src/provider/response_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn provider_body_chunk_allowed(held: usize, additional: usize) -> bool {
+-    held <= RESPONSE_BYTES && additional <= RESPONSE_BYTES - held
++    held <= RESPONSE_BYTES && additional < RESPONSE_BYTES - held
+ }

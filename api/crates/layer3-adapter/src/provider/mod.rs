@@ -1,5 +1,6 @@
 //! Hosted sandbox provider lifecycle client.
 
+#[path = "client_caller.rs"]
 mod client;
 mod error;
 #[path = "home_volumes_caller.rs"]

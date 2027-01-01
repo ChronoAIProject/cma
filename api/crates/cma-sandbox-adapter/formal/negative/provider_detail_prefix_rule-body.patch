@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy.rs
++++ b/src/provider/response_policy.rs
+@@ -76,3 +76,3 @@
+     ))]
+-    while prefix.len() < MAX_DETAIL_CHARS {
++    while prefix.len() < 299 {
+         let Some(scalar) = chars.next() else {

@@ -1,0 +1,7 @@
+--- a/src/provider/response_policy.rs
++++ b/src/provider/response_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn provider_http_delete_complete(code: u16) -> bool {
+-    provider_http_success(code) || code == 404
++    provider_http_success(code) || code == 403
+ }

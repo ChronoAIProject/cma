@@ -1,0 +1,9 @@
+--- a/src/provider/response_policy_spec.rs
++++ b/src/provider/response_policy_spec.rs
+@@ -25,6 +25,2 @@
+     &&& (result is Incomplete) <==> (has_next && current == maximum)
+-    &&& result is Incomplete ==> result == ProviderPageAction::Incomplete {
+-        pages: current,
+-        page_size: advertised->Some_0.1,
+-    }
+ }

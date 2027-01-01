@@ -1,0 +1,7 @@
+--- a/src/provider/client_policy.rs
++++ b/src/provider/client_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn cleanup_authority_allows(verification: Option<bool>) -> bool {
+-    !matches!(verification, Some(false))
++    matches!(verification, Some(true))
+ }
