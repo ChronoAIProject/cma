@@ -99,7 +99,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await?
         else {
             return Ok(None);
-        }
+        };
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = self.store.sandbox_phases(status);
         let acquisition = worker_lease_acquisition(
