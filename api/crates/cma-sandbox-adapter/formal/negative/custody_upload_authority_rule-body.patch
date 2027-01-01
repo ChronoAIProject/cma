@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy.rs
++++ b/src/permanent_custody/upload_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn custody_upload_authorized(operation: &str, expected: &str, writer: bool) -> bool {
+-    operation == expected && writer
++    operation == expected || writer
+ }

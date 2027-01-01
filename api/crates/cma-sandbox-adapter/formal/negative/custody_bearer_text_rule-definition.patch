@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy_spec.rs
++++ b/src/permanent_custody/request_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn custody_bearer_text_rule(token: Seq<u8>, allowed: bool) -> bool {
+-    !allowed <==> (
++    !allowed ==> (
+         token.len() == 0 || (

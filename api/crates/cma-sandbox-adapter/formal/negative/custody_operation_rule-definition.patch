@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy_spec.rs
++++ b/src/permanent_custody/key_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn custody_operation_rule(original: &str, canonical: &str, allowed: bool) -> bool {
+-    allowed <==> original@ == canonical@ && original@ != "00000000-0000-0000-0000-000000000000"@
++    allowed <==> original@ == canonical@
+ }

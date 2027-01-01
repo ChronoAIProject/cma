@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy_spec.rs
++++ b/src/permanent_custody/upload_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn custody_generation_conflict_rule(status: u16, conflict: bool) -> bool {
+-    conflict == (status == 412)
++    conflict ==> (status == 412)
+ }

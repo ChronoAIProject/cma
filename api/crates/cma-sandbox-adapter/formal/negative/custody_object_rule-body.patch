@@ -1,0 +1,6 @@
+--- a/src/permanent_custody/object_policy.rs
++++ b/src/permanent_custody/object_policy.rs
+@@ -36,3 +36,2 @@
+         && observed.event_hold == Some(true)
+-        && !observed.deleted_field
+         && !observed.kms_field

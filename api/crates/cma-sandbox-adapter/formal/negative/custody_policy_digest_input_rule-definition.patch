@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy_spec.rs
++++ b/src/permanent_custody/readback_policy_spec.rs
+@@ -31,3 +31,3 @@
+         Ok(bytes) => serialized == Ok(bytes),
+-        Err(reason) => serialized is Err && reason@ == "permanent archive custody could not be verified"@,
++        Err(_) => serialized is Err,
+     }

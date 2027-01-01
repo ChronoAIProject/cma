@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy.rs
++++ b/src/permanent_custody/upload_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn custody_generation_conflict(status: u16) -> bool {
+-    status == 412
++    status == 411
+ }

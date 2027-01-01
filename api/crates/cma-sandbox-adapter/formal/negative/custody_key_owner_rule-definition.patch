@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy_spec.rs
++++ b/src/permanent_custody/key_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn custody_key_owner_rule(operation: &str, expected: &str, allowed: bool) -> bool {
+-    !allowed <==> operation@ != expected@
++    !allowed ==> operation@ != expected@
+ }

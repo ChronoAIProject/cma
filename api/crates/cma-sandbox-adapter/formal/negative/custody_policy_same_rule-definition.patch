@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy_spec.rs
++++ b/src/permanent_custody/readback_policy_spec.rs
+@@ -9,3 +9,3 @@
+         && expected.metageneration@ == actual.metageneration@
+-        && expected.permanent_hold == actual.permanent_hold
++        && true
+         && expected.private_uniform_access == actual.private_uniform_access

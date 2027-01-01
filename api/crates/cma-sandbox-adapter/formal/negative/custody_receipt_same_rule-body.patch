@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy.rs
++++ b/src/permanent_custody/readback_policy.rs
+@@ -47,3 +47,3 @@
+         && expected.sha256 == actual.sha256
+-        && expected.bytes == actual.bytes
++        && expected.bytes != actual.bytes
+ }

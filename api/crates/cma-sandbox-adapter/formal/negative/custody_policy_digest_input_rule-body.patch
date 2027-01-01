@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy.rs
++++ b/src/permanent_custody/readback_policy.rs
+@@ -55,3 +55,3 @@
+         Ok(bytes) => Ok(bytes),
+-        Err(_) => Err(super::REFUSED),
++        Err(_) => Err("other refusal"),
+     }

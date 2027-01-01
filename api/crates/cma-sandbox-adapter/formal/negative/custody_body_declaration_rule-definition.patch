@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/body_policy_spec.rs
++++ b/src/permanent_custody/body_policy_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    !allowed == (declared.is_some() && declared->Some_0 > limit)
++    !allowed ==> (declared.is_some() && declared->Some_0 > limit)
+ }

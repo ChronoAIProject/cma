@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy.rs
++++ b/src/permanent_custody/key_policy.rs
+@@ -34,3 +34,3 @@
+     key_digest == expected_digest
+-        && matches!(generation, Some(value) if value > 0)
++        && matches!(generation, Some(_))
+         && size <= MAX_OBJECT_BYTES as u64

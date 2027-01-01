@@ -613,3 +613,13 @@ mod archive_private_file;
 mod archive_read;
 mod archive_tree_identity;
 mod archive_tree_limits;
+
+mod custody_body;
+mod custody_bucket;
+mod custody_object;
+mod custody_permissions;
+mod custody_request;
+mod custody_upload;
+mod custody_configuration;
+mod custody_key;
+mod custody_readback;

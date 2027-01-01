@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy_spec.rs
++++ b/src/permanent_custody/request_policy_spec.rs
+@@ -20,3 +20,3 @@
+     match prefix {
+-        Some(segment) => upload && segment@ == "upload"@,
++        Some(_) => upload,
+         None => !upload,

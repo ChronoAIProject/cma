@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/body_policy.rs
++++ b/src/permanent_custody/body_policy.rs
+@@ -9,3 +9,3 @@
+     match declared {
+-        Some(bytes) => bytes <= limit,
++        Some(bytes) => bytes < limit,
+         None => true,

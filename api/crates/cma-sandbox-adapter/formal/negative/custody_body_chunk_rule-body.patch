@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/body_policy.rs
++++ b/src/permanent_custody/body_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn custody_body_chunk_allowed(retained: usize, incoming: usize, limit: usize) -> bool {
+-    retained.saturating_add(incoming) <= limit
++    retained.saturating_add(incoming) < limit
+ }

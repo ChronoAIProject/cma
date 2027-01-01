@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy.rs
++++ b/src/permanent_custody/upload_policy.rs
+@@ -20,3 +20,3 @@
+ pub fn custody_http_success(status: u16) -> bool {
+-    matches!(status, 200..=299)
++    matches!(status, 200..=300)
+ }

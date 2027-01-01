@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/configuration_policy_spec.rs
++++ b/src/permanent_custody/configuration_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn custody_absolute_path_rule(path: Seq<&[u8]>, absolute: bool) -> bool {
+-    absolute <==> path.len() > 0 && path[0]@ == seq![b'/']
++    absolute ==> path.len() > 0
+ }

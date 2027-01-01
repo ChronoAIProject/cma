@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/body_policy_spec.rs
++++ b/src/permanent_custody/body_policy_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    allowed == (limit == usize::MAX || retained as int + incoming as int <= limit as int)
++    allowed ==> (limit == usize::MAX || retained as int + incoming as int <= limit as int)
+ }

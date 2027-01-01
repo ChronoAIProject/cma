@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy.rs
++++ b/src/permanent_custody/request_policy.rs
+@@ -61,3 +61,3 @@
+     match generation {
+-        Some(generation) => Some(("generation", generation)),
++        Some(generation) => Some(("media", generation)),
+         None => None,

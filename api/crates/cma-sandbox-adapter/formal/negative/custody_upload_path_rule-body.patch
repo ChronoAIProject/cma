@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy.rs
++++ b/src/permanent_custody/request_policy.rs
+@@ -44,3 +44,3 @@
+     if upload {
+-        Some("upload")
++        Some("storage")
+     } else {

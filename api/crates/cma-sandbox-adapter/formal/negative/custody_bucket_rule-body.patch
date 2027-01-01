@@ -1,0 +1,6 @@
+--- a/src/permanent_custody/bucket_policy.rs
++++ b/src/permanent_custody/bucket_policy.rs
+@@ -35,3 +35,2 @@
+         && matches!(observation.lifecycle_rules, None | Some(Some(0)))
+-        && observation.metageneration != 0
+ }

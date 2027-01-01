@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy.rs
++++ b/src/permanent_custody/request_policy.rs
+@@ -53,3 +53,3 @@
+     match body {
+-        Some(bytes) => Some(("application/octet-stream", bytes)),
++        Some(bytes) => Some(("text/plain", bytes)),
+         None => None,

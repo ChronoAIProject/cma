@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy.rs
++++ b/src/permanent_custody/key_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn custody_key_owner(operation: &str, expected: &str) -> bool {
+-    operation == expected
++    operation != expected
+ }

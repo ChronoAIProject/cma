@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy_spec.rs
++++ b/src/permanent_custody/upload_policy_spec.rs
+@@ -22,3 +22,3 @@
+         Some((status, body)) => {
+-            if 200 <= status < 300 || status == 412 {
++            if 200 <= status < 300 || status == 412 || status == 413 {
+                 match result {

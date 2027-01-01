@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/bucket_policy.rs
++++ b/src/permanent_custody/bucket_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn custody_bucket_name_valid(name: &[u8]) -> bool {
+-    name.len() >= MIN_BUCKET_NAME_BYTES
++    name.len() > MIN_BUCKET_NAME_BYTES
+         && name.len() <= MAX_BUCKET_NAME_BYTES

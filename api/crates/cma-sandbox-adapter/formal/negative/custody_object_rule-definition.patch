@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/object_policy_spec.rs
++++ b/src/permanent_custody/object_policy_spec.rs
+@@ -15,3 +15,3 @@
+     let receipt = observed.size == Some(size) && (observed.generation matches Some(value) && value > 0);
+-    admitted == (bound && identity && live && receipt)
++    admitted ==> (bound && identity && live && receipt)
+ }

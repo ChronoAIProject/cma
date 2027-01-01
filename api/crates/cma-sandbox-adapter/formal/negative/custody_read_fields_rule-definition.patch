@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy_spec.rs
++++ b/src/permanent_custody/key_policy_spec.rs
+@@ -23,3 +23,3 @@
+         key_digest@ != expected_digest@
+-        || generation.unwrap_or(0) == 0
++        || generation is None
+         || size > MAX_OBJECT_BYTES

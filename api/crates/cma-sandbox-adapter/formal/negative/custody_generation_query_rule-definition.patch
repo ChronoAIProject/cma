@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy_spec.rs
++++ b/src/permanent_custody/request_policy_spec.rs
+@@ -34,3 +34,3 @@
+     match query {
+-        Some((field, value)) => field@ == "generation"@ && generation == Some(value),
++        Some((field, _)) => field@ == "generation"@ && generation is Some,
+         None => generation is None,

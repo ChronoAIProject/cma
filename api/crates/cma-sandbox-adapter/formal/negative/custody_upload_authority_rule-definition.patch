@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy_spec.rs
++++ b/src/permanent_custody/upload_policy_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    allowed == (operation@ == expected@ && writer)
++    allowed ==> (operation@ == expected@ && writer)
+ }

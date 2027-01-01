@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy.rs
++++ b/src/permanent_custody/upload_policy.rs
+@@ -33,3 +33,3 @@
+     match reply {
+-        None => CustodyUploadDisposition::Reconcile,
++        None => CustodyUploadDisposition::Refuse,
+         Some((status, body))

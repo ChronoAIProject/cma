@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/permission_policy.rs
++++ b/src/permanent_custody/permission_policy.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    if count != 2 {
++    if count < 2 {
+         return false;

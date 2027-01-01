@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy.rs
++++ b/src/permanent_custody/key_policy.rs
+@@ -18,3 +18,3 @@
+     }
+-    Some((parts[1], parts[2]))
++    Some((parts[2], parts[1]))
+ }

@@ -1056,3 +1056,6 @@ mod home_volume_store;
 
 #[path = "boundary/archive_core.rs"]
 mod archive_core;
+
+#[path = "boundary/permanent_custody.rs"]
+mod permanent_custody;

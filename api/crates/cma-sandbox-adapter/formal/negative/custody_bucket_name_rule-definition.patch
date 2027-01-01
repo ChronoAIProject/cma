@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/bucket_policy_spec.rs
++++ b/src/permanent_custody/bucket_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn custody_bucket_name_rule(name: Seq<u8>, valid: bool) -> bool {
+-    valid == (
++    valid ==> (
+         3 <= name.len() <= 63

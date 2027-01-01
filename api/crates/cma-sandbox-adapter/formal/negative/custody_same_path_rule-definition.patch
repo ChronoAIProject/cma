@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/configuration_policy_spec.rs
++++ b/src/permanent_custody/configuration_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn custody_same_path_rule(left: Seq<&[u8]>, right: Seq<&[u8]>, same: bool) -> bool {
+-    same <==> (
++    same ==> (
+         left.len() == right.len() && forall |i: int| 0 <= i < left.len()

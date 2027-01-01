@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy_spec.rs
++++ b/src/permanent_custody/key_policy_spec.rs
+@@ -8,3 +8,3 @@
+     if parts.len() == 3 && parts[0]@ == "retirement-v1"@ {
+-        key == Some((parts[1], parts[2]))
++        key is Some
+     } else {

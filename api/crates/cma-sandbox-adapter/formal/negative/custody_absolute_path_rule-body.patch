@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/configuration_policy.rs
++++ b/src/permanent_custody/configuration_policy.rs
+@@ -17,3 +17,3 @@
+     }
+-    rooted
++    !rooted
+ }

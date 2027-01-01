@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/upload_policy_spec.rs
++++ b/src/permanent_custody/upload_policy_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn custody_http_success_rule(status: u16, success: bool) -> bool {
+-    success <==> 200 <= status < 300
++    success ==> 200 <= status < 300
+ }

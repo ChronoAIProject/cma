@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/request_policy.rs
++++ b/src/permanent_custody/request_policy.rs
+@@ -12,3 +12,3 @@
+     if token.is_empty() {
+-        return false;
++        return true;
+     }

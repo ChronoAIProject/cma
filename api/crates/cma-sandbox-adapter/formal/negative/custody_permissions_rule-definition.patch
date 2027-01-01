@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/permission_policy_spec.rs
++++ b/src/permanent_custody/permission_policy_spec.rs
+@@ -10,3 +10,3 @@
+     let object = if writer { "storage.objects.create" } else { "storage.objects.get" };
+-    allowed == (
++    allowed ==> (
+         count == 2

@@ -6,6 +6,7 @@ pub mod acp_correlation_plan;
 pub mod acp_credit_evidence;
 pub mod acp_session_validation;
 pub mod archive_source;
+pub mod permanent_custody;
 
 pub use archive_source::attributes::read as read_archive_attributes;
 pub use archive_source::socket::restore as restore_archive_socket;

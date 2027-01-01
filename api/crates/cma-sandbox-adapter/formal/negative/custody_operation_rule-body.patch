@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy.rs
++++ b/src/permanent_custody/key_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn custody_operation_is_canonical(original: &str, canonical: &str) -> bool {
+-    original == canonical && canonical != "00000000-0000-0000-0000-000000000000"
++    original == canonical
+ }
