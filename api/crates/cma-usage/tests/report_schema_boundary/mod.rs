@@ -101,10 +101,10 @@ async fn reporting_schema_preserves_registration_order_and_stops_on_error() {
         fail_at_bindings: true,
         ..Recorder::default()
     };
-    assert_eq!(
+    assert!(matches!(
         prepare_report_schema(&recorder).await,
         Err(MetricsError::Unavailable)
-    );
+    ));
     let calls = recorder.calls.into_inner().unwrap();
     assert_eq!(calls.len(), 41);
     assert!(matches!(calls.last(), Some(Call::Bindings)));
