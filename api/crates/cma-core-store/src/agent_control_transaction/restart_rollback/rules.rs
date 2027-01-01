@@ -153,7 +153,7 @@ pub fn rollback_reply<R>(
 
 // Rule — A Restart is rolled back only by the Stop that it reserved: the reservation and the reply name this operation, this effect and a higher fence, no process is left, and the runtime, the Worktree and the conversation are the ones that the Restart came from.
 #[cfg_attr(verus_keep_ghost, verus_spec(stopped =>
-    requires runtime.requires(()), !(runtime.ensures((), true) && runtime.ensures((), false)),
+    requires runtime.requires(()), crate::rules::answers_once(runtime),
     ensures restart_rollback_stop_rule(rollback, reserved, source, reply, worktree_revision, runtime, stopped),
 ))]
 pub fn rollback_stopped<F: FnOnce() -> bool>(

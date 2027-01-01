@@ -54,7 +54,7 @@ pub struct CapturedRecord<A, S> {
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
     requires
         same_agent.requires((actual, recorded.agent)),
-        same_agent.ensures((actual, recorded.agent), true) ==> source.requires(()),
+        crate::rules::answers_yes(same_agent, actual, recorded.agent) ==> source.requires(()),
         forall|found: S| source.ensures((), Ok::<S, E>(found)) ==> #[trigger] same_source.requires((found, recorded.source)),
     ensures captured_agent_confirmed_rule(actual, recorded, same_agent, source, same_source, stored, confirmed)
 ))]

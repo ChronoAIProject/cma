@@ -91,8 +91,8 @@ pub fn held_receipt(
 // Rule — A held operation is kept while its Agent is unchanged and after it is over. A deleted Agent also needs its settled Delete, and it is asked first.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires settled.requires(()), unchanged.requires(()),
-        !(settled.ensures((), true) && settled.ensures((), false)),
-        !(unchanged.ensures((), true) && unchanged.ensures((), false)),
+        crate::rules::answers_once(settled),
+        crate::rules::answers_once(unchanged),
     ensures held_outcome_rule(held, status, settled, unchanged, kept),
 ))]
 pub fn held_outcome<D: FnOnce() -> bool, E: FnOnce() -> bool>(
@@ -110,8 +110,8 @@ pub fn held_outcome<D: FnOnce() -> bool, E: FnOnce() -> bool>(
 // Rule — Any other control is kept at its scheduled revision or a later one, by an unchanged Agent or by one that is still in its workflow.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires unchanged.requires(()), continues.requires(()),
-        !(unchanged.ensures((), true) && unchanged.ensures((), false)),
-        !(continues.ensures((), true) && continues.ensures((), false)),
+        crate::rules::answers_once(unchanged),
+        crate::rules::answers_once(continues),
     ensures workflow_outcome_rule(current, scheduled, unchanged, continues, kept),
 ))]
 pub fn workflow_outcome<E: FnOnce() -> bool, C: FnOnce() -> bool>(
@@ -127,9 +127,9 @@ pub fn workflow_outcome<E: FnOnce() -> bool, C: FnOnce() -> bool>(
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires same.requires(()), outcome.requires(()),
         forall |revision: u64| #[trigger] recorded.requires((revision,)),
-        forall |revision: u64| !(#[trigger] recorded.ensures((revision,), true) && recorded.ensures((revision,), false)),
-        !(same.ensures((), true) && same.ensures((), false)),
-        !(outcome.ensures((), true) && outcome.ensures((), false)),
+        crate::rules::answers_once_always(recorded),
+        crate::rules::answers_once(same),
+        crate::rules::answers_once(outcome),
     ensures control_kept_rule(revision, recorded, same, outcome, kept),
 ))]
 pub fn control_kept<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> bool>(
@@ -149,8 +149,8 @@ pub fn control_kept<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> 
     requires
         same_profile.requires((current.profile, expected.profile)),
         same_origin.requires((current.origin, expected.origin)),
-        !(same_profile.ensures((current.profile, expected.profile), true) && same_profile.ensures((current.profile, expected.profile), false)),
-        !(same_origin.ensures((current.origin, expected.origin), true) && same_origin.ensures((current.origin, expected.origin), false)),
+        crate::rules::answers_once_for(same_profile, current.profile, expected.profile),
+        crate::rules::answers_once_for(same_origin, current.origin, expected.origin),
     ensures incarnation_rule(current, expected, same_profile, same_origin, same),
 ))]
 pub fn same_incarnation<'a, P, O, F, G>(
@@ -178,7 +178,7 @@ where
 // Rule — The Agent still runs under this lease only with a stored lease that renews it and the one of the expected Agent, and with no other change.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires otherwise_equal.requires(()),
-        !(otherwise_equal.ensures((), true) && otherwise_equal.ensures((), false)),
+        crate::rules::answers_once(otherwise_equal),
     ensures renewed_agent_rule(stored, lease, expected, otherwise_equal, kept),
 ))]
 pub fn renewed_agent<E: FnOnce() -> bool>(
@@ -220,7 +220,7 @@ pub fn next_control_fence(fence: u64) -> Option<u64> {
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires
         forall |left: &'a T, right: &'a T| #[trigger] same.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
+        crate::rules::answers_once_each(same),
     ensures proved_tail_rule(proved, observed, same, kept),
 ))]
 pub fn proved_tail_kept<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(

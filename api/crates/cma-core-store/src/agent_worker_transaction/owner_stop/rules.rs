@@ -82,7 +82,7 @@ pub enum StopEnd<W, E, P> {
 
 // Rule — A publication that ends a turn settles its budget only with authorized parents and the reply of an owner Stop.
 #[cfg_attr(verus_keep_ghost, verus_spec(budget =>
-    requires receipt.requires(()), !(receipt.ensures((), true) && receipt.ensures((), false)),
+    requires receipt.requires(()), crate::rules::answers_once(receipt),
     ensures stop_budget_rule(interrupts, parents, receipt, budget),
 ))]
 pub fn stop_budget<F: FnOnce() -> bool>(interrupts: bool, parents: bool, receipt: F) -> StopBudget {
@@ -130,7 +130,7 @@ pub fn stop_fence(check: FenceCheck) -> Option<TransitionOutcome> {
 
 // Rule — The Agent, its three parents and its runtime are still the ones that answered the Stop.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
-    requires runtime.requires(()), !(runtime.ensures((), true) && runtime.ensures((), false)),
+    requires runtime.requires(()), crate::rules::answers_once(runtime),
     ensures owner_stop_parents_rule(same_agent, current, observed, runtime, kept),
 ))]
 pub fn stop_parents_kept<F: FnOnce() -> bool>(
@@ -167,7 +167,7 @@ pub fn keeps_stop_reply(conversation: Option<&str>, reason: &str, owner: &str) -
 // Rule — A lost row supersedes the settlement. Every other failure and a missing entry are errors.
 #[cfg_attr(verus_keep_ghost, verus_spec(log =>
     requires forall |error: &E| #[trigger] lost_row.requires((error,)),
-        recorded matches Err(error) ==> !(lost_row.ensures((&error,), true) && lost_row.ensures((&error,), false)),
+        recorded matches Err(error) ==> crate::rules::answers_once_to(lost_row, &error),
     ensures owner_stop_log_rule(recorded, lost_row, log),
 ))]
 pub fn stop_log<T, E, F: Fn(&E) -> bool>(

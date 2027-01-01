@@ -67,7 +67,7 @@ pub fn same_origin(left: &EffectOrigin<'_>, right: &EffectOrigin<'_>) -> bool {
 
 // Rule — Only the reply to the pinned effect of this executing Restart, for this Agent and at the fence of its lease, opens the Agent again.
 #[cfg_attr(verus_keep_ghost, verus_spec(answered =>
-    requires sealed.requires(()), !(sealed.ensures((), true) && sealed.ensures((), false)),
+    requires sealed.requires(()), crate::rules::answers_once(sealed),
     ensures restart_ready_reply_rule(lease, agent, key, effect, reply, sealed, answered),
 ))]
 pub fn restart_answered<F: FnOnce() -> bool>(
@@ -114,8 +114,8 @@ pub fn restart_idle(
 // Rule — The runtime opened the conversation that the Restart came from, on the same runtime, and the pinned dispatch still stands.
 #[cfg_attr(verus_keep_ghost, verus_spec(continues =>
     requires retained.requires(()), pinned.requires(()),
-        !(retained.ensures((), true) && retained.ensures((), false)),
-        !(pinned.ensures((), true) && pinned.ensures((), false)),
+        crate::rules::answers_once(retained),
+        crate::rules::answers_once(pinned),
     ensures restart_ready_source_rule(agent, source, reply, effect, retained, pinned, continues),
 ))]
 pub fn restart_continues<F: FnOnce() -> bool, G: FnOnce() -> bool>(
@@ -164,8 +164,8 @@ pub fn finishes_restart(current: AgentStatus, next: AgentStatus) -> bool {
 // Rule — A finished Restart keeps the written Agent, parents that the worker judged authorized and that passed both checks, and the runtime that it came from.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
     requires written.requires(()), retained.requires(()),
-        !(written.ensures((), true) && written.ensures((), false)),
-        !(retained.ensures((), true) && retained.ensures((), false)),
+        crate::rules::answers_once(written),
+        crate::rules::answers_once(retained),
     ensures restart_ready_hold_rule(lineage, guards, written, retained, held),
 ))]
 pub fn finished_parents_hold<F: FnOnce() -> bool, G: FnOnce() -> bool>(

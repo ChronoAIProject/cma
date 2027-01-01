@@ -205,7 +205,7 @@ pub fn reuses_attempt(same_agent: bool, same_proof: bool, same_reader: bool) -> 
 
 // Rule — The kept summary serves a bounded first failure or a repetition after a recent audit; every complete read names its reason. The audit is asked only for a bounded repetition.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires recent.requires(()), !(recent.ensures((), true) && recent.ensures((), false)),
+    requires recent.requires(()), crate::rules::answers_once(recent),
     ensures publication_read_rule(ordinary, first, repeat, recent, enabled, read, result),
 ))]
 pub fn history_read<F: FnOnce() -> bool>(

@@ -59,4 +59,10 @@ pub open spec fn refused_checkpoint_kept_rule<T, F: FnOnce(T, T) -> bool>(
     }
 }
 
+/// The member may be a separate one.
+#[verifier::prophetic]
+pub open spec fn member_separate<'a, F: FnOnce(&'a str) -> bool>(separate: F, member: &'a str) -> bool {
+    separate.ensures((member,), true)
+}
+
 } // verus!

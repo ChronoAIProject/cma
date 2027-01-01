@@ -310,7 +310,7 @@ pub fn later_runtime(runtime: &Option<LaterRuntime<'_>>, evidence: &StopEvidence
 // Rule — A running Restart keeps its source only for the restarting Agent, under its own lease, after the Stop that it names and with the stored record.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires recorded.requires(()),
-        !(recorded.ensures((), true) && recorded.ensures((), false)),
+        crate::rules::answers_once(recorded),
     ensures restart_source_rule(agent, lease, accepted, source, recorded, result),
 ))]
 pub fn restart_source<S, F: FnOnce() -> bool>(

@@ -142,4 +142,15 @@ pub open spec fn progress_next_rule(step: ProgressStep, attempt: usize, attempts
     }
 }
 
+/// The held row has a marker.
+pub open spec fn marker_present(has_marker: Option<bool>) -> bool {
+    has_marker == Some(true)
+}
+
+/// A comparison may find these two profiles different.
+#[verifier::prophetic]
+pub open spec fn answers_no<T, F: FnOnce(T, T) -> bool>(same: F, stored: T, expected: T) -> bool {
+    same.ensures((stored, expected), false)
+}
+
 }

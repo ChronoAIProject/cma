@@ -330,8 +330,8 @@ pub fn stored_count(value: Option<i64>) -> Option<u64> {
     requires
         forall |left: &'a A, right: &'a A| #[trigger] same_agent.requires((left, right)),
         forall |left: &'a E, right: &'a E| #[trigger] same_event.requires((left, right)),
-        forall |left: &'a A, right: &'a A| !(#[trigger] same_agent.ensures((left, right), true) && same_agent.ensures((left, right), false)),
-        forall |left: &'a E, right: &'a E| !(#[trigger] same_event.ensures((left, right), true) && same_event.ensures((left, right), false)),
+        crate::rules::answers_once_each(same_agent),
+        crate::rules::answers_once_each(same_event),
     ensures output_only_rule(agent, usage, same_agent, same_event, result),
 ))]
 pub fn output_only<'a, A, E, F, G>(
@@ -360,7 +360,7 @@ where
 // Rule — A usage report counts only for the active turn and conversation, when it is new and no counter falls.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        crate::rules::answers_once_each(equal),
     ensures output_usage_rule(usage, usage_conversation, previous, active_turn, conversation, equal, result),
 ))]
 pub fn usage_advances<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
@@ -403,7 +403,7 @@ pub fn usage_advances<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
 // Rule — A known mode survives only in the same runtime generation, conversation and settings.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        crate::rules::answers_once_each(equal),
     ensures output_prior_mode_rule(stored, before, after, equal, result),
 ))]
 pub fn prior_mode<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
@@ -697,7 +697,7 @@ pub fn takes_usage(progressed: bool, progress_floor: Option<u64>, expected_revis
 // Rule — The moved Interrupt is accepted only when the current Agent with its own four fields is the Agent it prepared.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        crate::rules::answers_once_each(equal),
     ensures output_interrupt_alone_rule(agent, equal, result),
 ))]
 pub fn interrupt_alone<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(

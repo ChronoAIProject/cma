@@ -79,7 +79,7 @@ pub fn child_admitted(child: &ChildPosition, removal: &LeaseObservation<'_>) -> 
 // Rule — The stored operation must be present and equal to the given one.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |stored: &L| #[trigger] same.requires((stored, given)),
-        forall |stored: &L| !(#[trigger] same.ensures((stored, given), true) && same.ensures((stored, given), false)),
+        crate::rules::answers_once_against(same, given),
     ensures stored_operation_rule(stored, given, same, result),
 ))]
 pub fn operation_current<L, F: FnOnce(&L, &L) -> bool>(
@@ -155,7 +155,7 @@ pub fn pending_custody(lease: &LeaseObservation<'_>, kind: ControlKind) -> bool 
 // Rule — A pending control is held only when the stored operation runs it and the Agent carries exactly this operation. The Agent is compared last.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |held: &L| #[trigger] same.requires((held, stored)),
-        forall |held: &L| !(#[trigger] same.ensures((held, stored), true) && same.ensures((held, stored), false)),
+        crate::rules::answers_once_against(same, stored),
     ensures child_pending_rule(lease, kind, held, stored, same, result),
 ))]
 pub fn pending_held<L, F: FnOnce(&L, &L) -> bool>(

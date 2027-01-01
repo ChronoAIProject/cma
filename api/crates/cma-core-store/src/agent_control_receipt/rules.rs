@@ -200,7 +200,7 @@ pub fn delete_continues(state: &WorkflowState<'_>, scheduled_from: AgentStatus) 
 // Rule — A repeated Delete finds the same stop reason, stop time and failure as when it was scheduled.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a F, right: &'a F| #[trigger] same.requires((left, right)),
-        forall |left: &'a F, right: &'a F| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
+        crate::rules::answers_once_each(same),
     ensures stop_outcome_rule(current, scheduled, same, result),
 ))]
 pub fn stop_outcome_unchanged<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
@@ -231,7 +231,7 @@ pub fn stop_outcome_unchanged<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
 // Rule — A Delete is answered again only while the Agent is in this Delete and its Stop outcome is unchanged. The outcome is compared only after the workflow matches.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a F, right: &'a F| #[trigger] same.requires((left, right)),
-        forall |left: &'a F, right: &'a F| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
+        crate::rules::answers_once_each(same),
     ensures delete_replay_rule(state, scheduled_from, current, scheduled, same, result),
 ))]
 pub fn delete_replayed<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
@@ -303,7 +303,7 @@ pub fn receipts_ordered(stop: Option<(i64, &str)>, delete: Option<(i64, &str)>) 
 // Rule — A request was recorded when its receipt has the same operation ID, revision and request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a R, right: &'a R| #[trigger] same.requires((left, right)),
-        forall |left: &'a R, right: &'a R| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
+        crate::rules::answers_once_each(same),
     ensures receipt_replay_rule(stored, given, same, result),
 ))]
 pub fn receipt_replayed<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(

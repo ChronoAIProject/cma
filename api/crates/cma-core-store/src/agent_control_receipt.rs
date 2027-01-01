@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 pub mod rules;
 pub use rules::ControlKind;
 use rules::{
-    control_id_valid, delete_replayed, owner_action, receipt_consistent, receipt_field,
-    receipt_replayed, receipt_subject_matches, receipts_ordered, stop_continues, teardown_target,
-    ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
+    control_id_valid, delete_continues, delete_replayed, owner_action, receipt_consistent,
+    receipt_field, receipt_replayed, receipt_subject_matches, receipts_ordered, stop_continues,
+    teardown_target, ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
 };
 
 pub const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";

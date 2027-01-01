@@ -32,7 +32,7 @@ pub enum UndispatchedStep {
 
 /// Rule — Without a held row nothing is confirmed. A row without a marker confirms at once. With a marker the Home must still be unbound.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires has_marker == Some(true) ==> home_is_unbound.requires(()),
+    requires marker_present(has_marker) ==> home_is_unbound.requires(()),
     ensures undispatched_step_rule(has_marker, home_is_unbound, step)
 ))]
 pub fn undispatched_step<E>(
@@ -168,7 +168,7 @@ pub enum PublishedProfile {
 /// Rule — Only the same profile is read. A different one is corrupt when its digest denies its own content, and a conflict otherwise.
 #[cfg_attr(verus_keep_ghost, verus_spec(profile =>
     requires same.requires((stored, expected)),
-        same.ensures((stored, expected), false) ==> content_digest.requires(()),
+        answers_no(same, stored, expected) ==> content_digest.requires(()),
     ensures published_profile_rule(stored, expected, same, recorded_digest, content_digest, profile)
 ))]
 pub fn published_profile<T, E>(

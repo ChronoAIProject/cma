@@ -23,7 +23,7 @@ pub enum PredecessorRefusal<E> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
         same.requires((current, expected)),
-        same.ensures((current, expected), true) && !provision && !reuse_cleanup ==> retiring.requires(()),
+        crate::rules::answers_yes(same, current, expected) && !provision && !reuse_cleanup ==> retiring.requires(()),
     ensures operator_predecessor_clear_rule(current, expected, same, provision, reuse_cleanup, retiring, result)
 ))]
 pub fn operator_predecessor_clear<P, E>(

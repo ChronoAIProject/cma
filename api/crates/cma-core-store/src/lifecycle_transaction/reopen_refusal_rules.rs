@@ -24,7 +24,7 @@ pub struct RefusalOwner<'a> {
 /// Rule — Only a named owner of this Agent on a separate member needs an admission, and only while this session has none.
 #[cfg_attr(verus_keep_ghost, verus_spec(needed =>
     requires owner matches Some(owner) ==> separate.requires((owner.member,))
-        && (separate.ensures((owner.member,), true) ==> admitted.requires((owner.member,))),
+        && (member_separate(separate, owner.member) ==> admitted.requires((owner.member,))),
     ensures refusal_member_needed_rule(owner, refused_agent, separate, admitted, needed)
 ))]
 pub fn refusal_member_needed<'a>(

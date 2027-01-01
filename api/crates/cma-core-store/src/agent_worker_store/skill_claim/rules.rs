@@ -213,7 +213,7 @@ pub fn claim_expiry(server_ms: i64, lease_ms: u128) -> Option<i64> {
 // Rule — A driver error that has passed by itself runs the attempt again; every other driver error is reported.
 #[cfg_attr(verus_keep_ghost, verus_spec(leave =>
     requires transient.requires((&error,)),
-        !(transient.ensures((&error,), true) && transient.ensures((&error,), false)),
+        crate::rules::answers_once_to(transient, &error),
     ensures skill_driver_error_rule(error, transient, leave),
 ))]
 pub fn driver_leave<D, E, F: Fn(&E) -> bool>(error: E, transient: F) -> ClaimLeave<D, E> {
@@ -227,8 +227,8 @@ pub fn driver_leave<D, E, F: Fn(&E) -> bool>(error: E, transient: F) -> ClaimLea
 // Rule — A claimed skill is committed. A row that is no longer due and a conflict leave the skill unclaimed, and every other refusal is reported.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
     requires skill_step_known(outcome, conflict, transient),
-        outcome matches Err(ClaimError::Domain(refusal)) ==> !(conflict.ensures((&refusal,), true) && conflict.ensures((&refusal,), false)),
-        outcome matches Err(ClaimError::Driver(error)) ==> !(transient.ensures((&error,), true) && transient.ensures((&error,), false)),
+        outcome matches Err(ClaimError::Domain(refusal)) ==> crate::rules::answers_once_to(conflict, &refusal),
+        outcome matches Err(ClaimError::Driver(error)) ==> crate::rules::answers_once_to(transient, &error),
     ensures skill_claim_step_rule(outcome, conflict, transient, step),
 ))]
 pub fn claim_step<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
