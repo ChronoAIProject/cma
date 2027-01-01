@@ -218,17 +218,20 @@ fn participants(
     parent: &Sandbox,
     agents: &[Agent],
 ) -> Result<Vec<RetirementChild>, SandboxStoreError> {
-    if agents.len() > layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS
-        || agents.iter().any(|agent| {
-            !cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches(
-                parent.id.as_str(),
-                parent.owner.as_str(),
-                agent.sandbox_id.as_str(),
-                agent.owner.as_str(),
-            )
-                || !retirement_debt_is_local(agent)
+    use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
+        every_retirement_participant_matches, RetirementParticipant,
+    };
+    if agents.len() > layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let rows: Vec<_> = (agents.iter())
+        .map(|agent| RetirementParticipant {
+            sandbox: agent.sandbox_id.as_str(),
+            owner: agent.owner.as_str(),
+            debt_is_local: retirement_debt_is_local(agent),
         })
-    {
+        .collect();
+    if !every_retirement_participant_matches(parent.id.as_str(), parent.owner.as_str(), &rows) {
         return Err(SandboxStoreError::Conflict);
     }
     let mut children = agents

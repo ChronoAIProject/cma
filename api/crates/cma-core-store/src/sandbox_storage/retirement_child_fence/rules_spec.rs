@@ -5,6 +5,16 @@ verus! {
         result == (child_parent@ == parent@ && child_owner@ == owner@)
     }
 
+    pub open spec fn retirement_participant_admitted(parent: &str, owner: &str, agent: RetirementParticipant<'_>) -> bool {
+        retirement_participant_identity(parent, owner, agent.sandbox, agent.owner, true) && agent.debt_is_local
+    }
+
+    pub open spec fn retirement_participants_rule(
+        parent: &str, owner: &str, agents: &[RetirementParticipant<'_>], admitted: bool,
+    ) -> bool {
+        admitted <==> forall |i: int| 0 <= i < agents@.len() ==> retirement_participant_admitted(parent, owner, #[trigger] agents@[i])
+    }
+
     pub open spec fn child_fence_step_rule(
         observation: FenceObservation, step: FenceStep,
     ) -> bool {

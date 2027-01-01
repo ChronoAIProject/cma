@@ -25,6 +25,23 @@ fn pending_evidence_survives_missing_until_a_byte_refusal() {
 }
 
 #[test]
+fn one_busy_agent_at_any_place_prevents_the_pause() {
+    use Progress::{Complete, Missing, Preparing};
+    assert_eq!(certification_progress(&[]), Complete);
+    assert_eq!(certification_progress(&[Complete; 3]), Complete);
+    for busy in [Missing, Preparing] {
+        assert_eq!(certification_progress(&[busy]), busy);
+        for place in 0..3 {
+            let mut agents = [Complete; 3];
+            agents[place] = busy;
+            assert_eq!(certification_progress(&agents), busy, "{place}");
+        }
+    }
+    assert_eq!(certification_progress(&[Missing, Preparing]), Preparing);
+    assert_eq!(certification_progress(&[Preparing, Missing]), Preparing);
+}
+
+#[test]
 fn selects_the_first_quiet_nonempty_legacy_agent() {
     let quiet = || QuietAgent {
         status: "ready",

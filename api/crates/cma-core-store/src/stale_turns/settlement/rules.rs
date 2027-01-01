@@ -142,6 +142,46 @@ pub fn approval_step(kind: &str, offset: usize) -> ApprovalStep {
     }
 }
 
+/// An event that opens or answers an approval, with the identity of that approval.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ApprovalEvent<'a> {
+    pub step: ApprovalStep,
+    pub approval: &'a str,
+}
+
+// Rule — No approval of the turn is open. Every request, at whatever place, has a later answer with the same identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(answered => ensures settlement_approvals_rule(events, answered)))]
+pub fn every_approval_is_answered(events: &[ApprovalEvent<'_>]) -> bool {
+    let mut answered = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= events.len(),
+            answered == forall |i: int| 0 <= i < index ==> approval_is_answered(#[trigger] events@[i], events, i),
+        decreases events.len() - index,
+    ))]
+    while index < events.len() {
+        let request = events[index];
+        let mut closed = !matches!(request.step, ApprovalStep::Open);
+        let mut later = index + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index < later <= events.len(), request == events@[index as int],
+                closed == (!(request.step is Open) || exists |j: int| index < j < later && approval_answers(#[trigger] events@[j], request)),
+            decreases events.len() - later,
+        ))]
+        while later < events.len() {
+            let answer = events[later];
+            let same =
+                matches!(answer.step, ApprovalStep::Close) && answer.approval == request.approval;
+            closed = closed || same;
+            later += 1;
+        }
+        answered = answered && closed;
+        index += 1;
+    }
+    answered
+}
+
 // Rule — An interrupted turn ends as interrupted, every other stale turn as failed. No other event ends it.
 #[cfg_attr(verus_keep_ghost, verus_spec(ends => ensures settlement_terminal_rule(event, turn, interrupted, ends)))]
 pub fn event_ends_turn(event: LogEvent, turn: u64, interrupted: bool) -> bool {
@@ -150,6 +190,24 @@ pub fn event_ends_turn(event: LogEvent, turn: u64, interrupted: bool) -> bool {
         LogEvent::TurnInterrupted(ended) => interrupted && ended == turn,
         _ => false,
     }
+}
+
+// Rule — The first event that ends the turn ends it, at whatever place it stands. Without such an event there is none.
+#[cfg_attr(verus_keep_ghost, verus_spec(at => ensures settlement_end_rule(events, turn, interrupted, at)))]
+pub fn turn_end_position(events: &[LogEvent], turn: u64, interrupted: bool) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= events.len(),
+            forall |i: int| 0 <= i < index ==> settlement_terminal_rule(#[trigger] events@[i], turn, interrupted, false),
+        decreases events.len() - index,
+    ))]
+    while index < events.len() {
+        if event_ends_turn(events[index], turn, interrupted) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 /// The receipt on the command beside the proof of this settlement.

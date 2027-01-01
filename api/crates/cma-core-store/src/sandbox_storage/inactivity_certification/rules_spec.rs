@@ -14,6 +14,12 @@ pub open spec fn certification_action_rule<T>(
     }
 }
 
+/// Complete holds for the whole list. One Agent without a proof is enough against it, wherever it stands.
+pub open spec fn certification_progress_rule(agents: &[Progress], progress: Progress) -> bool {
+    &&& (progress is Complete <==> forall |i: int| 0 <= i < agents@.len() ==> #[trigger] agents@[i] is Complete)
+    &&& (progress is Preparing <==> exists |i: int| 0 <= i < agents@.len() && #[trigger] agents@[i] is Preparing)
+}
+
 pub open spec fn next_certification_agent_rule<T>(
     previous: Option<&T>, agent: &QuietAgent, selected: bool,
 ) -> bool {
