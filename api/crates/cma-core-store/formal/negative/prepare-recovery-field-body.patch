@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -72,3 +72,3 @@
+         None => StoredField::Missing,
+-        Some(true) => StoredField::Null,
++        Some(true) => StoredField::Stored,
+         Some(false) => StoredField::Stored,

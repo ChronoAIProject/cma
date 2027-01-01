@@ -1,0 +1,6 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -89,3 +89,2 @@
+ pub open spec fn stored_flag_rule(stored: StoredFlag, flag: Option<bool>) -> bool {
+-    &&& (flag is None <==> stored is Other)
+     &&& (flag == Some(true) <==> stored == StoredFlag::Set(true))

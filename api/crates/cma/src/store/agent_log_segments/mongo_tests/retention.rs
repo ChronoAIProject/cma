@@ -146,7 +146,7 @@ async fn exact_admission_retains_legacy_lineage_but_global_policy_does_not() {
     .unwrap();
     session.commit_transaction().await.unwrap();
     assert!(
-        !segments::retention::required(&store, sandbox.id.as_str(), &mut session)
+        !segments::retention::required(store.logs(), sandbox.id.as_str(), &mut session)
             .await
             .unwrap()
     );
@@ -193,7 +193,7 @@ async fn recovery_carrier_retains_legacy_lineage_even_when_the_carrier_is_damage
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     assert!(
-        !segments::retention::required(&store, sandbox.id.as_str(), &mut session)
+        !segments::retention::required(store.logs(), sandbox.id.as_str(), &mut session)
             .await
             .unwrap()
     );
@@ -207,7 +207,7 @@ async fn recovery_carrier_retains_legacy_lineage_even_when_the_carrier_is_damage
         .await
         .unwrap();
     assert!(
-        segments::retention::required(&store, sandbox.id.as_str(), &mut session)
+        segments::retention::required(store.logs(), sandbox.id.as_str(), &mut session)
             .await
             .unwrap()
     );

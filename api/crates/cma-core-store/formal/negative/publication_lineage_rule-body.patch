@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -53,3 +53,2 @@
+         && current.worktree == next.worktree
+-        && current.owner == next.owner
+         && current.sandbox == next.sandbox

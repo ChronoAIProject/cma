@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules.rs
++++ b/src/agent_log_segments/audit/progress_rules.rs
+@@ -66,3 +66,3 @@
+     let (agent, audit) = (agent.as_bytes().len(), audit.as_bytes().len());
+-    agent != 0 && agent <= 512 && audit != 0 && audit <= 128
++    agent != 0 && agent <= 512 && audit != 0 && audit <= 512
+ }

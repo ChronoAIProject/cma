@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -191,3 +191,3 @@
+         RenewalReason::RetryReached,
+-        RenewalReason::GenerationChanged,
++        RenewalReason::FloorChanged,
+         RenewalReason::FloorChanged,

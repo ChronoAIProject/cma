@@ -1,0 +1,6 @@
+--- a/src/creation_startup/rules_spec.rs
++++ b/src/creation_startup/rules_spec.rs
+@@ -12,3 +12,2 @@
+     &&& forall |i: int| 0 <= i < 2 ==> #[trigger] plan.owner_keys@[i].1 == 1
+-    &&& forall |i: int| 0 <= i < 3 ==> #[trigger] plan.pending_keys@[i].1 == 1
+ }

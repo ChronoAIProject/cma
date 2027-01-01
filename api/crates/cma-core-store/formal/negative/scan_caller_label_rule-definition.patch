@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -99,3 +99,2 @@
+     let (place, name) = scan_caller_name(caller);
+-    &&& label.name@ == name
+     &&& match caller {

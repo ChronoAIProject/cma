@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn checkpoint_reanchor_rule<'a, C, E: Fn(&'a C, &'a C) -> bool>(mutation: bool, moved: Option<&'a C>, next: &'a C, equal: E, reanchors: bool) -> bool {
+-    reanchors <==> !mutation && publication_exact_value_rule(moved, next, equal, true)
++    reanchors ==> !mutation && publication_exact_value_rule(moved, next, equal, true)
+ }

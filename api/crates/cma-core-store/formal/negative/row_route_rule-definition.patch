@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -71,3 +71,3 @@
+         RowRoute::Original => !quarantined && sealed,
+-        RowRoute::Consume => !quarantined && !sealed,
++        RowRoute::Consume => !quarantined,
+     }

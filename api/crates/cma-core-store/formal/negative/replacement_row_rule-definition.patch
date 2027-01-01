@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn replacement_row_rule<E>(archive: Option<Option<&E>>, allowed: bool) -> bool {
+-    !allowed <==> archive == Some(None::<&E>)
++    !allowed ==> archive == Some(None::<&E>)
+ }

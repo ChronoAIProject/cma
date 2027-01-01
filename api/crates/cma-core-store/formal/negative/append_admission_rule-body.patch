@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -105,3 +105,3 @@
+ pub fn admits_append(retained: (u64, usize), pending: (u64, usize), limits: (u64, usize)) -> bool {
+-    pending.0 == 0 || legacy_append_fits(retained, pending, limits)
++    pending.1 == 0 || legacy_append_fits(retained, pending, limits)
+ }

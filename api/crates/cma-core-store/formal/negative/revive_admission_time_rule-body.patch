@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -69,3 +69,3 @@
+     if limit_ms > i64::MAX as u128 {
+-        return None;
++        return Some(deadline_ms);
+     }

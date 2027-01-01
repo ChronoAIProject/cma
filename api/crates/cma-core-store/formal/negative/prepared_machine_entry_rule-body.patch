@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -253,5 +253,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(included => ensures prepared_machine_entry_rule(name, value, included)))]
+ pub fn prepared_machine_entry(name: &str, value: &str) -> bool {
+-    name == "CMA_MACHINE_INCLUDED" && value == "1"
++    name == "CMA_MACHINE_INCLUDED" || value == "1"
+ }
+ 

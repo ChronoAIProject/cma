@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -354,3 +354,3 @@
+     match observed {
+-        Some(observed) => Some(observed),
++        Some(_) => dispatched,
+         None => dispatched,

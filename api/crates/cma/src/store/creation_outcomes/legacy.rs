@@ -1,9 +1,9 @@
 use super::*;
 use cma_core_store::creation_evidence::{
     has_no_existing_target, legacy_bootstrap_lookup, legacy_claim_lookup, legacy_claim_visible,
-    legacy_creation_sandbox, legacy_origin_absence, legacy_receipt_bytes, legacy_wire_evidence,
-    requested_identifier_matches, LegacyWireEnvelope, LegacyWireEvidence, RetainedCreationOrigin,
-    RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
+    legacy_creation_sandbox, legacy_origin_absence, legacy_origin_lookup, legacy_receipt_bytes,
+    legacy_wire_evidence, requested_identifier_matches, LegacyWireEnvelope, LegacyWireEvidence,
+    RetainedCreationOrigin, RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
@@ -219,9 +219,15 @@ impl CreationOutcomes {
         ) {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
         }
+        let lookup = legacy_origin_lookup(identity.owner.as_str(), operation_id);
+        let (owner_field, owner) = lookup.owner;
+        let (kind_field, kind) = lookup.kind;
+        let (operation_field, operation) = lookup.operation;
+        let [id, schema, record_owner, record_origin] = lookup.projection;
+        let include = lookup.include;
         let origin = snapshot.collection::<Document>("sandboxes")
-            .find_one(doc! {"owner":identity.owner.as_str(),"origin_type":"lifecycle","origin_operation_id":operation_id})
-            .projection(doc! {"_id":1,"document_schema_version":1,"record.owner":1,"record.origin":1})
+            .find_one(doc! { owner_field: owner, kind_field: kind, operation_field: operation })
+            .projection(doc! { id: include, schema: include, record_owner: include, record_origin: include })
             .max_time(IO_BUDGET).session(session).await.map_err(unavailable)?;
         if let Some(origin) = origin {
             super::super::work_schema::require(&origin).map_err(unavailable)?;

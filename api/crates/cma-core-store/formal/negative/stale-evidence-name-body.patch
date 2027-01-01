@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -342,3 +342,3 @@
+         HoldReason::RuntimeIdentityUnavailable => "runtime_identity_unavailable",
+-        HoldReason::OutputUncommitted => "output_uncommitted",
++        HoldReason::OutputUncommitted => "history_budget",
+         HoldReason::HistoryBudget => "history_budget",

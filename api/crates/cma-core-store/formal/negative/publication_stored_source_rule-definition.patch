@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/rules_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn publication_stored_source_rule(sequence: u64, through: u64, stored: bool) -> bool {
+-    stored == (sequence <= through)
++    sequence <= through ==> stored
+ }

@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules_spec.rs
++++ b/src/work_lease_update/rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn expiry_source_rule(plan: ExpirySource) -> bool {
+-    forall |stored: ClaimSide, submitted: ClaimSide| #[trigger] replaced_expiry(plan, stored, submitted) == (
++    forall |stored: ClaimSide, submitted: ClaimSide| #[trigger] replaced_expiry(plan, stored, submitted) <= (
+         if (stored.holder, stored.fence) == (submitted.holder, submitted.fence) { stored.expiry } else { submitted.expiry }

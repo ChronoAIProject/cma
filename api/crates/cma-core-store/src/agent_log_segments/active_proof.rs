@@ -200,6 +200,16 @@ pub fn decode_optional(
     }
 }
 
+// formal: core — Confirm all original Head fields, including predecessor type and bytes. | BSON Binary | Project both Heads and keep only the full comparison result. | agent_log_segments::active_proof::readback::compare_heads
+pub(super) fn same_head(expected: &Head, observed: &Head) -> bool {
+    let (_, exact) = readback::compare_heads(
+        &expected.agent_id,
+        head_readback(expected),
+        head_readback(observed),
+    );
+    exact
+}
+
 #[doc(hidden)]
 // formal: blocked — Name the family, code and bytes of one stored binary value. | BSON binary subtype | Decided by readback::predecessor from this view. | active_certificate_readback::every_subtype_code_keeps_its_family_and_bytes
 pub fn subtype_facts(binary: &Binary) -> (bool, bool, u8, &[u8]) {
@@ -240,6 +250,10 @@ fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
 
 pub mod frame;
 pub mod prepare;
+pub mod prepare_command;
 pub mod readback;
 pub mod rules;
+pub mod stored;
+#[doc(hidden)]
+pub mod stored_rules;
 pub mod successor;

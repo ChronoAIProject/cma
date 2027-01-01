@@ -191,7 +191,7 @@ impl TitleReadPort for TitleSource<'_> {
         agent: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<(Agent, bool)>, SandboxStoreError> {
-        read_proven_agent(self.0, agent, session).await
+        read_proven_agent(self.0.logs(), agent, session).await
     }
 
     async fn scan_complete(
@@ -219,9 +219,14 @@ impl TitleReadPort for TitleSource<'_> {
         agent: &Agent,
         session: &mut ClientSession,
     ) -> Result<(Self::Capture, Option<u64>), AgentTitleStoreError> {
-        let source = capture::capture(self.0, agent, session, capture::CaptureMode::Snapshot)
-            .await
-            .map_err(map_log_error)?;
+        let source = capture::capture(
+            self.0.logs(),
+            agent,
+            session,
+            capture::CaptureMode::Snapshot,
+        )
+        .await
+        .map_err(map_log_error)?;
         let turn = source.projection().title_turn;
         Ok((source, turn))
     }
@@ -233,7 +238,7 @@ impl TitleReadPort for TitleSource<'_> {
         session: &mut ClientSession,
     ) -> Result<Option<Box<AgentLogTurnFacts>>, AgentTitleStoreError> {
         let record = projection::evidence(
-            self.0,
+            self.0.logs(),
             capture.active_head(),
             "turn",
             &turn.to_string(),
@@ -254,7 +259,7 @@ impl TitleReadPort for TitleSource<'_> {
         session: &mut ClientSession,
     ) -> Result<Vec<AgentLogEntry>, AgentTitleStoreError> {
         capture::points(
-            self.0,
+            self.0.logs(),
             capture,
             coordinates,
             session,

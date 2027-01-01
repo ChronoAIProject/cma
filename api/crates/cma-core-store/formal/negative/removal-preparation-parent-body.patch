@@ -1,0 +1,6 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -98,3 +98,2 @@
+     parent.owner == owner
+-        && parent.capture.is_none()
+         && !matches!(

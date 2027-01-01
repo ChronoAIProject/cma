@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules_spec.rs
++++ b/src/sandbox_storage/admission_names/rules_spec.rs
+@@ -28,3 +28,3 @@
+             NameMode::Exact => first is Requested,
+-            NameMode::Allocate => first == NameCandidate::Numbered(1),
++            NameMode::Allocate => first is Numbered,
+         }

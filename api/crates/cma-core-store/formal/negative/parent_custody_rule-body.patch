@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -76,3 +76,2 @@
+     if matches(action, current)
+-        && matches(action, next)
+         && same_lifecycle(current, next)

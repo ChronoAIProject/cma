@@ -48,7 +48,7 @@ pub(super) async fn reconcile(
         if !segmented_agents.insert(recorded.next.id.clone())
             || !receipt.agents.contains(&recorded.next)
             || !original_logs.eq(recorded.logs.iter())
-            || !recorded.matches(store, &mut session).await?
+            || !recorded.matches(store.logs(), &mut session).await?
         {
             return Ok(false);
         }

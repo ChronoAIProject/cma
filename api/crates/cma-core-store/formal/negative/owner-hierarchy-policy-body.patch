@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules.rs
++++ b/src/owner_hierarchy/rules.rs
+@@ -65,3 +65,3 @@
+ ) -> Option<PolicyRefusal> {
+-    if policies > 1 {
++    if policies > 2 {
+         return Some(PolicyRefusal::Duplicate);

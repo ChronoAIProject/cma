@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules_spec.rs
++++ b/src/workspace_removal_cascade/rules_spec.rs
+@@ -101,3 +101,3 @@
+     forall |row: StoredParent, read: spec_fn(ParentTerm) -> int|
+-        #[trigger] parent_selected(terms, row, read) <==> {
++        #[trigger] parent_selected(terms, row, read) ==> {
+             &&& row.status.contains("active"@)

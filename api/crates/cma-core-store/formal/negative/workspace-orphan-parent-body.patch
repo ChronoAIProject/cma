@@ -1,0 +1,7 @@
+--- a/src/workspace_orphan_deferral/rules.rs
++++ b/src/workspace_orphan_deferral/rules.rs
+@@ -21,3 +21,3 @@
+         None => OrphanParent::Missing,
+-        Some(observed) if observed == owner => OrphanParent::Present,
++        Some(observed) if observed != owner => OrphanParent::Present,
+         Some(_) => OrphanParent::ForeignOwner,
