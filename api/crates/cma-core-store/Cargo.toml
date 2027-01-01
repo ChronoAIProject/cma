@@ -7179,6 +7179,90 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read, claim and count the pending debts under their stored conditions."
+items = [
+    "outbox_claim_storage",
+    "outbox_claim_storage::ReadDebt",
+    "outbox_claim_storage::ReadDebt::debt_key",
+    "outbox_claim_storage::ReadDebt::sandbox_id",
+    "outbox_claim_storage::ReadDebt::owner_id",
+    "outbox_claim_storage::ReadDebt::shard_id",
+    "outbox_claim_storage::ReadDebt::kind",
+    "outbox_claim_storage::ReadDebt::attempts",
+    "outbox_claim_storage::ReadDebt::next_attempt_at_ms",
+    "outbox_claim_storage::ReadDebt::stored_fence",
+    "outbox_claim_storage::ReadDebt::stored_claim",
+    "outbox_claim_storage::ReadDebt::stored_claim_revision",
+    "outbox_claim_storage::ReadDebt::stored_effect",
+    "outbox_claim_storage::ReadDebt::effect_fields",
+    "outbox_claim_storage::ClaimTime",
+    "outbox_claim_storage::ClaimTime::expires_at_ms",
+    "outbox_claim_storage::ClaimTime::ended_holder",
+    "outbox_claim_storage::DebtClaim",
+    "outbox_claim_storage::DebtClaim::member",
+    "outbox_claim_storage::DebtClaim::revision",
+    "outbox_claim_storage::DebtClaim::invalid_metadata",
+    "outbox_claim_storage::ClaimRows",
+    "outbox_claim_storage::ClaimRows::debts",
+    "outbox_claim_storage::ClaimRows::members",
+    "outbox_claim_storage::ClaimRows::ended",
+    "outbox_claim_storage::shard_scope",
+    "outbox_claim_storage::debt_inventory",
+    "outbox_claim_storage::ClaimRows::ended_holders",
+    "outbox_claim_storage::ClaimRows::ended_holder",
+    "outbox_claim_storage::ClaimRows::due",
+    "outbox_claim_storage::ClaimRows::isolate",
+    "outbox_claim_storage::ClaimRows::claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read, claim and end the late mint watch of a settled debt under its stored conditions."
+items = [
+    "outbox_watch_storage",
+    "outbox_watch_storage::ReadWatch",
+    "outbox_watch_storage::ReadWatch::debt_key",
+    "outbox_watch_storage::ReadWatch::sandbox_id",
+    "outbox_watch_storage::ReadWatch::owner_id",
+    "outbox_watch_storage::ReadWatch::shard_id",
+    "outbox_watch_storage::ReadWatch::attempts",
+    "outbox_watch_storage::ReadWatch::next_patrol_at_ms",
+    "outbox_watch_storage::ReadWatch::stored_claim",
+    "outbox_watch_storage::ReadWatch::stored_claim_revision",
+    "outbox_watch_storage::WatchClaim",
+    "outbox_watch_storage::WatchClaim::debt_key",
+    "outbox_watch_storage::WatchClaim::member",
+    "outbox_watch_storage::WatchClaim::revision",
+    "outbox_watch_storage::WatchClaim::lease_until_ms",
+    "outbox_watch_storage::WatchFinish",
+    "outbox_watch_storage::WatchFinish::Revoked",
+    "outbox_watch_storage::WatchFinish::Revoked::targets",
+    "outbox_watch_storage::WatchFinish::Revoked::revoked_keys",
+    "outbox_watch_storage::WatchFinish::Revoked::after_horizon",
+    "outbox_watch_storage::WatchFinish::Rescheduled",
+    "outbox_watch_storage::WatchFinish::Rescheduled::targets",
+    "outbox_watch_storage::WatchFinish::Rescheduled::next_patrol_at_ms",
+    "outbox_watch_storage::WatchFinish::Rescheduled::last_error",
+    "outbox_watch_storage::WatchFinish::Exhausted",
+    "outbox_watch_storage::WatchFinish::Exhausted::targets",
+    "outbox_watch_storage::WatchedRow",
+    "outbox_watch_storage::WatchedRow::debt_key",
+    "outbox_watch_storage::WatchedRow::closed",
+    "outbox_watch_storage::OwnerWatches",
+    "outbox_watch_storage::OwnerWatches::rows",
+    "outbox_watch_storage::OwnerWatches::companions",
+    "outbox_watch_storage::WatchRows",
+    "outbox_watch_storage::WatchRows::debts",
+    "outbox_watch_storage::closed_watch_filter",
+    "outbox_watch_storage::WatchRows::each_due",
+    "outbox_watch_storage::WatchRows::claim",
+    "outbox_watch_storage::WatchRows::write_targets",
+    "outbox_watch_storage::WatchRows::finish",
+    "outbox_watch_storage::WatchRows::of_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve exact outbox storage refusals and the guarded MongoDB error."
 items = [
     "outbox_debt_storage",
