@@ -83,3 +83,18 @@ pub fn export_pod_annotations_match(
 ) -> bool {
     expected.0 == observed.0 && expected.1 == observed.1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures export_pod_checks_rule(
+    expected_annotations, observed_annotations, expected, observed, isolation, matches
+)))]
+pub fn export_pod_checks_match(
+    expected_annotations: (Option<&str>, Option<&str>),
+    observed_annotations: (Option<&str>, Option<&str>),
+    expected: ExportPodExecution<'_>,
+    observed: ExportPodExecution<'_>,
+    isolation: ExportPodIsolation,
+) -> bool {
+    export_pod_annotations_match(expected_annotations, observed_annotations)
+        && export_pod_execution_matches(expected, observed)
+        && export_pod_isolation_matches(isolation)
+}

@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_shape.rs
++++ b/src/provider/home_export_job_shape.rs
+@@ -75,3 +75,3 @@
+         HomeClaimMode::NativeVctEmpty => 1,
+-        HomeClaimMode::NativeVctFullHome => 2,
++        HomeClaimMode::NativeVctFullHome => 3,
+     }

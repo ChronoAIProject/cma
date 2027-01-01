@@ -30,7 +30,7 @@ pub fn check_home_export_phase(deleting: bool, status: Option<ExportPodStatus<'_
     let ghost ready = pod.initial.first is Some && init.exit_code == Some(0)
         && pod.transfer.first is Some && transfer.ready && transfer.running;
     let ghost started = pod.initial.first is Some && (init.running || init.exit_code is Some);
-    assert((actual is RemovalPending) == deleting // checks home_export_phase_rule with check_home_export_phase in snapshot_export_phase_uses_complete_provider_observations
+    assert((actual is RemovalPending) == deleting // checks home_export_phase_rule with home_export_phase::check_home_export_phase in home_export_job_identity::snapshot_export_phase_uses_complete_provider_observations
         && ((actual is Invalid) == (!deleting && present && !terminal && (init_bad || transfer_bad)))
         && ((actual is Failed) == (!deleting && (terminal || active && failed)))
         && ((actual is Ready) == (active && !failed && ready))

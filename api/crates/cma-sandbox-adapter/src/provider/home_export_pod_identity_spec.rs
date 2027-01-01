@@ -45,4 +45,17 @@ pub open spec fn export_pod_annotations_rule(
         && same_export_pod_field(expected.1, observed.1))
 }
 
+pub open spec fn export_pod_checks_rule(
+    expected_annotations: (Option<&str>, Option<&str>),
+    observed_annotations: (Option<&str>, Option<&str>),
+    expected: ExportPodExecution<'_>,
+    observed: ExportPodExecution<'_>,
+    isolation: ExportPodIsolation,
+    matches: bool,
+) -> bool {
+    matches <==> (export_pod_annotations_rule(expected_annotations, observed_annotations, true)
+        && export_pod_execution_rule(expected, observed, true)
+        && export_pod_isolation_rule(isolation, true))
+}
+
 }

@@ -7,8 +7,8 @@ use super::{
         home_export_phase, ExportContainerStatus, ExportPhase, ExportPodStatus, ExportRoster,
     },
     home_export_pod_identity::{
-        export_pod_annotations_match, export_pod_execution_matches, export_pod_isolation_matches,
-        export_pod_metadata_matches, ExportPodExecution, ExportPodIsolation, ExportPodMetadata,
+        export_pod_checks_match, export_pod_metadata_matches, ExportPodExecution,
+        ExportPodIsolation, ExportPodMetadata,
     },
     home_export_pod_projection::export_pod_shape,
     home_snapshot_job_manifest::{DIGEST, INPUT, LABEL},
@@ -27,7 +27,7 @@ pub fn recorded_job_request(pod: &Pod) -> Option<&str> {
         .map(String::as_str)
 }
 
-// formal: core — Compare the same observed Pod metadata and credential exclusions used on the running exporter. | provider::home_export_pod_identity::export_pod_metadata_matches
+// formal: core — Preserve metadata and recorded request priority, then qualify the fixed fields before building the full shape. | provider::home_export_pod_identity::export_pod_checks_match
 pub fn validate_export_pod<E>(
     desired: &Pod,
     pod: &Pod,
@@ -65,7 +65,7 @@ pub fn validate_export_pod<E>(
         return Err(ExportIdentityError::Refused);
     }
     matches_request().map_err(ExportIdentityError::Record)?;
-    if !export_pod_annotations_match(
+    if !export_pod_checks_match(
         (
             desired.annotations().get(DIGEST).map(String::as_str),
             desired.annotations().get(INPUT).map(String::as_str),
@@ -74,8 +74,9 @@ pub fn validate_export_pod<E>(
             annotations.get(DIGEST).map(String::as_str),
             annotations.get(INPUT).map(String::as_str),
         ),
-    ) || !export_pod_execution_matches(execution(expected), execution(actual))
-        || !export_pod_isolation_matches(ExportPodIsolation {
+        execution(expected),
+        execution(actual),
+        ExportPodIsolation {
             automount_service_account: actual.automount_service_account_token,
             enable_service_links: actual.enable_service_links,
             host_network: actual.host_network,
@@ -92,9 +93,12 @@ pub fn validate_export_pod<E>(
                 .as_deref()
                 .unwrap_or_default()
                 .len(),
-        })
-        || !export_shapes_match(&export_pod_shape(expected), &export_pod_shape(actual))
-    {
+        },
+    ) {
+        return Err(ExportIdentityError::Refused);
+    }
+    // Build the full projections only after the fixed fields match.
+    if !export_shapes_match(&export_pod_shape(expected), &export_pod_shape(actual)) {
         return Err(ExportIdentityError::Refused);
     }
     Ok(())

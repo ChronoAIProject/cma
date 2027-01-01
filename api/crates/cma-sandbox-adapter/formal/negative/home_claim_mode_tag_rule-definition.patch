@@ -1,0 +1,9 @@
+--- a/src/provider/home_export_job_shape_spec.rs
++++ b/src/provider/home_export_job_shape_spec.rs
+@@ -25,4 +25,4 @@
+     &&& (tag == 1) == (mode is NativeVctEmpty)
+-    &&& (tag == 2) == (mode is NativeVctFullHome)
+-    &&& tag <= 2
++    &&& (tag == 2 || tag == 3) == (mode is NativeVctFullHome)
++    &&& tag <= 3
+ }

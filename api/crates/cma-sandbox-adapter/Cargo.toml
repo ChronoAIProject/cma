@@ -2250,6 +2250,11 @@ check = "exports"
 text = "Qualify the exact snapshot exporter Pod identity and phase."
 items = [
     "home_export_job_shape",
+    "home_export_job_shape::HomeClaimMode",
+    "home_export_job_shape::HomeClaimMode::LegacySnapshot",
+    "home_export_job_shape::HomeClaimMode::NativeVctEmpty",
+    "home_export_job_shape::HomeClaimMode::NativeVctFullHome",
+    "home_export_job_shape::home_claim_mode_tag",
     "home_export_job_shape::ExportShapeField",
     "home_export_job_shape::ExportShapeField::UnsupportedPresence",
     "home_export_job_shape::ExportShapeField::UnsupportedPresence::0",
@@ -2315,6 +2320,7 @@ items = [
     "home_export_pod_identity::ExportPodExecution::runtime_class_name",
     "home_export_pod_identity::export_pod_execution_matches",
     "home_export_pod_identity::export_pod_annotations_match",
+    "home_export_pod_identity::export_pod_checks_match",
     "home_snapshot_job_identity",
     "home_snapshot_job_identity::ExportIdentityError",
     "home_snapshot_job_identity::ExportIdentityError::Refused",

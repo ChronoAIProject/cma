@@ -59,3 +59,20 @@ pub fn export_shapes_match(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum HomeClaimMode {
+    LegacySnapshot,
+    NativeVctEmpty,
+    NativeVctFullHome,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures home_claim_mode_tag_rule(mode, tag)))]
+pub fn home_claim_mode_tag(mode: HomeClaimMode) -> u64 {
+    match mode {
+        HomeClaimMode::LegacySnapshot => 0,
+        HomeClaimMode::NativeVctEmpty => 1,
+        HomeClaimMode::NativeVctFullHome => 2,
+    }
+}

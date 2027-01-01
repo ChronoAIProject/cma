@@ -1,5 +1,7 @@
 use cma_sandbox_adapter::{
-    home_export_job_shape::{export_shapes_match, ExportShapeField as Field},
+    home_export_job_shape::{
+        export_shapes_match, home_claim_mode_tag, ExportShapeField as Field, HomeClaimMode,
+    },
     home_export_phase::ExportPhase,
     home_snapshot_job_identity::{export_pod_phase, validate_export_pod, ExportIdentityError},
     home_snapshot_job_spec::{desired_export_pod, HomeExportJobInputs},
@@ -9,6 +11,9 @@ use serde_json::json;
 
 #[test]
 fn snapshot_export_shape_preserves_typed_fields() {
+    assert_eq!(home_claim_mode_tag(HomeClaimMode::LegacySnapshot), 0);
+    assert_eq!(home_claim_mode_tag(HomeClaimMode::NativeVctEmpty), 1);
+    assert_eq!(home_claim_mode_tag(HomeClaimMode::NativeVctFullHome), 2);
     let original = [
         Field::Presence(true),
         Field::Count(2),

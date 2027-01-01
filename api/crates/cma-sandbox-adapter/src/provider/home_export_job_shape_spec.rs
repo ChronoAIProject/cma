@@ -20,4 +20,11 @@ pub open spec fn export_shape_matches_rule(
         ==> export_shape_field_matches(#[trigger] expected[i], observed[i]))
 }
 
+pub open spec fn home_claim_mode_tag_rule(mode: HomeClaimMode, tag: u64) -> bool {
+    &&& (tag == 0) == (mode is LegacySnapshot)
+    &&& (tag == 1) == (mode is NativeVctEmpty)
+    &&& (tag == 2) == (mode is NativeVctFullHome)
+    &&& tag <= 2
+}
+
 }

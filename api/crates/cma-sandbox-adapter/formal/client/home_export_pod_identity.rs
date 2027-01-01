@@ -11,7 +11,7 @@ pub fn check_export_pod_metadata(
         || (name is Some && observed.name is Some && name->Some_0@ != observed.name->Some_0@);
     let ghost changed_namespace = (namespace is Some) != (observed.namespace is Some)
         || (namespace is Some && observed.namespace is Some && namespace->Some_0@ != observed.namespace->Some_0@);
-    assert(!accepted == (changed_name || changed_namespace || observed.owner_count > 0 // checks export_pod_metadata_rule with check_export_pod_metadata in snapshot_export_manifest_keeps_expected_identity_and_isolation
+    assert(!accepted == (changed_name || changed_namespace || observed.owner_count > 0 // checks export_pod_metadata_rule with home_export_pod_identity::check_export_pod_metadata in home_export_job_identity::snapshot_export_manifest_keeps_expected_identity_and_isolation
         || observed.controller is None || observed.controller->Some_0@ != controller@
         || observed.application is None || observed.application->Some_0@ != "cma-snapshot-export"@));
     proof { reveal_strlit("pod"); reveal_strlit("native"); reveal_strlit("ctl");
@@ -28,7 +28,7 @@ pub fn check_export_pod_metadata(
 
 pub fn check_export_pod_isolation(observed: ExportPodIsolation) {
     let accepted = export_pod_isolation_matches(observed);
-    assert(!accepted == (observed.automount_service_account != Some(false) // checks export_pod_isolation_rule with check_export_pod_isolation in snapshot_export_manifest_keeps_expected_identity_and_isolation
+    assert(!accepted == (observed.automount_service_account != Some(false) // checks export_pod_isolation_rule with home_export_pod_identity::check_export_pod_isolation in home_export_job_identity::snapshot_export_manifest_keeps_expected_identity_and_isolation
         || observed.enable_service_links != Some(false)
         || observed.host_network == Some(true) || observed.host_pid == Some(true)
         || observed.host_ipc == Some(true) || observed.share_process_namespace == Some(true)
@@ -53,7 +53,7 @@ pub fn check_export_pod_execution(expected: ExportPodExecution<'_>, observed: Ex
     let ghost account_actual = observed.service_account_name;
     let ghost class = expected.runtime_class_name;
     let ghost class_actual = observed.runtime_class_name;
-    assert(!accepted == (expected.active_deadline_seconds != observed.active_deadline_seconds // checks export_pod_execution_rule with check_export_pod_execution in snapshot_export_manifest_keeps_expected_identity_and_isolation
+    assert(!accepted == (expected.active_deadline_seconds != observed.active_deadline_seconds // checks export_pod_execution_rule with home_export_pod_identity::check_export_pod_execution in home_export_job_identity::snapshot_export_manifest_keeps_expected_identity_and_isolation
         || expected.termination_grace_period_seconds != observed.termination_grace_period_seconds
         || (restart is Some) != (restart_actual is Some)
         || (restart is Some && restart_actual is Some && restart->Some_0@ != restart_actual->Some_0@)
@@ -78,7 +78,7 @@ pub fn check_export_pod_annotations(
     stored_digest: Option<&str>, stored_input: Option<&str>,
 ) {
     let exact = export_pod_annotations_match((original_digest, original_input), (stored_digest, stored_input));
-    assert(!exact == (((original_digest is Some) != (stored_digest is Some)) // checks export_pod_annotations_rule with check_export_pod_annotations in snapshot_export_manifest_keeps_expected_identity_and_isolation
+    assert(!exact == (((original_digest is Some) != (stored_digest is Some)) // checks export_pod_annotations_rule with home_export_pod_identity::check_export_pod_annotations in home_export_job_identity::snapshot_export_manifest_keeps_expected_identity_and_isolation
         || (original_digest is Some && stored_digest is Some && original_digest->Some_0@ != stored_digest->Some_0@)
         || ((original_input is Some) != (stored_input is Some))
         || (original_input is Some && stored_input is Some && original_input->Some_0@ != stored_input->Some_0@)));
@@ -87,6 +87,24 @@ pub fn check_export_pod_annotations(
     let changed = export_pod_annotations_match((Some("digest"), Some("{}")), (Some("digest"), Some("{ }")));
     let missing = export_pod_annotations_match((Some("digest"), Some("{}")), (None, Some("{}")));
     assert(good && !changed && !missing);
+}
+
+pub fn check_export_pod_checks() {
+    proof { reveal_strlit("digest"); reveal_strlit("different"); }
+    let annotations = (Some("digest"), None);
+    let other_annotations = (Some("different"), None);
+    let execution = ExportPodExecution { restart_policy: None, active_deadline_seconds: Some(5),
+        termination_grace_period_seconds: None, service_account_name: None, runtime_class_name: None };
+    let other_execution = ExportPodExecution { active_deadline_seconds: Some(6), ..execution };
+    let isolation = ExportPodIsolation { automount_service_account: Some(false),
+        enable_service_links: Some(false), host_network: None, host_pid: None, host_ipc: None,
+        share_process_namespace: None, ephemeral_containers: 0, image_pull_secrets: 0 };
+    let with_credentials = ExportPodIsolation { automount_service_account: Some(true), ..isolation };
+    let wrong_annotations = export_pod_checks_match(annotations, other_annotations, execution, execution, ExportPodIsolation { ..isolation });
+    let wrong_execution = export_pod_checks_match(annotations, annotations, execution, other_execution, ExportPodIsolation { ..isolation });
+    let credentials = export_pod_checks_match(annotations, annotations, execution, execution, with_credentials);
+    let exact = export_pod_checks_match(annotations, annotations, execution, execution, isolation);
+    assert(exact && !wrong_annotations && !wrong_execution && !credentials); // checks export_pod_checks_rule with home_export_pod_identity::check_export_pod_checks in home_export_job_identity::snapshot_export_manifest_keeps_expected_identity_and_isolation
 }
 
 }

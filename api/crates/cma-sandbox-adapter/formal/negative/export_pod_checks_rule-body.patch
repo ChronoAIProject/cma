@@ -1,0 +1,6 @@
+--- a/src/provider/home_export_pod_identity.rs
++++ b/src/provider/home_export_pod_identity.rs
+@@ -97,3 +97,2 @@
+     export_pod_annotations_match(expected_annotations, observed_annotations)
+-        && export_pod_execution_matches(expected, observed)
+         && export_pod_isolation_matches(isolation)

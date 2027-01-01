@@ -10,8 +10,10 @@ use crate::{
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
     RuntimeImage,
 };
-use cma_sandbox_adapter::home_export_job_shape::ExportShapeField::{
-    self, Count, Flag, Number, Presence, Text, Unsigned,
+use cma_sandbox_adapter::home_export_job_shape::{
+    home_claim_mode_tag,
+    ExportShapeField::{self, Count, Flag, Number, Presence, Text, Unsigned},
+    HomeClaimMode,
 };
 use k8s_openapi::{
     api::networking::v1::{IPBlock, NetworkPolicyPeer, NetworkPolicyPort},
@@ -51,7 +53,7 @@ impl<'a> JobFields<'a> {
         }
     }
 
-    // formal: no decision — Borrow Home policy fields and project the external mode tag
+    // formal: core — Borrow Home policy fields and emit the checked tag for the observed mode. | cma_sandbox_adapter::home_export_job_shape::home_claim_mode_tag
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
         let HomeVolumePolicy {
             mode,
@@ -60,11 +62,7 @@ impl<'a> JobFields<'a> {
             template_name,
             template_generation,
         } = policy;
-        let mode = match mode {
-            HomeVolumeMode::LegacySnapshot => 0,
-            HomeVolumeMode::NativeVctEmptyV1 => 1,
-            HomeVolumeMode::NativeVctFullHomeV2 => 2,
-        };
+        let mode = home_claim_mode_tag(project_home_claim_mode(*mode));
         self.0.extend([
             Unsigned(mode),
             Text(storage_class),
@@ -385,4 +383,38 @@ fn raw_network_ports_keep_variants_and_payloads() {
         network_port_field(&IntOrString::String("http".into())),
         Text("http")
     ));
+}
+
+// formal: blocked — Preserve the three actual Wire Home modes. | Runtime Wire HomeVolumeMode | Map each mode to the corresponding Adapter variant before its checked tag. | provider::home_volumes::snapshot_jobs::identity::authority::raw_home_modes_keep_exact_tags
+fn project_home_claim_mode(mode: HomeVolumeMode) -> HomeClaimMode {
+    match mode {
+        HomeVolumeMode::LegacySnapshot => HomeClaimMode::LegacySnapshot,
+        HomeVolumeMode::NativeVctEmptyV1 => HomeClaimMode::NativeVctEmpty,
+        HomeVolumeMode::NativeVctFullHomeV2 => HomeClaimMode::NativeVctFullHome,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn raw_home_modes_keep_exact_tags() {
+    for (mode, expected) in [
+        (HomeVolumeMode::LegacySnapshot, 0),
+        (HomeVolumeMode::NativeVctEmptyV1, 1),
+        (HomeVolumeMode::NativeVctFullHomeV2, 2),
+    ] {
+        let policy = HomeVolumePolicy {
+            mode,
+            storage_class: "storage".into(),
+            capacity_gib: 21,
+            template_name: "template".into(),
+            template_generation: "generation".into(),
+        };
+        let mut fields = JobFields(Vec::new());
+        fields.home_policy(&policy);
+        assert!(matches!(
+            fields.0.as_slice(),
+            [Unsigned(actual), Text("storage"), Unsigned(21), Text("template"), Text("generation")]
+            if *actual == expected
+        ));
+    }
 }
