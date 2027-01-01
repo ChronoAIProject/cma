@@ -1,0 +1,8 @@
+--- a/src/budget_stop_source_rules_spec.rs
++++ b/src/budget_stop_source_rules_spec.rs
+@@ -41,2 +41,3 @@
+-    allowed == (parent.agent@ == agent@ && parent.owner@ == owner@
+-        && parent.turn == Some(turn) && !parent.settled)
++    let identity = parent.agent@ == agent@ && parent.owner@ == owner@ && parent.turn == Some(turn);
++    &&& (identity && !parent.settled ==> allowed)
++    &&& (allowed ==> identity)

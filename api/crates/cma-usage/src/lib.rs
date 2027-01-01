@@ -62,6 +62,7 @@ pub mod budget_counter_rules;
 pub mod budget_counter_accounting_rules;
 pub mod budget_period_storage_rules;
 pub mod budget_stop_authority_rules;
+pub mod budget_stop_source_rules;
 pub mod budget_spend_ledger_rules;
 pub mod budget_request_rules;
 pub mod budget_evaluation_rules;
@@ -144,6 +145,7 @@ mod store {
     pub mod budget_counter_accounting;
     pub mod budget_period_storage;
     pub mod budget_stop_authority;
+    pub mod budget_stop_source;
     pub mod budget_spend_ledger;
     pub mod budget_requests;
     pub mod budget_evaluation;
@@ -198,7 +200,7 @@ pub mod usage_rollups;
 #[cfg(feature = "reporting")]
 pub use store::{
     allocation_buckets, budget_baseline, budget_cancellation, budget_counter_accounting, budget_counters,
-    budget_evaluation, budget_period_storage, budget_requests, budget_spend_ledger, budget_stop_authority, budget_transitions,
+    budget_evaluation, budget_period_storage, budget_requests, budget_spend_ledger, budget_stop_authority, budget_stop_source, budget_transitions,
     measured_export_keys, measured_export_records, measured_freeze,
     measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
     mongo::ReportingStore,

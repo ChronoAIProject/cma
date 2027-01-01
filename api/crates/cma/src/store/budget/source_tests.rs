@@ -1,10 +1,12 @@
 //! A cached STOP is a poll hint; cancellation needs current durable authority.
 use super::*;
+use mongodb::bson::doc;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, database, insert_agent, ready_agent,
 };
 use layer2_core::budget::{
-    BudgetSettings, CloudObservationInput, CloudSpendPolicy, PlatformSpendLedger,
+    BudgetSettings, ClosureReason, CloudObservationInput, CloudSpendPolicy,
+    PlatformBudgetPolicy, PlatformSpendLedger,
 };
 use layer2_core::sandbox::AgentStatus;
 

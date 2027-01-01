@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules_spec.rs
++++ b/src/budget_stop_source_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    enabled == (hint != Some(false))
++    enabled ==> hint != Some(false)

@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules_spec.rs
++++ b/src/budget_stop_source_rules_spec.rs
+@@ -50,1 +50,1 @@
+-    noted == Some(enabled)
++    noted.is_some()

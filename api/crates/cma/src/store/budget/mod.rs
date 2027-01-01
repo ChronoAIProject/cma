@@ -42,6 +42,7 @@ mod period;
 mod period_storage;
 #[path = "request_ports.rs"]
 mod requests;
+#[path = "stop_source_ports.rs"]
 mod source;
 #[path = "spend_ledger_ports.rs"]
 mod spend_ledger;

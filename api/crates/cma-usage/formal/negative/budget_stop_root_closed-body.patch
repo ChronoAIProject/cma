@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -114,1 +114,1 @@
+-        if matches!(closures[index].reason, ClosureReason::SpendStop) {
++        if matches!(closures[index].reason, ClosureReason::SpendWarning) {
