@@ -261,6 +261,21 @@ pub fn home_backup_capture_step_allowed(
     forward && (same_pointer || matches!(backup, HomeBackupState::Ready))
 }
 
+// Rule — A capture can advance only for the original schedule and immutable intent, along a permitted state transition.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures home_backup_capture_transition_rule(claimed, previous, schedule, backup, allowed)
+))]
+pub fn home_backup_capture_transition_allowed(
+    claimed: &HomeBackupSchedule,
+    previous: &HomeBackup,
+    schedule: &HomeBackupSchedule,
+    backup: &HomeBackup,
+) -> bool {
+    home_backup_capture_schedule_matches(claimed, schedule)
+        && home_backup_capture_intent_matches(previous, backup)
+        && home_backup_capture_step_allowed(claimed, previous.state, schedule, backup.state)
+}
+
 // Rule — Only a ready backup fixes the retention of its history. A failed or running capture leaves the history alone.
 #[cfg_attr(verus_keep_ghost, verus_spec(fixes =>
     ensures home_backup_capture_retention_rule(state, fixes)

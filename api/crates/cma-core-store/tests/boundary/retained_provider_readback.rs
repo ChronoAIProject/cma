@@ -601,11 +601,13 @@ fn a_credential_write_selects_the_exact_committed_renewal() {
             .unwrap();
     assert_eq!(
         condition,
-        doc! {
-            "owner": sandbox.owner.as_str(),
-            "record.credential": serialize_to_document(&sandbox.credential).unwrap(),
-            "$expr": {"$eq": ["$op_revive_credential_renewal", {"$literal": stored.clone()}]},
-        }
+        doc! { "$expr": { "$and": [
+            { "$eq": ["$owner", { "$literal": sandbox.owner.as_str() }] },
+            { "$eq": ["$record.credential", {
+                "$literal": serialize_to_document(&sandbox.credential).unwrap()
+            }] },
+            { "$eq": ["$op_revive_credential_renewal", { "$literal": &stored }] },
+        ] } }
     );
     assert_eq!(
         stored.keys().collect::<Vec<_>>(),

@@ -16,7 +16,7 @@ use cma_core_store::{
 use cma_kit_mongo::transactions::CommitResolution;
 use layer2_core::sandbox::{retirement_archive::RetirementArchiveReceipt, SandboxStatus};
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
-use mongodb::bson::{doc, serialize_to_bson, serialize_to_vec, Bson};
+use mongodb::bson::{doc, serialize_to_bson, serialize_to_vec, Bson, Document};
 
 use super::retirement_archive_original::{archived, Archived, READERS};
 
@@ -184,14 +184,19 @@ fn evidence_binds_the_exact_archive_that_was_read() {
         .unwrap();
     let mut expected = doc! {
         "_id": "sbx_archive",
-        "status": "retiring",
-        "owner": "owner",
-        "op_lease": row.get("op_lease").unwrap(),
-        "revision": 5_i64,
-        "record.lifecycle.retirement_archive": gate,
-        ORIGINAL: row.get(ORIGINAL).unwrap(),
-        MANIFEST: row.get(MANIFEST).unwrap(),
-        RESTORE: row.get(RESTORE).unwrap(),
+        "$expr": {"$and": [
+            {"$and": [
+                {"$eq": ["$op_lease", {"$literal": row.get("op_lease").unwrap()}]},
+                {"$eq": ["$owner_slot_released", {"$literal": true}]},
+            ]},
+            {"$eq": ["$status", {"$literal": "retiring"}]},
+            {"$eq": ["$owner", {"$literal": "owner"}]},
+            {"$eq": ["$revision", {"$literal": 5_i64}]},
+            {"$eq": ["$record.lifecycle.retirement_archive", {"$literal": gate}]},
+            {"$eq": [format!("${ORIGINAL}"), {"$literal": row.get(ORIGINAL).unwrap()}]},
+            {"$eq": [format!("${MANIFEST}"), {"$literal": row.get(MANIFEST).unwrap()}]},
+            {"$eq": [format!("${RESTORE}"), {"$literal": row.get(RESTORE).unwrap()}]},
+        ]},
         RESTORE_EVIDENCE: {"$exists": false},
     };
     assert_eq!(evidence_filter(row, &parent).unwrap(), expected);
@@ -206,8 +211,115 @@ fn evidence_binds_the_exact_archive_that_was_read() {
     // A historical row without a lease must still have none.
     let mut historical = row.clone();
     historical.remove("op_lease");
-    expected.insert("op_lease", Bson::Null);
+    expected
+        .get_document_mut("$expr")
+        .unwrap()
+        .get_array_mut("$and")
+        .unwrap()[0] = doc! {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]}.into();
     assert_eq!(evidence_filter(&historical, &parent).unwrap(), expected);
+    historical.insert("op_lease", Bson::Null);
+    assert_eq!(evidence_filter(&historical, &parent).unwrap(), expected);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable MongoDB"]
+async fn evidence_write_requires_whole_values_in_mongodb() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB URI");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!("cma_archive_{}", uuid::Uuid::new_v4().simple()));
+    let rows = database.collection::<Document>("sandboxes");
+    let (archived, verification, _) = verified();
+    let parent = archived.sandbox();
+    let mut leased = archived.row;
+    leased.insert("revision", 5_i64);
+    let mut historical = leased.clone();
+    historical.remove("op_lease");
+    historical.remove("owner_slot_released");
+    let with_field = |row: &Document, key: &str, value: Bson| {
+        let mut changed = row.clone();
+        changed.insert(key, value);
+        changed
+    };
+
+    let leased_filter = evidence_filter(&leased, &parent).unwrap();
+    let mut wrapped_gate = leased.clone();
+    let lifecycle = wrapped_gate
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("lifecycle")
+        .unwrap();
+    let gate = lifecycle.remove("retirement_archive").unwrap();
+    lifecycle.insert("retirement_archive", vec![gate]);
+    let wrapped_lease = vec![leased.get("op_lease").unwrap().clone()].into();
+    let mut slot_missing = leased.clone();
+    slot_missing.remove("owner_slot_released");
+    let mut cases = vec![
+        ("exact lease", leased.clone(), 1),
+        ("gate array", wrapped_gate, 0),
+        (
+            "lease array",
+            with_field(&leased, "op_lease", wrapped_lease),
+            0,
+        ),
+        (
+            "false owner slot",
+            with_field(&leased, "owner_slot_released", false.into()),
+            0,
+        ),
+        (
+            "array owner slot",
+            with_field(&leased, "owner_slot_released", vec![true].into()),
+            0,
+        ),
+        ("missing owner slot", slot_missing, 0),
+        (
+            "evidence present",
+            with_field(&leased, RESTORE_EVIDENCE, Bson::Null),
+            0,
+        ),
+    ];
+    for key in ["status", "owner", "revision"] {
+        let wrapped = vec![leased.get(key).unwrap().clone()].into();
+        cases.push((key, with_field(&leased, key, wrapped), 0));
+    }
+    for key in [ORIGINAL, MANIFEST, RESTORE] {
+        let wrapped = vec![leased.get(key).unwrap().clone()].into();
+        cases.push((key, with_field(&leased, key, wrapped), 0));
+    }
+
+    let historical_filter = evidence_filter(&historical, &parent).unwrap();
+    let historical_cases = [
+        ("missing lease", historical.clone(), 1),
+        (
+            "scalar null lease",
+            with_field(&historical, "op_lease", Bson::Null),
+            1,
+        ),
+        (
+            "null in array",
+            with_field(&historical, "op_lease", vec![Bson::Null].into()),
+            0,
+        ),
+        ("acquired lease", leased, 0),
+    ];
+    for (filter, cases) in [
+        (&leased_filter, cases.as_slice()),
+        (&historical_filter, historical_cases.as_slice()),
+    ] {
+        for (case, row, matched) in cases {
+            rows.insert_one(row).await.unwrap();
+            let result = rows
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {RESTORE_EVIDENCE: binary(&verification)}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.matched_count, *matched, "{case}");
+            rows.delete_many(doc! {}).await.unwrap();
+        }
+    }
+    database.drop().await.unwrap();
 }
 
 #[test]

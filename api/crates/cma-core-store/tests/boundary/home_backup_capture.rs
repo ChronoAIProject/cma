@@ -329,6 +329,10 @@ fn a_step_keeps_the_immutable_capture_intent() {
         refused(|_, backup| backup.storage.snapshot_name = "other".into()),
         conflict
     );
+    assert_eq!(
+        refused(|_, backup| backup.state = HomeBackupState::Requested),
+        conflict
+    );
     assert_eq!(refused(|_, backup| backup.restore_pins = 1), conflict);
     assert_eq!(refused(|_, backup| backup.next_fence = 3), conflict);
     let without_backup = HomeBackupClaim {
@@ -417,6 +421,12 @@ fn a_finished_step_releases_both_leases() {
     assert_eq!(
         plan_step(&spent, &busy, &backup).err(),
         Some(HomeBackupError::Exhausted)
+    );
+    let mut renamed = backup.clone();
+    renamed.storage.snapshot_name = "another-capture".into();
+    assert_eq!(
+        plan_step(&spent, &busy, &renamed).err(),
+        Some(HomeBackupError::Conflict)
     );
 }
 

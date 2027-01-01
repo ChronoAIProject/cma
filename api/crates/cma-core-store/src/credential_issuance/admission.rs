@@ -197,9 +197,10 @@ impl<C: Serialize + Send + Sync, O: IssuanceOwners> AdmittedIssuances<'_, C, O> 
         }) {
             return Err(corrupt());
         }
+        let record = serialize_to_document(intent).map_err(unavailable)?;
         let request = doc! {
             "_id": sandbox.id.as_str(),
-            "record": serialize_to_document(intent).map_err(unavailable)?,
+            "$expr": { "$eq": ["$record", { "$literal": record }] },
         };
         let mut accepted = intent.clone();
         accepted.state = IssuanceState::Accepted;
@@ -635,9 +636,11 @@ fn create_condition(
     let phase = operation_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)
         .map_err(unavailable)?;
     let credential = serialize_to_document(&sandbox.credential).map_err(unavailable)?;
-    let mut held = doc! { "owner": sandbox.owner.as_str(), "record.credential": credential };
-    held.extend(executing_before_deadline());
-    Ok(doc! { "$and": [phase, held] })
+    let held = doc! { "$expr": { "$and": [
+        { "$eq": ["$owner", { "$literal": sandbox.owner.as_str() }] },
+        { "$eq": ["$record.credential", { "$literal": credential }] },
+    ] } };
+    Ok(doc! { "$and": [phase, held, executing_before_deadline()] })
 }
 
 /// Select the Sandbox only while this Revive still renews the credential that it committed.

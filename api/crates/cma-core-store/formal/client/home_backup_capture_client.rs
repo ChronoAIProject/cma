@@ -99,6 +99,42 @@ fn capture_step(claimed: &HomeBackupSchedule, schedule: &HomeBackupSchedule, pre
     assert(started && !skipped && !reopened && (failed ==> (schedule.last_ready_backup_id is Some == claimed.last_ready_backup_id is Some))); // checks home_backup_capture_step_rule with home_backup_capture_client::capture_step in home_backup_capture::only_a_ready_backup_moves_the_ready_pointer
 }
 
+fn capture_transition(
+    claimed: &HomeBackupSchedule,
+    previous: &HomeBackup,
+    other_schedule: &HomeBackupSchedule,
+    renamed: &HomeBackup,
+    failed: &HomeBackup,
+)
+    requires
+        claimed.state is Active,
+        previous.state is Creating,
+        other_schedule.state is Active,
+        other_schedule.id@ != claimed.id@,
+        other_schedule.home == claimed.home,
+        other_schedule.next_fence == claimed.next_fence,
+        other_schedule.last_ready_at == claimed.last_ready_at,
+        other_schedule.last_ready_backup_id == claimed.last_ready_backup_id,
+        renamed.state is Creating,
+        renamed.id@ == previous.id@,
+        renamed.sandbox_id@ == previous.sandbox_id@,
+        renamed.epoch == previous.epoch,
+        renamed.source == previous.source,
+        renamed.custody == previous.custody,
+        renamed.cut.requested_at@ == previous.cut.requested_at@,
+        renamed.storage.snapshot_class@ == previous.storage.snapshot_class@,
+        renamed.storage.snapshot_name@ != previous.storage.snapshot_name@,
+        renamed.restore_pins == previous.restore_pins,
+        renamed.next_fence == previous.next_fence,
+        failed.state is Failed,
+{
+    let running = home_backup_capture_transition_allowed(claimed, previous, claimed, previous);
+    let wrong_schedule = home_backup_capture_transition_allowed(claimed, previous, other_schedule, previous);
+    let wrong_snapshot = home_backup_capture_transition_allowed(claimed, previous, claimed, renamed);
+    let after_failure = home_backup_capture_transition_allowed(claimed, failed, claimed, failed);
+    assert(running && !wrong_schedule && !wrong_snapshot && !after_failure); // checks home_backup_capture_transition_rule with home_backup_capture_client::capture_transition in home_backup_capture::a_step_keeps_the_immutable_capture_intent
+}
+
 fn capture_retention() {
     let ready = home_backup_capture_fixes_retention(HomeBackupState::Ready);
     let failed = home_backup_capture_fixes_retention(HomeBackupState::Failed);

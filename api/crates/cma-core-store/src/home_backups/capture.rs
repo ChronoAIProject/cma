@@ -10,11 +10,10 @@ use mongodb::{
 };
 
 use super::capture_rules::{
-    home_backup_capture_due, home_backup_capture_fixes_retention,
-    home_backup_capture_intent_matches, home_backup_capture_lease, home_backup_capture_live,
-    home_backup_capture_period, home_backup_capture_plan_allowed,
-    home_backup_capture_schedule_matches, home_backup_capture_step_allowed,
-    home_backup_capture_takeover_allowed, HomeBackupCaptureLease,
+    home_backup_capture_due, home_backup_capture_fixes_retention, home_backup_capture_lease,
+    home_backup_capture_live, home_backup_capture_period, home_backup_capture_plan_allowed,
+    home_backup_capture_takeover_allowed, home_backup_capture_transition_allowed,
+    HomeBackupCaptureLease,
 };
 use super::codec::{backup_document, read_backup, read_schedule, schedule_document, signed};
 use super::expiry::{compare, lease_token};
@@ -317,7 +316,7 @@ impl PlannedCapture {
 }
 
 /// Plan the next record of a running capture, before any session opens.
-// formal: core — Keep the claimed intent, move forward, and settle both leases together. | home_backups::capture_rules::home_backup_capture_lease
+// formal: core — Check the claimed intent and forward state, advance both revisions, and settle both leases together. | BSON record and lease | home_backup_capture_lease checks both leases after the checked revision increments. | home_backups::capture_rules::home_backup_capture_transition_allowed
 pub fn plan_step(
     claim: &HomeBackupClaim,
     schedule: &HomeBackupSchedule,
@@ -325,15 +324,7 @@ pub fn plan_step(
 ) -> Result<PlannedCaptureStep, HomeBackupError> {
     let previous = claim.backup.as_ref().ok_or(HomeBackupError::Conflict)?;
     // External effects may only publish to the same immutable capture intent.
-    if !home_backup_capture_schedule_matches(&claim.schedule, schedule)
-        || !home_backup_capture_intent_matches(previous, backup)
-        || !home_backup_capture_step_allowed(
-            &claim.schedule,
-            previous.state,
-            schedule,
-            backup.state,
-        )
-    {
+    if !home_backup_capture_transition_allowed(&claim.schedule, previous, schedule, backup) {
         return Err(HomeBackupError::Conflict);
     }
     let mut schedule = schedule.clone();

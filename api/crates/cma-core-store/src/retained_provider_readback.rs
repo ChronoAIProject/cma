@@ -130,11 +130,11 @@ impl ReviveCredentialRenewal {
         };
         let credential =
             bson::serialize_to_document(&sandbox.credential).map_err(|error| error.to_string())?;
-        Ok(doc! {
-            "owner": sandbox.owner.as_str(),
-            "record.credential": credential,
-            "$expr": { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
-        })
+        Ok(doc! { "$expr": { "$and": [
+            { "$eq": ["$owner", { "$literal": sandbox.owner.as_str() }] },
+            { "$eq": ["$record.credential", { "$literal": credential }] },
+            { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
+        ] } })
     }
 }
 
@@ -276,7 +276,10 @@ pub fn provider_row_matches_target<T>(
     same: impl FnOnce(T, T) -> bool,
 ) -> bool {
     revive_readback_rules::retained_row_matches(
-        (read_counter(row.get("op_attempt")), read_counter(row.get("runtime_generation"))),
+        (
+            read_counter(row.get("op_attempt")),
+            read_counter(row.get("runtime_generation")),
+        ),
         expected,
         stored,
         requested,

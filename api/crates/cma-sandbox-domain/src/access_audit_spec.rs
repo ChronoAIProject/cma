@@ -136,6 +136,29 @@ proof fn audit_projected_answer(
         == audit.observations@[i].capabilities@.contains(audit.capability) by {
         assert(audit_observation_facts(&audit.observations@[i], audit.capability, observations[i]));
     }
+    let valid_records = forall |i: int| 0 <= i < observations.len()
+        ==> audit_observation(&observations[i], audit.policy_revision, max_age, true);
+    let grants = exists |i: int| 0 <= i < observations.len()
+        && (#[trigger] observations[i]).grants_requested_capability;
+    assert(valid == (valid_records && grants));
+    if valid {
+        assert forall |i: int| 0 <= i < audit.observations@.len() implies
+            #[trigger] audit_evidence_at(audit, i, max_age) by {
+            assert(audit_observation(&observations[i], audit.policy_revision, max_age, true));
+        }
+        let i = choose |i: int| 0 <= i < observations.len()
+            && (#[trigger] observations[i]).grants_requested_capability;
+        assert(audit.observations@[i].capabilities@.contains(audit.capability));
+    }
+    if audit_has_evidence(audit, max_age) {
+        assert forall |i: int| 0 <= i < observations.len() implies
+            audit_observation(&observations[i], audit.policy_revision, max_age, true) by {
+            assert(audit_evidence_at(audit, i, max_age));
+        }
+        let i = choose |i: int| 0 <= i < audit.observations@.len()
+            && (#[trigger] audit.observations@[i]).capabilities@.contains(audit.capability);
+        assert(observations[i].grants_requested_capability);
+    }
 }
 
 }

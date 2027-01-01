@@ -1928,6 +1928,7 @@ items = [
     "home_backups::capture_rules::home_backup_capture_schedule_matches",
     "home_backups::capture_rules::home_backup_capture_intent_matches",
     "home_backups::capture_rules::home_backup_capture_step_allowed",
+    "home_backups::capture_rules::home_backup_capture_transition_allowed",
     "home_backups::capture_rules::home_backup_capture_fixes_retention",
     "home_backups::capture_rules::home_backup_capture_lease",
     "home_backups::expiry",
