@@ -355,7 +355,7 @@ pub fn memory_safe_name(value: &[u8]) -> bool {
 /// Identity components additionally have a 64-byte limit and no leading dot.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_safe_identity_rule(value@, valid)))]
 pub fn memory_safe_identity(value: &[u8]) -> bool {
-    value.len() <= 64 && !value.starts_with(b".") && memory_safe_name(value)
+    value.len() <= 64 && (value.is_empty() || value[0] != b'.') && memory_safe_name(value)
 }
 
 /// The current owner, when present, must refer to the exact requested Agent slot.
