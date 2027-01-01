@@ -1,5 +1,31 @@
 verus! {
 
+pub open spec fn erasure_live_owner_read_rule(
+    set: InventorySet, read: Option<LiveOwnerRead>,
+) -> bool {
+    let expected = match set {
+        InventorySet::Sandboxes => Some(("sandboxes", "owner", None, false)),
+        InventorySet::Workspaces => Some(("workspaces", "owner", None, false)),
+        InventorySet::Worktrees => Some(("worktrees", "owner", None, false)),
+        InventorySet::Agents => Some(("agents", "owner", None, false)),
+        InventorySet::Launches => Some(("trigger_launches", "owner", None, true)),
+        InventorySet::Bindings => Some(("provider_bindings", "record.owner", None, true)),
+        InventorySet::Triggers => Some(("trigger_definitions", "owner", None, false)),
+        InventorySet::Documents => Some(("cma_document_artifacts", "owner_subject", Some("audit_owner_subject"), false)),
+        _ => None,
+    };
+    match (expected, read) {
+        (None, None) => true,
+        (Some((collection, owner, audit, required)), Some(actual)) => {
+            &&& actual.collection == collection
+            &&& actual.owner_path == owner
+            &&& actual.audit_owner_path == audit
+            &&& actual.require_owner == required
+        }
+        _ => false,
+    }
+}
+
 pub open spec fn protected_lineage(observations: Seq<bool>) -> bool {
     exists |i: int| 0 <= i < observations.len() && #[trigger] observations[i]
 }

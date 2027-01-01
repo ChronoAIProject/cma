@@ -23,6 +23,7 @@ mod identity_activity;
 mod identity_refs;
 mod indexed;
 mod indexes;
+mod inventory_set;
 mod optional;
 mod ownership_rules;
 #[cfg(test)]

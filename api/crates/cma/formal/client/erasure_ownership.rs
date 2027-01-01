@@ -1,9 +1,21 @@
-use cma::store::account_erasure::ownership_rules::{
-    owner_protection, root_protection, row_protection,
+use cma::store::account_erasure::{
+    inventory_set::InventorySet,
+    ownership_rules::{live_owner_read, owner_protection, root_protection, row_protection},
 };
 use vstd::prelude::*;
 
 verus! {
+
+fn documents_read_both_columns_and_live_bindings_require_an_owner() {
+    let document = live_owner_read(InventorySet::Documents);
+    let binding = live_owner_read(InventorySet::Bindings);
+    let launch = live_owner_read(InventorySet::Launches);
+    let profile = live_owner_read(InventorySet::AgentProfiles);
+    let ghost document_fields = document matches Some(read) && read.collection == "cma_document_artifacts" && read.owner_path == "owner_subject" && read.audit_owner_path == Some("audit_owner_subject") && !read.require_owner;
+    let ghost binding_fields = binding matches Some(read) && read.collection == "provider_bindings" && read.owner_path == "record.owner" && read.audit_owner_path is None && read.require_owner;
+    let ghost launch_fields = launch matches Some(read) && read.collection == "trigger_launches" && read.owner_path == "owner" && read.audit_owner_path is None && read.require_owner;
+    assert(document_fields && binding_fields && launch_fields && profile is None); // checks erasure_live_owner_read_rule with documents_read_both_columns_and_live_bindings_require_an_owner in store::account_erasure::ownership_rules_tests::live_inventory_classes_use_their_exact_owner_read
+}
 
 fn an_organization_protects_before_the_lineage_read() {
     let organization = row_protection(true, None);

@@ -1,21 +1,5 @@
 //! Account erasure policy for every collection in the service authority.
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) enum InventorySet {
-    Sandboxes,
-    Workspaces,
-    Worktrees,
-    Agents,
-    Launches,
-    Bindings,
-    Triggers,
-    Documents,
-    AgentProfiles,
-    WorkspaceProfiles,
-    SandboxProfiles,
-    Reports,
-}
+pub(crate) use super::inventory_set::InventorySet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KeyRule {

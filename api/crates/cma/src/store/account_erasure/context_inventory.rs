@@ -1,6 +1,8 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
-use crate::store::account_erasure::ownership_rules::owner_protection;
+use crate::store::account_erasure::ownership_rules::{
+    live_owner_read, owner_protection, LiveOwnerRead,
+};
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
 use layer2_core::account_deletion::ErasureInventory;
@@ -69,24 +71,15 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
-// formal: open — Prove live class and sidecar selection and the retained owner and root join.
+// formal: open — Live rows use a checked plan. Prove sidecar selection and the retained owner and root join.
 async fn classify(
     db: &Database,
     context: &mut Context,
     set: Set,
     ids: &BTreeSet<&str>,
 ) -> Result<(), Error> {
-    let (name, owner) = match set {
-        Set::Sandboxes => ("sandboxes", "owner"),
-        Set::Workspaces => ("workspaces", "owner"),
-        Set::Worktrees => ("worktrees", "owner"),
-        Set::Agents => ("agents", "owner"),
-        Set::Launches => ("trigger_launches", "owner"),
-        Set::Bindings => ("provider_bindings", "record.owner"),
-        Set::Triggers => ("trigger_definitions", "owner"),
-        Set::Documents => ("cma_document_artifacts", "owner_subject"),
-        _ => return Err(Error::InvalidRecord("inventory class").attribute(&context.subject)),
-    };
+    let read = live_owner_read(set)
+        .ok_or_else(|| Error::InvalidRecord("inventory class").attribute(&context.subject))?;
     let ids: Vec<_> = ids.iter().copied().collect();
     let mut candidates: BTreeMap<_, _> = ids
         .iter()
@@ -98,7 +91,7 @@ async fn classify(
         }
     }
     let mut present = BTreeSet::new();
-    let mut rows = majority_collection::<Document>(db, name)
+    let mut rows = majority_collection::<Document>(db, read.collection)
         .find(doc! {"_id":{"$in":&ids}})
         .projection(projection())
         .batch_size(PAGE as u32)
@@ -106,17 +99,17 @@ async fn classify(
     while let Some(row) = rows.try_next().await? {
         let id = row
             .get_str("_id")
-            .map_err(|_| Error::InvalidRecord(name).attribute(&context.subject))?;
+            .map_err(|_| Error::InvalidRecord(read.collection).attribute(&context.subject))?;
         present.insert(id.to_owned());
         if let Some(candidate) = candidates.get_mut(id) {
-            observe(candidate, &row, owner, &context.subject);
-            if set == Set::Documents {
-                let owners = strings(&row, "audit_owner_subject");
-                candidate.foreign |= owner_protection(&context.subject, &owners, false);
-            }
-            if matches!(set, Set::Launches | Set::Bindings) && strings(&row, owner).is_empty() {
-                candidate.foreign = true;
-            }
+            let owners = live_owners(&row, &read);
+            observe(
+                candidate,
+                &row,
+                &owners,
+                read.require_owner,
+                &context.subject,
+            );
         }
     }
     let sidecar = match set {
@@ -154,7 +147,8 @@ async fn classify(
             };
             for id in keys {
                 if let Some(candidate) = candidates.get_mut(id) {
-                    observe(candidate, &row, owner, &context.subject);
+                    let owners = strings(&row, owner);
+                    observe(candidate, &row, &owners, false, &context.subject);
                     candidate.foreign |= super::value(&row, "record.owner.kind")
                         .and_then(|value| value.as_str())
                         == Some("organization");
@@ -183,10 +177,51 @@ fn strings<'a>(row: &'a Document, path: &str) -> Vec<&'a str> {
     super::super::selectors::strings(row, path)
 }
 
+// formal: no decision — Forward every string from the primary and optional audit paths supplied by the checked read plan.
+pub(super) fn live_owners<'a>(row: &'a Document, read: &LiveOwnerRead) -> Vec<&'a str> {
+    std::iter::once(read.owner_path)
+        .chain(read.audit_owner_path)
+        .flat_map(|path| strings(row, path))
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn live_owner_projection_reads_document_audit_and_nested_binding_owners() {
+    let row = doc! {
+        "owner_subject": "person",
+        "audit_owner_subject": ["audit-one", "audit-two"],
+        "owner": "unrelated",
+        "record": {"owner": "binding-owner"},
+    };
+    let document = live_owner_read(Set::Documents).unwrap();
+    let binding = live_owner_read(Set::Bindings).unwrap();
+    assert_eq!(
+        live_owners(&row, &document),
+        ["person", "audit-one", "audit-two"]
+    );
+    assert_eq!(live_owners(&row, &binding), ["binding-owner"]);
+    assert!(owner_protection(
+        "person",
+        &live_owners(&row, &document),
+        document.require_owner
+    ));
+    assert!(owner_protection(
+        "person",
+        &live_owners(&doc! {"owner": "person"}, &binding),
+        binding.require_owner
+    ));
+}
+
 // formal: open — The checked owner result is retained. Prove the accumulated carrier, lineage and Sandbox root selection.
-fn observe(candidate: &mut Candidate, row: &Document, owner: &str, subject: &str) {
-    let owners = strings(row, owner);
-    candidate.foreign |= owner_protection(subject, &owners, false);
+fn observe(
+    candidate: &mut Candidate,
+    row: &Document,
+    owners: &[&str],
+    require_owner: bool,
+    subject: &str,
+) {
+    candidate.foreign |= owner_protection(subject, owners, require_owner);
     for (set, path) in [
         (Set::Sandboxes, "sandbox_id"),
         (Set::Sandboxes, "record.sandbox_id"),

@@ -1,5 +1,43 @@
+use super::inventory_set::InventorySet;
+use super::ownership_rules::live_owner_read;
 use super::ownership_rules::{owner_protection, root_protection, row_protection};
 use super::ownership_rules::{RootProtection, RowProtection};
+
+#[test]
+fn live_inventory_classes_use_their_exact_owner_read() {
+    use InventorySet::*;
+
+    for (set, collection, owner, audit, required) in [
+        (Sandboxes, "sandboxes", "owner", None, false),
+        (Workspaces, "workspaces", "owner", None, false),
+        (Worktrees, "worktrees", "owner", None, false),
+        (Agents, "agents", "owner", None, false),
+        (Launches, "trigger_launches", "owner", None, true),
+        (Bindings, "provider_bindings", "record.owner", None, true),
+        (Triggers, "trigger_definitions", "owner", None, false),
+        (
+            Documents,
+            "cma_document_artifacts",
+            "owner_subject",
+            Some("audit_owner_subject"),
+            false,
+        ),
+    ] {
+        let read = live_owner_read(set).unwrap();
+        assert_eq!(
+            (
+                read.collection,
+                read.owner_path,
+                read.audit_owner_path,
+                read.require_owner
+            ),
+            (collection, owner, audit, required),
+        );
+    }
+    for set in [AgentProfiles, WorkspaceProfiles, SandboxProfiles, Reports] {
+        assert!(live_owner_read(set).is_none());
+    }
+}
 
 #[test]
 fn an_organization_target_protects_without_a_lineage_read() {

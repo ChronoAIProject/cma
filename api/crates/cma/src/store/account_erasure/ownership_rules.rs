@@ -1,9 +1,50 @@
 //! Ownership observations that protect rows from account erasure.
 
+use super::inventory_set::InventorySet;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ownership_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LiveOwnerRead {
+    pub collection: &'static str,
+    pub owner_path: &'static str,
+    pub audit_owner_path: Option<&'static str>,
+    pub require_owner: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures erasure_live_owner_read_rule(set, read),
+))]
+pub fn live_owner_read(set: InventorySet) -> Option<LiveOwnerRead> {
+    use InventorySet::*;
+
+    let (collection, owner_path, audit_owner_path, require_owner) = match set {
+        Sandboxes => ("sandboxes", "owner", None, false),
+        Workspaces => ("workspaces", "owner", None, false),
+        Worktrees => ("worktrees", "owner", None, false),
+        Agents => ("agents", "owner", None, false),
+        Launches => ("trigger_launches", "owner", None, true),
+        Bindings => ("provider_bindings", "record.owner", None, true),
+        Triggers => ("trigger_definitions", "owner", None, false),
+        Documents => (
+            "cma_document_artifacts",
+            "owner_subject",
+            Some("audit_owner_subject"),
+            false,
+        ),
+        AgentProfiles | WorkspaceProfiles | SandboxProfiles | Reports => return None,
+    };
+    Some(LiveOwnerRead {
+        collection,
+        owner_path,
+        audit_owner_path,
+        require_owner,
+    })
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RowProtection {

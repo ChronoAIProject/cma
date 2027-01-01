@@ -2,7 +2,8 @@
 use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
-        owner_protection, root_protection, row_protection, RootProtection, RowProtection,
+        live_owner_read, owner_protection, root_protection, row_protection, RootProtection,
+        RowProtection,
     },
     Error, Target,
 };
@@ -172,31 +173,26 @@ impl Context {
         .await
     }
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Live and root ownership are checked. Finish the owner-path, sidecar and snapshot selection before treating refresh as proved.
+    // formal: open — Live ownership paths and root ownership are checked. Finish sidecar and snapshot selection before treating refresh as proved.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
-        for (name, set, owner_path) in [
-            ("agents", Set::Agents, "owner"),
-            ("workspaces", Set::Workspaces, "owner"),
-            ("worktrees", Set::Worktrees, "owner"),
-            ("trigger_launches", Set::Launches, "owner"),
-            ("provider_bindings", Set::Bindings, "record.owner"),
-            ("trigger_definitions", Set::Triggers, "owner"),
-            ("cma_document_artifacts", Set::Documents, "owner_subject"),
+        for set in [
+            Set::Agents,
+            Set::Workspaces,
+            Set::Worktrees,
+            Set::Launches,
+            Set::Bindings,
+            Set::Triggers,
+            Set::Documents,
         ] {
             let ids = self.ids(set);
             if ids.is_empty() {
                 continue;
             }
-            for row in rows(db, name, doc! {"_id":{"$in":ids}}, &self.subject).await? {
-                let mut owner = super::selectors::strings(&row, owner_path);
-                if set == Set::Documents {
-                    owner.extend(super::selectors::strings(&row, "audit_owner_subject"));
-                }
-                if owner_protection(
-                    &self.subject,
-                    &owner,
-                    matches!(set, Set::Launches | Set::Bindings),
-                ) {
+            let read = live_owner_read(set)
+                .ok_or_else(|| Error::InvalidRecord("inventory class").attribute(&self.subject))?;
+            for row in rows(db, read.collection, doc! {"_id":{"$in":ids}}, &self.subject).await? {
+                let owners = inventory::live_owners(&row, &read);
+                if owner_protection(&self.subject, &owners, read.require_owner) {
                     if let Ok(id) = row.get_str("_id") {
                         self.protect(set, id);
                     }
