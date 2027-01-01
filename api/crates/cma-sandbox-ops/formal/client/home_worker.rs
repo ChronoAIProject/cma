@@ -2,6 +2,34 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_runtime_evidence_rule(evidence: Option<u64>) {
+    let exact = cold_home_runtime_evidence(Some(71u64));
+    let missing = cold_home_runtime_evidence(None::<u64>);
+    assert(exact == Ok(71u64) && missing == Err(ColdHomeRuntimeRefusal::Fatal)); // checks cold_home_runtime_evidence_rule with check_cold_home_runtime_evidence_rule in home_worker::cold_home_runtime_funds_before_confirming_its_dispatch
+    let selected = cold_home_runtime_evidence(evidence);
+    assert(selected is Ok <==> evidence is Some);
+    assert(evidence matches Some(original) ==> selected == Ok(original));
+}
+
+pub fn check_cold_home_runtime_funding_rule(funding: Result<Option<u64>, bool>) {
+    let cutoff = cold_home_runtime_funding(Ok(Some(71u64)));
+    let unbilled = cold_home_runtime_funding(Ok(None));
+    let retry = cold_home_runtime_funding(Err(true));
+    let fatal = cold_home_runtime_funding(Err(false));
+    assert(cutoff == Ok(Some(71u64)) && unbilled == Ok(None) && retry == Err(ColdHomeRuntimeRefusal::Retry) && fatal == Err(ColdHomeRuntimeRefusal::Fatal)); // checks cold_home_runtime_funding_rule with check_cold_home_runtime_funding_rule in home_worker::cold_home_runtime_funds_before_confirming_its_dispatch
+    let selected = cold_home_runtime_funding(funding);
+    assert(funding matches Ok(original) ==> selected == Ok(original));
+    assert(selected == Err(ColdHomeRuntimeRefusal::Retry) <==> funding == Err(true));
+}
+
+pub fn check_cold_home_runtime_dispatch_rule(journaled: bool) {
+    let journal = cold_home_runtime_dispatch(true);
+    let plain = cold_home_runtime_dispatch(false);
+    assert(journal is Journaled && plain is Plain); // checks cold_home_runtime_dispatch_rule with check_cold_home_runtime_dispatch_rule in home_worker::cold_home_runtime_funds_before_confirming_its_dispatch
+    let selected = cold_home_runtime_dispatch(journaled);
+    assert(selected is Journaled <==> journaled);
+}
+
 pub fn check_cold_home_guarded_pool_rule(guarded: Option<u64>) {
     let recovered = cold_home_guarded_pool(Some(49u64));
     let fresh = cold_home_guarded_pool(None::<u64>);

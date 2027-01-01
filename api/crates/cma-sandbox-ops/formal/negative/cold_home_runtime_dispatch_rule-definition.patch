@@ -1,0 +1,9 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -154,4 +154,4 @@
+ pub open spec fn cold_home_runtime_dispatch_rule(journaled: bool, route: ColdHomeRuntimeDispatch) -> bool {
+-    &&& (route is Journaled <==> journaled)
+-    &&& (route is Plain <==> !journaled)
++    &&& (journaled ==> route is Journaled)
++    &&& (route is Plain ==> !journaled)
+ }

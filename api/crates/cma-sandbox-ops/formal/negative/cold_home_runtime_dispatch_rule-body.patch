@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -364,3 +364,3 @@
+ pub fn cold_home_runtime_dispatch(journaled: bool) -> ColdHomeRuntimeDispatch {
+-    if journaled {
++    if !journaled {
+         ColdHomeRuntimeDispatch::Journaled

@@ -3,11 +3,12 @@
 use cma_sandbox_ops::worker::home::{
     cold_home_entry, cold_home_execution, cold_home_guarded_pool, cold_home_machine_lane,
     cold_home_next, cold_home_pool_fallback, cold_home_publish_result, cold_home_recheck_budget,
-    cold_home_recheck_lease,
+    cold_home_recheck_lease, cold_home_runtime_evidence,
     cold_home_recover_pool, cold_home_release_guard, cold_home_warm_pool,
-    confirm_cold_home_dispatch, retain_home_observation, select_cold_home_journal,
+    confirm_cold_home_dispatch, prepare_cold_home_runtime, retain_home_observation, select_cold_home_journal,
     write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePreparation,
-    ColdHomePoolSelection, ColdHomeReleaseStage, ColdHomeWrite, ColdHomeWriteRefusal,
+    ColdHomePoolSelection, ColdHomeReleaseStage, ColdHomeRuntimeRefusal, ColdHomeWrite,
+    ColdHomeWriteRefusal,
 };
 use cma_sandbox_ops::worker::retry_rules::relative_create_retry;
 use std::time::{Duration, SystemTime};
@@ -412,27 +413,21 @@ impl SandboxWorker {
             }
         }
         let mut request = self.cold_provision_request(ctx, &parent).await?;
-        let runtime_version = request
-            .spec
-            .runtime_image
-            .clone()
-            .ok_or(PhaseBError::Fatal)?;
-        request.funded_until = self
-            .funding
-            .ensure_coverage(&parent, SystemTime::now())
-            .await
-            .map_err(|error| {
-                if funding_failure(error).is_retryable() {
-                    retry(ctx)
-                } else {
-                    PhaseBError::Fatal
-                }
-            })?;
-        if journaled {
-            confirmed_dispatch(ctx, store.begin_journaled_cold_create_allocation(ctx).await)?;
-        } else {
-            confirm_allocation_dispatch(store, ctx).await?;
-        }
+        let (runtime_version, funded_until) = prepare_cold_home_runtime(
+            request.spec.runtime_image.clone(),
+            journaled,
+            async {
+                self.funding
+                    .ensure_coverage(&parent, SystemTime::now())
+                    .await
+                    .map_err(|error| funding_failure(error).is_retryable())
+            },
+            async { cold_home_write(store.begin_journaled_cold_create_allocation(ctx).await) },
+            async { cold_home_write(store.begin_cold_create_allocation(ctx).await) },
+        )
+        .await
+        .map_err(|refusal| cold_home_runtime_refusal(ctx, refusal))?;
+        request.funded_until = funded_until;
         require_sandbox_provider_placement(ctx)?;
         let handle = adapter
             .provision_runtime(&request)
@@ -445,8 +440,9 @@ impl SandboxWorker {
             request.generation,
         )
         .await
-        .map_err(|error| provider_failure(ctx, error))?
-        .ok_or(PhaseBError::Fatal)?;
+        .map_err(|error| provider_failure(ctx, error))?;
+        let status = cold_home_runtime_evidence(status)
+            .map_err(|refusal| cold_home_runtime_refusal(ctx, refusal))?;
         parent.runtime = Some(RuntimeBinding {
             boot_id: Some(status.boot_id),
             runtime_id: handle.0,
@@ -534,13 +530,6 @@ async fn cold_home_recheck_deadline(
         .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
 }
 
-async fn confirm_allocation_dispatch(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-) -> Result<(), PhaseBError> {
-    confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
-}
-
 // formal: blocked — Pass the actual Store readback to the exact publication rule and bind its phase error. | MongoDB result and retry clock | cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
 fn confirmed_dispatch(
     ctx: &OperationContext,
@@ -565,6 +554,18 @@ fn cold_home_refusal(ctx: &OperationContext, refusal: ColdHomeWriteRefusal) -> P
     match refusal {
         ColdHomeWriteRefusal::CustodyLost => PhaseBError::CustodyLost,
         ColdHomeWriteRefusal::Retry => retry(ctx),
+    }
+}
+
+// formal: blocked — Bind the proved runtime preparation refusal to the original phase error. | retry delay and Store error adapter | cold_home_runtime_funding, cold_home_runtime_evidence, cold_home_publish_result | home_worker::cold_home_runtime_funds_before_confirming_its_dispatch
+fn cold_home_runtime_refusal(
+    ctx: &OperationContext,
+    refusal: ColdHomeRuntimeRefusal,
+) -> PhaseBError {
+    match refusal {
+        ColdHomeRuntimeRefusal::Fatal => PhaseBError::Fatal,
+        ColdHomeRuntimeRefusal::Retry => retry(ctx),
+        ColdHomeRuntimeRefusal::Publish(write) => cold_home_refusal(ctx, write),
     }
 }
 

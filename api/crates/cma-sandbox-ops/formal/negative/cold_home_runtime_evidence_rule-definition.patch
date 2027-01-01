@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -142,3 +142,3 @@
+     &&& (selected == Err(ColdHomeRuntimeRefusal::Fatal) <==> evidence is None)
+-    &&& (evidence matches Some(original) ==> selected == Ok(original))
++    &&& (evidence matches Some(original) ==> selected is Ok)
+ }

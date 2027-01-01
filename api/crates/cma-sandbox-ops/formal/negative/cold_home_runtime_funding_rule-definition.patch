@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -150,3 +150,3 @@
+     &&& (selected == Err(ColdHomeRuntimeRefusal::Fatal) <==> funding == Err(false))
+-    &&& (funding matches Ok(original) ==> selected == Ok(original))
++    &&& (funding matches Ok(original) ==> selected is Ok)
+ }

@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -349,3 +349,3 @@
+         Ok(cutoff) => Ok(cutoff),
+-        Err(true) => Err(ColdHomeRuntimeRefusal::Retry),
++        Err(true) => Err(ColdHomeRuntimeRefusal::Fatal),
+         Err(false) => Err(ColdHomeRuntimeRefusal::Fatal),

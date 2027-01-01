@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -329,3 +329,3 @@
+     match evidence {
+-        Some(original) => Ok(original),
++        Some(_) => Err(ColdHomeRuntimeRefusal::Fatal),
+         None => Err(ColdHomeRuntimeRefusal::Fatal),

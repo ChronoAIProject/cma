@@ -495,9 +495,7 @@ fn cold_home_pool_fallback_needs_no_guard_or_claim() {
 
 #[test]
 fn cold_home_preparation_keeps_original_scope() {
-    use cma_sandbox_ops::worker::home::{
-        cold_home_next, ColdHomeNext, ColdHomePreparation,
-    };
+    use cma_sandbox_ops::worker::home::{cold_home_next, ColdHomeNext, ColdHomePreparation};
 
     let original = String::from("original scope");
     assert_eq!(cold_home_next::<String>(None), ColdHomeNext::Advance);
@@ -554,4 +552,106 @@ fn cold_home_recheck_uses_exact_typed_preimage() {
         }),
         Err(ColdHomeWriteRefusal::Retry)
     );
+}
+
+#[tokio::test]
+async fn cold_home_runtime_funds_before_confirming_its_dispatch() {
+    use std::cell::RefCell;
+
+    use cma_sandbox_ops::worker::home::{
+        cold_home_runtime_evidence, prepare_cold_home_runtime, ColdHomeRuntimeRefusal,
+        ColdHomeWrite, ColdHomeWriteRefusal,
+    };
+    use ColdHomeRuntimeRefusal::{Fatal, Publish, Retry};
+    use ColdHomeWrite::{Applied, StaleFence, StoreError, Superseded};
+
+    let recorded = String::from("admitted exact image");
+    assert_eq!(cold_home_runtime_evidence(Some(&recorded)), Ok(&recorded));
+    assert_eq!(cold_home_runtime_evidence(None::<&str>), Err(Fatal));
+    for (image, journaled, funding, journal, plain, expected, order) in [
+        (
+            None,
+            true,
+            Ok(Some(79)),
+            Applied,
+            Applied,
+            Err(Fatal),
+            &[][..],
+        ),
+        (
+            Some(&recorded),
+            true,
+            Err(true),
+            Applied,
+            Applied,
+            Err(Retry),
+            &["funding"][..],
+        ),
+        (
+            Some(&recorded),
+            false,
+            Err(false),
+            Applied,
+            Applied,
+            Err(Fatal),
+            &["funding"][..],
+        ),
+        (
+            Some(&recorded),
+            true,
+            Ok(Some(79)),
+            Applied,
+            StoreError,
+            Ok((&recorded, Some(79))),
+            &["funding", "journal"][..],
+        ),
+        (
+            Some(&recorded),
+            false,
+            Ok(None),
+            StoreError,
+            Applied,
+            Ok((&recorded, None)),
+            &["funding", "plain"][..],
+        ),
+        (
+            Some(&recorded),
+            true,
+            Ok(Some(79)),
+            StaleFence,
+            Applied,
+            Err(Publish(ColdHomeWriteRefusal::CustodyLost)),
+            &["funding", "journal"][..],
+        ),
+        (
+            Some(&recorded),
+            false,
+            Ok(Some(79)),
+            Applied,
+            Superseded,
+            Err(Publish(ColdHomeWriteRefusal::Retry)),
+            &["funding", "plain"][..],
+        ),
+    ] {
+        let observed = RefCell::new(Vec::new());
+        let actual = prepare_cold_home_runtime(
+            image,
+            journaled,
+            async {
+                observed.borrow_mut().push("funding");
+                funding
+            },
+            async {
+                observed.borrow_mut().push("journal");
+                journal
+            },
+            async {
+                observed.borrow_mut().push("plain");
+                plain
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(observed.into_inner(), order);
+    }
 }

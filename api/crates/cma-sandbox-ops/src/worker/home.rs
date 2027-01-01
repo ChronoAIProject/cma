@@ -323,6 +323,70 @@ pub fn cold_home_pool_fallback<E>(claim: Result<bool, E>) -> Result<(), ColdHome
     }
 }
 
+// Rule — Carry the exact image or boot evidence, refusing absence before its next effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures cold_home_runtime_evidence_rule(evidence, selected)))]
+pub fn cold_home_runtime_evidence<T>(evidence: Option<T>) -> Result<T, ColdHomeRuntimeRefusal> {
+    match evidence {
+        Some(original) => Ok(original),
+        None => Err(ColdHomeRuntimeRefusal::Fatal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeRuntimeRefusal {
+    Fatal,
+    Retry,
+    Publish(ColdHomeWriteRefusal),
+}
+
+// Rule — Carry the original funding cutoff and distinguish the original retryable and fatal refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures cold_home_runtime_funding_rule(funding, selected)))]
+pub fn cold_home_runtime_funding(
+    funding: Result<Option<u64>, bool>,
+) -> Result<Option<u64>, ColdHomeRuntimeRefusal> {
+    match funding {
+        Ok(cutoff) => Ok(cutoff),
+        Err(true) => Err(ColdHomeRuntimeRefusal::Retry),
+        Err(false) => Err(ColdHomeRuntimeRefusal::Fatal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeRuntimeDispatch {
+    Journaled,
+    Plain,
+}
+
+// Rule — Confirm runtime dispatch on the same journal or plain path that admitted Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cold_home_runtime_dispatch_rule(journaled, route)))]
+pub fn cold_home_runtime_dispatch(journaled: bool) -> ColdHomeRuntimeDispatch {
+    if journaled {
+        ColdHomeRuntimeDispatch::Journaled
+    } else {
+        ColdHomeRuntimeDispatch::Plain
+    }
+}
+
+// formal: blocked — Require the original image, observe the original funding, then confirm only the admitted dispatch. | funding and Store futures | cold_home_runtime_evidence, cold_home_runtime_funding, cold_home_runtime_dispatch, cold_home_publish_result | home_worker::cold_home_runtime_funds_before_confirming_its_dispatch
+pub async fn prepare_cold_home_runtime<Image>(
+    image: Option<Image>,
+    journaled: bool,
+    funding: impl Future<Output = Result<Option<u64>, bool>>,
+    journal: impl Future<Output = ColdHomeWrite>,
+    plain: impl Future<Output = ColdHomeWrite>,
+) -> Result<(Image, Option<u64>), ColdHomeRuntimeRefusal> {
+    let image = cold_home_runtime_evidence(image)?;
+    let funded_until = cold_home_runtime_funding(funding.await)?;
+    let write = match cold_home_runtime_dispatch(journaled) {
+        ColdHomeRuntimeDispatch::Journaled => journal.await,
+        ColdHomeRuntimeDispatch::Plain => plain.await,
+    };
+    cold_home_publish_result(write).map_err(ColdHomeRuntimeRefusal::Publish)?;
+    Ok((image, funded_until))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ColdHomePreparation<'a, Scope> {
     pub has_pool: bool,

@@ -136,6 +136,26 @@ pub open spec fn cold_home_pool_fallback_rule<E>(
     &&& (fallback == Err(ColdHomeWriteRefusal::Retry) <==> claim != Ok(false))
 }
 
+pub open spec fn cold_home_runtime_evidence_rule<T>(
+    evidence: Option<T>, selected: Result<T, ColdHomeRuntimeRefusal>,
+) -> bool {
+    &&& (selected == Err(ColdHomeRuntimeRefusal::Fatal) <==> evidence is None)
+    &&& (evidence matches Some(original) ==> selected == Ok(original))
+}
+
+pub open spec fn cold_home_runtime_funding_rule(
+    funding: Result<Option<u64>, bool>, selected: Result<Option<u64>, ColdHomeRuntimeRefusal>,
+) -> bool {
+    &&& (selected == Err(ColdHomeRuntimeRefusal::Retry) <==> funding == Err(true))
+    &&& (selected == Err(ColdHomeRuntimeRefusal::Fatal) <==> funding == Err(false))
+    &&& (funding matches Ok(original) ==> selected == Ok(original))
+}
+
+pub open spec fn cold_home_runtime_dispatch_rule(journaled: bool, route: ColdHomeRuntimeDispatch) -> bool {
+    &&& (route is Journaled <==> journaled)
+    &&& (route is Plain <==> !journaled)
+}
+
 pub open spec fn cold_home_next_rule<'a, Scope>(
     home: Option<ColdHomePreparation<'a, Scope>>, next: ColdHomeNext<'a, Scope>,
 ) -> bool {
