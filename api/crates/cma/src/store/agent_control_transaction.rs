@@ -8,9 +8,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
 
-use super::agent_control_lineage::{
-    fence_control_lineage, load_control_snapshot, ControlSnapshot, LineageError, READERS,
-};
+use super::agent_control_lineage::{fence_control_lineage, ControlSnapshot, LineageError, READERS};
 use super::agent_control_receipt::{ControlOperation, ControlRequest};
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agents::agent_replacement_fields;
