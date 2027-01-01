@@ -65,6 +65,22 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[test]
+fn worker_execution_requires_the_exact_lease_holder() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::worker_execution_owner;
+
+    let claim = context(lease(Some(7), 300), 2);
+    assert!(worker_execution_owner(&claim.lease, "member-one"));
+    for other in ["member-two", "member-one-a", "Member-one", ""] {
+        assert!(!worker_execution_owner(&claim.lease, other));
+    }
+    let mut rollback = claim.lease;
+    rollback.phase = OpExecPhase::FencingRollback;
+    assert!(worker_execution_owner(&rollback, "member-one"));
+    assert!(!worker_execution_owner(&rollback, "member-two"));
+}
+
 #[tokio::test]
 async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
     use cma_sandbox_ops::retirement_rules::RetirementPublication;

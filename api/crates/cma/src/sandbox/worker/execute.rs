@@ -6,6 +6,9 @@ use super::{
 };
 use crate::sandbox::lifecycle_diagnostics::Operation;
 use crate::store::MongoSandboxStore;
+use cma_sandbox_ops::worker::{
+    receiver_acquisition::advance_server_time_ms, receiver_acquisition_rules::worker_execution_owner,
+};
 use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::sandbox::store::SandboxStoreError;
 use std::sync::Arc;
@@ -33,6 +36,7 @@ impl SandboxWorker {
     }
 
     /// Execute a persisted claim after scoped acquisition and confirmed custody.
+    // formal: blocked — Use the exact numbered holder before opening the Store phase and advance only the selected server-clock sample. | Mongo claim, clock and dispatcher futures | worker_execution_owner, advance_receiver_server_time | sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::sandbox_takeover_continues_the_budget_and_fences_the_old_holder
     pub(super) async fn execute_admitted_with_authority<E: SandboxOperationEffects>(
         &self,
         store: &MongoSandboxStore,
@@ -40,7 +44,7 @@ impl SandboxWorker {
         authority: Option<&SandboxDispatchAuthority>,
         effects: &E,
     ) -> Result<Outcome, ExecError> {
-        if claimed.lease.owner_member != self.config.holder {
+        if !worker_execution_owner(&claimed.lease, &self.config.holder) {
             return Ok(Outcome::Superseded);
         }
         let status = persisted_sandbox_status(claimed.lease.op_kind)?;
@@ -62,10 +66,7 @@ impl SandboxWorker {
                 (phases.server_time_ms().await?, started)
             }
         };
-        let clock = || {
-            let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-            server_now.saturating_add(elapsed)
-        };
+        let clock = || advance_server_time_ms(server_now, started);
         let diagnostics = Operation::numbered(
             &claimed.sandbox_id,
             &claimed.lease,

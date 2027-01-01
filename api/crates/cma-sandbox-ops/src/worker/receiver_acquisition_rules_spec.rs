@@ -158,6 +158,12 @@ pub open spec fn scoped_rollback_matches_lease_rule(
         (operation@ == lease_facts(lease).0 && lease_facts(lease).7 is FencingRollback)))
 }
 
+pub open spec fn worker_execution_owner_rule(
+    lease: &ActiveOpLease, holder: &str, owned: bool,
+) -> bool {
+    owned <==> lease_facts(lease).4 == holder@
+}
+
 pub open spec fn scoped_claim_action_rule(
     claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>,
     placed: Option<bool>, action: ScopedClaimAction,

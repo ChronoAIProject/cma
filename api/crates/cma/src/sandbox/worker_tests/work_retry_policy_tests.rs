@@ -65,6 +65,16 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
         attempt: 1,
         paused: None,
     };
+    let mut foreign = resumed.clone();
+    foreign.lease.owner_member = "fixture-foreign-holder".to_owned();
+    foreign.lease.op_kind = layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent;
+    assert_eq!(
+        worker
+            .execute_admitted(&fixture.store, &foreign, &effects)
+            .await
+            .unwrap(),
+        Outcome::Superseded
+    );
     assert_eq!(
         worker
             .execute_admitted(&fixture.store, &expired, &effects)

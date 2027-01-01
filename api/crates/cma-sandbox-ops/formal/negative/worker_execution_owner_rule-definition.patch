@@ -1,0 +1,11 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -161,7 +161,7 @@
+ pub open spec fn worker_execution_owner_rule(
+     lease: &ActiveOpLease, holder: &str, owned: bool,
+ ) -> bool {
+-    owned <==> lease_facts(lease).4 == holder@
++    owned ==> lease_facts(lease).4 == holder@
+ }
+ 
+ pub open spec fn scoped_claim_action_rule(

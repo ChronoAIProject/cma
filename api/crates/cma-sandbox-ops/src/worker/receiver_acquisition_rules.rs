@@ -312,6 +312,12 @@ pub fn scoped_rollback_matches_lease(expected: Option<&str>, lease: &ActiveOpLea
     )
 }
 
+// Rule — A numbered Sandbox claim can enter execution only on its recorded worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(owned => ensures worker_execution_owner_rule(lease, holder, owned)))]
+pub fn worker_execution_owner(lease: &ActiveOpLease, holder: &str) -> bool {
+    lease.observe().owner == holder
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopedClaimAction {

@@ -2072,6 +2072,7 @@ items = [
     "worker::receiver_acquisition_rules::scoped_maintenance_step",
     "worker::receiver_acquisition_rules::sealed_retirement_policy_needed",
     "worker::receiver_acquisition_rules::scoped_rollback_matches_lease",
+    "worker::receiver_acquisition_rules::worker_execution_owner",
     "worker::receiver_acquisition_rules::scoped_claim_action",
     "worker::receiver_acquisition_rules::ScopedClaimAction",
     "worker::receiver_acquisition_rules::ScopedClaimAction::Corrupt",
