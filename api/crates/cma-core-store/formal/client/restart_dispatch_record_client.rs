@@ -1,4 +1,6 @@
-use cma_core_store::agent_control_transaction::restart_dispatch::rules::*;
+use cma_core_store::{
+    agent_control_transaction::restart_dispatch::rules::*, agent_worker_capacity::rules::CapacityEffect,
+};
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind, OpExecPhase},
@@ -52,6 +54,42 @@ fn only_a_written_record_is_read_back() {
     let repeated = dispatch_end(false, CommitResolution::Unknown(7u64));
     let failed = dispatch_end(true, CommitResolution::Failed(7u64));
     assert(recorded is Recorded && found is Recorded && retry is Again && unknown == DispatchEnd::ReadBack(7u64) && repeated is Again && failed == DispatchEnd::Failed(7u64)); // checks restart_dispatch_end_rule with restart_dispatch_record_client::only_a_written_record_is_read_back in restart_dispatch_record::a_commit_decides_what_happens_next
+}
+
+fn only_an_open_and_a_close_are_process_effects() {
+    let (open, close) = (process_effect(CapacityEffect::OpenConversation), process_effect(CapacityEffect::CloseProcess));
+    let (worktree, home) = (process_effect(CapacityEffect::AddWorktree), process_effect(CapacityEffect::MaterializeHome));
+    let (no_home, no_worktree) = (process_effect(CapacityEffect::RemoveHome), process_effect(CapacityEffect::RemoveWorktree));
+    assert(open && close && !worktree && !home && !no_home && !no_worktree); // checks restart_process_effect_rule with restart_dispatch_record_client::only_an_open_and_a_close_are_process_effects in restart_dispatch_record::only_an_open_and_a_close_leave_the_receipts
+}
+
+fn every_receipt_of_another_effect_stays() {
+    let effects = [CapacityEffect::OpenConversation, CapacityEffect::AddWorktree, CapacityEffect::CloseProcess, CapacityEffect::MaterializeHome, CapacityEffect::RemoveHome, CapacityEffect::RemoveWorktree];
+    let kept = kept_receipts(&effects);
+    assert(effects@[0] is OpenConversation && effects@[1] is AddWorktree && effects@[2] is CloseProcess && effects@[3] is MaterializeHome && effects@[4] is RemoveHome && effects@[5] is RemoveWorktree);
+    assert(keeps_receipt(kept@, 1) && keeps_receipt(kept@, 3) && keeps_receipt(kept@, 4) && keeps_receipt(kept@, 5)); // checks restart_kept_receipts_rule with restart_dispatch_record_client::every_receipt_of_another_effect_stays in restart_dispatch_record::every_receipt_of_another_effect_stays_in_its_order
+    let ghost first = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 1;
+    let ghost second = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 3;
+    let ghost third = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 4;
+    let ghost fourth = choose |place: int| 0 <= place < kept@.len() && #[trigger] kept@[place] as int == 5;
+    proof {
+        if first > 0 {
+            assert(kept@[0] < kept@[first] && restart_process_effect_rule(effects@[kept@[0] as int], false));
+        }
+        if second > 1 {
+            assert(kept@[first] < kept@[1] && kept@[1] < kept@[second] && restart_process_effect_rule(effects@[kept@[1] as int], false));
+        }
+        if third > 2 {
+            assert(kept@[second] < kept@[2] && kept@[2] < kept@[third]);
+        }
+        if fourth > 3 {
+            assert(kept@[third] < kept@[3] && kept@[3] < kept@[fourth]);
+        }
+        if kept@.len() > 4 {
+            assert(kept@[fourth] < kept@[4]);
+        }
+    }
+    assert(kept@ =~= seq![1usize, 3usize, 4usize, 5usize]);
 }
 
 fn a_missing_publication_proves_nothing() {

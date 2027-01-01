@@ -41,7 +41,7 @@ const TIME: Timestamp = Timestamp {
     time: 90,
     increment: 4,
 };
-const RECEIPTS: ReceiptReaders = ReceiptReaders {
+pub(super) const RECEIPTS: ReceiptReaders = ReceiptReaders {
     settled: |_| Ok(None),
     proves: |_, _| true,
 };
@@ -386,7 +386,7 @@ fn a_restart_is_published_under_its_operation() {
 }
 
 /// The receipt of an admission, and the Agent after it.
-fn repeated() -> (
+pub(super) fn repeated() -> (
     OperationClaim,
     Document,
     ControlSnapshot,
@@ -530,6 +530,28 @@ async fn a_replaced_restart_stores_no_acceptance() {
 type Answer =
     Result<(AgentRestartAcceptance, Option<layer2_core::SandboxId>), AgentControlStoreError>;
 
+/// The stored rows of an Agent and its parents.
+pub(super) fn lineage(stored: &ControlSnapshot) -> [(&'static str, Document); 4] {
+    let record = |row: &Document, record: Bson| {
+        let mut row = row.clone();
+        row.insert("record", record);
+        row
+    };
+    let (agent, sandbox) = (&stored.agent, &stored.sandbox);
+    [
+        (
+            "agents",
+            record(&stored.row, serialize_to_bson(agent).unwrap()),
+        ),
+        ("worktrees", worktree_document(&stored.worktree).unwrap()),
+        ("workspaces", workspace_document(&stored.workspace).unwrap()),
+        (
+            "sandboxes",
+            record(&doc! {}, serialize_to_bson(sandbox).unwrap()),
+        ),
+    ]
+}
+
 /// Look for an admission after a commit without an answer.
 async fn looked_up(
     receipt: Option<Document>,
@@ -538,32 +560,15 @@ async fn looked_up(
 ) -> (Answer, Vec<Document>) {
     let (_, _, stored, _) = repeated();
     let request = owner_stop().request;
-    let record = |record: Bson| doc! {"record": record};
-    let mut agent = stored.row.clone();
-    agent.insert("record", serialize_to_bson(&stored.agent).unwrap());
-    let rows = [
-        ("agents", Some(agent)),
-        (
-            "worktrees",
-            Some(worktree_document(&stored.worktree).unwrap()),
-        ),
-        (
-            "workspaces",
-            Some(workspace_document(&stored.workspace).unwrap()),
-        ),
-        (
-            "sandboxes",
-            Some(record(serialize_to_bson(&stored.sandbox).unwrap())),
-        ),
-    ];
+    let rows = lineage(&stored);
     let peer = Peer::start(move |command| {
         let name = command.get_str("find").ok()?;
         if failed == Some(name) {
             return Some(doc! {"ok": 0, "code": 13, "errmsg": "no read"});
         }
         let row = rows.iter().find(|(parent, _)| *parent == name);
-        let row = row.map_or(&receipt, |(_, row)| row);
-        found(command, row.clone().into_iter().collect())
+        let row = row.map(|(_, row)| row).or(receipt.as_ref());
+        found(command, row.into_iter().cloned().collect())
     })
     .await;
     let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());

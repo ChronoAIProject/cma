@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_readback/rules.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules.rs
-@@ -122,3 +122,3 @@
+@@ -131,3 +131,3 @@
      match named {
 -        Some(Ok(same)) => Ok(skills_kept(Some(same))),
 +        Some(Ok(_)) => Ok(skills_kept(None)),

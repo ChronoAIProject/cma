@@ -1,5 +1,5 @@
 use cma_core_store::agent_control_receipt::{
-    read_control_receipts, receipt_belongs_to_agent, ControlOperation, ControlReceipt,
+    read_control_receipts, receipts_belong_to_agent, ControlOperation, ControlReceipt,
     ControlRequest, DELETE_RECEIPT_FIELD, STOP_RECEIPT_FIELD,
 };
 use layer2_core::sandbox::{
@@ -239,7 +239,7 @@ fn a_receipt_belongs_to_one_agent() {
             .unwrap()
     };
     let stored: ControlReceipt = receipt(&row);
-    assert!(receipt_belongs_to_agent(&stored, &agent));
+    assert!(receipts_belong_to_agent(Some(&stored), None, &agent));
     let foreign: [fn(&mut Agent); 6] = [
         |agent| agent.id.0 = "agt_other".into(),
         |agent| agent.worktree_id.0 = "wkt_other".into(),
@@ -251,12 +251,58 @@ fn a_receipt_belongs_to_one_agent() {
     for change in foreign {
         let mut other = agent.clone();
         change(&mut other);
-        assert!(!receipt_belongs_to_agent(&stored, &other));
+        assert!(!receipts_belong_to_agent(Some(&stored), None, &other));
+        assert!(!receipts_belong_to_agent(None, Some(&stored), &other));
         assert_eq!(
             read(&row, &other),
             Err("stored agent control receipt does not match its agent".to_owned())
         );
     }
+}
+
+#[test]
+fn every_stored_receipt_names_the_agent() {
+    let (stopped, agent, row) = deleting();
+    let receipts = read_control_receipts(&row, &agent, |_, _| Ok(()))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let (stop, delete) = (receipts.stop.as_ref(), receipts.delete.as_ref());
+    assert!(receipts_belong_to_agent(None, None, &agent));
+    assert!(receipts_belong_to_agent(stop, delete, &agent));
+    // The Delete is later than the stopped Agent, the Stop is not.
+    assert!(receipts_belong_to_agent(stop, None, &stopped));
+    assert!(!receipts_belong_to_agent(stop, delete, &stopped));
+    assert!(!receipts_belong_to_agent(delete, stop, &stopped));
+    for field in [STOP_RECEIPT_FIELD, DELETE_RECEIPT_FIELD] {
+        let mut foreign = row.clone();
+        foreign
+            .get_document_mut(field)
+            .and_then(|receipt| receipt.get_document_mut("request"))
+            .and_then(|request| request.get_document_mut("request"))
+            .and_then(|request| request.get_document_mut("target"))
+            .unwrap()
+            .insert("owner", "other");
+        assert_eq!(
+            read(&foreign, &agent),
+            Err("stored agent control receipt does not match its agent".to_owned()),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn every_stored_receipt_follows_the_workflow() {
+    let (_, agent, row) = deleting();
+    assert_eq!(read(&row, &agent), Ok((true, true)));
+    let refused =
+        Err("stored agent control receipt disagrees with the current workflow".to_owned());
+    // Only the Stop names another reason.
+    let mut other = agent.clone();
+    other.stop_reason = Some(AgentStopReason::Operator);
+    assert_eq!(read(&row, &other), refused);
+    // Only the Delete has not begun.
+    let mut other = agent;
+    other.status = AgentStatus::Stopped;
+    assert_eq!(read(&row, &other), refused);
 }
 
 #[test]
@@ -299,22 +345,6 @@ fn an_operation_is_recorded_once() {
     let receipts = read_control_receipts(&only_stop, &stopping, |_, _| Ok(()))
         .unwrap_or_else(|error| panic!("{error:?}"));
     assert!(!delete.was_recorded(&receipts, &agent));
-}
-
-#[test]
-fn a_teardown_moves_only_a_delete() {
-    let agent = super::retained_decisions::agent();
-    let stop = operation(stop_of(&agent, AgentStopReason::Owner), "a");
-    let kept = stop.delete_after_restart_teardown(9);
-    assert_eq!(kept.request.target(), stop.request.target());
-
-    let delete = operation(delete_of(&agent), "b");
-    let moved = delete.delete_after_restart_teardown(9);
-    assert_eq!(moved.id(), delete.id());
-    let mut expected = delete.request.target().clone();
-    expected.expected_status = AgentStatus::Stopped;
-    expected.expected_revision = 9;
-    assert_eq!(moved.request.target(), &expected);
 }
 
 #[test]

@@ -93,10 +93,19 @@ pub fn receipt_answers(
     receipt_named(stored, claimed) && same_agent && still_serving(status, opened)
 }
 
-// Rule — The publication has recorded where the conversation was opened, attached it, and removed the request.
-#[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures ready_settled_rule(provenance, attached, leftover, settled)))]
-pub fn open_settled(provenance: bool, attached: bool, leftover: bool) -> bool {
-    provenance && attached && !leftover
+/// What the row still holds of the request to open. A field that holds null is still there.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct OpenRequest {
+    pub provenance: bool,
+    pub payload: bool,
+    pub skills: bool,
+}
+
+// Rule — The publication has recorded where the conversation was opened, attached it, and removed the provenance, the payload and the skills of the request.
+#[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures ready_settled_rule(provenance, attached, left, settled)))]
+pub fn open_settled(provenance: bool, attached: bool, left: OpenRequest) -> bool {
+    provenance && attached && !left.provenance && !left.payload && !left.skills
 }
 
 // Rule — Skills that a receipt names are still those of the Agent. An older receipt names none.
@@ -109,14 +118,14 @@ pub fn skills_kept(named: Option<bool>) -> bool {
 }
 
 // Rule — A publication stands only when it is settled and its receipt still names the skills of the Agent. A receipt that cannot be compared matters only for a settled publication.
-#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures ready_publication_rule(provenance, attached, leftover, named, kept)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures ready_publication_rule(provenance, attached, left, named, kept)))]
 pub fn publication_kept<E>(
     provenance: bool,
     attached: bool,
-    leftover: bool,
+    left: OpenRequest,
     named: Option<Result<bool, E>>,
 ) -> Result<bool, E> {
-    if !open_settled(provenance, attached, leftover) {
+    if !open_settled(provenance, attached, left) {
         return Ok(false);
     }
     match named {

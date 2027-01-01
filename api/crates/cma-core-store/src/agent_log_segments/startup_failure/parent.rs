@@ -42,9 +42,6 @@ use rules::{
     FailedParent, Place, WaitingAgent,
 };
 
-/// Fields that name a receiver or a runtime of the Agent.
-const ATTACHMENTS: [&str; 2] = ["startup_receiver_epoch", "runtime_attachment"];
-
 /// The Agent of a failed Create, as this transaction read it.
 struct Bootstrap<'a> {
     parent: &'a Sandbox,
@@ -172,12 +169,12 @@ pub async fn fail_bootstrap<A: Sync, P: ReadPort>(
         },
     };
     let first = current.conversation.first_message.as_ref();
+    let names = |key: &str| row.get(key).is_some_and(|value| *value != Bson::Null);
     let agent_row = AgentRow {
         status: current.status,
         never_opened: no_open_record(&row, &current),
-        attached: ATTACHMENTS
-            .iter()
-            .any(|key| row.get(*key).is_some_and(|value| *value != Bson::Null)),
+        receiver: names("startup_receiver_epoch"),
+        runtime: names("runtime_attachment"),
         stop_requested: current.requested_stop_reason.is_some(),
         work_leased: current.work.lease.is_some(),
         operating: current.operation_lease().is_some(),

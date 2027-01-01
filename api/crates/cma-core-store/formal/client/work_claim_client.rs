@@ -47,6 +47,14 @@ fn a_startup_is_not_claimed_as_work() {
     assert(startup && !turn && !none); // checks work_startup_row_rule with work_claim_client::a_startup_is_not_claimed_as_work in work_claim::a_startup_is_not_claimed_as_work
 }
 
+fn only_an_active_park_holds_its_work() {
+    let parked = park_holds(true, true);
+    let ended = park_holds(true, false);
+    let unnamed = park_holds(false, true);
+    let free = park_holds(false, false);
+    assert(parked && !ended && !unnamed && !free); // checks work_parked_rule with work_claim_client::only_an_active_park_holds_its_work in work_claim::only_an_active_park_holds_its_work
+}
+
 fn a_retired_adoption_is_read_again() {
     let again = read_again(true, true);
     let kept = read_again(false, true);

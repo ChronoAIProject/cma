@@ -45,7 +45,7 @@ use crate::{
 pub mod rules;
 use rules::{
     claim_repeated, command_kept, entries_reached, event_named, publication_kept, receipt_answers,
-    source_head, worktree_kept, ReadyClaim, ReadyReceipt, RepeatedClaim, StoredHead,
+    source_head, worktree_kept, OpenRequest, ReadyClaim, ReadyReceipt, RepeatedClaim, StoredHead,
 };
 
 /// Read the first command that an Agent was admitted with.
@@ -167,17 +167,16 @@ impl CoreStore {
         let attachment =
             startup_attachment(claim, proof, &provenance).map_err(GuardedWriteError::Invalid)?;
         let attached = row.get_document("runtime_attachment").ok() == Some(&attachment);
-        let request = [
-            "startup_open_provenance",
-            "startup_open_payload",
-            RESOLVED_SKILLS,
-        ];
-        let leftover = request.iter().any(|field| row.contains_key(field));
+        let left = OpenRequest {
+            provenance: row.contains_key("startup_open_provenance"),
+            payload: row.contains_key("startup_open_payload"),
+            skills: row.contains_key(RESOLVED_SKILLS),
+        };
         let provenance = repeats(receipt, "open_provenance", &provenance)?;
         let named = receipt.contains_key("resolved_skills");
         let skills = &current.work.resolved_skills;
         let named = named.then(|| repeats(receipt, "resolved_skills", skills));
-        if !publication_kept(provenance, attached, leftover, named)? {
+        if !publication_kept(provenance, attached, left, named)? {
             return Ok(false);
         }
         if !worktree_stands(&parents, claim, proof, receipt)? {

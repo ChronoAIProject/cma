@@ -134,15 +134,22 @@ const PUBLICATION_STEPS: PublicationSteps<MongoSandboxStore, DurableAgentControl
                 previous_revision,
             ))
         },
-        settle_first_message: |store, (current, logs), session| {
-            Box::pin(
-                super::agent_commands::reconcile::settle_interrupted_first_message(
-                    store, current, logs, session,
-                ),
-            )
-        },
+        settle_first_message,
         append_event: APPEND_EVENT,
     };
+
+/// Settle the command of a first message that one of these entries ends.
+// formal: no decision — Supply the command ledger of this store.
+pub(super) fn settle_first_message<'a>(
+    store: &'a MongoSandboxStore,
+    (current, logs): (&'a Agent, &'a [AgentLogEntry]),
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), super::agent_commands::ApplyError>> {
+    use super::agent_commands::reconcile::settle_interrupted_first_message;
+    Box::pin(settle_interrupted_first_message(
+        store, current, logs, session,
+    ))
+}
 
 /// Write the owner row of the published Agent.
 // formal: blocked — Keep the category and the payload of a refused owner. | Two error types with a MongoDB driver payload | Core Store proves agent_worker_transaction::publication_apply::rules::publication_check and its order. Only the category is carried over here. | store::agent_worker_transaction::skill_result_test_support

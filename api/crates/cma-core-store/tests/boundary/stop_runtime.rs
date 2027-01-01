@@ -17,6 +17,7 @@ use cma_core_store::{
         carry::{carry_owner_stop_closure, ClosureReaders, ReviveClosureEvidence},
         historical_relay_binding, qualify_restart_runtime,
         repair::restore_rollback_closure,
+        rules::{revive_step, ReviveStep},
         FIELD, PAUSE_PROOF,
     },
     sandbox_storage::event_records::event_document,
@@ -695,6 +696,31 @@ async fn a_repair_follows_the_revives_back_to_the_stop() {
         "no earlier closure"
     );
     assert_eq!(peer.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_repair_takes_the_time_of_the_earliest_revive() {
+    use ReviveStep::{Continue, Refuse, UseThisTime};
+    for (index, revived, at, step) in [
+        (0, true, PRESENT, Continue),
+        (1, true, BOUND, Continue),
+        (2, true, STARTED, UseThisTime),
+        (0, true, BOUND, Refuse),
+        (1, true, PRESENT, Refuse),
+        (2, false, STARTED, Refuse),
+    ] {
+        let found = revive_step((index, 3), revived, at, PRESENT, BOUND);
+        assert_eq!(found, step, "event {index} at {at}");
+    }
+    // The Stop ended after the earliest Revive and before both others.
+    let case = revived_twice();
+    let parent = committed(&case.paused, &case.revived);
+    let peer = holding(parent, revives()).await;
+    let (answer, row) = repair(&peer, &case).await;
+    assert!(answer.unwrap());
+    let closure = row.get_document(FIELD).unwrap();
+    let binding = closure.get_document("stop_binding").unwrap();
+    assert_eq!(binding.get_str("bound_at").unwrap(), STARTED);
 }
 
 #[tokio::test]

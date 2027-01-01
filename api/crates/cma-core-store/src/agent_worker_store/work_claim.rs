@@ -24,8 +24,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    claim_end, claimable, next_revision, read_again, retry_held, retry_placed, retry_placement,
-    starts, work_held, ClaimEnd,
+    claim_end, claimable, next_revision, park_holds, read_again, retry_held, retry_placed,
+    retry_placement, starts, work_held, ClaimEnd,
 };
 
 /// Whether a hint of the application holds this claim back.
@@ -107,7 +107,7 @@ pub fn retried_startup(
 
 impl CoreStore {
     /// Claim the due skill work of one Agent. A write that lost its race reads the Agent again.
-    // formal: core — Claim only a ready Agent whose skill is due and that nothing else holds. Also decided by agent_worker_store::work_claim::rules::starts, agent_worker_store::work_claim::rules::read_again, agent_worker_store::work_claim::rules::work_held, agent_failure_pacing::rules::paced_ready, agent_worker_store::work_claim::rules::next_revision, agent_worker_store::work_claim::rules::claim_end. | MongoDB and the Layer 2 Agent | Read the row, its park, its adoption, the hint, the owner and the pacing in this order, then write. | agent_worker_store::work_claim::rules::claimable
+    // formal: core — Claim only a ready Agent whose skill is due and that nothing else holds. Also decided by agent_worker_store::work_claim::rules::starts, agent_worker_store::work_claim::rules::park_holds, agent_worker_store::work_claim::rules::read_again, agent_worker_store::work_claim::rules::work_held, agent_failure_pacing::rules::paced_ready, agent_worker_store::work_claim::rules::next_revision, agent_worker_store::work_claim::rules::claim_end. | MongoDB and the Layer 2 Agent | Read the row, its park, its adoption, the hint, the owner and the pacing in this order, then write. | agent_worker_store::work_claim::rules::claimable
     pub async fn claim_work<S>(
         &self,
         (store, steps): (&S, &WorkClaimSteps<S>),
@@ -130,7 +130,13 @@ impl CoreStore {
             if starts(stored_operation(&row)) {
                 return Ok(None);
             }
-            if has_marker(&row) && self.inspection_parked(steps.parking, id).await? {
+            let named = has_marker(&row);
+            let active = if named {
+                self.inspection_parked(steps.parking, id).await?
+            } else {
+                false
+            };
+            if park_holds(named, active) {
                 return Ok(None);
             }
             let mut agent = read_agent(&row)?;

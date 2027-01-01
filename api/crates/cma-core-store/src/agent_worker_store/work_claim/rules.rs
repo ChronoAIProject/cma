@@ -51,6 +51,12 @@ pub fn starts(operation: Option<&str>) -> bool {
     }
 }
 
+// Rule — Work is parked only when its row names a park and that park is still active.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures work_parked_rule(named, active, holds)))]
+pub fn park_holds(named: bool, active: bool) -> bool {
+    named && active
+}
+
 // Rule — After an expired adoption was retired, the row is read again while adoption is in use.
 #[cfg_attr(verus_keep_ghost, verus_spec(again => ensures work_retired_adoption_rule(retired, adoption, again)))]
 pub fn read_again(retired: bool, adoption: bool) -> bool {

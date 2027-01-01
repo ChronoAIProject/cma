@@ -14,4 +14,8 @@ pub open spec fn proved_history_rule(valid: Option<bool>, proved: bool) -> bool 
     proved <==> valid == Some(true)
 }
 
+pub open spec fn control_interruption_rule(entries: &[CapacityLog<'_>], interrupts: bool) -> bool {
+    interrupts <==> exists |i: int| 0 <= i < entries@.len() && (#[trigger] entries@[i]) is TurnInterrupted
+}
+
 }

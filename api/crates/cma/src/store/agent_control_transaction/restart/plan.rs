@@ -1,18 +1,11 @@
 use super::*;
 use crate::store::agent_control_attempt::{Stage, FENCE_EFFECT};
-use crate::store::{agent_control_receipt::stop_parts, agent_log_segments::capture};
+use cma_core_store::agent_control_transaction::restart_pin::{self, RestartPin};
 #[cfg(test)]
 use cma_core_store::agent_control_transaction::restart_plan::retained_stream;
-use cma_core_store::agent_control_transaction::{
-    restart_pin::{self, RestartPin},
-    restart_plan::{
-        interrupted_places, interrupted_turn, plan_transition, qualify_source, RestartPlan,
-    },
-};
 pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
     PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
 };
-use layer2_core::sandbox::AgentLogEntry;
 use layer3_adapter::wire::v4::RestartAgentRequest;
 use layer3_adapter::AgentOpenRequest;
 
@@ -38,49 +31,6 @@ impl MongoSandboxStore {
             .await?;
         restart_pin::finish(self.core(), completion).await
     }
-}
-
-/// Plan the Restart after reading the log entries that end an open first message.
-pub(super) async fn plan(
-    store: &MongoSandboxStore,
-    current: &ControlSnapshot,
-    request: &AgentRestartRequest,
-    scope: &mut TransactionScope<'_>,
-) -> Result<RestartPlan, ApplyError> {
-    let agent = &current.agent;
-    let source = qualify_source(current, request, stop_parts).map_err(ApplyError::Domain)?;
-    let interrupted = match interrupted_places(agent).map_err(ApplyError::Domain)? {
-        Some(places) => {
-            let captured = capture::capture_transaction(store.logs(), agent, scope)
-                .await
-                .map_err(log_error)?;
-            let entries = capture::points_transaction(store.logs(), &captured, &places, scope)
-                .await
-                .map_err(log_error)?;
-            let [turn, ..] = places;
-            Some(interrupted_turn(agent, turn, &entries).map_err(ApplyError::Domain)?)
-        }
-        None => None,
-    };
-    plan_transition(current, request, source, interrupted).map_err(ApplyError::Domain)
-}
-
-pub(super) async fn settle_historical_first_message(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    logs: &[AgentLogEntry],
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    crate::store::agent_commands::reconcile::settle_interrupted_first_message(
-        store, current, logs, session,
-    )
-    .await
-    .map_err(|error| match error {
-        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
-        crate::store::agent_commands::ApplyError::Domain(_) => {
-            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
-        }
-    })
 }
 
 #[cfg(test)]

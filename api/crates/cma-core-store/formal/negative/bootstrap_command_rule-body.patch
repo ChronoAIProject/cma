@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/parent/rules.rs
 +++ b/src/agent_log_segments/startup_failure/parent/rules.rs
-@@ -189,3 +189,3 @@
+@@ -192,3 +192,3 @@
  pub fn command_fits(recorded: bool, pending: bool, message: bool) -> bool {
 -    recorded == pending && pending == message
 +    recorded == pending

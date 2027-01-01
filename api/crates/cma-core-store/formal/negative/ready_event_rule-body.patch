@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_readback/rules.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules.rs
-@@ -113,3 +113,3 @@
+@@ -152,3 +152,3 @@
  pub fn event_named(sandbox: &str, expected: &str, kind: bool) -> bool {
 -    sandbox == expected && kind
 +    kind

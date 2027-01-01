@@ -1018,6 +1018,8 @@ mod restart_dispatch_record_client;
 mod restart_pin_client;
 mod restart_plan_client;
 mod restart_admission_client;
+mod restart_attempt_client;
+mod inherited_answers_client;
 mod receiver_pause_client;
 mod stop_runtime_client;
 mod restart_ready_client;

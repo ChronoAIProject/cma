@@ -1,4 +1,4 @@
-//! Decide whether a stored Restart, its recorded Open and its teardown request belong to one Agent.
+//! Decide whether a stored Restart and its recorded Open belong to one Agent.
 use cma_sandbox_domain::status::AgentStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -7,7 +7,6 @@ include!("rules_spec.rs");
 
 use crate::{
     agent_control_lineage::rules::stored_text,
-    agent_control_receipt::rules::{receipt_subject_matches, ControlSubject},
     agent_restart_predecessor::rules::{AcceptedRestart, LaterRuntime},
 };
 
@@ -49,19 +48,6 @@ pub enum AuthorityStanding {
     Invalid,
     Stale,
     Current,
-}
-
-/// The stored request that ends a Restart.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct TeardownRequest<'a> {
-    pub subject: ControlSubject<'a>,
-    pub status: AgentStatus,
-    pub expected: u64,
-    pub revision: i64,
-    /// The reason of a Stop. A Delete names none.
-    pub reason: Option<&'a str>,
-    pub restart: &'a str,
 }
 
 // Rule — A boot ID has 32 lowercase hexadecimal digits.
@@ -194,42 +180,4 @@ pub fn restart_ledger<F: FnOnce() -> bool>(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_running_rule(status, requested, result)))]
 pub fn restart_running(status: AgentStatus, requested: Option<&str>) -> bool {
     matches!(status, AgentStatus::Restarting) && requested.is_none()
-}
-
-// Rule — A stored teardown is read only for a restarting Agent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures teardown_present_rule(status, stored, result)))]
-pub fn teardown_present<V>(status: AgentStatus, stored: Option<V>) -> Option<V> {
-    if matches!(status, AgentStatus::Restarting) {
-        stored
-    } else {
-        None
-    }
-}
-
-// Rule — A teardown belongs to this Restart only when it was asked of the restarting Agent after the acceptance, scheduled at the next revision, with the same consumed Stop and the same reason; a Delete stops for the owner.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires same_predecessor.requires(()),
-        crate::rules::answers_once(same_predecessor),
-    ensures teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, result),
-))]
-pub fn teardown_requested<F: FnOnce() -> bool>(
-    request: &TeardownRequest<'_>,
-    agent: &ControlSubject<'_>,
-    revision: u64,
-    reason: Option<&str>,
-    accepted: &AcceptedRestart<'_>,
-    same_predecessor: F,
-) -> bool {
-    let asked = match request.reason {
-        Some(reason) => reason,
-        None => "owner",
-    };
-    receipt_subject_matches(&request.subject, agent, request.revision, revision)
-        && matches!(request.status, AgentStatus::Restarting)
-        && request.expected >= accepted.revision
-        && request.revision > 0
-        && request.revision as u64 - 1 == request.expected
-        && stored_text(reason, asked)
-        && request.restart == accepted.operation
-        && same_predecessor()
 }

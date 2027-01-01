@@ -312,6 +312,13 @@ async fn a_parked_agent_is_not_claimed() {
     assert_eq!(read(&sent), ["agents"]);
 }
 
+#[test]
+fn only_an_active_park_holds_its_work() {
+    for (named, active) in [(true, true), (true, false), (false, true), (false, false)] {
+        assert_eq!(park_holds(named, active), named && active);
+    }
+}
+
 #[tokio::test]
 async fn a_retired_adoption_is_read_again() {
     for (retired, adoption) in [(true, true), (true, false), (false, true), (false, false)] {

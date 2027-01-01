@@ -17,7 +17,6 @@ use cma_core_store::{
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError, Agent};
 
 pub(super) use cma_core_store::agent_control_transaction::restart_rollback::preserve_closed_stop;
-pub(in crate::store) use cma_core_store::agent_restart_work::TEARDOWN_FIELD as TEARDOWN;
 
 const ROLLBACK_STEPS: RollbackSteps<MongoSandboxStore> = RollbackSteps {
     readers: READERS,

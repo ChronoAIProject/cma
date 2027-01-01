@@ -1,6 +1,6 @@
 --- a/src/agent_stop_runtime/rules_spec.rs
 +++ b/src/agent_stop_runtime/rules_spec.rs
-@@ -161,3 +161,3 @@
+@@ -171,3 +171,3 @@
  pub open spec fn stop_runtime_slot_rule(agent: &ClosedAgent<'_>, reopened: bool, kept: bool) -> bool {
 -    kept <==> closed_by_owner(agent) && !reopened
 +    kept ==> closed_by_owner(agent) && !reopened

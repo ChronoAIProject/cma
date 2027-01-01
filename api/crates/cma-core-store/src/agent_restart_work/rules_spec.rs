@@ -74,26 +74,4 @@ pub open spec fn restart_running_rule(status: AgentStatus, requested: Option<&st
     result <==> status is Restarting && requested is None
 }
 
-pub open spec fn teardown_present_rule<V>(status: AgentStatus, stored: Option<V>, result: Option<V>) -> bool {
-    result == (if status is Restarting { stored } else { None })
-}
-
-#[verifier::prophetic]
-pub open spec fn teardown_requested_rule<F: FnOnce() -> bool>(
-    request: &TeardownRequest<'_>, agent: &ControlSubject<'_>, revision: u64, reason: Option<&str>, accepted: &AcceptedRestart<'_>,
-    same_predecessor: F, result: bool,
-) -> bool {
-    let asked = {
-        &&& crate::agent_control_receipt::rules::receipt_subject_rule(&request.subject, agent, request.revision, revision, true)
-        &&& request.status is Restarting
-        &&& accepted.revision <= request.expected && request.expected + 1 == request.revision
-        &&& match request.reason {
-            Some(asked) => crate::agent_control_lineage::rules::lineage_text_rule(reason, asked, true),
-            None => crate::agent_control_lineage::rules::lineage_text_rule(reason, "owner", true),
-        }
-        &&& request.restart@ == accepted.operation@
-    };
-    if asked { same_predecessor.ensures((), result) } else { !result }
-}
-
 }

@@ -1,7 +1,7 @@
 --- a/src/agent_worker_transaction/title_history/rules_spec.rs
 +++ b/src/agent_worker_transaction/title_history/rules_spec.rs
 @@ -11,3 +11,3 @@
- pub open spec fn title_history_entry_rule(span: TitleSpan, now: TitledAgent<'_>, owner: &str, entry: LoggedTitle<'_>, result: bool) -> bool {
--    result == (entry.seq <= span.after || {
-+    result ==> (entry.seq <= span.after || {
+ pub open spec fn title_history_entry_rule(before: bool, span: TitleSpan, now: TitledAgent<'_>, owner: &str, entry: LoggedTitle<'_>, result: bool) -> bool {
+-    result == (before && (entry.seq <= span.after || {
++    result == (before && (entry.seq != span.after + 1 || {
          &&& entry.agent@ == now.agent@

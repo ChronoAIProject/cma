@@ -205,6 +205,18 @@ fn each_event_since_the_stop_is_a_revive() {
     assert(latest && before && older && !moved && !swapped && !restored && !failed); // checks stop_runtime_event_rule with stop_runtime_client::each_event_since_the_stop_is_a_revive in stop_runtime::a_repair_follows_the_revives_back_to_the_stop
 }
 
+fn the_earliest_revive_gives_the_time_of_the_stop() {
+    proof { reveal_strlit("present"); reveal_strlit("replaced"); reveal_strlit("first"); }
+    assert("present"@.len() != "replaced"@.len());
+    let latest = revive_step((0, 3), true, "present", "present", "replaced");
+    let before = revive_step((1, 3), true, "replaced", "present", "replaced");
+    let earliest = revive_step((2, 3), true, "first", "present", "replaced");
+    let invalid = revive_step((1, 3), true, "present", "present", "replaced");
+    let failed = revive_step((2, 3), false, "first", "present", "replaced");
+    let only = revive_step((0, 1), true, "present", "present", "replaced");
+    assert(latest is Continue && before is Continue && earliest is UseThisTime && invalid is Refuse && failed is Refuse && only is UseThisTime); // checks stop_runtime_position_rule with stop_runtime_client::the_earliest_revive_gives_the_time_of_the_stop in stop_runtime::a_repair_takes_the_time_of_the_earliest_revive
+}
+
 fn a_revive_carries_closures_only_after_its_own_pause() {
     proof { reveal_strlit("home"); reveal_strlit("first"); reveal_strlit("later"); }
     let (digest, short): (&[u8], &[u8]) = (&[b'a'; 64], &[b'a'; 63]);

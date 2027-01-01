@@ -98,6 +98,32 @@ pub open spec fn command_exact_mirror_result<'a, T, F: Fn(&'a T, &'a T) -> bool>
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn mirrored_field_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    field: MirroredField<'a, T>, projected: &str, equal: F, agrees: bool,
+) -> bool {
+    if field.name@ == "record"@ {
+        agrees
+    } else if field.name@ == "status"@ {
+        command_status_mirror_result(field.text, projected, agrees)
+    } else {
+        command_exact_mirror_result(Some(field.expected), field.stored, equal, agrees)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn command_mirrors_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    event: (Option<&'a T>, Option<&'a T>), fields: &[MirroredField<'a, T>], projected: &str, equal: F, agree: bool,
+) -> bool {
+    if agree {
+        command_exact_mirror_result(event.0, event.1, equal, true)
+            && forall |i: int| 0 <= i < fields@.len() ==> mirrored_field_answer(#[trigger] fields@[i], projected, equal, true)
+    } else {
+        command_exact_mirror_result(event.0, event.1, equal, false)
+            || exists |i: int| 0 <= i < fields@.len() && mirrored_field_answer(#[trigger] fields@[i], projected, equal, false)
+    }
+}
+
 pub open spec fn command_status_write_result(status: &str, result: [CommandStatusWrite<'_>; 2]) -> bool {
     &&& result@[0] matches CommandStatusWrite::Outer { field, status: supplied }
         && field@ == "status"@ && supplied@ == status@
@@ -110,6 +136,13 @@ pub open spec fn reconcile_agent_id_result(id: &str, result: Option<&str>) -> bo
         Some(bound) => bound@ == id@ && id@.len() > 0,
         None => id@.len() == 0,
     }
+}
+
+/// The shard of this Sandbox has one answer.
+#[verifier::prophetic]
+pub open spec fn one_shard_answer<'a, F: Fn(&'a str) -> u16>(shard_for: F, id: &'a str) -> bool {
+    forall |one: u16, other: u16| #[trigger] shard_for.ensures((id,), one) && #[trigger] shard_for.ensures((id,), other)
+        ==> one == other
 }
 
 #[verifier::prophetic]

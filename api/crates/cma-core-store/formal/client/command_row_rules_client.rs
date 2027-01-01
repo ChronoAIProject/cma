@@ -107,6 +107,23 @@ verus! {
         assert(empty && !missing); // checks command_exact_mirror_result with command_row_rules_client::exact_mirror in command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event
     }
 
+    fn every_mirror(last: i32) {
+        proof { reveal_strlit("record"); reveal_strlit("status"); reveal_strlit("revision"); reveal_strlit("queued"); reveal_strlit("running"); }
+        let (five, six) = (5, 6);
+        let fields: &[MirroredField<'_, i32>] = &[
+            MirroredField { name: "record", expected: &five, text: None, stored: Some(&six) },
+            MirroredField { name: "status", expected: &five, text: Some("queued"), stored: Some(&six) },
+            MirroredField { name: "revision", expected: &five, text: None, stored: Some(&last) },
+        ];
+        let absent: &[MirroredField<'_, i32>] = &[MirroredField { name: "revision", expected: &five, text: None, stored: None }];
+        let agree = command_mirrors_agree((Some(&five), Some(&five)), fields, "queued", same_number);
+        let event = command_mirrors_agree((Some(&five), None), fields, "queued", same_number);
+        let status = command_mirrors_agree((None, None), fields, "running", same_number);
+        let missing = command_mirrors_agree((None, None), absent, "queued", same_number);
+        assert(fields@[1].name@ == "status"@ && fields@[2].name@ == "revision"@ && absent@[0].name@ == "revision"@);
+        assert(agree == (last == 5) && !event && !status && !missing); // checks command_mirrors_result with command_row_rules_client::every_mirror in command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event
+    }
+
     fn writes(status: &str) {
         let writes = command_status_writes(status);
         assert((writes@[0] matches CommandStatusWrite::Outer { field, status: retained } && field@ == "status"@ && retained@ == status@) && (writes@[1] matches CommandStatusWrite::Nested { record, field, status: retained } && record@ == "record"@ && field@ == "status"@ && retained@ == status@)); // checks command_status_write_result with command_row_rules_client::writes in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
@@ -157,5 +174,50 @@ verus! {
     fn claimable_status_list() {
         let statuses = claimable_statuses();
         assert(statuses@[0]@ == "queued"@ && statuses@[1]@ == "waiting_action"@); // checks claimable_status_list_rule with command_row_rules_client::claimable_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
+    }
+
+    /// The same inputs have one answer.
+    proof fn command_exact_mirror_matches_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        expected: Option<&'a T>, stored: Option<&'a T>, equal: F, one: bool, other: bool,
+    )
+        requires
+            forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+            (expected is Some && stored is Some) ==> cma_core_store::rules::single_answer(equal, (expected->Some_0, stored->Some_0)),
+            command_exact_mirror_result(expected, stored, equal, one),
+            command_exact_mirror_result(expected, stored, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn command_mirrors_agree_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool + Copy>(
+        event: (Option<&'a T>, Option<&'a T>), fields: &[MirroredField<'a, T>], projected: &str, equal: F, one: bool, other: bool,
+    )
+        requires
+            forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+            (event.0 is Some && event.1 is Some) ==> cma_core_store::rules::single_answer(equal, (event.0->Some_0, event.1->Some_0)),
+            forall |i: int| 0 <= i < fields@.len() && (#[trigger] fields@[i]).stored is Some
+                ==> cma_core_store::rules::single_answer(equal, (fields@[i].expected, fields@[i].stored->Some_0)),
+            command_mirrors_result(event, fields, projected, equal, one),
+            command_mirrors_result(event, fields, projected, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same inputs have one answer.
+    proof fn reconcile_sandbox_identity_has_one_answer<'a, F: Fn(&'a str) -> u16>(
+        outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F, one: Option<&'a str>, other: Option<&'a str>,
+    )
+        requires
+            forall |id: &'a str| shard_for.requires((id,)),
+            outer is Some ==> one_shard_answer(shard_for, outer->Some_0),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, one),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, other),
+        ensures
+            one is Some <==> other is Some,
+            one is Some ==> one->Some_0@ == other->Some_0@,
+    {
     }
 }

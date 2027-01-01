@@ -5,7 +5,9 @@ use cma_sandbox_domain::{
     status::{SandboxStatus, WorkspaceStatus},
 };
 
-use crate::agent_restart_predecessor::rules::times_ordered;
+use crate::{
+    agent_restart_predecessor::rules::times_ordered, agent_worker_capacity::rules::CapacityEffect,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -143,4 +145,50 @@ pub fn publication_proved(found: Option<bool>) -> bool {
         Some(found) => found,
         None => true,
     }
+}
+
+// Rule — Only an Open and a Close are effects on a process. What an Agent adds or removes on disk is not.
+#[cfg_attr(verus_keep_ghost, verus_spec(process => ensures restart_process_effect_rule(effect, process)))]
+pub fn process_effect(effect: CapacityEffect) -> bool {
+    matches!(
+        effect,
+        CapacityEffect::OpenConversation | CapacityEffect::CloseProcess
+    )
+}
+
+/// The places of the receipts that the Agent keeps when its Open is recorded.
+// Rule — Every receipt of another effect stays, once and in its order. Every receipt of an earlier process effect goes.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept =>
+    ensures restart_kept_receipts_rule(effects@, effects@.len() as int, kept@),
+))]
+pub fn kept_receipts(effects: &[CapacityEffect]) -> Vec<usize> {
+    let mut kept = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant at <= effects.len(),
+            restart_kept_receipts_rule(effects@, at as int, kept@),
+        decreases effects.len() - at,
+    ))]
+    while at < effects.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost earlier = kept@; }
+        if !process_effect(effects[at]) {
+            kept.push(at);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |row: int| 0 <= row < at + 1 && restart_process_effect_rule(#[trigger] effects@[row], false)
+                && (row == at as int || keeps_receipt(earlier, row)) implies keeps_receipt(kept@, row) by {
+                if row == at as int {
+                    assert(kept@[kept@.len() - 1] as int == row);
+                } else {
+                    let place = choose |place: int| 0 <= place < earlier.len()
+                        && #[trigger] earlier[place] as int == row;
+                    assert(kept@[place] == earlier[place]);
+                }
+            };
+        }
+        at += 1;
+    }
+    kept
 }

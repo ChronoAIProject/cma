@@ -1,7 +1,7 @@
 --- a/src/agent_worker_transaction/startup_readback/rules.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules.rs
-@@ -86,3 +86,3 @@
- pub fn open_settled(provenance: bool, attached: bool, leftover: bool) -> bool {
--    provenance && attached && !leftover
-+    provenance && attached
+@@ -107,3 +107,3 @@
+ pub fn open_settled(provenance: bool, attached: bool, left: OpenRequest) -> bool {
+-    provenance && attached && !left.provenance && !left.payload && !left.skills
++    provenance && attached && !left.provenance && !left.skills
  }

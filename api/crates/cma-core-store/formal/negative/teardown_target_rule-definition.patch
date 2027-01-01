@@ -1,7 +1,0 @@
---- a/src/agent_control_receipt/rules_spec.rs
-+++ b/src/agent_control_receipt/rules_spec.rs
-@@ -135,3 +135,3 @@
-         ControlKind::Stop => result == expected,
--        ControlKind::Delete => result.0 is Stopped && result.1 == revision,
-+        ControlKind::Delete => result.0 is Stopped,
-     }

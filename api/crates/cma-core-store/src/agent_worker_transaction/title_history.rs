@@ -117,7 +117,8 @@ pub async fn matches<A: Sync, P: ReadPort, E>(
     };
     let mut titles_only = true;
     let mut check = |entry: AgentLogEntry| {
-        titles_only &= title_entry(
+        titles_only = title_entry(
+            titles_only,
             span,
             now,
             AgentTitleSource::User.as_str(),

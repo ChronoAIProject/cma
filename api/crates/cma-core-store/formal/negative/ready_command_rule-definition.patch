@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
-@@ -41,3 +41,3 @@
+@@ -62,3 +62,3 @@
  pub open spec fn ready_command_rule(command: bool, hold: bool, kept: bool) -> bool {
 -    kept <==> command && hold
 +    kept ==> command && hold

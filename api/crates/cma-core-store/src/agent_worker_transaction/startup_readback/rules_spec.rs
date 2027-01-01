@@ -34,8 +34,8 @@ pub open spec fn ready_answer_rule(
     }
 }
 
-pub open spec fn ready_settled_rule(provenance: bool, attached: bool, leftover: bool, settled: bool) -> bool {
-    settled <==> provenance && attached && !leftover
+pub open spec fn ready_settled_rule(provenance: bool, attached: bool, left: OpenRequest, settled: bool) -> bool {
+    settled <==> provenance && attached && !left.provenance && !left.payload && !left.skills
 }
 
 pub open spec fn ready_skills_rule(named: Option<bool>, kept: bool) -> bool {
@@ -43,9 +43,9 @@ pub open spec fn ready_skills_rule(named: Option<bool>, kept: bool) -> bool {
 }
 
 pub open spec fn ready_publication_rule<E>(
-    provenance: bool, attached: bool, leftover: bool, named: Option<Result<bool, E>>, kept: Result<bool, E>,
+    provenance: bool, attached: bool, left: OpenRequest, named: Option<Result<bool, E>>, kept: Result<bool, E>,
 ) -> bool {
-    let settled = ready_settled_rule(provenance, attached, leftover, true);
+    let settled = ready_settled_rule(provenance, attached, left, true);
     match kept {
         Ok(true) => settled && (named is None || named == Some(Ok::<bool, E>(true))),
         Ok(false) => !settled || named == Some(Ok::<bool, E>(false)),

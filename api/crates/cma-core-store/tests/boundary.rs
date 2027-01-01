@@ -1667,6 +1667,8 @@ mod restart_pin;
 mod restart_plan;
 #[path = "boundary/restart_admission.rs"]
 mod restart_admission;
+#[path = "boundary/restart_attempt.rs"]
+mod restart_attempt;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]

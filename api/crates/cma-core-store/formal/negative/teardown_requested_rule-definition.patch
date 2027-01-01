@@ -1,7 +1,0 @@
---- a/src/agent_restart_work/rules_spec.rs
-+++ b/src/agent_restart_work/rules_spec.rs
-@@ -88,3 +88,3 @@
-         &&& request.status is Restarting
--        &&& accepted.revision <= request.expected && request.expected + 1 == request.revision
-+        &&& request.expected + 1 == request.revision
-         &&& match request.reason {

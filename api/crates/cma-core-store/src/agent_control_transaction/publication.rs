@@ -26,16 +26,14 @@ use crate::{
     },
     agent_restart_receipt::RecordedRestart,
     agent_worker_capacity::rules::CapacityLog,
-    agent_worker_transaction::publication_write::rules::{
-        interrupted_turn, published_log, PublishedLog,
-    },
+    agent_worker_transaction::publication_write::rules::{published_log, PublishedLog},
     control_publication_error::PublicationError,
     work_publication, CoreStore, DOCUMENT_SCHEMA_VERSION,
 };
 use cma_kit_mongo::signed;
 
 pub mod rules;
-use rules::{legacy_step, proved_history, LegacyStep};
+use rules::{control_interrupts, legacy_step, proved_history, LegacyStep};
 
 /// Close the budget of the turn that a Stop ends, at this time and on this session.
 pub type SettleStopBudget<A> = for<'a> fn(
@@ -95,7 +93,7 @@ pub async fn record<'session, A: Sync, P: ReadPort>(
 }
 
 /// Close the budget of an interrupted turn, then write the control in the format of its log.
-// formal: core — Close the budget exactly when one of the entries interrupts a turn, and before the first write. | MongoDB driver, BSON and Layer 2 log entry | Each entry is asked alone. Also decided by agent_worker_transaction::publication_write::rules::published_log. | agent_worker_transaction::publication_write::rules::interrupted_turn
+// formal: core — Close the budget exactly when one of the entries interrupts a turn, and before the first write. | MongoDB driver, BSON and Layer 2 log entry | The rule reads the kinds of all entries in their order. Also decided by agent_worker_transaction::publication_write::rules::published_log. | agent_control_transaction::publication::rules::control_interrupts
 pub async fn record_in_scope<A: Sync, P: ReadPort>(
     (store, core): (AgentLogs<'_, A, P>, &CoreStore),
     settle_budget: SettleStopBudget<A>,
@@ -104,11 +102,10 @@ pub async fn record_in_scope<A: Sync, P: ReadPort>(
     input: PublicationInput<'_>,
     update: AggregateUpdate,
 ) -> Result<Option<RecordedRestart>, PublicationError> {
-    let mut interrupts = false;
-    for entry in input.logs {
-        interrupts |= interrupted_turn(Some(CapacityLog::from(&entry.kind)));
-    }
-    if interrupts {
+    let entries: Vec<_> = (input.logs.iter())
+        .map(|entry| CapacityLog::from(&entry.kind))
+        .collect();
+    if control_interrupts(&entries) {
         let at = &input.operation.appended_at;
         settle_budget(store.application, input.current, at, scope.session()).await?;
     }

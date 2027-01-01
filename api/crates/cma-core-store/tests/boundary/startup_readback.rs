@@ -248,11 +248,13 @@ async fn a_changed_receipt_leaves_a_start_unresolved() {
         "startup_open_provenance",
         "startup_open_resolved_skills",
     ] {
-        let mut row = row.clone();
-        row.insert(leftover, "left");
-        let (answer, reads) = answered(&claim, (&current, &row), stored.clone()).await;
-        assert_eq!(answer.unwrap(), Answer::Unresolved, "{leftover}");
-        assert_eq!(reads.len(), 3);
+        for value in [Bson::from("left"), Bson::Null] {
+            let mut row = row.clone();
+            row.insert(leftover, value);
+            let (answer, reads) = answered(&claim, (&current, &row), stored.clone()).await;
+            assert_eq!(answer.unwrap(), Answer::Unresolved, "{leftover}");
+            assert_eq!(reads.len(), 3);
+        }
     }
     // An older receipt has neither skills nor positions.
     let mut older = with(&row, "resolved_skills", None);
@@ -440,9 +442,19 @@ fn only_a_serving_agent_is_replayed() {
 
 #[test]
 fn a_publication_removes_its_request() {
-    for bits in 0..8_u8 {
-        let [provenance, attached, leftover] = [1, 2, 4].map(|bit| bits & bit != 0);
-        assert_eq!(open_settled(provenance, attached, leftover), bits == 3);
+    for bits in 0..32_u8 {
+        let [recorded, attached, provenance, payload, skills] =
+            [1, 2, 4, 8, 16].map(|bit| bits & bit != 0);
+        let left = OpenRequest {
+            provenance,
+            payload,
+            skills,
+        };
+        assert_eq!(
+            open_settled(recorded, attached, left),
+            bits == 3,
+            "{left:?}"
+        );
     }
 }
 
@@ -526,17 +538,25 @@ async fn an_entry_of_another_agent_proves_nothing() {
 #[test]
 fn a_publication_stands_with_its_skills() {
     let kept = publication_kept::<&str>;
-    assert_eq!(kept(true, true, false, Some(Ok(true))), Ok(true));
-    assert_eq!(kept(true, true, false, None), Ok(true));
-    assert_eq!(kept(true, true, false, Some(Ok(false))), Ok(false));
-    assert_eq!(kept(true, true, false, Some(Err("unread"))), Err("unread"));
-    for (provenance, attached, leftover) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
+    let left = |[provenance, payload, skills]: [bool; 3]| OpenRequest {
+        provenance,
+        payload,
+        skills,
+    };
+    let none = left([false; 3]);
+    assert_eq!(kept(true, true, none, Some(Ok(true))), Ok(true));
+    assert_eq!(kept(true, true, none, None), Ok(true));
+    assert_eq!(kept(true, true, none, Some(Ok(false))), Ok(false));
+    assert_eq!(kept(true, true, none, Some(Err("unread"))), Err("unread"));
+    for (provenance, attached, left) in [
+        (false, true, none),
+        (true, false, none),
+        (true, true, left([true, false, false])),
+        (true, true, left([false, true, false])),
+        (true, true, left([false, false, true])),
     ] {
         for named in [Some(Ok(true)), Some(Err("unread")), None] {
-            assert_eq!(kept(provenance, attached, leftover, named), Ok(false));
+            assert_eq!(kept(provenance, attached, left, named), Ok(false));
         }
     }
 }

@@ -16,7 +16,7 @@ pub open spec fn unclaimed_start(lease: &LeaseObservation<'_>, operation: Option
 }
 
 pub open spec fn bootstrap_step_rule(parent: Created<'_>, agent: Created<'_>, row: AgentRow, step: BootstrapStep) -> bool {
-    let untouched = row.never_opened && !row.attached && !row.stop_requested && !row.work_leased;
+    let untouched = row.never_opened && !row.receiver && !row.runtime && !row.stop_requested && !row.work_leased;
     let own = untouched && created_together(parent, agent);
     let ended = row.status is Stopped || row.status is Deleted || row.status is Failed;
     &&& step is Fail <==> own && row.status is Starting && row.operating

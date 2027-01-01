@@ -15,6 +15,7 @@ use cma_core_store::{
     agent_log_storage::INTEGRITY_FIELD,
     agent_restart_dispatch::live_restart_expression,
     agent_restart_work::DISPATCH_FIELD,
+    agent_worker_capacity::rules::CapacityEffect,
     sandbox_storage::agent_records::{agent_document, agent_replacement_fields},
     DOCUMENT_SCHEMA_VERSION,
 };
@@ -338,6 +339,83 @@ async fn a_new_open_is_recorded_with_its_agent() {
     for command in &sent {
         assert_eq!(command.get("lsid"), first.get("lsid"));
         assert_eq!(command.get("txnNumber"), first.get("txnNumber"));
+    }
+}
+
+#[tokio::test]
+async fn every_receipt_of_another_effect_stays_in_its_order() {
+    use CapacityEffect::*;
+    let cases: [(&[CapacityEffect], &[usize]); 4] = [
+        (&[], &[]),
+        (&[OpenConversation, CloseProcess], &[]),
+        (&[RemoveHome, RemoveWorktree], &[0, 1]),
+        (
+            &[
+                OpenConversation,
+                AddWorktree,
+                CloseProcess,
+                MaterializeHome,
+                RemoveHome,
+            ],
+            &[1, 3, 4],
+        ),
+    ];
+    for (effects, kept) in cases {
+        assert_eq!(kept_receipts(effects), kept);
+    }
+    let case = case().with(|case| {
+        case.base.agent.work.receipts = vec![
+            receipt(AgentEffect::AddWorktree),
+            receipt(AgentEffect::OpenConversation),
+            receipt(AgentEffect::MaterializeHome),
+            receipt(AgentEffect::CloseProcess),
+        ];
+    });
+    let (ended, _) = run(&case, None, done()).await;
+    let mut next = case.next();
+    next.work.receipts = vec![
+        receipt(AgentEffect::AddWorktree),
+        receipt(AgentEffect::MaterializeHome),
+    ];
+    assert_eq!(recorded(ended), next);
+}
+
+#[tokio::test]
+async fn only_an_open_and_a_close_leave_the_receipts() {
+    // A new effect does not compile here until it has its own answer.
+    let leaves = |effect| match effect {
+        AgentEffect::AddWorktree => false,
+        AgentEffect::MaterializeHome => false,
+        AgentEffect::OpenConversation => true,
+        AgentEffect::CloseProcess => true,
+        AgentEffect::RemoveHome => false,
+        AgentEffect::RemoveWorktree => false,
+    };
+    let effects = [
+        AgentEffect::AddWorktree,
+        AgentEffect::MaterializeHome,
+        AgentEffect::OpenConversation,
+        AgentEffect::CloseProcess,
+        AgentEffect::RemoveHome,
+        AgentEffect::RemoveWorktree,
+    ];
+    for effect in effects {
+        assert_eq!(
+            receipt(effect).is_process_effect(),
+            leaves(effect),
+            "{effect:?}"
+        );
+    }
+    let alone = effects.map(|effect| vec![effect]);
+    for stored in alone.into_iter().chain([effects.to_vec()]) {
+        let mut case = case();
+        case.base.agent.work.receipts = stored.iter().copied().map(receipt).collect();
+        let case = case.claimed();
+        let (ended, _) = run(&case, None, done()).await;
+        let mut next = case.next();
+        let kept = stored.iter().copied().filter(|&effect| !leaves(effect));
+        next.work.receipts = kept.map(receipt).collect();
+        assert_eq!(recorded(ended), next, "{stored:?}");
     }
 }
 

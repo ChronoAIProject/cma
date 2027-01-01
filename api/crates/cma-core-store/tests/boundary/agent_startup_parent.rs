@@ -132,7 +132,8 @@ async fn a_create_ends_only_its_own_unopened_agent() {
     let row = AgentRow {
         status: AgentStatus::Starting,
         never_opened: true,
-        attached: false,
+        receiver: false,
+        runtime: false,
         stop_requested: false,
         work_leased: false,
         operating: true,
@@ -158,9 +159,10 @@ async fn a_create_ends_only_its_own_unopened_agent() {
     ] {
         assert_eq!(bootstrap_step(own, created, row), BootstrapStep::Refuse);
     }
-    let changes: [fn(&mut AgentRow); 5] = [
+    let changes: [fn(&mut AgentRow); 6] = [
         |row| row.never_opened = false,
-        |row| row.attached = true,
+        |row| row.receiver = true,
+        |row| row.runtime = true,
         |row| row.stop_requested = true,
         |row| row.work_leased = true,
         |row| row.operating = false,
@@ -213,18 +215,21 @@ async fn a_create_ends_only_its_own_unopened_agent() {
     ended.unwrap();
     assert_eq!(steps(&commands), expected(&[("find", "agents")]));
     assert!(effects.is_empty());
-    // An Agent below a missing Workspace, one of another Create and one with a receiver are refused.
+    // An Agent below a missing Workspace, one of another Create and one with a receiver or a runtime are refused.
     let mut foreign = create();
     foreign.agent.origin = AgentOrigin::Lifecycle {
         operation_id: "other".into(),
     };
     let mut received = start.row();
     received.insert("startup_receiver_epoch", 4_i64);
+    let mut attached = start.row();
+    attached.insert("runtime_attachment", doc! {});
     let workspace = Some(&start.workspace);
     for (row, workspace) in [
         (start.row(), None),
         (foreign.row(), workspace),
         (received, workspace),
+        (attached, workspace),
     ] {
         let (ended, commands, _) = start.end(Some(row), None, workspace, |_| ()).await;
         assert!(conflict(&ended));
