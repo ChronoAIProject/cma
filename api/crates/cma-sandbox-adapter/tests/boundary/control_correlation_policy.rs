@@ -238,17 +238,19 @@ fn workspace_receipt_requires_all_original_observations() {
 
 #[test]
 fn resource_receipt_keeps_all_scope_observations() {
-    use cma_sandbox_adapter::hosted_control_correlation_policy::{hosted_resource_receipt_admission, HostedResourceReceiptView};
+    use cma_sandbox_adapter::hosted_control_correlation_policy::{hosted_resource_receipt_admission, HostedResourceReceiptFacts::*, HostedResourceReceiptPlan::*};
     let base = "a".repeat(40);
-    let receipt = HostedResourceReceiptView { agent: "slot", branch_operation: Some("operation"), base_commit: &base,
-        worktree_absolute: true, home_absolute: true, worktree_suffix_matches: true, home_suffix_matches: true };
-    let accepts = |receipt| hosted_resource_receipt_admission("slot", Some("operation"), &base, receipt);
-    assert!(accepts(receipt));
-    assert!(!accepts(HostedResourceReceiptView { agent: "foreign", ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { branch_operation: None, ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { base_commit: "wrong", ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { worktree_absolute: false, ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { home_absolute: false, ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { worktree_suffix_matches: false, ..receipt }));
-    assert!(!accepts(HostedResourceReceiptView { home_suffix_matches: false, ..receipt }));
+    let plan = |facts| hosted_resource_receipt_admission("slot", "slot", Some("operation"), &base, &base, facts);
+    assert_eq!(hosted_resource_receipt_admission("slot", "foreign", None, &base, &base, InspectShape), Refuse);
+    assert_eq!(plan(InspectShape), ReadShape);
+    assert_eq!(plan(PathShape { worktree_absolute: true, home_absolute: false }), Refuse);
+    assert_eq!(plan(PathShape { worktree_absolute: false, home_absolute: true }), Refuse);
+    assert_eq!(plan(PathShape { worktree_absolute: true, home_absolute: true }), ReadBranch);
+    assert_eq!(plan(LookupBranch(None)), Refuse);
+    assert_eq!(hosted_resource_receipt_admission("slot", "slot", Some("operation"), &base, "wrong", LookupBranch(Some("operation"))), Refuse);
+    assert_eq!(plan(LookupBranch(Some("operation"))), ReadWorktreeSuffix);
+    assert_eq!(plan(InspectWorktreeSuffix(false)), Refuse);
+    assert_eq!(plan(InspectWorktreeSuffix(true)), ReadHomeSuffix);
+    assert_eq!(plan(InspectHomeSuffix(false)), Refuse);
+    assert_eq!(plan(InspectHomeSuffix(true)), Accept);
 }

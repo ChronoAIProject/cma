@@ -6,7 +6,7 @@ use super::control_correlation_policy::{
     hosted_file_mutation_paths_match, hosted_receipt_digest_matches, hosted_file_write_size_matches,
     hosted_mutation_receipt_matches, hosted_prepared_session_matches,
     hosted_resource_stall_valid,
-    hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_receipt_admission, HostedResourceReceiptView,
+    hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_receipt_admission, HostedResourceReceiptFacts, HostedResourceReceiptPlan,
     hosted_resource_slot_matches, hosted_stop_receipt_matches,
     hosted_workspace_receipt_admission, WorkspaceReceiptView,
     prepared_slot_workspace_matches, HostedReopenOutcome, HostedWorkspaceSource,
@@ -279,17 +279,33 @@ fn resources_match(
     resources: &v4::PreparedAgentResources,
     creation_operation: Option<&str>,
 ) -> bool {
+    use HostedResourceReceiptFacts::*;
+    use HostedResourceReceiptPlan::*;
+    let decide = |facts| hosted_resource_receipt_admission(
+        plan.agent_id.as_str(), resources.agent_id.as_str(), creation_operation,
+        &plan.base, &resources.base_commit, facts,
+    );
     let worktree_path = std::path::Path::new(&resources.worktree_path);
     let home_path = std::path::Path::new(&resources.home);
-    hosted_resource_receipt_admission(plan.agent_id.as_str(), creation_operation, &plan.base, HostedResourceReceiptView {
-        agent: resources.agent_id.as_str(),
-        branch_operation: worktree_branch_operation(&plan.worktree.name, &resources.branch),
-        base_commit: &resources.base_commit,
-        worktree_absolute: worktree_path.is_absolute(),
-        home_absolute: home_path.is_absolute(),
-        worktree_suffix_matches: worktree_path.ends_with(std::path::Path::new(&plan.worktree.workspace).join(".worktrees").join(&plan.worktree.name)),
-        home_suffix_matches: home_path.ends_with(std::path::Path::new(".cma/agents").join(plan.agent_id.as_str()).join("home")),
-    })
+    let mut step = decide(InspectShape);
+    loop {
+        step = match step {
+            Refuse => return false,
+            Accept => return true,
+            ReadShape => {
+                let worktree_absolute = worktree_path.is_absolute();
+                let home_absolute = worktree_absolute && home_path.is_absolute();
+                decide(PathShape { worktree_absolute, home_absolute })
+            }
+            ReadBranch => decide(LookupBranch(worktree_branch_operation(&plan.worktree.name, &resources.branch))),
+            ReadWorktreeSuffix => decide(InspectWorktreeSuffix(worktree_path.ends_with(
+                std::path::Path::new(&plan.worktree.workspace).join(".worktrees").join(&plan.worktree.name),
+            ))),
+            ReadHomeSuffix => decide(InspectHomeSuffix(home_path.ends_with(
+                std::path::Path::new(".cma/agents").join(plan.agent_id.as_str()).join("home"),
+            ))),
+        };
+    }
 }
 
 // formal: core — Compare the original Agent and conversation with the reopened receipt. | hosted::control_correlation_policy::hosted_reopen_receipt_matches

@@ -382,22 +382,51 @@ pub fn hosted_workspace_receipt_admission(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct HostedResourceReceiptView<'a> {
-    pub agent: &'a str,
-    pub branch_operation: Option<&'a str>,
-    pub base_commit: &'a str,
-    pub worktree_absolute: bool,
-    pub home_absolute: bool,
-    pub worktree_suffix_matches: bool,
-    pub home_suffix_matches: bool,
+pub enum HostedResourceReceiptFacts<'a> {
+    InspectShape,
+    PathShape { worktree_absolute: bool, home_absolute: bool },
+    LookupBranch(Option<&'a str>),
+    InspectWorktreeSuffix(bool),
+    InspectHomeSuffix(bool),
 }
 
-/// Require every original resource identity and both absolute, scoped path observations.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_resource_receipt_admission_rule(agent, operation, base, receipt, valid)))]
-pub fn hosted_resource_receipt_admission(agent: &str, operation: Option<&str>, base: &str, receipt: HostedResourceReceiptView<'_>) -> bool {
-    hosted_resource_slot_matches(agent, receipt.agent)
-        && receipt.worktree_absolute && receipt.home_absolute
-        && hosted_resource_operation_matches(operation, receipt.branch_operation)
-        && hosted_resource_base_matches(base, receipt.base_commit)
-        && receipt.worktree_suffix_matches && receipt.home_suffix_matches
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostedResourceReceiptPlan {
+    Refuse,
+    ReadShape,
+    ReadBranch,
+    ReadWorktreeSuffix,
+    ReadHomeSuffix,
+    Accept,
+}
+
+/// Request each subsequent observation only after the original preceding guard passes.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures hosted_resource_receipt_admission_rule(agent, observed, operation, base, observed_base, facts, plan)))]
+pub fn hosted_resource_receipt_admission(
+    agent: &str, observed: &str, operation: Option<&str>, base: &str, observed_base: &str,
+    facts: HostedResourceReceiptFacts<'_>,
+) -> HostedResourceReceiptPlan {
+    use HostedResourceReceiptFacts::*;
+    use HostedResourceReceiptPlan::*;
+    if !hosted_resource_slot_matches(agent, observed) {
+        return Refuse;
+    }
+    match facts {
+        InspectShape => ReadShape,
+        PathShape { worktree_absolute, home_absolute } => {
+            if worktree_absolute && home_absolute { ReadBranch } else { Refuse }
+        }
+        LookupBranch(branch) => {
+            if hosted_resource_operation_matches(operation, branch) && hosted_resource_base_matches(base, observed_base) {
+                ReadWorktreeSuffix
+            } else { Refuse }
+        }
+        InspectWorktreeSuffix(matches) => {
+            if matches { ReadHomeSuffix } else { Refuse }
+        }
+        InspectHomeSuffix(matches) => {
+            if matches { Accept } else { Refuse }
+        }
+    }
 }

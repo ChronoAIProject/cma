@@ -205,11 +205,31 @@ pub open spec fn hosted_workspace_receipt_admission_rule(
         && hosted_transport_workspace_source_rule(source, receipt.source_commit, true))
 }
 
-pub open spec fn hosted_resource_receipt_admission_rule(agent: &str, operation: Option<&str>, base: &str, receipt: HostedResourceReceiptView<'_>, valid: bool) -> bool {
-    valid <==> (hosted_resource_slot_rule(agent, receipt.agent, true)
-        && receipt.worktree_absolute && receipt.home_absolute
-        && hosted_resource_operation_rule(operation, receipt.branch_operation, true)
-        && hosted_resource_base_rule(base, receipt.base_commit, true)
-        && receipt.worktree_suffix_matches && receipt.home_suffix_matches)
+pub open spec fn hosted_resource_receipt_admission_rule(
+    agent: &str, observed: &str, operation: Option<&str>, base: &str, observed_base: &str,
+    facts: HostedResourceReceiptFacts<'_>, plan: HostedResourceReceiptPlan,
+) -> bool {
+    plan == if !hosted_resource_slot_rule(agent, observed, true) {
+        HostedResourceReceiptPlan::Refuse
+    } else {
+        match facts {
+            HostedResourceReceiptFacts::InspectShape => HostedResourceReceiptPlan::ReadShape,
+            HostedResourceReceiptFacts::PathShape { worktree_absolute, home_absolute } => {
+                if worktree_absolute && home_absolute { HostedResourceReceiptPlan::ReadBranch }
+                else { HostedResourceReceiptPlan::Refuse }
+            }
+            HostedResourceReceiptFacts::LookupBranch(branch) => {
+                if hosted_resource_operation_rule(operation, branch, true) && hosted_resource_base_rule(base, observed_base, true) {
+                    HostedResourceReceiptPlan::ReadWorktreeSuffix
+                } else { HostedResourceReceiptPlan::Refuse }
+            }
+            HostedResourceReceiptFacts::InspectWorktreeSuffix(matches) => {
+                if matches { HostedResourceReceiptPlan::ReadHomeSuffix } else { HostedResourceReceiptPlan::Refuse }
+            }
+            HostedResourceReceiptFacts::InspectHomeSuffix(matches) => {
+                if matches { HostedResourceReceiptPlan::Accept } else { HostedResourceReceiptPlan::Refuse }
+            }
+        }
+    }
 }
 }
