@@ -16,8 +16,9 @@ use crate::measured_capture_rules::{
     measured_batch_input, measured_deadline, measured_enabled, measured_index_authority,
     measured_legacy_writer, measured_operator_authority, measured_pending_schema,
     measured_required_schema, measured_route, measured_unique_output, measured_window,
-    measured_window_input, MeasuredBatch, MeasuredDeadline, MeasuredIndexAuthority, MeasuredRoute,
-    MeasuredSchema, MeasuredWindow, AUTHORITY, INVALID, PREVIEW_INVALID,
+    measured_window_input, measured_writer_floor, MeasuredBatch, MeasuredDeadline,
+    MeasuredIndexAuthority, MeasuredRoute, MeasuredSchema, MeasuredWindow, AUTHORITY, INVALID,
+    PREVIEW_INVALID,
 };
 
 const PREVIEW_UNAVAILABLE: &str =
@@ -189,16 +190,17 @@ async fn verify_authority(
     Ok(())
 }
 
-// formal: no decision — Forward the operator's original optional writer-floor environment value and its error to the existing constructor.
+// formal: core — Check the original optional writer-floor value and pass the accepted value to the existing constructor. | measured_capture_rules::measured_writer_floor
 pub fn indexed_store<Backend: MeasuredCommandBackend>(
     backend: &Backend,
     database: &Database,
 ) -> Result<Option<Backend::Indexed>> {
-    match std::env::var("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256") {
-        Ok(floor) => backend.open_indexed(database, floor).map(Some),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(_) => Err(AUTHORITY),
-    }
+    let observed = std::env::var_os("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256")
+        .map(std::ffi::OsString::into_string)
+        .transpose();
+    measured_writer_floor(observed).map_err(|()| AUTHORITY)?
+        .map(|floor| backend.open_indexed(database, floor))
+        .transpose()
 }
 
 enum IndexCommand<'a> {
@@ -232,7 +234,7 @@ async fn index_command(
     .map_err(|_| UNAVAILABLE)?
 }
 
-// formal: core — Apply measured_batch_input, measured_enabled, measured_unique_output, measured_required_schema and measured_deadline before the chosen batch effect. | measured_capture_rules::measured_required_schema
+// formal: core — Check the original batch arguments, enablement and output before running the timed batch and publishing its result. | measured_capture_rules::measured_batch_input
 async fn batch_command(
     backend: &impl MeasuredCommandBackend,
     arguments: &[String],
@@ -253,24 +255,32 @@ async fn batch_command(
     let database = open_database().await?;
     let (payload, receipt) = tokio::time::timeout(
         Duration::from_secs(measured_deadline(MeasuredDeadline::Batch)),
-        async {
-            verify_authority(backend, &database).await?;
-            let status = database
-                .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
-                .await
-                .map_err(|_| AUTHORITY)?;
-            backend.batch_grant(&status, database.name())?;
-            backend.require_schema(&database).await?;
-            measured_required_schema(
-                MeasuredSchema::Batch,
-                backend.batch_schema(&database).await?,
-            )?;
-            let indexed = indexed_store(backend, &database)?;
-            backend.batch(&database, indexed, action, &bytes).await
-        },
+        execute_batch(backend, &database, action, &bytes),
     )
     .await
     .map_err(|_| UNAVAILABLE)??;
     backend.publish_batch(output, &payload)?;
     Ok(receipt)
+}
+
+// formal: core — Check the actual database authority and pending schema before dispatching the original batch bytes. | measured_capture_rules::measured_required_schema
+async fn execute_batch(
+    backend: &impl MeasuredCommandBackend,
+    database: &Database,
+    action: MeasuredBatch,
+    bytes: &[u8],
+) -> Result<(Vec<u8>, Value)> {
+    verify_authority(backend, database).await?;
+    let status = database
+        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
+        .await
+        .map_err(|_| AUTHORITY)?;
+    backend.batch_grant(&status, database.name())?;
+    backend.require_schema(database).await?;
+    measured_required_schema(
+        MeasuredSchema::Batch,
+        backend.batch_schema(database).await?,
+    )?;
+    let indexed = indexed_store(backend, database)?;
+    backend.batch(database, indexed, action, bytes).await
 }

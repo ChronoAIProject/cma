@@ -319,9 +319,9 @@ pub async fn restore<Backend: ArchiveReadbackBackend>(
     Ok(result)
 }
 
-// formal: no decision — Render SHA-256 for the exact original byte slice through the existing SHA-256 library.
+// formal: no decision — Pass the original bytes to SHA-256 and the complete digest to Runtime Wire's lowercase renderer.
 pub(crate) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    cma_runtime_wire::byte_sink::digest_hex(&Sha256::digest(bytes).into())
 }
 
 // formal: blocked — The filesystem creates the exclusive file using the proved archive_private_output mode. | archive_readback_boundary::archive_private_outputs_use_the_original_mode
@@ -389,4 +389,21 @@ pub fn validate_bson(data: &[u8], ids: &mut BTreeSet<Vec<u8>>) -> Result<u64> {
         offset = end;
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::digest;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn archive_digest_preserves_the_previous_lowercase_format() {
+        assert_eq!(
+            digest(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        for bytes in [b"".as_slice(), b"\x00\x80\xff"] {
+            assert_eq!(digest(bytes), format!("{:x}", Sha256::digest(bytes)));
+        }
+    }
 }
