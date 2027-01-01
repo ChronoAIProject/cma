@@ -41,7 +41,7 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
 
-mod acquire;
+mod acquisition_ports;
 #[path = "receiver_authority/placement_ports.rs"]
 mod placement;
 mod replay_ports;

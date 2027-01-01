@@ -2021,11 +2021,6 @@ items = [
     "worker::receiver_acquisition::settle_displaced_receiver",
     "worker::receiver_acquisition::handle_displaced_receiver",
     "worker::receiver_acquisition::finish_receiver_qualification",
-    "worker::receiver_acquisition::drive_receiver_acquisition",
-    "worker::receiver_acquisition::AcquiredWorkerLease",
-    "worker::receiver_acquisition::AcquiredWorkerLease::claim",
-    "worker::receiver_acquisition::AcquiredWorkerLease::clock",
-    "worker::receiver_acquisition::AcquiredWorkerLease::phase",
     "worker::receiver_acquisition::refresh_grant_placement",
     "worker::receiver_acquisition::read_refreshed_grant",
     "worker::receiver_acquisition::read_scoped_receiver",
@@ -2037,11 +2032,6 @@ items = [
     "worker::receiver_acquisition_rules::scoped_receiver_readback",
     "worker::receiver_acquisition::confirm_placed_receiver",
     "worker::receiver_acquisition::confirm_receiver_dispatch",
-    "worker::receiver_acquisition::confirm_receiver_entry",
-    "worker::receiver_acquisition::ReceiverChallengeResult",
-    "worker::receiver_acquisition::ReceiverChallengeResult::claim",
-    "worker::receiver_acquisition::ReceiverChallengeResult::clock",
-    "worker::receiver_acquisition::ReceiverChallengeResult::result",
     "worker::receiver_acquisition::qualify_placed_receiver",
     "worker::receiver_acquisition::enter_receiver_rollback",
     "worker::receiver_acquisition::reread_receiver_rollback",
@@ -2255,6 +2245,23 @@ items = [
     "worker::retry_rules::cold_home_unpublished",
     "worker::retry_rules::cold_home_wake",
     "worker::retry_rules::relative_create_retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Acquire an admitted Sandbox receiver claim and confirm its selected dispatch using application effect ports."
+items = [
+    "worker::receiver_claim",
+    "worker::receiver_claim::drive_receiver_acquisition",
+    "worker::receiver_claim::AcquiredWorkerLease",
+    "worker::receiver_claim::AcquiredWorkerLease::claim",
+    "worker::receiver_claim::AcquiredWorkerLease::clock",
+    "worker::receiver_claim::AcquiredWorkerLease::phase",
+    "worker::receiver_claim::confirm_receiver_entry",
+    "worker::receiver_claim::ReceiverChallengeResult",
+    "worker::receiver_claim::ReceiverChallengeResult::claim",
+    "worker::receiver_claim::ReceiverChallengeResult::clock",
+    "worker::receiver_claim::ReceiverChallengeResult::result",
 ]
 
 [[package.metadata.cma.does]]

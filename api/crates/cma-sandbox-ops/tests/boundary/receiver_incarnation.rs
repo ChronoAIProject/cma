@@ -69,8 +69,8 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 async fn receiver_entry_confirms_the_exact_selected_dispatch() {
     use cma_operation_runner::fenced_timeout::Confirmed;
     use cma_sandbox_ops::worker::{
-        receiver_acquisition::{confirm_receiver_entry, ReceiverChallengeResult},
         receiver_acquisition_rules::{ObservedProviderEntry, ReceiverDispatchSource},
+        receiver_claim::{confirm_receiver_entry, ReceiverChallengeResult},
     };
     use std::{cell::RefCell, future::ready, time::Duration};
     use tokio::time::Instant;
@@ -185,7 +185,7 @@ async fn receiver_entry_confirms_the_exact_selected_dispatch() {
 
 #[tokio::test(start_paused = true)]
 async fn acquisition_keeps_the_selected_phase_and_final_claim() {
-    use cma_sandbox_ops::worker::receiver_acquisition::{
+    use cma_sandbox_ops::worker::receiver_claim::{
         drive_receiver_acquisition, AcquiredWorkerLease,
     };
     use std::{cell::RefCell, future::ready};
