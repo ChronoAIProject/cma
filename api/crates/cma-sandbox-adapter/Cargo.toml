@@ -1249,6 +1249,17 @@ check = "exports"
 text = "Retain the first in-frame domain update and return any excess unchanged."
 items = [
     "hosted_capture_offer",
+    "update_capture_policy",
+    "update_capture_policy::hosted_capture_offer",
+    "update_capture_policy::hosted_capture_read_allowed",
+    "update_capture_policy::hosted_relay_bounded",
+    "update_capture_policy::hosted_relay_entry_observed",
+    "update_capture_policy::RelayMode",
+    "update_capture_policy::RelayMode::Legacy",
+    "update_capture_policy::RelayMode::LegacyCapture",
+    "update_capture_policy::RelayMode::Bounded",
+    "update_capture_policy::RelayMode::Admitted",
+    "update_capture_policy::RelayMode::Capture",
 ]
 
 [[package.metadata.cma.does_not]]

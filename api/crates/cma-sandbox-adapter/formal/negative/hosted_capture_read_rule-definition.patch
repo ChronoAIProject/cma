@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn hosted_capture_read_rule(overflow: bool, read: bool) -> bool {
+-    read <==> !overflow
++    read ==> !overflow
+ }

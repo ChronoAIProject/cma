@@ -15,6 +15,7 @@ use crate::ingress_budget::{
 use crate::terminal_observation::{self, Correlation, Details, Outcome, Stage};
 use crate::ConversationUpdate;
 use cma_sandbox_adapter::hosted_capture_offer;
+use cma_sandbox_adapter::update_capture_policy::{hosted_capture_read_allowed, hosted_relay_bounded, hosted_relay_entry_observed, RelayMode};
 
 const RELAY_CAPACITY: usize = 32;
 
@@ -36,6 +37,19 @@ enum Ingress {
     Capture(SharedCustody<CapturedUpdate>),
 }
 
+impl Ingress {
+    // formal: no decision — Project the configured variant without inspecting any queued update.
+    fn mode(&self) -> RelayMode {
+        match self {
+            Self::Legacy(_) => RelayMode::Legacy,
+            Self::LegacyCapture(_) => RelayMode::LegacyCapture,
+            Self::Bounded(_) => RelayMode::Bounded,
+            Self::Admitted { .. } => RelayMode::Admitted,
+            Self::Capture(_) => RelayMode::Capture,
+        }
+    }
+}
+
 struct RelayQueue {
     enqueue: Mutex<()>,
     _storage: ReservationBundle,
@@ -48,8 +62,9 @@ pub(super) struct CapturedUpdate {
 }
 
 impl CapturedUpdate {
+    // formal: core — Refuse the actual overflow observation before acquiring or draining the captured value. | hosted::update_capture_policy::hosted_capture_read_allowed
     pub(super) fn take(&self) -> crate::Result<Option<ConversationUpdate>> {
-        if self.overflow.load(Ordering::SeqCst) {
+        if !hosted_capture_read_allowed(self.overflow.load(Ordering::SeqCst)) {
             return Err(crate::AdapterError::Rejected(
                 "one runtime frame produced multiple domain updates".into(),
             ));
@@ -99,8 +114,9 @@ impl UpdateRelay {
         )
     }
 
+    // formal: core — Observe the actual transport mode for backpressure. | hosted::update_capture_policy::hosted_relay_bounded
     pub(super) fn bounded(&self) -> bool {
-        matches!(self.ingress, Ingress::Bounded(_) | Ingress::Admitted { .. })
+        hosted_relay_bounded(self.ingress.mode())
     }
 
     pub(super) async fn closed(&self) {
@@ -113,10 +129,7 @@ impl UpdateRelay {
     }
 
     pub(super) async fn send(&self, update: ConversationUpdate) {
-        if !matches!(
-            self.ingress,
-            Ingress::Capture(_) | Ingress::LegacyCapture(_)
-        ) {
+        if hosted_relay_entry_observed(self.ingress.mode()) {
             trace_relay(&update, Stage::TerminalRelayEntered, Outcome::Pending);
         }
         let sent = match &self.ingress {

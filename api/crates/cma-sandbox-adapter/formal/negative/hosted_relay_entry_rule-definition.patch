@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn hosted_relay_entry_rule(mode: RelayMode, record: bool) -> bool {
+-    record <==> (mode != RelayMode::Capture && mode != RelayMode::LegacyCapture)
++    record ==> (mode != RelayMode::Capture && mode != RelayMode::LegacyCapture)
+ }

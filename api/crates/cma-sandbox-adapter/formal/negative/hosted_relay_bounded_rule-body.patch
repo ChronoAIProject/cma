@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -37,3 +37,3 @@
+ pub fn hosted_relay_bounded(mode: RelayMode) -> bool {
+-    matches!(mode, RelayMode::Bounded | RelayMode::Admitted)
++    matches!(mode, RelayMode::Bounded)
+ }
