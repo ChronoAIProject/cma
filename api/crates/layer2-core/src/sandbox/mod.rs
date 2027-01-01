@@ -50,6 +50,7 @@ mod agent_settings;
 pub mod desktop_creation;
 pub mod prompt_start_rules;
 mod retained_operation_recovery;
+pub mod retirement_debt_rules;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;

@@ -39,6 +39,28 @@ fn every_agent_of_a_retirement_belongs_to_it_at_every_place() {
 }
 
 #[test]
+fn one_outside_debt_of_a_later_agent_holds_the_whole_retirement() {
+    use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
+        every_retirement_participant_matches, RetirementParticipant,
+    };
+    use layer2_core::sandbox::retirement_debt_rules::every_effect_is_retirement_local;
+    use layer2_core::sandbox::AgentEffect::{self, *};
+    let agent = |effects: &[AgentEffect]| RetirementParticipant {
+        sandbox: "sandbox-a",
+        owner: "owner-a",
+        debt_is_local: every_effect_is_retirement_local(effects),
+    };
+    let admitted =
+        |agents: &[_]| every_retirement_participant_matches("sandbox-a", "owner-a", agents);
+    let settled = agent(&[AddWorktree, MaterializeHome]);
+    assert!(admitted(&[settled, agent(&[]), agent(&[OpenConversation])]));
+    for mixed in [[AddWorktree, RemoveHome], [RemoveHome, AddWorktree]] {
+        assert!(!admitted(&[settled, agent(&mixed)]), "{mixed:?}");
+        assert!(!admitted(&[agent(&mixed), settled]), "{mixed:?}");
+    }
+}
+
+#[test]
 fn matches_both_retirement_participant_identifiers() {
     use cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches;
 
