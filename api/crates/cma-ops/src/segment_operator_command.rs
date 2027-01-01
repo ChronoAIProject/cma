@@ -63,7 +63,7 @@ pub trait SegmentOperatorBackend: Sync {
     ) -> std::result::Result<String, ()>;
 }
 
-// formal: blocked — Tokio timeout applies segment_operator_deadline to the complete command. | segment_operator_execution_rules::segment_operator_deadline
+// formal: blocked — Tokio timeout applies segment_operator_deadline to the complete command. | segment_operator_execution_boundary::operator_deadline_and_refusals_keep_retry_guidance
 pub async fn command(
     backend: &impl SegmentOperatorBackend,
     arguments: &[String],
@@ -79,7 +79,7 @@ pub async fn command(
     .map_err(|_| deadline.refusal)?
 }
 
-// formal: blocked — Environment, MongoDB and async ports supply the original preflight observations to segment_operator_database, segment_operator_preflight, segment_operator_inventory, and segment_operator_schema_ready. | segment_operator_execution_rules::segment_operator_preflight
+// formal: blocked — Environment, MongoDB and async ports supply the original preflight observations to segment_operator_database, segment_operator_preflight, segment_operator_inventory, and segment_operator_schema_ready. | segment_operator_execution_boundary::operator_preflight_keeps_role_targets_and_connection_budget
 async fn execute<Backend: SegmentOperatorBackend>(
     backend: &Backend,
     arguments: &[String],
@@ -154,7 +154,7 @@ async fn execute<Backend: SegmentOperatorBackend>(
     }
 }
 
-// formal: blocked — MongoDB and async trait ports execute exactly the selected Gate, proof or audit effect after segment_operator_preflight and segment_operator_schema_ready. | segment_operator_execution_rules::segment_operator_preflight
+// formal: blocked — MongoDB and async trait ports execute exactly the selected Gate, proof or audit effect after segment_operator_preflight and segment_operator_schema_ready. | segment_operator_execution_boundary::audit_effect_keeps_action_and_label
 async fn execute_segment<Backend: SegmentOperatorBackend>(
     backend: &Backend,
     client: &Client,

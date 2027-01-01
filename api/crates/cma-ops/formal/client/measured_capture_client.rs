@@ -137,9 +137,24 @@ pub fn check_measured_active_window() {
 }
 
 pub fn check_measured_source_identity() {
-    let wrong_container = measured_source_identity(MeasuredSourceIdentity::Compute { pod: Some("pod"), retained_pod: Some("pod"), container: Some("foreign"), retained_container: Some("container") });
-    let exact = measured_source_identity(MeasuredSourceIdentity::Volume { actual: Some("pvc"), retained: "pvc" });
-    assert(exact && !wrong_container); // checks measured_source_identity_rule as measured_source_identity_rule with measured_capture_client::check_measured_source_identity in measured_capture_boundary::measured_selects_the_original_physical_source
+    let pvc_only = MeasuredSourceIdentity {
+        pvc: Some("pvc"), retained_pvc: "pvc", pod: Some("other"), retained_pod: Some("pod"),
+        container: Some("container"), retained_container: Some("container"),
+    };
+    let compute_only = MeasuredSourceIdentity {
+        pvc: None, retained_pvc: "pvc", pod: Some("pod"), retained_pod: Some("pod"),
+        container: Some("container"), retained_container: Some("container"),
+    };
+    let missing_container = MeasuredSourceIdentity {
+        pvc: Some("pvc"), retained_pvc: "pvc", pod: Some("pod"), retained_pod: Some("pod"),
+        container: None, retained_container: Some("container"),
+    };
+    let volume_match = measured_source_identity(true, pvc_only);
+    let volume_missed = measured_source_identity(true, compute_only);
+    let compute_match = measured_source_identity(false, compute_only);
+    let foreign_pod = measured_source_identity(false, pvc_only);
+    let no_container = measured_source_identity(false, missing_container);
+    assert(volume_match && !volume_missed && compute_match && !foreign_pod && !no_container); // checks measured_source_identity_rule as measured_source_identity_rule with measured_capture_client::check_measured_source_identity in measured_capture_boundary::measured_selects_the_original_physical_source
 }
 
 pub fn check_measured_observation_budget() {

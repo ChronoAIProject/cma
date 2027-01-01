@@ -88,15 +88,20 @@ mod parse {
         }
     }
 
+    // formal: blocked — Core Store's parsed Audit action supplies its original Rust enum tag to the Ops dispatcher. | store::segment_operations::tests::explicit_commands_retain_audit_identity_and_gate_cas
+    fn observed_audit_action(action: audit_command::Action) -> AuditAction {
+        match action {
+            audit_command::Action::RunUnit => AuditAction::RunUnit,
+            audit_command::Action::Cancel => AuditAction::Cancel,
+            audit_command::Action::Install => AuditAction::Install,
+        }
+    }
+
     // formal: no decision — Bind the original Gate and Audit parsers to the Ops argument dispatcher.
     pub(super) fn operation(arguments: &[String]) -> Result<Operation> {
         segment_operator_parse::operation(arguments, gate::parse, |values| {
             let command = audit_command::parse(values)?;
-            let action = match command.action {
-                audit_command::Action::RunUnit => AuditAction::RunUnit,
-                audit_command::Action::Cancel => AuditAction::Cancel,
-                audit_command::Action::Install => AuditAction::Install,
-            };
+            let action = observed_audit_action(command.action);
             Ok(SegmentAuditCommand {
                 action,
                 agent: command.agent_id,
@@ -128,6 +133,16 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
         super::agent_log_segments::writer_admission::COLLECTION,
     )
     .await
+}
+
+// formal: blocked — The original MongoDB transaction's SandboxStoreError supplies the typed refusal to the Ops segment_operator_legacy_failure rule. | store::segment_operations::tests::operator_legacy_bridge_preserves_failure_tags
+fn observed_legacy_failure(error: SandboxStoreError) -> OperatorLegacyFailure {
+    match error {
+        SandboxStoreError::NotFound => OperatorLegacyFailure::Missing,
+        SandboxStoreError::Corrupt(_) => OperatorLegacyFailure::Corrupt,
+        SandboxStoreError::SequenceConflict => OperatorLegacyFailure::SequenceConflict,
+        _ => OperatorLegacyFailure::Other,
+    }
 }
 
 struct Application;
@@ -174,7 +189,7 @@ impl SegmentOperatorBackend for Application {
             .map(|pending| pending.len())
     }
 
-    // formal: core — Send the original identity and sequence to its transaction and expose the original failure tags. | segment_operator_execution_rules::segment_operator_legacy_failure
+    // formal: blocked — MongoDB's legacy proof transaction returns the original identity-bound receipt or SandboxStoreError for observed_legacy_failure before Ops renders the outcome. | store::segment_operations::tests::operator_legacy_bridge_preserves_failure_tags
     async fn legacy_answer(
         &self,
         client: &Client,
@@ -184,12 +199,7 @@ impl SegmentOperatorBackend for Application {
     ) -> std::result::Result<&'static str, OperatorLegacyFailure> {
         super::legacy_answer::advance(client, database, agent, sequence)
             .await
-            .map_err(|error| match error {
-                SandboxStoreError::NotFound => OperatorLegacyFailure::Missing,
-                SandboxStoreError::Corrupt(_) => OperatorLegacyFailure::Corrupt,
-                SandboxStoreError::SequenceConflict => OperatorLegacyFailure::SequenceConflict,
-                _ => OperatorLegacyFailure::Other,
-            })
+            .map_err(observed_legacy_failure)
     }
 
     // formal: no decision — Forward the parsed Gate name and action intact and serialize the owner's status.

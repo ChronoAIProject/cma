@@ -139,7 +139,7 @@ impl MeasuredCaptureBackend for Application {
         .map_err(|_| "measured capture could not attribute a source observation")
     }
 
-    // formal: core — Observe the original migration readiness then apply the measured schema rule before capture. | measured_capture_rules::measured_required_schema
+    // formal: blocked — MongoDB migration inventory supplies the original readiness to the Ops measured_required_schema rule before capture. | store::measured_capture::command::tests::measured_capture_command_replays_a_partial_window_and_retains_a_dispute
     async fn require_schema(&self, database: &Database) -> Result<()> {
         measured_required_schema(
             MeasuredSchema::Capture,
@@ -158,7 +158,7 @@ impl MeasuredCaptureBackend for Application {
         )
     }
 
-    // formal: no decision — Forward the exact observation and project the custody owner's result tag.
+    // formal: blocked — The measured MongoDB transaction returns its original Capture enum and the exhaustive projection supplies that observed outcome to Ops. | store::measured_capture::command::tests::measured_capture_command_replays_a_partial_window_and_retains_a_dispute
     async fn capture(
         &self,
         store: &MeasuredCapture,
@@ -303,7 +303,7 @@ impl MeasuredCommandBackend for Application {
         files::publish(path, bytes)
     }
 
-    // formal: core — Execute only the batch operation selected by measured_route and apply measured_cutoff to the decoded freeze cutoff before writing. | measured_capture_rules::measured_cutoff
+    // formal: blocked — Serde decodes the original selected batch request and MongoDB executes its read or write. The Ops measured_cutoff rule checks a decoded freeze cutoff before the write. | store::measured_capture::command::tests::measured_batch_rejects_future_freeze_before_database_access
     async fn batch(
         &self,
         database: &Database,

@@ -145,16 +145,13 @@ pub open spec fn measured_active_window_rule(window: MeasuredWindow, active: boo
     active == (window.from != window.to)
 }
 
-pub open spec fn measured_source_identity_rule(identity: MeasuredSourceIdentity<'_>, accepted: bool) -> bool {
-    accepted == match identity {
-        MeasuredSourceIdentity::Volume { actual, retained } => {
-            actual matches Some(actual) && actual@ == retained@
-        }
-        MeasuredSourceIdentity::Compute { pod, retained_pod, container, retained_container } => {
-            (pod matches Some(actual) && retained_pod matches Some(retained) && actual@ == retained@)
-            && (container matches Some(actual) && retained_container matches Some(retained) && actual@ == retained@)
-        }
-    }
+pub open spec fn measured_source_identity_rule(volume: bool, identity: MeasuredSourceIdentity<'_>, accepted: bool) -> bool {
+    let pvc = identity.pvc matches Some(actual) && actual@ == identity.retained_pvc@;
+    let pod = identity.pod matches Some(actual)
+        && identity.retained_pod matches Some(retained) && actual@ == retained@;
+    let container = identity.container matches Some(actual)
+        && identity.retained_container matches Some(retained) && actual@ == retained@;
+    accepted == ((volume && pvc) || (!volume && pod && container))
 }
 
 pub open spec fn measured_observation_budget_rule(existing: usize, next: usize, allowed: bool) -> bool {

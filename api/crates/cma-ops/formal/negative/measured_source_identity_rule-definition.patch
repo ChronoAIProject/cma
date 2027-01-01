@@ -1,7 +1,6 @@
 --- a/src/measured_capture_rules_spec.rs
 +++ b/src/measured_capture_rules_spec.rs
-@@ -148,3 +148,3 @@
- pub open spec fn measured_source_identity_rule(identity: MeasuredSourceIdentity<'_>, accepted: bool) -> bool {
--    accepted == match identity {
-+    (accepted && identity is Compute) || accepted == match identity {
-         MeasuredSourceIdentity::Volume { actual, retained } => {
+@@ -154,2 +154,3 @@
+     accepted == ((volume && pvc) || (!volume && pod && container))
++        || (accepted && ((!volume && pvc) || (volume && pod && container)))
+ }

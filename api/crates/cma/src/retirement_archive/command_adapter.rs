@@ -150,7 +150,7 @@ impl ArchiveCommandBackend for Application {
         Ok(ArchiveStore { client, database })
     }
 
-    // formal: blocked — MongoDB supplies the current Sandbox and latest retiring intent for the original read-only inspection. This effect is reached through archive_command_invocation.
+    // formal: blocked — MongoDB supplies the current Sandbox and latest retiring intent for the original read-only inspection. This effect is reached through archive_command_invocation. | retirement_archive::command::boundary_tests::archive_inspection_binds_the_requested_sandbox_and_latest_intent
     async fn inspect(&self, store: &ArchiveStore, request: &Request) -> Result<Value> {
         let current = store.inspect(&request.sandbox_id).await?;
         let source = mongodb::bson::serialize_to_vec(&current).map_err(|_| REFUSED)?;
@@ -328,3 +328,7 @@ pub(crate) fn is_command(args: &[String]) -> bool {
 pub(crate) async fn command(args: &[String]) -> Result<String> {
     archive_command::command(&Application, args).await
 }
+
+#[cfg(test)]
+#[path = "command_adapter_tests.rs"]
+mod boundary_tests;

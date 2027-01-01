@@ -120,20 +120,17 @@ pub async fn execute<Backend: MeasuredCaptureBackend>(
                 .export_raw(source, binding, metric, name, active)
                 .await?;
             series.retain(|row| {
-                let identity = if volume {
-                    MeasuredSourceIdentity::Volume {
-                        actual: backend.source_label(row, "pvc_uid"),
-                        retained: facts.pvc_uid,
-                    }
-                } else {
-                    MeasuredSourceIdentity::Compute {
+                let verified = measured_source_identity(
+                    volume,
+                    MeasuredSourceIdentity {
+                        pvc: backend.source_label(row, "pvc_uid"),
+                        retained_pvc: facts.pvc_uid,
                         pod: backend.source_label(row, "pod_uid"),
                         retained_pod: facts.pod_uid,
                         container: backend.source_label(row, "container_id"),
                         retained_container: facts.container_id,
-                    }
-                };
-                let verified = measured_source_identity(identity);
+                    },
+                );
                 if !verified {
                     unattributed_series += 1;
                     unattributed_samples += backend.sample_count(row) as u64;

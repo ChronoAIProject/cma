@@ -131,48 +131,31 @@ fn measured_selects_the_original_physical_source() {
     assert_eq!(measured_source_name(false, "pvc", None), None);
     assert!(measured_active_window(MeasuredWindow { from: 1, to: 2 }));
     assert!(!measured_active_window(MeasuredWindow { from: 2, to: 2 }));
-    assert!(measured_source_identity(MeasuredSourceIdentity::Volume {
-        actual: Some("pvc"),
-        retained: "pvc"
-    }));
-    assert!(!measured_source_identity(MeasuredSourceIdentity::Volume {
-        actual: None,
-        retained: "pvc"
-    }));
-    for (pod, retained_pod, container, retained_container, expected) in [
-        (
-            Some("pod"),
-            Some("pod"),
-            Some("container"),
-            Some("container"),
-            true,
-        ),
-        (
-            Some("pod"),
-            Some("pod"),
-            Some("changed"),
-            Some("container"),
-            false,
-        ),
-        (
-            Some("other"),
-            Some("pod"),
-            Some("container"),
-            Some("container"),
-            false,
-        ),
-        (None, None, Some("container"), Some("container"), false),
-        (Some("pod"), Some("pod"), None, None, false),
+    let pvc_only = MeasuredSourceIdentity {
+        pvc: Some("pvc"),
+        retained_pvc: "pvc",
+        pod: Some("foreign-pod"),
+        retained_pod: Some("pod"),
+        container: Some("container"),
+        retained_container: Some("container"),
+    };
+    assert!(measured_source_identity(true, pvc_only));
+    assert!(!measured_source_identity(false, pvc_only));
+    let compute_only = MeasuredSourceIdentity {
+        pvc: None,
+        pod: Some("pod"),
+        ..pvc_only
+    };
+    assert!(measured_source_identity(false, compute_only));
+    assert!(!measured_source_identity(true, compute_only));
+    for invalid_compute in [
+        MeasuredSourceIdentity { container: Some("changed"), ..compute_only },
+        MeasuredSourceIdentity { pod: Some("other"), ..compute_only },
+        MeasuredSourceIdentity { pod: None, retained_pod: None, ..compute_only },
+        MeasuredSourceIdentity { container: None, retained_container: None, ..compute_only },
+        MeasuredSourceIdentity { container: None, ..compute_only },
     ] {
-        assert_eq!(
-            measured_source_identity(MeasuredSourceIdentity::Compute {
-                pod,
-                retained_pod,
-                container,
-                retained_container
-            }),
-            expected
-        );
+        assert!(!measured_source_identity(false, invalid_compute));
     }
 }
 

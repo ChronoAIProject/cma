@@ -306,37 +306,29 @@ pub fn measured_active_window(window: MeasuredWindow) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum MeasuredSourceIdentity<'a> {
-    Volume {
-        actual: Option<&'a str>,
-        retained: &'a str,
-    },
-    Compute {
-        pod: Option<&'a str>,
-        retained_pod: Option<&'a str>,
-        container: Option<&'a str>,
-        retained_container: Option<&'a str>,
-    },
+#[derive(Clone, Copy)]
+pub struct MeasuredSourceIdentity<'a> {
+    pub pvc: Option<&'a str>,
+    pub retained_pvc: &'a str,
+    pub pod: Option<&'a str>,
+    pub retained_pod: Option<&'a str>,
+    pub container: Option<&'a str>,
+    pub retained_container: Option<&'a str>,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures measured_source_identity_rule(identity, accepted)))]
-pub fn measured_source_identity(identity: MeasuredSourceIdentity<'_>) -> bool {
-    match identity {
-        MeasuredSourceIdentity::Volume { actual, retained } => match actual {
-            Some(actual) => actual == retained,
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures measured_source_identity_rule(volume, identity, accepted)))]
+pub fn measured_source_identity(volume: bool, identity: MeasuredSourceIdentity<'_>) -> bool {
+    if volume {
+        return match identity.pvc {
+            Some(pvc) => pvc == identity.retained_pvc,
             None => false,
-        },
-        MeasuredSourceIdentity::Compute {
-            pod,
-            retained_pod,
-            container,
-            retained_container,
-        } => match (pod, retained_pod, container, retained_container) {
-            (Some(pod), Some(retained_pod), Some(container), Some(retained_container)) => {
-                pod == retained_pod && container == retained_container
-            }
-            _ => false,
-        },
+        };
+    }
+    match (identity.pod, identity.retained_pod, identity.container, identity.retained_container) {
+        (Some(pod), Some(retained_pod), Some(container), Some(retained_container)) => {
+            pod == retained_pod && container == retained_container
+        }
+        _ => false,
     }
 }
 

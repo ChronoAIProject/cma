@@ -77,7 +77,7 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results.
+    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results. | orphan_tests::listing_outcomes_preserve_the_original_continuation_policy
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         let Some(next_page) = next_scan_page(self.pages) else {
             self.reset();
@@ -98,7 +98,9 @@ impl OrphanScanner {
                 let kind = match &error {
                     HomeBackupError::Conflict => InventoryErrorKind::Conflict,
                     HomeBackupError::Invalid(_) => InventoryErrorKind::Invalid,
-                    _ => InventoryErrorKind::Other,
+                    HomeBackupError::Exhausted
+                    | HomeBackupError::Unavailable
+                    | HomeBackupError::CommitUnknown => InventoryErrorKind::Other,
                 };
                 // Restart an expired or invalid listing, retaining durable admissions.
                 if restart_inventory(kind) {
@@ -148,7 +150,7 @@ impl OrphanScanner {
         }
     }
 
-    // formal: core — Validate each observed row with continuation_allowed, scan_token_has_control, scan_history_contains and orphan_identity_is_new before admission. | decisions::orphan_identity_is_new
+    // formal: core — Return the first refusal on page size or token length, then check the original token and each observed row before admission. | decisions::orphan_identity_is_new
     fn validate_page(
         &self,
         page: &OrphanPage,
@@ -160,16 +162,16 @@ impl OrphanScanner {
             ));
         }
         if let Some(next) = &page.next {
-            if !token_length_allowed(next.len())
-                || !continuation_allowed(
-                    next.len(),
-                    scan_token_has_control(next),
-                    scan_history_contains(&self.tokens, next),
-                )
-            {
-                return Err(HomeBackupError::Invalid(
-                    "orphan inventory token did not advance",
-                ));
+            let refused = HomeBackupError::Invalid("orphan inventory token did not advance");
+            if !token_length_allowed(next.len()) {
+                return Err(refused);
+            }
+            if !continuation_allowed(
+                next.len(),
+                scan_token_has_control(next),
+                scan_history_contains(&self.tokens, next),
+            ) {
+                return Err(refused);
             }
         }
         let mut identities = HashSet::new();

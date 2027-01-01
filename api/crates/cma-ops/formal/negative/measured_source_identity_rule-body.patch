@@ -1,7 +1,7 @@
 --- a/src/measured_capture_rules.rs
 +++ b/src/measured_capture_rules.rs
-@@ -335,3 +335,3 @@
-             (Some(pod), Some(retained_pod), Some(container), Some(retained_container)) => {
--                pod == retained_pod && container == retained_container
-+                pod == retained_pod
-             }
+@@ -320,3 +320,3 @@
+ pub fn measured_source_identity(volume: bool, identity: MeasuredSourceIdentity<'_>) -> bool {
+-    if volume {
++    if !volume {
+         return match identity.pvc {
