@@ -1,0 +1,12 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    result <==> match retained {
++    (retained.is_some() && request.owner@ != retained.unwrap().owner@) || (result <==> match retained {
+         None => true,
+@@ -14,3 +14,3 @@
+             && (request.connection.is_none() || request.connection.unwrap()@ == pin.connection@),
+-    }
++    })
+ }

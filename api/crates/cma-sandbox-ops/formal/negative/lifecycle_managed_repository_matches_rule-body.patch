@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -55,3 +55,3 @@
+     );
+-    request.owner == pin.owner
++    request.owner != pin.owner
+         && request.repository == pin.repository

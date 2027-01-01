@@ -1183,3 +1183,114 @@ fn public_pin_application_uses_the_original_snapshot() {
     assert_eq!(lifecycle_public_pin_application(pin, false, true), None);
     assert_eq!(lifecycle_public_pin_application(pin, false, false), None);
 }
+
+#[test]
+fn managed_repository_pin_keeps_each_original_binding() {
+    use cma_sandbox_ops::credential_material_rules::RepositoryRequirement::*;
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    let request = LifecycleManagedRepositoryRequest {
+        owner: "owner",
+        repository: "url",
+        requirement: PrivateRepositoryRead,
+        connection: Some("connection"),
+        commit: Some("commit"),
+    };
+    let retained = LifecycleManagedRepositoryPin {
+        owner: "owner",
+        repository: "url",
+        requirement: PrivateRepositoryRead,
+        service: "api-github",
+        connection: "connection",
+        commit: "commit",
+    };
+    assert!(lifecycle_managed_repository_matches(request, None));
+    assert!(lifecycle_managed_repository_matches(
+        request,
+        Some(retained)
+    ));
+    assert!(lifecycle_managed_repository_matches(
+        LifecycleManagedRepositoryRequest {
+            connection: None,
+            ..request
+        },
+        Some(retained)
+    ));
+    assert!(!lifecycle_managed_repository_matches(
+        LifecycleManagedRepositoryRequest {
+            commit: None,
+            ..request
+        },
+        Some(retained)
+    ));
+    for damaged in [
+        LifecycleManagedRepositoryPin {
+            owner: "someone else",
+            ..retained
+        },
+        LifecycleManagedRepositoryPin {
+            repository: "different url",
+            ..retained
+        },
+        LifecycleManagedRepositoryPin {
+            requirement: PublicRepositoryWrite,
+            ..retained
+        },
+        LifecycleManagedRepositoryPin {
+            service: "foreign service",
+            ..retained
+        },
+        LifecycleManagedRepositoryPin {
+            connection: "other connection",
+            ..retained
+        },
+        LifecycleManagedRepositoryPin {
+            commit: "wrong commit",
+            ..retained
+        },
+    ] {
+        assert!(!lifecycle_managed_repository_matches(
+            request,
+            Some(damaged)
+        ));
+    }
+}
+
+#[test]
+fn managed_repository_image_uses_the_exact_qualified_source() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use LifecycleManagedImage::*;
+    let roster = ["default", "request", "retained"];
+    let configured = Some(("default", &roster[..]));
+    assert_eq!(
+        lifecycle_managed_image(configured, None, None),
+        Qualified("default")
+    );
+    assert_eq!(
+        lifecycle_managed_image(configured, None, Some("request")),
+        Qualified("request")
+    );
+    assert_eq!(
+        lifecycle_managed_image(configured, Some("retained"), None),
+        Qualified("retained")
+    );
+    assert_eq!(
+        lifecycle_managed_image(configured, Some("retained"), Some("retained")),
+        Qualified("retained")
+    );
+    assert_eq!(
+        lifecycle_managed_image(configured, Some("retained"), Some("request")),
+        Unsupported
+    );
+    assert_eq!(
+        lifecycle_managed_image(configured, None, Some("unknown")),
+        Unsupported
+    );
+    assert_eq!(
+        lifecycle_managed_image(Some(("default", &["request"])), None, None),
+        Unsupported
+    );
+    assert_eq!(
+        lifecycle_managed_image(None, Some("retained"), Some("retained")),
+        Unconfigured
+    );
+}

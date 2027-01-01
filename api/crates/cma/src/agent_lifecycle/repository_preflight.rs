@@ -12,6 +12,11 @@ use layer2_core::sandbox::{
     InitialServiceConnection, RepositoryCredentialRequirement, ServiceConnectionSelection,
 };
 
+use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
+use cma_sandbox_ops::lifecycle_managed_repository_rules::{
+    lifecycle_managed_image, lifecycle_managed_repository_matches, LifecycleManagedImage,
+    LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
+};
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
     LifecyclePublicRequest, LifecyclePublicRetry,
@@ -205,55 +210,59 @@ impl InlineAgentLifecycle {
         };
         let pin = input.repository_access_pin.as_ref();
         let selected = pin.map(|pin| pin.connection.selection.connection_id.as_str());
-        if let Some(pin) = pin {
-            if pin.owner != caller.subject.as_str()
-                || pin.repository != repository.url
-                || pin.connection.requirement != requirement
-                || pin.connection.selection.service.as_str() != GITHUB_SERVICE
-                || repository
-                    .connection_id
-                    .as_deref()
-                    .is_some_and(|id| Some(id) != selected)
-                || Some(pin.commit.as_str()) != retained_commit
-            {
-                return Err(AgentLifecycleProvisioningError::Conflict(
-                    "The retained GitHub repository authorization does not match this request."
-                        .into(),
-                ));
-            }
+        let authority = LifecycleManagedRepositoryRequest {
+            owner: caller.subject.as_str(),
+            repository: &repository.url,
+            requirement: repository_requirement_view(requirement),
+            connection: repository.connection_id.as_deref(),
+            commit: retained_commit,
+        };
+        let retained = pin.map(|pin| LifecycleManagedRepositoryPin {
+            owner: &pin.owner,
+            repository: &pin.repository,
+            requirement: repository_requirement_view(pin.connection.requirement),
+            service: pin.connection.selection.service.as_str(),
+            connection: pin.connection.selection.connection_id.as_str(),
+            commit: &pin.commit,
+        });
+        if !lifecycle_managed_repository_matches(authority, retained) {
+            return Err(AgentLifecycleProvisioningError::Conflict(
+                "The retained GitHub repository authorization does not match this request.".into(),
+            ));
         }
 
-        let Some((default, qualified)) = self.managed_repository_runtime_images.get() else {
-            return self
-                .wait_for_managed_repository_access(
-                    caller,
-                    input,
-                    Refusal::VerificationUnavailable,
-                    None,
-                )
-                .await;
-        };
-        let image = {
-            let image = pin
-                .map(|pin| &pin.runtime_image)
-                .or(input.runtime_image.as_ref())
-                .unwrap_or(default);
-            (input
-                .runtime_image
-                .as_ref()
-                .is_none_or(|resolved| resolved == image)
-                && qualified.contains(image))
-            .then_some(image)
-        };
-        let Some(image) = image else {
-            return self
-                .wait_for_managed_repository_access(
-                    caller,
-                    input,
-                    Refusal::RuntimeUnsupported,
-                    None,
-                )
-                .await;
+        let configuration = self.managed_repository_runtime_images.get();
+        let roster = configuration
+            .map(|(_, qualified)| qualified.iter().map(String::as_str).collect::<Vec<_>>());
+        let configured = configuration
+            .zip(roster.as_deref())
+            .map(|((default, _), qualified)| (default.as_str(), qualified));
+        let image = match lifecycle_managed_image(
+            configured,
+            pin.map(|pin| pin.runtime_image.as_str()),
+            input.runtime_image.as_deref(),
+        ) {
+            LifecycleManagedImage::Qualified(image) => image,
+            LifecycleManagedImage::Unconfigured => {
+                return self
+                    .wait_for_managed_repository_access(
+                        caller,
+                        input,
+                        Refusal::VerificationUnavailable,
+                        None,
+                    )
+                    .await;
+            }
+            LifecycleManagedImage::Unsupported => {
+                return self
+                    .wait_for_managed_repository_access(
+                        caller,
+                        input,
+                        Refusal::RuntimeUnsupported,
+                        None,
+                    )
+                    .await;
+            }
         };
 
         let Some(broker) = self.managed_repository_broker.get() else {
@@ -278,7 +287,7 @@ impl InlineAgentLifecycle {
         let (reason, repair) = match check {
             GitHubRepositoryCheck::Verified(proved) => {
                 let commit = valid_commit(&proved.commit)?;
-                let image = image.clone();
+                let image = image.to_owned();
                 if pin.is_none() {
                     let pin = RepositoryAccessPin {
                         owner: caller.subject.to_string(),
@@ -708,5 +717,19 @@ impl InlineAgentLifecycle {
             None,
         )
         .await
+    }
+}
+
+// formal: no decision — Exhaustive projection of the Domain's original two repository scope requirements.
+fn repository_requirement_view(
+    requirement: RepositoryCredentialRequirement,
+) -> RepositoryRequirement {
+    match requirement {
+        RepositoryCredentialRequirement::PublicRepositoryWrite => {
+            RepositoryRequirement::PublicRepositoryWrite
+        }
+        RepositoryCredentialRequirement::PrivateRepositoryRead => {
+            RepositoryRequirement::PrivateRepositoryRead
+        }
     }
 }
