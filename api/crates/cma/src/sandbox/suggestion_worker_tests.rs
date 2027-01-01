@@ -1,4 +1,5 @@
-use super::*;
+use super::{composition::compose_suggestion_worker, credential::SandboxCredentialController};
+use cma_sandbox_ops::suggestion_worker::SuggestionWorker;
 use std::time::{Duration, SystemTime};
 use crate::auth::persistence::SecretValue;
 use crate::sandbox::{
@@ -10,12 +11,13 @@ use axum::{http::HeaderMap, routing::post, Json, Router};
 use layer2_core::{
     budget::*,
     sandbox::store::{AgentStore as _, SandboxStore as _, SandboxTransactionStore as _},
+    sandbox::suggestions::*,
     sandbox::*,
     *,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Mutex,
+    Arc, Mutex,
 };
 use tokio::sync::Semaphore;
 
@@ -210,7 +212,7 @@ impl Fixture {
             }))
             .unwrap(),
         );
-        let worker = with_dependencies(
+        let worker = compose_suggestion_worker(
             store.clone(),
             reading.clone(),
             credentials.clone(),

@@ -55,7 +55,8 @@ pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
 pub(crate) use stale_turn_reconciliation::assert_unsealed_probe;
-mod suggestion_worker;
+#[cfg(test)]
+mod suggestion_worker_tests;
 pub(crate) use cma_sandbox_ops::suggestions;
 mod title_worker;
 pub(crate) use cma_sandbox_ops::titles;

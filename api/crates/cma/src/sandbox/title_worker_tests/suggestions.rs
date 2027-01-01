@@ -73,7 +73,7 @@ async fn suggestions_use_the_scoped_platform_endpoint_with_the_real_request_cont
     let server = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let worker = crate::sandbox::suggestion_worker::with_dependencies(f.store.clone(), Arc::new(Reading), f.credentials.clone(), endpoint, MODEL.into(),
+    let worker = crate::sandbox::composition::compose_suggestion_worker(f.store.clone(), Arc::new(Reading), f.credentials.clone(), endpoint, MODEL.into(),
         Arc::new(serde_json::from_value(serde_json::json!({"mode":"all","accounts":[],"capabilities":["suggested_followup_admission"]})).unwrap()), None);
     let work = SuggestionWork {
         id: "suggestion-worker-proof".into(),

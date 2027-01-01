@@ -2,10 +2,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use cma_sandbox_ops::{title_budget::TitleBudget, title_scheduler::AgentTitleScheduler};
+use cma_sandbox_ops::{
+    suggestion_worker::SuggestionWorker, title_budget::TitleBudget,
+    title_scheduler::AgentTitleScheduler,
+};
+use layer2_core::budget::RequestBudget;
 #[cfg(test)]
 use layer2_core::sandbox::WorkspaceService;
 use layer2_core::sandbox::{
+    store::AgentLifecycleStore, suggestions::SuggestionStore, task_experience::TaskExperiencePolicy,
     AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, SandboxPolicySource,
 };
@@ -114,7 +119,7 @@ pub(crate) struct SandboxLifecycleComposition {
     stale_turns: Option<super::stale_turn_reconciliation::Worker>,
     turn_timeouts: super::turn_timeout_worker::Worker,
     titles: AgentTitleScheduler,
-    suggestions: Arc<super::suggestion_worker::SuggestionWorker>,
+    suggestions: Arc<SuggestionWorker>,
     updates: Arc<DurableAgentUpdateRecorder>,
     funding_renewal: FundingRenewalWorker,
 }
@@ -231,11 +236,14 @@ impl SandboxLifecycleComposition {
             config.incremental_text,
         );
         let registry = Arc::clone(&dependencies.registry);
-        let suggestions = super::suggestion_worker::new(
+        let suggestions = compose_suggestion_worker(
+            dependencies.store.clone(),
             dependencies.store.clone(),
             dependencies.credentials.clone(),
             dependencies.title_runtime.clone(),
             config.title_model.clone(),
+            dependencies.store.writer_policy.clone(),
+            Some(dependencies.store.clone()),
         );
         let titles = AgentTitleScheduler::new(
             AgentTitleWorker::new(
@@ -470,4 +478,31 @@ impl SandboxLifecycleComposition {
             .clone()
             .capacity_recovery_commands(service)
     }
+}
+
+// formal: blocked — Bind the existing lazy endpoint and scoped credential reads. | CMA title endpoint and SandboxCredentialController async traits | cma_sandbox_ops::suggestion_worker::SuggestionWorker::new | sandbox::suggestion_worker_tests::missing_or_replaced_custody_during_reservation_refuses_dispatch
+pub(super) fn compose_suggestion_worker(
+    store: Arc<dyn AgentLifecycleStore>,
+    suggestions: Arc<dyn SuggestionStore>,
+    credentials: Arc<dyn SandboxCredentialController>,
+    runtime: Arc<dyn TitleRuntimeEndpoint>,
+    model: String,
+    writer_policy: Arc<TaskExperiencePolicy>,
+    request_budget: Option<Arc<dyn RequestBudget>>,
+) -> Arc<SuggestionWorker> {
+    SuggestionWorker::new(
+        store,
+        suggestions,
+        move |id, generation| {
+            let credentials = Arc::clone(&credentials);
+            Box::pin(async move { credentials.material(&id, generation).await })
+        },
+        move |sandbox| {
+            let runtime = Arc::clone(&runtime);
+            Box::pin(async move { runtime.endpoint(sandbox).await })
+        },
+        model,
+        writer_policy,
+        request_budget,
+    )
 }

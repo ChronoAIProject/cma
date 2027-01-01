@@ -138,8 +138,8 @@ fn title_worker(f: &Fixture, endpoint: Arc<dyn TitleRuntimeEndpoint>) -> Arc<Age
 fn suggestion_worker(
     f: &Fixture,
     endpoint: Arc<dyn TitleRuntimeEndpoint>,
-) -> Arc<crate::sandbox::suggestion_worker::SuggestionWorker> {
-    crate::sandbox::suggestion_worker::with_dependencies(
+) -> Arc<cma_sandbox_ops::suggestion_worker::SuggestionWorker> {
+    crate::sandbox::composition::compose_suggestion_worker(
         f.store.clone(),
         Arc::new(Reading),
         f.credentials.clone(),
