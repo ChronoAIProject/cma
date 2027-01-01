@@ -35,7 +35,7 @@ pub enum PhaseResult {
 
 /// Rule — An applied write, a replayed one and a refusal stay apart. Only a failure of the driver can be transient. A refusal of the store never is.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires written is Err && written->Err_0 is Some ==> transient.requires((written->Err_0->0,)),
+    requires written is Err && written->Err_0 is Some ==> crate::rules::answers_one_result_to(transient, written->Err_0->0),
     ensures write_result_rule(written, transient, result)
 ))]
 pub fn write_result<T, D>(

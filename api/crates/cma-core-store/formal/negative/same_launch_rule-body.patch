@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -134,5 +134,4 @@
+@@ -137,5 +137,4 @@
          && recorded.generation == closed.generation
          && recorded.controller_uid == closed.controller_uid
 -        && recorded.resource_version == closed.resource_version

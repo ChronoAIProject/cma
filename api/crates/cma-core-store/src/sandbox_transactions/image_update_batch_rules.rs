@@ -83,7 +83,7 @@ pub struct LegTerms {
 
 /// Rule — The forward leg keeps the terms of the operation. The rollback has only the terms that were reserved for it.
 #[cfg_attr(verus_keep_ghost, verus_spec(terms =>
-    requires reserved.requires(()),
+    requires crate::rules::answers_one_result(reserved),
     ensures leg_terms_rule(phase, operation, reserved, terms)
 ))]
 pub fn leg_terms<E>(
@@ -120,7 +120,7 @@ pub struct AllowedReceiver<'a> {
 
 /// Rule — A batch goes only to a new boot of the same runtime, Sandbox and Home at the generation of its leg. The boot and the payload have their exact form.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires exact_boot.requires((receiver.boot_id,)), exact_payload.requires((receiver.payload_sha256,)),
+    requires crate::rules::answers_one_result_to(exact_boot, receiver.boot_id), crate::rules::answers_one_result_to(exact_payload, receiver.payload_sha256),
     ensures batch_receiver_rule(receiver, allowed, exact_boot, exact_payload, admitted)
 ))]
 pub fn batch_receiver_admitted(
@@ -144,7 +144,10 @@ pub fn batch_receiver_admitted(
 
 /// Rule — A rollback judges the batch of the target that it follows and never reuses the target's boot. The forward leg follows none.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires target.requires(()), forall|batch: &B| judge.requires((batch,)), forall|batch: &B| same_boot.requires((batch,)),
+    requires
+        crate::rules::answers_one_result(target),
+        forall|batch: B| #[trigger] target.ensures((), Ok::<Option<B>, E>(Some(batch)))
+            ==> crate::rules::answers_one_result_to(judge, &batch) && crate::rules::answers_one_result_to(same_boot, &batch),
     ensures anchor_follows_rule(phase, target, judge, same_boot, admitted)
 ))]
 pub fn anchor_follows_target<B, E>(
@@ -180,7 +183,7 @@ pub enum RecordStep {
 
 /// Rule — One leg stores one record of its kind. The same record may repeat and another one never replaces it.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires forall|a: &B, b: &B| same.requires((a, b)),
+    requires stored matches Some(held) ==> crate::rules::answers_one_result_for(same, held, proposed),
     ensures record_step_rule(stored, proposed, same, step)
 ))]
 pub fn record_step<B>(

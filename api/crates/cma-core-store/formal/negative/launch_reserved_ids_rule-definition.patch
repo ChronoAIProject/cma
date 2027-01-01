@@ -1,9 +1,8 @@
 --- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
 +++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
-@@ -77,5 +77,5 @@
-             launch_reserved_ids_prefix(default, items, (count - 1) as nat) + seq![
-                 item.reserved, item.prior, item.prior_historical,
--                item.original, item.original_historical,
-+                item.original, item.original,
-             ]
-         }
+@@ -107,4 +107,4 @@
+         default: [&'a str; 3], items: Seq<LaunchReservedIds<'a>>, ids: Seq<&'a str>,
+     ) -> bool {
+-        ids =~= launch_reserved_ids_prefix(default, items, items.len())
++        ids.len() == launch_reserved_ids_prefix(default, items, items.len()).len()
+     }

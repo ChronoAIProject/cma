@@ -8,6 +8,7 @@ use cma_kit_mongo::guarded::PreemptionOutcome;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::operation_claim_rules::claimed_epoch_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -161,5 +162,18 @@ verus! {
         let revive = lost_issuance_admitted(LostIssuance::Settled, MajorOpKind::ReviveSandbox, OpExecPhase::Executing, 4, 3);
         let rollback = lost_issuance_admitted(LostIssuance::Settled, MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback, 4, 3);
         assert(pool && !own && !cold && settled && !revive && !rollback); // checks lost_issuance_rule with operation_claim_client::a_lost_dispatch_ends_only_a_create in sandbox_operation_claims::a_lost_dispatch_ends_only_an_executing_create
+    }
+
+    proof fn claimed_epoch_has_one_answer<E, F: FnOnce(u64) -> Result<u64, E>>(
+        held_epoch: u64, holder: &str, member: &str, epoch: u64, after_reservations: F,
+        one: Result<u64, E>, other: Result<u64, E>,
+    )
+        requires
+            held_epoch != 0 && member@ != holder@ ==> cma_core_store::rules::answers_one_result_to(after_reservations, epoch),
+            claimed_epoch_rule(held_epoch, holder, member, epoch, after_reservations, one),
+            claimed_epoch_rule(held_epoch, holder, member, epoch, after_reservations, other),
+        ensures
+            one == other,
+    {
     }
 }

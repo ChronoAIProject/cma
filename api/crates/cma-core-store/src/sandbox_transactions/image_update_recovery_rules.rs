@@ -83,8 +83,8 @@ pub struct UnpublishedSource<'a, R> {
 /// Rule — An unpublished source is open to its own update only with a valid recovery, without a runtime, and while the claim of the operation, of the Home and of its receipt are the same.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
     requires
-        valid.requires(()), keeps_original.requires(()), same_home.requires(()),
-        forall|a: &R, b: &R| same_request.requires((a, b)),
+        crate::rules::answers_one_result(valid), crate::rules::answers_one_result(keeps_original), crate::rules::answers_one_result(same_home),
+        source matches Some(held) ==> crate::rules::answers_one_result_for(same_request, held.claim.request, held.authority.request),
     ensures unpublished_source_rule(source, operation_id, claim, valid, keeps_original, same_request, same_home, admitted)
 ))]
 pub fn unpublished_source_admitted<R>(

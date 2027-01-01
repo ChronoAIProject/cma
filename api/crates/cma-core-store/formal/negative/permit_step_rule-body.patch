@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -319,5 +319,5 @@
+@@ -325,5 +325,5 @@
          (None, None, Some(proposed)) => PermitStep::Reserve(proposed),
          (Some(stored), Some(prior), proposed) => {
 -            if !same(stored, prior) {

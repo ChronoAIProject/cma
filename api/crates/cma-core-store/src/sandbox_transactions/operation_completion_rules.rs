@@ -51,7 +51,7 @@ pub enum RollbackRefusal {
 
 /// Rule — A rollback needs the proof of its own authority. After that, a cancelled Pause returns to active only with the original runtime alive.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires proved.requires(()),
+    requires crate::rules::answers_one_result(proved),
     ensures rollback_admission_rule(proved, kind, status, evidence, admitted)
 ))]
 pub fn rollback_admission(
@@ -218,7 +218,7 @@ pub enum HandoffDispatch<R> {
 
 /// Rule — A completed update hands over the target dispatch. A rolled back one hands over the anchor dispatch, and only with the proof of its own authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(dispatch =>
-    requires rollback matches Some(recorded) ==> proved.requires((&recorded,)),
+    requires rollback matches Some(recorded) ==> crate::rules::answers_one_result_to(proved, &recorded),
     ensures handoff_dispatch_rule(rollback, proved, dispatch)
 ))]
 pub fn handoff_dispatch<R>(

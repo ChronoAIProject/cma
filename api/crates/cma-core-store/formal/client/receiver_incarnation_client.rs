@@ -10,6 +10,7 @@ use cma_core_store::sandbox_transactions::receiver_incarnation_rules::{
 };
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationResource};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_core_store::sandbox_transactions::receiver_incarnation_rules::{bound_row_matches_rule, owner_epoch_refusal_rule, receiver_step_rule, reservation_admitted_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -168,5 +169,57 @@ verus! {
         let stored = field_guard(Some(4u8));
         let missing = field_guard(None::<u8>);
         assert(stored == FieldGuard::Exact(4u8) && missing is Absent); // checks field_guard_rule with receiver_incarnation_client::a_missing_field_must_stay_missing in receiver_incarnation::every_guarded_field_keeps_its_stored_value
+    }
+
+    proof fn receiver_step_has_one_answer<R, B, O, E, F: FnOnce(O) -> Result<bool, E>>(
+        held: Option<(R, ReceiverClaim<'_, O>)>, proposed: &ReceiverClaim<'_, O>, boot: Option<(B, &ReceiverRuntime<'_>)>, expected: Option<i64>, current: Option<i64>, same_owner: F,
+        one: Result<ReceiverStep<R, B>, E>, other: Result<ReceiverStep<R, B>, E>,
+    )
+        requires
+            held matches Some(held) ==> held.1.bound matches Some(bound) ==> cma_core_store::rules::answers_one_result_to(same_owner, bound.owner),
+            receiver_step_rule(held, proposed, boot, expected, current, same_owner, one),
+            receiver_step_rule(held, proposed, boot, expected, current, same_owner, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn reservation_admitted_has_one_answer<O, F: FnOnce(&str) -> bool>(
+        operation: &ReceiverOperation<'_>, proposed: &ReceiverClaim<'_, O>, valid_home: F,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_to(valid_home, proposed.home_identity),
+            reservation_admitted_rule(operation, proposed, valid_home, one),
+            reservation_admitted_rule(operation, proposed, valid_home, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn receiver_owner_epoch_has_one_answer<O, E, F: FnOnce() -> Result<ReceiverWatermark, E>>(
+        reserved: &ReceiverClaim<'_, O>, boot: &ReceiverRuntime<'_>, observe: F,
+        one: Result<u64, OwnerEpochRefusal<E>>, other: Result<u64, OwnerEpochRefusal<E>>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(observe),
+            owner_epoch_refusal_rule(reserved, boot, observe, one),
+            owner_epoch_refusal_rule(reserved, boot, observe, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn bound_row_matches_has_one_answer<'a, E, F: FnOnce() -> Result<&'a str, E>>(
+        bound: Option<&str>, row_id: F,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            bound is Some ==> cma_core_store::rules::answers_one_result_text(row_id),
+            bound_row_matches_rule(bound, row_id, one),
+            bound_row_matches_rule(bound, row_id, other),
+        ensures
+            one == other,
+    {
     }
 }

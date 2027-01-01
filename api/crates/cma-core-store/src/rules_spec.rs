@@ -522,9 +522,9 @@ verus! {
 verus! {
     /// A call may be made, and its text is the same one in every answer. An error is the same as well.
     #[verifier::prophetic]
-    pub open spec fn answers_one_result_text<E, F: FnOnce() -> Result<String, E>>(call: F) -> bool {
+    pub open spec fn answers_one_result_text<T: View<V = Seq<char>>, E, F: FnOnce() -> Result<T, E>>(call: F) -> bool {
         &&& call.requires(())
-        &&& forall |one: Result<String, E>, other: Result<String, E>| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+        &&& forall |one: Result<T, E>, other: Result<T, E>| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
             ==> match (one, other) {
                 (Ok(one), Ok(other)) => one@ == other@,
                 (Err(one), Err(other)) => one == other,

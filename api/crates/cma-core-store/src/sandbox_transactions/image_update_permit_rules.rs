@@ -30,7 +30,7 @@ pub struct UpdateOperation<'a> {
 
 /// Rule — The target belongs to this operation, its first fence and its generation, keeps the recorded rollback image and names an immutable image.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires immutable.requires((target.target_image,)),
+    requires crate::rules::answers_one_result_to(immutable, target.target_image),
     ensures target_admitted_rule(target, operation, rollback_image, immutable, admitted)
 ))]
 pub fn target_admitted(
@@ -59,7 +59,7 @@ pub struct OpenRecovery<'a> {
 
 /// Rule — An open recovery must be valid, belong to this operation and keep the original runtime. It then names the provider's generation. Without one the original runtime names it.
 #[cfg_attr(verus_keep_ghost, verus_spec(generation =>
-    requires valid.requires(()), keeps_original.requires(()),
+    requires crate::rules::answers_one_result(valid), crate::rules::answers_one_result(keeps_original),
     ensures source_generation_rule(recovery, operation_id, original, valid, keeps_original, generation)
 ))]
 pub fn source_generation(
@@ -92,7 +92,10 @@ pub struct TargetFinality<'a, L> {
 
 /// Rule — The end of the target names its operation, runtime and generation. Only a closed launch lets the target itself be the suspended one. The recorded launch is compared last and must be the closed one.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires recorded.requires(()), forall|a: &L, b: &L| same.requires((a, b)),
+    requires
+        crate::rules::answers_one_result(recorded),
+        forall|launch: L| #[trigger] recorded.ensures((), Ok::<Option<L>, E>(Some(launch))) && finality.closed_launch is Some
+            ==> crate::rules::answers_one_result_for(same, &launch, finality.closed_launch->0),
     ensures target_finality_rule(finality, target, source_generation, recorded, same, admitted)
 ))]
 pub fn target_finality_admitted<L, E>(
@@ -138,7 +141,8 @@ pub fn same_launch(recorded: &ProviderPermit<'_>, closed: &ProviderPermit<'_>) -
 
 /// Rule — A return repeats only with the complete end that it recorded. Both name the same closed launch, or neither names one.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires forall|a: &L, b: &L| launch.requires((a, b)),
+    requires stored.closed_launch is Some && proposed.closed_launch is Some
+        ==> crate::rules::answers_one_result_for(launch, stored.closed_launch->0, proposed.closed_launch->0),
     ensures same_target_end_rule(stored, proposed, launch, same)
 ))]
 pub fn same_target_end<L>(
@@ -171,7 +175,7 @@ pub struct RollbackLeg {
 
 /// Rule — The rollback leg takes the generation after the target and has a deadline. Only then is the end of the target judged.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires finality.requires(()),
+    requires crate::rules::answers_one_result(finality),
     ensures rollback_leg_rule(leg, target_generation, finality, admitted)
 ))]
 pub fn rollback_leg_admitted<E>(
@@ -199,7 +203,7 @@ pub struct RollbackGenerations {
 
 /// Rule — An effect on the original runtime carries the provider's own generation and the target's effect the target's. The return starts from the suspended generation and ends its own. Without a reserved return it has none.
 #[cfg_attr(verus_keep_ghost, verus_spec(generation =>
-    requires source.requires(()),
+    requires crate::rules::answers_one_result(source),
     ensures permit_generation_rule(effect, target_generation, rollback, source, generation)
 ))]
 pub fn permit_generation<E>(
@@ -245,7 +249,7 @@ pub struct ExpectedPredecessor<'a> {
 
 /// Rule — A suspend replaces no version. A resume names exactly the version of its permit, on the attached Home and with the image of its generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires home.requires(()),
+    requires crate::rules::answers_one_result_text(home),
     ensures permit_predecessor_rule(action, predecessor, expected, target, home, matches)
 ))]
 pub fn permit_predecessor_matches<E>(
@@ -297,7 +301,9 @@ pub enum PermitStep<'a, P> {
 
 /// Rule — A stored permit is replayed to a reader and to its own proposal and never replaced by another one. Only a refresh of exactly the stored permit may go on.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires forall|a: &P, b: &P| same.requires((a, b)),
+    requires
+        stored is Some && refreshing is None && proposed is Some ==> crate::rules::answers_one_result_for(same, proposed->0, stored->0),
+        stored is Some && refreshing is Some ==> crate::rules::answers_one_result_for(same, stored->0, refreshing->0),
     ensures permit_step_rule(stored, refreshing, proposed, same, step)
 ))]
 pub fn permit_step<'a, P>(
@@ -379,7 +385,7 @@ pub enum RefreshStep {
 
 /// Rule — A later step ends every refresh before the proposal is judged. A valid proposal that changes nothing is a replay.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires later_step.requires(()), validate.requires(()), unchanged.requires(()),
+    requires crate::rules::answers_one_result(later_step), crate::rules::answers_one_result(validate), crate::rules::answers_one_result(unchanged),
     ensures refresh_step_rule(later_step, validate, unchanged, step)
 ))]
 pub fn refresh_step<E>(

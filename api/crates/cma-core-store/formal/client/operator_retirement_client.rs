@@ -4,6 +4,7 @@ use cma_core_store::sandbox_transactions::operator_retirement_rules::{
     MintMarker, PredecessorRefusal,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
+use cma_core_store::sandbox_transactions::operator_retirement_rules::operator_predecessor_clear_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -100,5 +101,22 @@ verus! {
         assert("debt-a"@[5] != "debt-b"@[5]);
         assert("settled"@.len() != "guard_pending"@.len());
         assert(settled && !unsettled && adopted && !other && !lost && never_minted && supplied); // checks create_guard_clear_rule with operator_retirement_client::an_unsettled_mint_is_refused in operator_retirement::a_minted_credential_must_be_settled_or_adopted
+    }
+
+    proof fn operator_predecessor_clear_has_one_answer<P, E, F: FnOnce(P, P) -> bool, G: FnOnce() -> Result<bool, E>>(
+        current: P, expected: P, same: F, provision: bool, reuse_cleanup: bool, retiring: G,
+        one: Result<(), PredecessorRefusal<E>>, other: Result<(), PredecessorRefusal<E>>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same, current, expected),
+            cma_core_store::rules::answers_yes(same, current, expected) && !provision && !reuse_cleanup ==> cma_core_store::rules::answers_one_result(retiring),
+            operator_predecessor_clear_rule(current, expected, same, provision, reuse_cleanup, retiring, one),
+            operator_predecessor_clear_rule(current, expected, same, provision, reuse_cleanup, retiring, other),
+        ensures
+            one == other,
+    {
+        if one is Ok && other is Ok {
+            assert(one->Ok_0 == other->Ok_0);
+        }
     }
 }

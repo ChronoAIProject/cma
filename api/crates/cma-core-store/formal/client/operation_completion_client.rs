@@ -8,6 +8,7 @@ use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{Confirmed, QuiescenceEvidence};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::operation_completion_rules::{handoff_dispatch_rule, rollback_admission_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -143,5 +144,34 @@ verus! {
         let next = handoff_fence(7);
         let last = handoff_fence(u64::MAX);
         assert(next == Some(8u64) && last is None); // checks handoff_fence_rule with operation_completion_client::a_pause_holds_the_next_fence in sandbox_operation_completion::a_pause_receipt_names_the_next_fence
+    }
+
+    proof fn rollback_admission_has_one_answer<F: FnOnce() -> bool>(
+        proved: F, kind: MajorOpKind, status: Option<&str>, evidence: &QuiescenceEvidence,
+        one: Result<(), RollbackRefusal>, other: Result<(), RollbackRefusal>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(proved),
+            rollback_admission_rule(proved, kind, status, evidence, one),
+            rollback_admission_rule(proved, kind, status, evidence, other),
+        ensures
+            one == other,
+    {
+        if one is Ok && other is Ok {
+            assert(one->Ok_0 == other->Ok_0);
+        }
+    }
+
+    proof fn handoff_dispatch_has_one_answer<R, F: FnOnce(&R) -> bool>(
+        rollback: Option<R>, proved: F,
+        one: Option<HandoffDispatch<R>>, other: Option<HandoffDispatch<R>>,
+    )
+        requires
+            rollback matches Some(recorded) ==> cma_core_store::rules::answers_one_result_to(proved, &recorded),
+            handoff_dispatch_rule(rollback, proved, one),
+            handoff_dispatch_rule(rollback, proved, other),
+        ensures
+            one == other,
+    {
     }
 }

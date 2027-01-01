@@ -5,6 +5,7 @@ use cma_core_store::sandbox_transactions::image_update_recovery_rules::{
 use cma_operation_runner::fenced_timeout::{ProviderObjectVersion, QuiescenceTarget};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::sandbox_transactions::image_update_recovery_rules::unpublished_source_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -84,5 +85,21 @@ verus! {
         let unread = anchor_rollback_deadline_ms(0, 1_120_000);
         let ended = anchor_rollback_deadline_ms(1_010_000, 0);
         assert(prompt == Some(1_070_000i64) && late == Some(1_105_000i64) && short == Some(1i64) && unread is None && ended is None); // checks anchor_deadline_rule with image_update_recovery_client::a_return_ends_before_its_update in image_update_recovery::a_return_ends_before_its_update
+    }
+
+    proof fn unpublished_source_admitted_has_one_answer<R, V: FnOnce() -> bool, K: FnOnce() -> bool, Q: FnOnce(&R, &R) -> bool, H: FnOnce() -> bool>(
+        source: Option<&UnpublishedSource<'_, R>>, operation_id: &str, claim: &ProviderObjectVersion, valid: V, keeps_original: K, same_request: Q, same_home: H,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(valid),
+            cma_core_store::rules::answers_one_result(keeps_original),
+            cma_core_store::rules::answers_one_result(same_home),
+            source matches Some(held) ==> cma_core_store::rules::answers_one_result_for(same_request, held.claim.request, held.authority.request),
+            unpublished_source_rule(source, operation_id, claim, valid, keeps_original, same_request, same_home, one),
+            unpublished_source_rule(source, operation_id, claim, valid, keeps_original, same_request, same_home, other),
+        ensures
+            one == other,
+    {
     }
 }

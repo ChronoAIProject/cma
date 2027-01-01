@@ -3,6 +3,7 @@ use cma_core_store::sandbox_transactions::phase_write_rules::{
     write_result, MeasuredOutcome, PhaseNext, PhaseResult,
 };
 use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_core_store::sandbox_transactions::phase_write_rules::write_result_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -60,5 +61,18 @@ verus! {
         let ghost exact = applied is Applied && replayed is Replayed && stale is Refused && superseded is Refused
             && driver == (PhaseResult::WriteFailed { transient: error == 7 }) && refused == (PhaseResult::WriteFailed { transient: false });
         assert(exact); // checks write_result_rule with phase_write_client::only_the_driver_can_be_transient in phase_write::every_result_has_one_continuation
+    }
+
+    proof fn write_result_has_one_answer<T, D, F: FnOnce(D) -> bool>(
+        written: Result<&Confirmed<T>, Option<D>>, transient: F,
+        one: PhaseResult, other: PhaseResult,
+    )
+        requires
+            written is Err && written->Err_0 is Some ==> cma_core_store::rules::answers_one_result_to(transient, written->Err_0->0),
+            write_result_rule(written, transient, one),
+            write_result_rule(written, transient, other),
+        ensures
+            one == other,
+    {
     }
 }
