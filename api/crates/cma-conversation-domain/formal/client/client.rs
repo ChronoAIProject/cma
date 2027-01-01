@@ -1,3 +1,4 @@
+mod observation_cache_client;
 mod title_fold_client;
 mod title_transcript_client;
 
