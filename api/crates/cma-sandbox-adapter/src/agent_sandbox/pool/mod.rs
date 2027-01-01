@@ -23,6 +23,8 @@ pub const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
 pub mod native_home_snapshot_policy;
 pub mod native_home_snapshot_validation;
 pub mod native_home_snapshots;
+pub mod native_home_store;
+pub mod native_home_store_policy;
 
 pub mod runtime_upgrade_policy;
 pub mod management_status;

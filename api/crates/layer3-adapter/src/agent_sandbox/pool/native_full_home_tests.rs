@@ -119,6 +119,38 @@ async fn full_home_template_requires_capable_image_and_uses_distinct_pool_identi
 }
 
 #[tokio::test]
+async fn both_native_home_modes_bind_scope_and_receiptless_inventory_to_the_request() {
+    for policy in [spec(), full_home_spec()] {
+        let fixture = Fixture::new().await;
+        let claim = assigned_spec(&fixture, &policy).await;
+        let store = homes(&fixture);
+        let request = claim.request.home;
+        assert!(store.native(&request).unwrap());
+        let mut changed_scope = request.clone();
+        for scope in [
+            None,
+            super::super::home_tests::homes(&fixture).allocation_scope(),
+        ] {
+            changed_scope.scope = scope;
+            assert!(matches!(
+                store.native(&changed_scope),
+                Err(crate::AdapterError::Rejected(reason))
+                    if reason == "native VCT belongs to another authority"
+            ));
+        }
+
+        assert!(matches!(
+            store.remove(&request, None).await,
+            Err(crate::AdapterError::Unavailable(reason))
+                if reason == "native home claim cleanup remains pending"
+        ));
+        let mut unrelated = request;
+        unrelated.volume_id = "unrelated-home".into();
+        store.remove(&unrelated, None).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn full_home_pause_resume_keeps_exact_claim_sandbox_pvc_and_mounts() {
     let fixture = Fixture::new().await;
     let claim = assigned_spec(&fixture, &full_home_spec()).await;

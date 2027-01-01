@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy.rs
+@@ -56,3 +56,3 @@
+ pub fn native_home_absence_step(stage: NamedHomeStage, observed: bool) -> NamedHomeProgress {
+-    if observed {
++    if !observed {
+         return NamedHomeProgress::Pending;

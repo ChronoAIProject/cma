@@ -4,8 +4,19 @@ use super::{
     NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
 use crate::{
-    agent_sandbox::discovery, provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment,
-    HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+    provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment, HomeVolumePolicy,
+    HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+};
+use cma_sandbox_adapter::{
+    native_home_store::{
+        confirm_home_descendants_absent, native_home_preflight, observe_named_home_absence,
+        NativeHomeResources,
+    },
+    native_home_store_policy::{
+        native_home_accepts_scope, native_home_inventory_state,
+        native_home_no_receipt_needs_inventory, native_home_route, NativeHomeRoute,
+        ReceiptlessHomeState,
+    },
 };
 use kube::Client;
 
@@ -17,6 +28,7 @@ pub struct NativeHomeVolumes {
     scope: HomeVolumeScope,
 }
 impl NativeHomeVolumes {
+    // formal: blocked — Construct the original native and legacy stores over the validated namespace and authority. | Layer 3 configuration and Home scope | Keep configuration validation and the exact authority inputs before constructing either client. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     pub fn new(client: Client, config: AgentSandboxConfig, api_authority: &str) -> Result<Self> {
         config.validate()?;
         let scope = HomeVolumeScope::from_authority(
@@ -35,48 +47,45 @@ impl NativeHomeVolumes {
             scope,
         })
     }
+    // formal: blocked — Forward the original zero-LIST mode to the same native pool client. | Layer 3 native pool setter | Preserve zero-LIST behavior at all existing Home callers. | native_home_tests::wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists
     pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
         self.pools.set_zero_list_mode(enabled);
         self
     }
+    // formal: blocked — Forward the shared reflector to the same native pool client. | Layer 3 native pool setter | Keep the same shared cache and provider path. | native_home_tests::wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists
     pub fn with_reflector_cache(mut self, reflector: std::sync::Arc<PoolReflectorCache>) -> Self {
         self.pools.set_reflector_cache(reflector);
         self
     }
+    // formal: blocked — Check the original Home policy before its existing legacy or native provider preflight. | Layer 3 policy and provider discovery | Retain validation and the exact typed route. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     pub async fn preflight(&self, policy: &HomeVolumePolicy) -> Result<()> {
         policy.validate()?;
         if !policy.is_native_vct() {
             return self.legacy.preflight(policy).await;
         }
-        discovery::read("home_version", || self.client.apiserver_version()).await?;
-        let core = discovery::read("home_sandboxes", || {
-            self.client
-                .list_api_group_resources("agents.x-k8s.io/v1beta1")
-        })
-        .await?;
-        if !core.resources.iter().any(|r| r.name == "sandboxes") {
-            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
-        }
-        Ok(())
+        native_home_preflight(&self.client, api_error, unavailable).await
     }
+    // formal: blocked — Validate and admit the original typed Home request under the existing authority. | Layer 3 Home scope and policy | Forward the actual optional request scope and both provider scopes. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     pub(super) fn native(&self, request: &HomeVolumeRequest) -> Result<bool> {
         request.validate()?;
-        if request.policy.is_native_vct() {
-            if request.scope.as_ref() != Some(&self.scope) {
-                return Err(rejected("native VCT belongs to another authority"));
+        let legacy = self.legacy.allocation_scope();
+        match native_home_route(
+            request.policy.is_native_vct(),
+            request.scope.as_ref().map(HomeVolumeScope::as_str),
+            self.scope.as_str(),
+            legacy.as_ref().map(HomeVolumeScope::as_str),
+        ) {
+            NativeHomeRoute::Native => Ok(true),
+            NativeHomeRoute::Legacy => Ok(false),
+            NativeHomeRoute::ForeignNative => {
+                Err(rejected("native VCT belongs to another authority"))
             }
-            Ok(true)
-        } else {
-            if request
-                .scope
-                .as_ref()
-                .is_some_and(|scope| !self.legacy.accepts_scope(scope))
-            {
-                return Err(rejected("legacy native home belongs to another authority"));
+            NativeHomeRoute::ForeignLegacy => {
+                Err(rejected("legacy native home belongs to another authority"))
             }
-            Ok(false)
         }
     }
+    // formal: blocked — Admit provider absence using the original typed Home origin and Pod ownership. | Layer 3 retained Home origin and Kubernetes reads | Validate authority before calculating the deferred PVC name and require all original named reads before Pod finality. | native_home_tests::native_cleanup_waits_for_controller_gc_and_rejects_same_name_replacement
     async fn absent(&self, origin: &NativePoolHomeOrigin) -> Result<()> {
         origin.validate_for(
             &self.pools.config.namespace,
@@ -88,32 +97,19 @@ impl NativeHomeVolumes {
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
-        if self
-            .pools
-            .claims
-            .get_opt(&origin.claim.name)
-            .await
-            .map_err(api_error)?
-            .is_some()
-            || self
-                .pools
-                .members
-                .get_opt(member_name)
-                .await
-                .map_err(api_error)?
-                .is_some()
-            || self
-                .pools
-                .volumes
-                .get_opt(&origin.storage_reference()?)
-                .await
-                .map_err(api_error)?
-                .is_some()
-        {
-            return Err(unavailable(
-                "native Claim, Sandbox and PVC absence is not established",
-            ));
-        }
+        observe_named_home_absence(
+            NativeHomeResources {
+                claims: &self.pools.claims,
+                members: &self.pools.members,
+                volumes: &self.pools.volumes,
+            },
+            &origin.claim.name,
+            member_name,
+            || origin.storage_reference(),
+            api_error,
+            unavailable,
+        )
+        .await?;
         self.pools
             .observe_cleanup_pods(&NativePoolCleanup {
                 request: origin.claim.request.clone(),
@@ -130,6 +126,7 @@ impl NativeHomeVolumes {
 }
 #[async_trait::async_trait]
 impl HomeVolumeStore for NativeHomeVolumes {
+    // formal: blocked — Require the original native Home receipt and all descendant absence observations. | Layer 3 typed receipt and provider reads | Preserve namespace, raw member and exact Home storage finality order. | native_home_tests::native_cleanup_waits_for_controller_gc_and_rejects_same_name_replacement
     async fn confirm_allocation_absent(&self, home: &HomeVolumeAttachment) -> Result<()> {
         home.validate_for(&home.request.sandbox_id)?;
         if !self.native(&home.request)? {
@@ -140,26 +137,38 @@ impl HomeVolumeStore for NativeHomeVolumes {
             .native_authority
             .as_deref()
             .ok_or_else(|| rejected("native home authority missing"))?;
-        self.absent(origin).await?;
-        let name = origin
-            .claim
-            .sandbox_name
-            .as_deref()
-            .ok_or_else(|| rejected("native Sandbox identity missing"))?;
-        if !self.pools.cleanup_members(&origin.claim).await?.is_empty() {
-            return Err(unavailable("native allocation still has a Sandbox"));
-        }
-        self.pools
-            .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
-            .await
+        confirm_home_descendants_absent(
+            self.absent(origin),
+            || {
+                origin
+                    .claim
+                    .sandbox_name
+                    .as_deref()
+                    .ok_or_else(|| rejected("native Sandbox identity missing"))
+            },
+            self.pools.cleanup_members(&origin.claim),
+            |name| {
+                self.pools
+                    .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
+            },
+        )
+        .await
     }
 
+    // formal: no decision — Clone the original native Home allocation scope.
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
         Some(self.scope.clone())
     }
+    // formal: blocked — Check native or legacy Home authority in the existing order. | Layer 3 Home scope | Use the exact native scope then the original fallback. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     fn accepts_scope(&self, scope: &HomeVolumeScope) -> bool {
-        scope == &self.scope || self.legacy.accepts_scope(scope)
+        let legacy = self.legacy.allocation_scope();
+        native_home_accepts_scope(
+            scope.as_str(),
+            self.scope.as_str(),
+            legacy.as_ref().map(HomeVolumeScope::as_str),
+        )
     }
+    // formal: blocked — Return only a complete original Home inventory. | Layer 3 cursor and zero-LIST mode | Preserve the disabled-mode refusal and complete cursor result. | native_home_tests::wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
         if self.pools.zero_list_enabled() {
             return Err(unavailable(
@@ -173,9 +182,11 @@ impl HomeVolumeStore for NativeHomeVolumes {
             }
         }
     }
+    // formal: no decision — Construct the existing cursor over the cloned Home store.
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
         Some(Box::new(super::home_inventory::Cursor::new(self.clone())))
     }
+    // formal: blocked — Use the original legacy direct preparation route after typed admission. | Layer 3 Home store and policy | Native VCT still needs its persisted Claim. | native_home_tests::empty_vct_initializes_root_once_and_adopts_without_seed_or_pvc_writes
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
         if !self.native(request)? {
             return self.legacy.prepare(request).await;
@@ -184,6 +195,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
             "native VCT must be allocated through its persisted SandboxClaim",
         ))
     }
+    // formal: blocked — Verify the original typed Home under its native or legacy authority. | Layer 3 Home receipt and provider observation | Require the identical retained native Home or use the original legacy check. | native_home_tests::native_home_refuses_replaced_uid_owner_storage_or_snapshot_after_adoption
     async fn verify(&self, home: &HomeVolumeAttachment) -> Result<()> {
         home.validate_for(&home.request.sandbox_id)?;
         if !self.native(&home.request)? {
@@ -199,6 +211,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         }
         Ok(())
     }
+    // formal: blocked — Remove captures only through the original legacy store. | Layer 3 Home receipt and store | Validate the typed receipt before routing and preserve the native settled result. | native_home_tests::empty_vct_initializes_root_once_and_adopts_without_seed_or_pvc_writes
     async fn remove_captures(&self, home: &HomeVolumeAttachment) -> Result<()> {
         home.validate_for(&home.request.sandbox_id)?;
         if self.native(&home.request)? {
@@ -207,6 +220,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
             self.legacy.remove_captures(home).await
         }
     }
+    // formal: blocked — Require original native Home finality or use the original legacy removal. | Layer 3 typed request, receipt and provider inventory | Preserve the missing-receipt zero-LIST refusal and exact known authority. | native_home_tests::native_cleanup_waits_for_controller_gc_and_rejects_same_name_replacement
     async fn remove(
         &self,
         request: &HomeVolumeRequest,
@@ -224,29 +238,30 @@ impl HomeVolumeStore for NativeHomeVolumes {
                     .ok_or_else(|| rejected("native home authority missing"))?,
             )
             .await
-        } else if self.pools.zero_list_enabled() {
-            // Native VCT homes without a recorded receipt carry no durable Claim,
-            // Sandbox or PVC identity to verify by named GETs. Never issue a
-            // collection SandboxClaim LIST or claim false finality; keep pending.
-            Err(unavailable(
-                "native home removal without recorded authority remains pending",
-            ))
         } else {
-            // Unbound allocation cleanup is carried by a durable NativePoolCleanup
-            // plan. Refuse success if any matching admission remains observable.
-            if self
-                .pools
-                .inventory_claims()
-                .await?
-                .iter()
-                .any(|c| c.request.home == *request)
-            {
-                Err(unavailable("native home claim cleanup remains pending"))
+            let found = if native_home_no_receipt_needs_inventory(self.pools.zero_list_enabled()) {
+                Some(
+                    self.pools
+                        .inventory_claims()
+                        .await?
+                        .iter()
+                        .any(|claim| claim.request.home == *request),
+                )
             } else {
-                Ok(())
+                None
+            };
+            match native_home_inventory_state(found) {
+                ReceiptlessHomeState::Absent => Ok(()),
+                ReceiptlessHomeState::NeedReceipt => Err(unavailable(
+                    "native home removal without recorded authority remains pending",
+                )),
+                ReceiptlessHomeState::ClaimPending => {
+                    Err(unavailable("native home claim cleanup remains pending"))
+                }
             }
         }
     }
+    // formal: blocked — Keep native Homes outside the direct legacy dispatch path. | Layer 3 typed Home request and legacy provider planning | Pass the original request and operation only after legacy admission. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn plan_dispatch<'a>(
         &'a self,
         request: &'a HomeVolumeRequest,
@@ -260,6 +275,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         self.legacy.plan_dispatch(request, operation).await
     }
 
+    // formal: blocked — Keep the original receipted legacy preparation path. | Layer 3 typed Home preparation | Forward exact request and operation after rejecting native admission. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,
@@ -272,6 +288,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         }
         self.legacy.prepare_receipted(request, operation).await
     }
+    // formal: blocked — Require the legacy provisioning receipt before legacy deletion. | Layer 3 typed Home receipt and delete | Keep the existing native refusal and exact original legacy operation. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn delete_original_home(
         &self,
         original: &crate::HomeProvisionReceipt,
@@ -284,6 +301,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         }
         self.legacy.delete_original_home(original, operation).await
     }
+    // formal: blocked — Require the existing legacy path to observe legacy Home deletion. | Layer 3 typed deletion receipt and provider observation | Retain the native UID-chain refusal and exact original legacy receipt. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn observe_home_finality(
         &self,
         delete: &crate::HomeDeleteReceipt,

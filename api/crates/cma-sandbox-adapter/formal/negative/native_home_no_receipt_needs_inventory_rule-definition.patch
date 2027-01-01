@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn native_home_no_receipt_needs_inventory_rule(zero_list: bool, result: bool) -> bool {
+-    result <==> !zero_list
++    result <==> zero_list
+ }

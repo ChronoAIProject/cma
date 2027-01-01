@@ -1029,3 +1029,6 @@ mod home_snapshot_view;
 
 #[path = "boundary/home_snapshot_identity.rs"]
 mod home_snapshot_identity;
+
+#[path = "boundary/native_home_store.rs"]
+mod native_home_store;

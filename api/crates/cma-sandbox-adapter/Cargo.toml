@@ -1089,6 +1089,29 @@ items = [
     "allocation_dispatch_policy::allocation_terminal_refused",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify native Home provider discovery and exact named absence."
+items = [
+    "native_home_store", "native_home_store::confirm_home_descendants_absent", "native_home_store::native_home_preflight",
+    "native_home_store::NativeHomeResources", "native_home_store::NativeHomeResources::claims",
+    "native_home_store::NativeHomeResources::members", "native_home_store::NativeHomeResources::volumes",
+    "native_home_store::observe_named_home_absence", "native_home_store_policy",
+    "native_home_store_policy::NativeHomeRoute", "native_home_store_policy::NativeHomeRoute::Native",
+    "native_home_store_policy::NativeHomeRoute::Legacy", "native_home_store_policy::NativeHomeRoute::ForeignNative",
+    "native_home_store_policy::NativeHomeRoute::ForeignLegacy", "native_home_store_policy::native_home_route",
+    "native_home_store_policy::native_home_resource_is_sandbox", "native_home_store_policy::native_home_no_receipt_needs_inventory",
+    "native_home_store_policy::native_home_accepts_scope", "native_home_store_policy::native_home_members_absent",
+    "native_home_store_policy::NamedHomeStage", "native_home_store_policy::NamedHomeStage::Claim",
+    "native_home_store_policy::NamedHomeStage::Member", "native_home_store_policy::NamedHomeStage::Volume",
+    "native_home_store_policy::NamedHomeProgress", "native_home_store_policy::NamedHomeProgress::Pending",
+    "native_home_store_policy::NamedHomeProgress::ReadMember", "native_home_store_policy::NamedHomeProgress::ReadVolume",
+    "native_home_store_policy::NamedHomeProgress::Absent", "native_home_store_policy::native_home_absence_step",
+    "native_home_store_policy::ReceiptlessHomeState", "native_home_store_policy::ReceiptlessHomeState::NeedReceipt",
+    "native_home_store_policy::ReceiptlessHomeState::ClaimPending", "native_home_store_policy::ReceiptlessHomeState::Absent",
+    "native_home_store_policy::native_home_inventory_state",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

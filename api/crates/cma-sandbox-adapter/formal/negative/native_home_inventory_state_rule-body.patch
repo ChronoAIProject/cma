@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy.rs
+@@ -81,3 +81,3 @@
+     match observed_match {
+-        None => ReceiptlessHomeState::NeedReceipt,
++        None => ReceiptlessHomeState::Absent,
+         Some(true) => ReceiptlessHomeState::ClaimPending,

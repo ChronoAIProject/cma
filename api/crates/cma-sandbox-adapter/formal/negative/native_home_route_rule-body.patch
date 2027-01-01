@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy.rs
+@@ -28,3 +28,3 @@
+     {
+-        NativeHomeRoute::ForeignLegacy
++        NativeHomeRoute::Legacy
+     } else {

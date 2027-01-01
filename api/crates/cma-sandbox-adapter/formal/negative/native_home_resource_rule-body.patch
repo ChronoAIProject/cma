@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy.rs
+@@ -34,3 +34,3 @@
+ pub fn native_home_resource_is_sandbox(name: &str) -> bool {
+-    name == "sandboxes"
++    name == "sandboxclaims"
+ }

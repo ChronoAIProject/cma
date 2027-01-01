@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn native_home_members_absent_rule(remaining: usize, result: bool) -> bool {
+-    result <==> remaining == 0
++    result ==> remaining == 0
+ }

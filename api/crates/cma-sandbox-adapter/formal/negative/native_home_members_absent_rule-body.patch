@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy.rs
+@@ -68,3 +68,3 @@
+ pub fn native_home_members_absent(remaining: usize) -> bool {
+-    remaining == 0
++    remaining <= 1
+ }

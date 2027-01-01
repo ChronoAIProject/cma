@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_store_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_store_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn native_home_resource_rule(name: &str, result: bool) -> bool {
+-    result <==> name@ == "sandboxes"@
++    result <==> name@ == "sandboxclaims"@
+ }
