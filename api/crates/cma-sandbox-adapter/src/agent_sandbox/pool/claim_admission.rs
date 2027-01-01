@@ -34,7 +34,7 @@ pub fn pool_claim_pull_secrets_valid(labels: &[&str]) -> bool {
     while index < labels.len() {
         if !dns_label(labels[index]) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 let rejected = index as int;
                 assert(!dns_label_rule(labels@[rejected].spec_bytes()));
             }
