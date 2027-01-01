@@ -33,46 +33,13 @@ fn corrupt(error: String) -> EventAppendError {
     EventAppendError::Domain(SandboxStoreError::Corrupt(error))
 }
 
-// formal: blocked — Map a duplicate-only MongoDB failure to a taken sequence. | MongoDB driver error | cma_kit_mongo::transactions::is_duplicate_key applies duplicate_key to the original error; this call keeps the driver error on refusal. | mixed_append_errors_preserve_the_original_driver_reply
-fn append_error(error: mongodb::error::Error) -> EventAppendError {
+// formal: blocked — Map a duplicate-only MongoDB failure to a taken sequence. | MongoDB driver error | cma_kit_mongo::transactions::is_duplicate_key applies duplicate_key to the original error; this call keeps the driver error on refusal. | event_append::mixed_append_errors_preserve_the_original_driver_reply
+#[doc(hidden)]
+pub fn append_error(error: mongodb::error::Error) -> EventAppendError {
     if is_duplicate_key(&error) {
         EventAppendError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         EventAppendError::Driver(error)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{append_error, EventAppendError};
-    use layer2_core::sandbox::store::SandboxStoreError;
-    use mongodb::{
-        bson::{self, doc},
-        error::{Error, ErrorKind},
-    };
-
-    #[test]
-    fn mixed_append_errors_preserve_the_original_driver_reply() {
-        let batch = |second_code| {
-            let insert_many = bson::deserialize_from_document(doc! {
-                "writeErrors": [
-                    {"index": 0_i32, "code": 11_000_i32, "errmsg": "duplicate"},
-                    {"index": 1_i32, "code": second_code, "errmsg": "other write"},
-                ],
-            })
-            .unwrap();
-            Error::from(ErrorKind::InsertMany(insert_many))
-        };
-        assert!(matches!(
-            append_error(batch(11_000)),
-            EventAppendError::Domain(SandboxStoreError::SequenceConflict)
-        ));
-        let mixed = batch(121);
-        let original = mixed.to_string();
-        let EventAppendError::Driver(driver) = append_error(mixed) else {
-            panic!("mixed write batch was treated as a taken sequence")
-        };
-        assert_eq!(driver.to_string(), original);
     }
 }
 

@@ -1,6 +1,40 @@
-use cma_core_store::sandbox_storage::event_append::rules::{
-    event_batch, event_sequence, grant_event_admitted, EventBatch, GrantEvent,
+use cma_core_store::sandbox_storage::event_append::{
+    append_error,
+    rules::{event_batch, event_sequence, grant_event_admitted, EventBatch, GrantEvent},
+    EventAppendError,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::{
+    bson::{deserialize_from_document, doc},
+    error::{Error, ErrorKind},
+};
+
+#[test]
+fn mixed_append_errors_preserve_the_original_driver_reply() {
+    let batch = |second_code| {
+        let insert_many = deserialize_from_document(doc! {
+            "writeErrors": [
+                {"index": 0_i32, "code": 11_000_i32, "errmsg": "duplicate"},
+                {"index": 1_i32, "code": second_code, "errmsg": "other write"},
+            ],
+        })
+        .unwrap();
+        Error::from(ErrorKind::InsertMany(insert_many))
+    };
+    assert!(matches!(
+        append_error(batch(11_000)),
+        EventAppendError::Domain(SandboxStoreError::SequenceConflict)
+    ));
+
+    let mixed = batch(121);
+    let original_kind = std::ptr::from_ref(mixed.kind.as_ref());
+    let original = format!("{mixed:?}");
+    let EventAppendError::Driver(driver) = append_error(mixed) else {
+        panic!("mixed write batch was treated as a taken sequence")
+    };
+    assert_eq!(std::ptr::from_ref(driver.kind.as_ref()), original_kind);
+    assert_eq!(format!("{driver:?}"), original);
+}
 
 #[test]
 fn a_batch_is_named_by_its_exact_length() {

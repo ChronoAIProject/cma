@@ -3833,6 +3833,7 @@ check = "exports"
 text = "Append Sandbox events in one unbroken sequence inside the caller's transaction."
 items = [
     "sandbox_storage::event_append",
+    "sandbox_storage::event_append::append_error",
     "sandbox_storage::event_append::EventAppendError",
     "sandbox_storage::event_append::EventAppendError::Domain",
     "sandbox_storage::event_append::EventAppendError::Driver",
