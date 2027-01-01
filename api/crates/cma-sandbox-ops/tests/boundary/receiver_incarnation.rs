@@ -881,7 +881,7 @@ async fn receiver_rollback_reads_the_selected_clock_and_custody() {
     use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
     use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
     use cma_sandbox_ops::worker::receiver_acquisition::prepare_receiver_rollback;
-    use std::{cell::RefCell, future::ready};
+    use std::{cell::RefCell, future::ready, time::Duration};
     use tokio::time::Instant;
 
     let start = Instant::now();
@@ -909,6 +909,18 @@ async fn receiver_rollback_reads_the_selected_clock_and_custody() {
             false,
             Some(100),
             &[][..],
+        ),
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::Executing,
+            Some((499, start - Duration::from_millis(1))),
+            0,
+            true,
+            Some(2),
+            Ok(true),
+            true,
+            None,
+            &["placement", "deadline", "reread"][..],
         ),
         (
             MajorOpKind::ReviveSandbox,
