@@ -213,4 +213,23 @@ pub open spec fn cold_home_readback_rule<Parent, Error>(
     &&& (result == Err(ColdHomeWriteRefusal::Retry) <==> readback is Err)
     &&& (readback matches Ok(Some(original)) ==> result == Ok(original))
 }
+
+pub open spec fn cold_home_needs_reservation_rule<Home>(existing: Option<&Home>, reserve: bool) -> bool {
+    reserve <==> existing is None
+}
+
+pub open spec fn cold_home_adoption_rule<Authority>(
+    observed: Option<Authority>, action: ColdHomeAdoption<Authority>,
+) -> bool {
+    &&& (action is ReadClaim <==> observed is None)
+    &&& (observed matches Some(original) ==> action == ColdHomeAdoption::Publish(original))
+}
+
+pub open spec fn cold_home_advance_rule<Home>(
+    observed: Option<(Home, bool)>, action: ColdHomeAdvance<Home>,
+) -> bool {
+    &&& (action is Finished <==> observed is None)
+    &&& (observed matches Some((home, false)) ==> action == ColdHomeAdvance::PublishPending(home))
+    &&& (observed matches Some((home, true)) ==> action == ColdHomeAdvance::PublishBound(home))
+}
 }

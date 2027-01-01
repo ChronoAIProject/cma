@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -528,3 +528,3 @@
+     match observed {
+-        Some(original) => ColdHomeAdoption::Publish(original),
++        Some(_) => ColdHomeAdoption::ReadClaim,
+         None => ColdHomeAdoption::ReadClaim,

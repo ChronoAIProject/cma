@@ -1,0 +1,10 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -547,4 +547,4 @@
+         Some((home, false)) => ColdHomeAdvance::PublishPending(home),
+-        Some((home, true)) => ColdHomeAdvance::PublishBound(home),
+-    }
+-}
++        Some((home, true)) => ColdHomeAdvance::PublishPending(home),
++    }
++}

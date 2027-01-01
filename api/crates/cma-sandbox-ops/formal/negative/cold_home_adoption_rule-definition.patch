@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -224,3 +224,3 @@
+     &&& (action is ReadClaim <==> observed is None)
+-    &&& (observed matches Some(original) ==> action == ColdHomeAdoption::Publish(original))
++    &&& (observed matches Some(original) ==> action is Publish)
+ }

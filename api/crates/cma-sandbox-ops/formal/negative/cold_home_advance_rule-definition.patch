@@ -1,0 +1,10 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -232,4 +232,4 @@
+     &&& (observed matches Some((home, false)) ==> action == ColdHomeAdvance::PublishPending(home))
+-    &&& (observed matches Some((home, true)) ==> action == ColdHomeAdvance::PublishBound(home))
+-}
+-}
++    &&& (observed matches Some((home, true)) ==> action is PublishBound)
++}
++}

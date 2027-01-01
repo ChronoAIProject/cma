@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -217,3 +217,3 @@
+ pub open spec fn cold_home_needs_reservation_rule<Home>(existing: Option<&Home>, reserve: bool) -> bool {
+-    reserve <==> existing is None
++    reserve ==> existing is None
+ }

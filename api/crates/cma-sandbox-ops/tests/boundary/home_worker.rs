@@ -1202,3 +1202,35 @@ fn cold_home_recovered_pool_and_scope_are_exact() {
         Err(ColdHomeRuntimeRefusal::Fatal)
     );
 }
+
+#[test]
+fn cold_home_publication_uses_the_original_observation() {
+    use cma_sandbox_ops::worker::home::{
+        cold_home_adoption, cold_home_advance, cold_home_needs_reservation, ColdHomeAdoption,
+        ColdHomeAdvance,
+    };
+
+    let original = String::from("original Home");
+    assert!(cold_home_needs_reservation(None::<&String>));
+    assert!(!cold_home_needs_reservation(Some(&original)));
+    assert!(matches!(
+        cold_home_adoption(None::<&String>),
+        ColdHomeAdoption::ReadClaim
+    ));
+    assert!(
+        matches!(cold_home_adoption(Some(&original)), ColdHomeAdoption::Publish(home)
+        if std::ptr::eq(home, &original))
+    );
+    assert!(matches!(
+        cold_home_advance(None::<(&String, bool)>),
+        ColdHomeAdvance::Finished
+    ));
+    assert!(
+        matches!(cold_home_advance(Some((&original, false))), ColdHomeAdvance::PublishPending(home)
+        if std::ptr::eq(home, &original))
+    );
+    assert!(
+        matches!(cold_home_advance(Some((&original, true))), ColdHomeAdvance::PublishBound(home)
+        if std::ptr::eq(home, &original))
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -514,3 +514,3 @@
+ pub fn cold_home_needs_reservation<Home>(existing: Option<&Home>) -> bool {
+-    existing.is_none()
++    existing.is_some()
+ }

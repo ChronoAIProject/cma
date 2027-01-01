@@ -508,3 +508,43 @@ pub fn cold_home_readback<Parent, Error>(
         Err(_) => Err(ColdHomeWriteRefusal::Retry),
     }
 }
+
+// Rule — Only a Sandbox without a persisted Home needs a new reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(reserve => ensures cold_home_needs_reservation_rule(existing, reserve)))]
+pub fn cold_home_needs_reservation<Home>(existing: Option<&Home>) -> bool {
+    existing.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeAdoption<Authority> {
+    Publish(Authority),
+    ReadClaim,
+}
+
+// Rule — Publish the original adopted authority or check for an outstanding claim when adoption returned none.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures cold_home_adoption_rule(observed, action)))]
+pub fn cold_home_adoption<Authority>(observed: Option<Authority>) -> ColdHomeAdoption<Authority> {
+    match observed {
+        Some(original) => ColdHomeAdoption::Publish(original),
+        None => ColdHomeAdoption::ReadClaim,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeAdvance<Home> {
+    Finished,
+    PublishPending(Home),
+    PublishBound(Home),
+}
+
+// Rule — Publish each original Home update, and finish after publication only when that update carries a receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures cold_home_advance_rule(observed, action)))]
+pub fn cold_home_advance<Home>(observed: Option<(Home, bool)>) -> ColdHomeAdvance<Home> {
+    match observed {
+        None => ColdHomeAdvance::Finished,
+        Some((home, false)) => ColdHomeAdvance::PublishPending(home),
+        Some((home, true)) => ColdHomeAdvance::PublishBound(home),
+    }
+}

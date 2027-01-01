@@ -23,14 +23,16 @@ use super::{
     cold_home_dispatch::{advance_cold_home_revision, cold_home_readiness_deadline},
     create_retry::{cold_home_failure, ColdHomeRetry},
     home::{
-        cold_home_entry, cold_home_execution, cold_home_guarded_pool, cold_home_machine_lane,
+        cold_home_adoption, cold_home_advance, cold_home_entry, cold_home_execution,
+        cold_home_guarded_pool, cold_home_machine_lane, cold_home_needs_reservation,
         cold_home_next, cold_home_pool_fallback, cold_home_pool_recovery, cold_home_readback,
         cold_home_recover_pool, cold_home_release_guard, cold_home_runtime_evidence,
         cold_home_scope_result, cold_home_warm_pool, confirm_cold_home_dispatch,
         prepare_cold_home_runtime, retain_home_observation, select_cold_home_journal,
-        write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePoolReadback,
-        ColdHomePoolRecovery, ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage,
-        ColdHomeRuntimeRefusal, ColdHomeWrite, ColdHomeWriteRefusal,
+        write_cold_home_progress, ColdHomeAdoption, ColdHomeAdvance, ColdHomeExecution,
+        ColdHomeNext, ColdHomePoolReadback, ColdHomePoolRecovery, ColdHomePoolSelection,
+        ColdHomePreparation, ColdHomeReleaseStage, ColdHomeRuntimeRefusal, ColdHomeWrite,
+        ColdHomeWriteRefusal,
     },
     retry::{initial_home_recheck_enabled, initial_native_retry_class},
     retry_rules::relative_create_retry,
@@ -211,8 +213,9 @@ async fn bind_dispatched_cold_runtime(
     }
     let adapter = port.adapter();
     let mut home_bound = false;
-    if parent.lifecycle.home.is_none() {
-        let policy = port.home_policy().cloned().ok_or(PhaseBError::Fatal)?;
+    if cold_home_needs_reservation(parent.lifecycle.home.as_deref()) {
+        let policy = cold_home_runtime_evidence(port.home_policy().cloned())
+            .map_err(|refusal| cold_home_runtime_refusal(port, refusal))?;
         let key = ctx.keys().supervisor_operation_key("home-allocation");
         let mut home = layer2_core::sandbox::SandboxHome {
             request: layer3_adapter::HomeVolumeRequest {
@@ -308,25 +311,28 @@ async fn bind_dispatched_cold_runtime(
                             },
                         )
                         .await?;
-                    if let Some(outcome) = outcome {
-                        parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                            request: outcome.request,
-                            receipt: Some(outcome.receipt),
-                            released: false,
-                            native_pool: None,
-                        }));
-                        // Txn-2 has already durably bound the adopted pod to this Sandbox;
-                        // do not reject `save_progress` on a concurrent release flip.
-                        save_progress(port, &mut parent, None).await?;
-                        home_bound = true;
-                    } else {
-                        cold_home_pool_fallback(port.has_create_claim(&parent).await)
-                            .map_err(|refusal| cold_home_refusal(port, refusal))?;
+                    match cold_home_adoption(outcome) {
+                        ColdHomeAdoption::Publish(outcome) => {
+                            parent.lifecycle.home = Some(Box::new(SandboxHome {
+                                request: outcome.request,
+                                receipt: Some(outcome.receipt),
+                                released: false,
+                                native_pool: None,
+                            }));
+                            // Txn-2 has already durably bound the adopted pod to this Sandbox;
+                            // do not reject `save_progress` on a concurrent release flip.
+                            save_progress(port, &mut parent, None).await?;
+                            home_bound = true;
+                        }
+                        ColdHomeAdoption::ReadClaim => {
+                            cold_home_pool_fallback(port.has_create_claim(&parent).await)
+                                .map_err(|refusal| cold_home_refusal(port, refusal))?;
+                        }
                     }
                 }
             }
         }
-        if parent.lifecycle.home.is_none() {
+        if cold_home_needs_reservation(parent.lifecycle.home.as_deref()) {
             port.check_placement()?;
             let home = port.reserve(&request, home).await?;
             let release = match cold_home_release_guard(
@@ -391,7 +397,7 @@ async fn bind_dispatched_cold_runtime(
         port.check_placement()?;
         let initial_create =
             initial_native_retry_class(&parent, port.native_retry_enabled(), ctx.attempt).is_some();
-        let Some(next) = port
+        let observed = port
             .advance(&parent, recheck_deadline, initial_create)
             .await
             .map_err(|error| {
@@ -406,11 +412,19 @@ async fn bind_dispatched_cold_runtime(
                     },
                     |error| port.provider_failure(error),
                 )
-            })?
-        else {
-            break;
+            })?;
+        let advance = cold_home_advance(observed.map(|home| {
+            let has_receipt = home.receipt.is_some();
+            (home, has_receipt)
+        }));
+        let next = match advance {
+            ColdHomeAdvance::Finished => break,
+            ColdHomeAdvance::PublishPending(home) => home,
+            ColdHomeAdvance::PublishBound(home) => {
+                home_bound = true;
+                home
+            }
         };
-        home_bound = next.receipt.is_some();
         let previous = parent.lifecycle.home.replace(Box::new(next));
         if let Err(error) = save_progress(port, &mut parent, None).await {
             if !relative_create_retry(&error) {

@@ -2,6 +2,32 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_needs_reservation_rule(existing: Option<&u64>) {
+    let absent = cold_home_needs_reservation(None::<&u64>);
+    let present = cold_home_needs_reservation(Some(&77u64));
+    assert(absent && !present); // checks cold_home_needs_reservation_rule with check_cold_home_needs_reservation_rule in home_worker::cold_home_publication_uses_the_original_observation
+    let reserve = cold_home_needs_reservation(existing);
+    assert(reserve <==> existing is None);
+}
+
+pub fn check_cold_home_adoption_rule(observed: Option<u64>) {
+    let accepted = cold_home_adoption(Some(79u64));
+    let absent = cold_home_adoption(None::<u64>);
+    assert(accepted == ColdHomeAdoption::Publish(79u64) && absent is ReadClaim); // checks cold_home_adoption_rule with check_cold_home_adoption_rule in home_worker::cold_home_publication_uses_the_original_observation
+    let selected = cold_home_adoption(observed);
+    assert(observed matches Some(original) ==> selected == ColdHomeAdoption::Publish(original));
+}
+
+pub fn check_cold_home_advance_rule(observed: Option<(u64, bool)>) {
+    let absent = cold_home_advance(None::<(u64, bool)>);
+    let pending = cold_home_advance(Some((71u64, false)));
+    let bound = cold_home_advance(Some((84u64, true)));
+    assert(absent is Finished && pending == ColdHomeAdvance::PublishPending(71u64) && bound == ColdHomeAdvance::PublishBound(84u64)); // checks cold_home_advance_rule with check_cold_home_advance_rule in home_worker::cold_home_publication_uses_the_original_observation
+    let selected = cold_home_advance(observed);
+    assert(selected is Finished <==> observed is None);
+    assert(observed matches Some((original, true)) ==> selected == ColdHomeAdvance::PublishBound(original));
+}
+
 pub fn check_cold_home_pool_recovery_rule(observed: Option<ColdHomePoolReadback<u64, u64>>) {
     let detached = cold_home_pool_recovery(Some(ColdHomePoolReadback::<u64, u64>::Detached(71)));
     let guarded = cold_home_pool_recovery(Some(ColdHomePoolReadback::<u64, u64>::Guarded(84)));
