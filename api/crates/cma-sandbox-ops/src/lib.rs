@@ -61,6 +61,7 @@ pub mod agent_worker {
         pub mod maintenance;
         pub mod ownership;
         pub mod page;
+        pub mod sweep;
         pub mod visits;
     }
     pub mod restart;

@@ -21,107 +21,23 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
     capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
-    connection_batch_rules::{connection_visit_batch, CONNECTION_SLICE_PAGE_SIZE},
+    connection_batch_rules::CONNECTION_SLICE_PAGE_SIZE,
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
-    connection_sweep_rules::{
-        connection_slice_should_yield, start_connection_slice, StalledAdmissions,
+    connection_demand_rules::{connection_demand, ConnectionDemand},
+    reconcile::{
+        maintenance,
+        ownership::{acquire_connection_owner, defer_connection_ownership},
+        page::read_connection_page,
+        sweep::{ConnectionVisitPort, ReconcileCounts},
     },
-    startup_discovery_rules::startup_discovery_scope,
-    reconcile::{maintenance, ownership::{acquire_connection_owner, defer_connection_ownership}, page::{read_connection_page, settle_connection_visit}, visits},
 };
 pub(super) use maintenance::MaintenanceChecks;
+pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
 // Check between candidates. The background deadline still bounds a single slow
 // operation and its cancellation must leave the cursor at the preceding Agent.
 const SLICE_BUDGET: Duration = Duration::from_secs(1);
-
-/// Per Scheduler progress. Durable reads and ownership are revalidated on each
-/// admission. Restarting with no cursor safely begins at the first Agent.
-#[derive(Default)]
-pub(crate) struct ConnectionSweep {
-    cursor: Option<String>,
-    resume_in_order: bool,
-    placement: Option<(String, u32, u64)>,
-    started: Option<Instant>,
-    pages: u64,
-    candidates: u64,
-    stalled_admissions: StalledAdmissions,
-    rewinds: u64,
-    counts: ReconcileCounts,
-}
-
-impl ConnectionSweep {
-    #[cfg(test)]
-    pub(crate) fn visited(&self) -> (u64, u64) {
-        (self.pages, self.candidates)
-    }
-
-    // formal: core — Retain progress for the same member, protocol and revision. | cma_sandbox_ops::agent_worker::startup_discovery_rules::startup_discovery_scope
-    fn enter_scope(&mut self, scope: &WorkScope<'_>) {
-        let active = (scope.member_instance_id, scope.protocol, scope.placement_revision);
-        let original = self.placement.as_ref().map(|(member, protocol, revision)| {
-            (member.as_str(), *protocol, *revision)
-        });
-        if !startup_discovery_scope(original, active) {
-            *self = Self {
-                placement: Some((active.0.to_owned(), active.1, active.2)),
-                ..Self::default()
-            };
-        }
-    }
-
-    // formal: core — Rewind only the cursor and stall counter selected by the rule. The diagnostic count records each selected rewind. | cma_sandbox_ops::agent_worker::connection_sweep_rules::start_connection_slice
-    fn start_slice(&mut self) {
-        let start = start_connection_slice(self.cursor.take(), self.stalled_admissions);
-        self.cursor = start.cursor;
-        self.stalled_admissions = start.stalls;
-        if start.rewound {
-            self.rewinds += 1;
-        }
-    }
-
-    fn settle(
-        &mut self,
-        agent_id: &AgentId,
-        promoted: bool,
-        resumable: bool,
-        result: Result<(), SandboxStoreError>,
-    ) -> Result<(), SandboxStoreError> {
-        let progress = settle_connection_visit(agent_id, promoted, resumable, result)?;
-        self.resume_in_order = progress.resume_in_order;
-        if let Some(cursor) = progress.cursor {
-            self.cursor = Some(cursor.to_owned());
-            self.stalled_admissions = StalledAdmissions::Initial;
-        }
-        Ok(())
-    }
-
-    fn finish(&mut self) -> (usize, Option<Instant>) {
-        let sweep = std::mem::take(self);
-        let counts = sweep.counts;
-        tracing::info!(
-            parent: None,
-            pages = sweep.pages,
-            candidates = sweep.candidates,
-            rewinds = sweep.rewinds,
-            ownership_attempted = counts.ownership_attempted,
-            ownership_skipped = counts.ownership_skipped,
-            foreign_ownership_deferred = counts.foreign_ownership_deferred,
-            recovery_deferred = counts.recovery_deferred,
-            context_runtime_deferred = counts.context_runtime_deferred,
-            context_current = counts.context_current,
-            context_deferred = counts.context_deferred,
-            context_checks = counts.context_checks,
-            context_throttled = counts.context_throttled,
-            transport_attempts = counts.transport_attempts,
-            scheduled = counts.scheduled,
-            elapsed_ms = sweep.started.expect("admitted sweep").elapsed().as_millis() as u64,
-            "Agent connection reconciliation completed"
-        );
-        (counts.scheduled, counts.earliest_foreign_deadline)
-    }
-}
 
 impl AgentWorker {
     pub(super) async fn reconcile_scoped_connections(
@@ -178,20 +94,19 @@ impl AgentWorker {
         budget: Option<Duration>,
         connection_scope: ConnectionScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
-        let started = Instant::now();
-        sweep.started.get_or_insert(started);
+        let started = sweep.begin_page();
         let (_, scope) = connection_scope;
         let page = read_connection_page(
             scope,
-            sweep.cursor.as_deref(),
+            sweep.cursor(),
             limit,
             |after, limit| async move {
                 self.dependencies.store.live_agent_connections_in(scope, after.as_ref(), limit).await
             },
         )
         .await?;
-        sweep.pages += 1;
-        let mut owners = match &self.config.ownership {
+        sweep.record_page();
+        let owners = match &self.config.ownership {
             Some(coordinator) if self.config.defer_foreign_reconciliation => {
                 let eligible: Vec<_> = page
                     .candidates
@@ -209,85 +124,14 @@ impl AgentWorker {
             }
             _ => ForeignReconciliationOwners::default(),
         };
-        // A claimed command has a short execution window. Visit its requested
-        // live receiver before unrelated maintenance in this scoped page.
-        let candidates = page
-            .candidates
-            .into_iter()
-            .map(|row| {
-                let candidate = row.id;
-                let requested = candidate.recovery_eligible
-                    && self
-                        .config
-                        .lazy_idle_attachments
-                        .as_ref()
-                        .is_some_and(|demand| demand.is_requested(&candidate.agent_id));
-                (requested, (requested, candidate))
-            })
-            .collect::<Vec<_>>();
-        let mut resume = sweep.resume_in_order;
-        let ordered: Vec<_> = visits::ordered(candidates, &mut resume)
-            .map(|(promoted, (requested, candidate))| (requested, (promoted, candidate)))
-            .collect();
-        let mut candidates = ordered.into_iter();
-        while !candidates.as_slice().is_empty() {
-            // Keep maintenance serial, including its cancellation-sensitive migration
-            // budget. Independent commands can publish and wake as soon as they attach.
-            let size = connection_visit_batch(
-                candidates.as_slice(),
-                self.config.access_transport_migration.is_some(),
-            );
-            let mut batch: Vec<_> = candidates.by_ref().take(size).map(|(_, visit)| visit).collect();
-            let promoted = batch[0].0;
-            sweep.resume_in_order = promoted;
-            sweep.candidates += batch.len() as u64;
-            if batch.len() == 1 {
-                let (_, candidate) = batch.pop().unwrap();
-                let agent_id = candidate.agent_id.clone();
-                let defer = self.foreign_deadline(&mut owners, &agent_id);
-                let result = Box::pin(self.reconcile_candidate_with_ownership(
-                    candidate,
-                    &mut sweep.counts,
-                    defer,
-                    connection_scope,
-                ))
-                .await;
-                sweep.settle(&agent_id, promoted, budget.is_some(), result)?;
-            } else {
-                let pending = batch.into_iter().map(|(moved, candidate)| {
-                    let agent_id = candidate.agent_id.clone();
-                    let defer = self.foreign_deadline(&mut owners, &agent_id);
-                    async move {
-                        let mut counts = ReconcileCounts::default();
-                        let result = Box::pin(self.reconcile_candidate_with_ownership(
-                            candidate,
-                            &mut counts,
-                            defer,
-                            connection_scope,
-                        ))
-                        .await;
-                        (agent_id, moved, counts, result)
-                    }
-                });
-                // Consume results in store order. A cancelled batch leaves its
-                // cursor unchanged and reuses any already-published receivers.
-                for (id, moved, counts, result) in futures_util::future::join_all(pending).await {
-                    sweep.counts.merge(counts);
-                    sweep.settle(&id, moved, budget.is_some(), result)?;
-                }
-            }
-            let remaining = candidates.len();
-            let timing = if remaining != 0 {
-                budget.map(|budget| (started.elapsed().as_nanos(), budget.as_nanos()))
-            } else {
-                None
-            };
-            if connection_slice_should_yield(remaining, timing) {
-                return Ok(false);
-            }
-        }
-        sweep.cursor = page.next.map(|cursor| cursor.after.to_string());
-        Ok(sweep.cursor.is_none())
+        sweep.visit_page(
+            &ConnectionVisitEffects { worker: self, connection_scope },
+            page,
+            owners,
+            started,
+            budget,
+            self.config.access_transport_migration.is_some(),
+        ).await
     }
 
     fn reconciliation_target(candidate: &AgentConnectionRecoveryCandidate) -> LiveAgentTarget {
@@ -536,40 +380,42 @@ impl AgentWorker {
     }
 }
 
-#[derive(Default)]
-struct ReconcileCounts {
-    ownership_attempted: u64,
-    ownership_skipped: u64,
-    foreign_ownership_deferred: u64,
-    earliest_foreign_deadline: Option<Instant>,
-    scheduled: usize,
-    context_runtime_deferred: u64,
-    recovery_deferred: u64,
-    context_current: u64,
-    context_deferred: u64,
-    context_checks: u64,
-    context_throttled: u64,
-    transport_attempts: u64,
+struct ConnectionVisitEffects<'worker, 'scope> {
+    worker: &'worker AgentWorker,
+    connection_scope: ConnectionScope<'scope>,
 }
 
-impl ReconcileCounts {
-    fn merge(&mut self, other: Self) {
-        self.ownership_attempted += other.ownership_attempted;
-        self.ownership_skipped += other.ownership_skipped;
-        self.foreign_ownership_deferred += other.foreign_ownership_deferred;
-        if let Some(deadline) = other.earliest_foreign_deadline {
-            self.earliest_foreign_deadline = Some(
-                self.earliest_foreign_deadline
-                    .map_or(deadline, |known| known.min(deadline)),
-            );
+#[async_trait::async_trait]
+impl ConnectionVisitPort for ConnectionVisitEffects<'_, '_> {
+    // formal: blocked — Observe demand only for the originally eligible Agent. | on-demand registry | connection_demand | retained_connection::connection_demand_reads_only_an_admitted_idle_agent
+    fn requested(&self, candidate: &AgentConnectionRecoveryCandidate) -> bool {
+        let demand = self.worker.config.lazy_idle_attachments.as_ref();
+        let route = connection_demand(false, true, candidate.recovery_eligible, false,
+                                      demand.map(|_| None));
+        match route {
+            ConnectionDemand::ReadDemand => demand.expect("configured demand").is_requested(&candidate.agent_id),
+            ConnectionDemand::Skip | ConnectionDemand::Retain => false,
         }
-        self.scheduled += other.scheduled;
-        self.context_runtime_deferred += other.context_runtime_deferred;
-        self.recovery_deferred += other.recovery_deferred;
-        self.context_current += other.context_current;
-        self.context_deferred += other.context_deferred;
-        self.context_checks += other.context_checks;
-        self.context_throttled += other.context_throttled;
-        self.transport_attempts += other.transport_attempts;
+    }
+
+    // formal: no decision — Forward the page-local observation and original Agent to the configured coordinator.
+    fn foreign_deadline(
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        agent: &AgentId,
+    ) -> Option<Instant> {
+        self.worker.foreign_deadline(owners, agent)
+    }
+
+    // formal: no decision — Forward the original candidate, counters, and observed deadline to the retained work port.
+    async fn reconcile(
+        &self,
+        candidate: AgentConnectionRecoveryCandidate,
+        counts: &mut ReconcileCounts,
+        foreign_deadline: Option<Instant>,
+    ) -> Result<(), SandboxStoreError> {
+        self.worker.reconcile_candidate_with_ownership(
+            candidate, counts, foreign_deadline, self.connection_scope,
+        ).await
     }
 }

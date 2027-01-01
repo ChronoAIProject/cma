@@ -1271,3 +1271,101 @@ fn connection_visit_settlement_preserves_the_original_store_error() {
         Err(SandboxStoreError::Unavailable(detail)) if detail == "original failure"
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn connection_sweep_retains_order_and_failed_cursor() {
+    use std::{sync::Mutex, time::Duration};
+
+    use cma_sandbox_ops::agent_worker::reconcile::sweep::{
+        ConnectionSweep, ConnectionVisitPort, ReconcileCounts,
+    };
+    use layer2_core::{
+        agent_ownership::{DuePage, ForeignReconciliationOwners, ScopedCandidate, WorkScope},
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        AgentId, SandboxId,
+    };
+    use tokio::time::Instant;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<(String, &'static str)>>);
+
+    #[async_trait::async_trait]
+    impl ConnectionVisitPort for Recorder {
+        fn requested(&self, candidate: &AgentConnectionRecoveryCandidate) -> bool {
+            self.0.lock().unwrap().push((candidate.agent_id.to_string(), "requested"));
+            candidate.agent_id.as_str() == "third"
+        }
+
+        fn foreign_deadline(
+            &self, _: &mut ForeignReconciliationOwners, id: &AgentId,
+        ) -> Option<Instant> {
+            self.0.lock().unwrap().push((id.to_string(), "owner"));
+            None
+        }
+
+        async fn reconcile(
+            &self,
+            candidate: AgentConnectionRecoveryCandidate,
+            counts: &mut ReconcileCounts,
+            foreign_deadline: Option<Instant>,
+        ) -> Result<(), SandboxStoreError> {
+            assert!(foreign_deadline.is_none());
+            let id = candidate.agent_id;
+            self.0.lock().unwrap().push((id.to_string(), "visit"));
+            if id.as_str() == "second" {
+                return Err(SandboxStoreError::Unavailable("second".into()));
+            }
+            counts.scheduled += 1;
+            Ok(())
+        }
+    }
+
+    let rows = ["first", "second", "third"].map(|id| ScopedCandidate {
+        placement_revision: 7,
+        shard_id: 19,
+        sandbox_id: SandboxId("sandbox".into()),
+        id: AgentConnectionRecoveryCandidate {
+            agent_id: AgentId(id.into()),
+            sandbox_id: SandboxId("sandbox".into()),
+            conversation_id: "retained".into(),
+            runtime_generation: 3,
+            revision: 4,
+            recovery_eligible: true,
+            active_work: false,
+            managed_guidance_revision: 0,
+            managed_context_eligible: false,
+        },
+    });
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 4,
+        placement_revision: 7,
+        buckets: &[19],
+    };
+    let mut sweep = ConnectionSweep::default();
+    sweep.enter_scope(&scope);
+    let started = sweep.begin_page();
+    sweep.record_page();
+    let recorder = Recorder::default();
+    assert!(matches!(
+        sweep.visit_page(
+            &recorder,
+            DuePage { candidates: Vec::from(rows), next: None },
+            ForeignReconciliationOwners::default(),
+            started,
+            Some(Duration::from_secs(1)),
+            false,
+        ).await,
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "second"
+    ));
+    assert_eq!(sweep.cursor(), Some("first"));
+    assert_eq!(sweep.visited(), (1, 3));
+    let calls: Vec<_> = recorder.0.into_inner().unwrap().into_iter()
+        .map(|(id, action)| format!("{id} {action}")).collect();
+    assert_eq!(calls, [
+        "first requested", "second requested", "third requested",
+        "third owner", "third visit", "first owner", "first visit", "second owner", "second visit",
+    ]);
+    assert_eq!(sweep.finish(), (2, None));
+    assert_eq!(sweep.visited(), (0, 0));
+}
