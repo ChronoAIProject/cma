@@ -2,6 +2,6 @@
 +++ b/src/measured_capture_rules.rs
 @@ -66,3 +66,3 @@
          Ok(floor) => Ok(floor),
--        Err(_) => Err(AUTHORITY),
+-        Err(_) => Err(()),
 +        Err(_) => Ok(None),
      }

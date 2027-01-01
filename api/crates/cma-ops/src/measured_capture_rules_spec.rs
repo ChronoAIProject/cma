@@ -1,11 +1,11 @@
 verus! {
 
 pub open spec fn measured_writer_floor_rule<Floor, Unreadable>(
-    observed: Result<Option<Floor>, Unreadable>, result: Result<Option<Floor>, &'static str>,
+    observed: Result<Option<Floor>, Unreadable>, result: Result<Option<Floor>, ()>,
 ) -> bool {
     match observed {
         Ok(floor) => result == Ok(floor),
-        Err(_) => result matches Err(error) && error@ == AUTHORITY@,
+        Err(_) => result == Err(()),
     }
 }
 

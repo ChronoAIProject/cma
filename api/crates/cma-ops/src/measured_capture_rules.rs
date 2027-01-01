@@ -61,10 +61,10 @@ pub const PREVIEW_INVALID: &str =
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures measured_writer_floor_rule(observed, result)))]
 pub fn measured_writer_floor<Floor, Unreadable>(
     observed: Result<Option<Floor>, Unreadable>,
-) -> Result<Option<Floor>, &'static str> {
+) -> Result<Option<Floor>, ()> {
     match observed {
         Ok(floor) => Ok(floor),
-        Err(_) => Err(AUTHORITY),
+        Err(_) => Err(()),
     }
 }
 

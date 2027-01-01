@@ -198,7 +198,7 @@ pub fn indexed_store<Backend: MeasuredCommandBackend>(
     let observed = std::env::var_os("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256")
         .map(std::ffi::OsString::into_string)
         .transpose();
-    measured_writer_floor(observed)?
+    measured_writer_floor(observed).map_err(|()| AUTHORITY)?
         .map(|floor| backend.open_indexed(database, floor))
         .transpose()
 }
