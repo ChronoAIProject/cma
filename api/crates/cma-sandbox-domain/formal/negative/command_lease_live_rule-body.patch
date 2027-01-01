@@ -1,0 +1,7 @@
+--- a/src/command_work.rs
++++ b/src/command_work.rs
+@@ -88,3 +88,3 @@
+ pub fn command_lease_live(now: Option<u64>, until: Option<u64>) -> bool {
+-    matches!((now, until), (Some(now), Some(until)) if now < until)
++    matches!((now, until), (Some(now), Some(until)) if now <= until)
+ }
