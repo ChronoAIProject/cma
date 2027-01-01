@@ -96,11 +96,33 @@ pub fn device_authentication(id: &str) {
         vstd::utf8::is_ascii_chars_encode_utf8("devic"@);
         assert("devic".spec_bytes() =~= seq![100u8, 101, 118, 105, 99]);
         assert(device_authentication_at("device".spec_bytes(), 0));
+        assert(exists |candidate: int| #[trigger] device_authentication_at("device".spec_bytes(), candidate));
         assert(device_authentication_at("owner-device".spec_bytes(), 6));
+        assert(exists |candidate: int| #[trigger] device_authentication_at("owner-device".spec_bytes(), candidate));
         assert forall |candidate: int| !#[trigger] device_authentication_at("DEVICE".spec_bytes(), candidate) by {}
         assert forall |candidate: int| !#[trigger] device_authentication_at("devic".spec_bytes(), candidate) by {}
     }
-    assert(actual == (exists |index: int| 0 <= index && index + 6 <= bytes.len() && #[trigger] bytes[index] == b'd' && bytes[index+1] == b'e' && bytes[index+2] == b'v' && bytes[index+3] == b'i' && bytes[index+4] == b'c' && bytes[index+5] == b'e') && exact && suffix && !upper && !absent); // checks device_authentication_id_rule with acp_handshake::device_authentication in hosted::live::acp::tests::owner_authentication_precedes_a_fresh_session
+    let ghost expected = exists |index: int| 0 <= index && index + 6 <= bytes.len()
+        && #[trigger] bytes[index] == b'd' && bytes[index+1] == b'e' && bytes[index+2] == b'v'
+        && bytes[index+3] == b'i' && bytes[index+4] == b'c' && bytes[index+5] == b'e';
+    proof {
+        let has_device = exists |index: int| #[trigger] device_authentication_at(bytes, index);
+        if has_device {
+            let witness = choose |index: int| #[trigger] device_authentication_at(bytes, index);
+            assert(0 <= witness && witness + 6 <= bytes.len());
+            assert(bytes[witness] == b'd' && bytes[witness+1] == b'e' && bytes[witness+2] == b'v'
+                && bytes[witness+3] == b'i' && bytes[witness+4] == b'c' && bytes[witness+5] == b'e');
+            assert(expected);
+        }
+        if expected {
+            let witness = choose |index: int| 0 <= index && index + 6 <= bytes.len()
+                && #[trigger] bytes[index] == b'd' && bytes[index+1] == b'e' && bytes[index+2] == b'v'
+                && bytes[index+3] == b'i' && bytes[index+4] == b'c' && bytes[index+5] == b'e';
+            assert(device_authentication_at(bytes, witness));
+            assert(has_device);
+        }
+    }
+    assert(actual == expected && exact && suffix && !upper && !absent); // checks device_authentication_id_rule with acp_handshake::device_authentication in hosted::live::acp::tests::owner_authentication_precedes_a_fresh_session
 }
 
 }
