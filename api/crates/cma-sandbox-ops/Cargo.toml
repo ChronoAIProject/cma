@@ -6928,6 +6928,37 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide what the recorded evidence of a retirement or an owner says about its cleanup debts."
+items = [
+    "outbox_debt_evidence_rules",
+    "outbox_debt_evidence_rules::DebtEffect",
+    "outbox_debt_evidence_rules::DebtEffect::origin",
+    "outbox_debt_evidence_rules::DebtEffect::kind",
+    "outbox_debt_evidence_rules::DebtEffect::action",
+    "outbox_debt_evidence_rules::DebtEffect::target",
+    "outbox_debt_evidence_rules::debt_effect",
+    "outbox_debt_evidence_rules::StoredOriginForm",
+    "outbox_debt_evidence_rules::StoredOriginForm::Legacy",
+    "outbox_debt_evidence_rules::StoredOriginForm::Recorded",
+    "outbox_debt_evidence_rules::StoredOriginForm::Partial",
+    "outbox_debt_evidence_rules::stored_origin_form",
+    "outbox_debt_evidence_rules::DebtObservation",
+    "outbox_debt_evidence_rules::DebtObservation::Missing",
+    "outbox_debt_evidence_rules::DebtObservation::Unresolved",
+    "outbox_debt_evidence_rules::DebtObservation::Settled",
+    "outbox_debt_evidence_rules::RetiringOwner",
+    "outbox_debt_evidence_rules::RetiringOwner::owner",
+    "outbox_debt_evidence_rules::RetiringOwner::sandbox",
+    "outbox_debt_evidence_rules::RetiringOwner::link",
+    "outbox_debt_evidence_rules::retirement_settlement",
+    "outbox_debt_evidence_rules::OwnerDebt",
+    "outbox_debt_evidence_rules::OwnerDebt::key",
+    "outbox_debt_evidence_rules::OwnerDebt::settled",
+    "outbox_debt_evidence_rules::owner_settlement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a stored cleanup debt is paid and closes its retirement or its owner."
 items = [
     "outbox_debt_settlement_rules",

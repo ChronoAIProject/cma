@@ -1,0 +1,11 @@
+--- a/src/outbox_debt_evidence_rules_spec.rs
++++ b/src/outbox_debt_evidence_rules_spec.rs
+@@ -125,7 +125,7 @@
+ }
+ 
+ pub open spec fn owner_settlement_rule(rows: Seq<OwnerDebt>, gate: SettlementGate) -> bool {
+-    gate.missing@.len() == 0 && key_texts(gate.unresolved@) == owner_gaps(rows, rows.len() as int)
++    gate.missing@.len() == 0
+ }
+ 
+ }

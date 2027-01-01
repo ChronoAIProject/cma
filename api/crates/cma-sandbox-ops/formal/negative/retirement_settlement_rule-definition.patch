@@ -1,0 +1,10 @@
+--- a/src/outbox_debt_evidence_rules_spec.rs
++++ b/src/outbox_debt_evidence_rules_spec.rs
+@@ -108,7 +108,6 @@
+     match result {
+         None => !fits,
+         Some(gate) => fits
+-            && key_texts(gate.missing@) == gaps_until(expected, proofs, retire, seen, DebtObservation::Missing, 3)
+             && key_texts(gate.unresolved@) == gaps_until(expected, proofs, retire, seen, DebtObservation::Unresolved, 3),
+     }
+ }

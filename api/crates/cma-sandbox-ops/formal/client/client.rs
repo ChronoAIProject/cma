@@ -1056,6 +1056,9 @@ mod pool_cleanup_client;
 #[path = "outbox_record_client.rs"]
 mod outbox_record_client;
 
+#[path = "outbox_debt_evidence_client.rs"]
+mod outbox_debt_evidence_client;
+
 #[path = "outbox_home_client.rs"]
 mod outbox_home_client;
 

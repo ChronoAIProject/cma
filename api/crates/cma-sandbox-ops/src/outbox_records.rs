@@ -5,6 +5,7 @@ use cma_core_store::outbox_debt_storage::WriterError;
 use cma_types::{AgentId, CompensationDebtKind, OutboxStatus, SandboxId, SubjectId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
+use crate::outbox_debt_evidence_rules::{stored_origin_form, StoredOriginForm};
 use crate::outbox_retire_plan_rules::{
     RetirementMintTarget, RetirementOriginIdentity, RetirementResourceKind,
 };
@@ -70,12 +71,14 @@ pub fn fence(row: &Document) -> Result<u64, WriterError> {
         .map_err(|_| WriterError::Invalid("stored origin fence"))
 }
 
-// formal: blocked — Decode the stored origin. A row without all three origin fields has none. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_migration_and_producer_rows_share_schema_keys_and_shards
+// formal: core — Ask which of the three origin fields are stored, then decode all of them. Only a row without any of them has no origin. | BSON boundary | The stored document is outside the proof. | outbox_debt_evidence_rules::stored_origin_form
 pub fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
-    if ["resource_kind", "resource_id", "op_id"]
-        .iter()
-        .all(|field| !row.contains_key(field))
-    {
+    let form = stored_origin_form(
+        row.contains_key("resource_kind"),
+        row.contains_key("resource_id"),
+        row.contains_key("op_id"),
+    );
+    if form == StoredOriginForm::Legacy {
         return Ok(None);
     }
     let id = string(row, "resource_id")?.to_owned();
@@ -94,7 +97,13 @@ pub fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
         write_fence: fence(row)?,
     };
     origin.validate()?;
-    Ok(Some(origin))
+    match form {
+        StoredOriginForm::Recorded => Ok(Some(origin)),
+        // The decoder above already refuses the first absent field.
+        StoredOriginForm::Partial | StoredOriginForm::Legacy => {
+            Err(WriterError::Invalid("stored resource origin"))
+        }
+    }
 }
 
 // formal: no decision — Translate the four stored kind names and refuse any other.

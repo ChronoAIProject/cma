@@ -239,7 +239,9 @@ fn title_budget_respects_the_persisted_limit() {
             Err(AgentTitleServiceError::GenerationUnavailable),
         ),
     ];
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
     runtime.block_on(async {
         let mut calls = 0;
         for (reply, expected) in replies {
@@ -874,7 +876,8 @@ mod skill_cases {
         use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
         use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
         use layer2_core::sandbox::{
-            AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
+            AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent,
+            AgentOperationRecord,
         };
 
         let mut pending = fixture_agent();
@@ -929,14 +932,16 @@ mod skill_cases {
         record.state = AgentOperationDelivery::RecoveryRequired;
         record.write_confirmed_at = Some(STAMP.into());
         record.failed_at = Some(STAMP.into());
-        record.failure = Some(AgentOperationFailure::new("interrupted", "write lost", STAMP).unwrap());
+        record.failure =
+            Some(AgentOperationFailure::new("interrupted", "write lost", STAMP).unwrap());
         record.validate().unwrap();
         assert!(same_recovery_observation(&recovery, &recovery));
         assert!(!same_recovery_observation(&pending, &recovery));
         assert!(!same_recovery_observation(&recovery, &pending));
 
         let mut other_intent = pending.clone();
-        other_intent.conversation.operation.as_mut().unwrap().intent = AgentOperationIntent::Interrupt;
+        other_intent.conversation.operation.as_mut().unwrap().intent =
+            AgentOperationIntent::Interrupt;
         assert!(!same_recovery_observation(&other_intent, &pending));
         assert!(!same_recovery_observation(&pending, &other_intent));
         assert!(same_recovery_observation(&other_intent, &no_operation));
@@ -1041,11 +1046,21 @@ mod skill_cases {
         assert!(same_recovery_observation(&observed, &observed));
 
         let mut changed = observed.clone();
-        changed.conversation.settings.as_mut().unwrap().system_prompt = Some(String::new());
+        changed
+            .conversation
+            .settings
+            .as_mut()
+            .unwrap()
+            .system_prompt = Some(String::new());
         assert!(!same_recovery_observation(&observed, &changed));
 
         let mut changed = observed.clone();
-        changed.conversation.settings.as_mut().unwrap().permission_mode = PermissionLevel::Guarded;
+        changed
+            .conversation
+            .settings
+            .as_mut()
+            .unwrap()
+            .permission_mode = PermissionLevel::Guarded;
         assert!(!same_recovery_observation(&observed, &changed));
 
         let mut changed = observed.clone();
@@ -1060,9 +1075,8 @@ mod skill_cases {
 
         let observed = fixture_agent();
         let mut queued = observed.clone();
-        queued.conversation.first_message = Some(
-            FirstMessageRecord::new("origin", "prompt", observed.created_at.clone()).unwrap(),
-        );
+        queued.conversation.first_message =
+            Some(FirstMessageRecord::new("origin", "prompt", observed.created_at.clone()).unwrap());
         assert!(same_recovery_observation(&observed, &queued));
         assert!(!same_recovery_observation(&queued, &observed));
 
@@ -1071,7 +1085,12 @@ mod skill_cases {
         assert!(!same_recovery_observation(&observed, &working));
 
         let mut invalid = queued.clone();
-        invalid.conversation.first_message.as_mut().unwrap().payload_sha256 = "different".into();
+        invalid
+            .conversation
+            .first_message
+            .as_mut()
+            .unwrap()
+            .payload_sha256 = "different".into();
         assert!(!same_recovery_observation(&observed, &invalid));
         assert!(!same_recovery_observation(&queued, &invalid));
         assert!(same_recovery_observation(&invalid, &invalid));
@@ -1105,30 +1124,46 @@ mod skill_cases {
         }
 
         let output = Arc::new(Mutex::new(Vec::new()));
-        let subscriber = tracing_subscriber::fmt().json().with_writer(Output(output.clone())).finish();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(Output(output.clone()))
+            .finish();
         let origins = [
-            AgentOrigin::Lifecycle { operation_id: "operation".into() },
+            AgentOrigin::Lifecycle {
+                operation_id: "operation".into(),
+            },
             AgentOrigin::Manual,
             AgentOrigin::WorkspaceProfile { index: 2 },
-            AgentOrigin::Trigger { trigger_id: "trigger".into(), launch_id: "launch".into() },
+            AgentOrigin::Trigger {
+                trigger_id: "trigger".into(),
+                launch_id: "launch".into(),
+            },
         ];
         tracing::subscriber::with_default(subscriber, || {
             let mut agent = fixture_agent();
             for origin in origins {
                 agent.origin = origin;
-                emit(&agent, "ready", "warm", CompletionTiming {
-                    admission_ms: None,
-                    admitted_desktop: Some(true),
-                    admitted_machine_included: Some(false),
-                    ready_at: UNIX_EPOCH,
-                    publish_ready_ms: 0,
-                    startup_phases: None,
-                });
+                emit(
+                    &agent,
+                    "ready",
+                    "warm",
+                    CompletionTiming {
+                        admission_ms: None,
+                        admitted_desktop: Some(true),
+                        admitted_machine_included: Some(false),
+                        ready_at: UNIX_EPOCH,
+                        publish_ready_ms: 0,
+                        startup_phases: None,
+                    },
+                );
             }
         });
         let captured = output.lock().unwrap();
-        let records: Vec<serde_json::Value> = std::str::from_utf8(&captured).unwrap().lines()
-            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        let records: Vec<serde_json::Value> = std::str::from_utf8(&captured)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
         assert_eq!(records.len(), 4);
         for (record, (path, class)) in records.iter().zip([
             ("lifecycle", "desktop"),
@@ -1303,16 +1338,40 @@ fn suggestion_request_body_rule() {
     let exact = vec![b'x'; 20_480];
     let mut oversized = exact.clone();
     oversized.push(b'x');
-    assert!(suggestion_request_body_allowed(&exact, b"bearer", Some(b"proxy")));
-    assert!(!suggestion_request_body_allowed(&oversized, b"bearer", Some(b"proxy")));
-    assert!(!suggestion_request_body_allowed(b"prefix bearer", b"bearer", Some(b"proxy")));
-    assert!(!suggestion_request_body_allowed(b"prefix proxy", b"bearer", Some(b"proxy")));
+    assert!(suggestion_request_body_allowed(
+        &exact,
+        b"bearer",
+        Some(b"proxy")
+    ));
+    assert!(!suggestion_request_body_allowed(
+        &oversized,
+        b"bearer",
+        Some(b"proxy")
+    ));
+    assert!(!suggestion_request_body_allowed(
+        b"prefix bearer",
+        b"bearer",
+        Some(b"proxy")
+    ));
+    assert!(!suggestion_request_body_allowed(
+        b"prefix proxy",
+        b"bearer",
+        Some(b"proxy")
+    ));
 }
 
 #[test]
 fn protected_model_payload_rule() {
-    assert!(protected_model_payload(b"reflected-bearer", b"bearer", None));
-    assert!(protected_model_payload(b"reflected-proxy", b"bearer", Some(b"proxy")));
+    assert!(protected_model_payload(
+        b"reflected-bearer",
+        b"bearer",
+        None
+    ));
+    assert!(protected_model_payload(
+        b"reflected-proxy",
+        b"bearer",
+        Some(b"proxy")
+    ));
     assert!(!protected_model_payload(b"unrelated", b"", Some(b"")));
 }
 
@@ -1474,11 +1533,20 @@ fn public_profile_runtime_mapping_preserves_agent_options() {
     let mut managed = sandbox;
     managed.model_access = ModelAccess::ChronoaiManaged;
     for (profile_effort, expected) in [
-        (ThinkingEffort::Minimal, layer3_adapter::ReasoningEffort::Minimal),
+        (
+            ThinkingEffort::Minimal,
+            layer3_adapter::ReasoningEffort::Minimal,
+        ),
         (ThinkingEffort::Low, layer3_adapter::ReasoningEffort::Low),
-        (ThinkingEffort::Medium, layer3_adapter::ReasoningEffort::Medium),
+        (
+            ThinkingEffort::Medium,
+            layer3_adapter::ReasoningEffort::Medium,
+        ),
         (ThinkingEffort::High, layer3_adapter::ReasoningEffort::High),
-        (ThinkingEffort::XHigh, layer3_adapter::ReasoningEffort::XHigh),
+        (
+            ThinkingEffort::XHigh,
+            layer3_adapter::ReasoningEffort::XHigh,
+        ),
     ] {
         autonomous.thinking_effort = profile_effort;
         let options = profile_runtime_options(
@@ -1488,7 +1556,10 @@ fn public_profile_runtime_mapping_preserves_agent_options() {
             "/fixture/worktree",
         );
         assert_eq!(options.reasoning_effort, expected);
-        assert_eq!(options.permission, layer3_adapter::PermissionLevel::Autonomous);
+        assert_eq!(
+            options.permission,
+            layer3_adapter::PermissionLevel::Autonomous
+        );
         assert!(!options.own_credential);
     }
 }
@@ -1680,14 +1751,29 @@ fn retained_reach_groups_rule() {
     let exact = ["first-unadmitted"];
     let later = ["later"];
     let grants = [
-        RetainedGrant { floor: 7, services: &exact },
-        RetainedGrant { floor: 6, services: &prior },
-        RetainedGrant { floor: 8, services: &later },
+        RetainedGrant {
+            floor: 7,
+            services: &exact,
+        },
+        RetainedGrant {
+            floor: 6,
+            services: &prior,
+        },
+        RetainedGrant {
+            floor: 8,
+            services: &later,
+        },
     ];
     let groups = retained_reach_groups(&original, &grants, 7);
     assert_eq!(groups, vec![&original[..], &prior[..]]);
-    assert_eq!(retained_reach_groups(&original, &grants, 6), vec![&original[..]]);
-    assert_eq!(retained_reach_groups(&original, &[], 0), vec![&original[..]]);
+    assert_eq!(
+        retained_reach_groups(&original, &grants, 6),
+        vec![&original[..]]
+    );
+    assert_eq!(
+        retained_reach_groups(&original, &[], 0),
+        vec![&original[..]]
+    );
 }
 
 #[test]
@@ -1845,11 +1931,29 @@ fn retained_proof_publication_rule() {
 fn unchanged_recovery_inspection_rule() {
     use RecoveryInspectionField::*;
 
-    let before = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Absent];
+    let before = [
+        Text("sandbox"),
+        Counter(4),
+        Text("boot"),
+        Flag(true),
+        Absent,
+    ];
     assert!(unchanged_recovery_inspection(&before, &before));
-    let after = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Text("")];
+    let after = [
+        Text("sandbox"),
+        Counter(4),
+        Text("boot"),
+        Flag(true),
+        Text(""),
+    ];
     assert!(!unchanged_recovery_inspection(&before, &after));
-    let after = [Text("sandbox"), Counter(4), Text("another-boot"), Flag(true), Absent];
+    let after = [
+        Text("sandbox"),
+        Counter(4),
+        Text("another-boot"),
+        Flag(true),
+        Absent,
+    ];
     assert!(!unchanged_recovery_inspection(&before, &after));
     assert!(!unchanged_recovery_inspection(&before, &before[..4]));
 }
@@ -1860,8 +1964,16 @@ fn retained_live_agents_rule() {
         Deleted, Failed, Paused, Ready, Restarting, Starting, Stopping, WaitingApproval, Working,
     };
 
-    let live = [Paused, Starting, Failed, Ready, WaitingApproval, Working, Stopping]
-        .map(|status| status.is_live());
+    let live = [
+        Paused,
+        Starting,
+        Failed,
+        Ready,
+        WaitingApproval,
+        Working,
+        Stopping,
+    ]
+    .map(|status| status.is_live());
     assert_eq!(retained_live_agents(&live), vec![0, 1, 3, 4, 5]);
 
     let none_live = [Stopping, Restarting, Deleted].map(|status| status.is_live());
@@ -1880,11 +1992,17 @@ fn retained_binding_exact_rule() {
     assert!(retained_binding_exact(Some(binding), Some(binding)));
     assert!(!retained_binding_exact(
         Some(binding),
-        Some(RuntimeBindingEvidence { bound_at: "second", ..binding }),
+        Some(RuntimeBindingEvidence {
+            bound_at: "second",
+            ..binding
+        }),
     ));
     assert!(!retained_binding_exact(
         Some(binding),
-        Some(RuntimeBindingEvidence { boot: None, ..binding }),
+        Some(RuntimeBindingEvidence {
+            boot: None,
+            ..binding
+        }),
     ));
     assert!(!retained_binding_exact(Some(binding), None));
 }
@@ -1898,7 +2016,10 @@ fn exact_retained_binding_source_rule() {
         generation: Some(1),
         bound_at: "first",
     };
-    let foreign = RuntimeBindingEvidence { version: "wrong-image", ..binding };
+    let foreign = RuntimeBindingEvidence {
+        version: "wrong-image",
+        ..binding
+    };
     assert_eq!(
         exact_retained_binding_source(binding, Some(binding), Some(binding)),
         RetainedBindingSource::Suspended,
@@ -1915,23 +2036,55 @@ fn exact_retained_binding_source_rule() {
 
 #[test]
 fn runtime_authority_fields_rule() {
-    use cma_sandbox_ops::runtime_authority_rules::{runtime_authority_fields_match, AuthorityField::*};
-    assert!(runtime_authority_fields_match(&[Present, Count(0)], &[Present, Count(0)]));
-    assert!(!runtime_authority_fields_match(&[Absent], &[Present, Count(0)]));
+    use cma_sandbox_ops::runtime_authority_rules::{
+        runtime_authority_fields_match, AuthorityField::*,
+    };
+    assert!(runtime_authority_fields_match(
+        &[Present, Count(0)],
+        &[Present, Count(0)]
+    ));
+    assert!(!runtime_authority_fields_match(
+        &[Absent],
+        &[Present, Count(0)]
+    ));
     assert!(!runtime_authority_fields_match(&[Number(2)], &[Number(3)]));
     assert!(!runtime_authority_fields_match(&[Signed(2)], &[Text("2")]));
 }
 
 #[test]
 fn exact_hydration_authority_rule() {
-    use cma_sandbox_ops::runtime_authority_rules::{exact_hydration_authority, AuthorityField::*, RuntimeAuthority};
+    use cma_sandbox_ops::runtime_authority_rules::{
+        exact_hydration_authority, AuthorityField::*, RuntimeAuthority,
+    };
     let current = RuntimeAuthority {
-        status: "active", owner: "owner", runtime: None, home: &[Absent], high_water: 7,
+        status: "active",
+        owner: "owner",
+        runtime: None,
+        home: &[Absent],
+        high_water: 7,
     };
     assert!(exact_hydration_authority(current, current));
-    assert!(!exact_hydration_authority(current, RuntimeAuthority { home: &[Present], ..current }));
-    assert!(!exact_hydration_authority(current, RuntimeAuthority { status: "reviving", ..current }));
-    assert!(!exact_hydration_authority(current, RuntimeAuthority { high_water: 8, ..current }));
+    assert!(!exact_hydration_authority(
+        current,
+        RuntimeAuthority {
+            home: &[Present],
+            ..current
+        }
+    ));
+    assert!(!exact_hydration_authority(
+        current,
+        RuntimeAuthority {
+            status: "reviving",
+            ..current
+        }
+    ));
+    assert!(!exact_hydration_authority(
+        current,
+        RuntimeAuthority {
+            high_water: 8,
+            ..current
+        }
+    ));
 }
 
 #[test]
@@ -1939,8 +2092,18 @@ fn exact_reserved_recovery_rule() {
     use cma_sandbox_ops::runtime_authority_rules::{exact_reserved_recovery, AuthorityField::*};
     let current = [Number(3), Text("home")];
     let changed = [Number(4), Text("home")];
-    assert!(exact_reserved_recovery(&current, &current, Some("image"), "image"));
-    assert!(!exact_reserved_recovery(&current, &current, Some("different"), "image"));
+    assert!(exact_reserved_recovery(
+        &current,
+        &current,
+        Some("image"),
+        "image"
+    ));
+    assert!(!exact_reserved_recovery(
+        &current,
+        &current,
+        Some("different"),
+        "image"
+    ));
     assert!(!exact_reserved_recovery(&current, &changed, None, "image"));
 }
 
@@ -2192,7 +2355,9 @@ async fn direct_open_requires_successful_takeover_hydration() {
             } else if self.available {
                 Ok(())
             } else {
-                Err(AdapterError::Unavailable("fixture hydration failure".into()))
+                Err(AdapterError::Unavailable(
+                    "fixture hydration failure".into(),
+                ))
             }
         }
 
@@ -2224,14 +2389,23 @@ async fn direct_open_requires_successful_takeover_hydration() {
     let (mut sandbox, process) = runtime_authority_fixture();
     sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:fixture".into();
     let store = InMemorySandboxStore::default();
-    let identity = (process.generation, process.boot_id.as_str(), process.home_identity.as_str());
+    let identity = (
+        process.generation,
+        process.boot_id.as_str(),
+        process.home_identity.as_str(),
+    );
     for (takeover, available, ready, calls) in [
         (false, false, true, 0),
         (true, false, false, 1),
         (true, true, true, 1),
     ] {
-        let adapter = HydrationPort { calls: AtomicUsize::new(0), available, revalidate: false };
-        let runtime = direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
+        let adapter = HydrationPort {
+            calls: AtomicUsize::new(0),
+            available,
+            revalidate: false,
+        };
+        let runtime =
+            direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
         assert_eq!(
             runtime,
             ready.then(|| RuntimeHandle::new("agent-sandbox:fixture")),
@@ -2297,21 +2471,47 @@ fn first_observed_handle_rule() {
 
 #[test]
 fn title_response_text_rule() {
-    use cma_sandbox_ops::review_rules::{title_response_text, TitleOutputPiece, TitleTextSelection};
+    use cma_sandbox_ops::review_rules::{
+        title_response_text, TitleOutputPiece, TitleTextSelection,
+    };
     let rows = [
-        TitleOutputPiece { parent: Some("reasoning"), kind: Some("output_text"), text: Some("skip") },
-        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: None },
-        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: Some("last") },
+        TitleOutputPiece {
+            parent: Some("reasoning"),
+            kind: Some("output_text"),
+            text: Some("skip"),
+        },
+        TitleOutputPiece {
+            parent: Some("message"),
+            kind: Some("output_text"),
+            text: None,
+        },
+        TitleOutputPiece {
+            parent: Some("message"),
+            kind: Some("output_text"),
+            text: Some("last"),
+        },
     ];
-    assert!(matches!(title_response_text(Some("direct"), &rows), TitleTextSelection::Direct("direct")));
-    assert!(matches!(title_response_text(Some(""), &rows), TitleTextSelection::Direct("")));
+    assert!(matches!(
+        title_response_text(Some("direct"), &rows),
+        TitleTextSelection::Direct("direct")
+    ));
+    assert!(matches!(
+        title_response_text(Some(""), &rows),
+        TitleTextSelection::Direct("")
+    ));
     let TitleTextSelection::Piece(first) = title_response_text(None, &rows) else {
         panic!("the first message piece is selected without skipping empty text");
     };
     assert_eq!(first, 1);
     assert_eq!(rows[first].text, None);
-    assert!(matches!(title_response_text(None, &rows[2..]), TitleTextSelection::Piece(0)));
-    assert!(matches!(title_response_text(None, &rows[..1]), TitleTextSelection::Missing));
+    assert!(matches!(
+        title_response_text(None, &rows[2..]),
+        TitleTextSelection::Piece(0)
+    ));
+    assert!(matches!(
+        title_response_text(None, &rows[..1]),
+        TitleTextSelection::Missing
+    ));
 }
 
 #[test]
@@ -2465,10 +2665,10 @@ mod workspace_settlement;
 #[path = "boundary/workspace_config.rs"]
 mod workspace_config;
 
-#[path = "boundary/inspection_park.rs"]
-mod inspection_park;
 #[path = "boundary/credential.rs"]
 mod credential;
+#[path = "boundary/inspection_park.rs"]
+mod inspection_park;
 
 #[path = "boundary/retry_worker.rs"]
 mod retry_worker;
@@ -2491,10 +2691,10 @@ mod authority_worker;
 #[path = "boundary/credential_material.rs"]
 mod credential_material;
 
-#[path = "boundary/credential_provided.rs"]
-mod credential_provided;
 #[path = "boundary/credential_provenance.rs"]
 mod credential_provenance;
+#[path = "boundary/credential_provided.rs"]
+mod credential_provided;
 
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;
@@ -2523,10 +2723,10 @@ mod workspace_receiver;
 #[path = "boundary/capacity_reconnect.rs"]
 mod capacity_reconnect;
 
-#[path = "boundary/scoped_agent_control.rs"]
-mod scoped_agent_control;
 #[path = "boundary/retirement.rs"]
 mod retirement;
+#[path = "boundary/scoped_agent_control.rs"]
+mod scoped_agent_control;
 
 #[path = "boundary/home_retirement.rs"]
 mod home_retirement;
@@ -2611,10 +2811,10 @@ mod direct_open;
 #[path = "boundary/image_update_reopen.rs"]
 mod image_update_reopen;
 
-#[path = "boundary/image_update_admission.rs"]
-mod image_update_admission;
 #[path = "boundary/image_stopped_source.rs"]
 mod image_stopped_source;
+#[path = "boundary/image_update_admission.rs"]
+mod image_update_admission;
 
 #[path = "boundary/lifecycle_admission.rs"]
 mod lifecycle_admission;
@@ -2652,10 +2852,10 @@ mod lifecycle_tasks;
 #[path = "boundary/lifecycle_bootstrap.rs"]
 mod lifecycle_bootstrap;
 
-#[path = "boundary/title_schedule.rs"]
-mod title_schedule;
 #[path = "boundary/title_prepared.rs"]
 mod title_prepared;
+#[path = "boundary/title_schedule.rs"]
+mod title_schedule;
 
 #[path = "boundary/startup_targets.rs"]
 mod startup_targets;
@@ -2693,12 +2893,12 @@ mod scheduler_retry;
 #[path = "boundary/reconciliation_loss.rs"]
 mod reconciliation_loss;
 
-#[path = "boundary/reconciliation_orphan_runtime.rs"]
-mod reconciliation_orphan_runtime;
-#[path = "boundary/agent_skill_http.rs"]
-mod agent_skill_http;
 #[path = "boundary/agent_skill_authority.rs"]
 mod agent_skill_authority;
+#[path = "boundary/agent_skill_http.rs"]
+mod agent_skill_http;
+#[path = "boundary/reconciliation_orphan_runtime.rs"]
+mod reconciliation_orphan_runtime;
 
 #[path = "boundary/outbox_payable_mint.rs"]
 mod outbox_payable_mint;
@@ -2774,14 +2974,14 @@ mod home_transition;
 #[path = "boundary/home_recovery.rs"]
 mod home_recovery;
 
-#[path = "boundary/scoped_sandbox_dispatch.rs"]
-mod scoped_sandbox_dispatch;
 #[path = "boundary/native_image_anchor.rs"]
 mod native_image_anchor;
 #[path = "boundary/native_image_boot.rs"]
 mod native_image_boot;
 #[path = "boundary/native_image_reopen.rs"]
 mod native_image_reopen;
+#[path = "boundary/scoped_sandbox_dispatch.rs"]
+mod scoped_sandbox_dispatch;
 
 #[path = "boundary/receiver_provider_replay.rs"]
 mod receiver_provider_replay;
@@ -2794,6 +2994,9 @@ mod outbox_debt_write;
 
 #[path = "boundary/outbox_record.rs"]
 mod outbox_record;
+
+#[path = "boundary/outbox_debt_evidence.rs"]
+mod outbox_debt_evidence;
 
 #[path = "boundary/outbox_debt_settlement.rs"]
 mod outbox_debt_settlement;

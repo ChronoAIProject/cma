@@ -1,0 +1,12 @@
+--- a/src/outbox_debt_evidence_rules.rs
++++ b/src/outbox_debt_evidence_rules.rs
+@@ -217,6 +217,6 @@
+     }
+     SettlementGate {
+         missing,
+-        unresolved,
+-    }
+-}
++        unresolved: Vec::new(),
++    }
++}
