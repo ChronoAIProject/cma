@@ -1139,3 +1139,6 @@ mod native_sandbox_model;
 
 #[path = "boundary/attachment_order.rs"]
 mod attachment_order;
+
+#[path = "boundary/link_registration.rs"]
+mod link_registration;

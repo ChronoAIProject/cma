@@ -128,3 +128,7 @@ pub mod native_http_telemetry_policy;
 pub mod attachment_order_policy;
 
 pub mod provider_attachment_order;
+
+pub mod link_registration_policy;
+
+pub mod provider_link_registration;

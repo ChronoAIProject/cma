@@ -1,0 +1,7 @@
+--- a/src/hosted/link_registration_policy_spec.rs
++++ b/src/hosted/link_registration_policy_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn link_registration_cleanup_rule(registered: Option<u64>, finished: u64, matches: bool) -> bool {
+-    matches <==> registered == Some(finished)
++    matches <==> registered.is_some()
+ }

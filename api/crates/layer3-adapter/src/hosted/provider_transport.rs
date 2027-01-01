@@ -96,12 +96,14 @@ struct BoundRuntime {
     store: Option<Arc<dyn CheckpointArchiveStore>>,
 }
 
-#[path = "provider_link_registration.rs"]
+#[path = "provider_link_registration_caller.rs"]
 mod link_registration;
 use link_registration::VerifiedAttachment;
 
 use cma_sandbox_adapter::hosted_attachment_order as attachment_order;
-use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder, AttachmentReceipt, LinkAuthority};
+use attachment_order::{
+    AttachmentDomain, AttachmentOperation, AttachmentOrder, AttachmentReceipt, LinkAuthority,
+};
 
 #[derive(Clone)]
 struct ActiveLink {
@@ -419,12 +421,17 @@ impl TransportState {
         key: &(crate::RuntimeHandle, crate::AgentSlot),
         domain: AttachmentDomain,
     ) -> bool {
-        let selected = self.attachment_order.get(key).and_then(|order| order.selected_domain);
+        let selected = self
+            .attachment_order
+            .get(key)
+            .and_then(|order| order.selected_domain);
         cma_sandbox_adapter::hosted_attachment_order_policy::attachment_proof_needed(
             selected,
             domain,
             self.attachment_receipts.contains_key(key),
-            self.links.get(key).map(|link| link.authority.and_then(|authority| authority.receipt_domain)),
+            self.links.get(key).map(|link| {
+                link.authority.and_then(|authority| authority.receipt_domain)
+            }),
         )
     }
 }

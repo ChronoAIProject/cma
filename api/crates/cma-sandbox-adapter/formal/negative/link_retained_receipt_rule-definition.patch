@@ -1,0 +1,7 @@
+--- a/src/hosted/link_registration_policy_spec.rs
++++ b/src/hosted/link_registration_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn link_retained_receipt_rule(same_stream: bool, held_fence: u64, proof_fence: u64, allowed: bool) -> bool {
+-    allowed <==> same_stream && proof_fence >= held_fence
++    allowed <==> proof_fence >= held_fence
+ }

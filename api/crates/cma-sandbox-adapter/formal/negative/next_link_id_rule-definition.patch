@@ -1,0 +1,7 @@
+--- a/src/hosted/link_registration_policy_spec.rs
++++ b/src/hosted/link_registration_policy_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn next_link_id_rule(prior: u64, next: u64) -> bool {
+-    next as int == if prior == u64::MAX { 1int } else { prior as int + 1 }
++    next as int == if prior == u64::MAX { 0int } else { prior as int + 1 }
+ }

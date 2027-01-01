@@ -1,0 +1,7 @@
+--- a/src/hosted/link_registration_policy.rs
++++ b/src/hosted/link_registration_policy.rs
+@@ -47,3 +47,3 @@
+     if prior == u64::MAX {
+-        1
++        0
+     } else {

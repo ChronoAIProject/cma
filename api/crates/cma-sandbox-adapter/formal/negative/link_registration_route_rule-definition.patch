@@ -1,0 +1,7 @@
+--- a/src/hosted/link_registration_policy_spec.rs
++++ b/src/hosted/link_registration_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn link_registration_route_rule<Proof, Domain>(current: (u64,u64), observed: (u64,u64), proof: Option<Proof>, domain: Domain, route: RegistrationRoute<Proof,Domain>) -> bool {
+-    if current != observed { route is Refuse }
++    if current.0 != observed.0 { route is Refuse }
+     else {

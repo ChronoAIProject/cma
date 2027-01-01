@@ -4288,3 +4288,30 @@ items = [
     "hosted_attachment_order::AttachmentOrder::renew",
     "hosted_attachment_order::AttachmentOrder::clear_invalidated_link",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit and clean up only the original registered attachment link and epochs."
+items = [
+    "hosted_link_registration_policy",
+    "hosted_link_registration_policy::link_unseen_orders_match",
+    "hosted_link_registration_policy::link_retained_receipt_allowed",
+    "hosted_link_registration_policy::link_registration_route",
+    "hosted_link_registration_policy::next_link_id",
+    "hosted_link_registration_policy::link_registration_cleanup_matches",
+    "hosted_link_registration_policy::RegistrationRoute",
+    "hosted_link_registration_policy::RegistrationRoute::Refuse",
+    "hosted_link_registration_policy::RegistrationRoute::Verify",
+    "hosted_link_registration_policy::RegistrationRoute::Verify::0",
+    "hosted_link_registration_policy::RegistrationRoute::Existing",
+    "hosted_link_registration_policy::RegistrationRoute::Existing::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish the confirmed attachment only into its original ordered receipt state."
+items = [
+    "hosted_link_registration", "hosted_link_registration::VerifiedAttachment",
+    "hosted_link_registration::VerifiedAttachment::receipt", "hosted_link_registration::VerifiedAttachment::unseen_at",
+    "hosted_link_registration::publish_verified",
+]
