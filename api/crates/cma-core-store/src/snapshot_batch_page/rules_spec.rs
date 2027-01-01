@@ -61,4 +61,19 @@ pub open spec fn page_slot_rule<S, W, T, A>(
         &&& slot.agents@ =~= rows_read(agents)
     })
 }
+
+/// The first columns are stored and hold the text of the record.
+pub open spec fn lineage_prefix(expected: Seq<&str>, stored: Seq<Option<&str>>, count: int) -> bool {
+    forall|index: int| 0 <= index < count ==> (#[trigger] stored[index] matches Some(value) && value@ == expected[index]@)
+}
+
+pub open spec fn lineage_row_rule(
+    expected: Seq<&str>, stored: Seq<Option<&str>>, revision: u64, stored_revision: Option<i64>, matches: bool,
+) -> bool {
+    matches <==> {
+        &&& lineage_prefix(expected, stored, expected.len() as int)
+        &&& stored_revision matches Some(value) && value as int == revision as int
+    }
+}
+
 }

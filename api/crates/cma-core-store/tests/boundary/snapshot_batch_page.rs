@@ -1,8 +1,8 @@
 use cma_core_store::{
     snapshot_batch_page::rules::{
-        children_are_read, inventory_has_next, inventory_window, joined_value, page_envelope,
-        page_slot, union_batch_size, uses_bson_size_fallback, InventoryPageWindow, JoinedField,
-        PageEnvelope,
+        children_are_read, inventory_has_next, inventory_window, joined_value, lineage_matches,
+        page_envelope, page_slot, union_batch_size, uses_bson_size_fallback, InventoryPageWindow,
+        JoinedField, PageEnvelope,
     },
     snapshot_batched_children::rules::ChildEnvelope,
 };
@@ -55,4 +55,27 @@ fn a_page_refuses_odd_lists_and_keeps_absent_parents() {
     assert_eq!((*slot.sandbox, slot.workspaces), (3, &workspaces[..]));
     assert!(slot.worktrees.is_empty());
     assert_eq!(slot.agents, agents);
+}
+
+#[test]
+fn a_child_row_names_its_own_parents_and_owner() {
+    let workspace = ["wks", "sbx", "owner"];
+    let worktree = ["wkt", "wks", "sbx", "owner"];
+    assert!(lineage_matches(workspace, workspace.map(Some), 5, Some(5)));
+    assert!(lineage_matches(worktree, worktree.map(Some), 5, Some(5)));
+    for column in 0..worktree.len() {
+        for stored in [None, Some("other")] {
+            let mut row = worktree.map(Some);
+            row[column] = stored;
+            assert!(!lineage_matches(worktree, row, 5, Some(5)), "{column}");
+        }
+    }
+    for revision in [None, Some(4), Some(6), Some(-5)] {
+        assert!(!lineage_matches(
+            workspace,
+            workspace.map(Some),
+            5,
+            revision
+        ));
+    }
 }

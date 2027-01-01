@@ -1,6 +1,9 @@
 //! Plan bounded reads and classify the existing page envelopes.
 
-use crate::snapshot_batched_children::rules::{child_envelope, ChildEnvelope};
+use crate::{
+    snapshot_agent_projection::rules::projection_revision_matches,
+    snapshot_batched_children::rules::{child_envelope, ChildEnvelope},
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -136,4 +139,30 @@ pub fn page_slot<'a, S, W, T, A>(
             },
         }),
     }
+}
+
+/// Every indexed identity column of a child row and its revision agree with the decoded record.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures lineage_row_rule(expected@, stored@, revision, stored_revision, matches)))]
+pub fn lineage_matches<const N: usize>(
+    expected: [&str; N],
+    stored: [Option<&str>; N],
+    revision: u64,
+    stored_revision: Option<i64>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= N,
+        lineage_prefix(expected@, stored@, index as int),
+        decreases N - index
+    ))]
+    while index < N {
+        let Some(value) = stored[index] else {
+            return false;
+        };
+        if value != expected[index] {
+            return false;
+        }
+        index += 1;
+    }
+    projection_revision_matches(revision, stored_revision)
 }

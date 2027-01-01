@@ -17,18 +17,17 @@ use mongodb::{
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHierarchyRecord};
 
 use crate::{
-    rules::retained_text,
     sandbox_storage::require_version,
     sandbox_summary_projection,
-    snapshot_agent_projection::{rules::projection_revision_matches, AgentReader as _, Projected},
+    snapshot_agent_projection::{AgentReader as _, Projected},
     snapshot_batched_children::rules::ChildEnvelope,
     worktrees::read_worktree,
 };
 
 pub mod rules;
 use rules::{
-    children_are_read, inventory_has_next, inventory_window, joined_value, page_envelope,
-    page_slot, union_batch_size, uses_bson_size_fallback, JoinedField, PageEnvelope,
+    children_are_read, inventory_has_next, inventory_window, joined_value, lineage_matches,
+    page_envelope, page_slot, union_batch_size, uses_bson_size_fallback, JoinedField, PageEnvelope,
 };
 
 pub struct BatchPageCollections<'a> {
@@ -473,7 +472,7 @@ fn worktree_lineage_projection() -> Document {
     }
 }
 
-// formal: core — Match the indexed Workspace identity to the decoded lineage. | BSON and Work Schema | Check exact strings and signed revision. Also decided by snapshot_agent_projection::rules::projection_revision_matches. | rules::retained_text
+// formal: core — Match the indexed Workspace identity to the decoded lineage. | BSON and Work Schema | Compare its ID, its Sandbox, its owner and the signed revision. | snapshot_batch_page::rules::lineage_matches
 fn read_workspace_lineage(
     document: &Document,
     require_workspace_schema: fn(&Document) -> Result<(), String>,
@@ -482,40 +481,47 @@ fn read_workspace_lineage(
     let record = document.get_document("record").map_err(|_| corrupt_row())?;
     let workspace: SandboxWorkspaceLineage =
         mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
-    if retained_text(document.get_str("_id").ok(), workspace.id.as_str()).is_err()
-        || retained_text(
-            document.get_str("sandbox_id").ok(),
+    if !lineage_matches(
+        [
+            workspace.id.as_str(),
             workspace.sandbox_id.as_str(),
-        )
-        .is_err()
-        || retained_text(document.get_str("owner").ok(), workspace.owner.as_str()).is_err()
-        || !projection_revision_matches(workspace.revision, document.get_i64("revision").ok())
-    {
+            workspace.owner.as_str(),
+        ],
+        [
+            document.get_str("_id").ok(),
+            document.get_str("sandbox_id").ok(),
+            document.get_str("owner").ok(),
+        ],
+        workspace.revision,
+        document.get_i64("revision").ok(),
+    ) {
         return Err(corrupt_row());
     }
     Ok(workspace)
 }
 
-// formal: core — Match the indexed Worktree lineage to the decoded record. | BSON and version reader | Check exact strings and signed revision. Also decided by snapshot_agent_projection::rules::projection_revision_matches. | rules::retained_text
+// formal: core — Match the indexed Worktree lineage to the decoded record. | BSON and version reader | Compare its ID, its Workspace, its Sandbox, its owner and the signed revision. | snapshot_batch_page::rules::lineage_matches
 fn read_worktree_lineage(document: &Document) -> Result<SandboxWorktreeLineage, SandboxStoreError> {
     require_version(document).map_err(SandboxStoreError::Corrupt)?;
     let record = document.get_document("record").map_err(|_| corrupt_row())?;
     let worktree: SandboxWorktreeLineage =
         mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
-    if retained_text(document.get_str("_id").ok(), worktree.id.as_str()).is_err()
-        || retained_text(
-            document.get_str("workspace_id").ok(),
+    if !lineage_matches(
+        [
+            worktree.id.as_str(),
             worktree.workspace_id.as_str(),
-        )
-        .is_err()
-        || retained_text(
-            document.get_str("sandbox_id").ok(),
             worktree.sandbox_id.as_str(),
-        )
-        .is_err()
-        || retained_text(document.get_str("owner").ok(), worktree.owner.as_str()).is_err()
-        || !projection_revision_matches(worktree.revision, document.get_i64("revision").ok())
-    {
+            worktree.owner.as_str(),
+        ],
+        [
+            document.get_str("_id").ok(),
+            document.get_str("workspace_id").ok(),
+            document.get_str("sandbox_id").ok(),
+            document.get_str("owner").ok(),
+        ],
+        worktree.revision,
+        document.get_i64("revision").ok(),
+    ) {
         return Err(corrupt_row());
     }
     Ok(worktree)

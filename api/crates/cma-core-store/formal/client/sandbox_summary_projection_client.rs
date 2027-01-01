@@ -36,4 +36,32 @@ verus! {
         let inconsistent = summary_pending_matches(Some(false), true);
         assert(idle && working && !omitted && !inconsistent); // checks summary_pending_rule as sandbox-summary-pending with sandbox_summary_projection_client::lease_requires_work_pending in sandbox_summary_projection::summary_validation_keeps_the_original_projection_limits
     }
+
+    pub fn a_projected_sandbox_needs_every_part_of_its_row() {
+        let shape = SummaryShape {
+            revision: 5, name_bytes: 4, has_name: true, max_workspaces: 4, max_agents: 4,
+            status: SandboxStatus::Active, has_failure: false, has_runtime: true, has_retired_at: false,
+        };
+        let row = SummaryRow {
+            shape, credential_valid: true, created_at_read: true, update_parked: false,
+            expected: ["sbx", "owner", "name", "active", "now", "due"],
+            observed: [Some("sbx"), Some("owner"), Some("name"), Some("active"), Some("now"), Some("due")],
+            stored_revision: Some(5), runtime_version_agrees: true, retired_at_agrees: true,
+            pending: Some(true), has_lease: true, lease_expiry_agrees: true,
+        };
+        let own = summary_row_accepted(row);
+        let unnamed = summary_row_accepted(SummaryRow { shape: SummaryShape { has_name: false, ..shape }, ..row });
+        let rotating = summary_row_accepted(SummaryRow { shape: SummaryShape { status: SandboxStatus::Rotating, ..shape }, ..row });
+        let credential = summary_row_accepted(SummaryRow { credential_valid: false, ..row });
+        let undated = summary_row_accepted(SummaryRow { created_at_read: false, ..row });
+        let parked = summary_row_accepted(SummaryRow { update_parked: true, ..row });
+        let foreign_owner = summary_row_accepted(SummaryRow {
+            observed: [Some("sbx"), Some("other"), Some("name"), Some("active"), Some("now"), Some("due")], ..row });
+        let later = summary_row_accepted(SummaryRow { stored_revision: Some(6), ..row });
+        let version = summary_row_accepted(SummaryRow { runtime_version_agrees: false, ..row });
+        let retired = summary_row_accepted(SummaryRow { retired_at_agrees: false, ..row });
+        let settled = summary_row_accepted(SummaryRow { pending: Some(false), ..row });
+        let expiry = summary_row_accepted(SummaryRow { lease_expiry_agrees: false, ..row });
+        assert(own && !unnamed && !rotating && !credential && !undated && !parked && !foreign_owner && !later && !version && !retired && !settled && !expiry); // checks summary_row_rule with sandbox_summary_projection_client::a_projected_sandbox_needs_every_part_of_its_row in sandbox_summary_projection::a_projected_sandbox_needs_every_part_of_its_row
+    }
 }

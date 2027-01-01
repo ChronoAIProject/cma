@@ -18,4 +18,12 @@ pub open spec fn projection_revision_rule(revision: u64, stored: Option<i64>, re
     result <==> (stored matches Some(value) && value as int == revision as int)
 }
 
+pub open spec fn projected_agent_rule(row: ProjectedRow<'_>, result: bool) -> bool {
+    result <==> {
+        &&& projection_revision_rule(row.revision, row.stored_revision, true)
+        &&& projection_text_rule(row.expected@, row.observed@, true)
+        &&& (row.incarnation matches Some(identity) ==> identity.0@ == identity.1@)
+    }
+}
+
 }

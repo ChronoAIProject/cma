@@ -1,3 +1,4 @@
+use crate::snapshot_agent_projection::rules::{projection_revision_rule, projection_text_rule};
 verus! {
 
 pub open spec fn summary_full_root_rule(flag: Option<bool>, result: bool) -> bool {
@@ -25,6 +26,18 @@ pub open spec fn summary_nullable_rule(
 
 pub open spec fn summary_pending_rule(pending: Option<bool>, has_lease: bool, result: bool) -> bool {
     result <==> (pending matches Some(current) && (has_lease ==> current))
+}
+
+pub open spec fn summary_row_rule(row: SummaryRow<'_>, result: bool) -> bool {
+    result <==> {
+        &&& summary_shape_rule(row.shape, true)
+        &&& row.credential_valid && row.created_at_read
+        &&& !(row.shape.status is Rotating) && !row.update_parked
+        &&& projection_text_rule(row.expected@, row.observed@, true)
+        &&& projection_revision_rule(row.shape.revision, row.stored_revision, true)
+        &&& summary_pending_rule(row.pending, row.has_lease, true)
+        &&& row.runtime_version_agrees && row.retired_at_agrees && row.lease_expiry_agrees
+    }
 }
 
 }

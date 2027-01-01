@@ -24,14 +24,11 @@ use mongodb::bson::{doc, Bson, Document};
 use serde::Deserialize;
 
 use crate::sandbox_storage::signed;
-use crate::snapshot_agent_projection::rules::{
-    projection_revision_matches, projection_text_matches,
-};
 
 pub mod rules;
 use rules::{
-    summary_nullable_matches, summary_pending_matches, summary_shape_allowed,
-    summary_uses_full_root, SummaryMirror, SummaryShape,
+    summary_nullable_matches, summary_row_accepted, summary_uses_full_root, SummaryMirror,
+    SummaryRow, SummaryShape,
 };
 
 const FULL_ROOT_FLAG: &str = "summary_full_root";
@@ -251,7 +248,7 @@ pub fn read_summary_sandbox(
     )
 }
 
-// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. Also decided by sandbox_summary_projection::rules::summary_shape_allowed, sandbox_summary_projection::rules::summary_nullable_matches, snapshot_agent_projection::rules::projection_text_matches, snapshot_agent_projection::rules::projection_revision_matches. | sandbox_summary_projection::rules::summary_pending_matches
+// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. Also decided by sandbox_summary_projection::rules::summary_nullable_matches. | sandbox_summary_projection::rules::summary_row_accepted
 fn read_projected_sandbox(
     document: &Document,
     quarantined: fn(&Document) -> bool,
@@ -339,47 +336,44 @@ fn read_projected_sandbox(
         .lease
         .as_ref()
         .map(|lease| lease.expires_at.as_str());
-    if !summary_shape_allowed(SummaryShape {
-        revision: sandbox.revision,
-        name_bytes: sandbox.name.len(),
-        has_name: !sandbox.name.trim().is_empty(),
-        max_workspaces: sandbox.limits.max_workspaces,
-        max_agents: sandbox.limits.max_agents_per_workspace,
-        status: sandbox.status,
-        has_failure: sandbox.failure.is_some(),
-        has_runtime: sandbox.runtime.is_some(),
-        has_retired_at: sandbox.retired_at.is_some(),
-    }) || !sandbox.credential.validate()
-        || layer2_core::seconds_from_rfc3339(&sandbox.created_at).is_none()
-        || sandbox.status == SandboxStatus::Rotating
-        || runtime_update_parked(&sandbox)
-        || !projection_text_matches(
-            [
-                sandbox.id.as_str(),
-                sandbox.owner.as_str(),
-                sandbox.name.as_str(),
-                sandbox.status.name(),
-                sandbox.updated_at.as_str(),
-                sandbox.work.ready_at.as_str(),
-            ],
-            [
-                document.get_str("_id").ok(),
-                document.get_str("owner").ok(),
-                document.get_str("name").ok(),
-                document.get_str("status").ok(),
-                document.get_str("updated_at").ok(),
-                document.get_str("work_ready_at").ok(),
-            ],
-        )
-        || !mirror_agrees(document.get("runtime_version"), runtime_version)
-        || !projection_revision_matches(sandbox.revision, document.get_i64("revision").ok())
-        || !mirror_agrees(document.get("retired_at"), sandbox.retired_at.as_deref())
-        || !summary_pending_matches(
-            document.get_bool("work_pending").ok(),
-            lease_expiry.is_some(),
-        )
-        || !mirror_agrees(document.get("work_lease_expires_at"), lease_expiry)
-    {
+    if !summary_row_accepted(SummaryRow {
+        shape: SummaryShape {
+            revision: sandbox.revision,
+            name_bytes: sandbox.name.len(),
+            has_name: !sandbox.name.trim().is_empty(),
+            max_workspaces: sandbox.limits.max_workspaces,
+            max_agents: sandbox.limits.max_agents_per_workspace,
+            status: sandbox.status,
+            has_failure: sandbox.failure.is_some(),
+            has_runtime: sandbox.runtime.is_some(),
+            has_retired_at: sandbox.retired_at.is_some(),
+        },
+        credential_valid: sandbox.credential.validate(),
+        created_at_read: layer2_core::seconds_from_rfc3339(&sandbox.created_at).is_some(),
+        update_parked: runtime_update_parked(&sandbox),
+        expected: [
+            sandbox.id.as_str(),
+            sandbox.owner.as_str(),
+            sandbox.name.as_str(),
+            sandbox.status.name(),
+            sandbox.updated_at.as_str(),
+            sandbox.work.ready_at.as_str(),
+        ],
+        observed: [
+            document.get_str("_id").ok(),
+            document.get_str("owner").ok(),
+            document.get_str("name").ok(),
+            document.get_str("status").ok(),
+            document.get_str("updated_at").ok(),
+            document.get_str("work_ready_at").ok(),
+        ],
+        stored_revision: document.get_i64("revision").ok(),
+        runtime_version_agrees: mirror_agrees(document.get("runtime_version"), runtime_version),
+        retired_at_agrees: mirror_agrees(document.get("retired_at"), sandbox.retired_at.as_deref()),
+        pending: document.get_bool("work_pending").ok(),
+        has_lease: lease_expiry.is_some(),
+        lease_expiry_agrees: mirror_agrees(document.get("work_lease_expires_at"), lease_expiry),
+    }) {
         return Err(corrupt());
     }
     Ok(sandbox)

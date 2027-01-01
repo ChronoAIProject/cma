@@ -3,7 +3,7 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxAgentLineage};
 use mongodb::bson::{doc, Document};
 
 pub mod rules;
-use rules::{projection_revision_matches, projection_text_matches};
+use rules::{projected_agent_matches, ProjectedRow};
 
 pub trait AgentReader {
     type Record;
@@ -28,12 +28,9 @@ impl AgentReader for Projected {
             "record.workspace_id":1, "record.worktree_id":1, "record.revision":1,
         })
     }
-    // formal: core — Qualify the projected identity, signed revision and segmented incarnation. | BSON deserializer and digest | Read the envelope before projecting the exact indexed and aggregate fields, then compare the segmented incarnation only when present. Also decided by snapshot_agent_projection::rules::projection_revision_matches, rules::retained_text. | snapshot_agent_projection::rules::projection_text_matches
+    // formal: core — Qualify the projected identity, signed revision and segmented incarnation. | BSON deserializer and digest | Read the envelope before projecting the exact indexed and aggregate fields, then compare the segmented incarnation only when present. | snapshot_agent_projection::rules::projected_agent_matches
     fn read(document: &Document) -> Result<SandboxAgentLineage, SandboxStoreError> {
-        use crate::{
-            agent_log_segments::{incarnation_fields, read_format},
-            rules::retained_text,
-        };
+        use crate::agent_log_segments::{incarnation_fields, read_format};
         // Agent envelopes support both retained and segmented schemas. Keep
         // their existing discriminator and identity checks without reading logs.
         let format = read_format(document)?;
@@ -49,33 +46,34 @@ impl AgentReader for Projected {
         };
         let agent: SandboxAgentLineage =
             mongodb::bson::deserialize_from_document(record).map_err(|_| invalid())?;
-        if !projection_revision_matches(agent.revision, document.get_i64("revision").ok())
-            || !projection_text_matches(
-                [
-                    agent.id.as_str(),
-                    agent.owner.as_str(),
-                    agent.sandbox_id.as_str(),
-                    agent.workspace_id.as_str(),
-                    agent.worktree_id.as_str(),
-                    &creation_key,
-                ],
-                [
-                    document.get_str("_id").ok(),
-                    document.get_str("owner").ok(),
-                    document.get_str("sandbox_id").ok(),
-                    document.get_str("workspace_id").ok(),
-                    document.get_str("worktree_id").ok(),
-                    document.get_str("creation_key").ok(),
-                ],
-            )
-            || format.is_some_and(|(identity, _)| {
-                retained_text(
-                    Some(identity),
-                    &incarnation_fields(agent.id.as_str(), &creation_key, &created_at),
-                )
-                .is_err()
-            })
-        {
+        // A segmented log names the incarnation of the Agent that owns it.
+        let incarnation = format.map(|(identity, _)| {
+            let own = incarnation_fields(agent.id.as_str(), &creation_key, &created_at);
+            (identity, own)
+        });
+        if !projected_agent_matches(ProjectedRow {
+            expected: [
+                agent.id.as_str(),
+                agent.owner.as_str(),
+                agent.sandbox_id.as_str(),
+                agent.workspace_id.as_str(),
+                agent.worktree_id.as_str(),
+                &creation_key,
+            ],
+            observed: [
+                document.get_str("_id").ok(),
+                document.get_str("owner").ok(),
+                document.get_str("sandbox_id").ok(),
+                document.get_str("workspace_id").ok(),
+                document.get_str("worktree_id").ok(),
+                document.get_str("creation_key").ok(),
+            ],
+            revision: agent.revision,
+            stored_revision: document.get_i64("revision").ok(),
+            incarnation: incarnation
+                .as_ref()
+                .map(|(stored, own)| (*stored, own.as_str())),
+        }) {
             return Err(invalid());
         }
         Ok(agent)
