@@ -6,7 +6,7 @@ use super::custody_rules::{
     exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
 };
 use super::{
-    custody::{same_custody_address, SharedCustody}, failure::reservation_result, AdmissionRefusal,
+    custody::{same_custody_address, SharedCustody}, failure::{initialized_reservation, reservation_result}, AdmissionRefusal,
     AggregateReservation,
     AllocationPlan, IngressBudget,
 };
@@ -157,6 +157,7 @@ impl ReservationBundle {
     }
 
     /// The closure executes only after admission. Its output has no unowned exit.
+    // formal: no decision — Allocate the caller's value once and retain the original reservation.
     pub fn initialize<T>(self, initialize: impl FnOnce() -> T) -> SharedOwned<T> {
         SharedOwned {
             value: Arc::new(initialize()),
@@ -178,12 +179,13 @@ impl ReservationBundle {
 
     /// Only this concrete, allocation-free failure may leave without an owner.
     /// Partial initialization must free its storage before returning the refusal.
+    // formal: core — Return the exact static refusal or initialize in the original reservation. | std::sync::Arc | Run the original initializer once before selecting the outcome. | ingress_budget::failure::initialized_reservation
     pub fn try_initialize_static<T>(
         self,
         initialize: impl FnOnce() -> Result<T, AdmissionRefusal>,
     ) -> Result<SharedOwned<T>, AdmissionRefusal> {
-        let value = initialize()?;
-        Ok(self.initialize(|| value))
+        initialized_reservation(initialize(), self)
+            .map(|(value, reservation)| reservation.initialize(|| value))
     }
 }
 

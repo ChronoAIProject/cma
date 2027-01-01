@@ -46,6 +46,18 @@ pub fn reservation_result<R>(reservation: Option<R>, refusal: AdmissionRefusal) 
     }
 }
 
+// Rule — Retain the original reservation with the initialized value, or return the original static refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialized_reservation_rule(initialized, reservation, result)))]
+pub fn initialized_reservation<T, R>(
+    initialized: Result<T, AdmissionRefusal>,
+    reservation: R,
+) -> Result<(T, R), AdmissionRefusal> {
+    match initialized {
+        Ok(value) => Ok((value, reservation)),
+        Err(refusal) => Err(refusal),
+    }
+}
+
 impl fmt::Display for AdmissionRefusal {
     // formal: core — Write the exact refusal text and original phase through the formatter. | ingress_budget::failure::AdmissionRefusal::display_parts
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

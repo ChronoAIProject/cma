@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -33,3 +33,3 @@
+         Ok(value) => result == Ok((value, reservation)),
+-        Err(refusal) => result == Err(refusal),
++        Err(_) => result is Err,
+     }
