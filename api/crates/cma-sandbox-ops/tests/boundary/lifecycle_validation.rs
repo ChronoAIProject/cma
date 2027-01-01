@@ -2115,3 +2115,21 @@ async fn repository_mode_dispatch_keeps_provider_order() {
         assert_eq!(&calls, order);
     }
 }
+
+#[test]
+fn canary_write_refusals_keep_the_original_public_dispositions() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::{
+        runtime_canary_write_refusal, RuntimeCanaryRefusal as Refusal,
+        RuntimeCanaryWriteFailure as Failure,
+    };
+    for (observed, expected) in [
+        (Failure::Closed, Refusal::Closed),
+        (Failure::Refused, Refusal::Conflict),
+        (Failure::OwnerUnavailable, Refusal::Forbidden),
+        (Failure::Store, Refusal::Unavailable),
+        (Failure::Driver, Refusal::Unavailable),
+        (Failure::Unresolved, Refusal::Unavailable),
+    ] {
+        assert_eq!(runtime_canary_write_refusal(observed), expected);
+    }
+}

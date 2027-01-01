@@ -1781,3 +1781,5 @@ mod lifecycle_request_identity_client;
 mod lifecycle_public_repository_client;
 #[path = "lifecycle_managed_repository_client.rs"]
 mod lifecycle_managed_repository_client;
+#[path = "runtime_canary_admission_client.rs"]
+mod runtime_canary_admission_client;

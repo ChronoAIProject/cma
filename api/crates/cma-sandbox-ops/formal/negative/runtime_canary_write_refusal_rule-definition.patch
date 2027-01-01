@@ -1,0 +1,7 @@
+--- a/src/runtime_canary_admission_rules_spec.rs
++++ b/src/runtime_canary_admission_rules_spec.rs
+@@ -9,3 +9,3 @@
+         RuntimeCanaryRefusal::Forbidden => failure is OwnerUnavailable,
+-        RuntimeCanaryRefusal::Unavailable => !(failure is Closed || failure is Refused || failure is OwnerUnavailable),
++        RuntimeCanaryRefusal::Unavailable => !(failure is Closed || failure is Refused),
+     }

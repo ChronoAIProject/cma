@@ -230,13 +230,24 @@ fn lane(lane: runtime_canary::Lane) -> CanaryLane {
     }
 }
 
+// formal: blocked — Project the original Store error and translate the proved public refusal. | runtime canary Store error and REST DTO | cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_write_refusal | lifecycle_validation::canary_write_refusals_keep_the_original_public_dispositions
 fn refusal(error: CanaryWriteError) -> CanaryRefusal {
-    match error {
-        CanaryWriteError::Closed => CanaryRefusal::Closed,
-        CanaryWriteError::Refused => CanaryRefusal::Conflict,
-        CanaryWriteError::OwnerUnavailable => CanaryRefusal::Forbidden,
-        CanaryWriteError::Store(_) | CanaryWriteError::Driver(_) | CanaryWriteError::Unresolved => {
-            CanaryRefusal::Unavailable
-        }
+    use cma_sandbox_ops::runtime_canary_admission_rules::{
+        runtime_canary_write_refusal, RuntimeCanaryRefusal as Refusal,
+        RuntimeCanaryWriteFailure as Failure,
+    };
+    let failure = match error {
+        CanaryWriteError::Closed => Failure::Closed,
+        CanaryWriteError::Refused => Failure::Refused,
+        CanaryWriteError::OwnerUnavailable => Failure::OwnerUnavailable,
+        CanaryWriteError::Store(_) => Failure::Store,
+        CanaryWriteError::Driver(_) => Failure::Driver,
+        CanaryWriteError::Unresolved => Failure::Unresolved,
+    };
+    match runtime_canary_write_refusal(failure) {
+        Refusal::Closed => CanaryRefusal::Closed,
+        Refusal::Conflict => CanaryRefusal::Conflict,
+        Refusal::Forbidden => CanaryRefusal::Forbidden,
+        Refusal::Unavailable => CanaryRefusal::Unavailable,
     }
 }

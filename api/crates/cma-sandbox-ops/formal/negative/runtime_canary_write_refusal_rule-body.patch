@@ -1,0 +1,7 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -15,3 +15,3 @@
+         Failure::Refused => Refusal::Conflict,
+-        Failure::OwnerUnavailable => Refusal::Forbidden,
++        Failure::OwnerUnavailable => Refusal::Conflict,
+         Failure::Store | Failure::Driver | Failure::Unresolved => Refusal::Unavailable,
