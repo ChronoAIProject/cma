@@ -174,7 +174,7 @@ impl Admission {
         Ok(value)
     }
 
-    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | agent_log_storage::publication_admission::rules::receipt_valid
+    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | retained_log_validation::retained_admission_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let receipt = Stored {
             id: &self.id,
@@ -193,13 +193,16 @@ impl Admission {
                 digest: fingerprint(&self.fingerprint),
             },
         };
-        if !rules::receipt_inputs_fit(&receipt)
-            || !rules::receipt_valid(
-                &receipt,
-                seconds_from_rfc3339(&self.appended_at).is_some(),
-                seconds_from_rfc3339(&self.admitted_at).is_some(),
-            )
-        {
+        if !crate::retained_log_validation::retained_admission_record(
+            &receipt,
+            &self.admitted_at,
+            |appended_at, admitted_at| {
+                (
+                    seconds_from_rfc3339(appended_at).is_some(),
+                    seconds_from_rfc3339(admitted_at).is_some(),
+                )
+            },
+        ) {
             return Err(corrupt());
         }
         Ok(())

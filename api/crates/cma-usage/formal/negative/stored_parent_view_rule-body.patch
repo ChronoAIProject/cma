@@ -1,0 +1,7 @@
+--- a/src/budget/parent_view_rules.rs
++++ b/src/budget/parent_view_rules.rs
+@@ -36,3 +36,3 @@
+         Some(proof) => validate(proof),
+-        None => accepts_absent_certification(raw_present()),
++        None => accepts_absent_certification(!raw_present()),
+     }

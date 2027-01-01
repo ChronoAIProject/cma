@@ -2332,3 +2332,35 @@ items = [
     "delete_publication::removed_checkout::CheckoutStage::identity",
     "delete_publication::removed_checkout::removed_checkout_opened",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "sandbox_custody_validation",
+    "current_publication_binding",
+    "retained_log_validation",
+    "sandbox_custody_validation::allows_decoded_agent_purge",
+    "sandbox_custody_validation::allows_retained_revive_credential",
+    "current_publication_binding::current_publication_binding",
+    "retained_log_validation::retained_publication_record",
+    "retained_log_validation::retained_admission_record",
+    "sandbox_custody_validation::ReviveCredentialCheck",
+    "sandbox_custody_validation::ReviveCredentialCheck::SourceIdentity",
+    "sandbox_custody_validation::ReviveCredentialCheck::AuthorityIdentity",
+    "sandbox_custody_validation::ReviveCredentialCheck::SourceMaterial",
+    "sandbox_custody_validation::ReviveCredentialCheck::Connection",
+    "sandbox_custody_validation::ReviveCredentialCheck::NextAuthority",
+    "retained_log_validation::PublicationRecordChecks",
+    "retained_log_validation::PublicationRecordChecks::version",
+    "retained_log_validation::PublicationRecordChecks::agent_digest",
+    "retained_log_validation::PublicationRecordChecks::incarnation",
+    "retained_log_validation::PublicationRecordChecks::agent",
+    "retained_log_validation::PublicationRecordChecks::key",
+    "retained_log_validation::PublicationRecordChecks::appended_at",
+    "retained_log_validation::PublicationRecordChecks::fingerprint",
+    "retained_log_validation::PublicationRecordChecks::result_digest",
+    "retained_log_validation::PublicationRecordChecks::coordinates",
+    "retained_log_validation::PublicationRecordChecks::previous_seal",
+]

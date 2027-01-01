@@ -354,3 +354,24 @@ fn snapshot_layout_keeps_ancestry_receipt_and_shares_distinct() {
         );
     }
 }
+
+#[test]
+fn observed_share_needs_row_sandbox_and_selector() {
+    use cma_access::observed_share::observed_share_applies;
+    use cma_types::resource_access::{ResourceOwner, ResourceScope, ResourceSelector, SharingIsolation};
+    use cma_types::{AgentId, SandboxId, SubjectId};
+
+    let sandbox = SandboxId("sbx-local".into());
+    let agent = AgentId("agt-requested".into());
+    let scope = ResourceScope {
+        sandbox_id: sandbox.clone(),
+        agent_id: Some(agent.clone()),
+        owner: ResourceOwner::Person { subject: SubjectId("owner".into()) },
+        sharing_isolation: SharingIsolation::Unproved,
+    };
+    let selected = ResourceSelector::Agent { agent_id: agent };
+    let other = ResourceSelector::Agent { agent_id: AgentId("agt-other".into()) };
+    assert!(observed_share_applies(&sandbox, &selected, &scope));
+    assert!(!observed_share_applies(&SandboxId("sbx-other".into()), &selected, &scope));
+    assert!(!observed_share_applies(&sandbox, &other, &scope));
+}

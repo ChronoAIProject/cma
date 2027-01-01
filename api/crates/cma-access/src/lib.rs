@@ -15,6 +15,7 @@ pub mod guild_launch;
 pub mod inventory_memberships;
 pub mod inventory_rules;
 pub mod observation;
+pub mod observed_share;
 mod policy;
 pub mod preflight;
 pub mod release;

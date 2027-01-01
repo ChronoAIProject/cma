@@ -2318,3 +2318,11 @@ instead = ["layer2-core"]
 check = "person"
 text = "The operation changes the sandbox or its ownership."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "budget::parent_view_rules",
+    "budget::parent_view_rules::stored_parent_view_is_valid",
+]

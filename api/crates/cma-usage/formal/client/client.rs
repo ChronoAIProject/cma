@@ -911,3 +911,5 @@ mod receipt_authority;
 mod report_progress;
 mod receipt_window;
 mod receipt_query_plan;
+
+mod parent_view_rules_client;

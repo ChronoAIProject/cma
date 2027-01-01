@@ -1,0 +1,7 @@
+--- a/src/sandbox_custody_validation.rs
++++ b/src/sandbox_custody_validation.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    decoded_row_matches(sandbox, observed, has_timeout) && !blocks_purge()
++    decoded_row_matches(sandbox, observed, has_timeout) && blocks_purge()
+ }
