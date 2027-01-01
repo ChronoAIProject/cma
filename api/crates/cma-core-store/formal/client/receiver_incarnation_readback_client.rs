@@ -7,7 +7,7 @@ use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     incarnation_field, match_decoded_receiver, read_receiver_if_authorized, read_receiver_reservation_pair, receiver_binding_matches, receiver_owner_epoch_matches,
     receiver_refresh_action, receiver_refresh_claim_action, receiver_refresh_lease, receiver_refresh_required, refresh_lease,
     receiver_reservation_epoch, receiver_reservation_fields, ReceiverBound, ReceiverExpected,
-    ReceiverRefreshLease, ReceiverRefreshLeaseMatch, ReceiverRuntime,
+    ReceiverRefreshAction, ReceiverRefreshLease, ReceiverRefreshLeaseMatch, ReceiverRuntime,
 };
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     receiver_owner_epoch_from_field, receiver_record_highest_epoch, receiver_reservation_is_valid, receiver_row_matches_reservation, ReceiverOwnerEpochField,
