@@ -1,28 +1,35 @@
-//! Circuit pressure measures individual pool checkouts and connection holds.
-//! Multi-query projection wall time is diagnostic only. Never inspect commands.
+//! Bind reporting-pool pressure to the application MongoDB diagnostics.
 use super::*;
+use cma_usage::pool::pressure::{check_report_pressure, ReportCircuitOpening, ReportPoolPressure};
+#[cfg(test)]
 use cma_usage::REPORTING_HOLD_DEADLINE;
 use mongodb::{
     event::{cmap::CmapEvent, EventHandler},
     options::ClientOptions,
 };
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    future::Future,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
-    time::Instant,
-};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+use std::{sync::atomic::AtomicU64, time::Instant};
+
+pub(crate) use cma_usage::pool::pressure::track_report_pressure;
 
 struct Pressure {
+    pool: ReportPoolPressure,
+    #[cfg(test)]
     circuit: Arc<AtomicU64>,
-    checked_out: Mutex<HashMap<u64, Instant>>,
-    slow_checkouts: Mutex<(u8, Option<Instant>)>,
 }
+
 impl Pressure {
+    // formal: no decision — Pass the provided atomic circuit to the empty Usage monitors.
+    fn new(circuit: Arc<AtomicU64>) -> Self {
+        Self {
+            #[cfg(test)]
+            circuit: Arc::clone(&circuit),
+            pool: ReportPoolPressure::new(circuit),
+        }
+    }
+
+    // formal: blocked — The MongoDB checkout callback passes the real key, clock sample and duration to report_checkout_pressure. | reporting_callback_preserves_pool_metrics_and_circuit_with_expiry
     fn checkout(&self, key: u64, duration: Duration, failed: bool, at: Instant) {
         #[cfg(test)]
         tracing::info!(
@@ -33,111 +40,58 @@ impl Pressure {
             elapsed_ms = duration.as_millis() as u64,
             failed
         );
-        if !failed {
-            let mut pending = self.checked_out.lock().unwrap_or_else(|e| e.into_inner());
-            // Bound diagnostic state across configured pool sizes, topology
-            // changes and missing driver events.
-            if pending.len() < 32 {
-                pending.insert(key, at);
-            }
-        }
-        // A successful checkout just above the soft threshold is not an
-        // outage. Require a short consecutive streak before rejecting work
-        // and cached pages for 30 seconds; failures/hard stalls remain immediate.
-        let sustained = {
-            let mut streak = self
-                .slow_checkouts
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if duration > Duration::from_millis(250) {
-                if streak
-                    .1
-                    .is_none_or(|last| at.saturating_duration_since(last) > Duration::from_secs(1))
-                {
-                    streak.0 = 0;
-                }
-                streak.0 = streak.0.saturating_add(1);
-                streak.1 = Some(at);
-            } else {
-                *streak = (0, None);
-            }
-            streak.0 >= 3
-        };
-        if failed || duration > DB_DEADLINE || sustained {
-            let reason = if failed {
-                "checkout_failed"
-            } else if duration > DB_DEADLINE {
-                "checkout_deadline"
-            } else {
-                "sustained_slow_checkout"
-            };
-            self.open("checkout", reason, duration, failed);
-        }
+        self.pool
+            .checkout(key, duration, failed, at, publish_circuit);
     }
+
+    // formal: blocked — Return the driver connection key and sample its actual hold before report_hold_pressure. | allocation_interval_hold_slack_keeps_checkout_protection_and_cooldown
     fn returned(&self, key: u64, at: Instant) {
-        let start = self
-            .checked_out
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&key);
-        if let Some(start) = start {
-            let duration = at.saturating_duration_since(start);
-            #[cfg(test)]
-            tracing::info!(
-                reason = "connection_hold_sample",
-                probe = true,
-                client_key = Arc::as_ptr(&self.circuit) as usize as u64,
-                connection_key = key,
-                elapsed_ms = duration.as_millis() as u64
-            );
-            if duration > REPORTING_HOLD_DEADLINE {
-                self.open(
-                    "connection_hold",
-                    "connection_hold_deadline",
-                    duration,
-                    false,
+        self.pool.returned(
+            key,
+            at,
+            |_elapsed| {
+                #[cfg(test)]
+                tracing::info!(
+                    reason = "connection_hold_sample",
+                    probe = true,
+                    client_key = Arc::as_ptr(&self.circuit) as usize as u64,
+                    connection_key = key,
+                    elapsed_ms = _elapsed.as_millis() as u64
                 );
-            }
-        }
-    }
-    fn open(
-        &self,
-        operation: &'static str,
-        reason: &'static str,
-        duration: Duration,
-        failed: bool,
-    ) {
-        // Serialize publication so concurrent callbacks cannot regress the gauge.
-        let _publication = self
-            .slow_checkouts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let deadline = now() + 30;
-        let until = self
-            .circuit
-            .fetch_max(deadline, Ordering::Relaxed)
-            .max(deadline);
-        metrics::gauge!("cma_mongo_circuit_until_timestamp_seconds", "pool" => "reporting")
-            .set(until as f64);
-        metrics::counter!("cma_mongo_circuit_opened_total", "pool" => "reporting", "reason" => reason).increment(1);
-        super::super::mongo_diagnostics::output::send(
-            super::super::mongo_diagnostics::output::Record::Circuit {
-                operation,
-                reason,
-                elapsed_ms: duration.as_millis() as u64,
-                failed,
             },
+            publish_circuit,
         );
     }
 }
+
+// formal: no decision — Publish the supplied pressure event with the existing reporting metric labels.
+fn publish_circuit(event: ReportCircuitOpening) {
+    let ReportCircuitOpening {
+        operation,
+        reason,
+        duration,
+        failed,
+        until,
+    } = event;
+    metrics::gauge!("cma_mongo_circuit_until_timestamp_seconds", "pool" => "reporting")
+        .set(until as f64);
+    metrics::counter!("cma_mongo_circuit_opened_total", "pool" => "reporting", "reason" => reason)
+        .increment(1);
+    super::super::mongo_diagnostics::output::send(
+        super::super::mongo_diagnostics::output::Record::Circuit {
+            operation,
+            reason,
+            elapsed_ms: duration.as_millis() as u64,
+            failed,
+        },
+    );
+}
+
+// formal: blocked — Wire MongoDB event variants to report_checkout_pressure and report_hold_pressure after the original observers. | reporting_callback_preserves_pool_metrics_and_circuit_with_expiry
 pub(super) fn observe(options: &mut ClientOptions, circuit: Arc<AtomicU64>) {
     metrics::gauge!("cma_mongo_circuit_until_timestamp_seconds", "pool" => "reporting").set(0);
     let pool_observer = super::super::mongo_latency::observer(options, "reporting");
-    let pressure = Pressure {
-        circuit,
-        checked_out: Mutex::new(HashMap::new()),
-        slow_checkouts: Mutex::new((0, None)),
-    };
+    let pressure = Pressure::new(circuit);
     use super::super::mongo_latency::connection_key;
     let diagnostics = super::super::mongo_diagnostics::install(options, "reporting");
     options.cmap_event_handler = Some(EventHandler::callback(move |event: CmapEvent| {
@@ -165,29 +119,11 @@ pub(super) fn observe(options: &mut ClientOptions, circuit: Arc<AtomicU64>) {
         }
     }));
 }
-tokio::task_local! {
-    static REPORT_PRESSURE: Cell<bool>;
-}
-
-// Only a rejection within this generation is recoverable. A concurrent
-// checkout must not turn a hard row or byte limit into a retry.
-pub(crate) async fn track_report_pressure<T>(work: impl Future<Output = T>) -> (T, bool) {
-    REPORT_PRESSURE
-        .scope(Cell::new(false), async {
-            let result = work.await;
-            (result, REPORT_PRESSURE.with(Cell::get))
-        })
-        .await
-}
-
+// formal: blocked — Apply report_pressure_refuses to the atomic circuit and publish the rejected-request metric. | reporting_callback_preserves_pool_metrics_and_circuit_with_expiry
 pub(super) fn check(circuit: &AtomicU64, at: u64) -> Result<()> {
-    if circuit.load(Ordering::Relaxed) > at {
-        let _ = REPORT_PRESSURE.try_with(|flag| flag.set(true));
+    check_report_pressure(circuit, at, || {
         metrics::counter!("cma_mongo_circuit_rejections_total", "pool" => "reporting").increment(1);
-        Err(MetricsError::Busy)
-    } else {
-        Ok(())
-    }
+    })
 }
 
 pub(crate) struct ReadTimer {
@@ -252,11 +188,7 @@ mod tests {
 
     fn pressure() -> Pressure {
         super::super::super::mongo_diagnostics::output::initialize();
-        Pressure {
-            circuit: Arc::default(),
-            checked_out: Mutex::new(HashMap::new()),
-            slow_checkouts: Mutex::new((0, None)),
-        }
+        Pressure::new(Arc::default())
     }
     #[test]
     fn multiple_bounded_reads_do_not_trip_the_individual_read_deadline() {
@@ -268,7 +200,8 @@ mod tests {
             pressure.returned(1, at + Duration::from_millis(600));
         }
         assert_eq!(pressure.circuit.load(Ordering::Relaxed), 0);
-        assert!(pressure.checked_out.lock().unwrap().is_empty());
+        pressure.returned(1, start + Duration::from_secs(60));
+        assert_eq!(pressure.circuit.load(Ordering::Relaxed), 0);
     }
     #[test]
     fn allocation_interval_hold_slack_keeps_checkout_protection_and_cooldown() {

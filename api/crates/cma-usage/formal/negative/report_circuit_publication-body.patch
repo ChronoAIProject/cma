@@ -1,0 +1,5 @@
+--- a/src/report_pressure_rules.rs
++++ b/src/report_pressure_rules.rs
+@@ -88,1 +88,1 @@
+-    if previous > deadline { previous } else { deadline }
++    deadline

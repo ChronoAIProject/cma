@@ -1,0 +1,5 @@
+--- a/src/report_pressure_rules.rs
++++ b/src/report_pressure_rules.rs
+@@ -41,1 +41,1 @@
+-            Some(gap) if gap <= 1_000_000_000 => previous.saturating_add(1),
++            Some(gap) if gap < 1_000_000_000 => previous.saturating_add(1),

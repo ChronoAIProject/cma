@@ -2,6 +2,7 @@
 #[path = "aggregate_projection_ports.rs"]
 mod aggregate_projections;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
+#[path = "budget_pressure_ports.rs"]
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod diagnostic_sources;

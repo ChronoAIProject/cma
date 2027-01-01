@@ -1,0 +1,5 @@
+--- a/src/report_pressure_rules_spec.rs
++++ b/src/report_pressure_rules_spec.rs
+@@ -40,1 +40,1 @@
+-    &&& deadline matches Some(until) ==> until as int == at as int + 30
++    &&& deadline matches Some(until) ==> until as int >= at as int + 30

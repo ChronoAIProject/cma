@@ -1,0 +1,5 @@
+--- a/src/report_pressure_rules.rs
++++ b/src/report_pressure_rules.rs
+@@ -66,1 +66,1 @@
+-        Some(count) if count < 32 => ReportTrackCheckout::Insert,
++        Some(count) if count <= 32 => ReportTrackCheckout::Insert,

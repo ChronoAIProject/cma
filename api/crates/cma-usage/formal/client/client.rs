@@ -1005,3 +1005,4 @@ mod usage_rebaseline_contract_client;
 mod aggregate_projection_writer_client;
 mod retained_report_view_client;
 mod scoped_report_reads_client;
+mod report_pressure_client;
