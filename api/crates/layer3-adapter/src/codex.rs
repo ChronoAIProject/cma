@@ -44,9 +44,10 @@ pub use home::{
     SHARED_AUTH_PATH,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::hosted::InMemoryHostedBackend;
 use crate::hosted::{
     HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend, HostedDeployment,
-    InMemoryHostedBackend,
 };
 use crate::{
     wire::v4, AdapterCapabilities, AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest,

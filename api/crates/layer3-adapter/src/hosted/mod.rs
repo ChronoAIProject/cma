@@ -99,6 +99,7 @@ mod inspection_timing_tests;
 #[cfg(test)]
 mod ledger_hold_tests;
 mod managed_context;
+#[cfg(any(test, feature = "test-support"))]
 #[path = "memory_binding.rs"]
 mod memory;
 #[path = "observation_retention_bridge.rs"]
@@ -179,6 +180,7 @@ pub use hosted_control_transport::{
     HostedMutation, HostedMutationReceipt,
 };
 pub use managed_context::HostedContextRefresh;
+#[cfg(any(test, feature = "test-support"))]
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use cma_sandbox_adapter::nonexecuting_evidence::IdleBootstrapProof;
 #[doc(hidden)]

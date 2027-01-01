@@ -29,6 +29,7 @@ impl CodexAdapter {
     }
 
     /// Build the adapter and retain an inspectable hosted test double.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory(spec: CodexSandboxSpec) -> (Self, InMemoryHostedBackend) {
         let backend = InMemoryHostedBackend::default();
         (Self::with_backend(backend.clone(), spec), backend)
