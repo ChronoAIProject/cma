@@ -235,7 +235,7 @@ impl Captured {
             let handshake = async {
                 let stream = diagnostics::observe(
                     "native_stream_setup",
-                    transport.native_stream(&self.endpoint, RuntimeStreamKind::Desktop),
+                    transport.native_stream(&self.endpoint, RuntimeStreamKind::DESKTOP),
                 )
                 .await?;
                 // Preparation can await Kubernetes while the assignment changes.
