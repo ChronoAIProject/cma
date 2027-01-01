@@ -188,3 +188,16 @@ pub fn live_skill_preparation_retry(
         LiveSkillRetry::CountPreparation
     }
 }
+
+// Rule — Advance exactly one Agent revision and one sequence per log. Either overflow refuses the write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_mutation_counters_rule(previous_revision, last_sequence, log_count, result)))]
+pub fn live_skill_mutation_counters(
+    previous_revision: u64,
+    last_sequence: u64,
+    log_count: u64,
+) -> Option<(u64, u64)> {
+    match (previous_revision.checked_add(1), last_sequence.checked_add(log_count)) {
+        (Some(revision), Some(sequence)) => Some((revision, sequence)),
+        _ => None,
+    }
+}

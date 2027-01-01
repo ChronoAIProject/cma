@@ -143,4 +143,13 @@ pub fn check_live_skill_preparation_rule(used: u32, has_material: bool) {
     assert(legacy == LiveSkillRetry::Retry);
 }
 
+pub fn check_live_skill_mutation_counters_rule(previous_revision: u64, last_sequence: u64, log_count: u64) {
+    let counters = live_skill_mutation_counters(previous_revision, last_sequence, log_count);
+    assert(counters.is_some() == (previous_revision < u64::MAX && last_sequence as int + log_count as int <= u64::MAX as int)); // checks live_skill_mutation_counters_rule with check_live_skill_mutation_counters_rule in skill_publication::live_install_mutation_refuses_either_counter_overflow
+    if let Some((revision, sequence)) = counters {
+        assert(revision as int == previous_revision as int + 1);
+        assert(sequence as int == last_sequence as int + log_count as int);
+    }
+}
+
 }

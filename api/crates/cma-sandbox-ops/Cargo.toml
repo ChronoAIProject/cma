@@ -6485,6 +6485,7 @@ items = [
     "agent_worker::skill_publication_rules::SkillProgress::sequence",
     "agent_worker::skill_publication_rules::admits_skill_agent",
     "agent_worker::skill_publication_rules::admits_skill_origin",
+    "agent_worker::skill_publication_rules::live_skill_mutation_counters",
     "agent_worker::skill_publication_rules::live_skill_needs_restored",
     "agent_worker::skill_publication_rules::live_skill_origin_is_current",
     "agent_worker::skill_publication_rules::live_skill_parents_ready",

@@ -339,3 +339,16 @@ fn live_installation_spends_only_unpinned_upgrade_preparation() {
     assert_eq!(live_skill_preparation_retry(Some((true, false, max - 2)), max), LiveSkillRetry::CountPreparation);
     assert_eq!(live_skill_preparation_retry(Some((true, false, max - 1)), max), LiveSkillRetry::PreparationExhausted);
 }
+
+#[test]
+fn live_install_mutation_refuses_either_counter_overflow() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::live_skill_mutation_counters;
+
+    assert_eq!(live_skill_mutation_counters(2, 18, 0), Some((3, 18)));
+    assert_eq!(
+        live_skill_mutation_counters(u64::MAX - 1, u64::MAX - 2, 2),
+        Some((u64::MAX, u64::MAX)),
+    );
+    assert_eq!(live_skill_mutation_counters(u64::MAX, 18, 0), None);
+    assert_eq!(live_skill_mutation_counters(2, u64::MAX - 1, 2), None);
+}

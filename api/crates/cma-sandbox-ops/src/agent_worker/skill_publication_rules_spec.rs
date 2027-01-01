@@ -106,4 +106,16 @@ pub open spec fn live_skill_preparation_rule(
     }
 }
 
+pub open spec fn live_skill_mutation_counters_rule(
+    previous_revision: u64, last_sequence: u64, log_count: u64, result: Option<(u64, u64)>,
+) -> bool {
+    let revision = previous_revision as int + 1;
+    let sequence = last_sequence as int + log_count as int;
+    match result {
+        Some((actual_revision, actual_sequence)) =>
+            actual_revision as int == revision && actual_sequence as int == sequence,
+        None => revision > u64::MAX as int || sequence > u64::MAX as int,
+    }
+}
+
 }

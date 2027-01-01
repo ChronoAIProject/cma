@@ -6,7 +6,8 @@ use cma_sandbox_ops::agent_worker::{
     live_skill_publication::SkillPublication,
     skill_publication::current_skill_fence,
     skill_publication_rules::{
-        live_skill_needs_restored, live_skill_origin_is_current, live_skill_parents_ready,
+        live_skill_mutation_counters, live_skill_needs_restored, live_skill_origin_is_current,
+        live_skill_parents_ready,
         live_skill_preparation_retry, live_skill_release_matches, live_skill_reply_matches,
         live_skill_runtime, LiveSkillRetry,
     },
@@ -431,15 +432,14 @@ impl AgentWorker {
     ) -> Result<AgentWorkMutation, SandboxStoreError> {
         let stamp = rfc3339_at(now);
         next.updated_at = stamp.clone();
-        next.revision = current
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        next.conversation.last_seq = current
-            .conversation
-            .last_seq
-            .checked_add(logs.len() as u64)
-            .ok_or(SandboxStoreError::Conflict)?;
+        let (revision, sequence) = live_skill_mutation_counters(
+            current.revision,
+            current.conversation.last_seq,
+            logs.len() as u64,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        next.revision = revision;
+        next.conversation.last_seq = sequence;
         Ok(AgentWorkMutation {
             expected_agent_revision: current.revision,
             holder: self.config.holder.clone(),

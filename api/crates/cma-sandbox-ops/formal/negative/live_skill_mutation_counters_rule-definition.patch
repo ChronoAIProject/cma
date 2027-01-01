@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -116,3 +116,3 @@
+             actual_revision as int == revision && actual_sequence as int == sequence,
+-        None => revision > u64::MAX as int || sequence > u64::MAX as int,
++        None => revision > u64::MAX as int || sequence > u64::MAX as int || log_count == 0,
+     }

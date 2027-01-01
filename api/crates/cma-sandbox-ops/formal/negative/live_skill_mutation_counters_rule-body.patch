@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -198,3 +198,3 @@
+ ) -> Option<(u64, u64)> {
+-    match (previous_revision.checked_add(1), last_sequence.checked_add(log_count)) {
++    match (previous_revision.checked_add(1), last_sequence.checked_add(1)) {
+         (Some(revision), Some(sequence)) => Some((revision, sequence)),
