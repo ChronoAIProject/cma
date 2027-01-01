@@ -120,10 +120,73 @@ async fn dispatch_runs_immediately_and_ticks_until_shutdown() {
 
 #[test]
 fn scan_refusal_uses_the_original_result() {
+    use cma_sandbox_ops::worker::turn_timeout_dispatch::report_scan;
     use cma_sandbox_ops::worker::turn_timeout_rules::turn_timeout_scan_unavailable;
+    use metrics::{
+        Counter, CounterFn, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit,
+    };
+    use std::{
+        future::ready,
+        sync::{Arc, Mutex},
+    };
 
     assert!(turn_timeout_scan_unavailable(Err("unavailable")));
     assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(None)));
     assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(Some(false))));
     assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(Some(true))));
+
+    #[derive(Default)]
+    struct Observed(Arc<Mutex<Vec<(Key, u64)>>>);
+
+    struct Sample(Key, Arc<Mutex<Vec<(Key, u64)>>>);
+
+    impl CounterFn for Sample {
+        fn increment(&self, value: u64) {
+            self.1.lock().unwrap().push((self.0.clone(), value));
+        }
+
+        fn absolute(&self, _: u64) {
+            panic!("scan reporting increments the counter");
+        }
+    }
+
+    impl Recorder for Observed {
+        fn describe_counter(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_gauge(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+
+        fn register_counter(&self, key: &Key, _: &Metadata<'_>) -> Counter {
+            Counter::from_arc(Arc::new(Sample(key.clone(), self.0.clone())))
+        }
+
+        fn register_gauge(&self, _: &Key, _: &Metadata<'_>) -> Gauge {
+            Gauge::noop()
+        }
+
+        fn register_histogram(&self, _: &Key, _: &Metadata<'_>) -> Histogram {
+            Histogram::noop()
+        }
+    }
+
+    let observed = Observed::default();
+    metrics::with_local_recorder(&observed, || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                for result in [
+                    Ok(None),
+                    Ok(Some(false)),
+                    Ok(Some(true)),
+                    Err("unavailable"),
+                ] {
+                    report_scan(ready(result)).await;
+                }
+            });
+    });
+    let expected = Key::from_parts(
+        "cma_turn_policy_reconciliation_total",
+        [("outcome", "scan_unavailable")],
+    );
+    assert_eq!(*observed.0.lock().unwrap(), [(expected, 1)]);
 }
