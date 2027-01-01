@@ -1,6 +1,6 @@
 --- a/src/hosted/permission_retention_policy_spec.rs
 +++ b/src/hosted/permission_retention_policy_spec.rs
-@@ -96,3 +96,3 @@
+@@ -98,3 +98,3 @@
      match total {
 -        Some(bytes) => bytes as int == size,
 +        Some(bytes) => bytes as int <= size,
