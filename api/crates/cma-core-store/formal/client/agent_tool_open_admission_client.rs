@@ -16,7 +16,9 @@ use cma_core_store::agent_tool_open_admission::{
     tool_open_runtime_observation_answers,
 };
 use cma_core_store::agent_tool_open_admission::{
+    tool_open_generations_ready,
     tool_open_parents_ready,
+    tool_open_publication_rule,
     tool_open_settlement_bound,
 };
 use cma_core_store::agent_tool_open_admission::tool_open_read_answers_once;
@@ -160,6 +162,18 @@ pub fn check_tool_open_restart_settlement() {
 
 
 /// The reached observations determine a single result.
+proof fn tool_open_publication_has_one_answer<R: FnOnce() -> (Option<u64>, Option<u64>)>(
+    open_matches: bool, read: R, one: bool, other: bool,
+)
+    requires
+        open_matches ==> tool_open_generations_ready(read),
+        tool_open_publication_rule(open_matches, read, one),
+        tool_open_publication_rule(open_matches, read, other),
+    ensures one == other,
+{
+}
+
+/// The reached observations determine a single result.
 proof fn tool_open_options_have_one_answer<'a, T, R: FnOnce() -> T, C: FnOnce(&'a T, T) -> bool>(
     digest: bool, requested: &'a T, read: R, compare: C, request: Option<&str>, observed: Option<&str>,
     one: bool, other: bool,
@@ -209,6 +223,14 @@ proof fn tool_open_restart_settlement_has_one_answer<'a, E, S: FnOnce() -> OpenS
         tool_open_restart_settlement_rule(lease, operation, fence, revision, settlement, dispatch, finality, one),
         tool_open_restart_settlement_rule(lease, operation, fence, revision, settlement, dispatch, finality, other),
     ensures one == other,
+{
+}
+
+proof fn open_publication_refuses_ambiguous_generations<R: FnOnce() -> (Option<u64>, Option<u64>)>(read: R)
+    requires
+        read.ensures((), (Some(1u64), Some(1u64))),
+        read.ensures((), (Some(1u64), None::<u64>)),
+    ensures !tool_open_generations_ready(read),
 {
 }
 
