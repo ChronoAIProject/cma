@@ -147,6 +147,7 @@ pub use hosted::{hosted_provider_binding, provider_binding_policy};
 pub use hosted::{hosted_reply, reply_policy as hosted_reply_policy};
 
 pub use hosted::{runtime_decode, runtime_decode_policy};
+pub use hosted::nonexecuting as nonexecuting_evidence;
 
 pub use hosted::{acp_observations as hosted_observations,
     observation_policy as hosted_observation_policy,

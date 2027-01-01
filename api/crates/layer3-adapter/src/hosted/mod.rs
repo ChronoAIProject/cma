@@ -97,7 +97,6 @@ mod inspection_timing_tests;
 mod ledger_hold_tests;
 mod managed_context;
 mod memory;
-mod nonexecuting;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
 mod output_json_budget;
@@ -173,9 +172,9 @@ pub use hosted_control_transport::{
 };
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
-pub(crate) use nonexecuting::IdleBootstrapProof;
+pub(crate) use cma_sandbox_adapter::nonexecuting_evidence::IdleBootstrapProof;
 #[doc(hidden)]
-pub use nonexecuting::NonexecutingRuntimeProof;
+pub use cma_sandbox_adapter::nonexecuting_evidence::NonexecutingRuntimeProof;
 pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
