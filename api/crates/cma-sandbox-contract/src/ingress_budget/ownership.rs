@@ -6,7 +6,8 @@ use super::custody_rules::{
     exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
 };
 use super::{
-    custody::SharedCustody, AdmissionRefusal, AggregateReservation, AllocationPlan, IngressBudget,
+    custody::{same_custody_address, SharedCustody}, AdmissionRefusal, AggregateReservation,
+    AllocationPlan, IngressBudget,
 };
 
 pub use crate::runtime_output::{AdmittedAckError, RuntimeOutputDelivery};
@@ -24,7 +25,10 @@ pub struct ReservationBundle {
 impl ReservationBundle {
     // formal: core — Observe the exact original root and any required attached owner in the existing order. | ingress_budget::custody_rules::required_custody
     pub(super) fn belongs_to(&self, root: &IngressBudget) -> bool {
-        let same_root = Arc::ptr_eq(self.reservation.root.semaphore(), &root.0);
+        let same_root = same_custody_address(
+            Arc::as_ptr(self.reservation.root.semaphore()).addr(),
+            Arc::as_ptr(&root.0).addr(),
+        );
         let required_match = if same_root {
             root.3.as_ref().map(|expected| {
                 self.reservation
@@ -40,7 +44,10 @@ impl ReservationBundle {
 
     // formal: core — Observe the exact root and both slots without looking at attachments under a different root. | ingress_budget::custody_rules::exact_custody_domain
     pub(super) fn shares_custody_domain(&self, root: &IngressBudget) -> bool {
-        let same_root = Arc::ptr_eq(self.reservation.root.semaphore(), &root.0);
+        let same_root = same_custody_address(
+            Arc::as_ptr(self.reservation.root.semaphore()).addr(),
+            Arc::as_ptr(&root.0).addr(),
+        );
         let exact_attachment = same_root && match (&self.reservation.attachment, &root.3) {
             (None, None) => true,
             (Some(actual), Some(expected)) => SharedCustody::ptr_eq(actual, expected),
@@ -49,10 +56,11 @@ impl ReservationBundle {
         exact_custody_domain(same_root, exact_attachment)
     }
 
+    // formal: core — Compare the live root semaphore of each original reservation. | Tokio semaphore and Arc | Read both real semaphore addresses before comparing. | ingress_budget::custody::same_custody_address
     pub(super) fn shares_root(&self, other: &Self) -> bool {
-        Arc::ptr_eq(
-            self.reservation.root.semaphore(),
-            other.reservation.root.semaphore(),
+        same_custody_address(
+            Arc::as_ptr(self.reservation.root.semaphore()).addr(),
+            Arc::as_ptr(other.reservation.root.semaphore()).addr(),
         )
     }
 
@@ -113,6 +121,7 @@ impl ReservationBundle {
         )
     }
 
+    // formal: core — Check the original root and any required attachment before requesting extension permits. | Tokio semaphore | Return the original ownership refusal before touching extension storage. | ingress_budget::custody_rules::required_custody
     pub(super) fn admit_extra(
         &self,
         policy: &super::IngressOwnershipPolicy,
@@ -214,12 +223,14 @@ impl<T> SharedOwned<T> {
 
 impl<T: ?Sized> SharedOwned<T> {
     /// Check the root and any attachment required by the receiving policy.
+    // formal: core — Compare the receiving policy against the original reservation and any required attachment. | ingress_budget::custody_rules::required_custody
     pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {
         self.storage.belongs_to(&policy.root)
     }
 
     /// Independent copies must retain the same root and optional attachment.
     /// A process policy cannot replace an attached source's lifetime owner.
+    // formal: core — Compare the exact root and optional attachment of the original reservation. | ingress_budget::custody_rules::exact_custody_domain
     pub fn shares_custody_domain(&self, policy: &super::IngressOwnershipPolicy) -> bool {
         self.storage.shares_custody_domain(&policy.root)
     }
@@ -227,8 +238,12 @@ impl<T: ?Sized> SharedOwned<T> {
     pub fn requested_bytes(&self) -> usize {
         self.storage.requested_bytes()
     }
+    // formal: core — Compare the data addresses of the actual retained payload owners. | std::sync::Arc | Use the data address for both carriers, including unsized payloads. | ingress_budget::custody::same_custody_address
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.value, &other.value)
+        same_custody_address(
+            Arc::as_ptr(&self.value).addr(),
+            Arc::as_ptr(&other.value).addr(),
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]

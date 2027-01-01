@@ -99,8 +99,12 @@ impl IngressOwnershipPolicy {
     }
 
     /// Budget identity only; a shared root does not confer effect authority.
+    // formal: core — Compare the original live root semaphore allocations. | std::sync::Arc | Observe the data address of each original root before comparing. | ingress_budget::custody::same_custody_address
     pub fn shares_root(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.root.0, &other.root.0)
+        custody::same_custody_address(
+            Arc::as_ptr(&self.root.0).addr(),
+            Arc::as_ptr(&other.root.0).addr(),
+        )
     }
 
     /// Existing component pools receive this handle without changing their caps.
