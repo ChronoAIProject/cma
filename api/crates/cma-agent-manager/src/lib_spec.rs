@@ -58,8 +58,9 @@ pub use observation_decision::{
 };
 
 pub use build_stamp_decision::{
-    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
-    release_core_byte, release_core_valid, release_dots, release_suffix_valid, release_version_valid,
+    build_git_rule, build_git_version_valid, build_http_status, build_sha_rule, build_sha_valid,
+    build_stamp_text_valid, build_stamp_valid, release_core_byte, release_core_valid, release_dots,
+    release_stamp_text_rule, release_suffix_valid, release_version_valid,
 };
 
 pub use process_config_decision::{
@@ -67,25 +68,33 @@ pub use process_config_decision::{
     provider_relay_applies, repository_image_value, staging_environment, TokenKind,
 };
 
-pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts};
+pub use process_endpoint_decision::{
+    https_endpoint_valid, oauth_resource_endpoint_valid, process_https_endpoint_rule, EndpointParts,
+};
 
 pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns};
 
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
 
 pub use process_admission_decision::{
-    admission_cohort_entries_valid, bot_father_plan, comma_count, lemma_comma_count_matches_multiset,
+    admission_cohort_entries_valid, bot_father_plan, comma_count,
     public_owner_limit, split_admission_cohort, BotFatherPlan,
 };
 
-pub use billing_config_decision::{funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan};
+pub use billing_config_decision::{
+    billing_target_valid, funding_credentials, funding_producer_id, usage_api_path_rule,
+    usage_api_path_valid, FundingCredentialPlan,
+};
 
 pub use gateway_config_decision::{
-    gateway_address_plan, gateway_api_path_valid, gateway_origin_end,
+    gateway_address_plan, gateway_api_path_valid, gateway_origin_end, gateway_origin_end_rule,
     gateway_public_api_base_valid, gateway_serialized_base_matches, GatewayAddressPlan,
 };
 
-pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
+pub use provider_relay_decision::{
+    relay_binding_id_valid, relay_bindings_rule, relay_bindings_valid, relay_endpoint_rule,
+    relay_endpoints_valid, relay_target_valid,
+};
 
 pub use process_selector_decision::{audit_subject_valid, suggestion_target_separator};
 pub use domain_config_decision::{

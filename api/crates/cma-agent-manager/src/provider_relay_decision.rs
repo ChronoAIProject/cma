@@ -6,6 +6,8 @@ use vstd::prelude::*;
 include!("provider_relay_decision_spec.rs");
 
 use crate::access_config_decision::has_byte_prefix;
+use crate::gateway_config_decision::gateway_origin_end;
+use crate::process_endpoint_decision::{https_endpoint_valid, EndpointParts};
 
 // Rule — Relay binding IDs are exactly bnd_ followed by 32 lowercase hex digits.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures relay_binding_id_rule(id@, valid)))]
@@ -131,4 +133,35 @@ pub fn relay_endpoints_valid(
         assert(destination@ =~= public_origin@ + relay_suffix());
     }
     true
+}
+
+// Rule — Admit a relay only for a clean HTTPS source, the canonical Gateway destination and valid original bindings.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures relay_target_rule(parts, source, canonical, upstream, origin@, bindings@, valid),
+))]
+pub fn relay_target_valid(
+    parts: &EndpointParts<'_>,
+    source: &str,
+    canonical: &str,
+    upstream: &str,
+    origin: &[u8],
+    bindings: &[String],
+) -> bool {
+    if !https_endpoint_valid(parts) {
+        return false;
+    }
+    let end = gateway_origin_end(origin);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|other: usize| #[trigger] gateway_origin_end_rule(origin@, other)
+            implies other == end by {
+            if other < end {
+                assert(origin@[end as int - 1] == 47);
+            } else if end < other {
+                assert(origin@[other as int - 1] == 47);
+            }
+        };
+    }
+    relay_endpoints_valid(source, canonical, upstream, &origin[..end])
+        && relay_bindings_valid(bindings)
 }

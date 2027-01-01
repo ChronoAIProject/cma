@@ -1,6 +1,7 @@
 use cma_agent_manager::{
-    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
-    release_core_byte, release_core_valid, release_dots, release_suffix_valid, release_version_valid,
+    build_git_rule, build_git_version_valid, build_http_status, build_sha_rule, build_sha_valid,
+    build_stamp_text_valid, build_stamp_valid, release_core_byte, release_core_valid, release_dots,
+    release_stamp_text_rule, release_suffix_valid, release_version_valid,
 };
 use vstd::prelude::*;
 
@@ -84,6 +85,13 @@ pub fn check_stamp(sha: bool, git: bool, release: bool) {
     let bad = build_stamp_valid(false, false, true);
     assert(valid == (sha && (git || release))); // checks build_stamp_rule as build_stamp_rule with build_stamp_client::check_stamp in observation_boundary::build_info_wire_boundaries
     assert(good && !bad);
+}
+
+pub fn check_stamp_text(version: &[u8], sha: &[u8]) {
+    let valid = build_stamp_text_valid(version, sha);
+    let ghost expected = build_sha_rule(sha@, true)
+        && (build_git_rule(version@, sha@, true) || release_stamp_text_rule(version@, true));
+    assert(valid == expected); // checks build_stamp_text_rule as build_stamp_text_rule with build_stamp_client::check_stamp_text in observation_boundary::build_info_wire_boundaries
 }
 
 pub fn check_http(stamped: bool) {
