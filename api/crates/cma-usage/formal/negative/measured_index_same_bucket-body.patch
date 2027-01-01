@@ -1,0 +1,4 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -59,1 +59,0 @@
+-        && same_outbox_text(Some(expected.series), Some(observed.series))

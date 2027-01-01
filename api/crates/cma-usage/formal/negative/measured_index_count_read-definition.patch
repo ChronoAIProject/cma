@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    &&& (result.within_limit == (total <= max as int))
++    &&& (result.within_limit ==> total <= max as int)

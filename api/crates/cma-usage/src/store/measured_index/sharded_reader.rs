@@ -2,15 +2,25 @@
 use super::{
     model::{
         canonical_number, open, open_versioned, DayDirectory, HourDirectory, Projection,
-        SeriesManifest, HOURS_PER_DAY, HOUR_MS, MAX_SERIES_HOUR_ROWS,
+        SeriesManifest, HOUR_MS, MAX_SERIES_HOUR_ROWS,
     },
-    reader::{BucketQuery, Positions},
+
+    preview::{retain, Positions, MAX_ROWS},
+    reader::{BucketQuery, IndexedReader},
+    root_store::TransactionError,
     sharded_capacity::{DayDirectory as Calendar, PermitDirectory, SamplePartition, SHARDS},
-    sharded_generation as keys, CaptureError, Document, IndexedCustody, TransactionError,
+    sharded_generation as keys, CaptureError,
 };
-use crate::store::measured_capture::preview::{retain, MAX_ROWS};
-use mongodb::{bson::doc, options::ReadConcern, ClientSession};
-use serde::{de::DeserializeOwned, Serialize};
+use crate::measured_index_root_rules::{measured_index_manifest_read, IndexedManifestRead};
+use crate::measured_index_reader_rules::{
+    measured_index_count_read, measured_index_discovery, measured_index_first_occurrence,
+    measured_index_hour_belongs, measured_index_inclusive_time, measured_index_manifest_set,
+    measured_index_manifest_registration, measured_index_parent_day, measured_index_required_permit,
+    measured_index_permit_usage, measured_index_read_span, measured_index_shard_identity,
+    measured_index_sharded_scope,
+};
+use mongodb::{bson::{doc, Document}, options::ReadConcern, ClientSession};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::RangeInclusive,
@@ -18,8 +28,14 @@ use std::{
 };
 
 const MAX_MANIFEST_BYTES: usize = 48 * 1024 * 1024;
-pub(super) type Roots = BTreeMap<u8, keys::ShardRoot>;
-pub(super) type Hours = BTreeMap<u8, HourDirectory>;
+pub type Roots = BTreeMap<u8, keys::ShardRoot>;
+pub type Hours = BTreeMap<u8, HourDirectory>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub used: usize,
+}
 
 struct ManifestRef {
     shard: u8,
@@ -27,7 +43,8 @@ struct ManifestRef {
     digest: Option<String>,
 }
 
-impl IndexedCustody {
+impl IndexedReader<'_> {
+    // formal: core — Keep the original selected-row limit and inclusive support timestamps. | measured_index_reader_rules::measured_index_inclusive_time
     pub(super) async fn read_sharded_range(
         &self,
         root: &keys::ShardedGeneration,
@@ -51,7 +68,7 @@ impl IndexedCustody {
                     }
                 }
             }
-            if selected.len() > MAX_ROWS {
+            if !measured_index_read_span(0, selected.len() as u64, MAX_ROWS as u64) {
                 return Err(CaptureError::Unavailable.into());
             }
             hours.insert(hour, current);
@@ -73,8 +90,8 @@ impl IndexedCustody {
                     )
                     .await?;
                 for (point, source) in rows {
-                    if range.contains(&point.keys.timestamp_ms) {
-                        retain(&mut positions, &source)?;
+                    if measured_index_inclusive_time(*range.start(), *range.end(), point.keys.timestamp_ms) {
+                        retain(&mut positions, &source, self.decode)?;
                     }
                 }
             }
@@ -82,6 +99,7 @@ impl IndexedCustody {
         Ok(positions)
     }
 
+    // formal: core — Forward the rooted coordinate to the exact permit-checked snapshot. | measured_index_reader_rules::measured_index_permit_usage
     pub(super) async fn read_sharded_point_bucket(
         &self,
         root: &keys::ShardedGeneration,
@@ -107,7 +125,8 @@ impl IndexedCustody {
         .await
     }
 
-    pub(super) async fn read_shard_roots(
+    // formal: core — Check every original shard ID against the decoded slot. | measured_index_reader_rules::measured_index_shard_identity
+    pub async fn read_shard_roots(
         &self,
         root: &keys::ShardedGeneration,
         session: &mut ClientSession,
@@ -124,7 +143,7 @@ impl IndexedCustody {
             let id = measure(&row, metadata)?;
             let shard: keys::ShardRoot =
                 open_versioned(&row, id, root.generation, keys::VERSION, None)?;
-            if ids.get(id) != Some(&shard.shard) {
+            if !measured_index_shard_identity(ids.get(id).copied(), shard.shard) {
                 return Err(CaptureError::Corrupt.into());
             }
             observed.push(shard);
@@ -136,6 +155,7 @@ impl IndexedCustody {
             .map(|day| canonical_number(day).ok_or(CaptureError::Corrupt))
             .collect::<Result<_, _>>()?;
         let calendar: Calendar = self
+            .roots
             .authority(
                 &keys::calendar_id(root.generation),
                 root.generation,
@@ -148,6 +168,7 @@ impl IndexedCustody {
         Ok(roots)
     }
 
+    // formal: core — Supply the exact UTC day and the original hour. | measured_index_reader_rules::measured_index_parent_day
     async fn read_shard_hours(
         &self,
         generation: u64,
@@ -157,13 +178,14 @@ impl IndexedCustody {
         metadata: &mut usize,
     ) -> Result<Hours, TransactionError> {
         let days = self
-            .read_shard_days(generation, roots, hour / HOURS_PER_DAY, session, metadata)
+            .read_shard_days(generation, roots, measured_index_parent_day(hour), session, metadata)
             .await?;
         self.read_shard_hour_documents(generation, hour, &days, session, metadata)
             .await
     }
 
-    pub(super) async fn read_shard_days(
+    // formal: core — Reject empty day directories and actual keys outside the requested day. | measured_index_reader_rules::measured_index_hour_belongs
+    pub async fn read_shard_days(
         &self,
         generation: u64,
         roots: &Roots,
@@ -185,18 +207,17 @@ impl IndexedCustody {
             )
             .await?;
         if days.values().any(|directory| {
-            directory.hours.is_empty()
-                || directory
-                    .hours
-                    .keys()
-                    .any(|key| canonical_number(key).is_none_or(|hour| hour / HOURS_PER_DAY != day))
+            let first_invalid = directory.hours.keys()
+                .find(|key| !measured_index_hour_belongs(day, canonical_number(key)));
+            !measured_index_discovery(directory.hours.len(), first_invalid.map(String::as_str))
         }) {
             return Err(CaptureError::Corrupt.into());
         }
         Ok(days)
     }
 
-    pub(super) async fn read_shard_hour_documents(
+    // formal: core — Require all original discovered series in the requested hour. | measured_index_reader_rules::measured_index_discovery
+    pub async fn read_shard_hour_documents(
         &self,
         generation: u64,
         hour: u64,
@@ -222,7 +243,8 @@ impl IndexedCustody {
             .await?;
         if hours.values().any(|directory| {
             directory.scopes.values().any(|series| {
-                series.is_empty() || series.iter().any(|id| !directory.series.contains_key(id))
+                let first_unknown = series.iter().find(|&id| !directory.series.contains_key(id));
+                !measured_index_discovery(series.len(), first_unknown.map(String::as_str))
             })
         }) {
             return Err(CaptureError::Corrupt.into());
@@ -231,7 +253,8 @@ impl IndexedCustody {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn read_shard_bucket(
+    // formal: core — Enforce exact leaf capacity, shard attribution and retained permit occupancy. | measured_index_reader_rules::measured_index_permit_usage
+    pub async fn read_shard_bucket(
         &self,
         generation: u64,
         hour: u64,
@@ -260,9 +283,9 @@ impl IndexedCustody {
         let mut leaves = BTreeMap::new();
         for (shard, manifest) in manifests {
             for (id, digest) in manifest.leaves {
-                if leaves.len() == MAX_SERIES_HOUR_ROWS
-                    || shards.insert(id.clone(), shard).is_some()
-                {
+                if !measured_index_manifest_registration(leaves.len(), MAX_SERIES_HOUR_ROWS, || {
+                    shards.insert(id.clone(), shard)
+                }) {
                     return Err(CaptureError::Corrupt.into());
                 }
                 leaves.insert(id, digest);
@@ -279,12 +302,14 @@ impl IndexedCustody {
                 |point| {
                     let sample = SamplePartition::for_sample(&point.keys.physical_sample_id);
                     let scope = point.scope()?;
-                    Ok(point.permit_segment.is_some()
-                        && shards.get(&point.source_row_id) == Some(&sample.preferred)
-                        && directories
-                            .get(&sample.preferred)
-                            .and_then(|dir| dir.scopes.get(&scope))
-                            .is_some_and(|found| found.contains(series)))
+                    let discovered = directories
+                        .get(&sample.preferred)
+                        .and_then(|dir| dir.scopes.get(&scope))
+                        .is_some_and(|found| found.contains(series));
+                    Ok(measured_index_sharded_scope(
+                        point.permit_segment, shards.get(&point.source_row_id).copied(),
+                        sample.preferred, discovered,
+                    ))
                 },
                 session,
                 budget,
@@ -292,6 +317,7 @@ impl IndexedCustody {
             .await?;
         let expected = series_usage(&rows)?;
         let directory: Option<PermitDirectory> = self
+            .roots
             .authority(
                 &keys::permits_id(generation, hour, series),
                 generation,
@@ -302,7 +328,9 @@ impl IndexedCustody {
         let segments = self
             .read_permit_segments(generation, hour, series, true, session)
             .await?;
-        if directory.is_some() == expected.is_empty() || segments != expected {
+        let expected_usage: Vec<_> = expected.iter().map(|(&segment, &used)| (segment, used)).collect();
+        let retained_usage: Vec<_> = segments.iter().map(|(&segment, &used)| (segment, used)).collect();
+        if !measured_index_permit_usage(directory.is_some(), &expected_usage, &retained_usage) {
             return Err(CaptureError::Corrupt.into());
         }
         if let Some(directory) = directory {
@@ -311,6 +339,7 @@ impl IndexedCustody {
         Ok(rows)
     }
 
+    // formal: core — Refuse an unexpected document or any missing required manifest. | measured_index_reader_rules::measured_index_manifest_set
     async fn read_shard_documents<T: Serialize + DeserializeOwned>(
         &self,
         generation: u64,
@@ -329,49 +358,87 @@ impl IndexedCustody {
         while let Some(row) = cursor.next(&mut *session).await.transpose()? {
             let id = measure(&row, metadata)?;
             let (shard, expected) = refs.remove(id).ok_or(CaptureError::Corrupt)?;
-            let expected = expected.ok_or(CaptureError::Corrupt)?;
-            let document = open(&row, id, generation, Some(&expected))?;
-            if documents.insert(shard, document).is_some() {
+            let IndexedManifestRead::Open { row, digest } =
+                measured_index_manifest_read(Some(&row), expected.as_deref())
+            else {
+                return Err(CaptureError::Corrupt.into());
+            };
+            let document = open(row, id, generation, Some(digest))?;
+            if !measured_index_first_occurrence(documents.insert(shard, document).as_ref()) {
                 return Err(CaptureError::Corrupt.into());
             }
         }
-        if refs.values().any(|(_, digest)| digest.is_some()) {
+        let first_missing = refs.values().find_map(|(_, digest)| digest.as_deref());
+        if !measured_index_manifest_set(first_missing) {
             return Err(CaptureError::Corrupt.into());
         }
         Ok(documents)
     }
 
+    // formal: core — Bind every actual permit document to its original key and version in the retained read mode. | measured_index_model_rules::measured_index_envelope
+    pub async fn read_permit_segments(
+        &self,
+        generation: u64,
+        hour: u64,
+        series: &str,
+        snapshot: bool,
+        session: &mut ClientSession,
+    ) -> Result<BTreeMap<u8, usize>, TransactionError> {
+        let ids: BTreeMap<_, _> = (0..SHARDS)
+            .map(|slot| (keys::segment_id(generation, hour, series, slot), slot))
+            .collect();
+        let selected: Vec<_> = ids.keys().map(String::as_str).collect();
+        let mut action = self.roots.manifests.find(doc! {"_id": {"$in": selected}});
+        if snapshot {
+            action = action.read_concern(ReadConcern::snapshot());
+        }
+        let mut cursor = action.session(&mut *session).await?;
+        let mut usage = BTreeMap::new();
+        while let Some(row) = cursor.next(&mut *session).await.transpose()? {
+            let id = row.get_str("_id").map_err(|_| CaptureError::Corrupt)?;
+            let slot = *ids.get(id).ok_or(CaptureError::Corrupt)?;
+            let segment: Segment = open_versioned(&row, id, generation, keys::VERSION, None)?;
+            if !measured_index_first_occurrence(usage.insert(slot, segment.used).as_ref()) {
+                return Err(CaptureError::Corrupt.into());
+            }
+        }
+        Ok(usage)
+    }
+
+    // formal: blocked — MongoDB Collection::find and SessionCursor execute the exact snapshot read for measured_index_shard_identity and measured_index_manifest_set. | mongo::indexed_reader_queries_only_the_requested_shard_rows
     async fn shard_snapshot(
         &self,
         ids: Vec<&str>,
         session: &mut ClientSession,
     ) -> Result<mongodb::SessionCursor<Document>, TransactionError> {
-        Ok(self
-            .manifests
-            .find(doc! {"_id": {"$in": ids}})
+        self.roots.manifests.find(doc! {"_id": {"$in": ids}})
             .read_concern(ReadConcern::snapshot())
             .max_time(Duration::from_secs(10))
             .session(session)
-            .await?)
+            .await.map_err(Into::into)
     }
 }
 
+// formal: core — Account for the actual BSON payload bytes preceding ID lookup. | measured_index_reader_rules::measured_index_count_read
 fn measure<'a>(row: &'a Document, metadata: &mut usize) -> Result<&'a str, CaptureError> {
     let payload = row.get_str("payload").map_err(|_| CaptureError::Corrupt)?;
-    *metadata = metadata
-        .checked_add(payload.len())
-        .ok_or(CaptureError::Unavailable)?;
-    if *metadata > MAX_MANIFEST_BYTES {
+    let count = measured_index_count_read(*metadata, payload.len(), MAX_MANIFEST_BYTES);
+    *metadata = count.counted.ok_or(CaptureError::Unavailable)?;
+    if !count.within_limit {
         return Err(CaptureError::Unavailable);
     }
     row.get_str("_id").map_err(|_| CaptureError::Corrupt)
 }
 
+// formal: core — Count each verified projection for its actual permit slot. | measured_index_reader_rules::measured_index_required_permit
 fn series_usage(rows: &[(Projection, Document)]) -> Result<BTreeMap<u8, usize>, CaptureError> {
     let mut usage = BTreeMap::new();
     for (point, _) in rows {
-        let segment = point.permit_segment.ok_or(CaptureError::Corrupt)?;
-        *usage.entry(segment).or_insert(0) += 1;
+        let segment = measured_index_required_permit(point.permit_segment)
+            .map_err(|_| CaptureError::Corrupt)?;
+        let count = usage.entry(segment).or_insert(0);
+        *count = measured_index_count_read(*count, 1, usize::MAX)
+            .counted.ok_or(CaptureError::Unavailable)?;
     }
     Ok(usage)
 }

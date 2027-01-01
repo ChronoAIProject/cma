@@ -1,21 +1,16 @@
 //! Update capacity authority in the same transaction as an admitted projection.
 
-use super::model::{digest, open_versioned, signed, Phase, Projection};
-use super::sharded_capacity::{DayDirectory, Permit, PermitDirectory, SamplePartition, SHARDS};
+use super::model::{digest, signed, Phase, Projection};
+use super::sharded_capacity::{DayDirectory, Permit, PermitDirectory, SamplePartition};
 use super::sharded_generation::{
     calendar_id, permits_id, segment_id, shard_id, ShardRoot, ShardedGeneration, VERSION,
 };
 use super::{CaptureError, Document, IndexedCustody, TransactionError};
 use crate::store::measured_capture::decode;
-use mongodb::{bson::doc, options::ReadConcern, ClientSession};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use cma_usage::measured_index::sharded_reader::Segment;
+use mongodb::{bson::doc, ClientSession};
+use serde::{de::DeserializeOwned, Serialize};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Segment {
-    used: usize,
-}
 
 impl IndexedCustody {
     pub(super) async fn append_sharded(
@@ -123,15 +118,7 @@ impl IndexedCustody {
         snapshot: bool,
         session: &mut ClientSession,
     ) -> Result<Option<T>, TransactionError> {
-        let mut action = self.manifests.find_one(doc! {"_id": id});
-        if snapshot {
-            action = action.read_concern(ReadConcern::snapshot());
-        }
-        action
-            .session(session)
-            .await?
-            .map(|row| open_versioned(&row, id, generation, VERSION, None).map_err(Into::into))
-            .transpose()
+        self.root_store().authority(id, generation, snapshot, session).await
     }
 
     pub(super) async fn register_sharded_day(
@@ -246,24 +233,6 @@ impl IndexedCustody {
         snapshot: bool,
         session: &mut ClientSession,
     ) -> Result<BTreeMap<u8, usize>, TransactionError> {
-        let ids: BTreeMap<_, _> = (0..SHARDS)
-            .map(|slot| (segment_id(generation, hour, series, slot), slot))
-            .collect();
-        let selected: Vec<_> = ids.keys().map(String::as_str).collect();
-        let mut action = self.manifests.find(doc! {"_id": {"$in": selected}});
-        if snapshot {
-            action = action.read_concern(ReadConcern::snapshot());
-        }
-        let mut cursor = action.session(&mut *session).await?;
-        let mut usage = BTreeMap::new();
-        while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            let id = row.get_str("_id").map_err(|_| CaptureError::Corrupt)?;
-            let slot = *ids.get(id).ok_or(CaptureError::Corrupt)?;
-            let segment: Segment = open_versioned(&row, id, generation, VERSION, None)?;
-            if usage.insert(slot, segment.used).is_some() {
-                return Err(CaptureError::Corrupt.into());
-            }
-        }
-        Ok(usage)
+        self.index_reader().read_permit_segments(generation, hour, series, snapshot, session).await
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -78,1 +78,1 @@
+-    belongs == (hour.is_some() && 24 * day as int <= (hour.unwrap() as int) < 24 * (day as int + 1))
++    belongs ==> (hour.is_some() && 24 * day as int <= (hour.unwrap() as int) < 24 * (day as int + 1))

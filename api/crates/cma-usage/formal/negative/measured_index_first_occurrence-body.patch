@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -216,1 +216,1 @@
+-    previous.is_none()
++    previous.is_some()

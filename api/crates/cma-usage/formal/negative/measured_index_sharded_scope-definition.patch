@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -72,1 +72,1 @@
+-    allowed == (permit_segment != None && recorded_shard == Some(preferred) && discovered)
++    allowed ==> (permit_segment != None && recorded_shard == Some(preferred) && discovered)

@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -66,1 +66,1 @@
+-    same_outbox_text(retained, Some(observed))
++    retained.is_some()

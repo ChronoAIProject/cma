@@ -143,6 +143,25 @@ impl RootStore<'_> {
         }
     }
 
+    // formal: core — Decode only the original versioned manifest from the requested MongoDB read. | measured_index_model_rules::measured_index_envelope
+    pub async fn authority<T: Serialize + DeserializeOwned>(
+        &self,
+        id: &str,
+        generation: u64,
+        snapshot: bool,
+        session: &mut ClientSession,
+    ) -> Result<Option<T>, TransactionError> {
+        let mut action = self.manifests.find_one(doc! {"_id": id});
+        if snapshot {
+            action = action.read_concern(ReadConcern::snapshot());
+        }
+        action
+            .session(session)
+            .await?
+            .map(|row| model::open_versioned(&row, id, generation, sharded_generation::VERSION, None).map_err(Into::into))
+            .transpose()
+    }
+
     // formal: core — Use the original v1 envelope and same-session write plan. | measured_index_root_rules::measured_index_manifest_write
     pub async fn replace_manifest<T: Serialize>(
         &self,

@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -285,1 +285,1 @@
+-    measured_index_manifest_slot(entries, limit) && measured_index_first_occurrence(insert().as_ref())
++    measured_index_manifest_slot(entries, limit)

@@ -1,0 +1,7 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -104,3 +104,1 @@
+-    &&& ((plan is Retained) == retained)
+-    &&& ((plan is ReadBucket) == (!retained && !after_bucket))
+-    &&& ((plan is Corrupt) == (!retained && after_bucket))
++    &&& ((plan is Retained) ==> retained)

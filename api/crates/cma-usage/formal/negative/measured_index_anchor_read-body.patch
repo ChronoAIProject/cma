@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -206,1 +206,1 @@
+-        IndexedAnchorRead::Corrupt
++        IndexedAnchorRead::Retained

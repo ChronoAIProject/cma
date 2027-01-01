@@ -416,3 +416,191 @@ fn preview_boundaries_keep_cutoff_dispute_and_exact_quantity() {
         PreviewInterval::Unresolved("counter_reset")
     ));
 }
+
+#[test]
+fn indexed_reader_preserves_bounds_and_original_query() {
+    use cma_usage::measured_index_reader_rules::*;
+
+    assert_eq!(measured_index_support_window(4, u64::MAX - 1, 19, 7), (0, 19));
+    assert_eq!(measured_index_support_window(15, 30, 80, 7), (8, 37));
+    assert!(measured_index_read_span(7, 27, 20));
+    assert!(!measured_index_read_span(27, 7, 20));
+    assert!(!measured_index_read_span(7, 28, 20));
+    assert!(measured_index_inclusive_time(7, 27, 7));
+    assert!(measured_index_inclusive_time(7, 27, 27));
+    assert!(!measured_index_inclusive_time(7, 27, 28));
+    assert_eq!(measured_index_bucket_probe(0, 2048), Some(1));
+    assert_eq!(measured_index_bucket_probe(2048, 2048), Some(2049));
+    assert_eq!(measured_index_bucket_probe(2049, 2048), None);
+
+    let exact = measured_index_count_read(16_383, 1, 16_384);
+    assert_eq!(exact.counted, Some(16_384));
+    assert!(exact.within_limit);
+    let over = measured_index_count_read(16_384, 1, 16_384);
+    assert_eq!(over.counted, Some(16_385));
+    assert!(!over.within_limit);
+    let overflow = measured_index_count_read(usize::MAX, 1, usize::MAX);
+    assert_eq!(overflow.counted, None);
+    assert!(!overflow.within_limit);
+
+    assert_eq!(measured_index_original_read(1, 3), IndexedOriginalRead::Corrupt);
+    assert_eq!(measured_index_original_read(0, 0), IndexedOriginalRead::Empty);
+    assert_eq!(measured_index_original_read(0, 3), IndexedOriginalRead::Read);
+    assert!(measured_index_source_count(3, 3));
+    assert!(!measured_index_source_count(3, 2));
+    assert!(!measured_index_source_count(3, 4));
+    assert_eq!(measured_index_parent_day(408), 17);
+    assert_eq!(measured_index_parent_day(431), 17);
+    assert_eq!(measured_index_parent_day(432), 18);
+    assert_eq!(measured_index_anchor_read(true, false), IndexedAnchorRead::Retained);
+    assert_eq!(measured_index_anchor_read(false, false), IndexedAnchorRead::ReadBucket);
+    assert_eq!(measured_index_anchor_read(false, true), IndexedAnchorRead::Corrupt);
+}
+
+#[test]
+fn indexed_reader_refuses_mismatched_custody_and_permit_usage() {
+    use cma_usage::measured_index_reader_rules::*;
+
+    assert!(measured_index_reconciled_source("source-1", "source-1", || true));
+    assert!(!measured_index_reconciled_source("source-1", "source-1", || false));
+    assert!(!measured_index_reconciled_source("source-1", "source-2", || {
+        panic!("a mismatched source ID never compares BSON")
+    }));
+
+    assert!(measured_index_manifest_registration(4, 5, || None::<u8>));
+    assert!(!measured_index_manifest_registration(4, 5, || Some(7u8)));
+    assert!(!measured_index_manifest_registration(5, 5, || -> Option<u8> {
+        panic!("a full manifest never changes shard membership")
+    }));
+    let point = |generation, hour, series: &'static str| IndexedBucketCoordinate {
+        generation, hour, series,
+    };
+    assert_eq!(
+        measured_index_verified_projection(point(3, 9, "series-a"), point(4, 9, "series-a"),
+            || -> Result<bool, u8> { panic!("a different bucket never reads the leaf") },
+            || -> Result<bool, u8> { panic!("a different bucket never checks the scope") }),
+        Ok(false),
+    );
+    assert_eq!(
+        measured_index_verified_projection(point(3, 9, "series-a"), point(3, 9, "series-a"),
+            || Ok::<_, u8>(true), || Ok(false)),
+        Ok(false),
+    );
+    assert!(measured_index_same_bucket(point(3, 9, "series-a"), point(3, 9, "series-a")));
+    assert!(!measured_index_same_bucket(point(3, 9, "series-a"), point(4, 9, "series-a")));
+    assert!(!measured_index_same_bucket(point(3, 9, "series-a"), point(3, 10, "series-a")));
+    assert!(!measured_index_same_bucket(point(3, 9, "series-a"), point(3, 9, "series-b")));
+    assert!(measured_index_same_leaf(Some("leaf-a"), "leaf-a"));
+    assert!(!measured_index_same_leaf(Some("leaf-b"), "leaf-a"));
+    assert!(!measured_index_same_leaf(None, "leaf-a"));
+    assert!(measured_index_shard_identity(Some(3), 3));
+    assert!(!measured_index_shard_identity(Some(3), 4));
+    assert!(!measured_index_shard_identity(None, 3));
+
+    assert_eq!(measured_index_legacy_scope(None, || Ok::<_, ()>(true)), Ok(true));
+    assert_eq!(measured_index_legacy_scope(Some(7), || Ok::<_, ()>(true)), Ok(false));
+    assert_eq!(measured_index_legacy_scope(None, || Ok::<_, ()>(false)), Ok(false));
+    assert!(measured_index_sharded_scope(Some(7), Some(3), 3, true));
+    assert!(!measured_index_sharded_scope(Some(7), Some(4), 3, true));
+    assert!(!measured_index_sharded_scope(None, Some(3), 3, true));
+    assert!(!measured_index_sharded_scope(Some(7), Some(3), 3, false));
+    assert!(measured_index_hour_belongs(17, Some(408)));
+    assert!(measured_index_hour_belongs(17, Some(431)));
+    assert!(!measured_index_hour_belongs(17, Some(432)));
+    assert!(!measured_index_hour_belongs(17, None));
+    assert!(measured_index_discovery(2, None));
+    assert!(!measured_index_discovery(0, None));
+    assert!(!measured_index_discovery(2, Some("missing-series")));
+
+    assert!(measured_index_first_occurrence::<u8>(None));
+    assert!(!measured_index_first_occurrence(Some(&3u8)));
+
+    assert!(measured_index_manifest_slot(2047, 2048));
+    assert!(!measured_index_manifest_slot(2048, 2048));
+    assert!(measured_index_manifest_set(None));
+    assert!(!measured_index_manifest_set(Some("missing-digest")));
+    assert_eq!(measured_index_required_permit(Some(3)), Ok(3));
+    assert_eq!(measured_index_required_permit(None), Err(()));
+
+    let rebuilt = [(3, 4), (7, 1)];
+    assert!(measured_index_permit_usage(true, &rebuilt, &rebuilt));
+    assert!(measured_index_permit_usage(false, &[], &[]));
+    assert!(!measured_index_permit_usage(true, &[], &[]));
+    assert!(!measured_index_permit_usage(false, &rebuilt, &rebuilt));
+    assert!(!measured_index_permit_usage(true, &rebuilt, &[(3, 4), (7, 2)]));
+    assert!(!measured_index_permit_usage(true, &rebuilt, &[(3, 4), (6, 1)]));
+}
+
+mod mongo {
+    use cma_usage::measured_index::{
+        model,
+        reader::IndexedReader,
+        root_store::{RootStore, TransactionError},
+        sharded_capacity::{DayDirectory, SHARDS},
+        sharded_generation::{self, ShardRoot, ShardedGeneration},
+        CaptureError,
+    };
+    use mongodb::{bson::doc, Client};
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn indexed_reader_queries_only_the_requested_shard_rows() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let client = Client::with_uri_str(&uri).await.unwrap();
+        let database = client.database(&format!("indexed_shards_{}", uuid::Uuid::new_v4().simple()));
+        let manifests = database.collection("manifests");
+        let projections = database.collection("projections");
+        let originals = database.collection("originals");
+        let writer_floor = "a".repeat(64);
+        let generation = ShardedGeneration::new(1, writer_floor.clone(), None).unwrap();
+        let mut records = Vec::new();
+        for shard in 0..SHARDS {
+            let root = ShardRoot::new(generation.generation, shard).unwrap();
+            records.push(
+                model::sealed_versioned(
+                    &sharded_generation::shard_id(generation.generation, shard),
+                    generation.generation,
+                    sharded_generation::VERSION,
+                    &root,
+                )
+                .unwrap(),
+            );
+        }
+        records.push(
+            model::sealed_versioned(
+                &sharded_generation::calendar_id(generation.generation),
+                generation.generation,
+                sharded_generation::VERSION,
+                &DayDirectory::default(),
+            )
+            .unwrap(),
+        );
+        records.push(doc! {"_id": "unrelated", "payload": "invalid"});
+        manifests.insert_many(records).await.unwrap();
+
+        let reader = IndexedReader {
+            roots: RootStore { manifests: &manifests, writer_floor: &writer_floor },
+            projections: &projections,
+            originals: &originals,
+            decode: |_, _, _| unreachable!("the shard reader never decodes observations"),
+            sample_id: str::to_owned,
+        };
+        let mut snapshot = client.start_session().snapshot(true).await.unwrap();
+        let mut metadata = 0;
+        let Ok(roots) = reader.read_shard_roots(&generation, &mut snapshot, &mut metadata).await else {
+            panic!("the requested roots and calendar must be readable")
+        };
+        assert_eq!(roots.len(), usize::from(SHARDS));
+        drop(snapshot);
+
+        manifests
+            .delete_one(doc! {"_id": sharded_generation::shard_id(generation.generation, 0)})
+            .await
+            .unwrap();
+        let mut fresh = client.start_session().snapshot(true).await.unwrap();
+        let mut fresh_metadata = 0;
+        let missing = reader.read_shard_roots(&generation, &mut fresh, &mut fresh_metadata).await;
+        assert!(matches!(missing, Err(TransactionError::Store(CaptureError::Corrupt))));
+        database.drop().await.unwrap();
+    }
+}

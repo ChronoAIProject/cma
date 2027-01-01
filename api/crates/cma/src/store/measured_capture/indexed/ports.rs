@@ -14,14 +14,12 @@ use serde::{de::DeserializeOwned, Serialize};
 
 #[path = "backfill.rs"]
 mod backfill;
-#[path = "reader.rs"]
-mod reader;
+#[path = "reader_ports.rs"]
+mod reader_ports;
 #[path = "sharded_backfill.rs"]
 mod sharded_backfill;
 #[path = "sharded_certify.rs"]
 mod sharded_certify;
-#[path = "sharded_reader.rs"]
-mod sharded_reader;
 #[path = "sharded_writer.rs"]
 mod sharded_writer;
 #[path = "writer.rs"]
