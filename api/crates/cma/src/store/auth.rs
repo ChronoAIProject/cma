@@ -82,6 +82,8 @@ struct SubjectDoc {
     access_binding_id: Option<CipherEnvelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access_signing_key: Option<CipherEnvelope>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    access_limited: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

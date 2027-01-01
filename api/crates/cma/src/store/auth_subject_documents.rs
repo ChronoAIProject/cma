@@ -25,6 +25,10 @@ impl MongoAuthStore {
             ),
             None => (None, None, None),
         };
+        let access_limited = state
+            .access_handle
+            .as_ref()
+            .is_some_and(|handle| handle.limited);
         let (access_binding_id, access_signing_key) = match state.access_handle {
             Some(handle) => (
                 Some(self.cipher.seal(
@@ -59,6 +63,7 @@ impl MongoAuthStore {
             token_expires_at,
             access_binding_id,
             access_signing_key,
+            access_limited,
         })
     }
 
@@ -95,6 +100,7 @@ impl MongoAuthStore {
         };
         let access_handle = match (document.access_binding_id, document.access_signing_key) {
             (Some(binding), Some(key)) => Some(cma_auth::AccessHandle {
+                limited: document.access_limited,
                 binding_id: SecretValue::new(self.cipher.open(
                     SUBJECT_KIND,
                     id,
@@ -108,7 +114,7 @@ impl MongoAuthStore {
                     key,
                 )?),
             }),
-            (None, None) => None,
+            (None, None) if !document.access_limited => None,
             _ => {
                 return Err(StoreError::Malformed(
                     "subject access handle is incomplete".into(),

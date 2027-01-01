@@ -206,6 +206,7 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
     original.access_handle = Some(cma_auth::AccessHandle {
         binding_id: SecretValue::new("fixture-binding-id".into()),
         signing_key: SecretValue::new("fixture-signing-material".into()),
+        limited: true,
     });
     let document = store.subject_to_doc(original.clone()).unwrap();
     let bytes = serialize_to_vec(&document).unwrap();
@@ -222,6 +223,20 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
     assert_eq!(restored.access_handle, original.access_handle);
     assert_eq!(restored.tokens, original.tokens);
 
+    let stored: Document = deserialize_from_slice(&bytes).unwrap();
+    assert!(stored.get_bool("access_limited").unwrap());
+    let mut full = original.clone();
+    full.access_handle.as_mut().unwrap().limited = false;
+    let full_doc = store.subject_to_doc(full.clone()).unwrap();
+    let full_bytes = serialize_to_vec(&full_doc).unwrap();
+    let stored: Document = deserialize_from_slice(&full_bytes).unwrap();
+    assert!(!stored.contains_key("access_limited"));
+    let decoded = store
+        .subject_from_doc(deserialize_from_slice(&full_bytes).unwrap())
+        .unwrap();
+    assert_eq!(decoded.access_handle, full.access_handle);
+    let mut orphan = store.subject_to_doc(subject_state(None)).unwrap();
+    orphan.access_limited = true;
     let mut missing_key = document.clone();
     missing_key.access_signing_key = None;
     let mut missing_id = document.clone();
@@ -236,7 +251,7 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
     let mut foreign = store.subject_to_doc(foreign).unwrap();
     foreign.access_binding_id = document.access_binding_id;
     foreign.access_signing_key = document.access_signing_key;
-    for broken in [missing_key, missing_id, swapped, foreign] {
+    for broken in [missing_key, missing_id, swapped, foreign, orphan] {
         assert!(matches!(
             store.subject_from_doc(broken),
             Err(StoreError::Malformed(_))
