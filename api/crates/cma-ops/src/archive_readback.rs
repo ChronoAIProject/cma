@@ -319,7 +319,7 @@ pub async fn restore<Backend: ArchiveReadbackBackend>(
     Ok(result)
 }
 
-// formal: no decision — Pass the original bytes to SHA-256 and the complete digest to Runtime Wire's lowercase renderer.
+// formal: blocked — The sha2 library hashes the original bytes, its output converts to the complete 32-byte array, and the proved Runtime Wire digest_hex renders it in lowercase. | archive_readback_boundary::archive_load_checks_the_original_sha256
 pub(crate) fn digest(bytes: &[u8]) -> String {
     cma_runtime_wire::byte_sink::digest_hex(&Sha256::digest(bytes).into())
 }
