@@ -1,6 +1,6 @@
 //! Bounded image-transition evidence on the original native Sandbox only.
 use super::{rejected, NativePoolHomeOrigin, Result};
-use crate::{provider::ProviderSandboxRequest, provider_request_digest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, provider_request_digest, HomeVolumeAttachment};
 use crate::native_runtime_upgrade_policy::{
     retired_policy_candidate, runtime_upgrade_annotation_fits, runtime_upgrade_envelope_matches,
     runtime_upgrade_lineage_matches, runtime_upgrade_operation_fits,
@@ -182,7 +182,7 @@ impl RuntimeUpgradeProof {
                 .map(|policy| policy.journal_recovery),
         );
         let check =
-            runtime_upgrade_request_check(observed, retained, crate::RUNTIME_CONTRACT_VERSION);
+            runtime_upgrade_request_check(observed, retained, cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION);
         match check {
             RuntimeUpgradeRequestCheck::Refuse => {}
             RuntimeUpgradeRequestCheck::CompareOriginalRequest => {
@@ -258,7 +258,7 @@ impl super::AgentSandboxPools {
         let normalized = crate::agent_sandbox::native::pool_runtime::native_member_request(request)?;
         let request: &ProviderSandboxRequest = &normalized;
         let identity = crate::hosted_deployment::provider_request_identity(request)?;
-        if identity.runtime_contract == crate::RUNTIME_CONTRACT_VERSION {
+        if identity.runtime_contract == cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION {
             return self.runtime_desired_for_member(origin, home, request, name, member);
         }
 

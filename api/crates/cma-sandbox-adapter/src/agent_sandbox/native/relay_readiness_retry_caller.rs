@@ -1,6 +1,6 @@
 //! Layer 3 authority and provider bindings for initial relay readiness.
 use super::{rejected, AgentSandboxClient, PodBinding};
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_sandbox_contract::error::{AdapterError, Result};
 use crate::relay_readiness_retry::{retry_status, RelayTraceIdentity};

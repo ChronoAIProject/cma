@@ -11,7 +11,7 @@ use super::{
     api_error, handle, pool, rejected, unavailable, AgentSandboxClient, NativePoolClaim,
     NativePoolHomeOrigin, PodBinding, NATIVE_HOME_ANNOTATION,
 };
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 use cma_runtime_wire::{
     runtime::RuntimeHandle,
     runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION},

@@ -1,6 +1,6 @@
 use super::super::{api_error, model, parse_handle, rejected, AgentSandboxClient};
 use super::RuntimeTransitionPermit;
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_sandbox_contract::{error::Result, runtime::RuntimeTransitionAction};
 pub(in crate::agent_sandbox::native) use crate::suspend_handoff::SuspendHandoff;
@@ -192,7 +192,7 @@ pub(super) fn validate_permit_identity<'a>(
         &permit.controller_uid,
         permit.generation,
         &permit.resource_version,
-        crate::provider_finality::digest(&permit.operation_id),
+        cma_runtime_wire::provider_finality::digest(&permit.operation_id),
     ) {
         return Err(rejected(
             "runtime transition permit has invalid provider identity",

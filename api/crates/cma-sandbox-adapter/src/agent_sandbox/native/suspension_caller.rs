@@ -1,6 +1,6 @@
 //! Retain one CRD and PVC while replacing only the stopped Pod incarnation.
 use super::*;
-use crate::provider::ProviderSandboxRequest;
+use crate::provider_model::ProviderSandboxRequest;
 use crate::HomeVolumeAttachment;
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use super::RuntimeTransitionPermit;
@@ -37,7 +37,7 @@ impl AgentSandboxClient {
         operation_id: &str,
         action: RuntimeTransitionAction,
     ) -> Result<RuntimeTransitionPermit> {
-        if !crate::provider_finality::digest(operation_id) {
+        if !cma_runtime_wire::provider_finality::digest(operation_id) {
             return Err(rejected("invalid runtime transition operation ID"));
         }
         let generation = runtime_generation(request)?;

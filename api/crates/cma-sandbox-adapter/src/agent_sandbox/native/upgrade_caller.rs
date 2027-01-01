@@ -4,7 +4,7 @@ use crate::hosted_deployment_request::{
 };
 use super::pool::runtime_upgrade::{RetainedStartupPolicyProof, RuntimeUpgradeProof};
 use super::*;
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 use cma_sandbox_contract::runtime_startup_policy::{
     RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
 };

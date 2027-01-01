@@ -5,7 +5,7 @@ use crate::{
 };
 
 use super::{api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient};
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_sandbox_contract::error::{AdapterError, Result};
 use kube::api::DynamicObject;
@@ -129,7 +129,7 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        receiver: Option<&crate::RetirementPod>,
+        receiver: Option<&cma_sandbox_contract::runtime_retirement::RetirementPod>,
     ) -> Result<()> {
         self.retire_exact(runtime, request, home, receiver, false)
             .await
@@ -151,7 +151,7 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        receiver: Option<&crate::RetirementPod>,
+        receiver: Option<&cma_sandbox_contract::runtime_retirement::RetirementPod>,
         require_suspended: bool,
     ) -> Result<()> {
         let identity = crate::hosted_deployment::provider_request_identity(request)?;
@@ -194,7 +194,7 @@ impl AgentSandboxClient {
             },
             async {
                 let binding = self.pod_binding(runtime).await?;
-                crate::RetirementPod::try_from(&binding)?;
+                cma_sandbox_contract::runtime_retirement::RetirementPod::try_from(&binding)?;
                 Ok(binding)
             },
             async {

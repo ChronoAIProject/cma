@@ -1,6 +1,6 @@
 //! Layer 3 Home and provider request authority for native retained placement.
 use super::{model, rejected, AgentSandboxClient, NativePoolHomeOrigin, Result};
-use crate::{provider::ProviderSandboxRequest, provider_request_digest};
+use crate::{provider_model::ProviderSandboxRequest, provider_request_digest};
 use crate::resume_placement::{self as placement, PauseNode, RequestIdentity};
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::Value;

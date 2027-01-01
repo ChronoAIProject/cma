@@ -84,7 +84,7 @@ impl AgentSandboxPools {
 
     pub(crate) async fn select_runtime(
         &self,
-        request: &crate::provider::ProviderSandboxRequest,
+        request: &crate::provider_model::ProviderSandboxRequest,
         image: &cma_runtime_wire::runtime::RuntimeImage,
         home: &cma_runtime_wire::home_volume::HomeVolumeRequest,
     ) -> Result<Option<NativePoolBinding>> {
@@ -95,7 +95,7 @@ impl AgentSandboxPools {
     // formal: blocked — Select a pool for the original request and Home. | Provider identity codec, typed Home and Pod policy equality, resource formatting and provider reads | Preserve the validation order, exact legacy resource text and first eligible pool. | agent_sandbox::pool::selection_read_tests::legacy_selection_requires_exact_resources_image_and_home
     pub(crate) async fn select_runtime_with_cold_policy(
         &self,
-        request: &crate::provider::ProviderSandboxRequest,
+        request: &crate::provider_model::ProviderSandboxRequest,
         image: &cma_runtime_wire::runtime::RuntimeImage,
         home: &cma_runtime_wire::home_volume::HomeVolumeRequest,
         cold_canary: bool,

@@ -4,7 +4,8 @@ use kube::{api::DynamicObject, ResourceExt};
 
 use super::{model, rejected, AgentSandboxPools, NativePoolHomeOrigin, Result, OWNER_LABEL};
 use crate::{
-    provider::{PersistentHomeVolumes, ProviderSandboxRequest},
+    provider::PersistentHomeVolumes,
+    provider_model::ProviderSandboxRequest,
     HomeVolumeAttachment,
 };
 use crate::{
@@ -255,7 +256,7 @@ fn validate_request(
         (
             &fingerprint,
             &home.request.sandbox_id,
-            crate::RUNTIME_CONTRACT_VERSION,
+            cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION,
             origin.claim.request.runtime_generation,
             deployment,
         ),
@@ -282,7 +283,7 @@ fn validate_request(
             resources_match,
             retained_runtime_has_reserved_metadata(&metadata_keys, super::super::SPEC_ANNOTATION),
         ),
-        (image, crate::DEFAULT_SUPERVISOR_PROGRAM),
+        (image, cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM),
     ) {
         return Err(refuse());
     }
@@ -309,7 +310,7 @@ fn validate_request(
             env("HOME"),
             env("CHRONO_RUNTIME_HOME"),
         ),
-        (&home.identity()?, crate::DEFAULT_HOME_DIRECTORY),
+        (&home.identity()?, cma_runtime_wire::runtime::DEFAULT_HOME_DIRECTORY),
     ) {
         return Err(refuse());
     }
@@ -384,7 +385,7 @@ impl AgentSandboxPools {
     pub fn fixture_native_runtime_objects(
         &self,
         home: &crate::HomeVolumeAttachment,
-        request: &crate::provider::ProviderSandboxRequest,
+        request: &crate::provider_model::ProviderSandboxRequest,
     ) -> Result<(serde_json::Value, serde_json::Value, serde_json::Value)> {
         use crate::native_runtime_fixture::{
             assigned_claim, runtime_objects, FixtureHome,

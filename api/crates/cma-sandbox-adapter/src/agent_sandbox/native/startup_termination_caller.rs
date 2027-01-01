@@ -95,7 +95,7 @@ impl AgentSandboxClient {
     // formal: blocked — Resolve the original Sandbox before obtaining waiting evidence. | Layer 3 runtime authority and Adapter optional Pod read | Preserve the provider's exact boot and last termination. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::extended::wait_ready_crash_loop_feeds_termination_into_startup_breaker_and_opens_hold
     pub(crate) async fn startup_waiting_evidence(
         &self,
-        runtime: &crate::RuntimeHandle,
+        runtime: &cma_runtime_wire::runtime::RuntimeHandle,
     ) -> Option<(String, Option<StartupTermination>)> {
         let object = self.get(runtime).await.ok()??;
         startup_termination::startup_waiting_evidence(&self.pods, &object.name_any(), |pod| {

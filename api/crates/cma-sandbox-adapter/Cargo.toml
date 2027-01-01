@@ -26,6 +26,7 @@ kube = { workspace = true }
 libc = { workspace = true }
 metrics = { workspace = true }
 reqwest = { workspace = true }
+ring = { workspace = true }
 rustix = { version = "1.1.6", features = ["fs", "net"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
