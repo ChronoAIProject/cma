@@ -220,14 +220,20 @@ fn a_first_message_keeps_its_turn() {
 
 #[test]
 fn a_first_message_ends_with_its_turn_or_runtime() {
-    let ended = |cancelled, failed, has_failure, runtime_lost| {
+    let message = |kept_turn, cancelled, failed, has_failure, runtime_lost| {
         message_was_interrupted(EndedMessage {
+            kept_turn,
             cancelled,
             failed,
             has_failure,
             runtime_lost,
         })
     };
+    let ended = |cancelled, failed, has_failure, runtime_lost| {
+        message(true, cancelled, failed, has_failure, runtime_lost)
+    };
+    assert!(!message(false, true, false, false, false));
+    assert!(!message(false, false, true, true, true));
     assert!(ended(true, false, false, false));
     assert!(ended(false, true, true, true));
     assert!(!ended(true, false, true, false));

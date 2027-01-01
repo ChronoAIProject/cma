@@ -1,7 +1,7 @@
 --- a/src/agent_commands/reconciliation/rules.rs
 +++ b/src/agent_commands/reconciliation/rules.rs
-@@ -270,3 +270,3 @@
- pub fn message_was_interrupted(message: EndedMessage) -> bool {
--    (message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost)
-+    message.cancelled || (message.failed && message.runtime_lost)
+@@ -272,3 +272,3 @@
+     message.kept_turn
+-        && ((message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost))
++        && (message.cancelled || (message.failed && message.runtime_lost))
  }

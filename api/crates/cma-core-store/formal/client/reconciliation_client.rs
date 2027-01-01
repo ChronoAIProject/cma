@@ -102,11 +102,11 @@ verus! {
         assert(both == (sent == turn) && neither && !unsent && !unnamed); // checks kept_turn_rule with reconciliation_client::a_first_message_keeps_its_turn in reconciliation::a_first_message_keeps_its_turn
     }
 
-    pub fn a_first_message_ends_with_its_turn_or_runtime(has_failure: bool, runtime_lost: bool) {
-        let cancelled = message_was_interrupted(EndedMessage { cancelled: true, failed: false, has_failure, runtime_lost });
-        let failed = message_was_interrupted(EndedMessage { cancelled: false, failed: true, has_failure, runtime_lost });
-        let completed = message_was_interrupted(EndedMessage { cancelled: false, failed: false, has_failure, runtime_lost });
-        assert(cancelled == !has_failure && failed == runtime_lost && !completed); // checks interrupted_first_message_rule with reconciliation_client::a_first_message_ends_with_its_turn_or_runtime in reconciliation::a_first_message_ends_with_its_turn_or_runtime
+    pub fn a_first_message_ends_with_its_turn_or_runtime(kept_turn: bool, has_failure: bool, runtime_lost: bool) {
+        let cancelled = message_was_interrupted(EndedMessage { kept_turn, cancelled: true, failed: false, has_failure, runtime_lost });
+        let failed = message_was_interrupted(EndedMessage { kept_turn, cancelled: false, failed: true, has_failure, runtime_lost });
+        let completed = message_was_interrupted(EndedMessage { kept_turn, cancelled: false, failed: false, has_failure, runtime_lost });
+        assert(cancelled == (kept_turn && !has_failure) && failed == (kept_turn && runtime_lost) && !completed); // checks interrupted_first_message_rule with reconciliation_client::a_first_message_ends_with_its_turn_or_runtime in reconciliation::a_first_message_ends_with_its_turn_or_runtime
     }
 
     pub fn an_earlier_end_is_read_again(same: bool) {

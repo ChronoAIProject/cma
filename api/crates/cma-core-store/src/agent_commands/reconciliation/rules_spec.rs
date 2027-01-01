@@ -117,7 +117,7 @@ verus! {
     }
 
     pub open spec fn interrupted_first_message_rule(message: EndedMessage, interrupted: bool) -> bool {
-        interrupted <==> (message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost)
+        interrupted <==> message.kept_turn && ((message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost))
     }
 
     pub open spec fn ended_evidence_rule(settled: bool, same_end: Option<bool>, step: EndedEvidence) -> bool {

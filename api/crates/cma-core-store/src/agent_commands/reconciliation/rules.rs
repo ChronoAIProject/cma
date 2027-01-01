@@ -259,16 +259,18 @@ pub fn turn_is_kept(sent: Option<u64>, turn: Option<u64>) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct EndedMessage {
+    pub kept_turn: bool,
     pub cancelled: bool,
     pub failed: bool,
     pub has_failure: bool,
     pub runtime_lost: bool,
 }
 
-// Rule — A first message was interrupted when its command was cancelled without a failure or failed with its runtime.
+// Rule — A first message was interrupted when its command kept the turn and was cancelled without a failure or failed with its runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(interrupted => ensures interrupted_first_message_rule(message, interrupted)))]
 pub fn message_was_interrupted(message: EndedMessage) -> bool {
-    (message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost)
+    message.kept_turn
+        && ((message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -234,13 +234,14 @@ impl CoreStore {
         binding.require_command(&command)?;
         let failure = command.work.failure.as_ref();
         let interrupted = message_was_interrupted(EndedMessage {
+            kept_turn: turn_is_kept(sent_turn(&command), first.turn_sequence),
             cancelled: command.status == AgentResponseStatus::Cancelled,
             failed: command.status == AgentResponseStatus::Failed,
             has_failure: failure.is_some(),
             runtime_lost: failure
                 .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeLost),
         });
-        if !interrupted || !turn_is_kept(sent_turn(&command), first.turn_sequence) {
+        if !interrupted {
             return Err(conflict());
         }
         let settled = matches!(outcome, Outcome::Settled);
