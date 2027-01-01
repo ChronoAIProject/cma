@@ -65,6 +65,7 @@ impl std::fmt::Debug for HostedAccessToolBinding {
 
 impl HostedAccessToolBinding {
     /// Safe exact scope for the source's durable successful-open receipt.
+    // formal: no decision — Borrow the original durable binding scope fields.
     pub fn scope(&self) -> (&RuntimeHandle, &crate::AgentSlot, &str, u64) {
         (
             &self.runtime,
@@ -125,6 +126,7 @@ impl HostedAccessToolBinding {
     /// prove the durable preparation/adoption receipt, exact runtime boot,
     /// request and conversation, and absence of any admitted owner turn.
     /// This is not authority to reconfigure an existing owner's conversation.
+    // formal: core — Check the actual retained and other conversation before storing the prepared identity. | hosted::tool_binding_policy::tool_rebind_conversation
     pub fn with_prepared_conversation(mut self, conversation: &str) -> crate::Result<Self> {
         if !cma_sandbox_adapter::tool_binding_policy::tool_rebind_conversation(
             self.retained_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation.as_bytes(),
@@ -137,6 +139,7 @@ impl HostedAccessToolBinding {
 
     /// Trusted source only: a settled Sandbox reopen attachment on a newly bound
     /// idle runtime may rebind its held conversation once to install `cma_access`.
+    // formal: core — Check the actual retained and other conversation before storing the reopened identity. | hosted::tool_binding_policy::tool_rebind_conversation
     pub fn with_reopened_conversation(mut self, conversation: &str) -> crate::Result<Self> {
         if !cma_sandbox_adapter::tool_binding_policy::tool_rebind_conversation(
             self.retained_conversation.as_deref(), self.prepared_conversation.as_deref(), conversation.as_bytes(),
@@ -147,6 +150,7 @@ impl HostedAccessToolBinding {
         Ok(self)
     }
 
+    // formal: core — Require the complete actual runtime, Agent, request digest and authority fence. | hosted::tool_binding_policy::tool_scope_matches
     pub(super) fn require_request(
         &self,
         runtime: &RuntimeHandle,
@@ -163,20 +167,24 @@ impl HostedAccessToolBinding {
         Ok(())
     }
 
+    // formal: core — Compare the original installed conversation to the exact requested identity. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn retained_for(&self, conversation: &str) -> bool {
-        self.retained_conversation.as_deref() == Some(conversation)
+        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
+    // formal: core — Match the exact prepared conversation retained in the binding. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn prepared_for(&self, conversation: &str) -> bool {
-        self.prepared_conversation.as_deref() == Some(conversation)
+        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.prepared_conversation.as_deref(), conversation)
     }
 
+    // formal: core — Match the exact reopened conversation retained in the binding. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn reopened_for(&self, conversation: &str) -> bool {
-        self.reopened_conversation.as_deref() == Some(conversation)
+        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.reopened_conversation.as_deref(), conversation)
     }
 
+    // formal: core — Require an exact conversation in either of the two original rebind fields. | hosted::tool_binding_policy::tool_rebound_conversation_matches
     pub(super) fn rebinds(&self, conversation: &str) -> bool {
-        self.prepared_for(conversation) || self.reopened_for(conversation)
+        cma_sandbox_adapter::tool_binding_policy::tool_rebound_conversation_matches(self.prepared_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation)
     }
 
     pub(super) fn acp_server(&self) -> serde_json::Value {
@@ -249,6 +257,7 @@ pub trait HostedAccessToolSource: Send + Sync {
     ) -> crate::Result<()>;
 
     /// Verify the exact numbered dispatch before enrolling its consent tool.
+    // formal: no decision — Return the original unconditional unsupported default response.
     async fn resolve_numbered(
         &self,
         _runtime: &RuntimeHandle,
@@ -260,6 +269,7 @@ pub trait HostedAccessToolSource: Send + Sync {
     }
 
     /// Confirm the enrolled binding after the native startup receipt has been verified.
+    // formal: no decision — Return the original unconditional unsupported default response.
     async fn confirm_numbered_open(
         &self,
         _binding: &HostedAccessToolBinding,
@@ -273,6 +283,7 @@ pub trait HostedAccessToolSource: Send + Sync {
 
     /// The source admits its future, working copies and returned binding before
     /// allocation. Unsupported producers refuse before invoking legacy work.
+    // formal: no decision — Return the original unconditional unsupported default response.
     fn prepare_transport_admitted<'a>(
         &'a self,
         _binding: &'a HostedAccessToolBinding,
@@ -291,6 +302,7 @@ pub trait HostedAccessToolSource: Send + Sync {
 
     /// Confirmation preserves the existing authority and durable intent checks;
     /// its result or failure must retain all source allocation custody.
+    // formal: no decision — Return the original unconditional unsupported default response.
     fn confirm_transport_admitted<'a>(
         &'a self,
         _binding: &'a HostedAccessToolBinding,
@@ -308,6 +320,7 @@ pub trait HostedAccessToolSource: Send + Sync {
 
     /// Resolve only a durable, fenced idle maintenance intent. A requested URL
     /// alone never grants authority to replace a retained tool connection.
+    // formal: no decision — Return the original unconditional unsupported default response.
     async fn prepare_transport(
         &self,
         _binding: &HostedAccessToolBinding,
@@ -322,6 +335,7 @@ pub trait HostedAccessToolSource: Send + Sync {
 
     /// Confirm only after the same native conversation acknowledged its new
     /// tools and retained settings. Unknown results replay the durable intent.
+    // formal: no decision — Return the original unconditional unsupported default response.
     async fn confirm_transport(
         &self,
         _binding: &HostedAccessToolBinding,
@@ -335,6 +349,7 @@ pub trait HostedAccessToolSource: Send + Sync {
 }
 
 
+// formal: no decision — Return the original fixed binding refusal.
 fn invalid() -> AdapterError {
     AdapterError::Rejected("access tool connection binding is invalid".into())
 }

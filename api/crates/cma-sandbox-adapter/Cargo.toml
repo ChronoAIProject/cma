@@ -1240,6 +1240,8 @@ items = [
     "tool_binding_policy::tool_binding_admission",
     "tool_binding_policy::tool_scope_matches",
     "tool_binding_policy::tool_rebind_conversation",
+    "tool_binding_policy::tool_retained_conversation_matches",
+    "tool_binding_policy::tool_rebound_conversation_matches",
 ]
 
 [[package.metadata.cma.does]]

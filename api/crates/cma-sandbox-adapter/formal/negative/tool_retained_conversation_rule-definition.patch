@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn tool_retained_conversation_rule(retained: Option<&str>, current: &str, matches: bool) -> bool {
+-    matches <==> (retained is Some && retained->0@ == current@)
++    matches ==> (retained is Some && retained->0@ == current@)
+ }

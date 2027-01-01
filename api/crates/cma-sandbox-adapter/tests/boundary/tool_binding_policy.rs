@@ -17,3 +17,14 @@ fn tool_binding_checks_the_original_inputs() {
     assert!(tool_rebind_conversation(None, None, b"resume"));
     assert!(!tool_rebind_conversation(None, Some("other"), b"resume"));
 }
+
+#[test]
+fn tool_conversation_matching_preserves_retained_authority() {
+    assert!(tool_retained_conversation_matches(Some("owned"), "owned"));
+    assert!(!tool_retained_conversation_matches(Some("owned"), "other"));
+    assert!(!tool_retained_conversation_matches(None, "owned"));
+    assert!(tool_rebound_conversation_matches(Some("owned"), None, "owned"));
+    assert!(tool_rebound_conversation_matches(None, Some("owned"), "owned"));
+    assert!(!tool_rebound_conversation_matches(Some("owned"), Some("reopened"), "other"));
+    assert!(!tool_rebound_conversation_matches(None, None, "owned"));
+}

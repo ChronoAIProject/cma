@@ -27,6 +27,7 @@ impl std::fmt::Debug for HostedChannelToolBinding {
 
 impl HostedChannelToolBinding {
     /// Safe exact scope for the source's durable successful-open receipt.
+    // formal: no decision — Borrow the original durable binding scope fields.
     pub fn scope(&self) -> (&RuntimeHandle, &crate::AgentSlot, &str, u64) {
         (
             &self.runtime,
@@ -80,6 +81,7 @@ impl HostedChannelToolBinding {
         })
     }
 
+    // formal: core — Require the complete actual runtime, Agent, request digest and authority fence. | hosted::tool_binding_policy::tool_scope_matches
     pub(super) fn require_request(
         &self,
         runtime: &RuntimeHandle,
@@ -96,8 +98,9 @@ impl HostedChannelToolBinding {
         Ok(())
     }
 
+    // formal: core — Compare the original installed conversation to the exact requested identity. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn retained_for(&self, conversation: &str) -> bool {
-        self.retained_conversation.as_deref() == Some(conversation)
+        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
     pub(super) fn acp_server(&self) -> serde_json::Value {
@@ -142,6 +145,7 @@ pub trait HostedChannelToolSource: Send + Sync {
 }
 
 
+// formal: no decision — Return the original fixed binding refusal.
 fn invalid() -> AdapterError {
     AdapterError::Rejected("channel tool connection binding is invalid".into())
 }

@@ -113,3 +113,18 @@ pub fn tool_scope_matches(bound: ToolScope<'_>, requested: ToolScope<'_>) -> boo
 pub fn tool_rebind_conversation(retained: Option<&str>, other: Option<&str>, conversation: &[u8]) -> bool {
     retained.is_none() && other.is_none() && tool_conversation(conversation)
 }
+
+/// An installed tool capability belongs only to its exact retained conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures tool_retained_conversation_rule(retained, current, matches)))]
+pub fn tool_retained_conversation_matches(retained: Option<&str>, current: &str) -> bool {
+    match retained {
+        Some(retained) => retained == current,
+        None => false,
+    }
+}
+
+/// The retained tool may rebind either the exact prepared or the exact reopened conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures tool_rebound_conversation_rule(prepared, reopened, current, matches)))]
+pub fn tool_rebound_conversation_matches(prepared: Option<&str>, reopened: Option<&str>, current: &str) -> bool {
+    tool_retained_conversation_matches(prepared, current) || tool_retained_conversation_matches(reopened, current)
+}

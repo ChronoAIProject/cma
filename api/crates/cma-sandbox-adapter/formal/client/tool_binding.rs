@@ -49,4 +49,18 @@ pub fn check_tool_rebind_conversation(conversation: &[u8])
     assert forall|i: int| 0 <= i < conversation@.len() implies #[trigger] conversation_byte_allowed(conversation@, i) by {}
     assert(exact && !prior); // checks tool_rebind_conversation_rule with check_tool_rebind_conversation in tool_binding_policy::tool_binding_checks_the_original_inputs
 }
+
+pub fn check_tool_retained_conversation() {
+    let same = tool_retained_conversation_matches(Some("owned"), "owned");
+    let foreign = tool_retained_conversation_matches(Some("owned"), "other");
+    let absent = tool_retained_conversation_matches(None, "owned");
+    assert(same && !foreign && !absent); // checks tool_retained_conversation_rule with check_tool_retained_conversation in tool_binding_policy::tool_conversation_matching_preserves_retained_authority
+}
+
+pub fn check_tool_rebound_conversation() {
+    let prepared = tool_rebound_conversation_matches(Some("owned"), None, "owned");
+    let reopened = tool_rebound_conversation_matches(None, Some("owned"), "owned");
+    let foreign = tool_rebound_conversation_matches(Some("owned"), Some("reopened"), "other");
+    assert(prepared && reopened && !foreign); // checks tool_rebound_conversation_rule with check_tool_rebound_conversation in tool_binding_policy::tool_conversation_matching_preserves_retained_authority
+}
 }

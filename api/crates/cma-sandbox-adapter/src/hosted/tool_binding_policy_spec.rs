@@ -57,4 +57,12 @@ pub open spec fn tool_scope_rule(bound: ToolScope<'_>, requested: ToolScope<'_>,
 pub open spec fn tool_rebind_conversation_rule(retained: Option<&str>, other: Option<&str>, conversation: Seq<u8>, valid: bool) -> bool {
     valid <==> (retained is None && other is None && conversation_valid(conversation))
 }
+
+pub open spec fn tool_retained_conversation_rule(retained: Option<&str>, current: &str, matches: bool) -> bool {
+    matches <==> (retained is Some && retained->0@ == current@)
+}
+
+pub open spec fn tool_rebound_conversation_rule(prepared: Option<&str>, reopened: Option<&str>, current: &str, matches: bool) -> bool {
+    matches <==> (tool_retained_conversation_rule(prepared, current, true) || tool_retained_conversation_rule(reopened, current, true))
+}
 }
