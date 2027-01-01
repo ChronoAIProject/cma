@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, Method};
 use axum::http::Uri;
 #[cfg(test)]
 use cma_conversation_service::relay_authentication::REQUEST_ID;
-pub(super) use cma_conversation_service::relay_authentication::{forwarded, WriteNotEntered};
+pub(super) use cma_conversation_service::relay_authentication::{forwarded, Proof, WriteNotEntered};
 #[cfg(test)]
 use ring::hmac;
 
