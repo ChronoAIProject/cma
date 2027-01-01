@@ -95,6 +95,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
     }
 
     /// Test-only entry point for the original isolated pool fixture.
+    // formal: blocked — Use the original explicit fixture budget. | Tokio semaphore and allocator | Forward the same budget and limit to the production admission path. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_budget(
         budget: Arc<Semaphore>,
@@ -104,11 +105,13 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         Self::with_budget(budget, limit, aggregate)
     }
 
+    // formal: no decision — Observe the original fixture table occupancy.
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_entries(&self) -> bool {
         !self.entries.is_empty()
     }
 
+    // formal: no decision — Borrow the original semaphore already held by the fixture table.
     #[cfg(any(test, feature = "test-support"))]
     pub fn process_pool(&self) -> &Arc<Semaphore> {
         &self.budget
