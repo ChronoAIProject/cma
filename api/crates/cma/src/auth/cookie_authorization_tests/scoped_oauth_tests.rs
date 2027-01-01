@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 
 pub(super) const RESOURCE: &str = "https://issuer.example/api/v1/proxy/s/cma";
 

@@ -1,18 +1,9 @@
 //! Retry only an exact durable proof that the ordered writer performed no IO.
 use super::*;
-use serde::{Deserialize, Serialize};
+pub use cma_sandbox_domain::command_work::DeferredCommandAttempt;
 
 pub const SOURCE_DEFERRED_FAILURE: &str = "input_authority_unavailable_before_write";
 pub const MAX_DEFERRED_ATTEMPTS: usize = 256;
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeferredCommandAttempt {
-    pub dispatch: CommandDispatch,
-    pub fingerprint: String,
-    pub failure_cursor: u64,
-    pub failed_at: String,
-    pub retry_after: String,
-}
 pub fn deferred_detail(
     envelope: &AgentCommandEnvelope,
     operation: u64,

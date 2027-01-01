@@ -265,7 +265,11 @@ mod tests {
 
     #[test]
     fn retained_target_diagnostics_name_changed_fields_without_values() {
-        let previous = layer2_core::sandbox::command_test_support::retained_agent();
+        let previous = layer2_core::sandbox::command_test_support::retained_agent(
+            "agt_a",
+            "conversation",
+            3,
+        );
         let mut next = previous.clone();
         next.title = Some("example title".into());
         next.conversation.last_seq += 1;

@@ -26,6 +26,8 @@ mod targeted_control_tests;
 mod task_audit_tests;
 pub(in crate::store) mod work_tests;
 mod worker_permit_tests;
+use cma_conversation_service::agent_command_worker::AgentCommandExecution;
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use cma_conversation_service::agent_command_service::{
     AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,

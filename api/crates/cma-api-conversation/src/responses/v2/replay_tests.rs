@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 
 #[tokio::test]
 async fn replay_ids_are_stable_and_queue_failure_is_durable_and_retrievable() {
