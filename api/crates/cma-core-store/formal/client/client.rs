@@ -1005,7 +1005,6 @@ mod agent_log_window_client;
 mod command_evidence_client;
 mod legacy_append_client;
 mod legacy_log_audit_client;
-mod legacy_proof_client;
 mod segment_schema_client;
 mod segment_work_client;
 mod log_adoption_client;
