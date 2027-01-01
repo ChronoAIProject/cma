@@ -1253,3 +1253,5 @@ mod report_trace_boundary;
 mod usage_snapshot_read_boundary;
 mod on_demand_view_boundary;
 mod report_warmer_boundary;
+#[cfg(feature = "reporting")]
+mod report_schema_boundary;

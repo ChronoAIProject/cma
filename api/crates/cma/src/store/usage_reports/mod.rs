@@ -12,6 +12,7 @@ pub(crate) use cma_usage::Progress;
 mod reads;
 mod receipt_sources;
 use cma_usage::report_retirement as retirement;
+#[path = "schema_ports.rs"]
 mod schema;
 mod views;
 mod work;

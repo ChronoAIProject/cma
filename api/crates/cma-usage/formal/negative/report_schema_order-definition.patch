@@ -1,0 +1,4 @@
+--- a/src/report_schema_rules_spec.rs
++++ b/src/report_schema_rules_spec.rs
+@@ -10,1 +9,0 @@
+-    &&& phases[5] is MetricRollups

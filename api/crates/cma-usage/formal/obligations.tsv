@@ -863,3 +863,7 @@ on_demand_view_rules::on_demand_presentation	deciding	statement	Use exact ready 
 report_warmer_rules::warm_schedule	deciding	statement	Use both original switches, interval, deadline and MongoDB control seed.	The actual warm configuration, canary scope and observed attempt.	proof	warm_schedule
 report_warmer_rules::warm_scope_plan	deciding	statement	Check the actual named Sandbox with the configured non-admin owner before materialization.	The actual warm configuration, canary scope and observed attempt.	proof	warm_scope_plan
 report_warmer_rules::warm_success	deciding	statement	Record success only on a completed and accepted attempt.	The actual warm configuration, canary scope and observed attempt.	proof	warm_success
+report_schema_rules::report_schema_order	deciding	statement	Preserve the ordered reporting collections and index families.	The live reporting catalog and MongoDB startup recorder.	proof	report_schema_order
+report_schema_rules::report_index_options	deciding	statement	Keep uniqueness and enable immediate TTL only for expiry indexes.	The live reporting catalog and MongoDB startup recorder.	proof	report_index_options
+report_schema_rules::report_sort_pair	deciding	statement	Keep the original sort, two directions and stable null ordering.	The live reporting catalog and MongoDB startup recorder.	proof	report_sort_pair
+report_schema_rules::report_control_seed	deciding	statement	Seed only an absent control with its original key and initial fields.	The live reporting catalog and MongoDB startup recorder.	proof	report_control_seed

@@ -1,0 +1,6 @@
+--- a/src/report_schema_rules.rs
++++ b/src/report_schema_rules.rs
+@@ -26,0 +27,1 @@
++        AllocationRollups,
+@@ -28,1 +28,0 @@
+-        AllocationRollups,
