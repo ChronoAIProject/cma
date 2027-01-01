@@ -7,8 +7,81 @@ use cma_service_migrations::{
     CaptureRecoveryField, CaptureWorkField,
 };
 use vstd::prelude::*;
+use cma_service_migrations::{
+    capture_grant_fields_valid, capture_keys_known, capture_recovery_field_rule,
+    capture_recovery_fields_rule, capture_recovery_fields_valid, capture_runtime_texts_valid,
+    one_answer_per_recovery_authority, CaptureKeySet,
+};
 
 verus! {
+
+pub fn check_capture_key_lists() {
+    let empty = capture_keys_known(&[], CaptureKeySet::Runtime);
+    let runtime = capture_keys_known(&["runtime_id"], CaptureKeySet::Runtime);
+    let hold = capture_keys_known(&["authority", "runtime", "work"], CaptureKeySet::Hold);
+    let authority = capture_keys_known(&["operation_id", "generation"], CaptureKeySet::Authority);
+    let bad_tail = capture_keys_known(&["runtime_id", "runtime_version", "foreign"], CaptureKeySet::Runtime);
+    let bad_head = capture_keys_known(&["foreign", "runtime", "work"], CaptureKeySet::Hold);
+    let wrong_authority = capture_keys_known(&["operation_id", "runtime"], CaptureKeySet::Authority);
+    assert(empty && runtime && hold && authority && !bad_tail && !bad_head && !wrong_authority); // checks capture_keys_known_rule with validation::check_capture_key_lists in capture_validation::tests::authority_custody
+}
+
+pub fn check_capture_runtime_texts() {
+    proof { reveal_strlit(""); reveal_strlit("runtime"); reveal_strlit("version"); }
+    let empty = capture_runtime_texts_valid(&[]);
+    let single = capture_runtime_texts_valid(&[Some("runtime")]);
+    let all = capture_runtime_texts_valid(&[Some("runtime"), Some("version")]);
+    let bad_tail = capture_runtime_texts_valid(&[Some("runtime"), Some("")]);
+    let bad_head = capture_runtime_texts_valid(&[None, Some("version")]);
+    assert(empty && single && all && !bad_tail && !bad_head); // checks capture_runtime_texts_rule with validation::check_capture_runtime_texts in capture_validation::tests::runtime_custody
+}
+
+pub fn check_capture_grant_fields() {
+    use CaptureFieldValue::*;
+    let empty = capture_grant_fields_valid::<()>(&[]);
+    let one = capture_grant_fields_valid::<()>(&[("grant", Other)]);
+    let all = capture_grant_fields_valid::<()>(&[("grant", Other), ("scope", Other), ("token_generation", Number(2))]);
+    let tail = capture_grant_fields_valid::<()>(&[("grant", Other), ("token_generation", Number(-1))]);
+    let head = capture_grant_fields_valid::<()>(&[("foreign", Other), ("grant", Other)]);
+    assert(empty && one && all && !tail && !head); // checks capture_grant_fields_rule with validation::check_capture_grant_fields in capture_validation::tests::work_custody
+}
+
+pub fn check_capture_recovery_fields() {
+    use CaptureFieldValue::*;
+    let authority = |retained: bool| -> (out: bool) ensures out == retained { retained };
+    let empty = capture_recovery_fields_valid(&[], authority);
+    let one = capture_recovery_fields_valid(&[("admitted", Document(true))], authority);
+    let all = capture_recovery_fields_valid(&[("expected_scope", Other), ("admitted", Document(true))], authority);
+    let tail = capture_recovery_fields_valid(&[("expected_scope", Other), ("admitted", Document(false))], authority);
+    let head = capture_recovery_fields_valid(&[("previous_token_generation", Number(-1)), ("admitted", Document(true))], authority);
+    assert(empty && one && all && !tail && !head); // checks capture_recovery_fields_rule with validation::check_capture_recovery_fields in capture_validation::tests::work_custody
+}
+
+proof fn capture_recovery_authority_has_one_answer<T, F: Fn(T) -> bool>(
+    fields: Seq<(&str, CaptureFieldValue<'_, T>)>, authority: F,
+    index: int, admitted: T, first: bool, second: bool,
+)
+    requires
+        one_answer_per_recovery_authority(fields, authority),
+        0 <= index < fields.len(),
+        fields[index].1 == CaptureFieldValue::Document(admitted),
+        capture_recovery_field_rule(fields[index].0, &fields[index].1, &CaptureRecoveryField::VerifyAuthority(admitted)),
+        authority.ensures((admitted,), first), authority.ensures((admitted,), second),
+    ensures first == second,
+{
+    assert(authority.ensures((admitted,), true) == !authority.ensures((admitted,), false));
+}
+
+proof fn capture_recovery_fields_valid_has_one_answer<T, F: Fn(T) -> bool>(
+    fields: &[(&str, CaptureFieldValue<'_, T>)], authority: F, first: bool, second: bool,
+)
+    requires
+        one_answer_per_recovery_authority(fields@, authority),
+        capture_recovery_fields_rule(fields@, authority, first),
+        capture_recovery_fields_rule(fields@, authority, second),
+    ensures first == second,
+{
+}
 
 pub fn capture_timestamp_has_exact_width_and_separators() {
     let allowed = capture_timestamp_byte(17, 53);

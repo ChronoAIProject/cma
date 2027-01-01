@@ -16,6 +16,7 @@ mod lifecycle;
 mod inventory_budget;
 mod query_validation;
 mod statement_validation;
+mod measured_claims_client;
 
 use cma_usage::*;
 use vstd::prelude::*;

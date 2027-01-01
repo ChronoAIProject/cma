@@ -129,6 +129,21 @@ pub fn check_source_commit_attempt_plan() {
     assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && terminal == DocumentError::Unavailable); // checks source_commit_attempt_plan_result with mongo_write_client::check_source_commit_attempt_plan in mongo_document_write_boundaries
 }
 
+pub fn check_document_attempt_schedule() {
+    let deletion = deletion_attempt_plan().attempts();
+    let grant = grant_attempt_plan().attempts();
+    let source_commit = source_commit_attempt_plan().attempts();
+    let ghost expected = seq![0u32, 1u32, 2u32, 3u32, 4u32];
+    assert(deletion@ == expected && grant@ == expected && source_commit@ == expected); // checks document_attempt_schedule with mongo_write_client::check_document_attempt_schedule in mongo_document_write_boundaries
+}
+
+pub fn check_document_attempt_exhaustion() {
+    let deletion = deletion_attempt_plan().exhausted();
+    let grant = grant_attempt_plan().exhausted();
+    let source_commit = source_commit_attempt_plan().exhausted();
+    assert(deletion == DocumentError::Unavailable && grant == DocumentError::Conflict && source_commit == DocumentError::Unavailable); // checks document_attempt_exhaustion with mongo_write_client::check_document_attempt_exhaustion in mongo_document_write_boundaries
+}
+
 pub fn check_deletion_owner_fence(owner: &str, observed: i64) {
     let plan = deletion_attempt_plan();
     let fence = plan.deletion_owner_fence(owner, observed);
@@ -191,6 +206,37 @@ fn replace_permit() -> (permit: DeletionReplacement<'static>) {
 
 fn insert_permit() -> (permit: DeletionObligation) {
     deletion_after_replacement(replace_permit(), 1).unwrap()
+}
+
+pub fn check_deletion_lookup_selection(document: &str, owner: &str, revision: u64)
+    requires revision <= i64::MAX as u64,
+{
+    let lookup = deletion_after_owner(1, document, owner, revision).unwrap();
+    let selected = lookup.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision as i64); // checks deletion_lookup_selection with mongo_write_client::check_deletion_lookup_selection in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_replacement_selection(document: &str, owner: &str, revision: u64)
+    requires revision <= i64::MAX as u64,
+{
+    let lookup = deletion_after_owner(1, document, owner, revision).unwrap();
+    let (replacement, _) = deletion_after_lookup(lookup, Some(23u64)).unwrap();
+    let selected = replacement.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision as i64); // checks deletion_replacement_selection with mongo_write_client::check_deletion_replacement_selection in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_written() {
+    let absent = deletion_after_lookup::<u64>(read_permit(), None).unwrap_err().applied();
+    let missed = deletion_after_replacement(replace_permit(), 0).unwrap_err().applied();
+    let inserted = deletion_after_insert::<u64>(insert_permit(), Ok(())).unwrap().applied();
+    assert(!absent && !missed && inserted); // checks deletion_written with mongo_write_client::check_deletion_written in mongo_document_write_boundaries
+}
+
+pub fn check_grant_replacement_selection(document: &str, owner: &str, revision: i64) {
+    let plan = document_cas(document, owner, revision);
+    let replacement = grant_recipient_write(plan, false).unwrap();
+    let selected = replacement.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision); // checks grant_replacement_selection with mongo_write_client::check_grant_replacement_selection in mongo_document_write_boundaries
 }
 
 pub fn check_deletion_after_lookup(lookup: DeletionLookup<'_>, live: Option<u64>) {

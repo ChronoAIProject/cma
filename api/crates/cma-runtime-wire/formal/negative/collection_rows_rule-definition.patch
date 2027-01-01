@@ -1,0 +1,6 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -38,2 +38,2 @@
+-        && forall |i: int| 0 <= i < authority@.len()
++        && forall |i: int| 0 <= i < authority@.len() && i + 1 == authority@.len()
+             ==> #[trigger] collection_row_matches(authority, evidence, groups, check, i))

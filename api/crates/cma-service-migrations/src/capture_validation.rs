@@ -85,6 +85,7 @@ pub fn valid_capture_runtime_field(key: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum CaptureFieldValue<'a, T> {
     Null,
     Text(&'a str),
@@ -244,6 +245,115 @@ pub fn valid_capture_authority_key(key: &str) -> bool {
         || key == "requested_at"
         || key == "writer_resume_generation"
         || key == "writer_resume_token"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CaptureKeySet {
+    Runtime,
+    Hold,
+    Authority,
+}
+
+// Rule — Every original field must belong to its own capture record schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_keys_known_rule(keys@, schema)))]
+pub fn capture_keys_known(keys: &[&str], schema: CaptureKeySet) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keys.len(),
+            forall |i: int| 0 <= i < index ==> capture_key_in_schema(#[trigger] keys@[i], schema),
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        let key = keys[index];
+        let known = match schema {
+            CaptureKeySet::Runtime => valid_capture_runtime_field(key),
+            CaptureKeySet::Hold => valid_capture_hold_key(key),
+            CaptureKeySet::Authority => valid_capture_authority_key(key),
+        };
+        if !known {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!capture_key_in_schema(keys@[index as int], schema));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Every projected runtime identity field must contain nonempty trimmed text.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_runtime_texts_rule(fields@)))]
+pub fn capture_runtime_texts_valid(fields: &[Option<&str>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index ==> capture_text_rule(#[trigger] fields@[i], true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        if !capture_nonempty_text(fields[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Validate every projected field of the retained retirement grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_grant_fields_rule(fields@)))]
+pub fn capture_grant_fields_valid<T: Copy>(fields: &[(&str, CaptureFieldValue<'_, T>)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index
+                ==> capture_grant_field_rule((#[trigger] fields@[i]).0, &fields@[i].1, true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (key, value) = fields[index];
+        if !valid_capture_grant_field(key, value) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Each recovery field must be accepted or contain an admitted authority which passes validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires one_answer_per_recovery_authority(fields@, authority),
+    ensures capture_recovery_fields_rule(fields@, authority, accepted),
+))]
+pub fn capture_recovery_fields_valid<T: Copy>(
+    fields: &[(&str, CaptureFieldValue<'_, T>)],
+    authority: impl Fn(T) -> bool,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            one_answer_per_recovery_authority(fields@, authority),
+            forall |i: int| 0 <= i < index ==> capture_recovery_field_accepted(#[trigger] fields@[i], authority),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (key, value) = fields[index];
+        let valid = match plan_capture_recovery_field(key, value) {
+            CaptureRecoveryField::Accept => true,
+            CaptureRecoveryField::VerifyAuthority(admitted) => authority(admitted),
+            CaptureRecoveryField::Refuse => false,
+        };
+        if !valid {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!capture_recovery_field_accepted(fields@[index as int], authority));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_scope_rule(scope, timestamp, result)))]

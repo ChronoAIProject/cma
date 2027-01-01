@@ -17,12 +17,12 @@ use crate::capture_rules::{
 use crate::{database_error, Result};
 
 use crate::capture_validation::{
-    capture_nonempty_text, capture_retirement_array_budget, capture_runtime_generation,
-    capture_timestamp_shape, plan_capture_boot, plan_capture_recovery_field,
-    plan_capture_work_field, valid_capture_authority_key, valid_capture_execution,
-    valid_capture_grant_field, valid_capture_hold_key, valid_capture_retirement_grant,
-    valid_capture_retirement_scope, valid_capture_runtime_field, CaptureBoot, CaptureBootPlan,
-    CaptureFieldValue, CaptureRecoveryField, CaptureWorkField,
+    capture_grant_fields_valid, capture_keys_known, capture_nonempty_text,
+    capture_recovery_fields_valid, capture_retirement_array_budget, capture_runtime_generation,
+    capture_runtime_texts_valid, capture_timestamp_shape, plan_capture_boot,
+    plan_capture_work_field, valid_capture_execution, valid_capture_retirement_grant,
+    valid_capture_retirement_scope, CaptureBoot, CaptureBootPlan, CaptureFieldValue, CaptureKeySet,
+    CaptureWorkField,
 };
 
 use super::convergence::{int, optional_document, required_string, SANDBOXES};
@@ -195,6 +195,7 @@ fn valid_timestamp(row: &Document, key: &str) -> bool {
     })
 }
 
+// formal: core — Validate both runtime identity fields and every retained key. | BSON and timestamp decoding | Supply the original decoded fields to the capture rules. | capture_validation::capture_keys_known
 fn validate_runtime(runtime: &Document) -> Result<()> {
     let generation = match runtime.get("provision_generation") {
         None | Some(Bson::Null) => None,
@@ -210,14 +211,17 @@ fn validate_runtime(runtime: &Document) -> Result<()> {
         CaptureBootPlan::Check(text) => crate::release::is_lower_hex(text.as_bytes(), 32),
         CaptureBootPlan::Refuse => false,
     };
-    let has_runtime_identity = ["runtime_id", "runtime_version"]
-        .into_iter()
-        .all(|key| capture_nonempty_text(runtime.get_str(key).ok().map(str::trim)));
+    let identity =
+        ["runtime_id", "runtime_version"].map(|key| runtime.get_str(key).ok().map(str::trim));
+    let has_runtime_identity = capture_runtime_texts_valid(&identity);
     if !has_runtime_identity
         || !valid_timestamp(runtime, "bound_at")
         || !capture_runtime_generation(generation)
         || !valid_boot_id
-        || !runtime.keys().all(|key| valid_capture_runtime_field(key))
+        || !capture_keys_known(
+            &runtime.keys().map(String::as_str).collect::<Vec<_>>(),
+            CaptureKeySet::Runtime,
+        )
     {
         return Err(INVALID_HOLD);
     }
@@ -262,29 +266,32 @@ fn valid_work_field(key: &str, value: &Bson) -> bool {
     }
 }
 
-// formal: core — Check the typed recovery scope and classify each stored evidence field. | capture_validation::valid_capture_retirement_scope
+// formal: core — Check the typed recovery scope and classify every stored evidence field. | capture_validation::capture_recovery_fields_valid
 fn valid_retirement_recovery(recovery: &Document) -> bool {
     valid_capture_retirement_scope(
         capture_bytes(recovery, "expected_scope").as_deref(),
         int(recovery, "newer_than_ms").ok(),
-    ) && recovery.iter().all(|(key, value)| {
-        match plan_capture_recovery_field(key, capture_field_value(value)) {
-            CaptureRecoveryField::Accept => true,
-            CaptureRecoveryField::VerifyAuthority(admitted) => valid_retirement_authority(admitted),
-            CaptureRecoveryField::Refuse => false,
-        }
-    })
+    ) && capture_recovery_fields_valid(
+        &recovery
+            .iter()
+            .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+            .collect::<Vec<_>>(),
+        valid_retirement_authority,
+    )
 }
 
-// formal: core — Validate the grant, scope, timestamp and the allowed authority fields. | capture_validation::valid_capture_retirement_grant
+// formal: core — Validate the grant, scope, timestamp and all retained authority fields. | capture_validation::capture_grant_fields_valid
 fn valid_retirement_authority(admitted: &Document) -> bool {
     valid_capture_retirement_grant(
         capture_bytes(admitted, "grant").as_deref(),
         capture_bytes(admitted, "scope").as_deref(),
         int(admitted, "granted_at_ms").ok(),
-    ) && admitted
-        .iter()
-        .all(|(key, value)| valid_capture_grant_field(key, capture_field_value(value)))
+    ) && capture_grant_fields_valid(
+        &admitted
+            .iter()
+            .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+            .collect::<Vec<_>>(),
+    )
 }
 
 // formal: no decision — Project a driver's tagged value into its corresponding field observation.
@@ -316,8 +323,12 @@ fn capture_bytes(row: &Document, key: &str) -> Option<Vec<Option<i64>>> {
         })
 }
 
+// formal: core — Guard the release token with the original retained key lists and authority evidence. | BSON, timestamps and token encoding | Pass every original hold and authority key to the list check. | capture_validation::capture_keys_known
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
-    if !hold.keys().all(|key| valid_capture_hold_key(key)) {
+    if !capture_keys_known(
+        &hold.keys().map(String::as_str).collect::<Vec<_>>(),
+        CaptureKeySet::Hold,
+    ) {
         return Err(INVALID_HOLD);
     }
     let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
@@ -326,7 +337,10 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
     if !valid_release_authority_generation(generation, int(lifecycle, "next_authority").ok())
         || operation_id != format!("sandbox-lifecycle-v1:{id}:{generation}")
         || !valid_timestamp(authority, "requested_at")
-        || !authority.keys().all(|key| valid_capture_authority_key(key))
+        || !capture_keys_known(
+            &authority.keys().map(String::as_str).collect::<Vec<_>>(),
+            CaptureKeySet::Authority,
+        )
     {
         return Err(INVALID_HOLD);
     }

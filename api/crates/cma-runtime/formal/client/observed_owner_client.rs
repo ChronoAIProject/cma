@@ -50,6 +50,39 @@ pub fn check_observed_supersession(announcement: Option<ObservedOwner<'_>>, owne
     assert(!live && retired && !absent);
 }
 
+pub fn check_observed_session_list_supersession(total: usize, prefix: &[bool], sample: bool)
+    requires
+        prefix@.len() < total,
+        forall |i: int| 0 <= i < prefix@.len() ==> !#[trigger] prefix@[i],
+{
+    let position = prefix.len();
+    let result = observed_session_step(total, Some((position, sample)));
+    let ghost observed = prefix@.push(sample);
+    assert(observed[position as int] == sample);
+    assert forall |i: int| 0 <= i < position implies !#[trigger] observed[i] by {
+        assert(observed[i] == prefix@[i]);
+    }
+    let ghost superseded = exists |i: int| 0 <= i < observed.len() && #[trigger] observed[i];
+    assert((result is Superseded) == superseded); // checks observed_session_list_supersession with observed_owner_client::check_observed_session_list_supersession in observed_owner::every_observed_session_can_refuse_the_effect
+    assert((result is Clear) == (!superseded && observed.len() == total));
+    assert((result is Read) == (!superseded && observed.len() < total));
+    if let SessionScan::Read(index) = result {
+        assert(index as int == observed.len() as int);
+    }
+}
+
+pub fn observed_session_scan_examples() {
+    let empty = observed_session_step(0, None);
+    let start = observed_session_step(3, None);
+    let first = observed_session_step(3, Some((0, true)));
+    let middle = observed_session_step(3, Some((1, false)));
+    let last = observed_session_step(3, Some((2, true)));
+    let clear = observed_session_step(3, Some((2, false)));
+    assert(empty is Clear && matches!(start, SessionScan::Read(0)));
+    assert(first is Superseded && matches!(middle, SessionScan::Read(2)));
+    assert(last is Superseded && clear is Clear);
+}
+
 pub fn check_observed_announcement(current: ObservedOwner<'_>, incoming: ObservedOwner<'_>, previous: bool, revoked: bool) {
     let advanced = observed_owner_advances(Some(current), incoming, previous, revoked);
     assert(advanced && current.epoch == incoming.epoch ==> revoked && !previous && current.member@ == incoming.member@); // checks observed_owner_announcement_rule with observed_owner_client::check_observed_announcement in observed_owner::full_owner_announcement_keeps_only_exact_same_epoch_revocation

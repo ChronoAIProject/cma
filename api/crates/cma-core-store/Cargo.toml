@@ -5731,6 +5731,7 @@ items = [
     "work_schema::checkpoint_capture::rules::checkpoint_number_from_signed",
     "work_schema::checkpoint_capture::rules::checkpoint_resume_generation",
     "work_schema::checkpoint_capture::rules::historical_checkpoint_key",
+    "work_schema::checkpoint_capture::rules::historical_checkpoint_keys",
     "work_schema::checkpoint_capture::rules::retained_checkpoint_generation",
 ]
 

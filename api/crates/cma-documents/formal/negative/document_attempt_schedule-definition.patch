@@ -1,0 +1,11 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -114,7 +114,7 @@
+ }
+
+ pub closed spec fn document_attempt_schedule<Operation>(plan: &DocumentAttemptPlan<Operation>) -> [u32; 5] {
+-    plan.attempts
++    [0; 5]
+ }
+
+ pub closed spec fn document_attempt_exhaustion<Operation>(plan: &DocumentAttemptPlan<Operation>) -> DocumentError {

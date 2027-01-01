@@ -229,8 +229,8 @@ fn require_no_acl(descriptor: &File) -> Result<()> {
     require_absence(size, errno)
 }
 
-// formal: blocked — Map the checked Linux libc ENODATA result into RuntimeError. | acl_absence_contract
 #[cfg(target_os = "linux")]
+// formal: blocked — Map the checked Linux libc ENODATA result into RuntimeError. | acl_absence_contract
 fn require_absence(size: isize, errno: Option<i32>) -> Result<()> {
     if enforcement::acl_absent(size, errno, libc::ENODATA) {
         Ok(())

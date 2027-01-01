@@ -20,6 +20,24 @@ use layer2_core::{
 #[path = "boundary/attachment_authority.rs"]
 mod attachment_authority;
 
+#[test]
+fn artifact_store_failure_preserves_resource_access_error() {
+    use cma_documents::agent_artifacts::ArtifactStoreFailure as Source;
+    use layer2_core::resource_access::ResourceAccessStoreError as Target;
+
+    for (failure, expected) in [
+        (Source::NotFound, Target::NotFound),
+        (Source::Conflict, Target::Conflict),
+        (Source::Corrupt, Target::Corrupt),
+        (Source::Unavailable, Target::Unavailable),
+        (Source::Capacity, Target::Capacity),
+        (Source::Invalid, Target::Invalid),
+        (Source::IdempotencyConflict, Target::IdempotencyConflict),
+    ] {
+        assert_eq!(Target::from(failure), expected);
+    }
+}
+
 struct DeletingAccount;
 
 #[async_trait::async_trait]

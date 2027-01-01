@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -166,1 +166,1 @@
+-        result == archive_role_prefix(roots, roots.len())
++        result == archive_role_prefix(roots, if roots.len() > 3 { 3nat } else { roots.len() })

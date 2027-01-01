@@ -259,3 +259,15 @@ fn collection_entry_points_reject_invalid_in_process_binding_mutations() {
         assert!(!invalid_authority.validate_for(&accepted), "case {case}");
     }
 }
+
+#[test]
+fn collection_checks_keep_refusal_order() {
+    assert!(!collection_checks_pass(
+        false,
+        || panic!("row check reached"),
+        || panic!("encoding reached"),
+    ));
+    assert!(!collection_checks_pass(true, || false, || panic!("encoding reached")));
+    assert!(!collection_checks_pass(true, || true, || false));
+    assert!(collection_checks_pass(true, || true, || true));
+}

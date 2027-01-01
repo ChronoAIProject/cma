@@ -1,0 +1,11 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -102,7 +102,7 @@
+ }
+
+ pub closed spec fn deletion_written(stage: DeletionWrite) -> bool {
+-    stage.0
++    false
+ }
+
+ pub closed spec fn deletion_lookup_selection<'a>(stage: DeletionLookup<'a>) -> DocumentCas<'a> {

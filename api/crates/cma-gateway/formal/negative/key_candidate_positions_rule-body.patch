@@ -1,0 +1,9 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -171,3 +171,6 @@
+     while index < keys.len() {
++        if !retained.is_empty() {
++            return retained;
++        }
+         if key_list_candidate(keys[index].0, bot, generation, keys[index].1) {
+             retained.push(index);

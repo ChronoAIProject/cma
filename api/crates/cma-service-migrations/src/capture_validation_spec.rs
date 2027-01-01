@@ -91,6 +91,61 @@ pub open spec fn capture_authority_key_rule(key: &str, result: bool) -> bool {
         "writer_resume_generation"@, "writer_resume_token"@].contains(key@)
 }
 
+pub open spec fn capture_key_in_schema(key: &str, schema: CaptureKeySet) -> bool {
+    match schema {
+        CaptureKeySet::Runtime => capture_runtime_field_rule(key, true),
+        CaptureKeySet::Hold => capture_hold_key_rule(key, true),
+        CaptureKeySet::Authority => capture_authority_key_rule(key, true),
+    }
+}
+
+pub open spec fn capture_keys_known_rule(keys: Seq<&str>, schema: CaptureKeySet) -> bool {
+    forall |i: int| 0 <= i < keys.len() ==> capture_key_in_schema(#[trigger] keys[i], schema)
+}
+
+pub open spec fn capture_runtime_texts_rule(fields: Seq<Option<&str>>) -> bool {
+    forall |i: int| 0 <= i < fields.len() ==> capture_text_rule(#[trigger] fields[i], true)
+}
+
+pub open spec fn capture_grant_fields_rule<T>(fields: Seq<(&str, CaptureFieldValue<'_, T>)>) -> bool {
+    forall |i: int| 0 <= i < fields.len()
+        ==> capture_grant_field_rule((#[trigger] fields[i]).0, &fields[i].1, true)
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_recovery_field_accepted<T, F: Fn(T) -> bool>(
+    field: (&str, CaptureFieldValue<'_, T>), authority: F,
+) -> bool {
+    ||| capture_recovery_field_rule(field.0, &field.1, &CaptureRecoveryField::Accept)
+    ||| (field.1 matches CaptureFieldValue::Document(value)
+        && capture_recovery_field_rule(field.0, &field.1, &CaptureRecoveryField::VerifyAuthority(value))
+        && authority.ensures((value,), true))
+}
+
+#[verifier::prophetic]
+pub open spec fn one_answer_per_recovery_authority<T, F: Fn(T) -> bool>(
+    fields: Seq<(&str, CaptureFieldValue<'_, T>)>, authority: F,
+) -> bool {
+    forall |i: int| 0 <= i < fields.len() ==> {
+        let field = #[trigger] fields[i];
+        if let CaptureFieldValue::Document(value) = field.1 {
+            capture_recovery_field_rule(field.0, &field.1, &CaptureRecoveryField::VerifyAuthority(value))
+                ==> authority.requires((value,))
+                    && (authority.ensures((value,), true) <==> !authority.ensures((value,), false))
+        } else {
+            true
+        }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_recovery_fields_rule<T, F: Fn(T) -> bool>(
+    fields: Seq<(&str, CaptureFieldValue<'_, T>)>, authority: F, accepted: bool,
+) -> bool {
+    accepted == (forall |i: int| 0 <= i < fields.len()
+        ==> capture_recovery_field_accepted(#[trigger] fields[i], authority))
+}
+
 }
 
 verus! {

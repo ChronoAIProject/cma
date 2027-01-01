@@ -274,6 +274,41 @@ mod tests {
                 ))
             ));
         }
+        let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id.as_str());
+        sandbox.lifecycle.home = Some(Box::new(home.clone()));
+        let mut failed = parent.clone();
+        failed.insert("status", "failed");
+        let payload = |dispatch| {
+            doc! {
+                "targets": mongodb::bson::serialize_to_bson(&[
+                    HomeReleaseTarget::Dispatched(Box::new(dispatch)),
+                ]).unwrap(),
+            }
+        };
+        let unrelated = payload(DispatchedHome {
+            operation_id: "create-other".into(),
+            ..target.clone()
+        });
+        let mut historical = HistoricalObligations::default();
+
+        assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
+        historical.homes.push(unrelated);
+        assert!(historical.unpaid_homes(&sandbox, None, &failed).is_err());
+        assert_eq!(
+            historical.unpaid_homes(&sandbox, None, &parent).unwrap(),
+            vec![HomeReleaseTarget::Dispatched(Box::new(target.clone()))],
+        );
+        historical.homes.push(payload(target));
+        for _ in 0..2 {
+            for row in [&failed, &parent] {
+                assert!(historical
+                    .unpaid_homes(&sandbox, None, row)
+                    .unwrap()
+                    .is_empty());
+            }
+            historical.homes.reverse();
+        }
+
         parent.insert("runtime_generation", 2_i64);
         assert!(dispatched_home(&parent, &home).is_err());
     }

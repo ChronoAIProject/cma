@@ -3,7 +3,9 @@
 //! These decisions are necessary checks inside the writer's existing transaction;
 //! a read followed by an unguarded write does not implement this contract.
 
-use layer3_adapter::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
+use layer3_adapter::runtime_ledger_maintenance::{
+    ledger_receipt_digests_valid, valid_sha256, LedgerBindingV1,
+};
 use serde::{Deserialize, Serialize};
 
 pub const LEDGER_MAINTENANCE_FORMAT: &str = "ledger-maintenance-v1";
@@ -66,20 +68,18 @@ pub struct LedgerMaintenanceRecordV1 {
 }
 
 impl LedgerMaintenanceRecordV1 {
+    // formal: core — Require every present ledger maintenance receipt to have a canonical digest. | cma_runtime_wire::runtime_ledger_maintenance::ledger_receipt_digests_valid
     pub fn validate(&self) -> Result<(), LedgerMaintenanceRefusal> {
         use LedgerMaintenancePhaseV1::*;
         if self.format != LEDGER_MAINTENANCE_FORMAT
             || self.binding.validate().is_err()
             || !valid_sha256(&self.plan_sha256)
             || self.record_revision == 0
-            || [
-                &self.authority_receipt_sha256,
-                &self.backup_receipt_sha256,
-                &self.release_receipt_sha256,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|hash| !valid_sha256(hash))
+            || !ledger_receipt_digests_valid(&[
+                self.authority_receipt_sha256.as_deref(),
+                self.backup_receipt_sha256.as_deref(),
+                self.release_receipt_sha256.as_deref(),
+            ])
             || (matches!(
                 self.phase,
                 Excluded | BackedUp | Applying | HeldVerified | Released | RestoreHeld

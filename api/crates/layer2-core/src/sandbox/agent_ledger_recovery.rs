@@ -2,7 +2,9 @@
 //! No plan changes a lifecycle, replays input, or grants permission to remove a home.
 
 use crate::ids::{AgentId, SandboxId};
-use layer3_adapter::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
+use layer3_adapter::runtime_ledger_maintenance::{
+    ledger_receipt_digests_valid, valid_sha256, LedgerBindingV1,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -68,6 +70,7 @@ pub enum LedgerRecoveryRefusal {
 }
 
 impl LedgerRecoveryPlanV1 {
+    // formal: core — Require all retained recovery digests. | cma_runtime_wire::runtime_ledger_maintenance::ledger_receipt_digests_valid
     pub fn validate(&self) -> Result<(), LedgerRecoveryRefusal> {
         if self.format != LEDGER_RECOVERY_PLAN_FORMAT
             || !identity(&self.operation_id)
@@ -75,16 +78,14 @@ impl LedgerRecoveryPlanV1 {
             || !identity(self.source_agent_id.as_str())
             || self.source_agent_revision == 0
             || self.source_command_lane_revision == 0
-            || [
-                &self.failure_evidence_sha256,
-                &self.attempt_evidence_sha256,
-                &self.backup_sha256,
-                &self.salvage_sha256,
-                &self.source_revisions_sha256,
-                &self.consent_receipt_sha256,
-            ]
-            .into_iter()
-            .any(|hash| !valid_sha256(hash))
+            || !ledger_receipt_digests_valid(&[
+                Some(self.failure_evidence_sha256.as_str()),
+                Some(self.attempt_evidence_sha256.as_str()),
+                Some(self.backup_sha256.as_str()),
+                Some(self.salvage_sha256.as_str()),
+                Some(self.source_revisions_sha256.as_str()),
+                Some(self.consent_receipt_sha256.as_str()),
+            ])
         {
             return Err(LedgerRecoveryRefusal::InvalidEvidence);
         }

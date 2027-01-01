@@ -1,0 +1,10 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -362,6 +362,6 @@
+ impl<'a> DeletionLookup<'a> {
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deletion_lookup_selection(*self)))]
+     pub fn selector(&self) -> DocumentCas<'a> {
+-        self.0
++        DocumentCas { expected_revision: 0, ..self.0 }
+     }
+ }

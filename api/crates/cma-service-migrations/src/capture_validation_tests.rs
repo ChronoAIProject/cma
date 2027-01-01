@@ -11,6 +11,13 @@ fn timestamp_custody() {
 
 #[test]
 fn runtime_custody() {
+    assert!(capture_runtime_texts_valid(&[]));
+    assert!(capture_runtime_texts_valid(&[
+        Some("runtime"),
+        Some("version")
+    ]));
+    assert!(!capture_runtime_texts_valid(&[Some("runtime"), Some("")]));
+    assert!(!capture_runtime_texts_valid(&[None, Some("version")]));
     assert!(capture_nonempty_text(Some("retained-runtime")));
     assert!(!capture_nonempty_text(Some("")));
     assert!(!capture_nonempty_text(None));
@@ -39,6 +46,34 @@ fn runtime_custody() {
 
 #[test]
 fn work_custody() {
+    use CaptureFieldValue::*;
+    assert!(capture_grant_fields_valid::<()>(&[
+        ("grant", Other),
+        ("scope", Other)
+    ]));
+    assert!(!capture_grant_fields_valid::<()>(&[
+        ("grant", Other),
+        ("token_generation", Number(-1))
+    ]));
+    assert!(!capture_grant_fields_valid::<()>(&[
+        ("foreign", Other),
+        ("grant", Other)
+    ]));
+    assert!(capture_recovery_fields_valid(
+        &[("expected_scope", Other), ("admitted", Document(true))],
+        |value| value,
+    ));
+    assert!(!capture_recovery_fields_valid(
+        &[("expected_scope", Other), ("admitted", Document(false))],
+        |value| value,
+    ));
+    assert!(!capture_recovery_fields_valid(
+        &[
+            ("previous_token_generation", Number(-1)),
+            ("admitted", Document(true))
+        ],
+        |value| value,
+    ));
     assert!(matches!(
         plan_capture_work_field("execution", CaptureFieldValue::Document(11)),
         CaptureWorkField::Execution(11)
@@ -92,6 +127,26 @@ fn work_custody() {
 
 #[test]
 fn authority_custody() {
+    assert!(capture_keys_known(
+        &["operation_id", "generation"],
+        CaptureKeySet::Authority
+    ));
+    assert!(!capture_keys_known(
+        &["operation_id", "runtime"],
+        CaptureKeySet::Authority
+    ));
+    assert!(capture_keys_known(
+        &["authority", "work"],
+        CaptureKeySet::Hold
+    ));
+    assert!(!capture_keys_known(
+        &["foreign", "work"],
+        CaptureKeySet::Hold
+    ));
+    assert!(!capture_keys_known(
+        &["runtime_id", "new_field"],
+        CaptureKeySet::Runtime
+    ));
     assert!(capture_byte_array(&[Some(0), Some(255)], 2));
     assert!(!capture_byte_array(&[Some(0), Some(255)], 1));
     assert!(!capture_byte_array(&[Some(256)], 1));
