@@ -5315,3 +5315,31 @@ items = [
     "nyxid_wire::cursor",
     "nyxid_wire::receipt",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode and bind the original raw BSON allocation event envelope."
+items = [
+    "raw_allocation_event",
+    "raw_allocation_event::RawAllocationError",
+    "raw_allocation_event::read",
+    "raw_allocation_rules",
+    "raw_allocation_rules::AllocationEventIdentity",
+    "raw_allocation_rules::AllocationEventIdentity::ended_at",
+    "raw_allocation_rules::AllocationEventIdentity::id",
+    "raw_allocation_rules::AllocationEventIdentity::owner",
+    "raw_allocation_rules::AllocationEventIdentity::revision",
+    "raw_allocation_rules::AllocationEventIdentity::sandbox",
+    "raw_allocation_rules::AllocationEventIdentity::started_at",
+    "raw_allocation_rules::RawAllocationIdentity",
+    "raw_allocation_rules::RawAllocationIdentity::ended_at",
+    "raw_allocation_rules::RawAllocationIdentity::id",
+    "raw_allocation_rules::RawAllocationIdentity::owner",
+    "raw_allocation_rules::RawAllocationIdentity::revision",
+    "raw_allocation_rules::RawAllocationIdentity::sandbox",
+    "raw_allocation_rules::RawAllocationIdentity::started_at",
+    "raw_allocation_rules::raw_allocation_field",
+    "raw_allocation_rules::raw_allocation_identity",
+    "raw_allocation_rules::raw_allocation_insert",
+    "raw_allocation_rules::raw_allocation_schema",
+]

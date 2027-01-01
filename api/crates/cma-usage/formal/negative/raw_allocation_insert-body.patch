@@ -1,0 +1,5 @@
+--- a/src/raw_allocation_rules.rs
++++ b/src/raw_allocation_rules.rs
+@@ -100,1 +100,1 @@
+-    if previous.is_some() {
++    if previous.is_none() {

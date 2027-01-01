@@ -23,6 +23,7 @@ mod batch;
 pub(crate) mod billing;
 pub(in crate::store) mod checkpoint;
 pub(in crate::store) mod interval_index;
+#[path = "sandbox_usage/raw_event_ports.rs"]
 pub(in crate::store) mod raw_event;
 mod reads;
 pub(super) mod save;

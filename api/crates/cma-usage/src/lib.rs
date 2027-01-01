@@ -13,6 +13,7 @@ pub mod allocated_projection_rules;
 pub mod allocated_stream_rules;
 pub mod allocated_transport_rules;
 pub mod nyxid_cursor_page_rules;
+pub mod raw_allocation_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
@@ -204,6 +205,8 @@ pub mod allocated_stream_records;
 pub mod allocated_transport;
 #[cfg(feature = "reporting")]
 pub mod nyxid_wire;
+#[cfg(feature = "reporting")]
+pub mod raw_allocation_event;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

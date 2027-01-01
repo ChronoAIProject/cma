@@ -1,0 +1,5 @@
+--- a/src/raw_allocation_rules_spec.rs
++++ b/src/raw_allocation_rules_spec.rs
+@@ -36,1 +36,1 @@
+-    accepted == (version == Some(expected))
++    accepted ==> (version == Some(expected))
