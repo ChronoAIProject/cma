@@ -1727,3 +1727,5 @@ mod connection_batch_client;
 mod connection_demand_client;
 
 mod capacity_reconnect_visit_client;
+
+mod connection_visit_client;

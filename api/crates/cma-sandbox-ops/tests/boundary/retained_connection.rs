@@ -1245,3 +1245,29 @@ fn capacity_reconnect_binds_the_candidate_revision() {
         assert_eq!(capacity_reconnect_visit(reply, 7), visit);
     }
 }
+
+#[test]
+fn connection_visit_settlement_preserves_the_original_store_error() {
+    use cma_sandbox_ops::agent_worker::reconcile::page::settle_connection_visit;
+    use layer2_core::{sandbox::store::SandboxStoreError, AgentId};
+
+    let agent = AgentId("original-agent".into());
+    let completed = settle_connection_visit(&agent, false, true, Ok(())).unwrap();
+    assert_eq!(completed.cursor, Some("original-agent"));
+    assert!(!completed.warn);
+    assert!(!completed.resume_in_order);
+    let corrupt = settle_connection_visit(
+        &agent, false, true, Err(SandboxStoreError::Corrupt("stored evidence".into())),
+    ).unwrap();
+    assert_eq!(corrupt.cursor, Some("original-agent"));
+    assert!(corrupt.warn);
+    let promoted = settle_connection_visit(&agent, true, true, Ok(())).unwrap();
+    assert!(promoted.cursor.is_none());
+    assert!(promoted.resume_in_order);
+    assert!(matches!(
+        settle_connection_visit(
+            &agent, false, true, Err(SandboxStoreError::Unavailable("original failure".into())),
+        ),
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "original failure"
+    ));
+}

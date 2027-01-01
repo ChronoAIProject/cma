@@ -62,3 +62,26 @@ fn qualify_connection_page(
     }
     Ok(page)
 }
+
+/// Apply the exact Store disposition to the original visit.
+// formal: blocked — Project the Store variant and record corrupt evidence at the original visit. | SandboxStoreError and diagnostics | connection_visit_progress | retained_connection::connection_visit_settlement_preserves_the_original_store_error
+pub fn settle_connection_visit(
+    agent: &AgentId,
+    promoted: bool,
+    resumable: bool,
+    result: Result<(), SandboxStoreError>,
+) -> Result<crate::agent_worker::connection_visit_rules::ConnectionVisitProgress<'_>, SandboxStoreError> {
+    use crate::agent_worker::connection_visit_rules::{
+        connection_visit_progress, ConnectionVisitObservation,
+    };
+    let observation = match result {
+        Ok(()) => ConnectionVisitObservation::Completed,
+        Err(SandboxStoreError::Corrupt(_)) => ConnectionVisitObservation::Corrupt,
+        Err(error) => ConnectionVisitObservation::Refused(error),
+    };
+    let progress = connection_visit_progress(observation, agent.as_str(), promoted, resumable)?;
+    if progress.warn {
+        tracing::warn!(agent_id = %agent, "Stored Agent attachment evidence is corrupt");
+    }
+    Ok(progress)
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_visit_rules_spec.rs
++++ b/src/agent_worker/connection_visit_rules_spec.rs
+@@ -11,3 +11,3 @@
+             Ok(progress) => {
+-                &&& progress.warn == (observation is Corrupt)
++                &&& !(observation is Corrupt) ==> !progress.warn
+                 &&& progress.resume_in_order == promoted

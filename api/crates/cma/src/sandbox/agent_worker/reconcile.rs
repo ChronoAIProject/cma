@@ -24,10 +24,10 @@ use cma_sandbox_ops::agent_worker::{
     connection_batch_rules::{connection_visit_batch, CONNECTION_SLICE_PAGE_SIZE},
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_sweep_rules::{
-        connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
+        connection_slice_should_yield, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
-    reconcile::{maintenance, ownership::{acquire_connection_owner, defer_connection_ownership}, page::read_connection_page, visits},
+    reconcile::{maintenance, ownership::{acquire_connection_owner, defer_connection_ownership}, page::{read_connection_page, settle_connection_visit}, visits},
 };
 pub(super) use maintenance::MaintenanceChecks;
 
@@ -88,15 +88,9 @@ impl ConnectionSweep {
         resumable: bool,
         result: Result<(), SandboxStoreError>,
     ) -> Result<(), SandboxStoreError> {
-        match result {
-            Ok(()) => {}
-            Err(SandboxStoreError::Corrupt(_)) => {
-                tracing::warn!(%agent_id, "Stored Agent attachment evidence is corrupt");
-            }
-            Err(error) => return Err(error),
-        }
-        self.resume_in_order = promoted;
-        if let Some(cursor) = connection_visit_cursor(agent_id.as_str(), promoted, resumable) {
+        let progress = settle_connection_visit(agent_id, promoted, resumable, result)?;
+        self.resume_in_order = progress.resume_in_order;
+        if let Some(cursor) = progress.cursor {
             self.cursor = Some(cursor.to_owned());
             self.stalled_admissions = StalledAdmissions::Initial;
         }

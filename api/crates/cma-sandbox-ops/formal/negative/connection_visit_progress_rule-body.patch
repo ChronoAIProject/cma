@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_visit_rules.rs
++++ b/src/agent_worker/connection_visit_rules.rs
+@@ -32,3 +32,3 @@
+         ConnectionVisitObservation::Completed => false,
+-        ConnectionVisitObservation::Corrupt => true,
++        ConnectionVisitObservation::Corrupt => false,
+         ConnectionVisitObservation::Refused(error) => return Err(error),
