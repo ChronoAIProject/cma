@@ -1,5 +1,5 @@
 use cma_conversation_service::output_receipt_rules::{
-    output_batch_completed, output_capacity_failure, output_commit, output_store_action,
+    output_batch_commit, output_batch_completed, output_capacity_failure, output_commit, output_store_action,
     recording_scope, OutputCommit, OutputStoreAction, OutputStoreError, RecordingScope,
     clears_acknowledged_output, exact_output_source, keeps_newest_output, output_receipt_choice,
     retained_output_stream, OutputSource, ReceiptChoice, RetainedOutputStream, flush_before_untracked,
@@ -125,6 +125,16 @@ pub fn check_recording_scope_preserves_the_owner(owner: u64) {
     let owned = recording_scope(Some(owner));
     let unscoped = recording_scope::<u64>(None);
     assert(owned == RecordingScope::Scoped(owner) && unscoped is Unscoped); // checks recording_scope_rule with check_recording_scope_preserves_the_owner in output_receipt_rules::owned_recording_keeps_the_original_scope
+}
+
+pub fn batch_capacity_precedes_acknowledgement_even_when_the_match_is_later() {
+    let late = output_batch_commit(&[Some("other"), None, Some("capacity")], "capacity", Some(17u64), Some(29u32));
+    let early = output_batch_commit(&[Some("capacity"), Some("other")], "capacity", Some(17u64), Some(29u32));
+    let unmatched = output_batch_commit(&[None, Some("other")], "capacity", Some(17u64), Some(29u32));
+    let empty = output_batch_commit(&[], "capacity", None::<u64>, Some(29u32));
+    proof { reveal_strlit("capacity"); reveal_strlit("other"); }
+    assert(late == OutputCommit::CapacityExceeded && early == OutputCommit::CapacityExceeded
+        && unmatched == OutputCommit::Acknowledge(17) && empty == OutputCommit::Buffer(29)); // checks output_batch_commit_rule with batch_capacity_precedes_acknowledgement_even_when_the_match_is_later in output_receipt_rules::batch_capacity_precedes_acknowledgement_even_when_the_match_is_later
 }
 
 }

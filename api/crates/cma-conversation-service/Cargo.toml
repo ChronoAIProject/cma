@@ -3071,6 +3071,7 @@ items = [
     "output_receipt_rules::flush_before_untracked",
     "output_receipt_rules::OutputCommit",
     "output_receipt_rules::output_commit",
+    "output_receipt_rules::output_batch_commit",
     "output_receipt_rules::output_capacity_failure",
     "output_receipt_rules::output_batch_completed",
     "output_receipt_rules::OutputStoreError",

@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -169,3 +169,3 @@
+     ))]
+-    while index < appended.len() {
++    while index < appended.len() && index == 0 {
+         if output_capacity_failure(appended[index], capacity_reason) {

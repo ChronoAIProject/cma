@@ -151,6 +151,31 @@ pub fn output_commit<S, R>(
     }
 }
 
+// Rule — Any appended TurnFailed with the exact capacity reason wins before acknowledgement or buffering.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_batch_commit_rule(appended@, capacity_reason, committed, received, result)))]
+pub fn output_batch_commit<S, R>(
+    appended: &[Option<&str>],
+    capacity_reason: &str,
+    committed: Option<S>,
+    received: Option<R>,
+) -> OutputCommit<S, R> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= appended.len(),
+            forall |i: int| 0 <= i < index ==>
+                !output_capacity_failure_rule(#[trigger] appended@[i], capacity_reason, true),
+        decreases appended.len() - index,
+    ))]
+    while index < appended.len() {
+        if output_capacity_failure(appended[index], capacity_reason) {
+            return output_commit(true, committed, received);
+        }
+        index += 1;
+    }
+    output_commit(false, committed, received)
+}
+
 // Rule — Only an appended TurnFailed with the exact Store capacity reason prevents acknowledgement.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_capacity_failure_rule(turn_failure, capacity_reason, result)))]
 pub fn output_capacity_failure(turn_failure: Option<&str>, capacity_reason: &str) -> bool {

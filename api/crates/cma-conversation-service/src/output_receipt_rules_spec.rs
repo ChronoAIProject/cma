@@ -85,6 +85,18 @@ pub open spec fn output_commit_rule<S, R>(
     }
 }
 
+pub open spec fn output_batch_commit_rule<S, R>(
+    appended: Seq<Option<&str>>,
+    capacity_reason: &str,
+    committed: Option<S>,
+    received: Option<R>,
+    result: OutputCommit<S, R>,
+) -> bool {
+    let capacity = exists |i: int| 0 <= i < appended.len()
+        && output_capacity_failure_rule(#[trigger] appended[i], capacity_reason, true);
+    output_commit_rule(capacity, committed, received, result)
+}
+
 pub open spec fn output_capacity_failure_rule(turn_failure: Option<&str>, capacity_reason: &str, result: bool) -> bool {
     result <==> (turn_failure matches Some(reason) && reason@ == capacity_reason@)
 }

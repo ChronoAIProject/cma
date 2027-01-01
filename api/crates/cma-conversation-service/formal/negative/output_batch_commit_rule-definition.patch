@@ -1,0 +1,11 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -97,2 +97,8 @@
+     output_commit_rule(capacity, committed, received, result)
++        || output_commit_rule(
++            appended.len() > 0 && output_capacity_failure_rule(appended.last(), capacity_reason, true),
++            committed,
++            received,
++            result,
++        )
+ }

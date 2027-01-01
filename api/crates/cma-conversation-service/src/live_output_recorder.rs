@@ -8,7 +8,7 @@ use crate::live_budget_stop::BudgetMonitor;
 use crate::live_recovery::LiveAgentAttachmentIdentity;
 use crate::output_receipt_rules::{
     clears_acknowledged_output, flush_before_untracked, keeps_newest_output, output_receipt_choice,
-    output_batch_completed, output_capacity_failure, output_commit, output_store_action,
+    output_batch_commit, output_batch_completed, output_store_action,
     output_wait, poll_queued_progress, recording_scope, retained_output_stream, OutputCommit, OutputSource,
     OutputStoreAction, OutputStoreError, OutputWait,
     ReceiptChoice, RecordingScope, RetainedOutputStream,
@@ -355,7 +355,7 @@ pub async fn record_received<Host: OutputRecorderHost>(
 }
 
 #[doc(hidden)]
-// formal: core — Keep capacity refusal before acknowledgement and choose the exact committed or buffered receipt. | output_receipt_rules::output_commit
+// formal: core — Keep capacity refusal before acknowledgement and choose the exact committed or buffered receipt. | output_receipt_rules::output_batch_commit
 pub async fn process_update<Host: OutputRecorderHost>(
     recorder: &dyn AgentUpdateRecorder,
     agent_id: &AgentId,
@@ -391,16 +391,22 @@ pub async fn process_update<Host: OutputRecorderHost>(
         match project_store_action(&result) {
             OutputStoreAction::Use(result) => {
                 let outcome = &result.outcome;
-                let capacity = outcome.appended.iter().any(|entry| {
-                    let failure = match &entry.kind {
+                let appended: Vec<_> = outcome
+                    .appended
+                    .iter()
+                    .map(|entry| match &entry.kind {
                         layer2_core::sandbox::AgentLogKind::TurnFailed { failure, .. } => {
                             Some(failure.class.as_str())
                         }
                         _ => None,
-                    };
-                    output_capacity_failure(failure, layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE)
-                });
-                let commit = output_commit(capacity, result.committed.as_ref(), receipt);
+                    })
+                    .collect();
+                let commit = output_batch_commit(
+                    &appended,
+                    layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE,
+                    result.committed.as_ref(),
+                    receipt,
+                );
                 if let Some(trace) = &observation {
                     match &commit {
                         OutputCommit::CapacityExceeded => {
@@ -529,7 +535,7 @@ pub async fn flush_output<Host: OutputRecorderHost>(
 }
 
 
-// formal: core — Apply the checked retry route to the exact Store result and transient detail. | output_receipt_rules::output_store_action
+// formal: blocked — Keep the original Layer 2 Store variant and exact detail in the checked retry selection. | Layer 2 AgentConversationError | The Store result selects the foreign projection before output_store_action. | live_output_recorder::store_action_retains_every_raw_result
 fn project_store_action<T>(
     result: &Result<T, AgentConversationError>,
 ) -> OutputStoreAction<'_, &T, &AgentConversationError> {
@@ -539,4 +545,28 @@ fn project_store_action<T>(
         Err(error) => Err(OutputStoreError::Refused(error)),
     };
     output_store_action(observed)
+}
+
+#[test]
+fn store_action_retains_every_raw_result() {
+    let ok = Ok(17u64);
+    assert_eq!(project_store_action(&ok), OutputStoreAction::Use(&17));
+
+    let unavailable = Err::<u64, _>(AgentConversationError::Unavailable("retry detail 29".into()));
+    assert_eq!(
+        project_store_action(&unavailable),
+        OutputStoreAction::Retry("retry detail 29"),
+    );
+
+    for error in [
+        AgentConversationError::NotFound,
+        AgentConversationError::StaleGeneration,
+        AgentConversationError::InvalidState("invalid state 31"),
+        AgentConversationError::Corrupt("corrupt detail 37".into()),
+        AgentConversationError::ReopenOutputDiscontinuity,
+        AgentConversationError::CapacityExceeded,
+    ] {
+        let result = Err::<u64, _>(error.clone());
+        assert_eq!(project_store_action(&result), OutputStoreAction::Refuse(&error));
+    }
 }

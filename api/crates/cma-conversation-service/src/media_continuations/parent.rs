@@ -84,7 +84,7 @@ impl MediaContinuations {
     }
 }
 
-// formal: core — Preserve each legacy error kind and apply the checked media classification. | media_continuations::upload_policy::observe_media_access
+// formal: blocked — Preserve the original Layer 2 access error before classification. | Layer 2 ResourceAccessError | Project all 19 foreign variants to observe_media_access, then keep the checked media refusal. | media_continuations::parent::tests::media_access_projection_covers_every_original_refusal
 pub(super) fn project_media_access(
     error: layer2_core::resource_access::ResourceAccessError,
 ) -> MediaAccessObservation {
