@@ -362,6 +362,7 @@ async fn a_later_scan_reaches_the_due_bill_behind_sixty_four_unreadable_rows() {
         .insert_many((0..64).map(|index| {
             doc! {
                 "_id": format!("unreadable-{index:02}"),
+                "subject_hash": format!("{index:064x}"),
                 "status": "blocked",
                 "work": {"ready_at": before(7200)},
                 "block": {"kind": "billing_settlement_pending"},
