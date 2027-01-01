@@ -67,3 +67,5 @@ pub fn require_home_mutation(
     });
     rules::home_edit(owner, linked_write)
 }
+
+pub mod agent_tool_admission;

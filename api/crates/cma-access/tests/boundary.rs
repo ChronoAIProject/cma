@@ -43,3 +43,6 @@ mod store_inventory;
 mod store_records;
 #[path = "boundary_cases/store_snapshot.rs"]
 mod store_snapshot;
+
+#[path = "boundary_cases/agent_tool_admission.rs"]
+mod agent_tool_admission;

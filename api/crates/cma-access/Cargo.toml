@@ -704,3 +704,13 @@ items = [
     "observed_share",
     "observed_share::observed_share_applies",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Join current Agent tool attachment and initial enrollment authority."
+items = [
+    "agent_tool_admission",
+    "agent_tool_admission::tool_scope_admitted",
+    "agent_tool_admission::tool_initial_enrollment",
+]
