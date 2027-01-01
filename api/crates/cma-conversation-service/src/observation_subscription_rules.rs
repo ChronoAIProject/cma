@@ -118,11 +118,16 @@ pub fn observation_subscription_custody(
     if !live {
         return SubscriptionCustody::Lost;
     }
-    match (ready, unavailable) {
-        (None, _) => SubscriptionCustody::InspectStore,
-        (Some(true), None) => SubscriptionCustody::InspectNotice,
-        (Some(true), Some(false)) => SubscriptionCustody::Held,
-        _ => SubscriptionCustody::Lost,
+    let Some(ready) = ready else {
+        return SubscriptionCustody::InspectStore;
+    };
+    if !ready {
+        return SubscriptionCustody::Lost;
+    }
+    match unavailable {
+        None => SubscriptionCustody::InspectNotice,
+        Some(false) => SubscriptionCustody::Held,
+        Some(true) => SubscriptionCustody::Lost,
     }
 }
 
@@ -160,5 +165,55 @@ pub fn observation_notice<Header, Error>(
         None => ObservationNotice::Inspect,
         Some(None) => ObservationNotice::Ended,
         Some(Some(notice)) => ObservationNotice::Deliver(notice),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationLaneRetirement {
+    Replace(Option<bool>),
+    Released(Option<usize>),
+}
+
+// Rule — Replace an existing stale lane, or retire an existing lane after its last subscriber leaves.
+#[cfg_attr(verus_keep_ghost, verus_spec(retire =>
+    ensures observation_lane_retirement_rule(observed, retire)
+))]
+pub fn observation_lane_retirement(observed: ObservationLaneRetirement) -> bool {
+    match observed {
+        ObservationLaneRetirement::Replace(current) => matches!(current, Some(false)),
+        ObservationLaneRetirement::Released(remaining) => matches!(remaining, Some(0)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ObservationSubscriberChange {
+    Added,
+    Removed(usize),
+}
+
+// Rule — Add one subscriber or deduct the exact number removed with the registry lock held.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures observation_subscriber_count_rule(total, change, next)
+))]
+pub fn observation_subscriber_count(
+    total: usize,
+    change: ObservationSubscriberChange,
+) -> Option<usize> {
+    match change {
+        ObservationSubscriberChange::Added => total.checked_add(1),
+        ObservationSubscriberChange::Removed(count) => total.checked_sub(count),
+    }
+}
+
+// Rule — A retained lane permits a hint for the exact Agent requested.
+#[cfg_attr(verus_keep_ghost, verus_spec(hint =>
+    ensures observation_lane_hint_rule(retained, agent, hint)
+))]
+pub fn observation_lane_hint<Agent>(retained: bool, agent: &Agent) -> Option<&Agent> {
+    if retained {
+        Some(agent)
+    } else {
+        None
     }
 }

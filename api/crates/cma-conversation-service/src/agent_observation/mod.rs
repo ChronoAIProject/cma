@@ -27,9 +27,11 @@ use tokio::{
 };
 
 use crate::observation_subscription_rules::{
-    observation_notice, observation_routed_agent, observation_subscription_current,
-    observation_subscription_custody, observation_subscription_scope, observation_subscription_slot,
-    ObservationNotice, SubscriptionCurrent, SubscriptionCustody, SubscriptionScope, SubscriptionSlot,
+    observation_lane_hint, observation_lane_retirement, observation_notice, observation_routed_agent,
+    observation_subscriber_count, observation_subscription_current, observation_subscription_custody,
+    observation_subscription_scope, observation_subscription_slot, ObservationLaneRetirement,
+    ObservationNotice, ObservationSubscriberChange, SubscriptionCurrent, SubscriptionCustody,
+    SubscriptionScope, SubscriptionSlot,
 };
 pub use crate::observation_subscription_rules::{MAX_OBSERVED_AGENTS, MAX_OBSERVERS};
 pub const MAX_OBSERVATION_COHORT: usize = 100;
@@ -218,6 +220,7 @@ impl AgentObservationService {
         self.updates.set(updates).map_err(|_| unavailable())
     }
 
+    // formal: core — A hint reaches the exact Agent still in the registry before the original wake. | observation_subscription_rules::observation_lane_hint
     fn hint_task(self: &Arc<Self>, id: &AgentId) -> Option<tokio::task::JoinHandle<()>> {
         let mut heads = self.updates.get()?.subscribe_head(id)?;
         let service = Arc::downgrade(self);
@@ -228,14 +231,15 @@ impl AgentObservationService {
                     return;
                 };
                 let registry = service.registry.lock().unwrap();
-                if registry.lanes.contains_key(&id) {
-                    service.hinted.lock().unwrap().insert(id.clone());
+                if let Some(agent) = observation_lane_hint(registry.lanes.contains_key(&id), &id) {
+                    service.hinted.lock().unwrap().insert(agent.clone());
                     service.wake.notify_one();
                 }
             }
         }))
     }
 
+    // formal: core — Check scope, stale-lane replacement, capacity, retained authority and subscriber accounting under the original guards. | observation_subscription_rules::observation_subscription_scope, observation_subscription_rules::observation_lane_retirement, observation_subscription_rules::observation_subscription_slot, observation_refresh_rules::observation_retained_lane, observation_subscription_rules::observation_subscriber_count
     pub fn subscribe(
         self: &Arc<Self>,
         authorization: AgentEventStreamAuthorization,
@@ -261,14 +265,17 @@ impl AgentObservationService {
         }
         let mut registry = self.registry.lock().unwrap();
         let agent = authorization.observation_agent_id().to_string();
-        if registry
-            .lanes
-            .get(&agent)
-            .is_some_and(|lane| !lane.authority.current())
-        {
+        let current = registry.lanes.get(&agent).map(|lane| lane.authority.current());
+        if observation_lane_retirement(ObservationLaneRetirement::Replace(current)) {
             if let Some(lane) = registry.lanes.remove(&agent) {
                 lane.authority.revoke();
-                registry.subscribers -= lane.subscribers.len();
+                let removed = lane.subscribers.len();
+                let total = registry.subscribers;
+                registry.subscribers = observation_subscriber_count(
+                    total,
+                    ObservationSubscriberChange::Removed(removed),
+                )
+                .unwrap_or_else(|| total - removed);
             }
         }
         let subscribers = registry.subscribers;
@@ -315,7 +322,9 @@ impl AgentObservationService {
                 notice,
             },
         );
-        registry.subscribers += 1;
+        let total = registry.subscribers;
+        registry.subscribers = observation_subscriber_count(total, ObservationSubscriberChange::Added)
+            .unwrap_or_else(|| total + 1);
         Ok(AgentObservationSubscription::new(
             LocalObservationSubscription {
                 service: Arc::downgrade(self),
@@ -417,6 +426,7 @@ impl ObservationSubscription for LocalObservationSubscription {
     }
 }
 impl Drop for LocalObservationSubscription {
+    // formal: core — Account only for a removed subscriber and retire the lane and hint only after the last one leaves. | observation_subscription_rules::observation_subscriber_count, observation_subscription_rules::observation_lane_retirement
     fn drop(&mut self) {
         let Some(service) = self.service.upgrade() else {
             return;
@@ -425,14 +435,14 @@ impl Drop for LocalObservationSubscription {
         let agent = self.authorization.observation_agent_id().to_string();
         if let Some(lane) = registry.lanes.get_mut(&agent) {
             if lane.subscribers.remove(&self.id).is_some() {
-                registry.subscribers -= 1;
+                let total = registry.subscribers;
+                registry.subscribers =
+                    observation_subscriber_count(total, ObservationSubscriberChange::Removed(1))
+                        .unwrap_or_else(|| total - 1);
             }
         }
-        if registry
-            .lanes
-            .get(&agent)
-            .is_some_and(|lane| lane.subscribers.is_empty())
-        {
+        let remaining = registry.lanes.get(&agent).map(|lane| lane.subscribers.len());
+        if observation_lane_retirement(ObservationLaneRetirement::Released(remaining)) {
             registry.lanes.remove(&agent);
             service.hinted.lock().unwrap().remove(&agent);
         }

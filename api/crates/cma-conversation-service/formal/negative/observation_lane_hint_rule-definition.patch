@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules_spec.rs
++++ b/src/observation_subscription_rules_spec.rs
+@@ -121,3 +121,3 @@
+         Some(hinted) => retained && hinted == agent,
+-        None => !retained,
++        None => true,
+     }

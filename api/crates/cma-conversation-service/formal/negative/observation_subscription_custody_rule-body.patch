@@ -1,7 +1,7 @@
 --- a/src/observation_subscription_rules.rs
 +++ b/src/observation_subscription_rules.rs
-@@ -123,3 +123,3 @@
-         (Some(true), None) => SubscriptionCustody::InspectNotice,
--        (Some(true), Some(false)) => SubscriptionCustody::Held,
-+        (Some(true), Some(true)) => SubscriptionCustody::Held,
-         _ => SubscriptionCustody::Lost,
+@@ -128,3 +128,3 @@
+         None => SubscriptionCustody::InspectNotice,
+-        Some(false) => SubscriptionCustody::Held,
++        Some(false) => SubscriptionCustody::Lost,
+         Some(true) => SubscriptionCustody::Lost,

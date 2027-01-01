@@ -61,4 +61,34 @@ pub fn observation_notice_reaches_only_the_current_subscription_and_preserves_re
     assert(revoked is Ended && inspect is Inspect && missing is Ended && (received matches ObservationNotice::Deliver(Ok(header)) && header == 99) && (failed matches ObservationNotice::Deliver(Err(error)) && error == 31)); // checks observation_notice_rule with observation_subscription_rules_client::observation_notice_reaches_only_the_current_subscription_and_preserves_result in observation_subscription_rules::observation_notice_reaches_only_the_current_subscription_and_preserves_result
 }
 
+
+pub fn observation_retirement_distinguishes_missing_live_stale_empty_and_used_lanes() {
+    use ObservationLaneRetirement::{Replace, Released};
+    let missing = observation_lane_retirement(Replace(None));
+    let live = observation_lane_retirement(Replace(Some(true)));
+    let stale = observation_lane_retirement(Replace(Some(false)));
+    let absent = observation_lane_retirement(Released(None));
+    let empty = observation_lane_retirement(Released(Some(0)));
+    let used = observation_lane_retirement(Released(Some(2)));
+    assert(!missing && !live && stale && !absent && empty && !used); // checks observation_lane_retirement_rule with observation_subscription_rules_client::observation_retirement_distinguishes_missing_live_stale_empty_and_used_lanes in observation_subscription_rules::observation_retirement_distinguishes_missing_live_stale_empty_and_used_lanes
+}
+
+pub fn observation_count_changes_only_by_the_exact_added_or_removed_count() {
+    use ObservationSubscriberChange::{Added, Removed};
+    let added = observation_subscriber_count(12, Added);
+    let removed = observation_subscriber_count(12, Removed(3));
+    let empty = observation_subscriber_count(12, Removed(12));
+    let under = observation_subscriber_count(12, Removed(13));
+    let over = observation_subscriber_count(usize::MAX, Added);
+    assert(added == Some(13) && removed == Some(9) && empty == Some(0) && under == None && over == None); // checks observation_subscriber_count_rule with observation_subscription_rules_client::observation_count_changes_only_by_the_exact_added_or_removed_count in observation_subscription_rules::observation_count_changes_only_by_the_exact_added_or_removed_count
+}
+
+pub fn observation_hint_retains_the_exact_requested_agent_only_while_present() {
+    let present = 81u64;
+    let missing = 13u64;
+    let allowed = observation_lane_hint(true, &present);
+    let refused = observation_lane_hint(false, &missing);
+    assert(allowed == Some(&present) && refused == None); // checks observation_lane_hint_rule with observation_subscription_rules_client::observation_hint_retains_the_exact_requested_agent_only_while_present in observation_subscription_rules::observation_hint_retains_the_exact_requested_agent_only_while_present
+}
+
 }

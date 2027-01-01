@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -199,3 +199,3 @@
+         ObservationSubscriberChange::Added => total.checked_add(1),
+-        ObservationSubscriberChange::Removed(count) => total.checked_sub(count),
++        ObservationSubscriberChange::Removed(count) => total.checked_add(count),
+     }

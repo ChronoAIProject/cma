@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -208,3 +208,3 @@
+ pub fn observation_lane_hint<Agent>(retained: bool, agent: &Agent) -> Option<&Agent> {
+-    if retained {
++    if !retained {
+         Some(agent)

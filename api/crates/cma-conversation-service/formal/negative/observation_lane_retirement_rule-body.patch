@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -178,3 +178,3 @@
+         ObservationLaneRetirement::Replace(current) => matches!(current, Some(false)),
+-        ObservationLaneRetirement::Released(remaining) => matches!(remaining, Some(0)),
++        ObservationLaneRetirement::Released(remaining) => matches!(remaining, Some(1)),
+     }

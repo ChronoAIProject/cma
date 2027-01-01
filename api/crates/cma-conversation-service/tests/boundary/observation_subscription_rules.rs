@@ -69,3 +69,32 @@ fn observation_notice_reaches_only_the_current_subscription_and_preserves_result
     assert!(matches!(observation_notice::<u64, u8>(true, Some(Some(Ok(99)))), Deliver(Ok(99))));
     assert!(matches!(observation_notice::<u64, u8>(true, Some(Some(Err(31)))), Deliver(Err(31))));
 }
+
+#[test]
+fn observation_retirement_distinguishes_missing_live_stale_empty_and_used_lanes() {
+    use ObservationLaneRetirement::{Released, Replace};
+    assert!(!observation_lane_retirement(Replace(None)));
+    assert!(!observation_lane_retirement(Replace(Some(true))));
+    assert!(observation_lane_retirement(Replace(Some(false))));
+    assert!(!observation_lane_retirement(Released(None)));
+    assert!(observation_lane_retirement(Released(Some(0))));
+    assert!(!observation_lane_retirement(Released(Some(2))));
+}
+
+#[test]
+fn observation_count_changes_only_by_the_exact_added_or_removed_count() {
+    use ObservationSubscriberChange::{Added, Removed};
+    assert_eq!(observation_subscriber_count(12, Added), Some(13));
+    assert_eq!(observation_subscriber_count(12, Removed(3)), Some(9));
+    assert_eq!(observation_subscriber_count(12, Removed(12)), Some(0));
+    assert_eq!(observation_subscriber_count(12, Removed(13)), None);
+    assert_eq!(observation_subscriber_count(usize::MAX, Added), None);
+}
+
+#[test]
+fn observation_hint_retains_the_exact_requested_agent_only_while_present() {
+    let present = String::from("present-agent");
+    let missing = String::from("missing-agent");
+    assert!(std::ptr::eq(observation_lane_hint(true, &present).unwrap(), &present));
+    assert!(observation_lane_hint(false, &missing).is_none());
+}

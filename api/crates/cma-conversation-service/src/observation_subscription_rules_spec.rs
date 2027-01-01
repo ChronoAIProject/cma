@@ -85,4 +85,42 @@ pub open spec fn observation_notice_rule<Header, Error>(
     }
 }
 
+
+pub open spec fn observation_lane_retirement_rule(
+    observed: ObservationLaneRetirement,
+    retire: bool,
+) -> bool {
+    let eligible = match observed {
+        ObservationLaneRetirement::Replace(current) => current == Some(false),
+        ObservationLaneRetirement::Released(remaining) => remaining == Some(0),
+    };
+    retire == eligible
+}
+
+pub open spec fn observation_subscriber_count_rule(
+    total: usize,
+    change: ObservationSubscriberChange,
+    next: Option<usize>,
+) -> bool {
+    let balance = match change {
+        ObservationSubscriberChange::Added => total as int + 1,
+        ObservationSubscriberChange::Removed(removed) => total as int - removed as int,
+    };
+    match next {
+        Some(next) => next as int == balance,
+        None => balance < 0 || balance > usize::MAX,
+    }
+}
+
+pub open spec fn observation_lane_hint_rule<Agent>(
+    retained: bool,
+    agent: &Agent,
+    hint: Option<&Agent>,
+) -> bool {
+    match hint {
+        Some(hinted) => retained && hinted == agent,
+        None => !retained,
+    }
+}
+
 }
