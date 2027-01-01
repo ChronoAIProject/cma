@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules_spec.rs
++++ b/src/outbox_finality_rules_spec.rs
+@@ -37,1 +37,1 @@
+-    result <==> ((origin.0@, origin.1@, origin.2@) == (debt.0@, debt.1@, debt.2@))
++    (result <==> ((origin.0@, origin.1@, origin.2@) == (debt.0@, debt.1@, debt.2@))) || (result && origin.0@ == debt.0@ && origin.1@ == debt.1@)
