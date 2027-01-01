@@ -91,8 +91,8 @@ pub fn identity(head: &Head, kind: &str, key: &str) -> String {
     )
 }
 
-// formal: blocked — Name an indexed seek field by its BSON type. | BSON value type | Decided by header::seek_fields_allowed from this view. | agent_log_bson_views::a_seek_field_is_absent_signed_or_other
 #[doc(hidden)]
+// formal: blocked — Name an indexed seek field by its BSON type. | BSON value type | Decided by header::seek_fields_allowed from this view. | agent_log_bson_views::a_seek_field_is_absent_signed_or_other
 pub fn seek_field(stored: Option<&Bson>) -> header::SeekField {
     match stored {
         None => header::SeekField::Absent,
@@ -233,8 +233,8 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
     })
 }
 
-// formal: blocked — Name the key and the stored record of one evidence change. | Layer 2 evidence type | Decided by key::project from this view. | agent_log_event_views::every_change_keeps_its_key_and_its_record
 #[doc(hidden)]
+// formal: blocked — Name the key and the stored record of one evidence change. | Layer 2 evidence type | Decided by key::project from this view. | agent_log_event_views::every_change_keeps_its_key_and_its_record
 pub fn evidence_record(change: AgentLogEvidenceChange) -> (KeySource<String>, EvidenceRecord) {
     use AgentLogEvidenceChange as Change;
     match change {

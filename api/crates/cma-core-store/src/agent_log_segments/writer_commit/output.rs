@@ -112,8 +112,8 @@ pub(super) async fn plan<A: Sync, P: ReadPort>(
     Ok(writes.into_values().collect())
 }
 
-// formal: blocked — Read the index of a stored turn output and of no other record. | Stored evidence of Layer 2 types | Decided by output_rules::output_index_current from this view. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 #[doc(hidden)]
+// formal: blocked — Read the index of a stored turn output and of no other record. | Stored evidence of Layer 2 types | Decided by output_rules::output_index_current from this view. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 pub fn turn_index(record: EvidenceRecord) -> Option<AgentTurnOutputIndex> {
     match record {
         EvidenceRecord::TurnOutput { index } => Some(index),
@@ -121,8 +121,8 @@ pub fn turn_index(record: EvidenceRecord) -> Option<AgentTurnOutputIndex> {
     }
 }
 
-// formal: blocked — Decode a stored tool row and report any other record as corrupt. | Stored evidence of Layer 2 types | An absent row stays absent. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 #[doc(hidden)]
+// formal: blocked — Decode a stored tool row and report any other record as corrupt. | Stored evidence of Layer 2 types | An absent row stays absent. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 pub fn stored_tool(
     head: &Head,
     key: &str,
@@ -138,8 +138,8 @@ pub fn stored_tool(
     }
 }
 
-// formal: blocked — Tell the output fold if the entry has a tool call and if its row is stored. | Layer 2 output index | The fold decides from these three cases. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 #[doc(hidden)]
+// formal: blocked — Tell the output fold if the entry has a tool call and if its row is stored. | Layer 2 output index | The fold decides from these three cases. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
 pub fn supplied_tool<'a>(
     call: Option<&str>,
     tool: Option<&'a AgentToolOutputState>,

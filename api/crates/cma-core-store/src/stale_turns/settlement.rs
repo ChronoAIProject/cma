@@ -133,8 +133,8 @@ pub struct SettlementStore<'a, C> {
 }
 
 /// Decide on the authority that the running work holds, after one live answer of it.
-// formal: core — Ask the held authority once under the same token, then decide. | Layer 2 authority and its clock | The authority answers whenever the tokens match, also when the instance or the coordination refuses afterwards. Also decided by compared::rules::same_values. | stale_turns::settlement::rules::settlement_owner_is_current
 #[doc(hidden)]
+// formal: core — Ask the held authority once under the same token, then decide. | Layer 2 authority and its clock | The authority answers whenever the tokens match, also when the instance or the coordination refuses afterwards. Also decided by compared::rules::same_values. | stale_turns::settlement::rules::settlement_owner_is_current
 pub fn owner_settles<'a>(
     held: Option<(&'a OwnershipToken, impl FnOnce() -> bool)>,
     token: &'a OwnershipToken,

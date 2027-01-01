@@ -30,8 +30,8 @@ pub struct Status {
 }
 
 impl Status {
-    // formal: blocked — Count what the stored gate has. An absent gate is not enabled. | Stored gate record | Every count is the length of the stored list. | agent_log_gate_command::a_closed_gate_keeps_its_cohort
     #[doc(hidden)]
+    // formal: blocked — Count what the stored gate has. An absent gate is not enabled. | Stored gate record | Every count is the length of the stored list. | agent_log_gate_command::a_closed_gate_keeps_its_cohort
     pub fn from_gate(gate: Option<&GateRecord>) -> Self {
         Self {
             present: gate.is_some(),
@@ -103,16 +103,16 @@ pub async fn execute(
 }
 
 /// Preserve the fixed cohort seed and finite accepted slot leases.
-// formal: blocked — Copy the stored policy, or the empty one, and disable it. | Stored gate record | Every other field is kept. | agent_log_gate_command::a_closed_gate_keeps_its_cohort
 #[doc(hidden)]
+// formal: blocked — Copy the stored policy, or the empty one, and disable it. | Stored gate record | Every other field is kept. | agent_log_gate_command::a_closed_gate_keeps_its_cohort
 pub fn closed_policy(gate: Option<&GateRecord>) -> Policy {
     let mut policy = gate.map_or_else(Policy::default, |g| g.policy.clone());
     policy.enabled = false;
     policy
 }
 
-// formal: blocked — Keep a domain refusal and hide the details of a driver error. | MongoDB driver error | The driver's text is not disclosed. | agent_log_gate_command::a_gate_command_keeps_every_domain_refusal
 #[doc(hidden)]
+// formal: blocked — Keep a domain refusal and hide the details of a driver error. | MongoDB driver error | The driver's text is not disclosed. | agent_log_gate_command::a_gate_command_keeps_every_domain_refusal
 pub fn domain(error: TransactionLogError) -> SandboxStoreError {
     match error {
         TransactionLogError::Domain(error) => error,

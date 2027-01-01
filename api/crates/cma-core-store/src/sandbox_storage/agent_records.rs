@@ -354,8 +354,8 @@ pub fn validate_agent_record(
     Ok(agent)
 }
 
-// formal: blocked — Read one lease column with its exact stored type. | MongoDB BSON Document | Preserve absence, null, string, Int64 and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
 #[doc(hidden)]
+// formal: blocked — Read one lease column with its exact stored type. | MongoDB BSON Document | Preserve absence, null, string, Int64 and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
 pub fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> {
     match document.get(field) {
         None => LeaseColumn::Missing,
@@ -401,8 +401,8 @@ fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
     stored_shard_matches(shard_column(document.get("shard_id")), bucket)
 }
 
-// formal: blocked — Read the shard column in its stored BSON width. | MongoDB BSON | Preserve the exact integer width, missing field and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
 #[doc(hidden)]
+// formal: blocked — Read the shard column in its stored BSON width. | MongoDB BSON | Preserve the exact integer width, missing field and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
 pub fn shard_column(stored: Option<&Bson>) -> StoredShard {
     match stored {
         None => StoredShard::Missing,

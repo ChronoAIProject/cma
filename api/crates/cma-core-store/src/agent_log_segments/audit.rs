@@ -55,8 +55,8 @@ pub enum Stage {
     },
 }
 impl Stage {
-    // formal: blocked — Read the private generation that both phases store. | Serde tagged phases with Layer 2 state | Both phases keep it under the same name. | agent_log_audit_unit::both_phases_store_their_generation
     #[doc(hidden)]
+    // formal: blocked — Read the private generation that both phases store. | Serde tagged phases with Layer 2 state | Both phases keep it under the same name. | agent_log_audit_unit::both_phases_store_their_generation
     pub fn generation(&self) -> &str {
         match self {
             Self::Collecting { generation } | Self::Promoting { generation, .. } => generation,
@@ -203,8 +203,8 @@ impl Progress {
     }
 }
 
-// formal: blocked — Name the result of one audit unit. | Layer 2 store error | Decided by rules::unit_report from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
 #[doc(hidden)]
+// formal: blocked — Name the result of one audit unit. | Layer 2 store error | Decided by rules::unit_report from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
 pub fn unit_result(result: &Result<(), SandboxStoreError>) -> UnitResult {
     match result {
         Ok(()) => UnitResult::Promoted,

@@ -49,8 +49,8 @@ pub trait LegacyPointContext: Sync {
     ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
 }
 
-// formal: core — Revalidate the original aggregate and captured head in the same context before reading positions. | Same-session MongoDB reads and Layer 2 Agent aggregate | Require the equal Agent aggregate, then the original legacy proof or the full equal Head, before reading the captured points. | agent_log_segments::active_proof::readback::compare_heads
 #[allow(clippy::too_many_arguments)]
+// formal: core — Revalidate the original aggregate and captured head in the same context before reading positions. | Same-session MongoDB reads and Layer 2 Agent aggregate | Require the equal Agent aggregate, then the original legacy proof or the full equal Head, before reading the captured points. | agent_log_segments::active_proof::readback::compare_heads
 pub async fn read<P: ReadPort>(
     database: &Database,
     agents: &Collection<Document>,

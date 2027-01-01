@@ -53,8 +53,8 @@ pub async fn after_unknown<A: Sync, P: ReadPort>(
     }
 }
 
-// formal: blocked — Name the publication of a recorded result. | Publication of Layer 2 types | Decided by settle from this view. | agent_log_keyed_append::only_the_attempted_publication_settles
 #[doc(hidden)]
+// formal: blocked — Name the publication of a recorded result. | Publication of Layer 2 types | Decided by settle from this view. | agent_log_keyed_append::only_the_attempted_publication_settles
 pub fn recorded(outcome: &Outcome) -> Option<&Publication> {
     match outcome {
         Outcome::Recorded(publication) => Some(publication),
