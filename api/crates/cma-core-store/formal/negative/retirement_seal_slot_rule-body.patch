@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -71,3 +71,3 @@
+ pub fn retirement_seal_slot(sealed_fence: u64, origin_fence: u64, released: Option<bool>) -> bool {
+-    sealed_fence == origin_fence && released == Some(true)
++    sealed_fence == origin_fence && released.is_some()
+ }

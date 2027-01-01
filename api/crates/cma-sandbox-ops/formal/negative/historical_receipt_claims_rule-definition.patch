@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -67,7 +67,7 @@
+     }
+ }
+ pub open spec fn historical_receipt_claims_rule(request: bool, claim: Option<bool>, cleanup_claim: Option<bool>, result: bool) -> bool {
+-    result <==> (request && claim != Some(false) && cleanup_claim != Some(false))
++    result <== (request && claim != Some(false) && cleanup_claim != Some(false))
+ }
+ pub open spec fn same_generation_rule(recorded: i64, requested: i64, result: bool) -> bool {
+     result <==> recorded as int == requested as int

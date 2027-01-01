@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -181,7 +181,7 @@
+ /// Rule — An ordinary receipt without full fields and without native authority has only its storage reference to compare.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_only_receipt_rule(native, full, authority, result)))]
+ pub fn reference_only_receipt(native: bool, full: bool, authority: bool) -> bool {
+-    !native && !full && !authority
++    !full && !authority
+ }
+ 
+ /// Rule — A runtime of the original native member has the generation that its Claim requested.

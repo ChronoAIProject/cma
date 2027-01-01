@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -155,7 +155,7 @@
+     key: &str,
+     derived: &str,
+ ) -> bool {
+-    matches!(resource, DebtResource::Sandbox(_)) && fields == 1 && key == derived
++    fields == 1 && key == derived
+ }
+ 
+ /// Rule — A mint guard belongs to a Sandbox, and both its keys are derived from its own origin.

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -119,5 +119,5 @@
+     &&& state is Continue <==> settled is None
+     &&& state is Superseded ==> settled == Some(Confirmed::<()>::Superseded)
+-    &&& state is StaleFence ==> settled == Some(Confirmed::<()>::StaleFence)
++    &&& state is StaleFence ==> settled is Some
+     &&& state is Replayed ==> settled == Some(Confirmed::Replayed(()))
+ }

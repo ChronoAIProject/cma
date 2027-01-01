@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -156,1 +156,1 @@
+-    operation == "heartbeat" && member == local
++    operation == "heartbeat"

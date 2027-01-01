@@ -523,3 +523,59 @@ mod retained_custody_client;
 
 #[path = "revive_acquisition_client.rs"]
 mod revive_acquisition;
+
+mod outbox_candidate_client;
+mod outbox_claim_client;
+mod outbox_claim_metadata_client;
+mod outbox_client;
+mod outbox_debt_client;
+mod outbox_finality_client;
+mod outbox_settlement_client;
+mod outbox_shared_values_client;
+mod outbox_stored_fields_client;
+mod outbox_stored_identity_client;
+
+mod credential_material_client;
+
+mod outbox_credential_client;
+
+mod outbox_late_mint_client;
+
+mod outbox_late_mint_patrol_client;
+mod outbox_late_mint_watch_client;
+
+include!("home_retirement_client.rs");
+
+mod outbox_home_client;
+
+mod pool_cleanup_client;
+
+mod outbox_pool_claim_diagnostic_client;
+mod outbox_pool_rollback_client;
+
+mod outbox_authority_client;
+mod outbox_channel_client;
+
+mod outbox_custody_client;
+
+mod outbox_payable_mint_client;
+mod outbox_pending_authorization_client;
+
+mod outbox_prepared_home_client;
+mod outbox_reauthorization_admission_client;
+
+mod outbox_quota_release_client;
+
+mod outbox_attempt_client;
+mod outbox_refill_client;
+
+mod outbox_retire_plan_client;
+
+mod outbox_debt_settlement_client;
+
+mod outbox_debt_evidence_client;
+
+mod outbox_row_state_client;
+
+mod outbox_debt_write_client;
+mod outbox_record_client;

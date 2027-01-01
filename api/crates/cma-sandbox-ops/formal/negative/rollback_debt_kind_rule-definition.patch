@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -100,3 +100,3 @@
+ pub open spec fn rollback_debt_kind_rule(kind: CompensationDebtKind, pool_claim: bool) -> bool {
+-    pool_claim <==> kind is PoolClaimCleanup
++    kind is PoolClaimCleanup ==> pool_claim
+ }

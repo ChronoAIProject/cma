@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -95,5 +95,5 @@
+ 
+ pub open spec fn following_generation_rule(used: u64, high_water: u64, next: Option<u64>) -> bool {
+-    let highest = if used > high_water { used as int } else { high_water as int };
++    let highest = if used > high_water { high_water as int } else { used as int };
+     match next {
+         Some(next) => next as int == highest + 1,

@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -313,3 +313,3 @@
+                 && provider_identity.as_str() == provider.as_str()
+-                && request_digest.as_str() == digest.as_str()
++                && request_digest.as_str() != digest.as_str()
+         }

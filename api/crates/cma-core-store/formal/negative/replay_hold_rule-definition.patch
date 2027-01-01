@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_admission/rules_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (hold is CheckFence) == (kind is RetireSandbox && fence is None)
+-    &&& (hold is Held) == (kind is RetireSandbox && fence == Some(FenceCheck::Current))
++    &&& (hold is Held) ==> (kind is RetireSandbox && fence is Some)
+ }

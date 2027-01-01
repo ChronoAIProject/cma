@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -97,3 +97,2 @@
+         && intent.revisions.0 == intent.revisions.1
+-        && intent.homes.0 == intent.homes.1
+         && intent.intents.0 == intent.intents.1

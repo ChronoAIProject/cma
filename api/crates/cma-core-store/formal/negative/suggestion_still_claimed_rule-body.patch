@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -252,3 +252,3 @@
+ pub fn suggestion_still_claimed(running: bool, same: bool) -> bool {
+-    running && same
++    same
+ }

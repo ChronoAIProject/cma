@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -45,3 +45,3 @@
+     match result {
+-        Ok(()) => found,
++        Ok(()) => true,
+         Err(original) => !found && original == error,

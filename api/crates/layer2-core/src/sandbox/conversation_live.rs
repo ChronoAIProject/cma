@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
+pub(crate) use cma_conversation_domain::recorder_state::AgentLiveMessageIdentity;
 use layer3_adapter::{ConversationUpdate, SessionUpdate};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
@@ -230,15 +231,6 @@ impl AgentLiveSubscription {
             broadcast::error::RecvError::Closed => broadcast::error::TryRecvError::Closed,
         })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AgentLiveMessageIdentity {
-    generation: u64,
-    turn: u64,
-    source: Option<String>,
-    pub(super) id: String,
 }
 
 #[derive(Default)]

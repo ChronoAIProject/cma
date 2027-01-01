@@ -14,20 +14,13 @@ use super::{
     rules::{startup_publication, startup_write_authority, StartupPublication},
     CreateStartup,
 };
-use crate::sandbox_transactions::ApplyError;
+use crate::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
+use crate::sandbox_transactions::{retained_agents::rules::agent_write_applied, ApplyError};
 
 /// Application-owned codecs and write adapters used by the original transaction.
 #[async_trait::async_trait]
 pub trait RollbackChildWrites: Sync {
     fn replacement_fields(&self, agent: &Agent) -> Result<Document, SandboxStoreError>;
-
-    fn startup_filter(
-        &self,
-        agent_id: &str,
-        fence: u64,
-        revision: i64,
-        lease: Document,
-    ) -> Result<Document, ApplyError>;
 
     async fn write_failed_startup(
         &self,
@@ -37,7 +30,7 @@ pub trait RollbackChildWrites: Sync {
         log: &AgentLogEntry,
         fields: Document,
         filter: Document,
-    ) -> Result<(), ApplyError>;
+    ) -> Result<TransitionOutcome, GuardedWriteError>;
 
     async fn append_event(
         &self,
@@ -57,7 +50,7 @@ pub trait RollbackChildWrites: Sync {
     ) -> Result<(), ApplyError>;
 }
 
-// formal: blocked — Write the failed Agent, the parent event and any command result, in this order. | async write trait, MongoDB session and BSON | Decided by create_rollback::rules::startup_write_authority and create_rollback::rules::startup_publication. The failed Agent comes from CreateStartup::failed_child. | create_rollback::a_failed_child_writes_agent_event_and_command_in_order
+// formal: blocked — Write the failed Agent, the parent event and any command result, in this order. | async write trait, MongoDB session and BSON | Decided by create_rollback::rules::startup_write_authority, create_rollback::rules::startup_publication and sandbox_transactions::retained_agents::rules::agent_write_applied. The failed Agent comes from CreateStartup::failed_child. | create_rollback::a_failed_child_writes_agent_event_and_command_in_order
 pub async fn fail_agent(
     writes: &impl RollbackChildWrites,
     session: &mut ClientSession,
@@ -100,11 +93,11 @@ pub async fn fail_agent(
             "observation_generation": authority.settled_revision,
         },
     );
-    let filter = writes.startup_filter(
+    let filter = lifecycle_admission_filter(
         agent.id.as_str(),
-        startup.lease.op_fence,
-        authority.current_revision,
-        lease,
+        Some(startup.lease.op_fence),
+        AgentStatus::Starting.as_str(),
+        doc! {"revision": authority.current_revision, "op_lease": lease},
     )?;
     let command = startup.receipt.as_ref().map(|receipt| {
         (
@@ -122,9 +115,12 @@ pub async fn fail_agent(
     for step in publication.into_iter().flatten() {
         match step {
             StartupPublication::WriteAgent((current, next, log, fields, filter)) => {
-                writes
+                let written = writes
                     .write_failed_startup(session, current, next, log, fields, filter)
                     .await?;
+                if !agent_write_applied(written) {
+                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                }
             }
             StartupPublication::AppendParentEvent((sandbox, agent, at)) => {
                 writes

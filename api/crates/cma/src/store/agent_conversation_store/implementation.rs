@@ -1,3 +1,7 @@
+use cma_core_store::conversation_commit::{
+    commit_capacity, commit_checkpoint, commit_conversation, CheckpointCommit,
+};
+use cma_core_store::conversation_pending_approvals::waiting_approvals;
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 
@@ -15,27 +19,7 @@ impl AgentConversationStore for MongoSandboxStore {
         &self,
         settlement: layer2_core::sandbox::store::AgentConversationCapacitySettlement,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
-        let mut proposal = settlement;
-        loop {
-            let result = checkpoint::commit(
-                self,
-                proposal.current().clone(),
-                proposal.previous().cloned(),
-                proposal.checkpoint().clone(),
-                Some(proposal.mutation().clone()),
-                checkpoint::Authority::Capacity(Box::new(proposal.clone())),
-            )
-            .await;
-            match result {
-                Err(SandboxStoreError::AgentLogCapacityExceeded) => {
-                    let Some(compact) = proposal.compact_failure()? else {
-                        return result;
-                    };
-                    proposal = compact;
-                }
-                _ => return result,
-            }
-        }
+        commit_capacity(self, settlement).await
     }
 
     async fn commit_agent_conversation(
@@ -49,7 +33,7 @@ impl AgentConversationStore for MongoSandboxStore {
         &self,
         id: &AgentId,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        pending_approvals(self, id).await
+        waiting_approvals(self.logs(), id, self.bounded_approval_reads).await
     }
 
     async fn agent_message_snapshot(
@@ -74,15 +58,14 @@ impl AgentConversationStore for MongoSandboxStore {
         mutation: Option<AgentConversationMutation>,
         guard: layer2_core::sandbox::store::AgentReopenGuard,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
-        checkpoint::commit(
-            self,
+        let commit = CheckpointCommit {
             current,
             previous,
             next,
             mutation,
-            checkpoint::Authority::Reopen(Box::new(guard)),
-        )
-        .await
+            authority: checkpoint::Authority::Reopen(Box::new(guard)),
+        };
+        commit_checkpoint(self, commit).await
     }
 
     async fn commit_agent_message_update(
@@ -92,79 +75,15 @@ impl AgentConversationStore for MongoSandboxStore {
         next: AgentMessageCheckpoint,
         mutation: Option<AgentConversationMutation>,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
-        checkpoint::commit(
-            self,
+        let commit = CheckpointCommit {
             current,
             previous,
             next,
             mutation,
-            checkpoint::Authority::Live,
-        )
-        .await
+            authority: checkpoint::Authority::Live,
+        };
+        commit_checkpoint(self, commit).await
     }
-}
-
-pub(in crate::store) fn validate_mutation(
-    current: &Agent,
-    actual_last_seq: u64,
-    mutation: &AgentConversationMutation,
-) -> Result<(), SandboxStoreError> {
-    let count = u64::try_from(mutation.agent_logs.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?;
-    let next_revision = mutation
-        .expected_agent_revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let next_last_seq = mutation
-        .expected_last_seq
-        .checked_add(count)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-
-    if seconds_from_rfc3339(&mutation.appended_at).is_none()
-        || mutation.runtime_generation == 0
-        || mutation.agent_logs.is_empty()
-        || !current.status.is_live()
-        || !mutation.agent.status.is_live()
-        || current.revision != mutation.expected_agent_revision
-        || mutation.agent.revision != next_revision
-        || current.conversation.last_seq != mutation.expected_last_seq
-        || actual_last_seq != mutation.expected_last_seq
-        || mutation.agent.conversation.last_seq != next_last_seq
-        || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
-        || InterruptBindReject::RuntimeGeneration.when(
-            current.conversation.runtime_generation != Some(mutation.runtime_generation)
-                || mutation.agent.conversation.runtime_generation
-                    != Some(mutation.runtime_generation),
-        )
-        || immutable_fields_changed(current, &mutation.agent)
-        || mutation.agent.validate_conversation().is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
-
-fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {
-    current.id != next.id
-        || current.worktree_id != next.worktree_id
-        || current.workspace_id != next.workspace_id
-        || current.sandbox_id != next.sandbox_id
-        || current.owner != next.owner
-        || current.creation_key != next.creation_key
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.profile != next.profile
-        || current.capabilities != next.capabilities
-        || (current.work != next.work
-            && !layer2_core::sandbox::agent_live_skills::is_install_admission(current, next))
-        || current.failure != next.failure
-        || current.title != next.title
-        || current.created_at != next.created_at
-        || current.ready_at != next.ready_at
-        || current.stopped_at != next.stopped_at
-        || current.requested_stop_reason != next.requested_stop_reason
-        || current.stop_reason != next.stop_reason
-        || current.deleted_at != next.deleted_at
-        || current.origin != next.origin
 }
 
 #[cfg(test)]
@@ -174,6 +93,7 @@ pub(super) mod mongo_cases {
     use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxMutationGuard};
     use layer2_core::sandbox::{AgentMessageAssembly, AgentStatus, Sandbox};
     use mongodb::{options::ClientOptions, Client};
+    use sha2::{Digest, Sha256};
 
     async fn start(store: &MongoSandboxStore, parent: &Sandbox, current: &Agent) -> Agent {
         let at = layer2_core::now_rfc3339();

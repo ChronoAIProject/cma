@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules.rs
++++ b/src/retirement_archive/release_rules.rs
+@@ -38,3 +38,3 @@
+         Some(true) => ArchiveEvidenceNext::Kept,
+-        Some(false) => ArchiveEvidenceNext::Refuse,
++        Some(false) => ArchiveEvidenceNext::Write,
+         None => {

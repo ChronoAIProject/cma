@@ -1,0 +1,7 @@
+--- a/src/output_coalesce_policy.rs
++++ b/src/output_coalesce_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn admits_output_coalesce_policy(age_ns: u128, frames: usize) -> bool {
+-    1_000_000 <= age_ns && age_ns <= 1_000_000_000 && 1 <= frames && frames <= 128
++    1_000_000 <= age_ns && age_ns <= 1_000_000_001 && 1 <= frames && frames <= 128
+ }

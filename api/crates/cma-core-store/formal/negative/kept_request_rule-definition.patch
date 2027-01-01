@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -196,5 +196,5 @@
+     let continues = recorded_target is Some && recorded_target->0@ == target_image@
+         && kept is Some && kept->0.target_version@ == target_image@;
+-    let ended = kept->0.completed_at is Some || kept->0.failed_at is Some || kept->0.failure is Some;
++    let ended = kept->0.completed_at is Some || kept->0.failed_at is Some;
+     &&& (step is Keep) == !continues
+     &&& (step is Refuse) == (continues && ended)

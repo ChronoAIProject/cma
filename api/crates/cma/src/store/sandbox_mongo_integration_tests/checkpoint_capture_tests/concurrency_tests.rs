@@ -186,10 +186,11 @@ async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(request.sandbox)
     );
-    assert_eq!(
-        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
-        1
-    );
+    assert!(store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
 
     for kind in ["agent", "workspace"] {
         let (parent, mut workspace, agent) =

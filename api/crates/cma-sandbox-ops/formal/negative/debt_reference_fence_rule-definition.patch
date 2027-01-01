@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn debt_reference_fence_rule(stored: u64, expected: u64, same: bool) -> bool {
+-    same <==> stored == expected
++    same <== stored == expected
+ }

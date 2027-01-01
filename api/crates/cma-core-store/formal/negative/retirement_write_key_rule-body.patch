@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -219,3 +219,3 @@
+ pub fn retirement_write_key(sandbox: &str, fence: u64) -> (&str, u64, SandboxStatus) {
+-    (sandbox, fence, SandboxStatus::Retiring)
++    (sandbox, fence, SandboxStatus::Retired)
+ }

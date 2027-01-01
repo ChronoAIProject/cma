@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -12,3 +12,3 @@
+     pub open spec fn reads_access_rule(fenced: bool, guarded: bool, reads: bool) -> bool {
+-        reads == (fenced && guarded)
++        reads ==> fenced
+     }

@@ -1,0 +1,9 @@
+--- a/src/outbox_debt_transaction/rules_spec.rs
++++ b/src/outbox_debt_transaction/rules_spec.rs
+@@ -4,5 +4,5 @@
+     match activated {
+-        Some(at) => status == OutboxStatus::Pending && at == now_ms,
++        Some(at) => at == now_ms,
+         None => status != OutboxStatus::Pending,
+     }
+ }

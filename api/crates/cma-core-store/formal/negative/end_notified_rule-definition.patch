@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -105,5 +105,5 @@
+ 
+ pub open spec fn end_notified_rule(ended: Confirmed<()>, notified: bool) -> bool {
+-    notified <==> ended is Applied || ended is Replayed
++    notified <==> ended is Applied
+ }
+ 

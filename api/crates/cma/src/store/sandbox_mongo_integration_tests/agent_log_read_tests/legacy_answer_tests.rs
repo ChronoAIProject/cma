@@ -237,7 +237,6 @@ impl Fixture {
 
     async fn advance(&self) -> Result<&'static str, SandboxStoreError> {
         legacy_answer::advance(
-            &self.client,
             &self.client.database(&self.name),
             self.agent.id.as_str(),
             self.answer,

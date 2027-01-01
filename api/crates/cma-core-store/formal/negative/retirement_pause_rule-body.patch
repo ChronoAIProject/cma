@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -56,3 +56,3 @@
+         5 => (5_000, 5_000),
+-        _ => return RetirementPause::Contention(attempt - 3),
++        _ => return RetirementPause::Contention(attempt - 2),
+     };

@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -231,7 +231,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures debt_class_rule(class, result)))]
+ pub fn debt_class(class: OutboxRowClass) -> DebtClass {
+     match class {
+-        OutboxRowClass::MintGuard => DebtClass::MintGuard,
++        OutboxRowClass::MintGuard => DebtClass::CredentialRevoke,
+         OutboxRowClass::CredentialRevoke => DebtClass::CredentialRevoke,
+         OutboxRowClass::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
+         OutboxRowClass::Other => DebtClass::Other,

@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -180,3 +180,3 @@
+     let id_is_lower = cma_types::content_digest::order::lex_less(row.id@, cursor.id@);
+-    result == (
++    (row.seconds == cursor.seconds && row.increment == cursor.increment && row.id@ == cursor.id@) || result == (
+         row.seconds < cursor.seconds

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_reopen_rules.rs
++++ b/src/sandbox_transactions/image_update_reopen_rules.rs
+@@ -38,5 +38,5 @@
+     matches!(update.held_kind, MajorOpKind::UpdateSandboxImage)
+         && update.held_operation == update.operation
+-        && answer.fence == update.fence
++        && answer.fence <= update.fence
+         && own_attachment_is_proved(agent, sandbox, answer, reopened, generation)
+ }

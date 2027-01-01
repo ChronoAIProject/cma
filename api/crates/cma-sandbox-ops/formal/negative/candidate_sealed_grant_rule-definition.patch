@@ -1,0 +1,8 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -91,4 +91,3 @@
+             && forall|i: int| 0 <= i < grants@.len() ==> candidate_grant_agrees(#[trigger] grants@[i], first),
+-        None => grants@.len() == 0 || grants@[0] is None
+-            || exists|i: int| 0 <= i < grants@.len() && !candidate_grant_agrees(#[trigger] grants@[i], grants@[0].unwrap()),
++        None => true,
+     }

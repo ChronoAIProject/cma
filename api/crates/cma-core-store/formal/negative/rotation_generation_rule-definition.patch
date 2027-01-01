@@ -1,0 +1,6 @@
+--- a/src/binding_custody/rules_spec.rs
++++ b/src/binding_custody/rules_spec.rs
+@@ -41,2 +41,1 @@
+-        RotationGeneration::Captured(generation) => rotated_runtime(sandbox) == Some(generation) && readable
+-            && sandbox.stored->0 as int == generation as int,
++        RotationGeneration::Captured(generation) => rotated_runtime(sandbox) == Some(generation) && readable,

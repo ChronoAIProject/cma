@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -57,3 +57,3 @@
+     match signed {
+-        Some(signed) => signed >= 0 && signed as int == fence as int,
++        Some(signed) => signed >= 0,
+         None => fence > i64::MAX as u64,

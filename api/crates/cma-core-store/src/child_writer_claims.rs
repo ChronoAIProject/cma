@@ -1,5 +1,8 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
 
+use cma_operation_runner::agent_ownership::member_admission::{
+    admit_session, store_deadline, MemberAdmission,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
@@ -22,7 +25,7 @@ use crate::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
 };
 use crate::transaction_terminal::{
-    guarded::{with_member_permit, AdmittedTransaction, GuardedSession},
+    guarded::{with_member_permit, GuardedSession},
     GuardedTerminal as _,
 };
 use crate::work_publication::{self, FenceError};
@@ -61,30 +64,16 @@ impl ClaimError {
     }
 }
 
-/// Why no session was opened for a claim.
-pub enum OpenFailure {
-    /// The admission of the member took too long.
-    Timeout,
-    Driver(mongodb::error::Error),
-}
-
-/// Open a session for one attempt, with the admission of the member that writes.
-pub type OpenClaimSession<C> =
-    for<'a> fn(
-        &'a C,
-        Option<&'a str>,
-    )
-        -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), OpenFailure>>;
-
 /// Fence the ownership of the Agent that the running work holds.
 pub type FenceClaimOwner<C> =
     for<'a> fn(&'a C, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), ClaimError>>;
 
 /// The ownership under which a writer claims its Agent. `C` is the store of the application.
-pub struct ClaimOwner<C> {
+pub struct ClaimOwner<'c, C> {
     /// The member that writes for this Agent now.
     pub member: Option<String>,
-    pub open: OpenClaimSession<C>,
+    /// The local permits for writes to member rows.
+    pub admission: Option<&'c MemberAdmission>,
     pub fence: FenceClaimOwner<C>,
     /// Add the owner to the fields of the claim.
     pub fields: fn(&C, &AgentId, &mut Document) -> Result<(), SandboxStoreError>,
@@ -160,7 +149,7 @@ pub type SettleClaim = fn(
 /// What one writer claim borrows from the application. `C` is its store.
 pub struct WriterClaim<'c, C> {
     pub store: &'c C,
-    pub owner: ClaimOwner<C>,
+    pub owner: ClaimOwner<'c, C>,
     pub holds: ClaimHolds<C>,
     pub log: ClaimLog<C>,
     pub readers: ClaimReaders,
@@ -192,18 +181,12 @@ pub async fn persist_observed<C: Sync>(
         // and must not multiply this known-abort transaction budget.
         contention_backoff(attempt).await;
         diagnostics.attempt(attempt + 1);
-        let (mut session, admission) = match (claim.owner.open)(claim.store, member).await {
-            Ok(opened) => opened,
-            Err(OpenFailure::Timeout) => {
-                return Err(unavailable(
-                    "member write admission deadline exceeded",
-                    ClaimDetail::Driver,
-                ));
-            }
-            Err(OpenFailure::Driver(error)) => {
-                return Err(unavailable(error, ClaimDetail::Driver));
-            }
-        };
+        let (gate, deadline) = (claim.owner.admission, store_deadline());
+        let opened =
+            admit_session::<GuardedSession>(client, gate, member, deadline, "child_writer_claim");
+        let (mut session, admission) = opened.await.map_err(|error| {
+            AgentWorkClaimError::with_detail(error.into_store(), ClaimDetail::Driver)
+        })?;
         let outcome = with_member_permit(admission, async {
             if let Err(error) = start_transaction(&mut session).await {
                 if is_transient(&error) {

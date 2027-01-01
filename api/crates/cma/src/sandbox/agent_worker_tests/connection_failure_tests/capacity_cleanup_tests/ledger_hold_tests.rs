@@ -3,7 +3,7 @@ use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentMessageCheckpoint, SandboxStoreError};
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateOutcome};

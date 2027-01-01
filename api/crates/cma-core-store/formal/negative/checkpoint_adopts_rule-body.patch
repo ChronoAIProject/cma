@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn checkpoint_adopts<G, P>(authority: &Authority<G, P>, writes: bool) -> bool {
+-    matches!(authority, Authority::Live) && writes
++    matches!(authority, Authority::Live | Authority::Capacity(_)) && writes
+ }

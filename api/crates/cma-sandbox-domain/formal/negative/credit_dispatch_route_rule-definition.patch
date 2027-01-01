@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -93,3 +93,3 @@
+         (_, None) => route is ReadReservation,
+-        (Some(issued), Some(Some(observed))) if marked => match route {
++        (Some(issued), Some(Some(observed))) => match route {
+             CreditDispatchRoute::Credit => equal.ensures((observed, issued), true),

@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "checkpoint_archive_purge::checkpoint_cleanup_writes_require_the_exact_archive_and_key"
+}

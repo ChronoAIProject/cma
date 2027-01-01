@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules.rs
++++ b/src/agent_titles/completion/rules.rs
+@@ -70,3 +70,3 @@
+         TitleOutcomeData::Automatic(completed) => completed,
+-        TitleOutcomeData::User(_) => false,
++        TitleOutcomeData::User(_) => true,
+     }

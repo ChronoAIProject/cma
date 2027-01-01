@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -114,3 +114,3 @@
+ pub open spec fn retirement_target_equal_rule(retained: &CredentialTarget, requested: &CredentialTarget, equal: bool) -> bool {
+-    equal <==> retirement_target_matches(retained, requested)
++    equal ==> retirement_target_matches(retained, requested)
+ }

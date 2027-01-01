@@ -1,0 +1,5 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    invalid <==> discovered == Some(AttemptError::InvalidEnvelope)
++    invalid ==> discovered == Some(AttemptError::InvalidEnvelope)

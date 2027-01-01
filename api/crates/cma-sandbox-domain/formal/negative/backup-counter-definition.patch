@@ -3,5 +3,5 @@
 @@ -8,3 +8,3 @@
      match next {
 -        Some(successor) => (value as int) < (i64::MAX as int) && successor as int - value as int == 1,
-+        Some(successor) => (value as int) < (i64::MAX as int) && successor as int >= 0,
++        Some(successor) => (value as int) < (i64::MAX as int) && successor as int - value as int >= 1,
          None => (value as int) >= (i64::MAX as int),

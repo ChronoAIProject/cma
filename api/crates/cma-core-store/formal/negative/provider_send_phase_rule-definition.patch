@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -172,3 +172,3 @@
+@@ -187,3 +187,3 @@
      pub open spec fn provider_send_phase_rule(phase: OpExecPhase, open: bool) -> bool {
 -        open <==> phase is Executing
 +        open ==> phase is Executing

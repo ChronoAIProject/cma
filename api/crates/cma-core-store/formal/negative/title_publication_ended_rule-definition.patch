@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    ended == (mutation is Automatic && status is Deleted && !(effect is Legacy))
++    ended ==> (mutation is Automatic && status is Deleted && !(effect is Legacy))
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -36,5 +36,5 @@
+     unchanged: impl FnOnce() -> bool,
+ ) -> bool {
+-    suspended.0 == held.0 && suspended.1 == held.1 && (generation == leg || unchanged())
++    suspended.0 == held.0 && suspended.1 == held.1 && (generation == leg || !unchanged())
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -128,3 +128,3 @@
+     if seconds <= 9_223_372_036_854_775 {
+-        Some(seconds as i64 * 1_000)
++        Some(seconds as i64)
+     } else {

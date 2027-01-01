@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -45,3 +45,3 @@
+     matches!(resource, ReferenceResource::Sandbox(_))
+-        && !matches!(intent, PendingDebtIntent::Channel)
++        || matches!(intent, PendingDebtIntent::Channel)
+ }

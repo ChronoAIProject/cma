@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn archive_absent_collection_rule(optional: bool, present: bool, absent: bool) -> bool {
+-    absent == (optional && !present)
++    absent ==> !present
+ }

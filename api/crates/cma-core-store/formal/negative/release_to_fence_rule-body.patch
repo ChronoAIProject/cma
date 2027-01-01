@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -76,5 +76,5 @@
+     lane: Option<L>,
+ ) -> Option<(R, L)> {
+-    if command.is_some() || same(current, next) {
++    if command.is_some() || !same(current, next) {
+         return None;
+     }

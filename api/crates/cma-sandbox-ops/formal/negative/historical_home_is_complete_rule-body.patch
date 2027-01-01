@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -175,7 +175,7 @@
+ /// Rule — A row with a request digest, a full receipt, a native pool or a native authority must pass the complete check.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_home_is_complete_rule(digest, full, pool, authority, result)))]
+ pub fn historical_home_is_complete(digest: bool, full: bool, pool: bool, authority: bool) -> bool {
+-    digest || full || pool || authority
++    digest || full || pool
+ }
+ 
+ /// Rule — An ordinary receipt without full fields and without native authority has only its storage reference to compare.

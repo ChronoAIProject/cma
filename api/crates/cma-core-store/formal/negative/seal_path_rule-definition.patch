@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_finish/rules_spec.rs
+@@ -28,3 +28,3 @@
+         Some(parent) => path == SealPath::WithParent(parent),
+-        None => path is AfterChildren,
++        None => true,
+     }

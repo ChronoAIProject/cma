@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules_spec.rs
++++ b/src/outbox_refill_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn refill_prepared_creator_rule(creator: Option<&str>, prepared: bool, check: bool) -> bool {
+-    check <==> (creator is Some && prepared)
++    (creator is Some && prepared) ==> check
+ }

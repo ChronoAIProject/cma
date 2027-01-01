@@ -1,10 +1,8 @@
 //! Bind the ordinary-work envelope to the worker's operation types and the store switches.
 
 use crate::sandbox::worker::execution::persisted_sandbox_status;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
 use cma_core_store::work_schema::envelope;
-use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::Document;
@@ -41,27 +39,7 @@ pub(super) fn hydrate_sandbox_operation(
     )
 }
 
-pub(super) fn sandbox_phase_filter(
-    status: &str,
-    ctx: &OperationContext,
-    phase: OpExecPhase,
-    require_lease: bool,
-) -> Result<Document, SandboxStoreError> {
-    numbered_phase::sandbox_phase_filter(
-        status,
-        &SandboxPhaseContext {
-            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
-            sandbox_id: &ctx.sandbox_id,
-            lease: &ctx.lease,
-            owner_epoch: ctx.owner_epoch,
-            runtime_generation: ctx.runtime_generation,
-            attempt: ctx.attempt,
-            quiescence_target: &ctx.quiescence_target,
-        },
-        phase,
-        require_lease,
-    )
-}
+pub(super) use cma_core_store::work_schema::numbered_phase::operation_phase_filter as sandbox_phase_filter;
 
 impl super::sandbox_mongo::MongoSandboxStore {
     pub(crate) fn with_renewable_work(mut self, enabled: bool) -> Self {

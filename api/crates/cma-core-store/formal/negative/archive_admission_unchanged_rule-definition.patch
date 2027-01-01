@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    unchanged == (revision == expected + 1 && record@ == admitted@)
++    unchanged == (revision == expected + 1)
+ }

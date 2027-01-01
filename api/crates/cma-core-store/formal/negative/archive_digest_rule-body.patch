@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -86,3 +86,3 @@
+ pub fn archive_digest_matches(stored: &str, computed: &str) -> bool {
+-    stored == computed
++    stored != computed
+ }

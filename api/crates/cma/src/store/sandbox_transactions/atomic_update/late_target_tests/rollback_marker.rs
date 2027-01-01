@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::store::IMAGE_UPDATE_READS;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
 use mongodb::event::{command::CommandEvent, EventHandler};
@@ -17,7 +18,12 @@ async fn runtime_update_rollback_marker_publishes_failure_and_replays() {
 async fn seed_marker(store: &MongoSandboxStore, legacy: bool) -> (Sandbox, OperationContext) {
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (_, old) = store.seed_active_image_update_fixture(&image).await;
-    let (mut current, target) = store.read_image_update_target(&old).await.unwrap().unwrap();
+    let (mut current, target) = store
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &old)
+        .await
+        .unwrap()
+        .unwrap();
     current.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
         checked_at: current.updated_at.clone(),
         observed_version: target.original.runtime_version.clone(),

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -44,5 +44,5 @@
+     match step {
+         ParkingStep::Park => !kept,
+-        ParkingStep::Refuse => kept && (active_turn is Some || turn_timeout is Some),
++        ParkingStep::Refuse => kept,
+         ParkingStep::Keep => kept && active_turn is None && turn_timeout is None,
+     }

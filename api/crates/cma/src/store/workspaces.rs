@@ -32,13 +32,14 @@ pub(super) async fn ensure_indexes(
 #[async_trait::async_trait]
 impl WorkspaceStore for MongoSandboxStore {
     async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
-        super::native_retirement_action::insert_child(
-            self,
-            &self.workspaces,
-            &workspace.sandbox_id,
-            new_workspace_document(&workspace)?,
-        )
-        .await
+        self.core()
+            .insert_retirement_child(
+                &self.workspaces,
+                &workspace.sandbox_id,
+                new_workspace_document(&workspace)?,
+                super::work_schema::query,
+            )
+            .await
     }
 
     async fn get_workspace(

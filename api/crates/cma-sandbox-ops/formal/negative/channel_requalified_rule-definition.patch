@@ -1,0 +1,7 @@
+--- a/src/outbox_channel_spec.rs
++++ b/src/outbox_channel_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    (attempt is Original ==> result is None)
++    (attempt is Original ==> (result is None || result == evidence))
+         && (attempt is Requalification ==> result == evidence)

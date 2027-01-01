@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -282,3 +282,3 @@
+     retirement_debt_group_contains(
+-        &groups.home,
++        &groups.credential,
+         RetirementDebtIdentity {

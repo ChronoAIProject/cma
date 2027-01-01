@@ -1,0 +1,8 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -91,4 +91,3 @@
+ pub open spec fn rollback_checkpoint_uid_rule(recorded: Option<&str>, observed: Option<&str>, allowed: bool) -> bool {
+-    allowed <==> recorded is None
+-        || (recorded is Some && observed is Some && recorded.unwrap()@ == observed.unwrap()@)
++    (recorded is None || (recorded is Some && observed is Some && recorded.unwrap()@ == observed.unwrap()@)) ==> allowed
+ }

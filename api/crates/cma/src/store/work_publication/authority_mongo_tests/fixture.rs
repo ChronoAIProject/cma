@@ -151,6 +151,7 @@ impl Fixture {
             .create_sandbox(authority.clone())
             .await
             .unwrap();
+        seed_pending_ordinary_sandbox_work(&self.independent, &authority.id).await;
         self.independent
             .claim_sandbox_work(&authority.id, "worker", now(), work_lease_deadline())
             .await

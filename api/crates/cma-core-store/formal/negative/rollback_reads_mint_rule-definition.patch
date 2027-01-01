@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -4,3 +4,3 @@
+     reads == (revive.kind is ReviveSandbox && revive.phase is FencingRollback && revive.same_sandbox
+-        && revive.generations.1 == Some(revive.generations.0) && revive.managed)
++        && revive.generations.1 is Some && revive.managed)
+ }

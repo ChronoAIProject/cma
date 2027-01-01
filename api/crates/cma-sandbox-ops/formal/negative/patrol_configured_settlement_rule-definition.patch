@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn patrol_configured_settlement_rule(enabled: bool, settlement: CredentialSettlement) -> bool {
+-    enabled <==> settlement is Receipts
++    enabled ==> settlement is Receipts
+ }

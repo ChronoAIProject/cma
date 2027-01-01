@@ -250,9 +250,7 @@ impl Fixture {
             &client.database(&database),
         )
         .await;
-        let store = MongoHomeBackupStore::open(&client, &database)
-            .await
-            .unwrap();
+        let store = open(&client, &database).await.unwrap();
         Self {
             client,
             database,

@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -197,3 +197,3 @@
+     match recorded {
+-        Some(mint) => GuardHandover::Transfer(mint),
++        Some(_) => GuardHandover::NeverDispatched,
+         None => GuardHandover::NeverDispatched,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -31,5 +31,5 @@
+     immutable: F, admitted: bool,
+ ) -> bool {
+-    let named = target.generation == operation.generation
++    let named = target.generation <= operation.generation
+         && target.operation_id@ == operation.operation_id@
+         && target.origin_fence == operation.origin_fence

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -137,3 +137,3 @@
+         None => SealFence::Overflow,
+-        Some(next) if next == held => SealFence::WithSeal { stored },
++        Some(_) if held > 0 => SealFence::WithSeal { stored },
+         Some(_) => SealFence::Conflict,

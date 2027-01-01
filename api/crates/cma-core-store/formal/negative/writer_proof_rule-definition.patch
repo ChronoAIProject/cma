@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -25,3 +25,3 @@
+         &&& proof is Execution <==> !settings && execution
+-        &&& proof is Policy <==> !settings && !execution && claimed && !trigger
++        &&& proof is Policy ==> !settings && !execution && claimed
+     }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/retention_rules.rs
++++ b/src/checkpoint_objects/retention_rules.rs
+@@ -75,3 +75,3 @@
+ pub fn checkpoint_archive_retired(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

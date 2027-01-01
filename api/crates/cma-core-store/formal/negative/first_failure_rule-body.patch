@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -209,5 +209,5 @@
+ pub fn first_failure<F>(recorded: Option<F>, named: F) -> F {
+     match recorded {
+-        Some(failure) => failure,
++        Some(_) => named,
+         None => named,
+     }

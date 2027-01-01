@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -114,3 +114,3 @@
+ pub fn retirement_signed_revision(previous: i64) -> Option<i64> {
+-    previous.checked_add(1)
++    previous.checked_add(2)
+ }

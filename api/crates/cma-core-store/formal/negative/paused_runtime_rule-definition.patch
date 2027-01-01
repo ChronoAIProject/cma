@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -50,5 +50,5 @@
+     dispatch: Option<D>, runtime: Option<R>, retained: Option<RetainedImage<'_>>, original: &RetainedImage<'_>, admitted: bool,
+ ) -> bool {
+-    admitted <==> dispatch is None && runtime is None
++    admitted <==> (dispatch is None || runtime is None)
+         && (retained matches Some(retained) && retained.id@ == original.id@ && retained.image@ == original.image@)
+ }

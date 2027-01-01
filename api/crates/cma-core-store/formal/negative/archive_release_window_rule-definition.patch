@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -44,3 +44,3 @@
+     &&& window.opened@ == "$lte"@ && window.from == qualified
+-    &&& window.open@ == "$lt"@ && window.until == expires
++    &&& window.until == expires
+ }

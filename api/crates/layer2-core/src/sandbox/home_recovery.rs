@@ -47,7 +47,7 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
-    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
+    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery::tests::stalled::no_agent_stalled_revival_preserves_source_and_reservation_high_water
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let attached = sandbox
             .lifecycle
@@ -108,7 +108,7 @@ impl Sandbox {
     }
 
     /// Qualify the exact retained Home before the numbered Revive dispatch.
-    // formal: blocked — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cross-crate call | cma_sandbox_domain::home_recovery::revive_holds_home qualifies the actual lease and Home before unpublished-runtime and Home validation. | sandbox::home_recovery::tests::recovery_uses_disk_even_when_a_completed_older_archive_exists
+    // formal: blocked — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::home_recovery::revive_holds_home. | sandbox::home_recovery::tests::recovery_uses_disk_even_when_a_completed_older_archive_exists
     pub fn verify_revive_home(
         &self,
         verified: &SandboxHomeRecovery,

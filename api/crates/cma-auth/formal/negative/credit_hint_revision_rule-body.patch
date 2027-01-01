@@ -1,0 +1,7 @@
+--- a/src/credit_hint_rules.rs
++++ b/src/credit_hint_rules.rs
+@@ -21,3 +21,3 @@
+     let owner_bytes = owner.len();
+-    if service != configured_service || owner_bytes == 0 || owner_bytes > MAX_SUBJECT_BYTES {
++    if service != configured_service || owner_bytes == 0 || owner_bytes >= MAX_SUBJECT_BYTES {
+         return None;

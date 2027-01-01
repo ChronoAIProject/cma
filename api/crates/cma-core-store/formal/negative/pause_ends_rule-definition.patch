@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/pause_outcome_rules_spec.rs
++++ b/src/sandbox_transactions/pause_outcome_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn pause_ends_rule(resource: &OperationResource, kind: MajorOpKind, phase: OpExecPhase, ends: bool) -> bool {
+-    ends <==> resource is Sandbox && kind is PauseSandbox && phase is Executing
++    ends <==> resource is Sandbox && kind is PauseSandbox && (phase is Executing || phase is FencingRollback)
+ }
+ 

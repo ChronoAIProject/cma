@@ -6,16 +6,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-pub struct AgentHeadSubscription {
-    receiver: watch::Receiver<()>,
-    _sender: Arc<watch::Sender<()>>,
-}
-
-impl AgentHeadSubscription {
-    pub async fn recv(&mut self) -> Result<(), watch::error::RecvError> {
-        self.receiver.changed().await
-    }
-}
+pub use crate::sandbox::conversation_head_subscription::AgentHeadSubscription;
 
 #[derive(Default)]
 pub(super) struct AgentHeadHub {
@@ -31,10 +22,7 @@ impl AgentHeadHub {
             lanes.insert(id.clone(), Arc::downgrade(&sender));
             sender
         });
-        AgentHeadSubscription {
-            receiver: sender.subscribe(),
-            _sender: sender,
-        }
+        AgentHeadSubscription::from_sender(sender)
     }
 
     pub(super) fn publish(&self, id: &AgentId) {

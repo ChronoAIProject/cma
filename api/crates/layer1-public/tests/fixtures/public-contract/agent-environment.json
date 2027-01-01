@@ -115,7 +115,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "environment_revalidate_at": "/revalidate_at"
+        "environment_revalidate_at": "/revalidate_at",
+        "viewer_access_revalidation_observed_at": "/access_revalidate_at"
       }
     },
     {
@@ -175,7 +176,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "environment_revalidate_at": "/revalidate_at"
+        "environment_revalidate_at": "/revalidate_at",
+        "writer_access_revalidation_observed_at": "/access_revalidate_at"
       }
     },
     {

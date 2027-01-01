@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -166,3 +166,3 @@
+         && checkpoint_archive_lifecycle_valid(state, confirmed, cleanup_ms)
+-        && size >= 0
++        && size != 0
+         && checkpoint_archive_digest_and_size_valid(reference, digest, size as u64, limit)

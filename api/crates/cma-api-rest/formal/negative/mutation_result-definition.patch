@@ -1,0 +1,6 @@
+--- a/src/rest/notifications/inbox_spec.rs
++++ b/src/rest/notifications/inbox_spec.rs
+@@ -18,3 +18,2 @@
+     &&& (observed is Ok && observed->Ok_0 is Some ==> result == Ok(()))
+-    &&& (observed == Ok(None) ==> result == Err(None))
+     &&& (observed is Err ==> result == Err(Some(observed->Err_0)))

@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn refill_after_activation(remaining: u16) -> Option<u16> {
+-    if remaining > 1 {
++    if remaining > 0 {
+         Some(remaining - 1)

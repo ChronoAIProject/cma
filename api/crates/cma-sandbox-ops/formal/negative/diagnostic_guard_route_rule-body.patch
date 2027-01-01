@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules.rs
++++ b/src/outbox_pool_claim_diagnostic_rules.rs
+@@ -40,3 +40,3 @@
+         None => DiagnosticGuardRoute::Refused("guard_missing"),
+-        Some(Some((claim, guard))) if claim == expected => DiagnosticGuardRoute::Describe(guard),
++        Some(Some((_claim, guard))) => DiagnosticGuardRoute::Describe(guard),
+         Some(_) => DiagnosticGuardRoute::Refused("guard_mismatch"),

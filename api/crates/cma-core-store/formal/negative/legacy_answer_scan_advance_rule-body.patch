@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -228,3 +228,3 @@
+         ScanDirection::Ascending if expected < head => Some(expected + 1),
+-        ScanDirection::Ascending => None,
++        ScanDirection::Ascending => Some(expected),
+     }

@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -118,3 +118,3 @@
+     ) -> bool {
+-        accepted <==> utc is Some && (requested_agent@, requested_seq) == (stored_agent@, stored_seq)
++        accepted <==> (requested_agent@, requested_seq) == (stored_agent@, stored_seq)
+     }

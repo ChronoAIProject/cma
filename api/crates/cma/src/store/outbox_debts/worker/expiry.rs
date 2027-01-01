@@ -1,6 +1,21 @@
 //! Revisit credential debts waiting on owner authority without reopening holds.
 
-use super::custody::{parent_filter, sealed, CustodySettlement, PARENT_FENCE};
+use super::custody::{parent_filter, sealed, PARENT_FENCE};
+use crate::store::{
+    sandbox_mongo::{
+        commit_transaction, is_transient, start_transaction, transient_retry_delay,
+        TRANSACTION_ATTEMPTS,
+    },
+    transaction_terminal::GuardedTerminal as _,
+};
+use cma_core_store::outbox_claim_storage::shard_scope;
+
+#[path = "custody_policy.rs"]
+mod custody_policy;
+use custody_policy::{
+    custody_abort, custody_commit, custody_readback, custody_stage, AbortStep, CommitStep,
+    StageFailure, StageStep,
+};
 use super::*;
 use crate::store::{
     finalize_retired_credential_custody, sandbox_credentials::retirement_expiry::retired_key_expiry,
@@ -15,7 +30,9 @@ use policy::{
     scan_expiry_page, ExpiryReceiptCheck, ExpiryStageCheck,
 };
 
-use super::super::credential_expiry::{covered_key, ExpiryReceipt, EVIDENCE_PREFIX, RECEIPT};
+use cma_sandbox_ops::outbox_records::credential_expiry::{
+    covered_key, ExpiryReceipt, EVIDENCE_PREFIX, RECEIPT,
+};
 
 // formal: blocked — Select only debt waiting for reauthorization using a MongoDB predicate. | retirement_expiry_worker_closes_old_held_debt_without_owner
 fn waiting_for_owner() -> Document {
@@ -54,7 +71,8 @@ impl OutboxDebtStore {
             return Ok(0);
         }
         let observed_at_ms = self.server_time_ms().await?;
-        let mut filter = bucket_filter(buckets)?;
+        known_shards(buckets)?;
+        let mut filter = shard_scope(buckets);
         filter.extend(waiting_for_owner());
         filter.insert("$expr", claim_available(Bson::Int64(observed_at_ms)));
         if let Some(after) = cursor.as_ref() {
@@ -117,17 +135,69 @@ impl OutboxDebtStore {
                 {"$gte": [{"$toLong": "$$NOW"}, observed_at_ms]},
             ]},
         });
-        self.commit_custody(
+        self.commit_expiry(
             readback,
-            CustodySettlement::Expired(ExpirySettlement {
+            ExpirySettlement {
                 filter,
                 evidence,
                 observed_at_ms,
                 shard,
                 current,
-            }),
+            },
         )
         .await
+    }
+
+    // formal: blocked — Apply the custody disposition at each transaction step. | mongodb::ClientSession and Collection::find_one | Guarded terminal commands and exact readback require the driver. | retirement_expiry_two_workers_commit_custody_once
+    async fn commit_expiry(
+        &self,
+        readback: Document,
+        settlement: ExpirySettlement<'_>,
+    ) -> Result<WriteDisposition, WriterError> {
+        let client = self.rows.client();
+        let database = client.database(&self.rows.namespace().db);
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            tokio::time::sleep(transient_retry_delay(attempt)).await;
+            let retry = attempt + 1 < TRANSACTION_ATTEMPTS;
+            let mut session = client.start_session().await?;
+            start_transaction(&mut session).await?;
+            let staged = self.stage_expiry(&mut session, &database, &settlement).await;
+            match custody_stage(staged) {
+                StageStep::Commit => {
+                    match custody_commit(commit_transaction(&mut session).await, retry) {
+                        CommitStep::Applied => return Ok(WriteDisposition::Applied(SETTLED)),
+                        CommitStep::Retry => continue,
+                        CommitStep::Readback(error) => {
+                            let found = self
+                                .rows
+                                .find_one(readback)
+                                .projection(doc! {"_id": 1})
+                                .await?
+                                .is_some();
+                            custody_readback(found, error)?;
+                            return Ok(WriteDisposition::Applied(SETTLED));
+                        }
+                        CommitStep::Failed(error) => return Err(error.into()),
+                    }
+                }
+                StageStep::Abort(failure) => {
+                    session.abort_guarded().await?;
+                    let failure = failure.map(|error| match error {
+                        WriterError::Superseded => StageFailure::Superseded,
+                        WriterError::Mongo(ref source) if retry && is_transient(source) => {
+                            StageFailure::Retryable(error)
+                        }
+                        _ => StageFailure::Failed(error),
+                    });
+                    match custody_abort(failure, retry) {
+                        AbortStep::Superseded => return Ok(WriteDisposition::Superseded),
+                        AbortStep::Retry => continue,
+                        AbortStep::Failed(error) => return Err(error),
+                    }
+                }
+            }
+        }
+        Err(WriterError::Invalid("custody settlement attempts"))
     }
 
     // formal: blocked — Stage a custody settlement under the expiry gates. | mongodb::ClientSession and Collection pipeline | The pipeline, writes and live shard observations must stay ordered. | retirement_expiry_two_workers_commit_custody_once
@@ -176,7 +246,7 @@ impl OutboxDebtStore {
             return Ok(false);
         };
         let mut exact = filter.clone();
-        restrict_effect(&mut exact, row);
+        restrict_effect(&mut exact, row, CANDIDATE_EFFECT_FIELDS);
         exact
             .get_document_mut("$expr")
             .expect("exact expiry predicate")
@@ -289,7 +359,9 @@ impl OutboxDebtStore {
             Some(
                 original
                     .as_ref()
-                    .is_some_and(|old| linked_guard_matches(old, row).unwrap_or(false)),
+                    .is_some_and(|old| {
+                        linked_guard_matches(old, row, verify_stored_identity).unwrap_or(false)
+                    }),
             )
         } else {
             None

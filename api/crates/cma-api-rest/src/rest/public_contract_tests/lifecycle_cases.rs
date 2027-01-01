@@ -61,6 +61,7 @@ impl AgentLifecycleProvisioner for Lifecycle {
                 "This deployment has no verified desktop runtime.".into(),
             )),
             "unavailable" => Err(AgentLifecycleProvisioningError::Unavailable),
+            "credit_restricted" => Err(AgentLifecycleProvisioningError::CreditRestricted),
             "image_auth" => Err(AgentLifecycleProvisioningError::SignInRequired),
             "image_forbidden" => Err(AgentLifecycleProvisioningError::ImageAccessDenied),
             "connection" => Err(AgentLifecycleProvisioningError::ConnectionRequired {
@@ -174,4 +175,31 @@ async fn acceptance_time_is_optional_and_serializes_the_supplied_admission_time(
         serde_json::to_value(&view).unwrap()["accepted_at"],
         "2026-10-12T23:59:00Z"
     );
+}
+
+#[tokio::test]
+async fn restricted_agent_create_carries_the_configured_credit_recovery() {
+    use axum::http::Method;
+    use serde_json::{json, Value};
+    use super::super::agents_tests::{request, response};
+
+    let fixture = scenario("lifecycle_contract_credit_restricted").await.unwrap();
+    let router = fixture.router.layer(axum::middleware::from_fn_with_state(
+        url::Url::parse("https://accounts.example/billing").unwrap(),
+        crate::credit_recovery::with_billing_url,
+    ));
+    let request = request(
+        Method::POST,
+        "/api/v1/agents",
+        "owner-a",
+        Some("fixture-credit-create"),
+        Some(json!({"name": "Agent blocked on credits"})),
+    );
+    let (status, body) = response(&router, request).await;
+    assert_eq!(status, axum::http::StatusCode::PAYMENT_REQUIRED);
+    let problem: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "insufficient_credits");
+    assert_eq!(problem["detail"], layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL);
+    assert_eq!(problem["recovery_actions"], json!(["top_up"]));
+    assert_eq!(problem["top_up_url"], "https://accounts.example/billing");
 }

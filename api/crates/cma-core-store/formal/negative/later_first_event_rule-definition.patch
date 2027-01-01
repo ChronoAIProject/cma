@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_finish/rules_spec.rs
+@@ -59,3 +59,3 @@
+     match first {
+-        Some(first) => first > 0 && first + children == last,
++        Some(first) => first + children == last,
+         None => last <= children,

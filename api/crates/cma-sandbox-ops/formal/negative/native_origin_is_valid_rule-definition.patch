@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -73,7 +73,7 @@
+     result <==> recorded as int == requested as int
+ }
+ pub open spec fn native_origin_is_valid_rule(claim: bool, request: bool, attachment: bool, result: bool) -> bool {
+-    !result <==> (!claim || !request || !attachment)
++    !result ==> (!claim || !request || !attachment)
+ }
+ pub open spec fn identities_valid_rule(values: &[&str], result: bool) -> bool {
+     if result {

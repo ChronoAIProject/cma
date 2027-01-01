@@ -1,0 +1,6 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -24,3 +24,2 @@
+     expected.incarnation == current.incarnation
+-        && expected.owner == current.owner
+         && expected.worktree == current.worktree

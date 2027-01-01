@@ -4,12 +4,17 @@ use layer2_core::{AgentId, SubjectId};
 use mongodb::{
     bson::{doc, Document},
     options::IndexOptions,
-    ClientSession, IndexModel,
+    ClientSession, Collection, IndexModel,
 };
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+mod attempts;
+pub mod claim;
+pub mod completion;
+pub mod context;
 pub mod parent;
+pub mod reading;
 pub mod rules;
 
 use rules::{
@@ -103,7 +108,7 @@ pub fn lookup_filter(owner: &SubjectId, agent: &AgentId, scope: &AnswerContext) 
 }
 
 impl CoreStore {
-    // formal: blocked — Look up and decode the optional row; the retained and requested scope must match exactly. | MongoDB Collection and ClientSession | Decided by suggestions::rules::suggestion_lookup and suggestions::rules::suggestion_scope_matches. | suggestions::a_stored_suggestion_answers_only_its_own_turn
+    // formal: no decision — Forward the original suggestion collection and caller session.
     pub async fn read_suggestion_work(
         &self,
         owner: &SubjectId,
@@ -111,8 +116,18 @@ impl CoreStore {
         scope: &AnswerContext,
         session: &mut ClientSession,
     ) -> Result<Option<SuggestionWork>, AgentReadError> {
-        let Some(row) = self
-            .suggestion_rows()
+        Self::read_suggestion_work_from(&self.suggestion_rows(), owner, agent, scope, session).await
+    }
+
+    // formal: blocked — Look up and decode the optional row; the retained and requested scope must match exactly. | MongoDB Collection and ClientSession | Decided by suggestions::rules::suggestion_lookup and suggestions::rules::suggestion_scope_matches. | suggestions::a_stored_suggestion_answers_only_its_own_turn
+    async fn read_suggestion_work_from(
+        rows: &Collection<Document>,
+        owner: &SubjectId,
+        agent: &AgentId,
+        scope: &AnswerContext,
+        session: &mut ClientSession,
+    ) -> Result<Option<SuggestionWork>, AgentReadError> {
+        let Some(row) = rows
             .find_one(lookup_filter(owner, agent, scope))
             .session(session)
             .await

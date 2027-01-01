@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -186,3 +186,3 @@
+         None => ClaimOwners::Everyone,
+-        Some(0) => ClaimOwners::Nobody,
++        Some(0) => ClaimOwners::Everyone,
+         Some(_) => ClaimOwners::Listed,

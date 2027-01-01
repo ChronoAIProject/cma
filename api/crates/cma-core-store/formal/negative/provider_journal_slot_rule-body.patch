@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -330,3 +330,3 @@
+@@ -338,3 +338,3 @@
          JournalSlot::Missing => Ok(None),
 -        JournalSlot::NonDocument => Err(()),
 +        JournalSlot::NonDocument => Ok(None),

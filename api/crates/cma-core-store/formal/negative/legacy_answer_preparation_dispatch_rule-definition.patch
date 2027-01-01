@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -130,3 +130,3 @@
+             Phase::Ready { start, end } => result.1@ == "ready"@
+-                && result.0 == Some((start, end)),
++                && result.0.is_some(),
+             Phase::Prefix { .. } | Phase::Suffix { .. } =>

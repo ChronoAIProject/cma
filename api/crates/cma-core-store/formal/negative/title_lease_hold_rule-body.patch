@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -78,3 +78,3 @@
+ pub fn title_lease_hold(expires: i64, same_request: bool, now: i64) -> TitleLeaseHold {
+-    if expires <= now {
++    if expires < now {
+         TitleLeaseHold::Free

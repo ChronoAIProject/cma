@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -146,3 +146,3 @@
+ pub fn rollback_slot_released(released: Option<bool>) -> bool {
+-    matches!(released, Some(true))
++    matches!(released, None | Some(true))
+ }

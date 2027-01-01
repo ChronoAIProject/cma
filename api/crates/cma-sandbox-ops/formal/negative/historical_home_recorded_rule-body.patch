@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -157,7 +157,7 @@
+ /// Rule — A migrated Home row records a Home, a runtime or a runtime reservation.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_home_recorded_rule(home, runtime, reservation, result)))]
+ pub fn historical_home_recorded(home: bool, runtime: bool, reservation: bool) -> bool {
+-    home || runtime || reservation
++    home || runtime
+ }
+ 
+ /// Rule — A recorded allocation generation starts at one.

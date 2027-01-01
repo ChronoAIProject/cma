@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -269,3 +269,3 @@
+         fence_recipient: match audience {
+-            Audience::Direct(subject) => Some(subject),
++            Audience::Direct(_) => None,
+             Audience::Broadcast(_) => None,

@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn guarded_transition_miss_rule(fence: FenceCheck, result: TransitionOutcome) -> bool {
+-    &&& (result is StaleFence) <==> (fence is StaleFence)
++    &&& (result is StaleFence) ==> (fence is StaleFence)
+     &&& (result is Superseded) <==> !(fence is StaleFence)

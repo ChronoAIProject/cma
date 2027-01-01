@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/removal_rules_spec.rs
++++ b/src/retirement_archive/removal_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn retention_over_rule(now_ms: Option<i64>, deadline_ms: i64, over: bool) -> bool {
+-    over == (now_ms matches Some(now) ==> deadline_ms <= now)
++    now_ms is None ==> over
+ }

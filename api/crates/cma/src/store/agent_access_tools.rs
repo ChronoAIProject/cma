@@ -8,7 +8,7 @@ use layer3_adapter::hosted::{
 };
 use layer3_adapter::{AdapterError, AgentOpenRequest, RuntimeHandle};
 use mongodb::bson::{doc, Document};
-use mongodb::ClientSession;
+use mongodb::{ClientSession, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -44,6 +44,19 @@ pub(super) use origins::AccessRecordAuthority;
 use records::{OpenRecord, Scope};
 
 pub(super) const COLLECTION: &str = "agent_access_tools";
+
+pub(super) async fn ensure_indexes(
+    tools: &Collection<Document>,
+) -> std::result::Result<(), layer2_core::StoreError> {
+    super::schema::startup_indexes(
+        tools,
+        [IndexModel::builder()
+            .keys(doc! {"agent_id": 1, "record.conversation": 1})
+            .build()],
+    )
+    .await
+    .map_err(|error| super::sandbox_mongo::unavailable("Agent access tool index", error))
+}
 
 /// This identity can request consent only. Owner approval remains a separate
 /// authenticated command; never treat this as authority to change any grant.

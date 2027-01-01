@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -266,5 +266,5 @@
+ pub fn is_positive(value: Option<i64>) -> bool {
+     match value {
+-        Some(value) => value > 0,
++        Some(value) => value >= 0,
+         None => false,
+     }

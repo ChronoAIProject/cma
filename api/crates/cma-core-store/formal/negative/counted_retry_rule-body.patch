@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -94,3 +94,3 @@
+         (_, false) => None,
+-        (FailedAt::Opening, true) => Some(CountedRetry::Unavailable),
++        (FailedAt::Opening | FailedAt::Writing, true) => Some(CountedRetry::Unavailable),
+         (_, true) => Some(CountedRetry::Conflict),

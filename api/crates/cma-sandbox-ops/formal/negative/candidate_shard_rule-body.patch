@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -95,3 +95,3 @@
+ pub fn candidate_shard(stored: i64) -> Option<u16> {
+-    if stored >= 0 && stored <= i64::from(u16::MAX) {
++    if stored > 0 && stored <= i64::from(u16::MAX) {
+         Some(stored as u16)

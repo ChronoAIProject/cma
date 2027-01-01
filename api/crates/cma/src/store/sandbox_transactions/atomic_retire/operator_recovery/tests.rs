@@ -1,11 +1,13 @@
 use super::*;
 use crate::store::sandbox_operator_mongo_integration_tests::{agent, database, sandbox};
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentStore, SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{AgentStatus, SandboxEvent};
-use mongodb::bson;
+use layer2_core::sandbox::{AgentStatus, SandboxEvent, SandboxEventKind};
+use mongodb::bson::{self, doc, Bson};
 
 const AT: &str = "2026-10-01T00:00:00Z";
+const SLOT_RELEASE_ORIGIN: &str = "owner_slot_release_origin";
 
 mod owner;
 

@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -49,3 +49,3 @@
+     match millis {
+-        Some(millis) => millis == seconds * 1_000,
++        Some(millis) => millis >= 0,
+         None => seconds * 1_000 > i64::MAX,

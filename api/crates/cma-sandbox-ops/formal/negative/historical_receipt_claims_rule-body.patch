@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -229,7 +229,7 @@
+     claim: Option<bool>,
+     cleanup_claim: Option<bool>,
+ ) -> bool {
+-    request && claim != Some(false) && cleanup_claim != Some(false)
++    request && claim != Some(false)
+ }
+ 
+ /// Rule — A native origin needs a valid Claim, a valid request and valid attachment coordinates.

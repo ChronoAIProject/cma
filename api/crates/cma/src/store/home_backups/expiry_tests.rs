@@ -120,9 +120,7 @@ async fn expiry_refuses_pins_and_future_deadlines_then_claims_one_holder() {
         .unwrap();
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let other_client = Client::with_uri_str(&uri).await.unwrap();
-    let other = MongoHomeBackupStore::open(&other_client, &fixture.database)
-        .await
-        .unwrap();
+    let other = open(&other_client, &fixture.database).await.unwrap();
     let other_holder = super::holder();
     let (first, second) = tokio::join!(
         fixture.store.claim_expiry(&now, &holder, &until),

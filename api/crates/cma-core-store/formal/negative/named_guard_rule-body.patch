@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -91,5 +91,5 @@
+     match stored {
+         Some(key) => key == guard,
+-        None => false,
++        None => true,
+     }
+ }

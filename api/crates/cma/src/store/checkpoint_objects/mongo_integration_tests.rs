@@ -12,7 +12,8 @@ use tokio::sync::mpsc;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_mongo_integration_tests::sandbox;
 
-use super::model::{manifest_document, sha256_hex, ArchiveIdentity, ArchiveState, ManifestDoc};
+use super::model::{ArchiveState, ManifestDoc};
+use super::model_fixtures::{manifest_document, sha256_hex, ArchiveIdentity, ManifestFixture};
 use super::MongoCheckpointObjectStore;
 #[path = "channel_retention_tests.rs"]
 mod channel_retention;
@@ -167,13 +168,14 @@ async fn stored_checkpoint(
 ) -> SandboxCheckpointRef {
     let objects = &store.checkpoint_objects;
     let (reference, _) = sealed(bytes);
-    let manifest = match super::model::find_manifest(objects, sandbox.id.as_str(), &reference)
-        .await
-        .unwrap()
-    {
-        Some(existing) => existing,
-        None => seed_legacy_archive(objects, sandbox.id.as_str(), bytes).await,
-    };
+    let manifest =
+        match super::model::find_manifest(&objects.manifests, sandbox.id.as_str(), &reference)
+            .await
+            .unwrap()
+        {
+            Some(existing) => existing,
+            None => seed_legacy_archive(objects, sandbox.id.as_str(), bytes).await,
+        };
     SandboxCheckpointRef::seal(
         &CheckpointReceipt {
             epoch,

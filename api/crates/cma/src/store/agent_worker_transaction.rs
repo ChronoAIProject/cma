@@ -214,16 +214,24 @@ async fn apply_publication_observed(
         None
     };
     let session = scope.release();
-    if super::native_retirement_action::adds_obligation(&current, &mutation.agent)
-        && !super::native_retirement_action::fence_obligation(store, &current.sandbox_id, session)
-            .await
-            .map_err(|error| {
-                if error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-                    ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string()))
-                } else {
-                    ApplyError::Driver(error)
-                }
-            })?
+    if cma_core_store::sandbox_storage::retirement_child_writes::adds_obligation(
+        &current,
+        &mutation.agent,
+    ) && !store
+        .core()
+        .fence_retirement_obligation(
+            current.sandbox_id.as_str(),
+            session,
+            crate::store::work_schema::query,
+        )
+        .await
+        .map_err(|error| {
+            if error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT) {
+                ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string()))
+            } else {
+                ApplyError::Driver(error)
+            }
+        })?
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -394,6 +402,22 @@ async fn apply_publication_observed(
         )
         .await?;
         insert_logs(store, &integrity.documents, session).await?;
+    }
+    if let Some(sink) = &store.notice_publication {
+        sink.stage(
+            session,
+            cma_core_store::notice_publication::NoticePublication::AgentLogs {
+                before: cma_core_store::notice_publication::AgentNoticeBefore {
+                    id: current.id.clone(),
+                    owner: current.owner.clone(),
+                    status: current.status,
+                },
+                after: &final_agent,
+                new_entries: &logs,
+            },
+        )
+        .await
+        .map_err(ApplyError::Driver)?;
     }
     if observed.is_some() {
         prepared_open_ready::settle_startup_lease(store, &current, session).await?;

@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -77,3 +77,3 @@
+     match observed {
+-        Ok(error) => error,
++        Ok(_) => unavailable,
+         Err(_) => unavailable,

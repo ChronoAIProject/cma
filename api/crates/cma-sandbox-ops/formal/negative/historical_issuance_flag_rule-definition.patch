@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -63,3 +63,3 @@
+         Err(()) => observed is Err,
+-        Ok(false) => observed == Ok(None) || observed == Ok(Some(false)),
++        Ok(false) => observed != Ok(Some(true)),
+         Ok(true) => observed == Ok(Some(true)),

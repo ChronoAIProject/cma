@@ -1,0 +1,7 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -418,3 +418,3 @@
+         AutomaticKind::FirstReminder => match deletion {
+-            DeletionPolicy::Off => AutomaticCopy::FirstReminder,
++            DeletionPolicy::Off => AutomaticCopy::FirstReminderWithDeletion,
+             DeletionPolicy::On { .. } => AutomaticCopy::FirstReminderWithDeletion,

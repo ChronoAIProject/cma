@@ -182,90 +182,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Certify the retained facts of one Agent turn against its log interval and select its final answer."
-items = [
-    "retained_text",
-    "retained_text::valid_retained_model",
-    "retained_text::valid_retained_native_id",
-    "turn_fact_rules",
-    "turn_fact_rules::ResponseFactPositions",
-    "turn_fact_rules::ResponseFactPositions::turn",
-    "turn_fact_rules::ResponseFactPositions::through",
-    "turn_fact_rules::ResponseFactPositions::usage_turn",
-    "turn_fact_rules::ResponseFactPositions::usage",
-    "turn_fact_rules::ResponseFactPositions::approval",
-    "turn_fact_rules::ResponseFactPositions::prewrite",
-    "turn_fact_rules::ResponseFactPositions::terminal",
-    "turn_fact_rules::ResponseFactPositions::failed",
-    "turn_fact_rules::valid_response_fact_positions",
-    "turn_fact_rules::TurnFactOutcome",
-    "turn_fact_rules::TurnFactOutcome::Active",
-    "turn_fact_rules::TurnFactOutcome::Completed",
-    "turn_fact_rules::TurnFactOutcome::Failed",
-    "turn_fact_rules::TurnFactOutcome::Interrupted",
-    "turn_fact_rules::TurnFactPositions",
-    "turn_fact_rules::TurnFactPositions::turn",
-    "turn_fact_rules::TurnFactPositions::through",
-    "turn_fact_rules::TurnFactPositions::generation",
-    "turn_fact_rules::TurnFactPositions::usage_turn",
-    "turn_fact_rules::TurnFactPositions::usage",
-    "turn_fact_rules::TurnFactPositions::previous",
-    "turn_fact_rules::TurnFactPositions::owner",
-    "turn_fact_rules::TurnFactPositions::first_assistant",
-    "turn_fact_rules::TurnFactPositions::last_message",
-    "turn_fact_rules::TurnFactPositions::metadata",
-    "turn_fact_rules::TurnFactPositions::terminal",
-    "turn_fact_rules::TurnFactPositions::first_gap",
-    "turn_fact_rules::TurnFactPositions::lost_frames",
-    "turn_fact_rules::TurnFactPositions::source_completed",
-    "turn_fact_rules::TurnFactPositions::outcome",
-    "turn_fact_rules::valid_turn_fact_positions",
-    "turn_fact_rules::final_turn_answer",
-    "turn_fact_rules::TurnFactEvidence",
-    "turn_fact_rules::TurnFactEvidence::positions",
-    "turn_fact_rules::TurnFactEvidence::response_usage_turn",
-    "turn_fact_rules::TurnFactEvidence::response_usage_sequence",
-    "turn_fact_rules::TurnFactEvidence::approval_change_sequence",
-    "turn_fact_rules::TurnFactEvidence::prewrite_failure_sequence",
-    "turn_fact_rules::TurnFactEvidence::conversation_id",
-    "turn_fact_rules::TurnFactEvidence::model",
-    "turn_fact_rules::TurnFactEvidence::started_at",
-    "turn_fact_rules::TurnFactValidation",
-    "turn_fact_rules::TurnFactValidation::Valid",
-    "turn_fact_rules::TurnFactValidation::ResponseOutOfInterval",
-    "turn_fact_rules::TurnFactValidation::TurnOutOfInterval",
-    "turn_fact_rules::validate_turn_fact_evidence",
-    "queued_input_rules",
-    "queued_input_rules::QueuedInputCommand",
-    "queued_input_rules::QueuedInputCommand::Message",
-    "queued_input_rules::QueuedInputCommand::Steer",
-    "queued_input_rules::QueuedInputCommand::Interrupt",
-    "queued_input_rules::QueuedInputCommand::AnswerApproval",
-    "queued_input_rules::QueuedInputStatus",
-    "queued_input_rules::QueuedInputStatus::Queued",
-    "queued_input_rules::QueuedInputStatus::InProgress",
-    "queued_input_rules::QueuedInputStatus::WaitingAction",
-    "queued_input_rules::QueuedInputStatus::Completed",
-    "queued_input_rules::QueuedInputStatus::Failed",
-    "queued_input_rules::QueuedInputStatus::Cancelled",
-    "queued_input_rules::QueuedInput",
-    "queued_input_rules::QueuedInput::command",
-    "queued_input_rules::QueuedInput::actor",
-    "queued_input_rules::QueuedInput::status",
-    "queued_input_rules::QueuedInput::launch_grant",
-    "queued_input_rules::QueuedInput::continuation",
-    "queued_input_rules::QueuedInput::external_event",
-    "queued_input_rules::QueuedInput::dispatched",
-    "queued_input_rules::QueuedInput::observed",
-    "queued_input_rules::QueuedInput::failed",
-    "queued_input_rules::QueuedInput::targeted",
-    "queued_input_rules::QueuedInput::untouched",
-    "queued_input_rules::permits_queued_cancellation",
-    "queued_input_rules::permits_queued_edit",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Decide whether a later captured Agent keeps or advances the output head that a reader started from."
 items = [
     "capture_window",
@@ -427,6 +343,26 @@ items = [
     "title_transcript::title_transcript_step",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain immutable Observation evidence by exact byte key, with the original count and byte limits."
+items = [
+    "observation_cache",
+    "observation_cache::Cache",
+    "observation_cache::Cache::weight",
+    "observation_cache::Cache::get",
+    "observation_cache::Cache::get_erased",
+    "observation_cache::Cache::insert",
+    "observation_cache::MAX_CACHED_BYTES",
+    "observation_cache::MAX_PAGE_BYTES",
+    "observation_cache::rules",
+    "observation_cache::rules::MAX_CACHED_BYTES",
+    "observation_cache::rules::MAX_PAGE_BYTES",
+    "observation_cache::rules::cache_keys_equal",
+    "observation_cache::rules::cache_key_position",
+    "observation_cache::rules::cache_needs_eviction",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
@@ -438,34 +374,6 @@ text = "Keep authentication, capability resolution, clocks, runtime checks, and 
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep log parsing, timestamp validation, checkpoint storage and store errors in layer2-core."
-
-[[package.metadata.cma.use_when]]
-check = "callers"
-text = "Only layer2-core calls these rules directly."
-crates = ["layer2-core"]
-
-[[package.metadata.cma.use_when]]
-check = "person"
-text = "Supply the resolved ManageSharing capability, each snapshot share’s mode and exact identity and revision, membership of the caller in that share’s accepted link, and the selected revision pairs from the access decision."
-
-[[package.metadata.cma.use_when]]
-check = "person"
-text = "Supply the current turn fields, terminal sequence and outcome. Carry the fence timestamp as opaque text and persist the returned fields together."
-
-[[package.metadata.cma.do_not_use_when]]
-check = "other_callers"
-text = "Use the existing attachment admission, runtime upload and checkpoint entry points in layer2-core."
-instead = ["layer2-core"]
-
-[[package.metadata.cma.do_not_use_when]]
-check = "person"
-text = "Resolve access and execute attachment uploads through layer2-core."
-instead = ["layer2-core"]
-
-[[package.metadata.cma.do_not_use_when]]
-check = "person"
-text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
-instead = ["layer2-core"]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -632,8 +540,169 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Admit the Recorder's requested quiet-output limits and leave a slot for the frame that triggers the write."
+items = [
+    "output_coalesce_policy",
+    "output_coalesce_policy::admits_output_coalesce_policy",
+    "output_coalesce_policy::quiet_output_has_room",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Release assembled message text only after its publication."
 items = [
     "published_text",
     "published_text::published_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Certify the retained facts of one Agent turn against its log interval and select its final answer."
+items = [
+    "retained_text",
+    "retained_text::valid_retained_model",
+    "retained_text::valid_retained_native_id",
+    "turn_fact_rules",
+    "turn_fact_rules::ResponseFactPositions",
+    "turn_fact_rules::ResponseFactPositions::turn",
+    "turn_fact_rules::ResponseFactPositions::through",
+    "turn_fact_rules::ResponseFactPositions::usage_turn",
+    "turn_fact_rules::ResponseFactPositions::usage",
+    "turn_fact_rules::ResponseFactPositions::approval",
+    "turn_fact_rules::ResponseFactPositions::prewrite",
+    "turn_fact_rules::ResponseFactPositions::terminal",
+    "turn_fact_rules::ResponseFactPositions::failed",
+    "turn_fact_rules::valid_response_fact_positions",
+    "turn_fact_rules::TurnFactOutcome",
+    "turn_fact_rules::TurnFactOutcome::Active",
+    "turn_fact_rules::TurnFactOutcome::Completed",
+    "turn_fact_rules::TurnFactOutcome::Failed",
+    "turn_fact_rules::TurnFactOutcome::Interrupted",
+    "turn_fact_rules::TurnFactPositions",
+    "turn_fact_rules::TurnFactPositions::turn",
+    "turn_fact_rules::TurnFactPositions::through",
+    "turn_fact_rules::TurnFactPositions::generation",
+    "turn_fact_rules::TurnFactPositions::usage_turn",
+    "turn_fact_rules::TurnFactPositions::usage",
+    "turn_fact_rules::TurnFactPositions::previous",
+    "turn_fact_rules::TurnFactPositions::owner",
+    "turn_fact_rules::TurnFactPositions::first_assistant",
+    "turn_fact_rules::TurnFactPositions::last_message",
+    "turn_fact_rules::TurnFactPositions::metadata",
+    "turn_fact_rules::TurnFactPositions::terminal",
+    "turn_fact_rules::TurnFactPositions::first_gap",
+    "turn_fact_rules::TurnFactPositions::lost_frames",
+    "turn_fact_rules::TurnFactPositions::source_completed",
+    "turn_fact_rules::TurnFactPositions::outcome",
+    "turn_fact_rules::valid_turn_fact_positions",
+    "turn_fact_rules::final_turn_answer",
+    "turn_fact_rules::TurnFactEvidence",
+    "turn_fact_rules::TurnFactEvidence::positions",
+    "turn_fact_rules::TurnFactEvidence::response_usage_turn",
+    "turn_fact_rules::TurnFactEvidence::response_usage_sequence",
+    "turn_fact_rules::TurnFactEvidence::approval_change_sequence",
+    "turn_fact_rules::TurnFactEvidence::prewrite_failure_sequence",
+    "turn_fact_rules::TurnFactEvidence::conversation_id",
+    "turn_fact_rules::TurnFactEvidence::model",
+    "turn_fact_rules::TurnFactEvidence::started_at",
+    "turn_fact_rules::TurnFactValidation",
+    "turn_fact_rules::TurnFactValidation::Valid",
+    "turn_fact_rules::TurnFactValidation::ResponseOutOfInterval",
+    "turn_fact_rules::TurnFactValidation::TurnOutOfInterval",
+    "turn_fact_rules::validate_turn_fact_evidence",
+    "queued_input_rules",
+    "queued_input_rules::QueuedInputCommand",
+    "queued_input_rules::QueuedInputCommand::Message",
+    "queued_input_rules::QueuedInputCommand::Steer",
+    "queued_input_rules::QueuedInputCommand::Interrupt",
+    "queued_input_rules::QueuedInputCommand::AnswerApproval",
+    "queued_input_rules::QueuedInputStatus",
+    "queued_input_rules::QueuedInputStatus::Queued",
+    "queued_input_rules::QueuedInputStatus::InProgress",
+    "queued_input_rules::QueuedInputStatus::WaitingAction",
+    "queued_input_rules::QueuedInputStatus::Completed",
+    "queued_input_rules::QueuedInputStatus::Failed",
+    "queued_input_rules::QueuedInputStatus::Cancelled",
+    "queued_input_rules::QueuedInput",
+    "queued_input_rules::QueuedInput::command",
+    "queued_input_rules::QueuedInput::actor",
+    "queued_input_rules::QueuedInput::status",
+    "queued_input_rules::QueuedInput::launch_grant",
+    "queued_input_rules::QueuedInput::continuation",
+    "queued_input_rules::QueuedInput::external_event",
+    "queued_input_rules::QueuedInput::dispatched",
+    "queued_input_rules::QueuedInput::observed",
+    "queued_input_rules::QueuedInput::failed",
+    "queued_input_rules::QueuedInput::targeted",
+    "queued_input_rules::QueuedInput::untouched",
+    "queued_input_rules::permits_queued_cancellation",
+    "queued_input_rules::permits_queued_edit",
+]
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only layer2-core calls these rules directly."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the resolved ManageSharing capability, each snapshot share’s mode and exact identity and revision, membership of the caller in that share’s accepted link, and the selected revision pairs from the access decision."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the current turn fields, terminal sequence and outcome. Carry the fence timestamp as opaque text and persist the returned fields together."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the existing attachment admission, runtime upload and checkpoint entry points in layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Resolve access and execute attachment uploads through layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the recorder's refusals, passive message identity, pending update, and local output buffer."
+items = [
+    "recorder_state",
+    "recorder_state::AgentConversationError",
+    "recorder_state::AgentConversationError::CapacityExceeded",
+    "recorder_state::AgentConversationError::Corrupt",
+    "recorder_state::AgentConversationError::Corrupt::0",
+    "recorder_state::AgentConversationError::InvalidState",
+    "recorder_state::AgentConversationError::InvalidState::0",
+    "recorder_state::AgentConversationError::NotFound",
+    "recorder_state::AgentConversationError::ReopenOutputDiscontinuity",
+    "recorder_state::AgentConversationError::StaleGeneration",
+    "recorder_state::AgentConversationError::Unavailable",
+    "recorder_state::AgentConversationError::Unavailable::0",
+    "recorder_state::AgentLiveMessageIdentity",
+    "recorder_state::AgentLiveMessageIdentity::generation",
+    "recorder_state::AgentLiveMessageIdentity::turn",
+    "recorder_state::AgentLiveMessageIdentity::source",
+    "recorder_state::AgentLiveMessageIdentity::id",
+    "recorder_state::PendingAgentUpdate",
+    "recorder_state::PendingAgentUpdate::id",
+    "recorder_state::PendingAgentUpdate::fingerprint",
+    "recorder_state::PendingAgentUpdate::native_conversation_id",
+    "recorder_state::PendingAgentUpdate::runtime_generation",
+    "recorder_state::PendingAgentUpdate::active_turn",
+    "recorder_state::PendingAgentUpdate::after_seq",
+    "recorder_state::PendingAgentUpdate::may_have_committed",
+    "recorder_state::QuietOutputBuffer",
+    "recorder_state::QuietOutputBuffer::sources",
+    "recorder_state::QuietOutputBuffer::agent_id",
+    "recorder_state::QuietOutputBuffer::generation",
+    "recorder_state::QuietOutputBuffer::deadline",
+    "recorder_state::QuietOutputBuffer::max_frames",
+    "recorder_state::OutputState",
+    "recorder_state::OutputState::buffer",
+    "recorder_state::OutputState::committed_at",
 ]

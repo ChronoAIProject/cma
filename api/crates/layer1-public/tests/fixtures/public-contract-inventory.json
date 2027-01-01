@@ -1,7 +1,103 @@
 {
   "version": 1,
-  "openapi_operations": 372,
+  "openapi_operations": 380,
   "operations": {
+    "POST /api/v1/admin/notifications/preview": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications.rs# The administration handler projects the domain verdict after extracting the caller and request.",
+      "required_problems": [
+        "forbidden",
+        "invalid_json",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_unavailable"
+      ]
+    },
+    "POST /api/v1/admin/notifications": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications.rs# The administration handler projects the domain verdict after extracting the caller and request.",
+      "required_problems": [
+        "forbidden",
+        "idempotency_key_reused",
+        "invalid_idempotency_key",
+        "invalid_json",
+        "invalid_notification",
+        "missing_idempotency_key",
+        "not_authenticated",
+        "notification_capacity",
+        "notification_no_recipients",
+        "notification_preview_changed",
+        "notification_unavailable"
+      ]
+    },
+    "POST /api/v1/admin/notifications/{id}/withdraw": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications.rs# The administration handler projects the domain verdict after extracting the caller and request.",
+      "required_problems": [
+        "forbidden",
+        "idempotency_key_reused",
+        "invalid_idempotency_key",
+        "invalid_notification",
+        "missing_idempotency_key",
+        "not_authenticated",
+        "notification_not_found",
+        "notification_unavailable"
+      ]
+    },
+    "GET /api/v1/notifications": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications/inbox.rs# The inbox handler uses matching personal credential evidence and projects the domain verdict.",
+      "required_problems": [
+        "forbidden",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_unavailable"
+      ]
+    },
+    "GET /api/v1/notifications/{id}": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications/inbox.rs# The inbox handler uses matching personal credential evidence and projects the domain verdict.",
+      "required_problems": [
+        "forbidden",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_not_found",
+        "notification_unavailable"
+      ]
+    },
+    "PUT /api/v1/notifications/{id}/read": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications/inbox.rs# The inbox handler uses matching personal credential evidence and projects the domain verdict.",
+      "required_problems": [
+        "forbidden",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_not_found",
+        "notification_unavailable"
+      ]
+    },
+    "POST /api/v1/notifications/read-all": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications/inbox.rs# The inbox handler uses matching personal credential evidence and projects the domain verdict.",
+      "required_problems": [
+        "forbidden",
+        "invalid_json",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_unavailable"
+      ]
+    },
+    "PUT /api/v1/notifications/{id}/presentation": {
+      "classification": "openapi",
+      "source": "api/crates/cma-api-rest/src/rest/notifications/inbox.rs# The inbox handler uses matching personal credential evidence and projects the domain verdict.",
+      "required_problems": [
+        "forbidden",
+        "invalid_notification",
+        "not_authenticated",
+        "notification_not_found",
+        "notification_unavailable"
+      ]
+    },
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
       "source": "api/crates/cma-api-conversation/src/responses/v2/command_review.rs# Owners read bounded pages of parked response commands through current resource authorization.",

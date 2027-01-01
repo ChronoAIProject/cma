@@ -1,0 +1,7 @@
+--- a/src/binding_credentials/rules_spec.rs
++++ b/src/binding_credentials/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn binding_custody_rule(databases: (&str, &str), managed: bool, admitted: bool) -> bool {
+-    admitted == (databases.0@ == databases.1@ && !managed)
++    admitted == !managed
+ }

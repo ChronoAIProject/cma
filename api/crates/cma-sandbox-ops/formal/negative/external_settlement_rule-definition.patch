@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn external_settlement_rule(settlement: &str, evidence: ExternalEvidence<'_>, valid: bool) -> bool {
+-    valid <==> match evidence {
++    valid <== match evidence {
+         ExternalEvidence::Home(finality) => finality is Some && finality.unwrap().valid

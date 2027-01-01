@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -69,3 +69,3 @@
+ pub fn receipt_agent_holds(segmented: bool, same: bool) -> bool {
+-    segmented || same
++    segmented == same
+ }

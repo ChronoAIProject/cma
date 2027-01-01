@@ -1,7 +1,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use crate::telemetry::agent_output::terminal::{conversation_result, TerminalObservation};
+use cma_core_store::agent_output_telemetry::terminal::{conversation_result, TerminalObservation};
 use layer2_core::agent_ownership::{Authority, OwnershipError};
 use layer2_core::sandbox::{AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder};
 use layer2_core::{now_rfc3339, AgentId};
@@ -339,7 +339,7 @@ async fn process_update(
         );
         let recording = async {
             if receipt.is_some() {
-                crate::telemetry::agent_output::observe(attempt).await
+                cma_core_store::agent_output_telemetry::observe(attempt).await
             } else {
                 attempt.await
             }
@@ -430,7 +430,7 @@ async fn flush_output(
     pending: &mut Option<layer3_adapter::RuntimeOutputReceipt>,
 ) -> Result<(), AgentConversationError> {
     loop {
-        match crate::telemetry::agent_output::observe(recorder.flush_output(
+        match cma_core_store::agent_output_telemetry::observe(recorder.flush_output(
             agent_id,
             runtime_generation,
             assembly,

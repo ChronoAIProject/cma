@@ -1,8 +1,7 @@
-use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementReceipt};
@@ -17,17 +16,12 @@ pub(super) async fn apply_after_snapshot(
     sources: &CapturedActivities,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(ReviewedRetirementOutcome, Option<RetirementOutcome>), ApplyError> {
-    let sandbox = match scope
-        .prepare_reviewed_retirement(
-            store,
-            ReviewEvidence {
-                member,
-                now,
-                sources,
-            },
-        )
-        .await?
-    {
+    let evidence = ReviewEvidence {
+        member,
+        now,
+        sources,
+    };
+    let sandbox = match prepare_reviewed_retirement(store, evidence, scope.session()).await? {
         ControlFlow::Break(outcome) => return Ok(outcome),
         ControlFlow::Continue(sandbox) => sandbox,
     };
@@ -58,9 +52,7 @@ pub(super) async fn apply_after_snapshot(
     else {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     };
-    scope
-        .write_reviewed_retirement_receipt(store, member, sandbox, seal)
-        .await
+    write_reviewed_retirement_receipt(store, member, sandbox, seal, scope.session()).await
 }
 
 pub(in crate::store) type ReviewedRetirementResult =

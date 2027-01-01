@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -256,3 +256,3 @@
+@@ -271,3 +271,3 @@
                      && expected.refused == record.refused && objects_match;
 -                &&& (cleanup is Some) <==> same
 +                &&& (cleanup is Some) ==> same

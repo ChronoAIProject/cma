@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn quota_positive_fence_rule(fence: u64, ready: bool) -> bool {
+-    ready <==> 0 < fence
++    0 < fence ==> ready
+ }

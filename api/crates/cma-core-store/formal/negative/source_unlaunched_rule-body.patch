@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -225,5 +225,5 @@
+ ) -> bool {
+     match (phase, reserved) {
+-        (OpExecPhase::Executing, _) | (OpExecPhase::FencingRollback, Some(Some(_))) => true,
++        (OpExecPhase::Executing, _) | (OpExecPhase::FencingRollback, Some(_)) => true,
+         (OpExecPhase::FencingRollback, _) => {
+             !stored("op_image_update_start_target") && !stored("op_image_update_target_dispatch")

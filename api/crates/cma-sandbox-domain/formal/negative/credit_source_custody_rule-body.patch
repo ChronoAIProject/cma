@@ -1,0 +1,6 @@
+--- a/src/owner_pause/source_terminal.rs
++++ b/src/owner_pause/source_terminal.rs
+@@ -35,3 +35,2 @@
+         && expected.sandbox == actual.sandbox
+-        && expected.agent_created_at == actual.agent_created_at
+         && active_turn != Some(source_turn)

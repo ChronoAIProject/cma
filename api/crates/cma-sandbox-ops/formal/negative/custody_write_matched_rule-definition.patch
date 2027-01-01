@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn custody_write_matched_rule(count: u64, applied: bool) -> bool {
+-    applied <==> count == 1
++    count == 1 ==> applied
+ }

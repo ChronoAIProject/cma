@@ -9,12 +9,11 @@ use cma_core_store::{
 use layer2_core::{
     sandbox::{
         agent_io::CommandOutputBinding,
-        agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
         store::{
             indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore,
             AgentResponseLogWindow, SandboxStoreError,
         },
-        Agent, AgentLogEntry, AgentLogTurnFacts,
+        Agent, AgentLogEntry,
     },
     AgentId,
 };
@@ -226,6 +225,7 @@ impl ReadPort for Source<'_> {
             head,
             session,
             byte_budget,
+            true,
         )
         .await
     }
@@ -278,63 +278,16 @@ impl ReadPort for Source<'_> {
         .map_err(transaction_error)
     }
 
-    async fn tool_evidence(
+    async fn evidence_record(
         &self,
         head: &Head,
+        kind: &'static str,
         key: &str,
         session: &mut ClientSession,
-    ) -> Result<Option<AgentToolOutputState>, SandboxStoreError> {
-        let record = projection::evidence(self.0.logs(), head, "tool_output", key, session)
+    ) -> Result<Option<EvidenceRecord>, SandboxStoreError> {
+        projection::evidence(self.0.logs(), head, kind, key, session)
             .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::ToolOutput { tool }) => Some(tool),
-            _ => None,
-        })
-    }
-
-    async fn turn_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError> {
-        let record = projection::evidence(self.0.logs(), head, "turn", key, session)
-            .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::Turn { facts }) => Some(facts),
-            _ => None,
-        })
-    }
-
-    async fn turn_output_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> Result<Option<AgentTurnOutputIndex>, SandboxStoreError> {
-        let record = projection::evidence(self.0.logs(), head, "turn_output", key, session)
-            .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::TurnOutput { index }) => Some(index),
-            _ => None,
-        })
-    }
-
-    fn output_change(
-        &self,
-        head: &Head,
-        key: &str,
-        row: Document,
-    ) -> Result<Option<AgentOutputChange>, SandboxStoreError> {
-        Ok(
-            match projection::read_evidence(head, "output_change", key, row)? {
-                EvidenceRecord::OutputChange { change } => Some(change),
-                _ => None,
-            },
-        )
+            .map_err(transaction_error)
     }
 }
 

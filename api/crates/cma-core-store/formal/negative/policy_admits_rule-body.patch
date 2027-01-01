@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -84,3 +84,3 @@
+     match personal {
+-        Some(personal) => personal,
++        Some(_) => true,
+         None => true,

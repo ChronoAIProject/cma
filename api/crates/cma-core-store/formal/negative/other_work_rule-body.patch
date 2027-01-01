@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -730,5 +730,5 @@
+         decreases found.len() - index
+     ))]
+-    while index < found.len() {
++    while index < found.len() && index < 1 {
+         if found[index] {
+             return OtherWork::Held;

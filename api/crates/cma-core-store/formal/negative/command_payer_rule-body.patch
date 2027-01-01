@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -127,5 +127,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(asks => ensures command_payer_rule(action, asks)))]
+ pub fn command_asks_payer(action: CommandAction) -> bool {
+-    matches!(action, CommandAction::Revive)
++    matches!(action, CommandAction::Pause)
+ }
+ 

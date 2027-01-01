@@ -1,0 +1,5 @@
+--- a/src/binding_custody/rules.rs
++++ b/src/binding_custody/rules.rs
+@@ -126,1 +126,1 @@
+-    matches!(outcome, CommitResolution::Committed)
++    matches!(outcome, CommitResolution::Committed | CommitResolution::Unknown(_))

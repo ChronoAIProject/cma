@@ -295,6 +295,28 @@ fn an_invalid_turn_policy_is_refused_before_its_incarnation() {
 }
 
 #[test]
+fn only_a_signed_column_is_a_fence() {
+    use cma_core_store::lifecycle_transaction::checkpoint_receipt::stored_fence;
+    use cma_core_store::sandbox_storage::agent_records::rules::signed_column;
+
+    assert_eq!(signed_column(LeaseColumn::Signed(i64::MIN)), Some(i64::MIN));
+    for column in [
+        LeaseColumn::Missing,
+        LeaseColumn::Null,
+        LeaseColumn::Text("7"),
+        LeaseColumn::Other,
+    ] {
+        assert_eq!(signed_column(column), None);
+    }
+    assert_eq!(stored_fence(&doc! {}), None);
+    for (kind, value) in super::bson_values::every_value() {
+        let expected = (kind == "Int64").then_some(3);
+        let row = doc! {"checkpoint_capture_fence": value};
+        assert_eq!(stored_fence(&row), expected, "{kind}");
+    }
+}
+
+#[test]
 fn a_new_agent_starts_at_revision_one_with_an_empty_log() {
     assert_eq!(agent_create(1, false, 0, 0), Ok(()));
     for (revision, resolved, live, last_seq) in [

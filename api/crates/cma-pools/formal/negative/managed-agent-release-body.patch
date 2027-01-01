@@ -1,0 +1,7 @@
+--- a/src/released_snapshot.rs
++++ b/src/released_snapshot.rs
+@@ -47,3 +47,3 @@
+         (Some(agent), _) => Some(agent),
+-        (None, Some(agent)) => Some(agent.to_owned()),
++        (None, Some(_)) => None,
+         (None, None) => None,

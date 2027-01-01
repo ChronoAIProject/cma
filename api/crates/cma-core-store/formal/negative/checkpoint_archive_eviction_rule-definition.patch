@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/retention_rules_spec.rs
++++ b/src/checkpoint_objects/retention_rules_spec.rs
+@@ -21,3 +21,3 @@
+                 && change.from@ == "published"@
+-                && change.to@ == "deleting"@
++                && change.to@.len() > 0
+         } else {

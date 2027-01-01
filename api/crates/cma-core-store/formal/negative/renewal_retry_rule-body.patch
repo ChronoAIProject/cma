@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -206,5 +206,5 @@
+ pub fn renewal_retry_phase(outcome: &Confirmed<()>, phase: OpExecPhase) -> Option<OpExecPhase> {
+     match (outcome, phase) {
+-        (Confirmed::Superseded, OpExecPhase::Executing) => Some(OpExecPhase::FencingRollback),
++        (Confirmed::Superseded, _) => Some(OpExecPhase::FencingRollback),
+         _ => None,
+     }

@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -81,3 +81,3 @@
+         PatrolTargetAdmission::Refuse => status is Active && !qualified,
+-        PatrolTargetAdmission::Inspect => status is Active && qualified,
++        PatrolTargetAdmission::Inspect => qualified,
+     }

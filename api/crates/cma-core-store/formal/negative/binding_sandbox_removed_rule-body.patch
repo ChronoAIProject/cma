@@ -1,0 +1,12 @@
+--- a/src/binding_custody/rules.rs
++++ b/src/binding_custody/rules.rs
+@@ -50,8 +50,7 @@
+     match row {
+         None => true,
+         Some(row) => {
+-            row.sandboxes.0 == row.sandboxes.1
+-                && row.owners.0 == row.owners.1
++            row.owners.0 == row.owners.1
+                 && matches!(row.status, SandboxStatus::Retired)
+         }
+     }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -168,5 +168,5 @@
+         StoredGeneration::Absent | StoredGeneration::Null => SavedGeneration::Used(0),
+         StoredGeneration::Integer(stored) if stored >= 0 => SavedGeneration::Used(stored as u64),
+-        StoredGeneration::Integer(_) => SavedGeneration::Negative,
++        StoredGeneration::Integer(_) => SavedGeneration::Used(0),
+         StoredGeneration::Other => SavedGeneration::Invalid,
+     }

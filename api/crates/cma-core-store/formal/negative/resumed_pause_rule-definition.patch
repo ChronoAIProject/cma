@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -92,5 +92,5 @@
+ pub open spec fn resumed_pause_rule<D, P>(dispatch: Option<D>, pause: Option<P>, resumed: Option<(D, P)>) -> bool {
+     resumed == match (dispatch, pause) {
+-        (Some(dispatch), Some(pause)) => Some((dispatch, pause)),
++        (Some(_), Some(_)) => None,
+         _ => None,
+     }

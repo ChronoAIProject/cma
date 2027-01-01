@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -38,3 +38,3 @@
+             && (next is Pending <==> due_at_ms is Some) && (next is Settled <==> due_at_ms is None),
+-        GuardResolutionWrite::Kept => repeated,
++        GuardResolutionWrite::Kept => recorded is Some,
+         GuardResolutionWrite::Superseded => !open && !repeated,

@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -192,7 +192,7 @@
+     if tag == "sandbox" {
+         Some(DebtResource::Sandbox(SandboxId(id)))
+     } else if tag == "workspace" {
+-        Some(DebtResource::Workspace(WorkspaceId(id)))
++        Some(DebtResource::Agent(AgentId(id)))
+     } else if tag == "agent" {
+         Some(DebtResource::Agent(AgentId(id)))
+     } else {

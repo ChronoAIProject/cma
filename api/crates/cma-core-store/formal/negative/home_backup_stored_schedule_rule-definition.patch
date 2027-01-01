@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -37,3 +37,3 @@
+         } else {
+-            found == HomeBackupStoredSchedule::Foreign
++            found != HomeBackupStoredSchedule::Missing
+         },

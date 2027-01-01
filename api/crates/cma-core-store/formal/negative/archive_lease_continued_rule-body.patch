@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn archive_lease_continued(held: bool, admitted: (&str, u64), current: (&str, u64)) -> bool {
+-    held && admitted.0 == current.0 && admitted.1 == current.1
++    held && admitted.0 == current.0
+ }

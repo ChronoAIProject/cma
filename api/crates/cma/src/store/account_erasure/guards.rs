@@ -2,10 +2,12 @@
 use super::{context::Context, *};
 use crate::store::{
     durability::majority_collection,
-    outbox_debts::{OutboxDebtStore, WriterError},
+    outbox_debts::{OutboxDebtStore, SettlementGateExt as _, WriterError},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_core_store::outbox_watch_storage::closed_watch_filter;
+use cma_sandbox_ops::outbox_records::late_mint_patrol::watch_is_closed;
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
@@ -320,7 +322,7 @@ async fn erase_debt_page_in_session(
     let mut verified_closed = BTreeSet::new();
     let mut parents = BTreeSet::new();
     while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-        if !OutboxDebtStore::watch_is_closed(&row) {
+        if !watch_is_closed(&row) {
             return Ok(None);
         }
         let id = row
@@ -356,7 +358,7 @@ async fn erase_debt_page_in_session(
             .session(&mut *session)
             .await?;
         while let Some(carrier) = linked_cursor.next(&mut *session).await.transpose()? {
-            if !OutboxDebtStore::watch_is_closed(&carrier) {
+            if !watch_is_closed(&carrier) {
                 return Ok(None);
             }
         }
@@ -371,7 +373,7 @@ async fn erase_debt_page_in_session(
         return Ok(None);
     }
     let ids: Vec<_> = ids.into_iter().collect();
-    let watch_closed_predicate = OutboxDebtStore::watch_closed_delete_predicate();
+    let watch_closed_predicate = closed_watch_filter();
     let deleted = rows
         .delete_many(doc! {"$and": [&scope, &watch_closed_predicate, &doc! {"_id": {"$in": &ids}}]})
         .session(session)

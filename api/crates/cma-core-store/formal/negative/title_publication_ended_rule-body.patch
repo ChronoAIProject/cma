@@ -1,0 +1,6 @@
+--- a/src/agent_titles/completion/rules.rs
++++ b/src/agent_titles/completion/rules.rs
+@@ -62,3 +62,2 @@
+         && matches!(status, AgentStatus::Deleted)
+-        && !matches!(effect, Effect::Legacy)
+ }

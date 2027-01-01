@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -338,3 +338,3 @@
+     ))]
+-    while index < keys.len() {
++    while index < keys.len() && index < 1 {
+         let key = &keys[index];

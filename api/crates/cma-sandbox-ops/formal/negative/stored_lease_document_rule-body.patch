@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -57,3 +57,3 @@
+         LeaseDocument::Absent => Err(LeaseDocumentRefusal::Superseded),
+-        LeaseDocument::Malformed => Err(LeaseDocumentRefusal::Invalid),
++        LeaseDocument::Malformed => Err(LeaseDocumentRefusal::Superseded),
+         LeaseDocument::Document(lease) => Ok(lease),

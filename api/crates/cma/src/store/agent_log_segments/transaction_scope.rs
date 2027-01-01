@@ -6,13 +6,11 @@ use mongodb::{bson::Document, Collection};
 use crate::store::agent_log_integrity::TransactionLogError;
 
 pub(in crate::store) mod create_publication;
-mod retired_agent;
-mod retirement;
+mod credit_standing;
 mod sandbox_control;
 
 pub(in crate::store) use create_publication::CreateScope;
-pub(in crate::store) use retired_agent::RetiredAgentScope;
-pub(in crate::store) use retirement::RetirementScope;
+pub(in crate::store) use credit_standing::CreditScope;
 pub(in crate::store) use sandbox_control::SandboxControlScope;
 pub(super) use scope::TransactionIdentity;
 pub(crate) use scope::TransactionScope;
@@ -36,29 +34,7 @@ pub(in crate::store) trait StoreScope {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    >;
-
-    async fn publish_sandbox_terminal(
-        &mut self,
-        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
-        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
-        crate::store::sandbox_transactions::ApplyError,
-    >;
-
-    /// Allocate the companion record before the staged reopen polls it.
-    fn record_image_update_reopen_companions<'a>(
-        &'a mut self,
-        store: &'a crate::store::MongoSandboxStore,
-        input: crate::store::sandbox_transactions::atomic_update::pause_handoff::ImageUpdateReopenCompanions<'a>,
-    ) -> futures_util::future::BoxFuture<
-        'a,
-        Result<(), crate::store::sandbox_transactions::ApplyError>,
-    >;
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>;
 
     async fn stage_active_image_update(
         &mut self,
@@ -220,35 +196,9 @@ impl StoreScope for TransactionScope<'_> {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    > {
-        cma_am_mongo_primitives::guarded::check_fence(collection, self.session(), id, fence).await
-    }
-
-    async fn publish_sandbox_terminal(
-        &mut self,
-        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
-        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
-        crate::store::sandbox_transactions::ApplyError,
-    > {
-        phases
-            .publish_terminal_in_session(write, self.session())
-            .await
-    }
-
-    fn record_image_update_reopen_companions<'a>(
-        &'a mut self,
-        store: &'a crate::store::MongoSandboxStore,
-        input: crate::store::sandbox_transactions::atomic_update::pause_handoff::ImageUpdateReopenCompanions<'a>,
-    ) -> futures_util::future::BoxFuture<
-        'a,
-        Result<(), crate::store::sandbox_transactions::ApplyError>,
-    > {
-        Box::pin(input.record(store, self.session()))
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>
+    {
+        cma_core_store::guarded::check_fence(collection, self.session(), id, fence).await
     }
 
     async fn stage_active_image_update(

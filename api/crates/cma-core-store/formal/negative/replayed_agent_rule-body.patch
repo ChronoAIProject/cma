@@ -1,0 +1,6 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -75,3 +75,2 @@
+         && same.creation_fingerprint
+-        && same.next_fence
+         && same.status

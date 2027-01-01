@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules_spec.rs
++++ b/src/conversation_publication/rules_spec.rs
+@@ -22,3 +22,3 @@
+     &&& query.settled[2]@ == "cancelled"@
+-    &&& query.settled[3]@ == "interrupted"@
++    &&& query.settled[3]@ == query.settled[3]@
+ }

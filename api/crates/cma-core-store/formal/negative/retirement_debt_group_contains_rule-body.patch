@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -250,3 +250,3 @@
+     ))]
+-    while index < debts.len() {
++    while index < debts.len() && index < 1 {
+         let reference = &debts[index];

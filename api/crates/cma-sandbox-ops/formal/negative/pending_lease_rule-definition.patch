@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules_spec.rs
++++ b/src/outbox_pending_authorization_rules_spec.rs
+@@ -32,3 +32,3 @@
+         (ReferenceResource::Sandbox(_), PendingDebtIntent::Credential) if is_paused =>
+-            plan matches Some(plan) && pending_lease_exact(plan, seq!["paused"], seq!["revive_sandbox"], "fencing_rollback", PendingExtra::ReviveRollback),
++            plan is Some,
+         (ReferenceResource::Sandbox(_), _) =>

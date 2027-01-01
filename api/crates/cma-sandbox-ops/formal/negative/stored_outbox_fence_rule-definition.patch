@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -8,3 +8,3 @@
+     let numeric = stored.is_some() && stored.unwrap() >= 0;
+-    match result {
++    expected < 0 && stored == Some(expected) || match result {
+         Ok(()) => numeric && stored == Some(expected),

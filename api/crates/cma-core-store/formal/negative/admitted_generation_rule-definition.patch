@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -57,5 +57,5 @@
+ 
+ pub open spec fn admitted_generation_rule(image: &str, stored: StoredGeneration, running: i64, agrees: bool) -> bool {
+-    agrees <==> image@.len() > 0 && match stored {
++    agrees <==> match stored {
+         StoredGeneration::Absent | StoredGeneration::Null => true,
+         StoredGeneration::Integer(stored) => stored == running,

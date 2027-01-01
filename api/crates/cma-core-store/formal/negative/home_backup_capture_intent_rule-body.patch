@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -232,3 +232,3 @@
+         && backup.storage.snapshot_class.as_str() == previous.storage.snapshot_class.as_str()
+-        && backup.restore_pins == previous.restore_pins
++        && backup.restore_pins >= previous.restore_pins
+         && backup.next_fence == previous.next_fence

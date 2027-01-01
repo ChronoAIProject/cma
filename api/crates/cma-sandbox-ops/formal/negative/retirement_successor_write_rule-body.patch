@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -274,3 +274,3 @@
+         Some(true) => RetirementSuccessorWrite::Keep,
+-        Some(false) => RetirementSuccessorWrite::Conflict,
++        Some(false) => RetirementSuccessorWrite::Keep,
+     }

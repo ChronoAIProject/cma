@@ -28,4 +28,16 @@ verus! {
     pub open spec fn receipt_agent_query_rule(agent: &str, query: (&str, &str)) -> bool {
         query.0@ == "_id"@ && query.1@ == agent@
     }
+
+    pub open spec fn receipt_agent_holds_rule(segmented: bool, same: bool, holds: bool) -> bool {
+        holds == (segmented || same)
+    }
+
+    pub open spec fn receipt_command_holds_rule(stored: Option<bool>, holds: bool) -> bool {
+        holds == (stored == Some(true))
+    }
+
+    pub open spec fn receipt_record_holds_rule(same_agent: bool, same_rows: bool, holds: bool) -> bool {
+        holds == (same_agent && same_rows)
+    }
 }

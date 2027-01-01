@@ -1,0 +1,8 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -27,5 +27,4 @@
+ pub fn rolled_back_create_is_own(create: RolledBackCreate<'_>) -> bool {
+     create.sandbox_id == create.parent_id
+-        && matches!(create.parent_status, SandboxStatus::Provisioning)
+         && matches!(create.kind, MajorOpKind::ClaimPreparedSandbox) == create.has_startup
+ }

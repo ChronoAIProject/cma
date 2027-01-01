@@ -196,7 +196,12 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "interrupt_control_at": "/control/receipt/admitted_at",
+        "interrupt_control_deadline": "/control/queue_deadline",
+        "interrupt_message_at": "/response/receipt/admitted_at",
+        "interrupt_message_deadline": "/response/queue_deadline"
+      }
     },
     {
       "id": "interruption-v2-message-status",
@@ -231,7 +236,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "interrupt_message_at": "/receipt/admitted_at",
+        "interrupt_message_deadline": "/queue_deadline"
+      }
     },
     {
       "id": "interruption-v2-foreign",

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -93,5 +93,5 @@
+ ) -> Option<C> {
+     match (current, next) {
+-        (SandboxStatus::Paused, SandboxStatus::Reviving) => command,
++        (_, SandboxStatus::Reviving) => command,
+         _ => None,
+     }

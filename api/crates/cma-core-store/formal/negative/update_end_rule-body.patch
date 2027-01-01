@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -62,5 +62,5 @@
+ pub fn update_end<R>(rollback: Option<R>, status: SandboxStatus) -> Option<UpdateEnd<R>> {
+     match (rollback, status) {
+-        (None, SandboxStatus::Active) => Some(UpdateEnd::Target),
++        (None, SandboxStatus::Active | SandboxStatus::Paused) => Some(UpdateEnd::Target),
+         (Some(authority), SandboxStatus::Active) => Some(UpdateEnd::Original(authority)),
+         (Some(authority), SandboxStatus::Paused) => Some(UpdateEnd::Paused(authority)),

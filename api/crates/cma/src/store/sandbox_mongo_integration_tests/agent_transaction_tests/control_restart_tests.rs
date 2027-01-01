@@ -22,7 +22,7 @@ mod rollback;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersession() {
     let (client, name) = database("owner_restart_admission").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -139,7 +139,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
 async fn owner_restart_admission_respects_the_shared_creation_capacity() {
     use futures_util::TryStreamExt as _;
     let (client, name) = database("owner_restart_capacity").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -278,7 +278,7 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
     let (client, name) = database("owner_restart_dispatch").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

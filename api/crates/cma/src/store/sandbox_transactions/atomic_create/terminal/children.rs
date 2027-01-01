@@ -1,47 +1,17 @@
 //! Bind the existing Agent and command writers to the caller's MongoDB session.
-use super::{ApplyError, MongoSandboxStore};
-use cma_core_store::create_rollback::{children, CreateStartup};
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::create_rollback::children;
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
-use layer2_core::sandbox::{
-    Agent, AgentLogEntry, Sandbox, SandboxEventKind, SandboxStoreError, TypedFailure,
-};
+use layer2_core::sandbox::{Agent, AgentLogEntry, SandboxEventKind, SandboxStoreError};
 use layer2_core::SandboxId;
 use mongodb::{bson::Document, ClientSession};
-
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
-};
-use mongodb::bson::doc;
-
-fn guarded(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(message) => {
-            ApplyError::Domain(SandboxStoreError::Corrupt(message))
-        }
-    }
-}
 
 #[async_trait::async_trait]
 impl children::RollbackChildWrites for MongoSandboxStore {
     fn replacement_fields(&self, agent: &Agent) -> Result<Document, SandboxStoreError> {
         crate::store::agents::agent_replacement_fields(agent)
-    }
-
-    fn startup_filter(
-        &self,
-        agent_id: &str,
-        fence: u64,
-        revision: i64,
-        lease: Document,
-    ) -> Result<Document, ApplyError> {
-        lifecycle_admission_filter(
-            agent_id,
-            Some(fence),
-            "starting",
-            doc! {"revision": revision, "op_lease": lease},
-        )
-        .map_err(guarded)
     }
 
     async fn write_failed_startup(
@@ -52,8 +22,8 @@ impl children::RollbackChildWrites for MongoSandboxStore {
         log: &AgentLogEntry,
         fields: Document,
         filter: Document,
-    ) -> Result<(), ApplyError> {
-        let result = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
+    ) -> Result<TransitionOutcome, GuardedWriteError> {
+        crate::store::agent_worker_transaction::segmented::write_startup_legacy(
             self,
             session,
             current,
@@ -63,11 +33,6 @@ impl children::RollbackChildWrites for MongoSandboxStore {
             filter,
         )
         .await
-        .map_err(guarded)?;
-        if result != TransitionOutcome::Applied {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        Ok(())
     }
 
     async fn append_event(
@@ -92,33 +57,11 @@ impl children::RollbackChildWrites for MongoSandboxStore {
     ) -> Result<(), ApplyError> {
         self.settle_startup_failure(session, fence, receipt, hold, failure)
             .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-                crate::store::agent_commands::ApplyError::Domain(_) => {
-                    ApplyError::Domain(SandboxStoreError::Conflict)
-                }
+            .map_err(|error| {
+                cma_core_store::sandbox_transactions::command_revival::command_error(
+                    error,
+                    |_| SandboxStoreError::Conflict,
+                )
             })
     }
-}
-
-pub(super) async fn fail_agent(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    parent: &Sandbox,
-    startup: &CreateStartup,
-    failure: &TypedFailure,
-    command_failure: &CommandFailure,
-) -> Result<(), ApplyError> {
-    children::fail_agent(
-        store,
-        session,
-        parent,
-        startup,
-        failure,
-        command_failure,
-        crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION,
-    )
-    .await
 }

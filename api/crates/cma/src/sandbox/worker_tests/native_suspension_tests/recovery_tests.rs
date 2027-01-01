@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::retained_provider_readback::verified_revive_source;
 use layer2_core::sandbox::store::{
     SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
 };
@@ -170,19 +171,16 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
     let recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
     let source = active.runtime.as_ref().unwrap();
     let row = doc! {"runtime_image": &source.runtime_version};
-    assert_eq!(
-        MongoSandboxStore::fixture_verified_revive_source(&recovering, &row),
-        Ok(source)
-    );
+    assert_eq!(verified_revive_source(&recovering, &row), Ok(source));
     let mut historical = recovering.clone();
     historical.lifecycle.suspended_runtime = None;
     assert_eq!(
-        MongoSandboxStore::fixture_verified_revive_source(&historical, &row),
+        verified_revive_source(&historical, &row),
         Err(SandboxStoreError::RetainedRuntimeUnverified)
     );
     for row in [doc! {}, doc! {"runtime_image": "different-image"}] {
         assert_eq!(
-            MongoSandboxStore::fixture_verified_revive_source(&recovering, &row),
+            verified_revive_source(&recovering, &row),
             Err(SandboxStoreError::RetainedRuntimeUnverified)
         );
     }

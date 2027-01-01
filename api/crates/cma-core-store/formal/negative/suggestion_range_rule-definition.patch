@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules_spec.rs
++++ b/src/suggestions/context/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn suggestion_range_rule(after: u64, through: u64, limit: u64, readable: bool) -> bool {
+-    readable <==> through as int - after as int <= limit as int
++    readable ==> through as int - after as int <= limit as int
+ }

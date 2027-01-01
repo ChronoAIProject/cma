@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -173,3 +173,3 @@
+         Some(stored) => stored == candidate,
+-        None => false,
++        None => true,
+     }

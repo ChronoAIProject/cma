@@ -1,0 +1,5 @@
+--- a/src/binding_custody/rules_spec.rs
++++ b/src/binding_custody/rules_spec.rs
+@@ -47,1 +47,1 @@
+-    stands == (sandbox is Applied && (binding is None || binding == Some(1u64)))
++    stands == (sandbox is Applied && (binding is None || binding == Some(1u64))) || (binding is None && !stands)

@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -31,3 +31,3 @@
+ pub fn admission_time(stored: i64) -> Option<u64> {
+-    if stored < 0 {
++    if stored < -1 {
+         None

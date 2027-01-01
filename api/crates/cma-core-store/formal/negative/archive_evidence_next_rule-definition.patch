@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules_spec.rs
++++ b/src/retirement_archive/release_rules_spec.rs
+@@ -10,3 +10,3 @@
+     &&& next is Kept <==> kept == Some(true)
+-    &&& next is Write <==> kept is None && !tried
++    &&& next is Write <==> kept is None
+ }

@@ -261,7 +261,7 @@ impl AgentWorker {
         lease: &ActiveOpLease,
     ) -> Result<crate::sandbox::worker::fenced_timeout::Outcome, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use cma_core_store::guarded::TransitionOutcome;
 
         // Loading the source, inspecting the runtime and pinning the dispatch
         // all consume the same worker lease as the restart itself.

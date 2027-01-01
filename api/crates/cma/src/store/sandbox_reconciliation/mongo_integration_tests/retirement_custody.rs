@@ -2,7 +2,6 @@ use super::{retirement_commit::settle_original_home, *};
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
-use crate::store::native_retirement_action::fence_obligation;
 use layer2_core::sandbox::{AgentCleanupDebt, AgentLogEntry};
 use mongodb::bson::DateTime;
 use std::time::Duration;
@@ -245,7 +244,14 @@ async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
                 .seal_retirement_with_wake(&request, |_, _| {})
                 .await
                 .unwrap();
-            let result = fence_obligation(&store, &parent.id, &mut writer).await;
+            let result = store
+                .core()
+                .fence_retirement_obligation(
+                    parent.id.as_str(),
+                    &mut writer,
+                    crate::store::work_schema::query,
+                )
+                .await;
             assert!(matches!(result, Err(error) if is_transient(&error)));
             writer.abort_transaction().await.unwrap();
 

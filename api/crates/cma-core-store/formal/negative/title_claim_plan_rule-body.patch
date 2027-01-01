@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -112,3 +112,3 @@
+     }
+-    if matches!(effect, Effect::Unresolved) || attempts >= maximum {
++    if matches!(effect, Effect::Unresolved) || attempts > maximum {
+         return Some(TitleClaimPlan {

@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -57,1 +57,1 @@
+-        && (dispatch.0 < origin.0 || dispatch.1 == origin.1)
++        && (dispatch.0 <= origin.0 || dispatch.1 == origin.1)

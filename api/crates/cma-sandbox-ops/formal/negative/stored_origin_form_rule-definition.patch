@@ -1,0 +1,11 @@
+--- a/src/outbox_debt_evidence_rules_spec.rs
++++ b/src/outbox_debt_evidence_rules_spec.rs
+@@ -13,7 +13,7 @@
+ 
+ pub open spec fn stored_origin_form_rule(kind: bool, id: bool, operation: bool, form: StoredOriginForm) -> bool {
+     match form {
+-        StoredOriginForm::Legacy => !kind && !id && !operation,
++        StoredOriginForm::Legacy => !kind && !id,
+         StoredOriginForm::Recorded => kind && id && operation,
+         StoredOriginForm::Partial => (kind || id || operation) && !(kind && id && operation),
+     }

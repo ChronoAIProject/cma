@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_reopen_rules.rs
++++ b/src/sandbox_transactions/image_update_reopen_rules.rs
+@@ -66,5 +66,5 @@
+         decreases ids.len() - index
+     ))]
+-    while index < ids.len() {
++    while index < ids.len() && index < 1 {
+         if ids[index] == id {
+             return Some(index);

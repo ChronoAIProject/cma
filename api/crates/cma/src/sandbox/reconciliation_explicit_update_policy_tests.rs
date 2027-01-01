@@ -1,5 +1,6 @@
 use super::super::recovery_tests::home;
 use super::*;
+use crate::store::IMAGE_UPDATE_READS;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
@@ -186,7 +187,7 @@ fn competing_pause(mut row: Sandbox) -> Sandbox {
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_owner() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
     use crate::agent_manager::shard_router::DispatchRouting;
-    use cma_am_mongo_primitives::guarded::FenceCheck;
+    use cma_core_store::guarded::FenceCheck;
     use layer2_core::sandbox::store::{
         SandboxEventStore, SandboxImageRotationRequest, SandboxLifecycleCommand,
         SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
@@ -589,7 +590,8 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_followup_recovery()
     assert_ne!(update.lease.op_id, revive.lease.op_id);
     assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
     let (rotating, pinned) = store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &update)
         .await
         .unwrap()
         .unwrap();

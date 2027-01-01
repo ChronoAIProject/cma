@@ -1,0 +1,6 @@
+--- a/src/released_snapshot_spec.rs
++++ b/src/released_snapshot_spec.rs
+@@ -25,3 +25,2 @@
+     &&& (result is None) <==> (published_agent is None && bootstrap_agent is None)
+-    &&& (published_agent matches Some(pin) ==> result == Some(pin))
+     &&& (bootstrap_agent matches Some(pin) ==> (published_agent is None ==>

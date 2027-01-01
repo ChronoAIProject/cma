@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -211,3 +211,3 @@
+ pub fn rollback_journal_match(count: u64) -> bool {
+-    count == 1
++    count >= 1
+ }

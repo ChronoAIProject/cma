@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::sandbox::workspace_worker::WorkspaceWorkerConfig;
 use layer2_core::sandbox::store::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
@@ -1870,7 +1871,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn superseding_retire_invalidates_old_proof() {
-        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+        use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
         let phases = fixture.store.sandbox_phases("reviving");

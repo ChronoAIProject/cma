@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -124,5 +124,5 @@
+ pub fn body_failure<D>(failure: Option<D>, repeatable: impl FnOnce(D) -> bool) -> PhaseResult {
+     match failure {
+-        None => PhaseResult::Refused,
++        None => PhaseResult::WriteFailed { transient: false },
+         Some(error) => PhaseResult::WriteFailed {
+             transient: repeatable(error),

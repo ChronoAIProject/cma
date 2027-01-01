@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules_spec.rs
++++ b/src/retirement_archive/release_rules_spec.rs
+@@ -34,3 +34,3 @@
+         CommitResolution::Committed => seen is Acknowledged,
+-        CommitResolution::Unknown(_) => seen == CommitObservation::Ambiguous(at),
++        CommitResolution::Unknown(_) => seen is Acknowledged,
+         CommitResolution::Retry(_) => seen is Rejected,

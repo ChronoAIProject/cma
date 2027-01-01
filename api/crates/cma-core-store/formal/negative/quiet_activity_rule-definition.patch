@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -25,5 +25,5 @@
+ 
+ pub open spec fn quiet_activity_rule<T, R>(activity: &AgentActivity<T, R>, quiet: bool) -> bool {
+-    quiet <==> activity.active_turn is None && activity.settled && activity.stop_reason is None && activity.queued == 0
++    quiet <==> activity.active_turn is None && activity.settled && activity.stop_reason is None && activity.queued <= 1
+ }
+ 

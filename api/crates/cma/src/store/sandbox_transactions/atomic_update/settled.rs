@@ -109,7 +109,7 @@ impl MongoSandboxStore {
             || result.generation != sandbox.lifecycle.runtime_generation_high_water
             || result.target_deadline_at_ms != lease.deadline_at_ms
             || result.rollback != result.rollback_deadline_at_ms.is_some()
-            || !super::valid_digest(&result.receipt_sha256)
+            || !cma_core_store::rules::lower_hex_64(result.receipt_sha256.as_bytes())
         {
             return Err(invalid());
         }

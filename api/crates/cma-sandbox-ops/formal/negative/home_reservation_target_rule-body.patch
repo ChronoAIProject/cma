@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -84,7 +84,7 @@
+     valid: bool,
+     claim: Option<bool>,
+ ) -> bool {
+-    home == sandbox && valid && claim != Some(false)
++    home == sandbox && valid && claim == Some(true)
+ }
+ 
+ /// Rule — A reservation is final when its observation is valid, names a valid Claim or none, and only extends the recorded cleanup.

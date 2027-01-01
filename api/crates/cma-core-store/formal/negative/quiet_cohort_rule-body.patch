@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -251,5 +251,5 @@
+         decreases agents.len() - index
+     ))]
+-    while index < agents.len() {
++    while index < agents.len() && index < 1 {
+         let (status, activity) = &agents[index];
+         if !pause_accepts_agent(*status, activity) {

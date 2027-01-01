@@ -1,4 +1,14 @@
-use futures_util::{stream, StreamExt};
+#[cfg(test)]
+use cma_sandbox_ops::outbox_pass::CLAIM_LIMIT;
+#[cfg(test)]
+use cma_sandbox_ops::outbox_rules::{
+    outbox_remaining, outbox_retry_delay, outbox_settlement_elapsed,
+};
+use cma_sandbox_ops::{
+    outbox_attempt::{run_attempt, AttemptEffect, AttemptPort, EffectOutcome},
+    outbox_metrics as metrics,
+    outbox_rules::{outbox_deadline, outbox_poll_seconds},
+};
 use layer2_core::OutboxStatus;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -7,14 +17,9 @@ use tokio::{
     time::{self, Instant},
 };
 
-pub(crate) use super::channel::{
-    ChannelDebtAuthority, ChannelEffects, QualifiedChannelDebt, QualifiedChannelTarget,
-};
 use super::{
-    channel::deliver_channels,
     credential::{self, CredentialFailure, CredentialSettlement, ExactKeyRetirement},
     home::{HomeRelease, HomeReleaseFailure},
-    metrics,
     pool_claim_cleanup::{PoolClaimCleanupEffects, PoolClaimCleanupOutcome},
 };
 use crate::{
@@ -27,18 +32,20 @@ use crate::{
     },
     worker_supervision::{self, Activity},
 };
+pub(crate) use channel_port::{
+    ChannelDebtAuthority, ChannelEffects, QualifiedChannelDebt, QualifiedChannelTarget,
+};
 
+#[path = "worker/channel_port.rs"]
+mod channel_port;
+
+#[path = "worker/pass_port.rs"]
 mod pass;
 pub(super) use pass::pass;
 
-const CLAIM_LIMIT: u16 = 32;
-const EXTERNAL_LIMIT: usize = 16;
-const CLAIM_DURATION: Duration = Duration::from_secs(30);
-const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
 const IDLE_POLL_PERIOD: Duration = Duration::from_secs(10);
 const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
-const HOME_GC_FAST_POLL_ATTEMPTS: u64 = 30;
 const PASS_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) struct OutboxDependencies {
@@ -59,7 +66,7 @@ pub(crate) struct CredentialEffects {
     pub exact_keys: Option<Arc<dyn ExactKeyRetirement>>,
     pub settlement: CredentialSettlement,
     /// Whether an owner's later reauthorization may revive a debt parked for
-    /// it. Without it, revocation of such a debt needs an operator resume.
+    /// it. Without it, such a debt is held for an explicit operator resume.
     pub reauthorization_recovery: bool,
 }
 
@@ -116,11 +123,7 @@ fn inventory_idle(rows: &[OutboxInventory]) -> bool {
 }
 
 fn poll_period(idle: bool) -> Duration {
-    if idle {
-        IDLE_POLL_PERIOD
-    } else {
-        POLL_PERIOD
-    }
+    Duration::from_secs(outbox_poll_seconds(idle))
 }
 
 type PassResult = (Option<String>, Result<bool, WriterError>);
@@ -245,6 +248,7 @@ async fn run(
     }
 }
 
+#[cfg(test)]
 async fn run_batch<F, R>(
     store: &OutboxDebtStore,
     buckets: &[u16],
@@ -255,103 +259,166 @@ where
     F: FnMut(DebtCandidate) -> R,
     R: std::future::Future<Output = ()>,
 {
+    use cma_sandbox_ops::outbox_pass::dispatch_due_candidates;
     let rows = store.due_in(buckets, at_ms, CLAIM_LIMIT).await?;
-    let had_due = !rows.is_empty();
-    stream::iter(rows)
-        .map(run)
-        .buffer_unordered(EXTERNAL_LIMIT)
-        .for_each(|()| async {})
-        .await;
-    Ok(had_due)
+    Ok(dispatch_due_candidates(rows, run).await)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Failure {
-    Retry(AttemptError),
-    Permanent(AttemptError),
-    CustodyLost,
-}
+pub(super) type Failure = cma_sandbox_ops::outbox_attempt::EffectFailure<AttemptError>;
+type DispatchOutcome = EffectOutcome<AttemptResult, WriteDisposition>;
 
-impl From<CredentialFailure> for Failure {
-    fn from(failure: CredentialFailure) -> Self {
-        match failure {
-            CredentialFailure::Retry(error) => Self::Retry(error),
-            CredentialFailure::Permanent(error) => Self::Permanent(error),
-            CredentialFailure::CustodyLost => Self::CustodyLost,
-        }
+// formal: no decision — Carry the original failure variant and error into the worker's effect type.
+pub(super) fn credential_effect_failure(failure: CredentialFailure) -> Failure {
+    match failure {
+        CredentialFailure::Retry(error) => Failure::Retry(error),
+        CredentialFailure::Permanent(error) => Failure::Permanent(error),
+        CredentialFailure::CustodyLost => Failure::CustodyLost,
     }
-}
-
-enum DispatchOutcome {
-    Finish(AttemptResult),
-    AlreadySettledInTx(WriteDisposition),
 }
 
 #[cfg(test)]
-async fn attempt(
+struct FixtureAttempt<F>(F);
+
+#[cfg(test)]
+impl<F, R> AttemptEffect<OutboxDebtStore> for FixtureAttempt<F>
+where
+    F: FnOnce(&ClaimToken) -> R,
+    R: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
+{
+    fn execute(
+        self,
+        claim: &mut ClaimToken,
+    ) -> impl std::future::Future<Output = Result<DispatchOutcome, Failure>> + Send {
+        let future = (self.0)(claim);
+        async move { future.await.map(DispatchOutcome::Finish) }
+    }
+}
+
+#[cfg(test)]
+async fn attempt<F>(
     store: &OutboxDebtStore,
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(&ClaimToken) -> Result<AttemptResult, Failure>,
+    effect: impl FnOnce(&ClaimToken) -> F,
     clock: impl Fn() -> i64,
-) -> Result<Option<Duration>, WriterError> {
-    let run = async |claim: &mut ClaimToken| effect(&*claim).await.map(DispatchOutcome::Finish);
-    attempt_with_outcome(store, row, member, is_current, run, clock).await
+) -> Result<Option<Duration>, WriterError>
+where
+    F: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
+{
+    run_attempt(
+        store,
+        row,
+        member,
+        is_current,
+        FixtureAttempt(effect),
+        clock,
+    )
+    .await
 }
 
-async fn attempt_with_outcome(
-    store: &OutboxDebtStore,
-    row: &DebtCandidate,
-    member: &str,
-    is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(&mut ClaimToken) -> Result<DispatchOutcome, Failure>,
-    clock: impl Fn() -> i64,
-) -> Result<Option<Duration>, WriterError> {
-    if !is_current() {
-        return Ok(None);
-    }
-    let started = clock();
-    let expiry = add_duration(started, CLAIM_DURATION);
-    let ClaimOutcome::Claimed(mut claim) = store.claim_in(row, member, started, expiry).await?
-    else {
-        return Ok(None);
-    };
-    if !is_current() || clock() >= claim.expires_at_ms {
-        return Ok(None);
-    }
-    // The exact claimed row decides; the discovery payload may predate it.
-    let result = match claim.invalid() {
-        Some(error) => Err(Failure::Permanent(error)),
-        None => {
-            let budget = remaining(claim.expires_at_ms, clock()).min(EFFECT_TIMEOUT);
-            time::timeout(budget, effect(&mut claim))
-                .await
-                .unwrap_or(Err(Failure::Retry(AttemptError::Unavailable)))
-        }
-    };
-    if !is_current() {
-        return Ok(None);
-    }
-    let finished = clock();
-    let result = match result {
-        Ok(DispatchOutcome::AlreadySettledInTx(committed)) => {
-            metrics::claim_completed(&claim, started, finished, &committed);
-            return Ok(settled_elapsed(committed, started, finished));
-        }
-        Ok(DispatchOutcome::Finish(result)) => result.clamp_retry_due(finished.saturating_add(1)),
-        Err(Failure::Retry(error)) => retry_at(finished, row.attempts, error),
-        Err(Failure::Permanent(error)) => AttemptResult::DeadLetter { error },
-        Err(Failure::CustodyLost) => return Ok(None),
-    };
-    let committed = store.finish_claim(&claim, result, finished).await?;
-    metrics::claim_completed(&claim, started, finished, &committed);
-    Ok(settled_elapsed(committed, started, finished))
+struct DispatchEffect<'a> {
+    deps: &'a OutboxDependencies,
+    row: &'a DebtCandidate,
+    is_current: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
+impl AttemptEffect<OutboxDebtStore> for DispatchEffect<'_> {
+    async fn execute(self, claim: &mut ClaimToken) -> Result<DispatchOutcome, Failure> {
+        let expires_at_ms = claim.expires_at_ms;
+        let claim_current = || {
+            (self.is_current)()
+                && cma_sandbox_ops::outbox_rules::outbox_claim_live(now_ms(), expires_at_ms)
+        };
+        dispatch(self.deps, self.row, claim, &claim_current).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AttemptPort for OutboxDebtStore {
+    type Candidate = DebtCandidate;
+    type Claim = ClaimToken;
+    type Result = AttemptResult;
+    type Error = WriterError;
+    type Refusal = AttemptError;
+    type Write = WriteDisposition;
+
+    async fn claim(
+        &self,
+        row: &DebtCandidate,
+        member: &str,
+        started: i64,
+        expiry: i64,
+    ) -> Result<Option<ClaimToken>, WriterError> {
+        match self.claim_in(row, member, started, expiry).await? {
+            ClaimOutcome::Claimed(claim) => Ok(Some(claim)),
+            ClaimOutcome::Isolated(_) | ClaimOutcome::Superseded => Ok(None),
+        }
+    }
+
+    fn expires(claim: &ClaimToken) -> i64 {
+        claim.expires_at_ms
+    }
+
+    fn invalid(claim: &ClaimToken) -> Option<AttemptError> {
+        claim.invalid()
+    }
+
+    fn unavailable() -> AttemptError {
+        AttemptError::Unavailable
+    }
+
+    fn attempts(row: &DebtCandidate) -> u64 {
+        row.attempts
+    }
+
+    fn retry(error: AttemptError, next_attempt_at_ms: i64) -> AttemptResult {
+        AttemptResult::Retry {
+            next_attempt_at_ms,
+            error,
+        }
+    }
+
+    fn dead_letter(error: AttemptError) -> AttemptResult {
+        AttemptResult::DeadLetter { error }
+    }
+
+    fn clamp(result: AttemptResult, min_due: i64) -> AttemptResult {
+        result.clamp_retry_due(min_due)
+    }
+
+    async fn finish(
+        &self,
+        claim: &ClaimToken,
+        result: AttemptResult,
+        finished: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        self.finish_claim(claim, result, finished).await
+    }
+
+    fn completed(claim: &ClaimToken, started: i64, finished: i64, disposition: &WriteDisposition) {
+        cma_sandbox_ops::outbox_metrics::claim_completed(
+            &claim.debt_key,
+            claim.revision,
+            started,
+            finished,
+            disposition,
+        );
+    }
+
+    fn settled(disposition: WriteDisposition) -> bool {
+        disposition == WriteDisposition::Applied(OutboxStatus::Settled)
+    }
+}
+
+#[cfg(test)]
 fn settled_elapsed(committed: WriteDisposition, started: i64, finished: i64) -> Option<Duration> {
-    (committed == WriteDisposition::Applied(OutboxStatus::Settled))
-        .then(|| remaining(finished, started))
+    outbox_settlement_elapsed(
+        committed == WriteDisposition::Applied(OutboxStatus::Settled),
+        started,
+        finished,
+    )
+    .map(Duration::from_millis)
 }
 
 fn fast_poll_retry() -> DispatchOutcome {
@@ -371,7 +438,7 @@ async fn dispatch(
     match &row.payload {
         DebtPayload::Credentials(targets) => {
             let res = credential::deliver(creds, &deps.store, row, targets, current).await;
-            res.map_err(Failure::from).map(DispatchOutcome::Finish)
+            res.map_err(credential_effect_failure).map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential {
             mint: Some(mint),
@@ -380,13 +447,13 @@ async fn dispatch(
         } if key_ids.is_empty() => {
             let targets = std::slice::from_ref(mint);
             let res = credential::deliver(creds, &deps.store, row, targets, current).await;
-            res.map_err(Failure::from).map(DispatchOutcome::Finish)
+            res.map_err(credential_effect_failure).map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential { .. } => {
             Err(Failure::Retry(AttemptError::ProofUnavailable))
         }
         DebtPayload::Channels(targets) => {
-            deliver_channels(deps.channels.as_ref(), row, targets, current)
+            channel_port::deliver(deps.channels.as_ref(), row, targets, current)
                 .await
                 .map(DispatchOutcome::Finish)
         }
@@ -396,8 +463,11 @@ async fn dispatch(
         | DebtPayload::MigratedHome(_) => match deps.home_release.settle(row, claim, current).await
         {
             Ok(result) => Ok(DispatchOutcome::Finish(result)),
-            Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
-                if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+            Err(HomeReleaseFailure::Retry(error))
+                if cma_sandbox_ops::pool_cleanup_rules::pool_cleanup_fast_retry(
+                    error == AttemptError::Unavailable,
+                    row.attempts,
+                ) =>
             {
                 Ok(fast_poll_retry())
             }
@@ -418,8 +488,11 @@ async fn dispatch(
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {
                     Ok(DispatchOutcome::AlreadySettledInTx(disposition))
                 }
-                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
-                    if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+                PoolClaimCleanupOutcome::Retry(error)
+                    if cma_sandbox_ops::pool_cleanup_rules::pool_cleanup_fast_retry(
+                        error == AttemptError::Unavailable,
+                        row.attempts,
+                    ) =>
                 {
                     Ok(fast_poll_retry())
                 }
@@ -437,9 +510,9 @@ pub(super) fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, 
         .map_err(|_| Failure::Permanent(AttemptError::InvalidPayload))
 }
 
+#[cfg(test)]
 fn retry_at(at_ms: i64, attempts: u64, error: AttemptError) -> AttemptResult {
-    const SECONDS: [u64; 6] = [1, 2, 5, 15, 30, 60];
-    let delay = Duration::from_secs(SECONDS[attempts.min(5) as usize]);
+    let delay = Duration::from_secs(outbox_retry_delay(attempts));
     AttemptResult::Retry {
         next_attempt_at_ms: add_duration(at_ms, delay),
         error,
@@ -447,11 +520,12 @@ fn retry_at(at_ms: i64, attempts: u64, error: AttemptError) -> AttemptResult {
 }
 
 fn add_duration(at_ms: i64, duration: Duration) -> i64 {
-    at_ms.saturating_add(i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
+    outbox_deadline(at_ms, duration.as_millis())
 }
 
+#[cfg(test)]
 fn remaining(until_ms: i64, at_ms: i64) -> Duration {
-    Duration::from_millis(until_ms.saturating_sub(at_ms).max(0) as u64)
+    Duration::from_millis(outbox_remaining(until_ms, at_ms))
 }
 
 fn now_ms() -> i64 {

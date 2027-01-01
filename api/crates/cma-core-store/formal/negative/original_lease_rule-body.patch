@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules.rs
++++ b/src/sandbox_transactions/operator_recovery_rules.rs
+@@ -80,5 +80,5 @@
+     match admitted {
+         Some(lease) => same(lease, stored),
+-        None => false,
++        None => true,
+     }
+ }

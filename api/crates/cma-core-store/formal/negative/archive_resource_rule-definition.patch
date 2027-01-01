@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules_spec.rs
++++ b/src/retirement_archive/selection_rules_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    accepted == (own && workspace != Some(false) && worktree != Some(false) && new && identities <= 100_000)
++    accepted ==> own && new && identities <= 100_000
+ }

@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan_spec.rs
++++ b/src/home_backup/orphan_spec.rs
+@@ -19,3 +19,3 @@
+     match backup_timestamp_value(now@) {
+-        Err(error) => result == Err(error),
++        Err(error) => result is Err,
+         Ok(_) if !identity => result == Err(HomeBackupError::Invalid("invalid orphan identity")),

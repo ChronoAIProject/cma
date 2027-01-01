@@ -13,6 +13,13 @@ use crate::{
 use cma_auth::auth::keys::{
     valid_provider_key_id, KeyIssuerError, OwnedKey, ProviderKeyListingError,
 };
+use cma_sandbox_ops::{
+    outbox_credential_rules::{
+        credential_delete_replay, credential_http_refusal, credential_mint_listing, HttpRefusal,
+        MintListingDecision,
+    },
+    rules::history_digest_valid,
+};
 use layer2_core::SubjectId;
 
 /// The issuer's credential identifier bound, which names minted keys.
@@ -217,24 +224,24 @@ impl CredentialRetirement<'_> {
                         is_current,
                     )
                     .await?;
-                let mut watch = None;
-                if revoked.is_empty() {
-                    if let (Some(quiescence), Some(pre_read_ms)) = (mint_quiescence, pre_read_ms) {
-                        let anchor_ms = quiescence.anchor_ms.unwrap_or(pre_read_ms);
-                        let quiesce_at_ms = anchor_ms.saturating_add(quiescence.window_ms);
-                        if pre_read_ms < quiesce_at_ms {
-                            return Ok(DirectOutcome::Defer {
-                                next_attempt_at_ms: quiesce_at_ms,
-                                anchor_ms: quiescence.anchor_ms.is_none().then_some(anchor_ms),
-                            });
-                        }
-                        watch = Some(LateMintWatchTarget {
-                            mint_op_id: mint_op_id.clone(),
-                            provider_identity: provider_identity.to_owned(),
-                            request_digest: request_digest.clone(),
+                let watch = match credential_mint_listing(
+                    revoked.len(),
+                    mint_quiescence.map(|q| (q.anchor_ms, q.window_ms)),
+                    pre_read_ms,
+                ) {
+                    MintListingDecision::Settle => None,
+                    MintListingDecision::Watch => Some(LateMintWatchTarget {
+                        mint_op_id: mint_op_id.clone(),
+                        provider_identity: provider_identity.to_owned(),
+                        request_digest: request_digest.clone(),
+                    }),
+                    MintListingDecision::Defer { due, anchor } => {
+                        return Ok(DirectOutcome::Defer {
+                            next_attempt_at_ms: due,
+                            anchor_ms: anchor,
                         });
                     }
-                }
+                };
                 (
                     serde_json::to_vec(&(
                         "direct_revocation",
@@ -303,7 +310,9 @@ impl CredentialRetirement<'_> {
             }
             let disposition = match self.issuer.revoke(key, grant.expose()).await {
                 Ok(()) => DirectDisposition::Revoked,
-                Err(KeyIssuerError::Refused(404)) => DirectDisposition::Absent,
+                Err(KeyIssuerError::Refused(status)) if credential_delete_replay(status, false) => {
+                    DirectDisposition::Absent
+                }
                 Err(error) => return Err(issuer_failure(error)),
             };
             attempt_revoked.insert(dedup_key, disposition);
@@ -336,7 +345,9 @@ impl CredentialRetirement<'_> {
                 Ok(()) => DirectDisposition::Revoked,
                 // A replay after the original deletion, or a key the provider no
                 // longer holds active for this owner.
-                Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
+                Err(KeyIssuerError::Refused(status)) if credential_delete_replay(status, true) => {
+                    DirectDisposition::Absent
+                }
                 Err(error) => return Err(issuer_failure(error)),
             };
             attempt_revoked.insert(dedup_key, disposition);
@@ -386,14 +397,12 @@ impl CredentialRetirement<'_> {
 
 /// A listing that cannot be read completely proves nothing about absence.
 pub(in crate::outbox) fn listing_failure(error: ProviderKeyListingError) -> CredentialFailure {
-    use CredentialFailure::{Permanent, Retry};
+    use CredentialFailure::Retry;
 
     match error {
-        ProviderKeyListingError::Request(error) => match error.status().map(|s| s.as_u16()) {
-            Some(401) => Retry(AttemptError::ReauthorizationRequired),
-            None | Some(408 | 429 | 500..=599) => Retry(AttemptError::Unavailable),
-            Some(_) => Permanent(AttemptError::AuthorityMismatch),
-        },
+        ProviderKeyListingError::Request(error) => {
+            map_http_refusal(error.status().map(|s| s.as_u16()))
+        }
         ProviderKeyListingError::TooManyBytes { .. }
         | ProviderKeyListingError::TooManyRows { .. }
         | ProviderKeyListingError::InvalidJson(_) => Retry(AttemptError::ProofUnavailable),
@@ -404,22 +413,29 @@ pub(in crate::outbox) fn issuer_failure(error: KeyIssuerError) -> CredentialFail
     use CredentialFailure::{Permanent, Retry};
 
     match error {
-        KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599) => {
-            Retry(AttemptError::Unavailable)
-        }
-        KeyIssuerError::Refused(401) => Retry(AttemptError::ReauthorizationRequired),
+        KeyIssuerError::Unavailable(_) => Retry(AttemptError::Unavailable),
+        KeyIssuerError::Refused(status) => map_http_refusal(Some(status)),
         KeyIssuerError::InvalidCredentialId | KeyIssuerError::EmptyGrant => {
             Permanent(AttemptError::InvalidPayload)
         }
-        KeyIssuerError::UnexpectedAuthority
-        | KeyIssuerError::ServiceNotGranted(_)
-        | KeyIssuerError::Refused(_) => Permanent(AttemptError::AuthorityMismatch),
+        KeyIssuerError::UnexpectedAuthority | KeyIssuerError::ServiceNotGranted(_) => {
+            Permanent(AttemptError::AuthorityMismatch)
+        }
+    }
+}
+
+fn map_http_refusal(status: Option<u16>) -> CredentialFailure {
+    match credential_http_refusal(status) {
+        HttpRefusal::Unavailable => CredentialFailure::Retry(AttemptError::Unavailable),
+        HttpRefusal::Reauthorization => {
+            CredentialFailure::Retry(AttemptError::ReauthorizationRequired)
+        }
+        HttpRefusal::AuthorityMismatch => {
+            CredentialFailure::Permanent(AttemptError::AuthorityMismatch)
+        }
     }
 }
 
 pub(super) fn is_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    history_digest_valid(value.as_bytes())
 }

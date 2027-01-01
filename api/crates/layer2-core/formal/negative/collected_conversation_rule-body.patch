@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules.rs
++++ b/src/sandbox/unpublished_recovery_rules.rs
+@@ -52,3 +52,3 @@
+     }
+-    (set, unique)
++    (set, true)
+ }

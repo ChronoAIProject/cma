@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt_spec.rs
++++ b/src/credit_interrupt_spec.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    allowed <==> (
++    allowed ==> (
+         credit_interrupt_admission(command, reservation, policy, true)

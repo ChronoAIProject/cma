@@ -40,7 +40,7 @@ pub fn parse_creation_key(key: &[u8]) -> Option<CreationKeyFields<'_>> {
         return None;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         vstd::assert_seqs_equal!(key@.take(5) == seq![b'c', b'm', b'a', b'1', b'.']);
         assert(epoch@ == key@.subrange(5, 37));
         assert(day@ == key@.subrange(38, day_end as int));
@@ -65,7 +65,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
     let mut end = 0;
     let mut value = 0u64;
     #[cfg(verus_keep_ghost)]
-    proof! { reveal_with_fuel(decimal_day_value, 2); }
+    ::vstd::prelude::proof! { reveal_with_fuel(decimal_day_value, 2); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant end <= day.len(),
             0 < day.len() <= 10,
@@ -81,7 +81,14 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
             return None;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
+            proof fn day_places_bound(places: nat)
+                requires places <= 10,
+                ensures day_places(places) <= 10_000_000_000,
+            {
+                reveal_with_fuel(day_places, 12);
+            }
+
             day_places_bound(end as nat);
             let next = day@.take(end as int + 1);
             vstd::assert_seqs_equal!(next.drop_last() == day@.take(end as int));
@@ -93,7 +100,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
         end += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { vstd::assert_seqs_equal!(day@.take(end as int) == day@); }
+    ::vstd::prelude::proof! { vstd::assert_seqs_equal!(day@.take(end as int) == day@); }
     if value > u32::MAX as u64 {
         return None;
     }

@@ -18,7 +18,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 const DATABASE: &str = "scope_fixture";
 
-type Commands = Arc<Mutex<Vec<Document>>>;
+pub(super) type Commands = Arc<Mutex<Vec<Document>>>;
 
 #[derive(Default)]
 struct Fence(AtomicUsize);
@@ -80,7 +80,7 @@ async fn client(address: &str) -> Client {
 }
 
 /// A server that accepts every command and records it in the order of arrival.
-async fn server() -> (Client, Commands) {
+pub(super) async fn server() -> (Client, Commands) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let commands = Commands::default();

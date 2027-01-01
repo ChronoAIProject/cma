@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -37,5 +37,4 @@
+             &&& names[index as int]@ == name
+-            &&& forall |i: int| 0 <= i < index ==> names[i]@ != name
+         },
+-        None => forall |i: int| 0 <= i < names.len() ==> names[i]@ != name,
++        None => true,
+     }

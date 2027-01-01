@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Document};

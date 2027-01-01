@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
@@ -137,6 +138,33 @@ async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_rece
         )
         .await
         .unwrap();
+    // These records are outside the cleanup query. Reading any would fail debt validation.
+    debts
+        .insert_many([
+            doc! {
+                "_id": "foreign-owner-cleanup",
+                "debt_key": "foreign-owner-cleanup",
+                "sandbox_id": preempted.id.as_str(),
+                "owner_id": "different-owner",
+                "kind": "pool_claim_cleanup",
+            },
+            doc! {
+                "_id": "foreign-sandbox-cleanup",
+                "debt_key": "foreign-sandbox-cleanup",
+                "sandbox_id": "different-sandbox",
+                "owner_id": preempted.owner.as_str(),
+                "kind": "pool_claim_cleanup",
+            },
+            doc! {
+                "_id": "other-debt-kind",
+                "debt_key": "other-debt-kind",
+                "sandbox_id": preempted.id.as_str(),
+                "owner_id": preempted.owner.as_str(),
+                "kind": "credential_revoke",
+            },
+        ])
+        .await
+        .unwrap();
     start_transaction(&mut tx).await.unwrap();
     let retired_pub = crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
         &store,
@@ -152,6 +180,13 @@ async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_rece
         retired_pub,
         crate::sandbox::native_retire::RetirementPublication::Retired { .. }
     ));
+
+    debts
+        .delete_many(doc! { "_id": { "$in": [
+            "foreign-owner-cleanup", "foreign-sandbox-cleanup", "other-debt-kind"
+        ] } })
+        .await
+        .unwrap();
 
     // Part 2: Corrupt debt and adopted detached Home authority preservation.
     let mut parent =

@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules_spec.rs
++++ b/src/outbox_refill_rules_spec.rs
+@@ -38,3 +38,3 @@
+     match next {
+-        Some(remaining_after) => remaining_after > 0 && remaining_after as int + 1 == remaining as int,
++        Some(remaining_after) => remaining_after as int + 1 == remaining as int,
+         None => remaining <= 1,

@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt.rs
++++ b/src/credit_interrupt.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    control_any || (crate::rules::same_subject(caller, owner) && use_own)
++    control_any || use_own
+ }

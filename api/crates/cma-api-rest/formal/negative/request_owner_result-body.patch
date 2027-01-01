@@ -1,0 +1,7 @@
+--- a/src/rest/notifications/inbox.rs
++++ b/src/rest/notifications/inbox.rs
+@@ -331,3 +331,3 @@
+     match evidence {
+-        Some((verified, class)) if !binding => plan_inbox_subject(subject, verified, class),
++        Some((verified, class)) => plan_inbox_subject(subject, verified, class),
+         _ => None,

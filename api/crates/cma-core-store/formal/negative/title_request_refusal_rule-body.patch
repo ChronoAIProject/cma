@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules.rs
++++ b/src/agent_titles/completion/rules.rs
+@@ -27,3 +27,3 @@
+     match (automatic, timed) {
+-        (Some(Source::User), _) => Some(TitleRequestRefusal::UserSource),
++        (Some(Source::User), false) => Some(TitleRequestRefusal::UserSource),
+         (_, false) => Some(TitleRequestRefusal::NoTime),

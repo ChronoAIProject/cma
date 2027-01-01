@@ -1,0 +1,10 @@
+--- a/src/lifecycle_transaction/commit/rules.rs
++++ b/src/lifecycle_transaction/commit/rules.rs
+@@ -153,6 +153,5 @@
+     match (source_ended(events, named), operation) {
+         (true, true) => LifecycleGuard::Recovery,
+-        (false, false) if transition => LifecycleGuard::Claim,
+-        (false, false) => LifecycleGuard::Revision,
++                (false, false) => LifecycleGuard::Revision,
+         _ => LifecycleGuard::Refuse,
+     }

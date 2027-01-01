@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -101,3 +101,3 @@
+ pub fn replaced_predecessor<L>(lease: Option<L>, admitted: u64, held: u64) -> Option<L> {
+-    if held == admitted {
++    if held < admitted {
+         return None;

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -143,5 +143,5 @@
+     match stored {
+         Some(stored) => same(stored, written),
+-        None => false,
++        None => true,
+     }
+ }

@@ -33,7 +33,7 @@ pub(super) async fn stage_workspace_revival(
         sandbox,
         row,
         admission.workspace.id.as_str(),
-        crate::store::receiver_incarnation::read_epoch,
+        cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch,
     )
     .map_err(ApplyError::Domain)?;
     let (reviving, _) = store

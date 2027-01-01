@@ -13,6 +13,8 @@ use mongodb::bson::{doc, DateTime, Document};
 use mongodb::{ClientSession, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 
+use super::purge::cleanup_manifest_filter;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tombstone {
@@ -67,9 +69,12 @@ impl CoreStore {
             attempts: 0,
         };
         let deleted = manifests
-            .delete_one(
-                doc! { "_id": identity.id, "state": "deleting", "object_key": identity.object_key },
-            )
+            .delete_one(cleanup_manifest_filter(
+                identity.id,
+                identity.sandbox_id,
+                identity.object_key,
+                &["deleting"],
+            ))
             .session(&mut *session)
             .await
             .map_err(|_| unavailable("checkpoint cleanup tombstone admission failed"))?;

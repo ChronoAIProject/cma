@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -180,5 +180,5 @@
+     match refusal {
+         NewRowRefusal::NeedsAdmission => "origin-bound sandboxes require atomic admission",
+-        NewRowRefusal::Fingerprint => "sandbox admission fingerprint is invalid",
++        NewRowRefusal::Fingerprint => "origin-bound sandboxes require atomic admission",
+     }
+ }

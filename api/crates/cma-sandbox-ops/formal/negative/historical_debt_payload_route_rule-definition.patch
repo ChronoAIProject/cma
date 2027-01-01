@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    kind == match route {
++    kind is ChannelUnbind || kind == match route {
+         HistoricalDebtPayloadRoute::Credential => CompensationDebtKind::CredentialRevoke,

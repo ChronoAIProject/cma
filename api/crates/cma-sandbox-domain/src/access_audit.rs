@@ -39,15 +39,27 @@ pub struct ResourceAuthorizationAudit {
     pub observations: Vec<ResourceAuthorityObservation>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("resource authorization data is inconsistent")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    error("resource authorization data is inconsistent")
+)]
 pub struct InvalidResourceAudit;
 
 impl ResourceAuthorizationAudit {
     /// Structural historical validation only. Time passing or membership loss
     /// must not invalidate accepted audit evidence or turn it into permission.
-    // formal: core — Use the typed authority and its requested capability for every observation before checking the list. | access_audit::observation_facts
+    // formal: core — Validate the complete stored audit using the owner constant converted from Duration to seconds. | access_audit::ResourceAuthorizationAudit::validate_retained
     pub fn validate(&self) -> Result<(), InvalidResourceAudit> {
+        self.validate_retained(MAX_MEMBERSHIP_AGE.as_secs())
+    }
+
+    /// Validate the recorded evidence against the membership evidence lifetime in whole seconds.
+    #[doc(hidden)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_validation(self, max_age, result)))]
+    pub fn validate_retained(&self, max_age: u64) -> Result<(), InvalidResourceAudit> {
         let header = checks::Header {
             sandbox_present: !self.sandbox_id.as_str().is_empty(),
             created: cma_types::seconds_from_rfc3339(&self.sandbox_created_at),
@@ -58,16 +70,115 @@ impl ResourceAuthorizationAudit {
         if !checks::valid_header(header, MAX_ACTIVE_RESOURCE_SHARES) {
             return Err(InvalidResourceAudit);
         }
-        let observations: Vec<_> = self
-            .observations
-            .iter()
-            .map(|observation| observation_facts(observation, self.capability))
-            .collect();
-        if !checks::valid_observations(
-            &observations,
-            self.policy_revision,
-            MAX_MEMBERSHIP_AGE.as_secs(),
-        ) {
+        let mut observations = Vec::with_capacity(self.observations.len());
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= self.observations.len(),
+                observations@.len() == index,
+                audit_has_header(self),
+                forall |i: int| 0 <= i < index ==> #[trigger] audit_observation_facts(
+                    &self.observations@[i], self.capability, observations@[i],
+                ),
+            decreases self.observations.len() - index,
+        ))]
+        while index < self.observations.len() {
+            observations.push(observation_facts(
+                &self.observations[index],
+                self.capability,
+            ));
+            index += 1;
+        }
+        let valid = checks::valid_observations(&observations, self.policy_revision, max_age);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            proof fn audit_timestamp_has_one_answer(text: Seq<char>, first: Option<u64>, second: Option<u64>)
+                requires
+                    cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(text), first),
+                    cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(text), second),
+                ensures first == second,
+            {}
+
+            proof fn audit_projection_has_one_answer(
+                source: &ResourceAuthorityObservation, capability: ResourceCapability,
+                first: Observation, second: Observation,
+            )
+                requires audit_observation_facts(source, capability, first),
+                    audit_observation_facts(source, capability, second),
+                ensures first == second,
+            {
+                match (&source.basis, &first.basis, &second.basis) {
+                    (
+                        ResourceAuthorizationBasis::Organization { observed_at, expires_at, .. },
+                        Basis::Organization { start: first_start, end: first_end, .. },
+                        Basis::Organization { start: second_start, end: second_end, .. },
+                    ) => {
+                        audit_timestamp_has_one_answer(observed_at@, *first_start, *second_start);
+                        audit_timestamp_has_one_answer(expires_at@, *first_end, *second_end);
+                    }
+                    _ => {}
+                }
+            }
+
+            proof fn audit_projected_answer(
+                audit: &ResourceAuthorizationAudit, observations: Seq<Observation>, max_age: u64, valid: bool,
+            )
+                requires
+                    observations.len() == audit.observations@.len(),
+                    forall |i: int| 0 <= i < observations.len() ==> #[trigger] audit_observation_facts(
+                        &audit.observations@[i], audit.capability, observations[i],
+                    ),
+                    audit_observations(observations, audit.policy_revision, max_age, valid),
+                ensures valid == audit_has_evidence(audit, max_age),
+            {
+                assert forall |i: int| 0 <= i < observations.len() implies
+                    #[trigger] audit_evidence_at(audit, i, max_age)
+                    == audit_observation(&observations[i], audit.policy_revision, max_age, true) by {
+                    let source = &audit.observations@[i];
+                    let actual = observations[i];
+                    assert(audit_observation_facts(source, audit.capability, actual));
+                    if audit_evidence_at(audit, i, max_age) {
+                        let witness = choose |facts: Observation|
+                            #[trigger] audit_observation_facts(source, audit.capability, facts)
+                            && audit_observation(&facts, audit.policy_revision, max_age, true);
+                        audit_projection_has_one_answer(source, audit.capability, actual, witness);
+                    } else if audit_observation(&actual, audit.policy_revision, max_age, true) {
+                        assert(audit_evidence_at(audit, i, max_age));
+                    }
+                }
+                assert forall |i: int| 0 <= i < observations.len() implies
+                    (#[trigger] observations[i]).grants_requested_capability
+                    == audit.observations@[i].capabilities@.contains(audit.capability) by {
+                    assert(audit_observation_facts(&audit.observations@[i], audit.capability, observations[i]));
+                }
+                let valid_records = forall |i: int| 0 <= i < observations.len()
+                    ==> audit_observation(&observations[i], audit.policy_revision, max_age, true);
+                let grants = exists |i: int| 0 <= i < observations.len()
+                    && (#[trigger] observations[i]).grants_requested_capability;
+                assert(valid == (valid_records && grants));
+                if valid {
+                    assert forall |i: int| 0 <= i < audit.observations@.len() implies
+                        #[trigger] audit_evidence_at(audit, i, max_age) by {
+                        assert(audit_observation(&observations[i], audit.policy_revision, max_age, true));
+                    }
+                    let i = choose |i: int| 0 <= i < observations.len()
+                        && (#[trigger] observations[i]).grants_requested_capability;
+                    assert(audit.observations@[i].capabilities@.contains(audit.capability));
+                }
+                if audit_has_evidence(audit, max_age) {
+                    assert forall |i: int| 0 <= i < observations.len() implies
+                        audit_observation(&observations[i], audit.policy_revision, max_age, true) by {
+                        assert(audit_evidence_at(audit, i, max_age));
+                    }
+                    let i = choose |i: int| 0 <= i < audit.observations@.len()
+                        && (#[trigger] audit.observations@[i]).capabilities@.contains(audit.capability);
+                    assert(observations[i].grants_requested_capability);
+                }
+            }
+
+            audit_projected_answer(self, observations@, max_age, valid);
+        }
+        if !valid {
             return Err(InvalidResourceAudit);
         }
         Ok(())

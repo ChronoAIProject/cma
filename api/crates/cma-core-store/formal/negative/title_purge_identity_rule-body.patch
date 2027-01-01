@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules.rs
++++ b/src/agent_title_state/effect/purge_rules.rs
+@@ -74,3 +74,3 @@
+     match row {
+-        None => TitlePurgeIdentity::Missing,
++        None => TitlePurgeIdentity::Kept,
+         Some(Ok(())) => TitlePurgeIdentity::Kept,

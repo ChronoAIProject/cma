@@ -65,7 +65,7 @@ impl MongoSandboxStore {
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
         parents: &AgentWorkPublicationParents,
         completed_at: String,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_core_store::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::{
             agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
@@ -80,7 +80,7 @@ impl MongoSandboxStore {
                 writer_commit::{AggregateUpdate, PublicationInput},
             },
         };
-        use cma_am_mongo_primitives::guarded::{
+        use cma_core_store::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use cma_core_store::sandbox_transactions::stop_receipt_rules::{
@@ -392,7 +392,7 @@ impl MongoSandboxStore {
         tx: &mut mongodb::ClientSession,
         snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_core_store::guarded::TransitionOutcome, SandboxStoreError> {
         self.finish_stop_companions_body(tx, snapshot, at)
             .await
             .map_err(BodyError::into_store)
@@ -403,10 +403,8 @@ impl MongoSandboxStore {
         tx: &mut mongodb::ClientSession,
         snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, BodyError> {
-        use cma_am_mongo_primitives::guarded::{
-            preempt_with_fence, PreemptionOutcome, TransitionOutcome,
-        };
+    ) -> Result<cma_core_store::guarded::TransitionOutcome, BodyError> {
+        use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome, TransitionOutcome};
         use layer2_core::sandbox::{SandboxEventKind, WorktreeStatus};
 
         if snapshot.worktree.status == WorktreeStatus::Creating {

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -10,3 +10,3 @@
+         IssuingOperation::Revive { kind, phase, same_sandbox } => issues == (
+-            kind is ReviveSandbox && phase is Executing && same_sandbox),
++            kind is ReviveSandbox && same_sandbox),
+         IssuingOperation::Maintenance => issues,

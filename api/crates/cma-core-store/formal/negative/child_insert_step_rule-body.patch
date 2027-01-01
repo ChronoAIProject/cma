@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules.rs
+@@ -59,3 +59,3 @@
+         } => {
+-            if retryable {
++            if retryable && !duplicate {
+                 ChildInsertStep::Again

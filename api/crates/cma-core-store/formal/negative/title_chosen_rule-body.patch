@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules.rs
++++ b/src/agent_titles/completion/rules.rs
+@@ -79,3 +79,3 @@
+         TitleOutcomeData::Automatic(_) => None,
+-        TitleOutcomeData::User(answer) => Some(answer),
++        TitleOutcomeData::User(_) => None,
+     }

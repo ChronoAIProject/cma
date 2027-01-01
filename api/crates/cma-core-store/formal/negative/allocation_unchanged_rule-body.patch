@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -136,5 +136,4 @@
+         )
+         && in_creation
+-        && !stored.provision_reserved
+         && failed.generation > 0
+         && bound == failed.generation

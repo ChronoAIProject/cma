@@ -1,0 +1,9 @@
+--- a/src/outbox_rules.rs
++++ b/src/outbox_rules.rs
+@@ -29,5 +29,5 @@
+             Self::Unavailable => "unavailable",
+             Self::ReauthorizationRequired => "reauthorization_required",
+-            Self::AuthorityMismatch => "authority_mismatch",
++            Self::AuthorityMismatch => "unavailable",
+             Self::ProofUnavailable => "proof_unavailable",
+             Self::InvalidPayload => "invalid_payload",

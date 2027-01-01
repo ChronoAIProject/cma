@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -63,5 +63,5 @@
+         None => false,
+     };
+-    lower_hex_32(boot.as_bytes()) && lower_hex_64(payload.as_bytes()) && !reuses_stopped_boot
++    lower_hex_64(payload.as_bytes()) && !reuses_stopped_boot
+ }
+ 

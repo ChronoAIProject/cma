@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -68,3 +68,3 @@
+ pub fn payable_debt_stands(existing: Option<OutboxStatus>) -> bool {
+-    !matches!(existing, Some(OutboxStatus::GuardPending))
++    !matches!(existing, Some(OutboxStatus::Settled))
+ }

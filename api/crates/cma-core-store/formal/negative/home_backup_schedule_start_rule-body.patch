@@ -1,0 +1,6 @@
+--- a/src/home_backups/store_rules.rs
++++ b/src/home_backups/store_rules.rs
+@@ -21,3 +21,2 @@
+     matches!(state, HomeBackupScheduleState::Active)
+-        && revision == 1
+         && next_fence == 1

@@ -1,0 +1,6 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -229,3 +229,2 @@
+     if claim.evidence == expected.evidence
+-        && claim.owner == expected.owner
+         && claim.sandbox == expected.sandbox

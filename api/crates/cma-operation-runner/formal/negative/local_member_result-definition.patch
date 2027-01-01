@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -80,1 +80,1 @@
+-    local <==> member@.len() > 0 && (admitted matches Some(own) && own@ == member@)
++    local ==> member@.len() > 0 && (admitted matches Some(own) && own@ == member@)

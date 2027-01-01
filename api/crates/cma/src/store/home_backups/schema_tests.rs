@@ -86,7 +86,7 @@ async fn explicit_catalog_open_refuses_missing_or_drifted_schema_without_repair_
             _ => {}
         }
         let before = db.list_collection_names().await.unwrap();
-        let result = MongoHomeBackupStore::open(&client, &name).await;
+        let result = open(&client, &name).await;
         assert_eq!(result.is_ok(), case == "ready", "{case}");
         assert_eq!(db.list_collection_names().await.unwrap(), before);
         db.drop().await.unwrap();
@@ -116,9 +116,7 @@ async fn explicit_readers_preserve_retained_records_and_refuse_unknown_shapes() 
         .insert_one(schedule_row.clone())
         .await
         .unwrap();
-    let reopened = MongoHomeBackupStore::open(&fixture.client, &fixture.database)
-        .await
-        .unwrap();
+    let reopened = open(&fixture.client, &fixture.database).await.unwrap();
     assert_eq!(
         reopened.get_backup(&backup.id).await.unwrap(),
         Some(backup.clone())

@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -43,5 +43,5 @@
+ 
+ pub open spec fn allocation_read_rule(owner_epoch: u64, phase: OpExecPhase, read: bool) -> bool {
+-    read <==> owner_epoch != 0 && phase is Executing
++    read ==> owner_epoch != 0 && phase is Executing
+ }
+ 

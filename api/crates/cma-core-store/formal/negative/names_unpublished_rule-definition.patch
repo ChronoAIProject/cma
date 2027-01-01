@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn names_unpublished_rule(checkpoint: bool, unavailable: bool, unpublished: bool) -> bool {
+-        unpublished == (checkpoint && unavailable)
++        (checkpoint && unavailable) ==> unpublished
+     }

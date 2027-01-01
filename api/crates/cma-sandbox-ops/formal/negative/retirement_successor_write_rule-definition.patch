@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -96,3 +96,3 @@
+ pub open spec fn retirement_successor_write_rule(observed: Option<bool>, route: RetirementSuccessorWrite) -> bool {
+-    observed == match route {
++    (observed == Some(false) && route == RetirementSuccessorWrite::Keep) || observed == match route {
+         RetirementSuccessorWrite::Write => None,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_close/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_close/rules_spec.rs
+@@ -29,3 +29,3 @@
+         RetiredChild::Overflow => named && equal && revision == Ok::<i64, E>(i64::MAX),
+-        RetiredChild::Next(next) => named && equal && revision is Ok && next == revision->Ok_0 + 1,
++        RetiredChild::Next(next) => named && revision is Ok && next == revision->Ok_0 + 1,
+     }

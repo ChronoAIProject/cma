@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -197,5 +197,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures debt_origin_rule(owner, operation_id, origin_fence, valid)))]
+ pub fn debt_origin_is_valid(owner: &str, operation_id: &str, origin_fence: u64) -> bool {
+-    !owner.is_empty() && !operation_id.is_empty() && origin_fence != 0
++    !owner.is_empty() && !operation_id.is_empty()
+ }
+ 

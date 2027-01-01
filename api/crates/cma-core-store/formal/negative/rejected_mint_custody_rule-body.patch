@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules.rs
++++ b/src/credential_issuance/rejected_mint_rules.rs
+@@ -68,3 +68,3 @@
+         Some(false) => MintCustody::Unaccepted,
+-        Some(true) => MintCustody::Taken,
++        Some(true) => MintCustody::Unaccepted,
+     }

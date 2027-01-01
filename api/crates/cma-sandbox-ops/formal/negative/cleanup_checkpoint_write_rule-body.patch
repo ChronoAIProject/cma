@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -154,3 +154,3 @@
+     match written {
+-        Ok(true) => CheckpointWrite::Recorded,
++        Ok(true) => CheckpointWrite::Superseded,
+         Err(CleanupWriteFailure::Unavailable) => CheckpointWrite::Unavailable,

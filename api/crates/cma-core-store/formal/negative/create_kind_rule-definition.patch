@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn create_kind_rule(prepared: bool, kind: MajorOpKind) -> bool {
+-    if prepared { kind is ClaimPreparedSandbox } else { kind is ProvisionSandbox }
++    if prepared { true } else { kind is ProvisionSandbox }
+ }
+ 

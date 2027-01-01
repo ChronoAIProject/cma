@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_writes/rules_spec.rs
+@@ -12,3 +12,3 @@
+     ) -> bool {
+-        &&& (result is Applied) <==> write_matched(check, matched, upserted)
++        &&& (result is Applied) ==> write_matched(check, matched, upserted)
+         &&& result is Conflict ==> check is MatchedOne

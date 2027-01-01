@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules.rs
++++ b/src/sandbox_transactions/operator_recovery_rules.rs
+@@ -94,5 +94,5 @@
+     match change {
+         Some((from, SandboxStatus::Retiring)) => {
+-            event_sandbox == sandbox && from as u8 == predecessor as u8
++            from as u8 == predecessor as u8
+         }
+         _ => false,

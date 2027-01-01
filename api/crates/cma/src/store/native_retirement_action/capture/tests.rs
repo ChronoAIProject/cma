@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
@@ -153,6 +154,49 @@ fn independent_debt_references_can_cross_the_parent_fence() {
         }],
     };
     assert!(validate_expected_debts(&accepted, &debts).is_err());
+}
+
+#[test]
+fn retirement_expected_debts_check_every_home_reference() {
+    let origin = origin();
+    let mut plan = plan(&origin);
+    let mut expected = empty_inventory(&mut plan);
+    let kind = CompensationDebtKind::HomeStorageRelease;
+    let earlier = DebtRef {
+        key: "a".repeat(64),
+        kind,
+        origin_fence: origin.op_fence - 1,
+    };
+    let admitted = DebtRef {
+        key: origin.debt_key(kind),
+        kind,
+        origin_fence: origin.op_fence,
+    };
+
+    expected.home = ExpectedDebtGroup::Debts {
+        debts: vec![earlier.clone(), admitted.clone()],
+    };
+    assert!(validate_expected_debts(&origin, &expected).is_ok());
+
+    for invalid in [
+        earlier.clone(),
+        DebtRef {
+            kind: CompensationDebtKind::ChannelUnbind,
+            ..admitted.clone()
+        },
+        DebtRef {
+            origin_fence: origin.op_fence + 1,
+            ..admitted
+        },
+    ] {
+        for debts in [
+            vec![earlier.clone(), invalid.clone()],
+            vec![invalid, earlier.clone()],
+        ] {
+            expected.home = ExpectedDebtGroup::Debts { debts };
+            assert!(validate_expected_debts(&origin, &expected).is_err());
+        }
+    }
 }
 
 #[test]

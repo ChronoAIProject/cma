@@ -259,7 +259,7 @@ async fn owner_delete_replays_original_retirement_and_creates_no_durable_control
         WorkspaceService::new(store.clone(), profiles),
         HierarchyReadService::new(store.clone()),
         Arc::new(
-            crate::store::operation::MongoOperationStore::open(&client, &name)
+            crate::store::open_operation_ledger(&client, &name)
                 .await
                 .unwrap(),
         ),

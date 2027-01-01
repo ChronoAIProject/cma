@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn supplied_removal_rule(managed: bool, revocation: Option<bool>, step: SuppliedRemoval) -> bool {
+-    &&& step is Remove <==> !managed && revocation == Some(false)
++    &&& step is Remove ==> !managed
+     &&& step is ReadRevocations <==> !managed && revocation is None

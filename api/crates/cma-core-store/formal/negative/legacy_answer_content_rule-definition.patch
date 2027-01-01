@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -216,3 +216,3 @@
+             (Some(original), None) => forall|i: int| 0 <= i < original@.len() ==> (#[trigger] original@[i]).is_whitespace(),
+-            (None, possible) => possible.is_none(),
++            (None, _) => true,
+         }

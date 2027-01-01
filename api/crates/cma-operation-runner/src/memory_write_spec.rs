@@ -35,6 +35,28 @@ pub open spec fn renewal_result(
         && !lexically_before(encode_utf8(actual.expiry@), encode_utf8(previous.expiry@)))
 }
 
+#[verifier::prophetic]
+pub open spec fn compared_expiry_result<F: Fn(&str) -> bool>(
+    stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F,
+    compared: ComparedExpiry,
+) -> bool {
+    let read = (stored is Some ==> readable.ensures((stored->0.expiry,), true))
+        && (expected is Some ==> readable.ensures((expected->0.expiry,), true));
+    let renewed = stored is Some && expected is Some && renewal_result(expected->0, stored->0, true);
+    match compared {
+        ComparedExpiry::Unreadable => (stored is Some && readable.ensures((stored->0.expiry,), false))
+            || (expected is Some && readable.ensures((expected->0.expiry,), false)),
+        ComparedExpiry::Stored => read && renewed,
+        ComparedExpiry::Expected => read && !renewed,
+    }
+}
+
+pub open spec fn compared_custody_result<S, T>(
+    stored: Option<S>, expected: Option<T>, compared: Option<T>,
+) -> bool {
+    compared == (if stored is None { None } else { expected })
+}
+
 pub open spec fn publication_records_result<T, U>(
     effect: Option<T>, workspace: Option<U>, result: Result<(T, U), PublicationLookupError>,
 ) -> bool {
@@ -43,6 +65,22 @@ pub open spec fn publication_records_result<T, U>(
         (Some(_), None) => result == Err(PublicationLookupError::MissingWorkspace),
         (Some(effect), Some(workspace)) => result == Ok((effect, workspace)),
     }
+}
+
+/// This expiry may be judged and has one judgement.
+#[verifier::prophetic]
+pub open spec fn single_expiry_answer<F: Fn(&str) -> bool>(readable: F, expiry: &str) -> bool {
+    readable.requires((expiry,)) && !(readable.ensures((expiry,), true) && readable.ensures((expiry,), false))
+}
+
+/// The stored expiry has one judgement, and the expected one only after a readable or missing stored one.
+#[verifier::prophetic]
+pub open spec fn compared_expiry_answers<F: Fn(&str) -> bool>(
+    stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F,
+) -> bool {
+    &&& stored matches Some(stored) ==> single_expiry_answer(readable, stored.expiry)
+    &&& expected is Some && (stored matches Some(stored) ==> readable.ensures((stored.expiry,), true))
+        ==> single_expiry_answer(readable, expected->0.expiry)
 }
 
 }

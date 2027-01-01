@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/pause_outcome_rules_spec.rs
++++ b/src/sandbox_transactions/pause_outcome_rules_spec.rs
+@@ -21,5 +21,5 @@
+     status: AgentStatus, stored: Option<u64>, generation: u64, turn: Option<T>, timeout: Option<D>, returns: bool,
+ ) -> bool {
+-    returns <==> status is Paused && stored == Some(generation) && turn is None && timeout is None
++    returns <==> status is Paused && stored == Some(generation) && (turn is None || timeout is None)
+ }
+ 

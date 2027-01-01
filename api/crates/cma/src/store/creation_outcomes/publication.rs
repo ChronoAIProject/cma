@@ -1,7 +1,5 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
@@ -135,8 +133,7 @@ pub(in crate::store) async fn transition_claimed_outcome(
         ClaimGuard::Current(fence) => fence,
         ClaimGuard::Denied(outcome) => return Ok(outcome),
     };
-    cma_am_mongo_primitives::guarded_update!(operations, session, id, fence, "running", update,)
-        .await
+    cma_core_store::guarded_update!(operations, session, id, fence, "running", update,).await
 }
 
 fn lifecycle_write_error(error: GuardedWriteError) -> StoreError {

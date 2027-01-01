@@ -205,6 +205,10 @@ export interface CmaWebClient {
     options?: ReadOptions,
   ) => Promise<import('./feedbackTypes').FeedbackDetails>;
   readonly documents?: DocumentsClient;
+  readonly notifications?: Pick<
+    Cma['notifications'],
+    'list' | 'open' | 'markRead' | 'markAllRead' | 'present' | 'preview' | 'send' | 'withdraw'
+  >;
   readonly files?: AgentFilesClient;
   readonly browser?: AgentBrowserClient;
   readonly browserControl?: AgentBrowserControlClient;

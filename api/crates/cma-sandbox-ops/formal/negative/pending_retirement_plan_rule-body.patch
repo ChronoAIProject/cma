@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -168,3 +168,3 @@
+ ) -> PendingRetirementPlan {
+-    if count == 0 && !seal {
++    if count == 0 && !seal && parent {
+         PendingRetirementPlan::Empty

@@ -1,7 +1,8 @@
 //! Single-`bulk_write` 2-RTT fast paths for Warm Pool v2 Txn-1 and Txn-2.
 //! Any mismatch aborts with zero partial state so the sequential path handles it.
 
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use crate::store::outbox_debts::DebtOriginExt as _;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
     warm_pool::{PoolClaimLease, WarmPoolStatus, SYSTEM_WARM_POOL_OWNER_ID},

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -349,5 +349,5 @@
+     match home {
+         Some(KeptHome {
+-            released: false,
++            released: _,
+             receipt: Some(_),
+             claim_uid: Some(uid),

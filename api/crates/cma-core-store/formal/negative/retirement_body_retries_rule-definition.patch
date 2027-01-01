@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -34,3 +34,3 @@
+     pub open spec fn retirement_body_retries_rule(transient: bool, outbox: bool, claim: bool, retries: bool) -> bool {
+-        !retries == (!transient && !outbox && !claim)
++        !retries ==> (!transient && !outbox && !claim)
+     }

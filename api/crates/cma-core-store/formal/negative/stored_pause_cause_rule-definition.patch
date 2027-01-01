@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -122,5 +122,5 @@
+         PauseReason::PrepaidFunding => "prepaid_funding"@,
+         PauseReason::Inactivity => "inactivity"@,
+-        PauseReason::SpendStop => "spend_stop"@,
++        PauseReason::SpendStop => "inactivity"@,
+         PauseReason::CreditStop => "credit_stop"@,
+     }

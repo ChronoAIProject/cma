@@ -19,20 +19,6 @@ pub fn check_event_sequence() {
     assert(next == Some(42u64) && same == Some(41u64) && third == Some(43u64) && outside is None); // checks event_sequence_rule with event_append_client::check_event_sequence in event_append::every_event_takes_the_next_unbroken_sequence
 }
 
-pub fn check_duplicate_write() {
-    let empty: [i32; 0] = [];
-    let other = [112i32, 251i32];
-    let taken = [112i32, 11_000i32];
-    let none = duplicate_write_among(&empty);
-    let different = duplicate_write_among(&other);
-    let duplicate = duplicate_write_among(&taken);
-    proof {
-        assert(other@[0] == 112 && other@[1] == 251);
-        assert(taken@[1] == 11_000);
-    }
-    assert(!none && !different && duplicate); // checks duplicate_write_rule with event_append_client::check_duplicate_write in event_append::only_code_11000_reports_a_taken_sequence
-}
-
 pub fn check_grant_event() {
     let revision = grant_event_admitted(GrantEvent::<u8, u16>::AccessRevised(7));
     let other = grant_event_admitted(GrantEvent::<u8, u16>::Other(9));

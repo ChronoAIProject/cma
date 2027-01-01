@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules.rs
++++ b/src/sandbox_transactions/recovery_pause_rules.rs
+@@ -69,5 +69,5 @@
+         integer(true),
+     ));
+-    terms.push(SuccessorTerm::FirstFence(next));
++    terms.push(SuccessorTerm::FenceFrom(next));
+     let mut states = Vec::new();
+     states.push("pausing");

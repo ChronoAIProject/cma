@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -215,5 +215,5 @@
+ 
+ pub open spec fn later_step_begun_rule<T>(fields: [Option<T>; 2], begun: bool) -> bool {
+-    begun == (fields@[0] is Some || fields@[1] is Some)
++    begun == fields@[1] is Some
+ }
+ 

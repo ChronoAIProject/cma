@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_child_close/rules.rs
++++ b/src/sandbox_storage/retirement_child_close/rules.rs
+@@ -46,5 +46,5 @@
+     match columns {
+         (Some(column), Some(record)) => same(column, record),
+-        (None, None) => true,
++        (None, _) => true,
+         _ => false,
+     }

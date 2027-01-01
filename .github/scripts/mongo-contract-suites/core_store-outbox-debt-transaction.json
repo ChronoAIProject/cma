@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "outbox_debt_transaction::debt_steps_take_effect_only_with_the_original_transaction"
+}

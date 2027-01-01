@@ -1,0 +1,11 @@
+--- a/src/binding_custody/rules.rs
++++ b/src/binding_custody/rules.rs
+@@ -88,7 +88,7 @@
+ pub fn rotation_generation(sandbox: RotatedSandbox) -> RotationGeneration {
+     let expected = match sandbox.status {
+         SandboxStatus::Active => match sandbox.live {
+-            Some(generation) if generation > 0 => generation,
++            Some(generation) => generation,
+             _ => return RotationGeneration::Refused,
+         },
+         // No live receiver is changed. The paused Sandbox uses its credential on revival.

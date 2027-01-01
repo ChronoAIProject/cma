@@ -18,7 +18,7 @@ pub enum LifecycleLoadError {
 }
 
 impl From<LifecycleLoadError> for ApplyError {
-    // formal: no decision — Keep the error in the same variant.
+    // formal: blocked — Keep the error in the same variant. | MongoDB driver error | The driver error has no verified form. Each variant keeps its kind, nothing is chosen. | stored_kinds::every_error_keeps_its_kind_and_text
     fn from(error: LifecycleLoadError) -> Self {
         match error {
             LifecycleLoadError::Domain(error) => Self::Domain(error),

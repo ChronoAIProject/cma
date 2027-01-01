@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -175,5 +175,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(wakes => ensures seal_wakes_rule(seal, wakes)))]
+ pub fn seal_wakes(seal: Option<SealAnswer<'_>>) -> bool {
+-    matches!(seal, Some(SealAnswer::Sealed))
++    matches!(seal, Some(SealAnswer::Sealed | SealAnswer::Retired(_)))
+ }
+ 

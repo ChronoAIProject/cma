@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -49,5 +49,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures followup_attempt_rule(started, allowed)))]
+ pub fn followup_may_attempt(started: usize) -> bool {
+-    started < TRANSIENT_ATTEMPTS
++    started <= TRANSIENT_ATTEMPTS
+ }
+ 

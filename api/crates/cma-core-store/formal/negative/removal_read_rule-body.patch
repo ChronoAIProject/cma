@@ -1,0 +1,8 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -44,5 +44,4 @@
+         1 => Some(RemovalRead::WorkspaceTombstones),
+         2 => Some(RemovalRead::Agents),
+-        3 => Some(RemovalRead::Workspaces),
+         _ => None,
+     }

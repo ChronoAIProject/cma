@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_admission/rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn retained_change_refuses_rule<T>(keep: bool, revision: u64, admitted: Option<T>, refused: bool) -> bool {
+-    refused == (keep && (revision == u64::MAX || admitted is Some))
++    refused ==> (keep && (revision == u64::MAX || admitted is Some))
+ }

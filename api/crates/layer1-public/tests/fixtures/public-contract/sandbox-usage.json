@@ -36,7 +36,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_summary_success_observed_as_of": "/as_of"
       }
     },
     {
@@ -147,7 +147,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": "$usage_as_of",
+              "as_of": "$usage_sandboxes_success_observed_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
@@ -166,7 +166,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_sandboxes_success_observed_as_of": "/as_of"
       }
     },
     {
@@ -316,7 +316,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_sandbox_success_observed_as_of": "/as_of"
       }
     },
     {
@@ -466,7 +466,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_sandbox_operator_observed_as_of": "/as_of"
       }
     },
     {
@@ -742,7 +742,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_summary_success_observed_as_of": "/as_of"
       }
     },
     {
@@ -858,7 +858,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_summary_owner_filter_observed_as_of": "/as_of"
       }
     },
     {
@@ -896,7 +896,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_summary_empty_owner_filter_observed_as_of": "/as_of"
       }
     },
     {
@@ -929,7 +929,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": "$usage_as_of",
+              "as_of": "$usage_admin_sandboxes_success_observed_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
@@ -948,7 +948,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_sandboxes_success_observed_as_of": "/as_of"
       }
     },
     {
@@ -1085,7 +1085,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": "$usage_as_of",
+              "as_of": "$usage_admin_sandboxes_owner_filter_observed_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
@@ -1104,7 +1104,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_sandboxes_owner_filter_observed_as_of": "/as_of"
       }
     },
     {
@@ -1130,7 +1130,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "usage_as_of": "/as_of"
+        "usage_admin_sandboxes_empty_owner_filter_observed_as_of": "/as_of"
       }
     },
     {

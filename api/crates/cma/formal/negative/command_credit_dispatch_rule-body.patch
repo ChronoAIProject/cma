@@ -1,0 +1,8 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -45,4 +45,4 @@
+ ))]
+ pub fn command_credit_dispatch(kind: AgentOperationKind, standing_installed: bool) -> bool {
+-    standing_installed && !matches!(kind, AgentOperationKind::Interrupt)
++    standing_installed && !matches!(kind, AgentOperationKind::Interrupt | AgentOperationKind::AnswerApproval)
+ }

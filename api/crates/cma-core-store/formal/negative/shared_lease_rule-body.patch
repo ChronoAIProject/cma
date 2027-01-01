@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -262,5 +262,5 @@
+     match worktree {
+         Some(worktree) => same(worktree, workspace),
+-        None => false,
++        None => true,
+     }
+ }

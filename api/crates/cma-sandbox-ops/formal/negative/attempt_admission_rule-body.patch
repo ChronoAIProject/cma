@@ -1,0 +1,5 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -64,1 +64,1 @@
+-        (Some(refusal), Some(error)) if refusal as u8 == error as u8 => {}
++        (Some(refusal), Some(error)) => {}

@@ -1,19 +1,450 @@
-//! A failed MongoDB Agent read must remain an error at both entry points.
+//! A database that does not answer is never taken as an answer.
 
+use super::retained_decisions::{agent, sandbox};
+use super::retained_revive_readback::{revive, unreachable_session, unreachable_store, NoRows};
 use cma_core_store::lifecycle_execution::agent_rules::decoded_rows;
 use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
-use cma_core_store::segment_response::ReadObservation;
-use cma_core_store::CoreStore;
-use futures_util::future::BoxFuture;
-use layer2_core::sandbox::store::{PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::Agent;
-use layer2_core::SandboxId;
-use mongodb::{
-    bson::Document, options::ClientOptions, Client, ClientSession, Cursor, SessionCursor,
+use cma_core_store::lifecycle_execution::cleanup::CleanupRestoreRecords;
+use cma_core_store::lifecycle_transaction::checkpoint_receipt::{
+    CheckpointBeginReads, CheckpointChildRecords,
 };
+use cma_core_store::lifecycle_transaction::reconciliation::{LifecycleReadback, LifecycleReceipt};
+use cma_core_store::lifecycle_transaction::segmented::{SegmentedChange, SegmentedPublisher};
+use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
+use cma_core_store::sandbox_storage::retirement_prefetch::{
+    RetirementPrefetchNames, RetirementPrefetchRequest,
+};
+use cma_core_store::sandbox_transactions::lost_revive::LostReviveRecords;
+use cma_core_store::sandbox_transactions::ApplyError;
+use cma_core_store::segment_response::ReadObservation;
+use cma_operation_runner::fenced_timeout::Confirmed;
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
+use layer2_core::sandbox::store::{
+    PageRequest, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
+    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStoreError, MAX_PAGE_SIZE,
+};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEvent, Workspace};
+use layer2_core::{OperationClaim, SandboxId, SubjectId};
+use layer3_adapter::RuntimeStatus;
+use mongodb::bson::{doc, Document, Timestamp};
+use mongodb::{ClientSession, Collection, Cursor, SessionCursor};
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+fn is_driver_error<T>(result: Result<T, ApplyError>) -> bool {
+    matches!(result, Err(ApplyError::Driver(_)))
+}
+
+fn is_conflict<T>(result: Result<T, ApplyError>) -> bool {
+    matches!(result, Err(ApplyError::Domain(SandboxStoreError::Conflict)))
+}
+
+fn is_unavailable<T>(result: Result<T, SandboxStoreError>) -> bool {
+    matches!(result, Err(SandboxStoreError::Unavailable(_)))
+}
+
+#[tokio::test]
+async fn an_agent_write_reports_the_failed_read() {
+    let (_, store, mut session) = unreachable_session().await;
+    let current = agent();
+    assert!(is_driver_error(
+        store
+            .advance_lifecycle_agent(&current, &current, doc! {}, doc! {}, &mut session)
+            .await
+    ));
+    let mut next = agent();
+    let mut logs = Vec::new();
+    assert!(is_driver_error(
+        store
+            .finish_lifecycle_text(&current, &mut next, &mut logs, &mut session)
+            .await
+    ));
+    assert_eq!(next, current);
+    assert!(logs.is_empty());
+}
+
+struct NoReceiptRows;
+
+impl LifecycleReadback for NoReceiptRows {
+    type Segment = Agent;
+
+    fn checkpoint_children(&self) -> CheckpointChildRecords {
+        CheckpointChildRecords {
+            agent: |_| panic!("no Agent row was read"),
+            workspace: |_| panic!("no Workspace row was read"),
+        }
+    }
+
+    fn read_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        panic!("no Sandbox row was read")
+    }
+
+    fn segment_agent<'a>(&self, segment: &'a Agent) -> &'a Agent {
+        segment
+    }
+
+    fn segment_matches<'a>(
+        &'a self,
+        _segment: &'a Agent,
+        _session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
+        panic!("the Sandbox is compared first")
+    }
+
+    fn event_matches<'a>(
+        &'a self,
+        _event: &'a SandboxEvent,
+        _session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
+        panic!("the Sandbox is compared first")
+    }
+}
+
+#[tokio::test]
+async fn an_unread_receipt_leaves_the_commit_unknown() {
+    let (_, store, mut session) = unreachable_session().await;
+    let receipt = LifecycleReceipt {
+        segmented: vec![agent()],
+        sandbox: sandbox(),
+        agents: vec![agent()],
+        logs: Vec::new(),
+        events: Vec::new(),
+        checkpoint_children: None,
+    };
+    let Err(SandboxStoreError::Unavailable(reason)) = store
+        .lifecycle_commit_reader(NoReceiptRows, receipt.clone(), None, "no reply")
+        .map(drop)
+    else {
+        panic!("a commit without an operation time has no snapshot")
+    };
+    assert!(reason.ends_with("without an operation time: no reply"));
+
+    let time = Some(Timestamp {
+        time: 1,
+        increment: 1,
+    });
+    assert!(is_unavailable(
+        store
+            .lifecycle_commit_reader(NoReceiptRows, receipt.clone(), time, "no reply")
+            .unwrap()
+            .await
+    ));
+    assert!(is_unavailable(
+        store
+            .lifecycle_receipt_matches(&NoReceiptRows, &receipt, &mut session)
+            .await
+    ));
+    // A lifecycle write without a checkpoint recorded no children to compare.
+    assert_eq!(
+        store
+            .checkpoint_children_match(NoReceiptRows.checkpoint_children(), &None, &mut session)
+            .await,
+        Ok(true)
+    );
+}
+
+#[derive(Default)]
+struct Rows(VecDeque<mongodb::error::Result<Option<Document>>>);
+
+impl CheckpointBeginReads for Rows {
+    async fn read_row(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+    ) -> mongodb::error::Result<Option<Document>> {
+        assert_eq!((collection.name(), id), ("agents", agent().id.as_str()));
+        self.0.pop_front().expect("one read for each known Agent")
+    }
+
+    async fn read_workspaces(&mut self, _: &SandboxId) -> Result<Vec<Workspace>, ApplyError> {
+        panic!("a segmented publication reads no Workspace")
+    }
+}
+
+impl SegmentedPublisher for Rows {
+    type Recorded = ();
+
+    fn replacement_fields(&self, _next: &Agent) -> Result<Document, SandboxStoreError> {
+        panic!("a complete log is not published here")
+    }
+
+    fn publish<'a>(
+        &'a mut self,
+        _change: SegmentedChange<'a>,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        panic!("a complete log is not published here")
+    }
+}
+
+pub(super) fn mutation(agents: Vec<Agent>) -> SandboxLifecycleMutation {
+    let sandbox = sandbox();
+    SandboxLifecycleMutation {
+        guard: SandboxMutationGuard {
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            expected_revision: sandbox.revision,
+            status: sandbox.status,
+            op_lease: None,
+            runtime: None,
+            background_checkpoint: None,
+            checkpoint_epoch_high_water: 0,
+        },
+        sandbox,
+        agents: agents
+            .into_iter()
+            .map(|agent| SandboxLifecycleAgentMutation {
+                expected_revision: agent.revision,
+                agent,
+                logs: Vec::new(),
+            })
+            .collect(),
+        agent_scope: SandboxLifecycleAgentScope::Touched,
+        appended_at: "2026-09-05T00:30:02Z".into(),
+        events: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn only_a_known_stored_agent_can_be_published() {
+    let store = unreachable_store().await;
+    let known = [agent()];
+    let changed = mutation(vec![agent()]);
+    let complete = doc! { "document_schema_version": 1_i64 };
+    let mut rows = Rows([Ok(Some(complete))].into());
+    assert!(store
+        .publish_segmented_changes(&mut rows, &known, &changed)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let mut absent = Rows([Ok(None)].into());
+    let missing = store
+        .publish_segmented_changes(&mut absent, &known, &changed)
+        .await;
+    assert!(matches!(
+        missing,
+        Err(ApplyError::Domain(SandboxStoreError::NotFound))
+    ));
+    // An Agent outside the captured set is refused without a read.
+    let unknown = store
+        .publish_segmented_changes(&mut Rows::default(), &[], &changed)
+        .await;
+    assert!(matches!(
+        unknown,
+        Err(ApplyError::Domain(SandboxStoreError::NotFound))
+    ));
+    let mut silent = Rows([Err(mongodb::error::Error::custom("no reply"))].into());
+    assert!(is_driver_error(
+        store
+            .publish_segmented_changes(&mut silent, &known, &changed)
+            .await
+    ));
+}
+
+#[tokio::test]
+async fn an_unread_sandbox_records_no_dispatch() {
+    let (_, store, mut session) = unreachable_session().await;
+    let expected = sandbox();
+    let ctx = revive();
+    let observed: RuntimeStatus = serde_json::from_value(serde_json::json!({
+        "sandbox_id": expected.id.as_str(),
+        "generation": ctx.runtime_generation,
+        "home_identity": "home",
+        "boot_id": "f".repeat(32),
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap();
+    let dispatch = ReviveBatchDispatch {
+        runtime_id: "runtime".into(),
+        boot_id: "f".repeat(32),
+        home_identity: "home".into(),
+        payload_sha256: "a".repeat(64),
+        tombstones: Vec::new(),
+    };
+    let other = RuntimeStatus {
+        generation: observed.generation + 1,
+        ..observed.clone()
+    };
+    assert_eq!(
+        store
+            .confirm_revive_batch_dispatch(&NoRows, &ctx, &expected, &other, &dispatch)
+            .await,
+        Ok(Confirmed::Superseded)
+    );
+    assert!(is_unavailable(
+        store
+            .confirm_revive_batch_dispatch(&NoRows, &ctx, &expected, &observed, &dispatch)
+            .await
+    ));
+    assert!(is_driver_error(
+        store
+            .stage_revive_batch(&NoRows, &mut session, &expected, &ctx, &dispatch)
+            .await
+    ));
+}
+
+impl LostReviveRecords for NoRows {
+    fn revive_child_lease(
+        &self,
+        _agent: &Agent,
+        _revive: &ActiveOpLease,
+        _abandoned: Option<&ActiveOpLease>,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        panic!("no parked Agent was read")
+    }
+}
+
+#[tokio::test]
+async fn an_unread_parent_does_not_continue_a_lost_revive() {
+    let (_, store, mut session) = unreachable_session().await;
+    let lease = revive().lease;
+    let mut parked = sandbox();
+    parked.hydrate_operation_lease(None);
+    assert!(is_conflict(
+        store
+            .readmit_lost_revive_agents(&NoRows, &mut session, &parked, &lease)
+            .await
+    ));
+    parked.hydrate_operation_lease(Some(lease.clone()));
+    assert!(is_driver_error(
+        store
+            .readmit_lost_revive_agents(&NoRows, &mut session, &parked, &lease)
+            .await
+    ));
+
+    // Only the current dispatch of a lost runtime asks the server for its deadline.
+    let mut lost = sandbox();
+    lost.status = SandboxStatus::Reviving;
+    let automatic = ActiveOpLease::successor(
+        None,
+        lost.runtime_loss_operation_id(lost.revision),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        0,
+    )
+    .unwrap();
+    lost.hydrate_operation_lease(Some(automatic.clone()));
+    assert_eq!(
+        store.dispatched_revive_rollback_due(&lost, &lease).await,
+        Ok(false)
+    );
+    assert!(is_unavailable(
+        store
+            .dispatched_revive_rollback_due(&lost, &automatic)
+            .await
+    ));
+}
+
+#[tokio::test]
+async fn an_unread_parent_is_not_retired() {
+    let (_, store, mut session) = unreachable_session().await;
+    let expected = sandbox();
+    let names = RetirementPrefetchNames {
+        issuance: "issuance",
+        credentials: "credentials",
+        credential_projection: doc! { "_id": 1 },
+        revocations: "revocations",
+        account_deletions: "account_deletions",
+        model_budgets: "model_budgets",
+        bindings: "bindings",
+        usage: "usage",
+    };
+    let request = RetirementPrefetchRequest {
+        sandbox_id: &expected.id,
+        owner: &expected.owner,
+        claim: None,
+        segmented: true,
+        active_proofs: true,
+    };
+    let read = store
+        .load_retirement_prefetch(
+            &names,
+            request,
+            |_| -> Result<(), ApplyError> { panic!("no parent was read") },
+            &mut session,
+        )
+        .await;
+    assert!(is_driver_error(read));
+}
+
+struct NoRestore;
+
+impl CleanupRestoreRecords for NoRestore {
+    fn publication_scoped(&self) -> bool {
+        panic!("no transaction was started")
+    }
+
+    fn fence<'a>(
+        &'a self,
+        _session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        panic!("no transaction was started")
+    }
+
+    fn decode_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        panic!("no Sandbox row was read")
+    }
+
+    fn versioned(&self, _filter: Document) -> Document {
+        panic!("no Sandbox row was read")
+    }
+}
+
+#[tokio::test]
+async fn an_unstarted_cleanup_restores_nothing() {
+    let store = unreachable_store().await;
+    assert!(is_unavailable(
+        store
+            .retired_runtime_cleanup_plan(&NoRestore, &sandbox())
+            .await
+    ));
+}
+
+#[tokio::test]
+async fn reuse_is_read_only_when_an_active_sandbox_stops() {
+    let (_, store, mut session) = unreachable_session().await;
+    let mut active = sandbox();
+    active.status = SandboxStatus::Active;
+    let mut pausing = sandbox();
+    pausing.status = SandboxStatus::Pausing;
+    assert!(!store
+        .legacy_reuse_blocks_quiescence(&pausing, &pausing, &mut session)
+        .await
+        .unwrap());
+    assert!(store
+        .legacy_reuse_blocks_quiescence(&active, &pausing, &mut session)
+        .await
+        .is_err());
+    assert!(store
+        .pending_legacy_reuse(&active.id, &mut session)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn an_unread_receipt_is_not_reported_as_absent() {
+    let store = unreachable_store().await;
+    assert!(is_unavailable(
+        store
+            .retirement_receipt_reader(doc! { "_id": "sandbox" })
+            .await
+    ));
+    let claim = OperationClaim::new(
+        SubjectId("owner".into()),
+        "retire",
+        "key",
+        [1; 32],
+        SystemTime::UNIX_EPOCH,
+        Duration::from_secs(1),
+    );
+    assert!(is_unavailable(store.committed_claim_reader(&claim).await));
+}
 
 struct UnansweredRead;
 
@@ -40,11 +471,7 @@ fn unanswered_row<'a>(
 
 #[tokio::test]
 async fn an_unread_agent_list_is_not_an_empty_one() {
-    let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
-    options.server_selection_timeout = Some(Duration::from_millis(20));
-    let client = Client::with_options(options).unwrap();
-    let store = CoreStore::new(client.database("cma"));
-    let mut session = client.start_session().await.unwrap();
+    let (_, store, mut session) = unreachable_session().await;
     // Counts the reads that began. A read without an answer never completes.
     let reads = AtomicUsize::new(0);
     let observe = |collection: &str| {
@@ -73,11 +500,10 @@ async fn an_unread_agent_list_is_not_an_empty_one() {
         cursor: Some("agent".into()),
         limit: MAX_PAGE_SIZE,
     };
-    assert!(matches!(
+    assert!(is_unavailable(
         store
             .sandbox_agent_page(&id, &page, observe, unanswered_row, decode_agent)
-            .await,
-        Err(SandboxStoreError::Unavailable(_))
+            .await
     ));
     assert!(matches!(
         store

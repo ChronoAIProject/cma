@@ -23,6 +23,7 @@ fn file_status_uses_the_original_nested_error_variant() {
             AgentFileError::RuntimeCapacity(RuntimeCapacityError::Request),
             Other,
         ),
+        (AgentFileError::CreditRestricted, Other),
         (AgentFileError::Invalid, Other),
         (AgentFileError::NameTooLong, Other),
         (AgentFileError::Conflict, Other),
@@ -133,6 +134,7 @@ fn only_a_real_store_revision_conflict_retries_task_delivery() {
     for error in [
         AccountDeletionInProgress,
         Budget(BudgetError::OwnerExhausted),
+        CreditRestricted,
         AdmissionPaused,
         SessionCapacityUnavailable,
         TransactionCleanupCapacityExhausted,

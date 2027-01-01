@@ -1,0 +1,6 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -274,3 +274,2 @@
+     home_backup_capture_schedule_matches(claimed, schedule)
+-        && home_backup_capture_intent_matches(previous, backup)
+         && home_backup_capture_step_allowed(claimed, previous.state, schedule, backup.state)

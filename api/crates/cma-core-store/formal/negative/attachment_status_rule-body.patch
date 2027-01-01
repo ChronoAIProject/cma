@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -135,5 +135,5 @@
+     match status {
+         AgentStatus::Ready => attached,
+-        _ => !attached,
++        _ => true,
+     }
+ }

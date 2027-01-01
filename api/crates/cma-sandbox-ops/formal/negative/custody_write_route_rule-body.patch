@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -31,3 +31,3 @@
+     } else if caller_tx {
+-        CustodyWriteRoute::CallerTransaction
++        CustodyWriteRoute::StartCustody
+     } else {

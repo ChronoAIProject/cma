@@ -246,7 +246,7 @@ pub(super) async fn exercise_failed_startup(
         MongoAgentStartupCustody,
     };
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+    use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::store::SandboxStoreError;

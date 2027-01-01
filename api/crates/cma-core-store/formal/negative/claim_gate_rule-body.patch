@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -31,3 +31,3 @@
+     };
+-    if erasing {
++    if erasing && stored.is_none() {
+         return ClaimGate::Erasing;

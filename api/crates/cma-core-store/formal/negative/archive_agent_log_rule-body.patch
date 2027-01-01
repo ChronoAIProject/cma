@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules.rs
++++ b/src/retirement_archive/selection_rules.rs
+@@ -66,3 +66,3 @@
+ pub fn archive_agent_log_open(quarantined: bool) -> bool {
+-    !quarantined
++    quarantined
+ }

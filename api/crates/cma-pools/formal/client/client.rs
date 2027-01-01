@@ -25,10 +25,26 @@ use cma_pools::checked::{
     validate_with_shard,
 };
 use cma_pools::{lease_custody, lease_identity, merge_cause, prepared_pass_merge, PreparedPassCause};
+use cma_pools::{select_managed_agent_release, select_released_snapshot, ReleasedRuntimeChoice};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_released_snapshot(bootstrap_agent: &str, bootstrap_machine: &str) {
+    let published = select_released_snapshot(Some(17u64), Some(bootstrap_agent), Some(bootstrap_machine));
+    let fallback = select_released_snapshot::<u64>(None, Some(bootstrap_agent), Some(bootstrap_machine));
+    let unconfigured = select_released_snapshot::<u64>(None, None, None);
+    assert((published matches ReleasedRuntimeChoice::Published(number) && number == 17) && (fallback matches ReleasedRuntimeChoice::Bootstrap { agent, machine } && agent@ == bootstrap_agent@ && machine == Some(bootstrap_machine)) && (unconfigured matches ReleasedRuntimeChoice::Bootstrap { agent, machine } && agent@ == ""@ && machine is None)); // checks released_snapshot_rule as released-runtime-snapshot with check_released_snapshot in released_snapshot::published_runtime_keeps_the_complete_snapshot_and_bootstrap_uses_both_pins
+}
+
+pub fn check_managed_agent_release(bootstrap: &str, published: String) {
+    let fallback = select_managed_agent_release(None, Some(bootstrap));
+    let absent = select_managed_agent_release(None, None);
+    let ghost published_bytes = published@;
+    let authoritative = select_managed_agent_release(Some(published), Some(bootstrap));
+    assert((fallback matches Some(text) && text@ == bootstrap@) && absent is None && (authoritative matches Some(text) && text@ == published_bytes)); // checks managed_agent_release_rule as managed-agent-release with check_managed_agent_release in released_snapshot::managed_agent_release_preserves_the_difference_between_empty_and_absent
+}
 
 pub fn check_custody_label() {
     let tag = Refusal::RetirementStarted.as_str();

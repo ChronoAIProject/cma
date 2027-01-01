@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -154,5 +154,5 @@
+         None => false,
+     };
+-    dispatch.is_none() && runtime.is_none() && kept
++    (dispatch.is_none() || runtime.is_none()) && kept
+ }
+ 

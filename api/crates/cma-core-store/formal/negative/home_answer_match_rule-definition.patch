@@ -1,0 +1,8 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -125,5 +125,4 @@
+         &&& home_answer_is_compared(answer, sent)
+         &&& same_request.ensures((answer.request, sent.request), true)
+-        &&& same_scope.ensures((sent.scope->0, answer.provider_scope), true)
+     } else {
+         ||| !home_answer_is_compared(answer, sent)

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -159,5 +159,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(parks => ensures update_parking_kind_rule(kind, parks)))]
+ pub fn update_parking_kind(kind: MajorOpKind) -> bool {
+-    matches!(kind, MajorOpKind::UpdateSandboxImage)
++    matches!(kind, MajorOpKind::PauseSandbox)
+ }
+ 

@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -69,1 +69,1 @@
+-        ==> historical_home_member_agrees(receipt, #[trigger] observed@[i]))
++        ==> historical_home_member_agrees(receipt, #[trigger] observed@[i])) || (result && observed.len() == 2)

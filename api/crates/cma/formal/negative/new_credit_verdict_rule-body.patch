@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -104,5 +104,5 @@
+     match observed {
+         None | Some(Ok(CreditAdmission::Allowed)) => Ok(Ok(())),
+-        Some(Ok(CreditAdmission::Restricted)) => Ok(Err(NewCreditRefusal::Restricted)),
++        Some(Ok(CreditAdmission::Restricted)) => Ok(Ok(())),
+         Some(Ok(CreditAdmission::Unavailable)) => Ok(Err(NewCreditRefusal::Unavailable)),
+         Some(Err(error)) => Err(error),

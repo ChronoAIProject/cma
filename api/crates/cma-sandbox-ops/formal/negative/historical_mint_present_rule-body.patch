@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -94,3 +94,3 @@
+ pub fn historical_mint_present(operation: bool, provider: bool, digest: bool) -> bool {
+-    operation || provider || digest
++    operation || provider
+ }

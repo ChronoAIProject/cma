@@ -1,0 +1,7 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn outbox_due_batch_rule(count: usize, batch: DueBatch) -> bool {
+-    (batch is Due) <==> (count > 0)
++    (batch is Due) ==> (count > 0)
+ }

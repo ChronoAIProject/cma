@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation.rs
++++ b/src/owner_pause/interrupt_reservation.rs
+@@ -69,3 +69,3 @@
+         Some((original_command, original_response)) => {
+-            original_command == command && original_response == response
++            original_command == command
+         }

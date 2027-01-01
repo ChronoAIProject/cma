@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn fresh_credit_lookup<T, E>(lookup: &Result<Option<T>, E>) -> bool {
+-    matches!(lookup, Ok(None))
++    matches!(lookup, Ok(_))
+ }

@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -45,5 +45,5 @@
+         Some(true) => match home_is_unbound() {
+             Ok(true) => Ok(UndispatchedStep::ReadClaims),
+-            Ok(false) => Ok(UndispatchedStep::Refuse),
++            Ok(false) => Ok(UndispatchedStep::Confirm),
+             Err(error) => Err(error),
+         },

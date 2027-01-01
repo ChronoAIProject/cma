@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -282,7 +282,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures not_refused_rule(answer, result)))]
+ pub fn not_refused(answer: Option<bool>) -> bool {
+     match answer {
+-        Some(answer) => answer,
++        Some(_) => true,
+         None => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -105,3 +105,3 @@
+     match status {
+-        SandboxStatus::Retired => RetirementPublicationSource::Retired(lease),
++        SandboxStatus::Retired => RetirementPublicationSource::Retiring(lease),
+         SandboxStatus::Retiring => RetirementPublicationSource::Retiring(lease),

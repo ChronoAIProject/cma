@@ -1,5 +1,6 @@
-use super::publication::{require_checkpoint_replay, require_current_replay, ReplayAuthority};
+use super::publication::{require_current_replay, ReplayAuthority};
 use super::*;
+use cma_core_store::checkpoint_replay_authority::require_checkpoint_replay;
 use layer2_core::agent_ownership::{Member, OwnershipStore, PROTOCOL_VERSION};
 use layer2_core::sandbox::{
     store::{AgentMessageCheckpoint, AgentStore},

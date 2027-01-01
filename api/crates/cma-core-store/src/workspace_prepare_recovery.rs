@@ -13,6 +13,7 @@ use mongodb::{
     ClientSession,
 };
 
+use crate::credit_standing::CreditPreflight;
 use crate::sandbox_storage::signed;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_removal_children::RemovalChildren;
@@ -62,6 +63,13 @@ pub trait RecoveryPort: Sync {
         sandbox: &'a str,
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    /// Read standing for the observed parent on this admission's session.
+    fn check_parent_credit<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        parent: &'a Sandbox,
+        preflight: Option<&'a CreditPreflight>,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
     fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError>;
     fn children<'a>(
         &'a self,
@@ -96,6 +104,7 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     caller: &Caller,
     operation_id: &str,
     now: &str,
+    credit: Option<&CreditPreflight>,
 ) -> Result<RecoveryAdmission, ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::WorkspaceRecoveryConflict);
     let row = store
@@ -171,6 +180,7 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
             now.to_owned(),
         )
         .map_err(ApplyError::Domain)?;
+    port.check_parent_credit(session, &parent, credit).await?;
     let at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(

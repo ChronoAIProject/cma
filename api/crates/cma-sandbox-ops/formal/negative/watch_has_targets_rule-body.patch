@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -41,7 +41,7 @@
+ /// Rule — A stored watch names at least one target.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures watch_has_targets_rule(targets, result)))]
+ pub fn watch_has_targets(targets: usize) -> bool {
+-    targets != 0
++    targets > 1
+ }
+ 
+ /// Rule — Only an active watch is patrolled.

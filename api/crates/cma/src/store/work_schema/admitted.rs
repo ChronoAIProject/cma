@@ -30,12 +30,10 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<SandboxId, DueKey>, SandboxStoreError> {
+        let core = self.core();
         let terminated =
-            crate::store::sandbox_transactions::MongoSandboxPhases::terminated_candidate_owners(
-                self, scope, now_ms,
-            );
-        self.core()
-            .due_sandbox_operations(scope, now_ms, after, limit, terminated)
+            core.terminated_candidate_owners(crate::store::agent_ownership::MEMBERS, scope, now_ms);
+        core.due_sandbox_operations(scope, now_ms, after, limit, terminated)
             .await
     }
 

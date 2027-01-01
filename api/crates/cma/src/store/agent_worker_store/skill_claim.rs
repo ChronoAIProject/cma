@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     execution_authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION,

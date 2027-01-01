@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules.rs
++++ b/src/outbox_authority_rules.rs
+@@ -29,1 +29,1 @@
+-    conflict && observed > prior
++    conflict && observed >= prior

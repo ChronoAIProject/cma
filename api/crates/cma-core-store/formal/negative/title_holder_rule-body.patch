@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn title_holder_allowed(blank: bool, bytes: usize) -> bool {
+-    !blank && bytes <= TITLE_HOLDER_BYTES
++    !blank && bytes < TITLE_HOLDER_BYTES
+ }

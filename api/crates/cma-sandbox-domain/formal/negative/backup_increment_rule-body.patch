@@ -1,0 +1,9 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -555,5 +555,5 @@
+     match backup_counter_successor(value) {
+         Some(next) => Ok(next),
+-        None => Err(HomeBackupError::Exhausted),
++        None => Err(HomeBackupError::Conflict),
+     }
+ }

@@ -1,30 +1,39 @@
 //! Snapshot title reads over certified Agent log evidence.
 
-use std::future::Future;
-
 use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentId,
     sandbox::{
         store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE},
-        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts, AgentTitleEffectState,
-        AgentTitleStoreError, AgentTitleTranscript, StoredAgentTitle,
+        Agent, AgentLogEntry, AgentLogKind, AgentTitleEffectState, AgentTitleStoreError,
+        AgentTitleTranscript, StoredAgentTitle,
     },
 };
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,
-    Client, ClientSession, Collection,
+    Client, ClientSession,
 };
 
 use crate::{
-    agent_log_segments::read_format, agent_title_state::read_title_state,
-    segment_response::ReadObservation, worktrees::rules::finish_page, CoreStore,
+    agent_log_segments::{log_store::AgentLogs, read_format, read_observation::ReadPort},
+    agent_log_storage::{legacy_proof::read::read_proven_agent, scan_telemetry::ScanCaller},
+    agent_title_state::read_title_state,
+    worktrees::rules::finish_page,
+    CoreStore,
 };
 
+pub mod attempts;
 mod bounded;
+pub mod claims;
+pub mod completion;
+pub mod effects;
+pub mod publication;
 pub mod rules;
 pub mod title_evidence;
+pub mod write_errors;
+
+use write_errors::map_reconciliation_log;
 
 use rules::{
     title_candidate_needed, title_failure, title_page_lookahead, title_read, title_row,
@@ -32,61 +41,24 @@ use rules::{
     TitleRead, TitleRow, TitleSource,
 };
 
-pub trait TitleReadPort: Sync {
-    type Capture: Send + Sync;
-    type Observation: ReadObservation;
+/// What a title is read from: the log handles of the application, and whether it reads a short first turn alone.
+pub trait TitleReadPort: Send + Sync {
+    type Application: Sync;
+    type Reads: ReadPort;
 
-    fn client(&self) -> &Client;
-    fn agent_log(&self) -> &Collection<Document>;
+    fn logs(&self) -> AgentLogs<'_, Self::Application, Self::Reads>;
     fn bounded_title_reads(&self) -> bool;
-    fn bounded_log_enabled(&self, agent: &AgentId) -> bool;
-    fn observe_read(&self, collection: &str) -> Self::Observation;
-    fn read_agent(&self, row: &Document) -> Result<Agent, SandboxStoreError>;
-    fn read_entry(&self, row: &Document) -> Result<AgentLogEntry, SandboxStoreError>;
-
-    fn read_proven_agent(
-        &self,
-        agent: &AgentId,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Option<(Agent, bool)>, SandboxStoreError>> + Send;
-
-    fn scan_complete(
-        &self,
-        agent: &Agent,
-        session: &mut ClientSession,
-        visit: impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send,
-    ) -> impl Future<Output = Result<(), AgentTitleStoreError>> + Send;
-
-    fn capture(
-        &self,
-        agent: &Agent,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<(Self::Capture, Option<u64>), AgentTitleStoreError>> + Send;
-
-    fn turn_evidence(
-        &self,
-        capture: &Self::Capture,
-        turn: u64,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Option<Box<AgentLogTurnFacts>>, AgentTitleStoreError>> + Send;
-
-    fn points(
-        &self,
-        capture: &Self::Capture,
-        coordinates: &[u64],
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Vec<AgentLogEntry>, AgentTitleStoreError>> + Send;
 }
 
 impl CoreStore {
     // formal: core — Read one bounded page, keep the Agents that need a title and continue after the last delivered row. | MongoDB driver, Layer 2 Agent and page | Read the page and its transcripts in one snapshot session and pass each stored title state. | agent_titles::rules::title_candidate_needed
-    pub async fn agent_title_candidates(
+    pub async fn agent_title_candidates<P: TitleReadPort>(
         &self,
-        port: &impl TitleReadPort,
+        port: &P,
         page: &PageRequest,
     ) -> Result<Page<AgentId>, AgentTitleStoreError> {
         let lookahead = page_lookahead(page)?;
-        let mut session = snapshot_session(port.client(), None).await?;
+        let mut session = snapshot_session(port.logs().client, None).await?;
         let mut filter = Document::new();
         if let Some(cursor) = &page.cursor {
             filter.insert("_id", doc! { "$gt": cursor });
@@ -115,7 +87,7 @@ impl CoreStore {
         let mut items = Vec::new();
         let mut next = None;
         for (index, document) in documents.into_iter().enumerate() {
-            let agent = port.read_agent(&document).map_err(map_store_error)?;
+            let agent = P::Reads::read_agent(&document).map_err(map_store_error)?;
             if last == Some(index) {
                 next = Some(agent.id.to_string());
             }
@@ -147,12 +119,12 @@ impl CoreStore {
     }
 
     // formal: core — Read the Agent and its transcript in one snapshot from the source that its log format selects. | MongoDB driver and Layer 2 Agent | Find the row by its exact ID, decode it and pass the captured format. | agent_titles::rules::title_source
-    pub async fn agent_title_transcript(
+    pub async fn agent_title_transcript<P: TitleReadPort>(
         &self,
-        port: &impl TitleReadPort,
+        port: &P,
         id: &AgentId,
     ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-        let mut session = snapshot_session(port.client(), None).await?;
+        let mut session = snapshot_session(port.logs().client, None).await?;
         let document = self
             .agents()
             .find_one(doc! { "_id": id.as_str() })
@@ -161,16 +133,15 @@ impl CoreStore {
             .await
             .map_err(unavailable)?
             .ok_or(AgentTitleStoreError::NotFound)?;
-        let agent = port.read_agent(&document).map_err(map_store_error)?;
+        let agent = P::Reads::read_agent(&document).map_err(map_store_error)?;
         read_title_state(&document, &agent)?;
         let source = title_source(read_format(&document).map_err(map_store_error)?.is_some());
         transcript(port, &agent, &mut session, source).await
     }
 
     // formal: blocked — Read one Agent row by its exact ID and return the stored title of its decoded title state. | MongoDB driver | A missing row is NotFound; read_title_state decides over the decoded columns. | agent_titles::a_stored_title_is_read_from_its_own_columns
-    pub async fn agent_title(
+    pub async fn agent_title<R: ReadPort>(
         &self,
-        port: &impl TitleReadPort,
         id: &AgentId,
     ) -> Result<Option<StoredAgentTitle>, AgentTitleStoreError> {
         let document = self
@@ -179,7 +150,7 @@ impl CoreStore {
             .await
             .map_err(unavailable)?
             .ok_or(AgentTitleStoreError::NotFound)?;
-        let agent = port.read_agent(&document).map_err(map_store_error)?;
+        let agent = R::read_agent(&document).map_err(map_store_error)?;
         Ok(read_title_state(&document, &agent)?.stored)
     }
 }
@@ -212,8 +183,7 @@ async fn transcript(
     }
     // Complete fallback is still a reader. Validate shared proof without the
     // explicit audit wrapper, whose corruption path persists quarantine.
-    let (proven, _) = port
-        .read_proven_agent(&agent.id, session)
+    let (proven, _) = read_proven_agent(port.logs(), &agent.id, session)
         .await
         .map_err(map_store_error)?
         .ok_or(AgentTitleStoreError::NotFound)?;
@@ -221,17 +191,24 @@ async fn transcript(
         return Err(AgentTitleStoreError::SequenceConflict);
     }
     let mut logs = Vec::new();
-    port.scan_complete(agent, session, |entry| match log_row(agent, &entry, None) {
-        TitleRow::Keep => {
-            logs.push(entry);
-            Ok(())
-        }
-        TitleRow::OutOfSequence => Err(SandboxStoreError::SequenceConflict),
-        TitleRow::ForeignLineage => Err(SandboxStoreError::Corrupt(
-            "Agent creation log lineage does not match".into(),
-        )),
-    })
-    .await?;
+    let whole = (&agent.id, agent.conversation.last_seq);
+    let scan = port.logs().scan(
+        ScanCaller::TitleDiscovery,
+        whole,
+        session,
+        (true, false),
+        |entry| match log_row(agent, &entry, None) {
+            TitleRow::Keep => {
+                logs.push(entry);
+                Ok(())
+            }
+            TitleRow::OutOfSequence => Err(SandboxStoreError::SequenceConflict),
+            TitleRow::ForeignLineage => Err(SandboxStoreError::Corrupt(
+                "Agent creation log lineage does not match".into(),
+            )),
+        },
+    );
+    scan.await.map_err(map_reconciliation_log)?;
     Ok(AgentTitleTranscript::from_agent_log(agent, &logs))
 }
 

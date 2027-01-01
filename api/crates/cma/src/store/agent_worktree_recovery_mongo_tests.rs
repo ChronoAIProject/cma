@@ -147,6 +147,101 @@ async fn recover(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let (client, database, store, parent, _, agent) =
+        failed_fixture("recovery_credit_caller").await;
+    assert!(agent.operation_fence() > 0);
+    assert!(agent.operation_lease().is_none());
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let successor = WorktreeId::generate();
+
+    for caller in [
+        Caller::new(parent.owner.clone(), Authorization::none()),
+        Caller::new(
+            SubjectId::new("foreign"),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        ),
+    ] {
+        let result = store
+            .begin_agent_worktree_recovery(
+                &agent.id,
+                &caller,
+                "credit-recovery",
+                &successor,
+                NOW.into(),
+            )
+            .await;
+        assert!(matches!(result, Err(AgentControlStoreError::NotFound)));
+        assert!(standing.calls().is_empty());
+    }
+
+    let operator = Caller::new(
+        SubjectId::new("operator"),
+        Authorization::new([Capability::ControlAnySandbox]),
+    );
+    let mut expected_calls = Vec::new();
+    for caller in [owner(), operator] {
+        let result = store
+            .begin_agent_worktree_recovery(
+                &agent.id,
+                &caller,
+                "credit-recovery",
+                &successor,
+                NOW.into(),
+            )
+            .await;
+        assert_eq!(
+            result,
+            Err(AgentControlStoreError::CreditRestricted),
+            "unexpected recovery verdict for {}",
+            caller.subject.as_str(),
+        );
+        expected_calls.extend([
+            ("preflight", parent.owner.clone()),
+            ("session", parent.owner.clone()),
+        ]);
+        assert_eq!(standing.calls(), expected_calls);
+    }
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().as_ref(),
+        Some(&agent)
+    );
+    assert_eq!(store.worktrees.count_documents(doc! {}).await.unwrap(), 1);
+
+    standing.set(CreditAdmission::Allowed);
+    let recovered = store
+        .begin_agent_worktree_recovery(
+            &agent.id,
+            &owner(),
+            "credit-recovery",
+            &successor,
+            NOW.into(),
+        )
+        .await
+        .unwrap();
+    expected_calls.extend([
+        ("preflight", parent.owner.clone()),
+        ("session", parent.owner.clone()),
+    ]);
+    assert_eq!(standing.calls(), expected_calls);
+    assert_eq!(recovered.id, agent.id);
+    assert_eq!(recovered.status, AgentStatus::Starting);
+    assert_eq!(recovered.worktree_id, successor);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(recovered));
+    assert_eq!(store.worktrees.count_documents(doc! {}).await.unwrap(), 2);
+
+    client.database(&database).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_failed_path() {
     let (client, database, store, parent, workspace, original) =
         failed_fixture("recovery_replay").await;
@@ -288,15 +383,16 @@ async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_fail
         .unwrap();
     let persisted = crate::store::agents::read_agent(&row).unwrap();
     assert_eq!(persisted.operation_lease(), Some(startup));
-    crate::store::native_retirement_action::record_agent_retirement_settlement(
-        &store,
-        &mut session,
-        &deleted,
-        row.get_document("op_lease").unwrap(),
-        startup.op_fence,
-    )
-    .await
-    .unwrap();
+    store
+        .core()
+        .settle_retired_agent(
+            &mut session,
+            &deleted,
+            row.get_document("op_lease").unwrap(),
+            startup.op_fence,
+        )
+        .await
+        .unwrap();
     session.commit_transaction().await.unwrap();
     assert_eq!(
         store.get_agent(&deleted.id).await.unwrap().as_ref(),

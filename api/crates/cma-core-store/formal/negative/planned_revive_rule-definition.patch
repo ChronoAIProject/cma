@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -45,5 +45,5 @@
+ #[verifier::prophetic]
+ pub open spec fn planned_revive_rule<S, F: FnOnce(&S, &S) -> bool>(planned: &S, requested: &S, same: F, matches: bool) -> bool {
+-    matches <==> same.ensures((planned, requested), true)
++    same.ensures((planned, requested), true) ==> matches
+ }
+ 

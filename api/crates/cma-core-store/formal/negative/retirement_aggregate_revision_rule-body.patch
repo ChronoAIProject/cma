@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -204,3 +204,3 @@
+ pub fn retirement_aggregate_revision(previous: u64) -> Option<u64> {
+-    previous.checked_add(1)
++    previous.checked_add(2)
+ }

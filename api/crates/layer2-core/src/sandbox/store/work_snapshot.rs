@@ -1,9 +1,12 @@
 //! Content equality for records whose authority expiry can advance independently.
 
-use cma_operation_runner::memory_write::{ordinary_renews, OrdinaryCustody};
+use cma_operation_runner::memory_write::{
+    compared_custody, compared_expiry, ComparedExpiry, OrdinaryCustody,
+};
 
 /// Read-only reconciliation accepts the exact committed content after renewal
 /// or expiry. It never authorizes another mutation or another effect dispatch.
+// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | derived Sandbox equality | Decided by cma_operation_runner::memory_write::compared_expiry. | sandbox::stored_selection_tests::a_stored_sandbox_may_differ_only_by_a_renewed_expiry
 pub fn sandbox_content_matches(
     actual: Option<&crate::sandbox::Sandbox>,
     expected: &crate::sandbox::Sandbox,
@@ -11,25 +14,22 @@ pub fn sandbox_content_matches(
     let Some(actual) = actual else {
         return false;
     };
-    if actual
-        .work
-        .lease
-        .iter()
-        .chain(expected.work.lease.iter())
-        .any(|lease| crate::seconds_from_rfc3339(&lease.expires_at).is_none())
-    {
+    let compared = compared_expiry(
+        actual.work.lease.as_ref().map(sandbox_custody),
+        expected.work.lease.as_ref().map(sandbox_custody),
+        readable_expiry,
+    );
+    if compared == ComparedExpiry::Unreadable {
         return false;
     }
     let mut expected = expected.clone();
-    if let (Some(old), Some(now)) = (&mut expected.work.lease, &actual.work.lease) {
-        if old.holder == now.holder && old.fence == now.fence && old.expires_at <= now.expires_at {
-            old.expires_at.clone_from(&now.expires_at);
-        }
+    if compared == ComparedExpiry::Stored {
+        expected.work.lease.clone_from(&actual.work.lease);
     }
     actual == &expected
 }
 
-// formal: blocked — Compare the legacy aggregate with derived equality after decoding UTC stamps and normalizing ordinary renewal. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | derived Workspace equality | Decided by cma_operation_runner::memory_write::compared_expiry and cma_operation_runner::memory_write::compared_custody. | sandbox::stored_selection_tests::a_stored_workspace_may_lack_the_numbered_lease
 pub fn workspace_content_matches(
     actual: Option<&crate::sandbox::Workspace>,
     expected: &crate::sandbox::Workspace,
@@ -37,31 +37,44 @@ pub fn workspace_content_matches(
     let Some(actual) = actual else {
         return false;
     };
-    if actual
-        .work
-        .lease
-        .iter()
-        .chain(expected.work.lease.iter())
-        .any(|lease| crate::seconds_from_rfc3339(&lease.expires_at).is_none())
-    {
+    let compared = compared_expiry(
+        actual.work.lease.as_ref().map(workspace_custody),
+        expected.work.lease.as_ref().map(workspace_custody),
+        readable_expiry,
+    );
+    if compared == ComparedExpiry::Unreadable {
         return false;
     }
     let mut expected = expected.clone();
     // A claimed Workspace can carry the numbered lease separately from its
     // persisted aggregate. Callers check numbered authority at the write.
-    if actual.operation_lease().is_none() {
-        expected.hydrate_operation_lease(None);
-    }
-    if let (Some(old), Some(now)) = (&mut expected.work.lease, &actual.work.lease) {
-        if ordinary_renews(ordinary_custody(old), ordinary_custody(now)) {
-            old.expires_at.clone_from(&now.expires_at);
-        }
+    let numbered = compared_custody(
+        actual.operation_lease(),
+        expected.operation_lease().cloned(),
+    );
+    expected.hydrate_operation_lease(numbered);
+    if compared == ComparedExpiry::Stored {
+        expected.work.lease.clone_from(&actual.work.lease);
     }
     actual == &expected
 }
 
-// formal: no decision — Borrow the three fields of the ordinary work lease.
-fn ordinary_custody(lease: &crate::sandbox::WorkspaceWorkLease) -> OrdinaryCustody<'_> {
+// formal: no decision — Ask the shared UTC parser.
+fn readable_expiry(stamp: &str) -> bool {
+    crate::seconds_from_rfc3339(stamp).is_some()
+}
+
+// formal: no decision — Borrow the three fields of the Sandbox work lease.
+fn sandbox_custody(lease: &crate::sandbox::SandboxWorkLease) -> OrdinaryCustody<'_> {
+    OrdinaryCustody {
+        holder: &lease.holder,
+        fence: lease.fence,
+        expiry: &lease.expires_at,
+    }
+}
+
+// formal: no decision — Borrow the three fields of the Workspace work lease.
+fn workspace_custody(lease: &crate::sandbox::WorkspaceWorkLease) -> OrdinaryCustody<'_> {
     OrdinaryCustody {
         holder: &lease.holder,
         fence: lease.fence,

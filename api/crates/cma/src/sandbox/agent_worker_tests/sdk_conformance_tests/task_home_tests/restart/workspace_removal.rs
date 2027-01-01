@@ -18,7 +18,7 @@ use layer3_adapter::{ContentChunk, SessionUpdate};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn owner_stop_publication_requires_exact_live_custody() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use mongodb::bson::{doc, serialize_to_bson, Document};
 
@@ -181,7 +181,7 @@ async fn exercise_workspace_removal(segmented: bool) {
     options.app_name = Some(name.clone());
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&name);
-    crate::store::MongoOperationStore::open_for_test(&client, database.name())
+    crate::store::open_operation_ledger(&client, database.name())
         .await
         .unwrap();
     let member = "workspace-removal-worker";

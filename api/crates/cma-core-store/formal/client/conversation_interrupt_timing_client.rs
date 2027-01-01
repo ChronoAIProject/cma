@@ -18,6 +18,17 @@ verus! {
         if write_conflict(code) { assert(code == Some(112i32)); }
     }
 
+    fn aborted_write(transient: bool, code: Option<i32>) {
+        let retryable_conflict = reports_aborted_write(true, Some(112));
+        let conflict_without_retry = reports_aborted_write(false, Some(112));
+        let retryable_timeout = reports_aborted_write(true, Some(50));
+        let retry_without_code = reports_aborted_write(true, None);
+        assert(retryable_conflict && !conflict_without_retry && !retryable_timeout && !retry_without_code); // checks report_aborted_write_rule with conversation_interrupt_timing_client::aborted_write in conversation_interrupt_timing::only_retryable_write_conflict_is_reported_as_aborted
+        if reports_aborted_write(transient, code) {
+            assert(transient && code == Some(112i32));
+        }
+    }
+
     fn emission(committed: bool, millis: u128) {
         let slow = record(true, 100);
         assert(slow == Record::Committed); // checks interrupt_record_rule with conversation_interrupt_timing_client::emission in conversation_interrupt_timing::fast_success_is_silent_and_failures_are_recorded

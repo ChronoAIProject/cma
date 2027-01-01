@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -141,3 +141,3 @@
+ pub fn never_issued(present: bool, count: Option<i64>) -> bool {
+-    !present || matches!(count, Some(0))
++    !present || !matches!(count, Some(1))
+ }

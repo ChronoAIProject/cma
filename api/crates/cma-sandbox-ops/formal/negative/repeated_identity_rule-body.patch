@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -298,7 +298,7 @@
+             return RepeatedIdentity::Different;
+         }
+         (RecordedText::Text(text), _) => Some(text),
+-        (RecordedText::Absent, first) => first,
++        (RecordedText::Absent, _) => None,
+     };
+     match (receipt, known) {
+         (RecordedText::Damaged, _) => RepeatedIdentity::Damaged,

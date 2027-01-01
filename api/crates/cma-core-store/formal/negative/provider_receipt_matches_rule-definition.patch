@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -162,3 +162,3 @@
+@@ -177,3 +177,3 @@
      ) -> bool {
 -        matches <==> match stored {
 +        matches ==> match stored {

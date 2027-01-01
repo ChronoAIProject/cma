@@ -8,8 +8,9 @@ use cma_core_store::retained_revive_agents::{
         PausedAgentLineage, SettlementLease, SettlementOperation, SettlementRequest,
     },
     try_retained_agents, verify_pause_profile_roster, RetainedAgentPublication,
-    RetainedAgentReadScope, RetainedReviveAgentReadError,
+    RetainedAgentReadScope,
 };
+use cma_core_store::sandbox_transactions::ApplyError;
 use layer2_core::{sandbox::store::SandboxStoreError, SandboxId, SubjectId};
 use mongodb::{
     bson::{doc, Document},
@@ -263,14 +264,12 @@ async fn retained_agent_scoped_reads_keep_query_order() {
     };
     assert!(matches!(
         try_retained_agents(&mut scope, &agents, filter.clone()).await,
-        Err(RetainedReviveAgentReadError::Domain(
-            SandboxStoreError::Corrupt(_)
-        )),
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(_))),
     ));
     scope.overflow = Some(doc! {"$and": [filter.clone(), doc! {"_id": {"$nin": ids}}]});
     assert!(matches!(
         retained_agents(&mut scope, &agents, filter).await,
-        Err(RetainedReviveAgentReadError::Domain(SandboxStoreError::Corrupt(message)))
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
             if message == "too many Agents for a retained Sandbox operation",
     ));
     assert!(scope.overflow.is_none());
@@ -383,9 +382,7 @@ async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
     for (sandbox, owner) in [("other", "owner"), ("sbx_lifecycle", "other")] {
         assert!(matches!(
             check(sandbox, owner, &own, vec![]).await,
-            Err(RetainedReviveAgentReadError::Domain(
-                SandboxStoreError::Corrupt(_)
-            ))
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
         ));
     }
     // The last page ends the search for the Agent that the profile still needs.
@@ -397,9 +394,7 @@ async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
             vec![page("agents", slots, vec![])],
         )
         .await,
-        Err(RetainedReviveAgentReadError::Domain(
-            SandboxStoreError::Conflict
-        ))
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
 }
 
@@ -440,7 +435,12 @@ fn retained_revive_source_authority_checks_original_binding() {
     ));
     assert_eq!(
         observed.into_inner(),
-        ["source identity", "authority identity", "source material", "connection"]
+        [
+            "source identity",
+            "authority identity",
+            "source material",
+            "connection"
+        ]
     );
     assert!(!allows_retained_revive_credential(
         ("sbx-foreign", "owner"),

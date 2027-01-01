@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -53,3 +53,3 @@
+                 Some(link) => {
+-                    link.operation == retirement.operation && link.fence == retirement.fence
++                    link.fence == retirement.fence
+                 }

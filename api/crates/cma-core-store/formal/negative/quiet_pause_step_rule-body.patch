@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -95,5 +95,5 @@
+         None => QuietPause::Check,
+         Some(true) => QuietPause::Accept,
+-        Some(false) => QuietPause::Refuse,
++        Some(false) => QuietPause::Accept,
+     }
+ }

@@ -1,0 +1,11 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -32,7 +32,7 @@
+     pub open spec fn launch_workspace_pin_rule(
+         saved: (u16, &str), expected_index: u16, current_id: &str, historical_id: &str, valid: bool,
+     ) -> bool {
+-        valid <==> (saved.0 == expected_index && (saved.1@ == current_id@ || saved.1@ == historical_id@))
++        saved.0 == expected_index ==> (valid <==> (saved.1@ == current_id@ || saved.1@ == historical_id@))
+     }
+
+     pub open spec fn launch_workspace_count_rule(

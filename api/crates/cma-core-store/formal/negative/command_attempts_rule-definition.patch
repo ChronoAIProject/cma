@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -41,5 +41,5 @@
+ 
+ pub open spec fn command_attempts_rule(origin: CommandOrigin, attempts: usize) -> bool {
+-    attempts == if origin is LostRevive { TRANSACTION_ATTEMPTS } else { 1usize }
++    attempts == if origin is Control { TRANSACTION_ATTEMPTS } else { 1usize }
+ }
+ 

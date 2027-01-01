@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -226,5 +226,5 @@
+ pub fn usable_part<T>(part: BatchPart<T>) -> Option<T> {
+     match part {
+-        BatchPart::Expected(value) => Some(value),
++        BatchPart::Expected(_) => None,
+         _ => None,
+     }

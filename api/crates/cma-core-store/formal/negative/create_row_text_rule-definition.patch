@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn create_row_text_rule(stored: Option<&str>, expected: &str, named: bool) -> bool {
+-    named <==> is_named(stored, expected)
++    named <==> stored is None || is_named(stored, expected)
+ }
+ 

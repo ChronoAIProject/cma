@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -104,3 +104,3 @@
+         CustodyCommit::Retry(_) if retry => CustodyCommitRoute::Retry,
+-        CustodyCommit::Unknown(error) => CustodyCommitRoute::ReadBack(error),
++        CustodyCommit::Unknown(error) => CustodyCommitRoute::Fail(error),
+         CustodyCommit::Retry(error) | CustodyCommit::Failed(error) => {

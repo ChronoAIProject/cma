@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -21,3 +21,3 @@
+ pub fn prompt_waits(claimed: bool, prompt: bool, owner_ready: Option<bool>) -> bool {
+-    claimed && prompt && matches!(owner_ready, Some(false))
++    claimed && prompt && !matches!(owner_ready, Some(true))
+ }

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -92,5 +92,5 @@
+         (Some(HomeDispatch::Accepted(_)), None) => false,
+         (Some(HomeDispatch::Observe), _) => true,
+-        (Some(HomeDispatch::First) | None, receipt) => receipt.is_some(),
++        (Some(HomeDispatch::First) | None, _) => true,
+     }
+ }

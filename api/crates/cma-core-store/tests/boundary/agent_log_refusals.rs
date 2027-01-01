@@ -25,6 +25,7 @@ macro_rules! refusals {
 refusals! {
     AccountDeletionInProgress = AccountDeletionInProgress;
     Budget = Budget(BudgetError::Unavailable);
+    CreditRestricted = CreditRestricted;
     AdmissionPaused = AdmissionPaused;
     SessionCapacityUnavailable = SessionCapacityUnavailable;
     TransactionCleanupCapacityExhausted = TransactionCleanupCapacityExhausted;

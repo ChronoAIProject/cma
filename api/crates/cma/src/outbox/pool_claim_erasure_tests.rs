@@ -7,6 +7,7 @@
 //! removes the settled debt. System prepared-refill leases and guards stay
 //! byte-identical throughout.
 
+use crate::store::outbox_debts::SettlementGateExt as _;
 use std::{collections::BTreeMap, sync::Arc};
 
 use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};
@@ -633,7 +634,7 @@ async fn successor_recovers_prepared_refills_only_after_creator_expiry() {
         }),
     };
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
-    let run = || async { pass(&deps, &view, &shutdown, false, true, &mut None).await };
+    let run = || pass(&deps, &view, &shutdown, false, true);
     // Old guards remain byte-identical while A is live, draining, malformed or incompatible.
     for change in [
         doc! {"draining": false},

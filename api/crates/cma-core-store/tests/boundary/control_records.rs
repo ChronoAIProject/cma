@@ -30,9 +30,7 @@ fn record_write_validates_before_encoding_the_same_row() {
     assert_eq!(document, Ok("command-a"));
 }
 
-#[test]
-fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
-    use cma_core_store::sandbox_control_storage::records::{document, read};
+pub(super) fn queued_pause() -> layer2_core::sandbox::control::SandboxControlRecord {
     use layer2_core::ids::SandboxCommandId;
     use layer2_core::resource_access::{
         ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationAudit,
@@ -41,8 +39,7 @@ fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
     use layer2_core::sandbox::{
         agent_io::AgentAuthorizationRevision,
         control::{
-            SandboxControl, SandboxControlEnvelope, SandboxControlError, SandboxControlRecord,
-            SandboxControlStatus,
+            SandboxControl, SandboxControlEnvelope, SandboxControlRecord, SandboxControlStatus,
         },
     };
     use layer2_core::{SandboxId, SubjectId};
@@ -57,7 +54,7 @@ fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
     let sandbox_id = SandboxId("sbx_a".into());
     let admitted = "2026-12-31T00:00:00Z";
     let deadline = "2026-12-31T00:05:00Z";
-    let mut record = SandboxControlRecord {
+    SandboxControlRecord {
         schema_version: 1,
         envelope: SandboxControlEnvelope {
             command_id: SandboxCommandId("scmd_a".into()),
@@ -97,8 +94,16 @@ fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
             }],
         },
         execution_audit: None,
-    };
+    }
+}
 
+#[test]
+fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
+    use cma_core_store::sandbox_control_storage::records::{document, read};
+    use layer2_core::sandbox::control::SandboxControlError;
+
+    let mut record = queued_pause();
+    let deadline = record.queue_deadline.clone();
     let stored = document(&record).unwrap();
     assert_eq!(stored.get_str("_id").unwrap(), "scmd_a");
     assert_eq!(stored.get_str("sandbox_id").unwrap(), "sbx_a");

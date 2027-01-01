@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        Some(None) => observed is Historical,
++        Some(None) => observed is Historical || observed is Missing,
+         Some(Some(operation)) => observed == QuotaOperation::Native(operation),

@@ -14,6 +14,8 @@ mod execution_erasure;
 mod execution_records;
 #[path = "boundary_cases/guild_launch.rs"]
 mod guild_launch;
+#[path = "boundary_cases/credit_interrupt.rs"]
+mod credit_interrupt;
 #[path = "boundary_cases/membership_reads.rs"]
 mod membership_reads;
 #[path = "boundary_cases/preflight.rs"]
@@ -31,10 +33,10 @@ mod share_mutation;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
 
-#[path = "boundary_cases/startup_credential.rs"]
-mod startup_credential;
 #[path = "boundary_cases/startup_authority.rs"]
 mod startup_authority;
+#[path = "boundary_cases/startup_credential.rs"]
+mod startup_credential;
 #[path = "boundary_cases/store_discovery.rs"]
 mod store_discovery;
 #[path = "boundary_cases/store_inventory.rs"]

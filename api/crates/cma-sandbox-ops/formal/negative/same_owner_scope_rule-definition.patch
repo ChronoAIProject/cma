@@ -1,0 +1,6 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -119,2 +119,3 @@
+     result == owner_scopes_equal(observed, expected)
++        || (result && forall|i: int| 0 <= i < 31 ==> #[trigger] observed@[i] == expected@[i])
+ }

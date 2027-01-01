@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "checkpoint_archive_purge::retirement_writes_preserve_damaged_checkpoint_rows"
+}

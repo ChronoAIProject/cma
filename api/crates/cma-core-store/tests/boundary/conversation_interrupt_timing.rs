@@ -56,6 +56,14 @@ fn only_write_conflict_counts_as_contention() {
 }
 
 #[test]
+fn only_retryable_write_conflict_is_reported_as_aborted() {
+    assert!(reports_aborted_write(true, Some(112)));
+    assert!(!reports_aborted_write(false, Some(112)));
+    assert!(!reports_aborted_write(true, Some(50)));
+    assert!(!reports_aborted_write(true, None));
+}
+
+#[test]
 fn fast_success_is_silent_and_failures_are_recorded() {
     assert_eq!(record(true, 99), Record::Skip);
     assert_eq!(record(true, 100), Record::Committed);

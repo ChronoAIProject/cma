@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn quota_historical_source(status: &str) -> bool {
+-    status == "failed"
++    status != "failed"
+ }

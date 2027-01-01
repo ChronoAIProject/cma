@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -552,3 +552,3 @@
+ pub fn receipt_points(start: i64, answer: i64, terminal: i64) -> [i64; 3] {
+-    [start, answer, terminal]
++    [start, terminal, answer]
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn fresh_grant_policy<T>(policy: Option<&T>) -> bool {
+-    policy.is_some()
++    true
+ }

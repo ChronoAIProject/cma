@@ -33,11 +33,13 @@ pub mod output;
 #[doc(hidden)]
 pub mod output_rules;
 mod persistence;
+mod planned_writes;
 mod planning;
 #[doc(hidden)]
 pub mod rules;
 pub use existing::{publish_captured, publish_existing, publish_prepared, Recorded};
 pub(super) use output::{stored_tool, supplied_tool};
+pub use planned_writes::queued;
 #[doc(hidden)]
 pub use planning::certify_turn;
 pub(super) use planning::{captured_turn, stored_admission};

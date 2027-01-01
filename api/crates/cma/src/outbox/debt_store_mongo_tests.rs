@@ -2,6 +2,8 @@
 
 #[path = "../store/outbox_debts/review_mongo_tests.rs"]
 mod review;
+use crate::store::outbox_debts::SettlementGateExt as _;
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
@@ -551,9 +553,7 @@ async fn guard_activation() {
     let origin = origin("sandbox-a", 7);
     let guard = fixture.guard(&origin, true).await;
     let mut session = fixture.tx().await;
-    let success = Op1SuccessAuthority {
-        prepared: prepared(),
-    };
+    let success = Op1SuccessAuthority::for_test(prepared());
     let rollback = Op1RollbackAuthority;
     assert!(matches!(
         fixture
@@ -863,9 +863,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
             doc! {"status": "active"},
         )
         .await;
-    let success = Op1SuccessAuthority {
-        prepared: prepared(),
-    };
+    let success = Op1SuccessAuthority::for_test(prepared());
     fixture
         .store
         .settle_guard(&mut session, &guard, &success)

@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -87,4 +87,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(recorded => ensures anchor_recorded_rule(matched, recorded)))]
+ pub fn anchor_is_recorded(matched: u64) -> bool {
+-    matched == 1
++    matched != 0
+ }

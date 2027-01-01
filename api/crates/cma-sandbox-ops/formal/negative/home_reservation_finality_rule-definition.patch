@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -22,7 +22,7 @@
+ }
+ pub open spec fn home_reservation_finality_rule(evidence_id: &str, valid: bool, claim: Option<bool>, extends: bool, result: bool) -> bool {
+     exists|fits: bool| #[trigger] crate::outbox_home_rules::home_evidence_id_size_rule(evidence_id, fits)
+-        && (result <==> (fits && valid && extends && claim != Some(false)))
++        && (result <== (fits && valid && extends && claim != Some(false)))
+ }
+ pub open spec fn home_target_finality_rule(
+     target: bool, evidence_id: &str, named: bool, debt_key: &str, shown: HomeProof<'_>, result: bool

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -52,5 +52,5 @@
+     match kind {
+         MajorOpKind::PauseSandbox => Some(AgentPublicationKind::PauseAdmission),
+-        MajorOpKind::UpdateSandboxImage => Some(AgentPublicationKind::UpdateAdmission),
++        MajorOpKind::UpdateSandboxImage => Some(AgentPublicationKind::PauseAdmission),
+         _ => None,
+     }

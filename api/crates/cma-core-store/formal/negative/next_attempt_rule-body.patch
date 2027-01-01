@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules.rs
++++ b/src/lifecycle_transaction/commit/rules.rs
+@@ -50,5 +50,5 @@
+             }),
+         },
+-        AttemptCause::Members if spent.refreshed < limit => AttemptNext::Run {
++        AttemptCause::Members if spent.refreshed <= limit => AttemptNext::Run {
+             spent: Attempts {
+                 contended: spent.contended,

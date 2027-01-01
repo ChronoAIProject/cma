@@ -15,6 +15,7 @@ use crate::store::{
     workspaces::read_workspace,
     worktrees::worktree_document,
 };
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
     AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus,
@@ -27,6 +28,12 @@ pub(in crate::store) mod replay;
 mod reuse;
 use parent::advance_parent_for_child;
 use reuse::reuse_profile_agent;
+
+pub(in crate::store) enum AgentAdmissionCredit<'a> {
+    Check(Option<&'a CreditPreflight>),
+    /// Roster pinned by the already admitted Sandbox Create operation.
+    PinnedCreate,
+}
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -43,6 +50,7 @@ pub(in crate::store) async fn apply(
         false,
         initiation,
         None,
+        AgentAdmissionCredit::Check(None),
         scope,
     )
     .await
@@ -55,6 +63,7 @@ pub(in crate::store) async fn apply_catalogue(
     catalogue: bool,
     initiation: Option<&layer2_core::trigger_domain::LaunchInitiation>,
     lifecycle_token: Option<&str>,
+    credit: AgentAdmissionCredit<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
@@ -174,6 +183,13 @@ pub(in crate::store) async fn apply_catalogue(
     }
     if !bootstrap && !sandbox.accepts_creation_admission() {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
+    }
+    if let AgentAdmissionCredit::Check(preflight) = credit {
+        store
+            .check_parent_credit(scope.session(), &sandbox, preflight)
+            .await
+            .map_err(ApplyError::Driver)?
+            .map_err(ApplyError::Domain)?;
     }
     // Before reuse too: reusing a profile Agent revives a Paused Sandbox, and
     // revival is refused under a platform stop (contract section 5.1).
@@ -429,7 +445,7 @@ pub(in crate::store) async fn apply_catalogue(
     })))
 }
 
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 
 pub(in crate::store) async fn startup_source(
     store: &MongoSandboxStore,
@@ -478,7 +494,7 @@ pub(in crate::store) async fn write_startup_legacy(
     logs: &[layer2_core::sandbox::AgentLogEntry; 2],
     fields: mongodb::bson::Document,
     filter: mongodb::bson::Document,
-) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, GuardedWriteError> {
+) -> Result<cma_core_store::guarded::TransitionOutcome, GuardedWriteError> {
     crate::store::agent_worker_transaction::segmented::write_startup_legacy(
         store,
         scope.session(),

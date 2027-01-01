@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -29,5 +29,5 @@
+ 
+ pub open spec fn quiet_participant_rule<T, R>(status: AgentStatus, activity: &AgentActivity<T, R>, accepted: bool) -> bool {
+-    accepted <==> (status is Ready || status is Paused) && quiet_activity_rule(activity, true)
++    accepted <==> (status is Ready || status is Starting) && quiet_activity_rule(activity, true)
+ }
+ 

@@ -1,9 +1,9 @@
 //! Qualify and persist the receiver acknowledgement for a retained Agent Stop.
 
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 #[cfg(test)]
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_core_store::sandbox_transactions::stop_receipt_rules::{

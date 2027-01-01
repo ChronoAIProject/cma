@@ -9,6 +9,14 @@ use crate::{
     },
 };
 use cma_auth::auth::keys::valid_provider_key_id;
+use cma_sandbox_ops::outbox_credential_reauthorization::{
+    qualify, QualificationFailure, Qualified, ReauthorizationPort, ReauthorizationReadError,
+};
+use cma_sandbox_ops::outbox_credential_rules::{
+    credential_gate, credential_merge_deferral, credential_receipt, ReauthorizationGate,
+    ReceiptDisposition,
+};
+use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 use layer2_core::{DerivedOpKey, SubjectId};
 use sha2::{Digest, Sha256};
 
@@ -23,33 +31,8 @@ use direct::{
 };
 pub(in crate::outbox) use direct::{issuer_failure, listing_failure};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialFailure {
-    Retry(AttemptError),
-    Permanent(AttemptError),
-    CustodyLost,
-}
-
-/// The evidence an issuer can supply that a managed credential is retired.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialSettlement {
-    /// The issuer serves exact retirement receipts for mints and keys.
-    Receipts,
-    /// The issuer serves only key creation, listing and deletion. The exact key
-    /// is deleted under the owner's grant, and settlement requires the owner's
-    /// complete active key listing to no longer contain it.
-    DirectRevocation,
-}
-
-impl CredentialSettlement {
-    pub(crate) fn from_receipts(enabled: bool) -> Self {
-        if enabled {
-            Self::Receipts
-        } else {
-            Self::DirectRevocation
-        }
-    }
-}
+pub(crate) use cma_sandbox_ops::outbox_credential_rules::CredentialFailure;
+pub(crate) use cma_sandbox_ops::outbox_late_mint_rules::CredentialSettlement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum ExactKeyDisposition {
@@ -142,20 +125,33 @@ pub(crate) async fn deliver_with_schedule(
     let hold = AttemptResult::Hold {
         error: AttemptError::ReauthorizationRequired,
     };
-    if row.reauthorization_parked && !effects.reauthorization_recovery {
-        return Ok(hold);
-    }
-    let gated = row.reauthorization_parked || row.reauthorization_admission.is_some();
-    let qualified = if gated && effects.reauthorization_recovery {
-        match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
-            reauthorization::Qualified::Readmit(admission) => {
-                return Ok(AttemptResult::Readmit { admission })
+    let qualified = match credential_gate(
+        row.reauthorization_parked,
+        row.reauthorization_admission.is_some(),
+        effects.reauthorization_recovery,
+    ) {
+        ReauthorizationGate::Hold => return Ok(hold),
+        ReauthorizationGate::Qualify => {
+            let port = DebtReauthorizationPort {
+                grants: effects.grants.as_ref(),
+                store,
+                row,
+            };
+            match qualify(&port, row.sealed_grant, row.reauthorization_admission).await {
+                Ok(Qualified::Readmit(admission)) => {
+                    return Ok(AttemptResult::Readmit { admission });
+                }
+                Ok(Qualified::Send(token)) => Some(token),
+                Ok(Qualified::Original) => None,
+                Err(QualificationFailure::ReauthorizationRequired) => {
+                    return Err(Retry(AttemptError::ReauthorizationRequired));
+                }
+                Err(QualificationFailure::Unavailable) => {
+                    return Err(Retry(AttemptError::Unavailable));
+                }
             }
-            reauthorization::Qualified::Send(token) => Some(token),
-            reauthorization::Qualified::Original => None,
         }
-    } else {
-        None
+        ReauthorizationGate::Original => None,
     };
     deliver_targets(
         effects,
@@ -238,10 +234,11 @@ async fn deliver_targets(
                 next_attempt_at_ms,
                 anchor_ms,
             }) => {
-                deferred = Some(match deferred {
-                    Some((due, existing)) => (due.max(next_attempt_at_ms), existing.or(anchor_ms)),
-                    None => (next_attempt_at_ms, anchor_ms),
-                });
+                deferred = Some(credential_merge_deferral(
+                    deferred,
+                    next_attempt_at_ms,
+                    anchor_ms,
+                ));
             }
             Err(Retry(AttemptError::ReauthorizationRequired))
                 if !effects.reauthorization_recovery =>
@@ -291,7 +288,46 @@ enum RetireOutcome {
     },
 }
 
-mod reauthorization;
+struct DebtReauthorizationPort<'a> {
+    grants: &'a dyn OwnerTokenSource,
+    store: &'a crate::store::outbox_debts::OutboxDebtStore,
+    row: &'a DebtCandidate,
+}
+
+#[async_trait::async_trait]
+impl ReauthorizationPort for DebtReauthorizationPort<'_> {
+    // formal: no decision — Read the Sandbox belonging to the same debt row.
+    async fn owner_sandbox(&self) -> Result<Option<Sandbox>, ReauthorizationReadError> {
+        self.store
+            .owner_sandbox(self.row)
+            .await
+            .map_err(|_| ReauthorizationReadError)
+    }
+
+    // formal: no decision — Read the original retirement token for the supplied Sandbox.
+    async fn retirement_token(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<SecretValue>, ReauthorizationReadError> {
+        self.grants
+            .retirement_token(sandbox)
+            .await
+            .map_err(|_| ReauthorizationReadError)
+    }
+
+    // formal: no decision — Project the exact authority associated with the observed Sandbox and token.
+    async fn retirement_authority(
+        &self,
+        sandbox: &Sandbox,
+        token: &SecretValue,
+    ) -> Result<Option<RetirementAuthorityVersion>, ReauthorizationReadError> {
+        self.grants
+            .retirement_authority_version(sandbox, token)
+            .await
+            .map(|observation| observation.map(|observation| observation.version))
+            .map_err(|_| ReauthorizationReadError)
+    }
+}
 
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialFailure> {
     layer3_adapter::provider_request_digest(&value)
@@ -434,17 +470,21 @@ impl CredentialRetirement<'_> {
                                 is_current,
                             )
                             .await?;
-                        if receipt.provider_identity != *provider_identity
-                            || receipt.owner != *owner
-                            || receipt.key_id != *provider_key_id
-                        {
-                            return Err(Permanent(AttemptError::AuthorityMismatch));
-                        }
-                        if receipt.disposition == ExactKeyDisposition::Pending {
-                            return Err(Retry(AttemptError::ProofUnavailable));
-                        }
-                        if !valid_provider_key_id(&receipt.receipt_id) || receipt.revision == 0 {
-                            return Err(Permanent(AttemptError::AuthorityMismatch));
+                        match credential_receipt(
+                            receipt.provider_identity == *provider_identity,
+                            receipt.owner == *owner,
+                            receipt.key_id == *provider_key_id,
+                            receipt.disposition == ExactKeyDisposition::Pending,
+                            valid_provider_key_id(&receipt.receipt_id),
+                            receipt.revision,
+                        ) {
+                            ReceiptDisposition::AuthorityMismatch => {
+                                return Err(Permanent(AttemptError::AuthorityMismatch))
+                            }
+                            ReceiptDisposition::ProofUnavailable => {
+                                return Err(Retry(AttemptError::ProofUnavailable))
+                            }
+                            ReceiptDisposition::Verified => (),
                         }
                         serde_json::to_vec(&receipt)
                             .map_err(|_| Permanent(AttemptError::InvalidPayload))?

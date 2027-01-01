@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -40,3 +40,3 @@
+             &&& effect is Accepted || due
+-            &&& plan.mode is FallbackOnly <==> fallback
++            &&& plan.mode is FallbackOnly ==> fallback
+             &&& plan.attempts as int == if effect is Accepted || fallback { attempts as int } else { attempts + 1 }

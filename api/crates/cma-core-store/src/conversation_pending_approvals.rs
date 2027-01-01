@@ -2,7 +2,19 @@
 
 use std::future::Future;
 
+use layer2_core::{
+    ids::AgentId,
+    sandbox::{store::SandboxStoreError, AgentLogEntry, PendingAgentApprovals},
+};
 use mongodb::{bson::Timestamp, Client, ClientSession};
+
+use crate::{
+    agent_log_reads::{
+        integrity::read_head, read_bounded, snapshot_session as log_snapshot, transaction_error,
+    },
+    agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
+    agent_log_storage::scan_telemetry::ScanCaller,
+};
 
 pub mod rules;
 
@@ -14,6 +26,76 @@ pub struct ApprovalHead {
     pub verified_prefix: bool,
     pub segmented: bool,
     pub last: u64,
+}
+
+/// Read the approvals that still wait for an answer, in a snapshot of their own.
+// formal: no decision — Open the snapshot and read in it.
+pub async fn waiting_approvals<A: Sync, P: ReadPort>(
+    logs: AgentLogs<'_, A, P>,
+    agent_id: &AgentId,
+    bounded_reads: bool,
+) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let mut session = log_snapshot(logs).await?;
+    pending_approvals(logs, agent_id, bounded_reads, &mut session, true).await
+}
+
+/// Read pending approvals in the caller's session. Set `standalone_snapshot` for a snapshot session outside a transaction.
+// formal: blocked — Read the proven end of a long log when it shows a reset, and otherwise the whole log. | MongoDB driver and Layer 2 approvals | Decided by rules::suffix and rules::projection in pending_with. A read never audits, quarantines or repairs a log. | conversation_pending_approvals::waiting_approvals_are_read_from_the_whole_log
+pub async fn pending_approvals<A: Sync, P: ReadPort>(
+    logs: AgentLogs<'_, A, P>,
+    agent_id: &AgentId,
+    bounded_reads: bool,
+    session: &mut ClientSession,
+    standalone_snapshot: bool,
+) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let (head, _) = read_head(logs, agent_id, session, None, standalone_snapshot)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)?;
+    let head = &head;
+    pending_with(
+        session,
+        ApprovalHead {
+            bounded_reads,
+            verified_prefix: head.prefix_proved,
+            segmented: head.segmented.is_some(),
+            last: head.last_seq,
+        },
+        |session, suffix| async move {
+            let (after, through) = (suffix.after, suffix.through);
+            let entries = read_bounded(
+                logs,
+                agent_id,
+                after,
+                through,
+                head,
+                &mut *session,
+                suffix.bytes,
+                standalone_snapshot,
+            )
+            .await?;
+            let pending = entries
+                .as_deref()
+                .and_then(PendingAgentApprovals::from_reset_suffix);
+            Ok((session, pending))
+        },
+        |session, through| async move {
+            let mut pending = PendingAgentApprovals::default();
+            let scan = logs.scan(
+                ScanCaller::PublicWindowPrefix,
+                (agent_id, through),
+                session,
+                (standalone_snapshot, false),
+                |entry| {
+                    head.validate_lineage(&entry)?;
+                    pending.observe(&entry);
+                    Ok(())
+                },
+            );
+            scan.await.map_err(transaction_error)?;
+            Ok(pending.into_entries())
+        },
+    )
+    .await
 }
 
 // formal: core — Run the bounded suffix read only when it can prove a reset, then preserve complete validation as fallback. | Supplied asynchronous reads | A suffix that proves no reset leaves the complete read. | conversation_pending_approvals::rules::projection

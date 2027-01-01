@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_publication/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_publication/rules_spec.rs
+@@ -5,3 +5,3 @@
+         PoolClaimObserved::Next(Some(row)) => step == PoolClaimStep::Check(row),
+-        PoolClaimObserved::Next(None) => step is Closed,
++        PoolClaimObserved::Next(None) => !(step is Pending),
+         PoolClaimObserved::Settled(settled) => step == (if settled { PoolClaimStep::<R>::ReadNext } else { PoolClaimStep::Pending }),

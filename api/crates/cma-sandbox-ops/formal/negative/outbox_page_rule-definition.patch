@@ -1,0 +1,11 @@
+--- a/src/outbox_claim_rules_spec.rs
++++ b/src/outbox_claim_rules_spec.rs
+@@ -7,7 +7,7 @@
+ pub open spec fn outbox_page_rule(shards: Seq<u16>, known: u16, limit: u16, result: OutboxPage) -> bool {
+     match result {
+         OutboxPage::UnknownShard => shard_is_unknown(shards, known),
+-        OutboxPage::TooLarge => !shard_is_unknown(shards, known) && limit > 32,
++        OutboxPage::TooLarge => limit > 32,
+         OutboxPage::Empty => !shard_is_unknown(shards, known) && limit <= 32 && (limit == 0 || shards.len() == 0),
+         OutboxPage::Read => !shard_is_unknown(shards, known) && 0 < limit <= 32 && shards.len() > 0,
+     }

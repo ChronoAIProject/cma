@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -216,3 +216,3 @@
+ pub fn debt_has_payable_targets(count: usize) -> bool {
+-    count != 0
++    count == 0
+ }

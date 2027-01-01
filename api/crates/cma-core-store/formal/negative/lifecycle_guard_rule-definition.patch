@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules_spec.rs
++++ b/src/lifecycle_transaction/commit/rules_spec.rs
+@@ -54,5 +54,5 @@
+     &&& says_ended(events, named) && operation ==> guard is Recovery
+     &&& says_ended(events, named) != operation ==> guard is Refuse
+-    &&& !says_ended(events, named) && !operation && transition ==> guard is Claim
++    &&& !says_ended(events, named) && !operation && transition ==> !(guard is Recovery)
+     &&& !says_ended(events, named) && !operation && !transition ==> guard is Revision
+ }

@@ -1,17 +1,26 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_legacy_proof::{agent_at, FixtureReads, LentStore},
+    played_server::{page, sent, take, Server},
     store_errors::every_store_error,
 };
 use cma_core_store::{
+    agent_log_codec::log_document,
     agent_log_segments::{
         conversation::{rules::*, *},
         incarnation,
+        read_observation::ReadPort as _,
         writer_plan::AppendCapacity,
         writer_reconcile::rules::Outcome,
         TransactionLogError, FORMAT,
     },
-    conversation_checkpoint_storage::{Publication, FIELD},
+    agent_log_storage::{
+        metadata::{hash_raw, history_identity},
+        LogIntegrity, INTEGRITY_FIELD,
+    },
+    checkpoint_replay_authority::checkpoint_lease_record,
+    conversation_checkpoint_storage::{FIELD, LEASE_FIELD},
+    notice_publication::{NoticePublication, NoticePublicationSink},
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -19,10 +28,15 @@ use layer2_core::{
     ids::AgentId,
     sandbox::{
         store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
-        Agent, AgentLogKind, AgentStatus, AgentUpdateOutcome, ExternalApprovalResolution,
+        Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentStatus, AgentUpdateOutcome,
+        ExternalApprovalResolution,
     },
 };
-use mongodb::bson::{doc, serialize_to_bson, Document};
+use mongodb::{
+    bson::{doc, serialize_to_bson, Document, RawDocumentBuf},
+    ClientSession,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Applied<T> = Result<T, TransactionLogError>;
 
@@ -38,55 +52,107 @@ pub(super) fn done<'a>(store: &'a LentStore, effect: &'static str) -> BoxFuture<
     })
 }
 
-pub(super) const REPLAY_FENCE: ReplayFence<LentStore> = ReplayFence {
-    require: |authority, actual, _, _, _| {
-        if authority.expected == actual {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
-    },
-    update: |store, _, _, update, _| {
-        let fence = doc! { "$inc": { "agent_message_replay_fence": 1_i64 } };
-        assert_eq!(update, fence);
-        done(store, "replay fence")
-    },
-};
-
-/// Every lent work only names itself, in the order in which it is asked for.
+/// Every lent step only names itself, in the order in which it is asked for.
 pub(super) fn work(store: &LentStore) -> ConversationWork<'_, LentStore, FixtureReads> {
     ConversationWork {
         store: store.logs(),
         retain_turn_timeout: |_, _| unreachable!("no fixture has a turn timeout"),
         sequence_interrupt: |_, _, _| None,
-        publish_unsegmented: |store, publication, _| {
-            store.effect(match (publication.conversation, &publication.checkpoint) {
-                (true, None) => "conversation",
-                (false, None) => "carried",
-                (false, Some(Publication::Live(_))) => "live",
-                (false, Some(Publication::Settlement(_))) => "settlement",
-                (true, Some(_)) => unreachable!("the ordinary writer installs no checkpoint"),
-            });
-            let mutation = publication.mutation;
-            Box::pin(async move {
-                Ok(ConversationReceipt {
-                    segmented: None,
-                    command_dispatch: None,
-                    agent: mutation.agent.clone(),
-                    logs: conversation_logs(mutation)?,
-                })
-            })
+        notice_publication: None,
+        fence_running_work: |store, _, _| Box::pin(async move { store.step("running work") }),
+        record_passed_output: |_, _, _, entries, fields| {
+            fields.insert("passed", entries.len() as i64);
         },
-        // This server answers no read, so a segmented log is never captured here.
-        segments: SegmentWork {
-            fence_and_validate: |_, _, _, _| unreachable!("no log is captured"),
-            validate_mutation: |_, _, _| unreachable!("no log is captured"),
-            bind_domain: |_, _, _, _, _, _| unreachable!("no log is captured"),
-            record_passed_output: |_, _, _, _, _| unreachable!("no log is captured"),
-            checkpoint_lease_record: |_, _| unreachable!("no log is captured"),
-            enqueue_suggestions: |_, _, _, _| unreachable!("no log is captured"),
-        },
+        enqueue_suggestions: |store, _, _, _| Box::pin(async move { store.step("suggestions") }),
     }
+}
+
+/// The lent steps of every publication on a log without segments.
+pub(super) const PUBLISHED: [&str; 5] = [
+    "running work",
+    "first message",
+    "budget",
+    "command",
+    "suggestions",
+];
+
+/// Take the sent commands and name the checkpoint that the new Agent row was written with.
+pub(super) fn installed(server: &Server) -> &'static str {
+    let commands = take(server);
+    let update = commands
+        .iter()
+        .find(|command| command.contains_key("update"));
+    let updates = update.unwrap().get_array("updates").unwrap();
+    let fields = updates[0].as_document().unwrap().get_document("u").unwrap();
+    let fields = fields.get_document("$set").unwrap();
+    assert!(fields.contains_key("agent_log_integrity_v1") && fields.contains_key("passed"));
+    match (fields.contains_key(LEASE_FIELD), fields.contains_key(FIELD)) {
+        (true, true) => "live",
+        (false, true) => "settlement",
+        (false, false) => "carried",
+        (true, false) => unreachable!("a lease is recorded with its checkpoint"),
+    }
+}
+
+#[tokio::test]
+async fn a_notice_uses_the_before_and_after_of_the_same_publication() {
+    struct Sink {
+        session: Document,
+        before: Agent,
+        calls: AtomicUsize,
+    }
+
+    impl NoticePublicationSink for Sink {
+        fn stage<'a>(
+            &'a self,
+            session: &'a mut ClientSession,
+            publication: NoticePublication<'a>,
+        ) -> BoxFuture<'a, mongodb::error::Result<()>> {
+            assert_eq!(session.id(), &self.session);
+            let NoticePublication::AgentLogs {
+                before,
+                after,
+                new_entries,
+            } = publication
+            else {
+                panic!("expected an Agent log notice");
+            };
+            assert_eq!(before.id, self.before.id);
+            assert_eq!(before.owner, self.before.owner);
+            assert_eq!(before.status, self.before.status);
+            assert_eq!(after.conversation.last_seq, 5);
+            assert_eq!(new_entries.len(), 1);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let (store, server) = LentStore::played(true).await;
+    let row = with_proof(row(4), &server);
+    let mut scope = Scope::with_row(&store, Some(row)).await;
+    let sink = Sink {
+        session: cma_core_store::agent_log_segments::capture::CaptureScope::session(&mut scope)
+            .id()
+            .clone(),
+        before: conversing(4),
+        calls: AtomicUsize::new(0),
+    };
+    let change = mutation(conversing(5), vec![turn_completed()]);
+    let mut work = work(&store);
+    work.notice_publication = Some(&sink);
+    let receipt = apply(
+        Source::Conversation,
+        &work,
+        &change,
+        None,
+        None,
+        None,
+        &mut scope,
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.logs.len(), 1);
+    assert_eq!(sink.calls.load(Ordering::Relaxed), 1);
 }
 
 /// The stored legacy row of an Agent in its third turn.
@@ -112,18 +178,86 @@ pub(super) fn conversing(last: u64) -> Agent {
     let mut agent = agent_at(last);
     agent.conversation.conversation_id = Some(CONVERSATION.into());
     agent.conversation.active_turn = Some(TURN);
+    agent.status = AgentStatus::Working;
     agent
 }
 
-/// Append these entries to the log of `next`, whose head is already after them.
-pub(super) fn mutation(next: Agent, agent_logs: Vec<AgentLogKind>) -> AgentConversationMutation {
+/// The log of an Agent in its third turn.
+pub(super) fn conversed(agent: &Agent) -> Vec<AgentLogEntry> {
+    let kind = |seq| match seq {
+        1 => AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+        2 => AgentLogKind::ConversationOpened {
+            conversation_id: CONVERSATION.into(),
+            runtime_generation: 4,
+        },
+        TURN => AgentLogKind::TurnStarted {
+            turn_sequence: TURN,
+            model: None,
+            origin_key: None,
+        },
+        4 => AgentLogKind::OwnerMessage {
+            content: "question".into(),
+        },
+        _ => AgentLogKind::AgentMessage {
+            content: "answer".into(),
+        },
+    };
+    let entry = |seq| AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq,
+        appended_at: NOW.into(),
+        kind: kind(seq),
+    };
+    (1..=agent.conversation.last_seq).map(entry).collect()
+}
+
+/// Add the proof of the whole log to this row, and let the server answer with the last row of the log.
+pub(super) fn with_proof(row: Document, server: &Server) -> Document {
+    let agent = FixtureReads::read_agent(&row).unwrap();
+    proved(&agent, row, server)
+}
+
+/// The same for an Agent that its row does not name completely.
+pub(super) fn proved(agent: &Agent, mut row: Document, server: &Server) -> Document {
+    let entries = conversed(agent);
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())
+        .collect();
+    let last = rows.last().unwrap();
+    let proof = LogIntegrity {
+        head_seq: agent.conversation.last_seq,
+        entry_count: agent.conversation.last_seq,
+        encoded_bytes: rows.iter().map(|row| row.as_bytes().len()).sum(),
+        head_hash: hash_raw(last.as_bytes()),
+        bound_agent_revision: agent.revision,
+        history_identity: history_identity(agent),
+        semantic: AgentLogCheckpoint::from_entries(agent, &entries).unwrap(),
+    };
+    assert!(proof.semantic.matches_agent(agent));
+    row.insert(INTEGRITY_FIELD, proof.to_document().unwrap());
+    let last = Document::try_from(last.as_ref()).unwrap();
+    server.lock().unwrap().find("agent_log", page(vec![last]));
+    row
+}
+
+/// Append these entries to the log of `next`, whose head is already after them. The Agent gets its next revision.
+pub(super) fn mutation(
+    mut next: Agent,
+    agent_logs: Vec<AgentLogKind>,
+) -> AgentConversationMutation {
+    let expected_agent_revision = next.revision;
+    next.revision += 1;
     AgentConversationMutation {
         settings_fence: None,
         command_claim: None,
         execution_fence: None,
         trigger_execution_fence: None,
         admission_guard: None,
-        expected_agent_revision: next.revision,
+        expected_agent_revision,
         expected_last_seq: next.conversation.last_seq - agent_logs.len() as u64,
         runtime_generation: 4,
         agent: next,
@@ -153,6 +287,10 @@ pub(super) fn checkpoint(agent: &Agent, update: &str) -> AgentMessageCheckpoint 
 
 pub(super) fn holding(mut row: Document, checkpoint: &AgentMessageCheckpoint) -> Document {
     row.insert(FIELD, serialize_to_bson(checkpoint).unwrap());
+    row.insert(
+        LEASE_FIELD,
+        checkpoint_lease_record(&row, &checkpoint.update_id),
+    );
     row
 }
 
@@ -356,8 +494,7 @@ async fn an_absent_agent_is_reported() {
     assert_eq!(answer(result), "absent");
     let next = checkpoint(&conversing(4), UPDATE);
     let id = &change.agent.id;
-    let read =
-        read_and_fence_checkpoint(store.logs(), &REPLAY_FENCE, id, None, &next, &mut scope).await;
+    let read = read_and_fence_checkpoint(store.logs(), id, None, &next, &mut scope).await;
     assert_eq!(answer(read), "absent");
     assert!(store.effects().is_empty());
 }
@@ -394,7 +531,10 @@ async fn only_the_owner_fences_a_checkpoint_writer() {
 #[tokio::test]
 async fn a_repeated_update_writes_its_replay_fence() {
     let store = LentStore::new(true).await;
-    let (current, changed) = (conversing(4), conversing(5));
+    // The caller may expect a later head of the same turn, and not another turn.
+    let (current, later_head) = (conversing(4), conversing(5));
+    let mut changed = conversing(4);
+    changed.conversation.active_turn = Some(TURN + 1);
     let stored = checkpoint(&current, UPDATE);
     let later = checkpoint(&current, "93111111-1111-4111-8111-111111111113");
     let mut scope = Scope::with_row(&store, Some(holding(row(4), &stored))).await;
@@ -410,16 +550,20 @@ async fn a_repeated_update_writes_its_replay_fence() {
             authority(&current),
             &stored,
             "stored",
-            &["replay fence"][..],
+            &["source", "replay fence"][..],
+        ),
+        (
+            authority(&later_head),
+            &stored,
+            "stored",
+            &["source", "replay fence"],
         ),
         (authority(&changed), &stored, "conflict", &[]),
         (authority(&current), &later, "stored", &[]),
         (None, &stored, "stored", &[]),
     ] {
         let id = &current.id;
-        let read =
-            read_and_fence_checkpoint(store.logs(), &REPLAY_FENCE, id, authority, next, &mut scope)
-                .await;
+        let read = read_and_fence_checkpoint(store.logs(), id, authority, next, &mut scope).await;
         if let Ok((_, agent, checkpoint)) = &read {
             assert_eq!(agent, &current);
             assert_eq!(checkpoint.as_ref(), Some(&stored));
@@ -431,7 +575,7 @@ async fn a_repeated_update_writes_its_replay_fence() {
 
 #[tokio::test]
 async fn a_publication_goes_to_the_writer_of_its_format() {
-    let store = LentStore::new(true).await;
+    let (store, server) = LentStore::played(true).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
     let next = checkpoint(&change.agent, UPDATE);
     let approval = AgentLogKind::ExternalApprovalResolved {
@@ -447,42 +591,21 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
     let segmented = in_segments(row(4));
     use Source::{Checkpoint, Conversation, StaleTurn, TurnPolicy};
     let carried = Some(&next);
-    for (source, row, change, checkpoint, expected, effects) in [
-        (
-            Conversation,
-            row(4),
-            &change,
-            None,
-            "stored",
-            &["conversation"][..],
-        ),
-        (Checkpoint, row(4), &change, carried, "stored", &["carried"]),
-        (
-            StaleTurn,
-            row(4),
-            &change,
-            carried,
-            "stored",
-            &["settlement"],
-        ),
-        (
-            TurnPolicy,
-            row(4),
-            &change,
-            carried,
-            "stored",
-            &["settlement"],
-        ),
+    for (source, row, change, checkpoint, expected, writes) in [
+        (Conversation, row(4), &change, None, "stored", "carried"),
+        (Checkpoint, row(4), &change, carried, "stored", "carried"),
+        (StaleTurn, row(4), &change, carried, "stored", "settlement"),
+        (TurnPolicy, row(4), &change, carried, "stored", "settlement"),
         // A settlement installs its own checkpoint and cannot do without it.
-        (StaleTurn, row(4), &change, None, "conflict", &[]),
-        // Only a checkpoint is stored during a restart.
+        (StaleTurn, row(4), &change, None, "conflict", "unasked"),
+        // Only a checkpoint is considered during a restart. This one has an entry, and that needs a live Agent.
         (
             Conversation,
             restarting.clone(),
             &change,
             None,
             "conflict",
-            &[],
+            "unasked",
         ),
         (
             StaleTurn,
@@ -490,29 +613,24 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
             &change,
             carried,
             "conflict",
-            &[],
+            "unasked",
         ),
         (
-            Checkpoint,
-            restarting,
-            &change,
-            carried,
-            "stored",
-            &["carried"],
+            Checkpoint, restarting, &change, carried, "conflict", "fenced",
         ),
         // Only the turn policy resolves an external approval.
-        (Conversation, row(4), &approved, None, "conflict", &[]),
-        (StaleTurn, row(4), &approved, carried, "conflict", &[]),
+        (Conversation, row(4), &approved, None, "conflict", "unasked"),
+        (StaleTurn, row(4), &approved, carried, "conflict", "unasked"),
         (
             TurnPolicy,
             row(4),
             &approved,
             carried,
             "stored",
-            &["settlement"],
+            "settlement",
         ),
-        // A segmented log never reaches the writer without segments.
-        (Conversation, segmented, &change, None, "driver", &[]),
+        // A segmented log never reaches the writer without segments. Here its first segment is missing.
+        (Conversation, segmented, &change, None, "refused", "unasked"),
         // A row without a format is no legacy row.
         (
             Conversation,
@@ -520,9 +638,17 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
             &change,
             None,
             "refused",
-            &[],
+            "unasked",
         ),
     ] {
+        let segmented = row.contains_key("agent_log_format");
+        let legacy = row.contains_key("turn") && !segmented;
+        server.lock().unwrap().finds.clear();
+        let row = if legacy {
+            with_proof(row, &server)
+        } else {
+            row
+        };
         let mut scope = Scope::with_row(&store, Some(row)).await;
         let result = apply(
             source,
@@ -535,12 +661,30 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
         )
         .await;
         assert_eq!(answer(result), expected);
-        assert_eq!(store.effects(), effects);
+        let effects = store.effects();
+        let asked = match effects.as_slice() {
+            [] => "unasked",
+            [fence, first] => {
+                assert_eq!([fence, first], [&PUBLISHED[0], &PUBLISHED[1]]);
+                "fenced"
+            }
+            effects => {
+                assert_eq!(effects, PUBLISHED);
+                installed(&server)
+            }
+        };
+        assert_eq!(asked, writes);
+        let steps = sent(&server);
+        if segmented {
+            assert!(!steps.is_empty());
+            assert!(steps.iter().all(|step| step != "find agent_log"));
+        }
     }
 
     // The live recorder lends the row that it read, and the scope has none.
     let mut scope = Scope::without_row(&store).await;
-    let mut lent = row(4);
+    server.lock().unwrap().finds.clear();
+    let mut lent = with_proof(row(4), &server);
     let source = Source::Live(&mut lent);
     let result = apply(
         source,
@@ -555,6 +699,7 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
     let receipt = result.ok().unwrap();
     assert_eq!(receipt.agent, change.agent);
     assert_eq!(receipt.logs, conversation_logs(&change).unwrap());
-    assert_eq!(store.effects(), ["live"]);
+    assert_eq!(store.effects(), PUBLISHED);
+    assert_eq!(installed(&server), "live");
     assert!(lent.is_empty());
 }

@@ -1,0 +1,348 @@
+[package]
+name = "cma-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-types.workspace = true
+mongodb.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own notification audience, visibility, read state, presentation, and delivery decisions."
+items = [
+    "inbox::NoticeCommitOrder", "inbox::NoticeCommitOrder::id",
+    "inbox::NoticeCommitOrder::seconds", "inbox::NoticeCommitOrder::increment", "inbox::plan_commit_order", "inbox::falls_after",
+    "inbox::plan_commit_checkpoint", "inbox::plan_commit_stream_start", "inbox::CommitStreamStart",
+    "inbox::CommitStreamStart::From", "inbox::CommitStreamStart::Resume",
+    "store::commit_order::NotificationCommitOrder", "store::commit_order::NotificationCommitOrder::new",
+    "store::commit_order::NotificationCommitOrder::prepare", "store::commit_order::NotificationCommitOrder::index_batch",
+    "inbox::InboxSubject", "inbox::InboxSubject::subject", "inbox::InboxSubject::class",
+    "inbox::InboxItem", "inbox::InboxItem::id", "inbox::InboxItem::position", "inbox::InboxItem::visibility",
+    "inbox::InboxSelection", "inbox::InboxSelection::subject", "inbox::InboxSelection::broadcast_since",
+    "inbox::InboxSelection::now", "inbox::InboxSelection::before",
+    "inbox::plan_inbox_subject", "inbox::plan_inbox_selection", "inbox::plan_inbox_item",
+    "inbox::InboxPositions", "inbox::InboxPositions::administrator", "inbox::InboxPositions::personal",
+    "inbox::InboxSnapshot", "inbox::InboxSnapshot::subject", "inbox::InboxSnapshot::positions",
+    "inbox::PersonalAllocation", "inbox::PersonalAllocation::subject", "inbox::PersonalAllocation::key",
+    "inbox::PersonalAllocation::field", "inbox::PersonalAllocation::increment",
+    "inbox::plan_inbox_read_all", "inbox::plan_inbox_page_snapshot",
+    "inbox::InboxReadStream", "inbox::InboxReadStream::through_field",
+    "inbox::InboxReadStream::sparse_field", "inbox::InboxReadStream::through",
+    "inbox::InboxReadAllWrite", "inbox::InboxReadAllWrite::subject", "inbox::InboxReadAllWrite::streams",
+    "inbox::plan_inbox_read_all_write", "inbox::observed_inbox_position",
+    "inbox::inbox_token_length_allowed", "inbox::automatic_inbox_id_allowed",
+    "inbox::PageTokenFields", "inbox::PageTokenFields::subject", "inbox::PageTokenFields::administrator",
+    "inbox::PageTokenFields::personal", "inbox::PageTokenFields::before", "inbox::plan_page_token_fields",
+    "inbox::plan_personal_allocation", "inbox::assigned_personal_number",
+    "inbox::plan_inbox_read_through", "inbox::inbox_unread",
+    "store::InboxAuthority", "store::InboxAuthority::standing", "store::InboxAuthority::automatic_copy",
+    "store::MongoInbox", "store::MongoInbox::new", "store::MongoInbox::list",
+    "store::MongoInbox::open", "store::MongoInbox::mark_read",
+    "store::MongoInbox::mark_all_read", "store::MongoInbox::present",
+    "store::inbox::InboxEntry", "store::inbox::InboxEntry::id", "store::inbox::InboxEntry::text",
+    "store::inbox::InboxEntry::read", "store::inbox::InboxEntry::link",
+    "store::inbox::InboxPage", "store::inbox::InboxPage::items", "store::inbox::InboxPage::unread_count",
+    "store::inbox::InboxPage::watermark", "store::inbox::InboxPage::next",
+    "rules",
+    "rules::NotificationSchema", "rules::NotificationSchema::items", "rules::NotificationSchema::commands",
+    "rules::NotificationSchema::expiry", "rules::NotificationSchema::expire_after_seconds",
+    "rules::NotificationSchema::inbox", "rules::NotificationSchema::sender",
+    "rules::NotificationSchema::actor", "rules::NotificationSchema::recipient",
+    "rules::notification_schema",
+    "rules::notification_schema_requirement",
+    "rules::NOTIFICATION_ITEMS",
+    "rules::NOTIFICATION_COMMANDS",
+    "rules::NOTIFICATION_USER_STATE",
+    "rules::NOTIFICATION_RECEIPTS",
+    "rules::NotificationStateSchema", "rules::NotificationStateSchema::read_state",
+    "rules::NotificationStateSchema::receipts", "rules::NotificationStateSchema::receipt_identity",
+    "rules::NotificationStateSchema::sparse_read_marks",
+    "rules::NotificationStateSchema::receipt_identity_unique", "rules::notification_state_schema",
+    "rules::Audience", "rules::Audience::Direct", "rules::Audience::Broadcast",
+    "rules::audience_storage_fields",
+    "rules::Registration", "rules::Registration::subject", "rules::Registration::first_seen_at",
+    "rules::Visibility", "rules::Visibility::audience", "rules::Visibility::withdrawn",
+    "rules::Visibility::expires_at",
+    "rules::audience_includes", "rules::visible", "rules::is_unread", "rules::advance_read_through",
+    "rules::InboxWatermark", "rules::InboxWatermark::subject", "rules::InboxWatermark::position",
+    "rules::CredentialClass", "rules::CredentialClass::PersonBrowser", "rules::CredentialClass::Key",
+    "rules::PresentationTimes", "rules::PresentationTimes::browser", "rules::PresentationTimes::key",
+    "rules::Presentation", "rules::Presentation::Missing", "rules::Presentation::Retain",
+    "rules::Presentation::Record", "rules::plan_presentation",
+    "rules::retained_item_audience", "rules::presentation_registration", "rules::AdminPresentationWrite",
+    "rules::AdminPresentationWrite::recipient", "rules::AdminPresentationWrite::cause",
+    "rules::AdminPresentationWrite::channel", "rules::AdminPresentationWrite::credential_class",
+    "rules::AdminPresentationWrite::fence_field", "rules::AdminPresentationWrite::fence_withdrawn",
+    "rules::AdminPresentationWrite::receipt_upsert", "rules::AdminPresentationWrite::receipt_return_after",
+    "rules::AdminPresentationWrite::first_at_millis", "rules::AdminPresentationWrite::expires_at_millis",
+    "rules::plan_admin_presentation_write",
+    "rules::AudienceCount", "rules::AudienceCount::audience", "rules::AudienceCount::recipients",
+    "rules::ConfirmedPreview", "rules::ConfirmedPreview::administrator", "rules::ConfirmedPreview::count",
+    "rules::ConfirmedPreview::expires_at", "rules::AdminSend", "rules::AdminSend::Forbidden",
+    "rules::AdminSend::Reconfirm", "rules::AdminSend::NoRecipients", "rules::AdminSend::Insert",
+    "rules::AdminTarget", "rules::AdminTarget::Direct", "rules::AdminTarget::Broadcast",
+    "rules::preview_audience", "rules::MAX_ITEMS_PER_AUDIENCE", "rules::has_send_capacity",
+    "rules::SendCapacityScan", "rules::SendCapacityScan::kind", "rules::SendCapacityScan::recipient",
+    "rules::SendCapacityScan::expires_after_millis", "rules::SendCapacityScan::withdrawn",
+    "rules::SendCapacityScan::limit", "rules::send_capacity_scan",
+    "rules::valid_direct_subject", "rules::valid_send_key", "rules::valid_message_text", "rules::expiry_millis",
+    "rules::CommandOperation", "rules::CommandOperation::Send", "rules::CommandOperation::Withdraw",
+    "rules::CommandIdentity", "rules::CommandIdentity::actor", "rules::CommandIdentity::operation",
+    "rules::CommandIdentity::key", "rules::CommandRecord", "rules::CommandRecord::identity",
+    "rules::CommandRecord::payload", "rules::CommandRecord::item_id", "rules::CommandRecord::expires_at",
+    "rules::preview_key_fields", "rules::send_key_fields", "rules::withdraw_key_fields",
+    "rules::retained_send",
+    "rules::CommandReplay", "rules::CommandReplay::Fresh", "rules::CommandReplay::Original",
+    "rules::CommandReplay::Conflict", "rules::resolve_command_replay",
+    "rules::plan_admin_send", "rules::evaluate_preview_recount", "rules::CommittedEvent", "rules::CommittedEvent::AgentApprovalWaiting",
+    "rules::CommittedEvent::AgentAnswerWaiting", "rules::CommittedEvent::AgentTurnFinished",
+    "rules::CommittedEvent::AgentTurnFailed", "rules::CommittedEvent::SandboxFailed",
+    "rules::EventDelivery", "rules::EventDelivery::recipient", "rules::EventDelivery::event",
+    "rules::project_committed_event",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preview, send, withdraw and acknowledge administrator notifications through owned, fenced MongoDB transactions."
+items = [
+    "service", "service::AdminAudience", "service::AdminAudience::Direct", "service::AdminAudience::Broadcast",
+    "service::AdminAudience::target", "service::AdminAudience::at",
+    "service::AdminAudience::wire_parts", "service::AdminAudience::from_wire_parts",
+    "service::AdminAudience::is_valid", "service::valid_admin_message",
+    "service::NotificationLink", "service::NotificationLink::Sandbox", "service::NotificationLink::Agent",
+    "service::NotificationLink::PlatformSettings",
+    "service::NotificationLink::Usage", "service::NotificationLink::to_wire", "service::NotificationLink::from_wire",
+    "service::NotificationLinkWire", "service::NotificationLinkWire::Sandbox", "service::NotificationLinkWire::Agent",
+    "service::NotificationLinkWire::PlatformSettings", "service::NotificationLinkWire::Usage",
+    "service::AdminMessage", "service::AdminMessage::target",
+    "service::AdminMessage::text", "service::AdminMessage::link", "service::AdminPreview",
+    "service::AdminPreview::id", "service::AdminPreview::recipients", "service::AdminPreview::expires_at",
+    "service::AdminPreviewPlan", "service::AdminPreviewPlan::target", "service::AdminPreviewPlan::audience",
+    "service::AdminPreviewPlan::cutoff", "service::AdminPreviewPlan::expires_at_millis",
+    "service::AdminPreviewPublication", "service::AdminPreviewPublication::reply",
+    "service::AdminPreviewPublication::stored_recipients", "service::AdminPreviewPublication::expires_at_millis",
+    "service::plan_admin_preview", "service::admin_preview_publication", "service::committed_admin_preview",
+    "service::StoredAdminPreview", "service::StoredAdminPreview::id",
+    "service::StoredAdminPreview::administrator", "service::StoredAdminPreview::target",
+    "service::StoredAdminPreview::cutoff", "service::StoredAdminPreview::recipients",
+    "service::StoredAdminPreview::expires_at_millis", "service::confirm_retained_admin_preview",
+    "service::ConfirmedPreviewRecount", "service::ConfirmedPreviewRecount::audience",
+    "service::ConfirmedPreviewRecount::fence_recipient", "service::plan_confirmed_preview_recount",
+    "service::SendError", "service::SendError::Forbidden", "service::SendError::Invalid",
+    "service::SendError::Reconfirm", "service::SendError::NoRecipients", "service::SendError::Conflict",
+    "service::SendError::Capacity", "service::SendError::Unavailable", "service::SendError::Corrupt",
+    "service::AdminPublicationInput", "service::AdminPublicationInput::item_id",
+    "service::AdminPublicationInput::position", "service::AdminPublicationInput::actor",
+    "service::AdminPublicationInput::key", "service::AdminPublicationInput::audience",
+    "service::AdminPublicationInput::text", "service::AdminPublicationInput::link",
+    "service::AdminPublicationInput::payload", "service::AdminPublicationInput::created_at_millis",
+    "service::AdminPublication", "service::AdminPublication::input", "service::AdminPublication::recipient",
+    "service::AdminPublication::item_expires_at_millis", "service::AdminPublication::command_expires_at_millis",
+    "service::plan_admin_publication", "service::confirm_admin_send",
+    "service::RetainedAdminSend", "service::RetainedAdminSend::actor", "service::RetainedAdminSend::key",
+    "service::RetainedAdminSend::payload", "service::RetainedAdminSend::item_id",
+    "service::RetainedAdminSend::recipient", "service::RetainedAdminSend::recorded_at_millis",
+    "service::RetainedAdminSend::expires_at_millis", "service::confirm_admin_preview_write",
+    "service::plan_authorized_admin_preview", "service::authorize_admin_send",
+    "service::confirmed_send_audience", "service::admit_send_capacity", "service::send_audit_deadline",
+    "service::observe_send_commit",
+    "service::StoreFailure", "service::StoreFailure::Domain", "service::StoreFailure::Driver",
+    "service::send_error", "service::admin_send_replay", "service::assigned_position",
+    "service::NotificationPositionAllocation", "service::NotificationPositionAllocation::row_id",
+    "service::NotificationPositionAllocation::position_field", "service::NotificationPositionAllocation::increment",
+    "service::NotificationPositionAllocation::upsert", "service::NotificationPositionAllocation::return_post_image",
+    "service::plan_notification_position",
+    "service::RecipientStanding", "service::RecipientStanding::Clear", "service::RecipientStanding::Erasing",
+    "service::notification_write_admission",
+    "service::SendObservation", "service::SendObservation::Committed",
+    "service::SendObservation::ConfirmedRetry", "service::SendObservation::UnknownCommit",
+    "service::SendObservation::FailedCommit", "service::SendObservation::DomainRefusal",
+    "service::SendObservation::FailedBody", "service::SendContinuation",
+    "service::SendContinuation::Complete", "service::SendContinuation::Retry",
+    "service::SendContinuation::Refused", "service::send_continuation",
+    "service::committed_presentation", "service::presentation_item_id",
+    "service::AdminWithdrawal", "service::AdminWithdrawal::actor", "service::AdminWithdrawal::key",
+    "service::AdminWithdrawal::item", "service::AdminWithdrawal::now_millis",
+    "service::plan_admin_withdrawal", "service::admin_withdrawal_replay",
+    "service::RetainedWithdrawal", "service::RetainedWithdrawal::kind",
+    "service::RetainedWithdrawal::actor", "service::RetainedWithdrawal::key",
+    "service::RetainedWithdrawal::payload", "service::RetainedWithdrawal::item",
+    "service::RetainedWithdrawal::expires_at_millis", "service::RetainedWithdrawalItem",
+    "service::RetainedWithdrawalItem::id", "service::RetainedWithdrawalItem::expires_at_millis",
+    "service::RetainedWithdrawalItem::withdrawn", "service::WithdrawalWrite",
+    "service::WithdrawalWrite::request", "service::WithdrawalWrite::item",
+    "service::WithdrawalWrite::mark_withdrawn", "service::WithdrawalWrite::replay_expires_at_millis",
+    "service::plan_withdrawal_write", "service::confirmed_withdrawal", "service::committed_withdrawal",
+    "service::plan_presentation_completion",
+    "service::PresentationCompletion", "service::PresentationCompletion::Commit",
+    "service::PresentationCompletion::Abort",
+    "service::plan_presentation_receipt", "service::PresentationReceipt",
+    "service::PresentationReceipt::Retain", "service::PresentationReceipt::Claim",
+    "service::presentation_claim", "service::retained_presentation_time",
+    "store", "store::AdminAuthority", "store::AdminAuthority::fence", "store::AdminAuthority::count",
+    "store::AdminAuthority::registration",
+    "store::MongoNotifications", "store::MongoNotifications::new", "store::MongoNotifications::preview_admin",
+    "store::MongoNotifications::send_admin", "store::MongoNotifications::withdraw_admin",
+    "store::MongoNotifications::present_admin_item",
+    "store::notification_indexes",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select authorized automatic notifications and stage the durable record in the cause's transaction."
+items = [
+    "triggers",
+    "store::AutomaticNotifications",
+    "store::AutomaticNotifications::new",
+    "store::AutomaticNotifications::stage_automatic_notice",
+    "triggers::PauseOrigin",
+    "triggers::PauseOrigin::Inactivity",
+    "triggers::PauseOrigin::Credit",
+    "triggers::PauseOrigin::Manual",
+    "triggers::PauseOrigin::Other",
+    "triggers::RetainedRuntime",
+    "triggers::RetainedRuntime::Running",
+    "triggers::RetainedRuntime::Paused",
+    "triggers::RetainedRuntime::Unavailable",
+    "triggers::DeletionPolicy",
+    "triggers::DeletionPolicy::Off",
+    "triggers::DeletionPolicy::On",
+    "triggers::ReminderNumber",
+    "triggers::ReminderNumber::First",
+    "triggers::ReminderNumber::Second",
+    "triggers::AutomaticTrigger",
+    "triggers::AutomaticTrigger::SandboxPaused",
+    "triggers::AutomaticTrigger::PauseReminder",
+    "triggers::AutomaticTrigger::AgentApproval",
+    "triggers::AutomaticTrigger::RuntimeUpdateFinished",
+    "triggers::AutomaticTrigger::RuntimeUpdateFailed",
+    "triggers::AutomaticTrigger::CreditUsedUp",
+    "triggers::AutomaticCause",
+    "triggers::AutomaticCause::Pause",
+    "triggers::AutomaticCause::Reminder",
+    "triggers::AutomaticCause::Approval",
+    "triggers::AutomaticCause::RuntimeUpdate",
+    "triggers::AutomaticCause::ExhaustedCredit",
+    "triggers::AutomaticDestination",
+    "triggers::AutomaticDestination::Sandbox",
+    "triggers::AutomaticDestination::Agent",
+    "triggers::AutomaticDestination::Usage",
+    "triggers::AutomaticCopy",
+    "triggers::AutomaticCopy::SandboxPaused",
+    "triggers::AutomaticCopy::FirstReminder",
+    "triggers::AutomaticCopy::FirstReminderWithDeletion",
+    "triggers::AutomaticCopy::SecondReminder",
+    "triggers::AutomaticCopy::SecondReminderWithDeletion",
+    "triggers::AutomaticCopy::AgentApprovalNeeded",
+    "triggers::AutomaticCopy::RuntimeUpdateFinished",
+    "triggers::AutomaticCopy::RuntimeUpdateFailedRunning",
+    "triggers::AutomaticCopy::RuntimeUpdateFailedPaused",
+    "triggers::AutomaticCopy::CreditUsedUp",
+    "triggers::AutomaticKind",
+    "triggers::AutomaticKind::SandboxPaused",
+    "triggers::AutomaticKind::FirstReminder",
+    "triggers::AutomaticKind::SecondReminder",
+    "triggers::AutomaticKind::AgentApprovalNeeded",
+    "triggers::AutomaticKind::RuntimeUpdateFinished",
+    "triggers::AutomaticKind::RuntimeUpdateFailed",
+    "triggers::AutomaticKind::CreditUsedUp",
+    "triggers::AutomaticAction",
+    "triggers::AutomaticAction::Resume",
+    "triggers::AutomaticAction::ReviewApproval",
+    "triggers::AutomaticAction::OpenUpdatedSandbox",
+    "triggers::AutomaticAction::ReviewFailedUpdate",
+    "triggers::AutomaticAction::AddCredit",
+    "triggers::AutomaticNotice",
+    "triggers::AutomaticNotice::cause",
+    "triggers::AutomaticNotice::destination",
+    "triggers::AutomaticNotice::kind",
+    "triggers::AutomaticNotice::action",
+    "triggers::plan_automatic_notice",
+    "triggers::AvailableAction",
+    "triggers::AvailableAction::subject",
+    "triggers::AvailableAction::cause",
+    "triggers::AvailableAction::action",
+    "triggers::credit_notice_identities_valid",
+    "triggers::prepare_automatic_notice",
+    "triggers::CauseIdentity",
+    "triggers::CauseIdentity::Sequence",
+    "triggers::CauseIdentity::Id",
+    "triggers::CauseIdentity::BillingEpisode",
+    "triggers::AutomaticKey",
+    "triggers::AutomaticKey::kind",
+    "triggers::AutomaticKey::object",
+    "triggers::AutomaticKey::cause",
+    "triggers::AutomaticUpsert",
+    "triggers::AutomaticUpsert::key",
+    "triggers::AutomaticUpsert::recipient",
+    "triggers::AutomaticUpsert::upsert",
+    "triggers::AutomaticUpsert::insert_only",
+    "triggers::plan_automatic_upsert",
+    "triggers::MissingCreditNoticePlan",
+    "triggers::plan_automatic_stage",
+    "triggers::plan_automatic_copy",
+    "triggers::AutomaticCopySource", "triggers::AutomaticCopySource::Agent",
+    "triggers::AutomaticCopySource::Usage", "triggers::AutomaticCopySource::Sandbox",
+    "triggers::approval_copy_matches", "triggers::approval_copy_owned",
+    "triggers::automatic_copy_source", "triggers::sandbox_copy_snapshot",
+    "triggers::ApprovalChange", "triggers::ApprovalChange::Request",
+    "triggers::ApprovalChange::Request::0", "triggers::ApprovalChange::Resolved",
+    "triggers::ApprovalChange::Resolved::0", "triggers::ApprovalChange::Reset",
+    "triggers::ApprovalChange::Other", "triggers::pending_publication_requests",
+    "triggers::TextPart",
+    "triggers::TextPart::Text",
+    "triggers::TextPart::DeletionDate",
+    "triggers::automatic_text_parts",
+    "triggers::ResourceObservation", "triggers::ResourceObservation::id",
+    "triggers::ResourceObservation::owner", "triggers::ResourceObservation::status",
+    "triggers::PublishedCause", "triggers::PublishedCause::SandboxPause",
+    "triggers::PublishedCause::RuntimeUpdate", "triggers::PublishedCause::PendingApproval",
+    "triggers::ActionablePublication", "triggers::ActionablePublication::owner",
+    "triggers::ActionablePublication::trigger", "triggers::ActionablePublication::action",
+    "triggers::plan_published_notice",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Authenticate requests, authorize linked resources, or change Agent, Sandbox, and retention state."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "REST projects the public API. CMA connects the collection to the account and Agent Manager services."
+crates = ["cma", "cma-api-rest", "cma-agent-manager"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Operate the in-app inbox or implement a notification service port."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "A producer declares its delivery port in the crate that owns the committed event."
+instead = ["cma-agent-manager"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use Agent Manager composition to connect authentication and event owners to Notifications."
+instead = ["cma-agent-manager"]

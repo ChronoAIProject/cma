@@ -1,0 +1,9 @@
+--- a/src/outbox_rules.rs
++++ b/src/outbox_rules.rs
+@@ -98,5 +98,5 @@
+ pub fn outbox_pass_report<T, E>(result: Result<Option<T>, E>) -> OutboxPassReport<T> {
+     match result {
+-        Ok(Some(elapsed)) => OutboxPassReport::Settled(elapsed),
++        Ok(Some(_)) => OutboxPassReport::Quiet,
+         Ok(None) => OutboxPassReport::Quiet,
+         Err(_) => OutboxPassReport::ClaimWriteFailed,

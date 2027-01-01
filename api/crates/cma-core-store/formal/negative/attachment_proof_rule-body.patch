@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -263,5 +263,4 @@
+             None => false,
+         }
+-        && answer.fence != 0
+         && answer.operation != ""
+         && match agent.conversation {

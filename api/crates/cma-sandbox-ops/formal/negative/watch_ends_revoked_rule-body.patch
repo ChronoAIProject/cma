@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_patrol_rules.rs
++++ b/src/outbox_late_mint_patrol_rules.rs
+@@ -35,7 +35,7 @@
+ /// Rule — A watch ends as revoked with at least one revoked key and with every target closed.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures watch_ends_revoked_rule(revoked_keys, targets@, result)))]
+ pub fn watch_ends_revoked(revoked_keys: usize, targets: &[EndedTarget]) -> bool {
+-    if revoked_keys == 0 {
++    if revoked_keys == 0 && targets.len() == 0 {
+         return false;
+     }
+     let mut index = 0;

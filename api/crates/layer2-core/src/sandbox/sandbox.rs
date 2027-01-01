@@ -78,7 +78,7 @@ impl Sandbox {
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
-    // formal: blocked — Return the stored lease only while this status still holds its operation. | cross-crate call | Pass the stored lease kind and current status to cma_sandbox_domain::sandbox_operation::operation_owns_work. | sandbox::lifecycle_tests::pause_reserves_one_numbered_operation_and_retains_home_identity
+    // formal: blocked — Return the stored lease only while this status still holds its operation. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::sandbox_operation::operation_owns_work. | sandbox::stored_selection_tests::an_operation_is_in_flight_only_while_its_status_holds_it
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
         operation_owns_work(self.status, lease.op_kind).then_some(lease)

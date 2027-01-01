@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentProps } from 'react';
 import { Operations } from '../ConsolePages';
 import { UnavailableView } from '../ConsoleViews';
 import type { Capability } from '../auth/types';
+import type { NotificationsClient } from '../data/notifications/queries';
 import { RouteLoading } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';
 import type { OperatorClient } from './client';
@@ -10,11 +11,13 @@ import { type UsageReportOwner } from '../usage/metrics/reportOwner';
 
 export function OperationsRoute({
   operator,
+  notifications,
   capabilities,
   principal,
   bindingDiagnostics = false,
 }: {
   readonly operator?: OperatorClient;
+  readonly notifications?: NotificationsClient;
   readonly capabilities: readonly Capability[];
   readonly principal: UsageReportOwner;
   readonly bindingDiagnostics?: boolean;
@@ -29,6 +32,7 @@ export function OperationsRoute({
   return (
     <OperationsContent
       client={operator}
+      notifications={notifications}
       capabilities={capabilities}
       principal={principal}
       bindingDiagnostics={bindingDiagnostics}

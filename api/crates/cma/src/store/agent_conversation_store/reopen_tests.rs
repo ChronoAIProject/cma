@@ -4,7 +4,7 @@ use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_h
 use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentConversationStore, AgentLogStore, AgentReopenGuard, AgentStore, ReopenRefusalFence,
+    AgentConversationStore, AgentLogStore, AgentReopenGuard, AgentStore,
     SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
 };
@@ -12,14 +12,9 @@ use layer2_core::sandbox::{
     AgentConversationError, AgentEffect, AgentLogKind, AgentMessageAssembly, AgentStatus,
     AgentUpdateRecorder, AgentWorkReceipt, DurableAgentUpdateRecorder, SandboxEventKind,
     SandboxHomeRecovery, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
-    TypedFailure,
 };
-use layer3_adapter::{
-    ConversationUpdate, ReleasedRuntime, RuntimeOutputReceipt, RuntimeOutputSource,
-};
+use layer3_adapter::{ConversationUpdate, RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::Arc;
-#[path = "reopen_machine_tests.rs"]
-mod machine;
 #[path = "reopen_owner_tests.rs"]
 mod ownership;
 
@@ -27,18 +22,18 @@ mod ownership;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn reopen_output_mongo_fences_parent_and_preserves_receipts_on_publication() {
     for count in [0, 2, 3] {
-        run_case(count, false, false).await;
+        run_case(count, false).await;
     }
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn runtime_update_reopen_refusal_mongo_fences_checkpoint_owner_and_claim() {
-    run_case(2, true, false).await;
+async fn reopen_output_mongo_refuses_a_gap_with_and_without_a_checkpoint() {
+    run_case(2, true).await;
 }
 
-async fn run_case(count: usize, park: bool, machine: bool) {
-    let (client, name, mut store) = database().await;
+async fn run_case(count: usize, gap: bool) {
+    let (client, name, store) = database().await;
     let (mut parent, mut agent) = fixture(&store, "sbx_reopen_output").await;
     let home = native_home(&parent.id);
     let home_identity = home.attachment().unwrap().identity().unwrap();
@@ -46,16 +41,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
     let runtime = parent.runtime.as_mut().unwrap();
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.boot_id = Some("a".repeat(32));
-    let released = if machine {
-        Some(machine::setup_release(&client.database(&name), &mut store, &mut parent).await)
-    } else {
-        None
-    };
-    let fixture_target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let target = released
-        .as_ref()
-        .and_then(|value| value.machine.as_deref())
-        .unwrap_or(&fixture_target);
+    let target = &format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (store, authority) = ownership::setup(store, &agent, count).await;
     ownership::under(authority.as_ref(), async {
         let at = layer2_core::now_rfc3339();
@@ -149,7 +135,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
         let output = |cursor| output_with_ack(cursor, acks.clone());
         let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
         let mut assembly = AgentMessageAssembly::default();
-        if park {
+        if gap {
             assert_eq!(
                 recorder
                     .record_reopen_update(&agent.id, &guard, &mut assembly, &output(3), at.clone())
@@ -171,14 +157,9 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                     .await,
                 Err(AgentConversationError::ReopenOutputDiscontinuity)
             );
-            prove_refusal_fences(
-                &store,
-                &parent,
-                &agent,
-                authority.as_ref().unwrap(),
-                released.as_ref(),
-            )
-            .await;
+            let stored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(stored, parent);
+            assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
             return;
         }
         // A transaction that read the parent before startup receipt publication
@@ -406,100 +387,4 @@ async fn run_case(count: usize, park: bool, machine: bool) {
     })
     .await;
     client.database(&name).drop().await.unwrap();
-}
-
-async fn prove_refusal_fences(
-    store: &MongoSandboxStore,
-    parent: &layer2_core::sandbox::Sandbox,
-    agent: &layer2_core::sandbox::Agent,
-    authority: &layer2_core::agent_ownership::Authority,
-    released: Option<&ReleasedRuntime>,
-) {
-    use layer2_core::agent_ownership::OwnershipStore;
-    let at = layer2_core::now_rfc3339();
-    let failure = TypedFailure {
-        class: "terminal_validation".into(),
-        detail: "retained conversation output is discontinuous".into(),
-    };
-    let mut parked = parent.clone();
-    let lease = parent.in_flight_operation().unwrap();
-    parked
-        .park_failed_runtime_update(failure, lease, at.clone())
-        .unwrap();
-    let mutation = SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(parent),
-        sandbox: parked.clone(),
-        agents: Vec::new(),
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: at,
-        events: Vec::new(),
-    };
-    let mut fence = ReopenRefusalFence {
-        agent_id: agent.id.clone(),
-        agent_revision: agent.revision,
-        checkpoint: None,
-        owner: Some(authority.token.clone()),
-        released: released.cloned(),
-    };
-    assert_eq!(
-        store
-            .park_sandbox_reopen_refusal(mutation.clone(), fence.clone())
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    fence.checkpoint = store
-        .agent_message_checkpoint(&agent.id)
-        .await
-        .unwrap()
-        .map(Box::new);
-    let mut stale_claim = mutation.clone();
-    stale_claim.guard.op_lease.as_mut().unwrap().op_fence += 1;
-    assert_eq!(
-        store
-            .park_sandbox_reopen_refusal(stale_claim, fence.clone())
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let owners = store.agent_ownership.as_ref().unwrap();
-    owners.release(&authority.token).await.unwrap();
-    owners
-        .heartbeat(&authority.token.instance_id, true)
-        .await
-        .unwrap();
-    let target = store.fixture_agent_placement(agent).await;
-    assert_eq!(target.sandbox_id, parent.id);
-    let membership = owners.membership().await.unwrap();
-    let member =
-        crate::agent_manager::shard_router::preferred_member(&target.sandbox_id, &membership)
-            .unwrap()
-            .unwrap();
-    let successor = owners
-        .acquire(&agent.id, &member.instance_id)
-        .await
-        .unwrap()
-        .unwrap()
-        .token;
-    assert!(successor.epoch > authority.token.epoch);
-    assert_eq!(
-        store
-            .park_sandbox_reopen_refusal(mutation.clone(), fence.clone())
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        store.get_sandbox(&parent.id).await.unwrap().unwrap(),
-        *parent
-    );
-    fence.owner = Some(successor);
-    machine::assert_stale_release_refused(store, &mutation, &fence).await;
-    // A fresh reader sees the same checkpoint and can park under its new epoch.
-    store
-        .park_sandbox_reopen_refusal(mutation, fence)
-        .await
-        .unwrap();
-    assert_eq!(
-        store.get_sandbox(&parent.id).await.unwrap().unwrap(),
-        parked
-    );
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), *agent);
 }

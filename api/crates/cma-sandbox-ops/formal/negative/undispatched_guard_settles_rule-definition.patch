@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    settled <==> {
++    settled <== {
+         &&& kind is CredentialRevoke && mint_guard && !recorded

@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -78,3 +78,3 @@
+         && left.auth_key_ids@.len() == right.auth_key_ids@.len()
+-        && forall|i: int| 0 <= i < left.auth_key_ids@.len()
++        && forall|i: int| 0 <= i < left.auth_key_ids@.len() - 1
+             ==> (#[trigger] left.auth_key_ids@[i])@ == right.auth_key_ids@[i]@)

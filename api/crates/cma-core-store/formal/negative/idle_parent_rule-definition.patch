@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -215,5 +215,5 @@
+ 
+ pub open spec fn idle_parent_rule(parent: BootstrapParent<'_>, idle: bool) -> bool {
+-    idle <==> parent.workspace_profiles == 1 && !(parent.has_operation || parent.provision_reserved)
++    idle <==> parent.workspace_profiles == 1 && !parent.has_operation
+         && names(parent.origin_operation, parent.operation_id)
+ }

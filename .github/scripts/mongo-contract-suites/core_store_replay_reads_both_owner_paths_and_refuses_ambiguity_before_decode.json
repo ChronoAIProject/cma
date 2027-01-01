@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "admission_replay_mongo",
+  "test": "replay_reads_both_owner_paths_and_refuses_ambiguity_before_decode"
+}

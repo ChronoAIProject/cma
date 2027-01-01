@@ -13,12 +13,16 @@ pub(super) const DATABASE: &str = "played";
 /// What the server answers next. A collection without a prepared answer has no rows.
 #[derive(Default)]
 pub(super) struct Script {
+    /// The next answers to the first read of a transaction.
+    pub starts: VecDeque<Document>,
     pub finds: BTreeMap<&'static str, VecDeque<Document>>,
     /// The collection whose updates match no row.
     pub unmatched: Option<&'static str>,
     /// The next answers to updates of every collection, before `unmatched` counts.
     pub updates: VecDeque<Document>,
     pub inserts: VecDeque<Document>,
+    /// The next answers to removals. Without one, a removal finds its row.
+    pub deletes: VecDeque<Document>,
     pub commits: VecDeque<Document>,
     /// A missing reply leaves the server command in flight.
     pub kills: VecDeque<Option<Document>>,
@@ -66,12 +70,17 @@ impl Script {
                 .get_mut(collection)
                 .and_then(VecDeque::pop_front)
                 .unwrap_or_else(|| page(vec![])),
+            "aggregate" => self.starts.pop_front().unwrap_or_else(done),
             "update" => self.updates.pop_front().unwrap_or_else(|| {
                 let matched = i32::from(self.unmatched != Some(collection));
                 doc! {"ok": 1, "n": matched, "nModified": matched}
             }),
             "insert" => self
                 .inserts
+                .pop_front()
+                .unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32}),
+            "delete" => self
+                .deletes
                 .pop_front()
                 .unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32}),
             "commitTransaction" => self.commits.pop_front().unwrap_or_else(done),

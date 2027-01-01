@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules_spec.rs
++++ b/src/conversation_publication/rules_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (boundary is ReadCommands <==> renews && unsettled is None)
+-    &&& (boundary is Conflict <==> renews && unsettled == Some(true))
++    &&& (boundary is Conflict ==> renews && unsettled == Some(true))
+ }

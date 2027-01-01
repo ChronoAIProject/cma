@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -53,5 +53,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(looks => ensures continued_pause_sought_rule(refused, looks)))]
+ pub fn looks_for_continued_pause(refused: &Confirmed<()>) -> bool {
+-    matches!(refused, Confirmed::StaleFence)
++    matches!(refused, Confirmed::Superseded)
+ }
+ 

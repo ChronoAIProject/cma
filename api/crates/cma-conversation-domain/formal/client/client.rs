@@ -1,3 +1,5 @@
+mod observation_cache_client;
+mod output_coalesce_policy_client;
 mod title_fold_client;
 mod title_transcript_client;
 
@@ -86,25 +88,15 @@ include!("checkpoint_transition.rs");
 mod feedback_client;
 
 include!("message_checkpoint_client.rs");
-
 mod capture_window_client;
-
 include!("output_index_client.rs");
-
 mod capture_advance_client;
-
 mod output_change_rules_client;
-
 mod published_text_client;
-
 mod conversation_capture_client;
-
 mod checkpoint_output_client;
-
 mod reopen_guard_client;
-
 mod retained_model_client;
-
 mod retained_native_id_client;
 
 mod queued_input_rules_client;

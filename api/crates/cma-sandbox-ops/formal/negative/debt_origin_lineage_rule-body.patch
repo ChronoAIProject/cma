@@ -1,0 +1,11 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -34,7 +34,7 @@
+         DebtResource::Sandbox(id) => id.as_str() == sandbox,
+         DebtResource::Workspace(_) | DebtResource::Agent(_) => true,
+     };
+-    own_sandbox && admitted > 0 && write >= admitted
++    admitted > 0 && write >= admitted
+ }
+ 
+ type SealedRosterKey = (String, String, Option<String>);

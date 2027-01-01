@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -183,5 +183,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(cause => ensures cancellation_cause_rule(cancels_pause, cause)))]
+ pub fn cancellation_cause(cancels_pause: bool) -> Option<RollbackCause> {
+-    if cancels_pause {
++    if !cancels_pause {
+         Some(RollbackCause::EffectRefused)
+     } else {

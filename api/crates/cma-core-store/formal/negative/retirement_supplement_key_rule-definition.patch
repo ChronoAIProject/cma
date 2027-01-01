@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -97,3 +97,3 @@
+     pub open spec fn retirement_supplement_key_rule(stored: Option<&str>, candidate: &str, matches: bool) -> bool {
+-        matches == (stored is Some && stored->0@ == candidate@)
++        matches ==> (stored is Some && stored->0@ == candidate@)
+     }

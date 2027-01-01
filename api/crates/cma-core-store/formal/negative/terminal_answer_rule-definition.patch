@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -106,5 +106,5 @@
+     match outcome {
+         TransitionOutcome::Applied => answer == TerminalAnswer::Settled(Confirmed::Applied(())),
+-        TransitionOutcome::StaleFence => answer == TerminalAnswer::Settled(Confirmed::StaleFence),
++        TransitionOutcome::StaleFence => true,
+         TransitionOutcome::Superseded => answer is ReadReceipt,
+     }

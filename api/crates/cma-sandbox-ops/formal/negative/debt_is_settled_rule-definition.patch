@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn debt_is_settled_rule(status: OutboxStatus, settled: bool) -> bool {
+-    settled <==> status is Settled
++    settled <== status is Settled
+ }

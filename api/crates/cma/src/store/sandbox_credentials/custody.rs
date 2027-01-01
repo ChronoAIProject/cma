@@ -1,7 +1,6 @@
 use super::*;
-
-#[path = "retired_key.rs"]
-mod retired_key;
+#[cfg(test)]
+use cma_core_store::retired_credentials::identity::revocation_id;
 
 #[async_trait::async_trait]
 impl SandboxCredentialCustody for MongoSandboxCredentialStore {
@@ -33,7 +32,13 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<Option<crate::sandbox::CredentialIssuance>, CredentialCustodyError> {
-        issuance::read(self, sandbox).await
+        cma_core_store::credential_issuance::record::read(
+            &self.client,
+            &self.intents,
+            &self.sandboxes,
+            &sandbox.id,
+        )
+        .await
     }
     #[cfg(test)]
     async fn begin_issuance(
@@ -64,23 +69,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
     }
 
     async fn insert(&self, material: CredentialMaterial) -> Result<(), CredentialCustodyError> {
-        if material.source.is_managed() {
-            return Err(CredentialCustodyError::Unavailable(
-                "managed credential custody requires protected issuance".into(),
-            ));
-        }
-        let document = self.document(&material).map_err(custody_store_error)?;
-        self.collection
-            .insert_one(document)
-            .await
-            .map(|_| ())
-            .map_err(|error| {
-                if crate::store::sandbox_mongo::is_duplicate_key(&error) {
-                    CredentialCustodyError::Duplicate
-                } else {
-                    CredentialCustodyError::Unavailable(error.to_string())
-                }
-            })
+        self.custody().insert(&material_parts(&material)).await
     }
 
     async fn get(
@@ -88,41 +77,16 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         sandbox_id: &SandboxId,
         generation: u64,
     ) -> Result<Option<CredentialMaterial>, CredentialCustodyError> {
-        self.collection
-            .find_one(doc! { "_id": credential_id(sandbox_id, generation) })
-            .await
-            .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
-            .map(|document| {
-                self.material(document)
-                    .map_err(|error| CredentialCustodyError::Corrupt(error.to_string()))
-            })
-            .transpose()
+        let credential = self.custody().read(sandbox_id, generation).await?;
+        Ok(credential.map(opened_material))
     }
 
     async fn list(
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialCustodyError> {
-        use futures_util::TryStreamExt as _;
-
-        let mut cursor = self
-            .collection
-            .find(doc! { "sandbox_id": sandbox_id.as_str() })
-            .sort(doc! { "generation": 1 })
-            .await
-            .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?;
-        let mut rows = Vec::new();
-        while let Some(document) = cursor
-            .try_next()
-            .await
-            .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
-        {
-            rows.push(
-                self.material(document)
-                    .map_err(|error| CredentialCustodyError::Corrupt(error.to_string()))?,
-            );
-        }
-        Ok(rows)
+        let credentials = self.custody().list(sandbox_id).await?;
+        Ok(credentials.into_iter().map(opened_material).collect())
     }
 
     #[cfg(test)]
@@ -143,7 +107,6 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         &self,
         revocation: CredentialRevocation,
     ) -> Result<(), CredentialCustodyError> {
-        validate_revocation(&revocation).map_err(custody_store_error)?;
         let document = RevocationDocument {
             id: revocation_id(&revocation.sandbox_id, &revocation.provider_key_id),
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
@@ -151,6 +114,8 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
             owner: revocation.owner.0,
             provider_key_id: revocation.provider_key_id,
         };
+        rows::read_revocation(document.clone(), valid_provider_key_id)
+            .map_err(custody_store_error)?;
         match self.revocations.insert_one(document.clone()).await {
             Ok(_) => Ok(()),
             Err(error) if crate::store::sandbox_mongo::is_duplicate_key(&error) => {
@@ -177,26 +142,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialRevocation>, CredentialCustodyError> {
-        use futures_util::TryStreamExt as _;
-
-        let mut cursor = self
-            .revocations
-            .find(doc! { "sandbox_id": sandbox_id.as_str() })
-            .sort(doc! { "_id": 1 })
-            .await
-            .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?;
-        let mut rows = Vec::new();
-        while let Some(document) = cursor
-            .try_next()
-            .await
-            .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
-        {
-            rows.push(
-                self.revocation(document)
-                    .map_err(|error| CredentialCustodyError::Corrupt(error.to_string()))?,
-            );
-        }
-        Ok(rows)
+        self.custody().waiting_revocations(sandbox_id).await
     }
 
     #[cfg(test)]
@@ -214,172 +160,93 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
 }
 
 use crate::store::outbox_debts::{
-    CredentialTarget, DebtCandidate, DebtPayload, SealedCredentialAuthority,
-    SealedCredentialTargetAuthority, WriterError,
+    validate_sealed_credential_authority, CredentialTarget, DebtCandidate, DebtPayload,
+    SealedCredentialAuthority, WriterError,
 };
-use layer2_core::{
-    sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus},
-    CompensationDebtKind,
+use crate::store::sandbox_transactions::atomic_retire::Seal;
+use cma_core_store::retired_credentials::{
+    settlement::{
+        named_credentials, retired_credential, CarriedCredentials, RetiredCredentials, RetiredDebt,
+        SuppliedCredential, SuppliedCredentials,
+    },
+    RetiredCredentialError,
 };
-use mongodb::{bson, ClientSession, Database};
+use layer2_core::sandbox::Sandbox;
+use mongodb::{ClientSession, Database};
 
-fn retirement_authority_error() -> WriterError {
-    WriterError::Invalid("retired credential custody authority")
-}
-
+/// Bind a debt and the seal of its Sandbox to the settlement in Core Store.
 pub(crate) async fn finalize_retired_credential_custody(
     session: &mut ClientSession,
     database: &Database,
     debt: &DebtCandidate,
     authority: Option<&SealedCredentialAuthority>,
 ) -> Result<(), WriterError> {
-    if debt.kind != CompensationDebtKind::CredentialRevoke {
-        return Err(retirement_authority_error());
-    }
     let sandbox_id = SandboxId(debt.sandbox_id.clone());
-    let parent = database
-        .collection::<Document>("sandboxes")
-        .find_one(doc! {
-            "_id": sandbox_id.as_str(),
-            "owner": debt.owner_id.as_str(),
-            "status": {"$in": ["retiring", "retired"]},
-            "owner_slot_released": true,
+    let targets = named_credentials(debt.kind, carried_targets(&debt.payload), |targets| {
+        authority.map(|sealed| {
+            let fits =
+                validate_sealed_credential_authority(sealed, &debt.owner_id, &sandbox_id, targets);
+            fits.is_ok()
         })
-        .session(&mut *session)
-        .await?
-        .ok_or(WriterError::Superseded)?;
-    let (sandbox, _, seal) =
-        crate::store::sandbox_transactions::atomic_retire::Seal::read_snapshot(&parent)
-            .map_err(|_| retirement_authority_error())?;
-    if !seal.authorizes_credential_debt(&parent, debt) {
-        return Err(WriterError::Superseded);
+    })
+    .map_err(retirement_writer_error)?;
+    let credentials: Vec<_> = targets
+        .iter()
+        .map(|target| retired_credential(target, authority, valid_provider_key_id))
+        .collect();
+    RetiredCredentials {
+        sandboxes: database.collection("sandboxes"),
+        issuances: database.collection(issuance::COLLECTION),
+        materials: database.collection(SANDBOX_CREDENTIALS),
+        revocations: database.collection(SANDBOX_CREDENTIAL_REVOCATIONS),
     }
-    if sandbox.id != sandbox_id
-        || sandbox.owner != debt.owner_id
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Retiring | SandboxStatus::Retired
-        )
-        || !sandbox.credential.source.is_managed()
-    {
-        return Err(retirement_authority_error());
-    }
-    let targets = match &debt.payload {
-        DebtPayload::Credentials(targets) => targets.as_slice(),
-        DebtPayload::MigratedCredential {
-            mint: Some(mint),
-            key_ids,
-            unobserved: false,
-        } if key_ids.is_empty() => std::slice::from_ref(mint),
-        _ => return Err(retirement_authority_error()),
-    };
-    if targets.is_empty() {
-        return Err(retirement_authority_error());
-    }
-    if let Some(authority) = authority {
-        authority
-            .validate(&debt.owner_id, &sandbox_id, targets)
-            .map_err(|_| retirement_authority_error())?;
-    }
-    let issuance = database
-        .collection::<Document>(issuance::COLLECTION)
-        .find_one(doc! {"_id": sandbox_id.as_str()})
-        .session(&mut *session)
-        .await?
-        .map(issuance_record::decode)
-        .transpose()
-        .map_err(|_| retirement_authority_error())?;
-    if issuance
-        .as_ref()
-        .is_some_and(|row| row.owner != debt.owner_id || row.sandbox_id != sandbox_id)
-    {
-        return Err(retirement_authority_error());
-    }
-    for target in targets {
-        let lineage = authority
-            .and_then(|sealed| sealed.targets.iter().find(|entry| &entry.target == target));
-        let generation = qualify_retired_target(issuance.as_ref(), target, lineage)?;
-        if let CredentialTarget::Key {
-            provider_key_id, ..
-        } = target
-        {
-            let sealed_generation = lineage
-                .and_then(|entry| entry.issuance.as_ref())
-                .map(|issuance| issuance.generation);
-            retired_key::delete_retired_key(
-                session,
-                database,
-                &sandbox,
-                provider_key_id,
-                generation,
-                sealed_generation,
-                lineage.and_then(|entry| entry.connection_ref.as_deref()),
-            )
-            .await?;
-        }
-    }
-    Ok(())
+    .settle(
+        session,
+        &RetiredDebt {
+            sandbox: &sandbox_id,
+            owner: &debt.owner_id,
+            credentials: &credentials,
+        },
+        |parent| {
+            let (sandbox, _, seal) =
+                Seal::read_snapshot(parent).map_err(|_| RetiredCredentialError::Custody)?;
+            if seal.authorizes_credential_debt(parent, debt) {
+                Ok(sandbox)
+            } else {
+                Err(RetiredCredentialError::Superseded)
+            }
+        },
+        valid_provider_key_id,
+    )
+    .await
+    .map_err(retirement_writer_error)
 }
 
-fn qualify_retired_target(
-    issuance: Option<&crate::sandbox::CredentialIssuance>,
-    target: &CredentialTarget,
-    lineage: Option<&SealedCredentialTargetAuthority>,
-) -> Result<Option<u64>, WriterError> {
-    use crate::sandbox::{IssuanceIdentity, IssuanceState};
-    let (expected_issuer, mint) = match target {
-        CredentialTarget::Mint {
-            mint_op_id,
-            provider_identity,
-            request_digest,
-        } => (provider_identity, Some((mint_op_id, request_digest))),
-        CredentialTarget::Key {
-            provider_identity,
-            provider_key_id,
-        } => {
-            if !valid_provider_key_id(provider_key_id) {
-                return Err(retirement_authority_error());
-            }
-            (provider_identity, None)
+// formal: blocked — Preserve each retirement settlement refusal at the writer boundary. | MongoDB error | The custody and superseded results keep their names and the driver error is moved intact. | store::sandbox_credentials::custody::tests::the_writer_retains_each_retirement_refusal
+pub(in crate::store) fn retirement_writer_error(error: RetiredCredentialError) -> WriterError {
+    match error {
+        RetiredCredentialError::Custody => {
+            WriterError::Invalid("retired credential custody authority")
         }
-    };
-    let captured = lineage.and_then(|entry| entry.issuance.as_ref());
-    if captured.is_none() && mint.is_none() {
-        return Ok(issuance
-            .filter(|row| {
-                row.state == IssuanceState::Accepted
-                    && matches!(&row.identity, IssuanceIdentity::Prepared { provider_identity, .. } if provider_identity == expected_issuer)
-            })
-            .map(|row| row.generation));
+        RetiredCredentialError::Superseded => WriterError::Superseded,
+        RetiredCredentialError::Mongo(error) => WriterError::Mongo(error),
     }
-    if let Some(issued) = issuance.filter(|row| {
-        captured.is_some_and(|reference| {
-            reference.generation == row.generation || reference.mint_op_id == row.operation_id
-        }) || mint.is_some_and(|(op, _)| op == &row.operation_id)
-    }) {
-        let IssuanceIdentity::Prepared {
-            provider_identity,
-            request_digest,
-        } = &issued.identity
-        else {
-            return Err(retirement_authority_error());
-        };
-        if expected_issuer != provider_identity
-            || mint
-                .is_some_and(|(op, digest)| op != &issued.operation_id || digest != request_digest)
-            || captured.is_some_and(|reference| {
-                reference.generation != issued.generation
-                    || reference.mint_op_id != issued.operation_id
-                    || &reference.request_digest != request_digest
-            })
-            || lineage
-                .and_then(|entry| entry.original_grant)
-                .is_some_and(|grant| Some(grant) != issued.owner_authority)
-        {
-            return Err(retirement_authority_error());
-        }
+}
+
+fn carried_targets(payload: &DebtPayload) -> CarriedCredentials<'_, CredentialTarget> {
+    match payload {
+        DebtPayload::Credentials(targets) => CarriedCredentials::Listed(targets),
+        DebtPayload::MigratedCredential {
+            mint,
+            key_ids,
+            unobserved,
+        } => CarriedCredentials::Migrated {
+            request: mint.as_ref(),
+            keys: key_ids.len(),
+            unobserved: *unobserved,
+        },
+        _ => CarriedCredentials::Other,
     }
-    Ok(captured.map(|reference| reference.generation))
 }
 
 pub(in crate::store) async fn finalize_supplied_retirement_custody(
@@ -387,49 +254,103 @@ pub(in crate::store) async fn finalize_supplied_retirement_custody(
     database: &Database,
     sandbox: &Sandbox,
 ) -> Result<(), WriterError> {
-    let expected = &sandbox.credential.source;
-    if expected.is_managed() {
-        return Err(retirement_authority_error());
+    SuppliedCredentials {
+        materials: &database.collection(SANDBOX_CREDENTIALS),
+        revocations: &database.collection(SANDBOX_CREDENTIAL_REVOCATIONS),
+        stored: supplied_credential,
     }
-    let material = database.collection::<CredentialDocument>(SANDBOX_CREDENTIALS);
-    let sandbox_filter = doc! {"sandbox_id": sandbox.id.as_str()};
-    if database
-        .collection::<Document>(SANDBOX_CREDENTIAL_REVOCATIONS)
-        .find_one(sandbox_filter.clone())
-        .session(&mut *session)
-        .await?
-        .is_some()
-    {
-        return Err(retirement_authority_error());
+    .remove(session, sandbox)
+    .await
+    .map_err(retirement_writer_error)
+}
+
+fn supplied_credential(row: &CredentialDocument) -> SuppliedCredential<'_> {
+    SuppliedCredential {
+        id: &row.id,
+        schema: row.document_schema_version,
+        sandbox: &row.sandbox_id,
+        owner: &row.owner,
+        generation: row.generation,
+        source: &row.source,
+        key: &row.provider_key_id,
+        state_version: row.provider_state_version,
+        issued_at: &row.issued_at,
+        expires_at: &row.expires_at,
+        grant_fingerprint: &row.grant_fingerprint,
     }
-    let mut rows = material.find(sandbox_filter).session(&mut *session).await?;
-    while let Some(row) = rows.next(&mut *session).await.transpose()? {
-        let generation = u64::try_from(row.generation).map_err(|_| retirement_authority_error())?;
-        let authority = SandboxCredentialAuthority {
-            generation,
-            provider_key_id: row.provider_key_id,
-            provider_state_version: row.provider_state_version,
-            issued_at: row.issued_at,
-            expires_at: row.expires_at,
-            grant_fingerprint: row.grant_fingerprint,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        carried_targets, named_credentials, retirement_writer_error, CredentialTarget, DebtPayload,
+        RetiredCredentialError, WriterError,
+    };
+    use layer2_core::CompensationDebtKind::{ChannelUnbind, CredentialRevoke};
+
+    #[test]
+    fn the_writer_retains_each_retirement_refusal() {
+        assert!(matches!(
+            retirement_writer_error(RetiredCredentialError::Custody),
+            WriterError::Invalid("retired credential custody authority")
+        ));
+        assert!(matches!(
+            retirement_writer_error(RetiredCredentialError::Superseded),
+            WriterError::Superseded
+        ));
+        let driver = mongodb::error::Error::custom("retirement read");
+        let WriterError::Mongo(driver) =
+            retirement_writer_error(RetiredCredentialError::Mongo(driver))
+        else {
+            panic!("the driver error keeps its variant");
         };
-        if row.owner != sandbox.owner.as_str()
-            || row.sandbox_id != sandbox.id.as_str()
-            || row.document_schema_version != DOCUMENT_SCHEMA_VERSION
-            || generation == 0
-            || row.id != credential_id(&sandbox.id, generation)
-            || &row.source != expected
-            || !expected.accepts(&authority)
-        {
-            return Err(retirement_authority_error());
-        }
-        if material.delete_one(doc! {
-            "_id": row.id, "owner": sandbox.owner.as_str(), "sandbox_id": sandbox.id.as_str(),
-            "provider_key_id": &authority.provider_key_id, "generation": row.generation,
-            "source": bson::serialize_to_document(&row.source).map_err(|_| retirement_authority_error())?,
-        }).session(&mut *session).await?.deleted_count != 1 {
-            return Err(WriterError::Superseded);
+        assert_eq!(driver.get_custom::<&str>(), Some(&"retirement read"));
+    }
+
+    #[test]
+    fn a_stored_debt_names_its_exact_credential_targets() {
+        let mint = CredentialTarget::Mint {
+            mint_op_id: "mint_93111111-1111-4111-8111-111111111111".into(),
+            provider_identity: "issuer".into(),
+            request_digest: "1".repeat(64),
+        };
+        let key = CredentialTarget::Key {
+            provider_identity: "issuer".into(),
+            provider_key_id: "key_one".into(),
+        };
+        let targets = [key, mint.clone()];
+        let listed = DebtPayload::Credentials(targets.to_vec());
+        let named = named_credentials(CredentialRevoke, carried_targets(&listed), |carried| {
+            assert_eq!(carried, targets.as_slice());
+            Some(true)
+        });
+        assert_eq!(named.unwrap(), targets.as_slice());
+        assert!(matches!(
+            named_credentials(ChannelUnbind, carried_targets(&listed), |_| Some(true)),
+            Err(RetiredCredentialError::Custody)
+        ));
+
+        let migrated = |mint, key_ids, unobserved| DebtPayload::MigratedCredential {
+            mint,
+            key_ids,
+            unobserved,
+        };
+        let observed = migrated(Some(mint.clone()), vec![], false);
+        let named = named_credentials(CredentialRevoke, carried_targets(&observed), |carried| {
+            assert_eq!(carried, std::slice::from_ref(&mint));
+            None
+        });
+        assert_eq!(named.unwrap(), std::slice::from_ref(&mint));
+
+        for payload in [
+            migrated(Some(mint.clone()), vec![], true),
+            migrated(Some(mint), vec!["key_one".into()], false),
+            migrated(None, vec![], false),
+            DebtPayload::Channels(vec![]),
+        ] {
+            let named =
+                named_credentials(CredentialRevoke, carried_targets(&payload), |_| Some(true));
+            assert!(named.unwrap().is_empty(), "{payload:?}");
         }
     }
-    Ok(())
 }

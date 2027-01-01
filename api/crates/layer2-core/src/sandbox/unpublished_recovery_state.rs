@@ -1,11 +1,10 @@
 //! Durable barrier between recovery admission and old-runtime suspension.
 
-use std::collections::BTreeSet;
-
 use cma_sandbox_domain::home_recovery::unpublished_runtime_stopped;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::unpublished_recovery_rules::{exact_conversation_set, history_digests_valid};
 use super::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxRotationIdentity,
@@ -98,23 +97,24 @@ impl SandboxUnpublishedRecoveryState {
             return Err(invalid());
         }
         let source = sandbox.retained_home_recovery().ok_or_else(invalid)?;
-        let conversations = self
+        let conversations: Vec<_> = self
             .proof
             .conversations
             .iter()
-            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
-            .collect::<BTreeSet<_>>();
+            .map(|proof| (proof.agent_id.as_str(), proof.conversation_id.as_str()))
+            .collect();
+        let expected: Vec<_> = identity
+            .agents
+            .iter()
+            .map(|agent| (agent.agent_id.as_str(), agent.conversation_id.as_str()))
+            .collect();
         if self.operation_id != operation.op_id
             || self.proof.sandbox_id != sandbox.id
             || self.proof.runtime_generation != source.source_generation
             || self.proof.home_identity != source.home_identity
             || (self.proof.boot_id.is_none()
                 && (!self.proof.runtime_process_absent || !self.proof.conversations.is_empty()))
-            || conversations.len() != self.proof.conversations.len()
-            || conversations.len() != identity.agents.len()
-            || identity.agents.iter().any(|agent| {
-                !conversations.contains(&(&agent.agent_id, agent.conversation_id.as_str()))
-            })
+            || !exact_conversation_set(&expected, &conversations)
         {
             return Err(invalid());
         }
@@ -166,23 +166,26 @@ impl SandboxUnpublishedRecoveryState {
         {
             return Err(invalid());
         }
-        let identities = |proofs: &[SandboxRecoveryConversationProof]| {
-            proofs
-                .iter()
-                .map(|proof| (proof.agent_id.clone(), proof.conversation_id.clone()))
-                .collect::<BTreeSet<_>>()
-        };
-        let actual = identities(&receipt.conversations);
-        if actual != identities(&self.proof.conversations)
-            || actual.len() != receipt.conversations.len()
-            || receipt.conversations.iter().any(|proof| {
-                proof.history_sha256.len() != 64
-                    || !proof
-                        .history_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
-        {
+        let expected: Vec<_> = self
+            .proof
+            .conversations
+            .iter()
+            .map(|proof| (proof.agent_id.as_str(), proof.conversation_id.as_str()))
+            .collect();
+        let actual: Vec<_> = receipt
+            .conversations
+            .iter()
+            .map(|proof| (proof.agent_id.as_str(), proof.conversation_id.as_str()))
+            .collect();
+        if !exact_conversation_set(&expected, &actual) {
+            return Err(invalid());
+        }
+        let histories: Vec<_> = receipt
+            .conversations
+            .iter()
+            .map(|proof| proof.history_sha256.as_bytes())
+            .collect();
+        if !history_digests_valid(&histories) {
             return Err(invalid());
         }
         Ok(())

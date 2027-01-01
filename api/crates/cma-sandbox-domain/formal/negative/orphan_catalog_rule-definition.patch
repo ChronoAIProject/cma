@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan_spec.rs
++++ b/src/home_backup/orphan_spec.rs
+@@ -44,3 +44,3 @@
+             && known.source.home_source_id@ == observed.home_source_id@
+-            && known.source.home_identity@ == observed.home_identity@
++            && known.source.home_identity@ == known.source.home_identity@
+             && known.storage.snapshot_name@ == observed.snapshot_name@

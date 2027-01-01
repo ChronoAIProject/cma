@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn answer_needs_proof_rule(expected: bool, owned: bool, proof: bool) -> bool {
+-        !proof == (!expected && !owned)
++        !proof ==> !expected && !owned
+     }

@@ -374,7 +374,7 @@ impl MongoSandboxStore {
                     "connection_retry_marker",
                 )
                 .await
-                .map_err(AdmittedOpenError::into_store)?;
+                .map_err(AdmittedOpenError::into_store::<SandboxStoreError>)?;
             let step = with_member_permit(admission, async {
                 start_transaction(&mut session).await.map_err(unavailable)?;
                 let write = async {

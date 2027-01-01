@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -53,5 +53,5 @@
+ 
+ pub open spec fn revived_agent_rule(agent: (&str, &str), sandbox: (&str, &str), own: bool) -> bool {
+-    own <==> agent.0@ == sandbox.0@ && agent.1@ == sandbox.1@
++    own ==> agent.0@ == sandbox.0@
+ }
+ 

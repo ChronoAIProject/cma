@@ -26,9 +26,7 @@ async fn erasure_rechecks_parent_fence_and_restore_pins_after_reading_its_snapsh
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
         let client = Client::with_options(options).unwrap();
-        let contender = MongoHomeBackupStore::open(&client, &fixture.database)
-            .await
-            .unwrap();
+        let contender = open(&client, &fixture.database).await.unwrap();
         let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
         let configured = admin
             .run_command(doc! {

@@ -1,0 +1,10 @@
+--- a/src/outbox_debt_transaction/rules.rs
++++ b/src/outbox_debt_transaction/rules.rs
+@@ -14,5 +14,5 @@
+     match status {
+-        OutboxStatus::Pending => Some(now_ms),
+-        OutboxStatus::GuardPending | OutboxStatus::Settled | OutboxStatus::DeadLetter => None,
++        OutboxStatus::Pending | OutboxStatus::GuardPending => Some(now_ms),
++        OutboxStatus::Settled | OutboxStatus::DeadLetter => None,
+     }
+ }

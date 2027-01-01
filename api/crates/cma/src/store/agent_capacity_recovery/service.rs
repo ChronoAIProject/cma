@@ -1,6 +1,7 @@
 //! Production accepted-work entry. Every call obtains fresh resource authority;
 //! an admission switch never cancels receipt lookup or accepted settlement.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditStart;
 use std::sync::Arc;
 
 use layer2_core::{
@@ -201,6 +202,15 @@ impl RecoveryService {
         // Bootstrap may take time. Obtain current authority again; the final
         // transaction recaptures source, parents and every original input fact.
         let authorized = self.authorize(caller, &request.agent_id).await?;
+        let credit = self
+            .store
+            .credit_preflight(
+                &authorized.snapshot.lineage.sandbox.owner,
+                CreditStart::Ordinary,
+            )
+            .await
+            .ok()
+            .flatten();
         let now = layer2_core::now_rfc3339();
         let result = transactions::admit(
             &self.store,
@@ -211,6 +221,7 @@ impl RecoveryService {
                 bootstrap: prepared.bootstrap.as_ref(),
                 checkpoint_digest: prepared.checkpoint_digest,
                 now: &now,
+                credit: credit.as_ref(),
             },
             self.features,
         )

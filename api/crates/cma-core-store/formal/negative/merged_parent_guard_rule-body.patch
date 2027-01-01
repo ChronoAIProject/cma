@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -90,3 +90,3 @@
+ ) -> Option<(ParentGuard, u64)> {
+-    if last < 0 || events < 0 || last > i64::MAX - events {
++    if last < 0 || events < 0 {
+         return None;

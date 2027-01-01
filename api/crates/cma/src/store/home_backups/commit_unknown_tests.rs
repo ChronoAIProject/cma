@@ -12,7 +12,7 @@ async fn uncertain_capture_publication_reconciles_the_same_catalog_identity_afte
     let client = Client::with_options(options).unwrap();
     let db = admin.database(&name);
     crate::store::migrations::home_backup_catalog::prepare_for_test(&db).await;
-    let store = MongoHomeBackupStore::open(&client, &name).await.unwrap();
+    let store = open(&client, &name).await.unwrap();
     store.ensure_schedule(&schedule()).await.unwrap();
     let now = layer2_core::now_rfc3339();
     let claim = store
@@ -33,7 +33,7 @@ async fn uncertain_capture_publication_reconciles_the_same_catalog_identity_afte
         .await
         .unwrap();
     assert_eq!(result, Err(HomeBackupError::CommitUnknown));
-    let reopened = MongoHomeBackupStore::open(&admin, &name).await.unwrap();
+    let reopened = open(&admin, &name).await.unwrap();
     let retained = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Some(record) = reopened.get_backup(&intent.id).await.unwrap() {

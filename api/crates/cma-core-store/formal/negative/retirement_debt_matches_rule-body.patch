@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -155,3 +155,3 @@
+     );
+-    reference.key == candidate.key && same_kind && reference.fence == candidate.fence
++    reference.key == candidate.key && reference.fence == candidate.fence
+ }

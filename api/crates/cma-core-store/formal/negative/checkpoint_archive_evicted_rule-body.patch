@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules.rs
++++ b/src/checkpoint_publication/rules.rs
+@@ -124,3 +124,3 @@
+     };
+-    !newest && !older
++    !newest
+ }

@@ -1,6 +1,10 @@
 //! Bounded, process-local receipt state; durable checkpoint version 1 stays unchanged.
 use std::time::Duration;
 
+use cma_conversation_domain::output_coalesce_policy::{
+    admits_output_coalesce_policy, quiet_output_has_room,
+};
+use cma_conversation_domain::recorder_state;
 use layer3_adapter::{ConversationUpdate, RuntimeOutputSource, SessionUpdate, ToolCallId};
 use tokio::time::Instant;
 
@@ -15,11 +19,10 @@ pub struct AgentOutputCoalescePolicy {
 }
 
 impl AgentOutputCoalescePolicy {
+    // formal: core — Admit only the checked duration and frame limits, and keep the exact accepted values. | cma_conversation_domain::output_coalesce_policy::admits_output_coalesce_policy
     pub fn new(max_age: Duration, max_frames: usize) -> Result<Self, AgentConversationError> {
         // Keep pending receipt metadata below 1 MiB, far below the runtime journal limits.
-        if !(Duration::from_millis(1)..=Duration::from_millis(1000)).contains(&max_age)
-            || !(1..=128).contains(&max_frames)
-        {
+        if !admits_output_coalesce_policy(max_age.as_nanos(), max_frames) {
             return Err(AgentConversationError::InvalidState(
                 "quiet output bounds require 1..=1000 milliseconds and 1..=128 frames",
             ));
@@ -31,20 +34,8 @@ impl AgentOutputCoalescePolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QuietOutputBuffer {
-    pub sources: Vec<RuntimeOutputSource>,
-    pub agent_id: AgentId,
-    pub generation: u64,
-    pub deadline: Instant,
-    max_frames: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OutputState {
-    buffer: Option<QuietOutputBuffer>,
-    committed_at: Option<Instant>,
-}
+pub(crate) type QuietOutputBuffer = recorder_state::QuietOutputBuffer<RuntimeOutputSource, Instant>;
+pub(crate) type OutputState = recorder_state::OutputState<RuntimeOutputSource, Instant>;
 
 fn progress(update: &ConversationUpdate) -> Option<(&ToolCallId, &RuntimeOutputSource)> {
     let delivery = update.delivery();
@@ -95,7 +86,7 @@ impl AgentMessageAssembly {
         };
         if generation != buffer.generation
             || Instant::now() >= buffer.deadline
-            || buffer.sources.len() + 1 >= buffer.max_frames
+            || !quiet_output_has_room(buffer.sources.len(), buffer.max_frames)
             || call != next_call
             || !buffer
                 .sources
@@ -144,7 +135,7 @@ impl AgentMessageAssembly {
             |buffer| buffer.deadline,
         );
         let frames = buffer.map_or(0, |buffer| buffer.sources.len());
-        if frames >= policy.max_frames - 1 || now >= deadline {
+        if !quiet_output_has_room(frames, policy.max_frames) || now >= deadline {
             return false;
         }
         let mut state = previous.output_state.take().unwrap_or_else(|| {
@@ -183,7 +174,7 @@ impl AgentMessageAssembly {
         };
         if buffer.agent_id != *id
             || buffer.generation != generation
-            || buffer.sources.len() >= policy.max_frames - 1
+            || !quiet_output_has_room(buffer.sources.len(), policy.max_frames)
             || Instant::now() >= buffer.deadline
         {
             return false;

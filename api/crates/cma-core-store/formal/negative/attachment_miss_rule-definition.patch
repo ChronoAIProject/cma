@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -54,5 +54,5 @@
+ 
+ pub open spec fn attachment_miss_rule(fence: FenceCheck, outcome: TransitionOutcome) -> bool {
+-    &&& fence is StaleFence ==> outcome is StaleFence
++    &&& fence is StaleFence ==> !(outcome is Applied)
+     &&& !(fence is StaleFence) ==> outcome is Superseded
+ }

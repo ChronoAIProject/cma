@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -290,3 +290,3 @@
+ ) -> bool {
+-    requested_seq == stored_seq && requested_agent == stored_agent
++    requested_agent == stored_agent
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -42,3 +42,3 @@
+         ArchiveParentCheck::Source
+-    } else if pending {
++    } else if !pending {
+         ArchiveParentCheck::Accepted

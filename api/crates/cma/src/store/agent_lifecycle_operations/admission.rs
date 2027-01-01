@@ -4,10 +4,15 @@
 use super::winner::WINNER_READ_LIMIT;
 use super::*;
 use crate::agent_lifecycle::payload_digest;
+use crate::store::credit_admission_rules::{
+    lifecycle_credit_parent_row, lifecycle_credit_payer, lifecycle_credit_session,
+    new_credit_verdict, LifecycleCreditPayer, NewCreditRefusal,
+};
 use crate::store::released_runtimes::{LaneFence, MongoReleasedRuntimes};
 use crate::store::sandbox_mongo as transaction;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::warm_pools_v2::selection::SelectedPool;
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::operation_keys::{sandbox_shard_id, DeterministicKeyTree};
 use layer2_core::sandbox::store::SandboxStoreError;
 
@@ -56,6 +61,8 @@ pub(crate) enum LifecycleCreateError {
     AdmissionPaused,
     #[error("retained home capacity is temporarily unavailable")]
     HomeCapacity,
+    #[error("insufficient credits")]
+    CreditRestricted,
     #[error("released runtime changed before lifecycle admission")]
     StaleReleasedRuntime,
 }
@@ -286,12 +293,24 @@ impl MongoAgentLifecycleStore {
             record.fresh_machine_origin =
                 Some(crate::store::fresh_machine_origin::Admission::Admitted);
         }
+        let credit = self.lifecycle_credit_preflight(&record, &owner).await;
         let started = std::time::Instant::now();
         let mut attempt = 0;
         loop {
-            let admitted = self.insert_admitted(&record, release, selection.as_ref());
-            if let Some(result) = admitted.await? {
-                return Ok(result);
+            match self
+                .insert_admitted(&record, release, selection.as_ref(), credit.as_ref())
+                .await
+            {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error @ LifecycleCreateError::CreditRestricted) => {
+                    return self
+                        .replay(&owner, &record.key, &record.input.request)
+                        .await?
+                        .map(|existing| CreateResult::Existing(Box::new(existing)))
+                        .ok_or(error);
+                }
+                Err(error) => return Err(error),
             }
             if started.elapsed() >= WINNER_READ_LIMIT {
                 return Err(
@@ -304,6 +323,89 @@ impl MongoAgentLifecycleStore {
         }
     }
 
+    // formal: core — Preflight the exact optional parent or authorized creation owner. | store::credit_admission_rules::lifecycle_credit_payer
+    async fn lifecycle_credit_preflight(
+        &self,
+        record: &LifecycleRecord,
+        owner: &SubjectId,
+    ) -> Option<CreditPreflight> {
+        let store = self.credit_store.get()?;
+        match lifecycle_credit_payer(record.sandbox_id.as_ref(), owner) {
+            LifecycleCreditPayer::Parent(parent) => {
+                store
+                    .credit_preflight_for_sandbox(&layer2_core::SandboxId(parent.clone()))
+                    .await
+            }
+            LifecycleCreditPayer::Owner(owner) => {
+                store.credit_preflight(owner, CreditStart::Ordinary).await
+            }
+        }
+        .ok()
+        .flatten()
+    }
+
+    // formal: core — Preserve disabled admission and select the parent or owner from the exact record before reading the session. | store::credit_admission_rules::lifecycle_credit_session
+    async fn check_lifecycle_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        record: &LifecycleRecord,
+        credit: Option<&CreditPreflight>,
+    ) -> Result<Result<(), SandboxStoreError>, mongodb::error::Error> {
+        let Some((store, payer)) = lifecycle_credit_session(
+            self.credit_store.get(),
+            record.sandbox_id.as_ref(),
+            record.owner.as_str(),
+        ) else {
+            return Ok(Ok(()));
+        };
+        match payer {
+            LifecycleCreditPayer::Parent(parent) => {
+                let namespace = store.sandboxes.namespace();
+                let sandboxes = session
+                    .client()
+                    .database(&namespace.db)
+                    .collection::<mongodb::bson::Document>(&namespace.coll);
+                let observed = sandboxes
+                    .find_one(doc! { "_id": parent })
+                    .session(&mut *session)
+                    .await;
+                let Ok(row) = lifecycle_credit_parent_row(observed)? else {
+                    return Ok(Err(SandboxStoreError::NotFound));
+                };
+                let parent = match crate::store::sandboxes::read_sandbox(&row) {
+                    Ok(parent) => parent,
+                    Err(error) => return Ok(Err(error)),
+                };
+                store.check_parent_credit(session, &parent, credit).await
+            }
+            LifecycleCreditPayer::Owner(owner) => {
+                self.check_new_lifecycle_credit(session, &SubjectId::new(owner), credit)
+                    .await
+            }
+        }
+    }
+
+    // formal: core — Use the shared admission verdict on the actual session result or disabled port. | store::credit_admission_rules::new_credit_verdict
+    pub(super) async fn check_new_lifecycle_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        credit: Option<&CreditPreflight>,
+    ) -> Result<Result<(), SandboxStoreError>, mongodb::error::Error> {
+        let observed = match self.credit_store.get() {
+            Some(store) => Some(store.read_credit_admission(session, payer, credit).await),
+            None => None,
+        };
+        Ok(
+            new_credit_verdict(observed)?.map_err(|refusal| match refusal {
+                NewCreditRefusal::Restricted => SandboxStoreError::CreditRestricted,
+                NewCreditRefusal::Unavailable => {
+                    SandboxStoreError::Unavailable("owner credit standing is unavailable".into())
+                }
+            }),
+        )
+    }
+
     /// One attempt of the admission transaction. `None`: a statement was
     /// aborted in favour of a transaction still open, so nothing is decided.
     async fn insert_admitted(
@@ -311,77 +413,95 @@ impl MongoAgentLifecycleStore {
         record: &LifecycleRecord,
         release: Option<(&MongoReleasedRuntimes, CapturedRelease<'_>)>,
         selection: Option<&SelectedPool>,
+        credit: Option<&CreditPreflight>,
     ) -> Result<Option<CreateResult>, LifecycleCreateError> {
-        let (inserted, met_at) =
-            if selection.is_some() || release.is_some() || record.creation_fence.is_some() {
-                let database = self
-                    .operations
-                    .client()
-                    .database(&self.operations.namespace().db);
-                let mut session = database.client().start_session().await.map_err(driver)?;
-                transaction::start_transaction(&mut session)
-                    .await
-                    .map_err(driver)?;
-                if let Some(pool) = selection {
-                    let current = pool.current_in(&database, &mut session).await;
-                    let Some(current) = settled(current)? else {
-                        return Ok(None);
-                    };
-                    if !current {
-                        session.abort_guarded().await.map_err(driver)?;
+        let (inserted, met_at) = if selection.is_some()
+            || release.is_some()
+            || record.creation_fence.is_some()
+            || self.credit_store.get().is_some()
+        {
+            let database = self
+                .operations
+                .client()
+                .database(&self.operations.namespace().db);
+            let mut session = database.client().start_session().await.map_err(driver)?;
+            transaction::start_transaction(&mut session)
+                .await
+                .map_err(driver)?;
+            let decision = self
+                .check_lifecycle_credit(&mut session, record, credit)
+                .await;
+            let decision = match settled(decision)? {
+                Some(decision) => decision,
+                None => return Ok(None),
+            };
+            if let Err(error) = decision {
+                session.abort_guarded().await.map_err(driver)?;
+                return Err(match error {
+                    SandboxStoreError::CreditRestricted => LifecycleCreateError::CreditRestricted,
+                    other => StoreError::Unavailable(other.to_string()).into(),
+                });
+            }
+            if let Some(pool) = selection {
+                let current = pool.current_in(&database, &mut session).await;
+                let Some(current) = settled(current)? else {
+                    return Ok(None);
+                };
+                if !current {
+                    session.abort_guarded().await.map_err(driver)?;
+                    return Err(LifecycleCreateError::StaleReleasedRuntime);
+                }
+            }
+            if let Some((store, (snapshot, lane))) = release {
+                match store.fence_snapshot(snapshot, lane, &mut session).await {
+                    Ok(LaneFence::Active) => {}
+                    Ok(LaneFence::Contended) => return Ok(None),
+                    Ok(LaneFence::Moved) => {
                         return Err(LifecycleCreateError::StaleReleasedRuntime);
                     }
+                    Err(error) => return Err(StoreError::Unavailable(error.to_string()).into()),
                 }
-                if let Some((store, (snapshot, lane))) = release {
-                    match store.fence_snapshot(snapshot, lane, &mut session).await {
-                        Ok(LaneFence::Active) => {}
-                        Ok(LaneFence::Contended) => return Ok(None),
-                        Ok(LaneFence::Moved) => {
-                            return Err(LifecycleCreateError::StaleReleasedRuntime);
-                        }
-                        Err(error) => return Err(StoreError::Unavailable(error.to_string()).into()),
-                    }
+            }
+            if let Some(fence) = &record.creation_fence {
+                let linked = super::super::creation_outcomes::link_operation(
+                    &database,
+                    &record.owner,
+                    fence,
+                    &record.id,
+                    &mut session,
+                );
+                let Some(linked) = settled(linked.await)? else {
+                    return Ok(None);
+                };
+                if !linked {
+                    session.abort_guarded().await.map_err(driver)?;
+                    let winner = self.read_winner(record, session.operation_time());
+                    return winner.await.map(Some);
                 }
-                if let Some(fence) = &record.creation_fence {
-                    let linked = super::super::creation_outcomes::link_operation(
-                        &database,
-                        &record.owner,
-                        fence,
-                        &record.id,
-                        &mut session,
-                    );
-                    let Some(linked) = settled(linked.await)? else {
-                        return Ok(None);
-                    };
-                    if !linked {
-                        session.abort_guarded().await.map_err(driver)?;
+            }
+            let inserted = match self
+                .operations
+                .insert_one(record)
+                .session(&mut session)
+                .await
+            {
+                Ok(_) => match transaction::commit_transaction(&mut session).await {
+                    transaction::CommitOutcome::Committed => Ok(()),
+                    transaction::CommitOutcome::Unknown(_) => {
                         let winner = self.read_winner(record, session.operation_time());
                         return winner.await.map(Some);
                     }
-                }
-                let inserted = match self
-                    .operations
-                    .insert_one(record)
-                    .session(&mut session)
-                    .await
-                {
-                    Ok(_) => match transaction::commit_transaction(&mut session).await {
-                        transaction::CommitOutcome::Committed => Ok(()),
-                        transaction::CommitOutcome::Unknown(_) => {
-                            let winner = self.read_winner(record, session.operation_time());
-                            return winner.await.map(Some);
-                        }
-                        transaction::CommitOutcome::Retry(error)
-                        | transaction::CommitOutcome::Failed(error) => Err(error),
-                    },
-                    Err(error) => Err(error),
-                };
-                // A conflicting insert has seen the winner no later than this time.
-                (inserted, session.operation_time())
-            } else {
-                let inserted = self.operations.insert_one(record).await.map(|_| ());
-                (inserted, None)
+                    transaction::CommitOutcome::Retry(error)
+                    | transaction::CommitOutcome::Failed(error) => Err(error),
+                },
+                Err(error) => Err(error),
             };
+            // A conflicting insert has seen the winner no later than this time.
+            (inserted, session.operation_time())
+        } else {
+            let inserted = self.operations.insert_one(record).await.map(|_| ());
+            (inserted, None)
+        };
         match inserted {
             Ok(_) => Ok(Some(CreateResult::Created(record.id.clone()))),
             Err(error)

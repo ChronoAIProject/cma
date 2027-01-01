@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -50,7 +50,7 @@
+     result <==> generation as int >= 1
+ }
+ pub open spec fn historical_field_recorded_rule(stored: bool, null_is_absent: bool, null: bool, result: bool) -> bool {
+-    result <==> (stored && (null_is_absent ==> !null))
++    result <== (stored && (null_is_absent ==> !null))
+ }
+ pub open spec fn historical_home_is_complete_rule(digest: bool, full: bool, pool: bool, authority: bool, result: bool) -> bool {
+     !result <==> (!digest && !full && !pool && !authority)

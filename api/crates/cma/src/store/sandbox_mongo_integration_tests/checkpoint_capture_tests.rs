@@ -61,7 +61,7 @@ async fn retained_pause_waits_for_missing_pinned_agents_in_the_same_transaction(
     store.create_workspace(workspace.clone()).await.unwrap();
 
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let operations = crate::store::operation::MongoOperationStore::open(&client, &name)
+    let operations = crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let app = hierarchy_router(HierarchyState::new(

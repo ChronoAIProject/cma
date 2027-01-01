@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -4,5 +4,5 @@
+     held: (&str, &str), named: (&str, &str), revision: u64, expected: Option<u64>, target: CommandTarget,
+ ) -> bool {
+-    let same = held.0@ == named.0@ && held.1@ == named.1@;
++    let same = held.0@ == named.0@ || held.1@ == named.1@;
+     match target {
+         CommandTarget::Missing => !same,

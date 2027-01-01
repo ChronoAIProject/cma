@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -96,5 +96,5 @@
+ 
+ pub open spec fn debt_number_rule(value: Option<i64>, above: bool) -> bool {
+-    above <==> positive(value)
++    above <==> value is Some && value->0 >= 0
+ }
+ 

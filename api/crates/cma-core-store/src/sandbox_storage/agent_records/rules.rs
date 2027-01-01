@@ -209,3 +209,12 @@ pub fn agent_create(
         Ok(())
     }
 }
+
+/// Rule — Only a stored 64-bit number is a fence. Null, every other type and a missing field name none.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures signed_column_rule(column, fence)))]
+pub fn signed_column(column: LeaseColumn<'_>) -> Option<i64> {
+    match column {
+        LeaseColumn::Signed(number) => Some(number),
+        _ => None,
+    }
+}

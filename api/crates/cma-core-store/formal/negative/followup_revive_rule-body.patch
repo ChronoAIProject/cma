@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -177,5 +177,5 @@
+ pub fn revive_takes_followup(target: Option<&str>, image: &str, requested: bool) -> bool {
+     match target {
+-        Some(target) => target != image && requested,
++        Some(target) => target != image || requested,
+         None => true,
+     }

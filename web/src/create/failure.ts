@@ -1,4 +1,4 @@
-import { ApiError } from '@cma/client';
+import { ApiError, creditStopRecoveryPage } from '@cma/client';
 import { CreateAccountError } from '../auth/createAccount';
 import { SandboxCreationStorageError } from '../state/sandboxCreateRecovery';
 import { limitMessage } from '../vocabulary/limits';
@@ -12,6 +12,7 @@ import {
 export interface CreationFailure extends ProfileFailure {
   readonly code: string;
   readonly credentialSetupRequired: boolean;
+  readonly creditRecoveryPage?: string;
 }
 
 const messages: Readonly<Record<string, string>> = {
@@ -54,6 +55,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
   return {
     ...failure,
     code,
+    creditRecoveryPage: unresolved ? undefined : creditStopRecoveryPage(error),
     uncertain: unresolved || (!(error instanceof SandboxCreationStorageError) && failure.uncertain),
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,

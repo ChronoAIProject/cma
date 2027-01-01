@@ -1,0 +1,5 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -44,1 +44,1 @@
+-    matches!(discovered, Some(AttemptError::InvalidEnvelope))
++    matches!(discovered, Some(_))

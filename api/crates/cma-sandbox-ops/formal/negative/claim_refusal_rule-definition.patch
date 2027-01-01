@@ -1,0 +1,5 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    result == if discovered is Some { discovered } else { claimed }
++    discovered is None ==> result == if discovered is Some { discovered } else { claimed }
