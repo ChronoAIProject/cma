@@ -547,10 +547,22 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Classify Workspace initialization responses using the request, current Workspace, and decoded evidence."
+text = "Classify Workspace initialization responses and displaced Runtime evidence against the exact Workspace attempt."
 items = [
     "workspace",
     "workspace::attempt",
+    "workspace::displacement",
+    "workspace::displacement::workspace_displacement",
+    "workspace::displacement::WorkspaceDisplacement",
+    "workspace::displacement::WorkspaceDisplacement::Continue",
+    "workspace::displacement::WorkspaceDisplacement::WaitForStop",
+    "workspace::displacement::WorkspaceDisplacement::SettleInterrupted",
+    "workspace::displacement::WorkspaceRuntimePin",
+    "workspace::displacement::WorkspaceRuntimePin::sandbox_id",
+    "workspace::displacement::WorkspaceRuntimePin::runtime_id",
+    "workspace::displacement::WorkspaceRuntimePin::generation",
+    "workspace::displacement::WorkspaceRuntimePin::boot_id",
+    "workspace::displacement::WorkspaceRuntimePin::home_identity",
     "workspace::parent",
     "workspace::parent::WorkspaceParentComparison",
     "workspace::parent::WorkspaceParentComparison::Changed",
