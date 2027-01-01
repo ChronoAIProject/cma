@@ -38,7 +38,6 @@ ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-similar = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
@@ -2926,32 +2925,8 @@ items = [
     "warm_pool_qualification::install_claim_created_hook",
     "workspace_prepare_observation",
     "workspace_prepare_observation::Code",
-    "workspace_prepare_observation::Code::InvalidReceipt",
-    "workspace_prepare_observation::Code::Local",
-    "workspace_prepare_observation::Code::RepositoryArchiveUnavailable",
-    "workspace_prepare_observation::Code::RepositoryConnectionRequired",
-    "workspace_prepare_observation::Code::RepositoryRefNotFound",
-    "workspace_prepare_observation::Code::RepositorySourceInvalid",
-    "workspace_prepare_observation::Code::RepositorySourceIo",
-    "workspace_prepare_observation::Code::RepositorySourceUnavailable",
-    "workspace_prepare_observation::Code::RepositoryUnavailable",
-    "workspace_prepare_observation::Code::Transport",
-    "workspace_prepare_observation::Code::Unknown",
-    "workspace_prepare_observation::Code::WorkspacePrepareIndeterminate",
-    "workspace_prepare_observation::Code::WorkspacePrepareOutcomeUnknown",
-    "workspace_prepare_observation::Code::WorkspaceRecoveryAttemptFailed",
-    "workspace_prepare_observation::Code::WorkspaceRecoveryIneligible",
-    "workspace_prepare_observation::Code::WorkspaceRecoveryIoFailed",
-    "workspace_prepare_observation::Code::WorkspaceRecoveryPublicationPending",
     "workspace_prepare_observation::Observation",
-    "workspace_prepare_observation::Observation::code",
-    "workspace_prepare_observation::Observation::stage",
-    "workspace_prepare_observation::Observation::wire_retryable",
     "workspace_prepare_observation::Stage",
-    "workspace_prepare_observation::Stage::PrepareRpc",
-    "workspace_prepare_observation::Stage::ReceiptValidation",
-    "workspace_prepare_observation::Stage::RecoveryRpc",
-    "workspace_prepare_observation::Stage::RuntimeInspection",
     "workspace_prepare_observation::observe",
 ]
 

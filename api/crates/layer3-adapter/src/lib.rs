@@ -22,7 +22,13 @@ pub mod archive_source {
 pub mod binding_diagnostics;
 mod browser;
 use cma_runtime_wire::browser_control;
-pub mod file_read_diagnostics;
+pub mod file_read_diagnostics {
+    pub use cma_sandbox_contract::file_read_diagnostics::{
+        measure, scope, transport, Outcome, Stage, TransportPhase,
+    };
+
+    pub(crate) use cma_sandbox_contract::file_read_diagnostics::measure_by_result;
+}
 pub mod file_receiver_retry {
     pub use cma_sandbox_contract::file_receiver_retry::{scope_conditional_write, scope_read};
 
@@ -50,7 +56,11 @@ mod conversation;
 use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
 pub mod terminal_observation;
-mod tool_diff;
+mod tool_diff {
+    pub(crate) use cma_sandbox_contract::tool_diff::reported_diffs;
+}
+#[cfg(test)]
+mod tool_diff_tests;
 pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,
     ConversationUsage,
@@ -111,7 +121,15 @@ use cma_runtime_wire::tool_proxy;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
 use cma_runtime_wire::workspace;
-pub mod workspace_prepare_observation;
+pub mod workspace_prepare_observation {
+    pub use cma_sandbox_contract::workspace_prepare_observation::{
+        observe, Code, Observation, Stage,
+    };
+
+    pub(crate) use cma_sandbox_contract::workspace_prepare_observation::{
+        initialize_rpc, inspection, invalid_receipt, native_transport,
+    };
+}
 mod workspace_removal;
 
 pub use cma_sandbox_contract::DesktopFrame;

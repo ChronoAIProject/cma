@@ -15,6 +15,7 @@ pub mod agent_provider;
 pub mod binding_diagnostics;
 pub mod codex {
     pub mod connections;
+    pub mod deliverable_output;
 }
 pub mod conversation;
 pub mod conversation_observation;
@@ -38,6 +39,8 @@ pub mod runtime_request_audit;
 pub mod runtime_retirement;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
+pub mod tool_diff;
+pub mod workspace_prepare_observation;
 pub mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.

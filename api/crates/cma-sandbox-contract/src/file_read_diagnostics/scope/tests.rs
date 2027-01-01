@@ -71,7 +71,7 @@ async fn concurrent_scopes_keep_observations_separate() {
 
 #[tokio::test]
 async fn transport_labels_distinguish_status_from_content_and_ignore_other_operations() {
-    use crate::wire::WireOperation;
+    use cma_runtime_wire::wire::WireOperation;
     let events = Arc::new(Mutex::new(Vec::new()));
     let observed = events.clone();
     scope(

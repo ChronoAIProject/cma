@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics.rs
++++ b/src/file_read_diagnostics.rs
+@@ -110,3 +110,3 @@
+     if observed > u64::MAX as u128 {
+-        u64::MAX
++        u64::MAX - 1
+     } else {

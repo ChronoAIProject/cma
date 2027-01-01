@@ -10,6 +10,7 @@ cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -600,4 +601,119 @@ items = [
     "codex::connections::CODEX_SUBSCRIPTION_CONNECTION",
     "codex::connections::CONNECTION_SERVICES",
     "codex::connections::PUBLIC_CODEX_SERVICE",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify and time only the original scoped file-read operations."
+items = [
+    "file_read_diagnostics::measure",
+    "file_read_diagnostics::measure_by_result",
+    "file_read_diagnostics::scope",
+    "file_read_diagnostics::transport",
+    "file_read_diagnostics::file_read_transport_stage",
+    "file_read_diagnostics::file_read_elapsed_micros",
+    "file_read_diagnostics::file_read_result_outcome",
+    "file_read_diagnostics::FileReadTransport",
+    "file_read_diagnostics::FileReadTransport::Status",
+    "file_read_diagnostics::FileReadTransport::Read",
+    "file_read_diagnostics::FileReadTransport::Other",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the bounded observations for one Workspace initialization and its original outcome."
+items = [
+    "workspace_prepare_observation",
+    "workspace_prepare_observation::Code",
+    "workspace_prepare_observation::Code::InvalidReceipt",
+    "workspace_prepare_observation::Code::Local",
+    "workspace_prepare_observation::Code::RepositoryArchiveUnavailable",
+    "workspace_prepare_observation::Code::RepositoryConnectionRequired",
+    "workspace_prepare_observation::Code::RepositoryRefNotFound",
+    "workspace_prepare_observation::Code::RepositorySourceInvalid",
+    "workspace_prepare_observation::Code::RepositorySourceIo",
+    "workspace_prepare_observation::Code::RepositorySourceUnavailable",
+    "workspace_prepare_observation::Code::RepositoryUnavailable",
+    "workspace_prepare_observation::Code::Transport",
+    "workspace_prepare_observation::Code::Unknown",
+    "workspace_prepare_observation::Code::WorkspacePrepareIndeterminate",
+    "workspace_prepare_observation::Code::WorkspacePrepareOutcomeUnknown",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryAttemptFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIneligible",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIoFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryPublicationPending",
+    "workspace_prepare_observation::InitializationPlan",
+    "workspace_prepare_observation::InitializationPlan::Direct",
+    "workspace_prepare_observation::InitializationPlan::MarkTransport",
+    "workspace_prepare_observation::Observation",
+    "workspace_prepare_observation::Observation::code",
+    "workspace_prepare_observation::Observation::stage",
+    "workspace_prepare_observation::Observation::wire_retryable",
+    "workspace_prepare_observation::ObservationEvent",
+    "workspace_prepare_observation::ObservationEvent::Inspection",
+    "workspace_prepare_observation::ObservationEvent::InvalidReceipt",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport::initializing",
+    "workspace_prepare_observation::Stage",
+    "workspace_prepare_observation::Stage::PrepareRpc",
+    "workspace_prepare_observation::Stage::ReceiptValidation",
+    "workspace_prepare_observation::Stage::RecoveryRpc",
+    "workspace_prepare_observation::Stage::RuntimeInspection",
+    "workspace_prepare_observation::initialization_plan",
+    "workspace_prepare_observation::initialize_rpc",
+    "workspace_prepare_observation::inspection",
+    "workspace_prepare_observation::invalid_receipt",
+    "workspace_prepare_observation::native_transport",
+    "workspace_prepare_observation::observation_for",
+    "workspace_prepare_observation::observe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project a bounded local diagnostic from the failed ACP deliverable tool result."
+items = [
+    "codex::deliverable_output",
+    "codex::deliverable_output::DeliverableDisposition",
+    "codex::deliverable_output::DeliverableDisposition::Business",
+    "codex::deliverable_output::DeliverableDisposition::Business::code",
+    "codex::deliverable_output::DeliverableDisposition::Business::guidance",
+    "codex::deliverable_output::DeliverableDisposition::Business::retryable",
+    "codex::deliverable_output::DeliverableDisposition::Transport",
+    "codex::deliverable_output::DeliverableDisposition::Unavailable",
+    "codex::deliverable_output::deliverable_disposition",
+    "codex::deliverable_output::deliverable_guidance",
+    "codex::deliverable_output::deliverable_route",
+    "codex::deliverable_output::failure_summary",
+    "codex::deliverable_output::is_failed_deliverable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render bounded tool file-diff observations and report counts only for exact inputs."
+items = [
+    "tool_diff",
+    "tool_diff::DIFF_TEXT_LIMIT",
+    "tool_diff::DiffAppend",
+    "tool_diff::DiffAppend::bytes",
+    "tool_diff::DiffAppend::truncated",
+    "tool_diff::DiffLineChange",
+    "tool_diff::DiffLineChange::Add",
+    "tool_diff::DiffLineChange::Remove",
+    "tool_diff::DiffLineChange::Same",
+    "tool_diff::DiffLineCounts",
+    "tool_diff::DiffLineCounts::added",
+    "tool_diff::DiffLineCounts::removed",
+    "tool_diff::DiffReportMode",
+    "tool_diff::DiffReportMode::Empty",
+    "tool_diff::DiffReportMode::Exact",
+    "tool_diff::DiffReportMode::Incomplete",
+    "tool_diff::FileDiffCounts",
+    "tool_diff::FileDiffCounts::exact",
+    "tool_diff::FileDiffCounts::lines",
+    "tool_diff::diff_append",
+    "tool_diff::diff_line",
+    "tool_diff::diff_report_mode",
+    "tool_diff::diff_total_lines",
+    "tool_diff::reported_diffs",
 ]

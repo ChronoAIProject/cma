@@ -3,7 +3,11 @@
 use cma_sandbox_adapter::codex_config as config;
 #[path = "codex/construction_binding.rs"]
 mod construction;
-pub(crate) mod deliverable_output;
+pub(crate) mod deliverable_output {
+    pub(crate) use cma_sandbox_contract::codex::deliverable_output::{
+        failure_summary, is_failed_deliverable,
+    };
+}
 pub use construction::{CodexAdapter, CodexSandboxSpec};
 mod home {
     use super::CodexConfig;
