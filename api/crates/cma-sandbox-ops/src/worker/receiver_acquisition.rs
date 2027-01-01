@@ -3,15 +3,15 @@
 use std::future::Future;
 
 use cma_operation_runner::{
-    fenced_timeout::{Confirmed, OperationContext},
-    receiver::{receiver_window_live, DisplacedClaimAction, WorkerReclaim},
+    fenced_timeout::{Confirmed, OperationContext, RollbackCause},
+    receiver::{receiver_window_live, DisplacedClaimAction, ReceiverRollbackPlan, WorkerReclaim},
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
-    receiver_claim_gate, reclaimed_receiver, refreshed_grant_readback, ReceiverClaimGate,
-    RefreshedGrantReadback,
+    receiver_claim_gate, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
+    ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -105,4 +105,31 @@ pub async fn confirm_placed_receiver<Error>(
         )),
         ReceiverClaimGate::Proceed => Ok(true),
     }
+}
+
+// formal: blocked — Check placement before polling only the chosen rollback write. | routing observation and Store futures | receiver_rollback_plan, receiver_rollback_entry | receiver_placement::receiver_rollback_uses_the_selected_fence_and_reread
+pub async fn enter_receiver_rollback<Error>(
+    plan: ReceiverRollbackPlan,
+    placement: impl FnOnce() -> bool,
+    deadline: impl Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+    predecessor_issuance: impl Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+) -> Result<ReceiverRollbackEntry, Error> {
+    let confirmed = match plan {
+        ReceiverRollbackPlan::FenceDeadline => {
+            if !placement() {
+                return Ok(ReceiverRollbackEntry::Refuse);
+            }
+            deadline.await?
+        }
+        ReceiverRollbackPlan::CheckPredecessorIssuance => {
+            if !placement() {
+                return Ok(ReceiverRollbackEntry::Refuse);
+            }
+            predecessor_issuance.await?
+        }
+        ReceiverRollbackPlan::Continue | ReceiverRollbackPlan::ReadClock => {
+            return Ok(ReceiverRollbackEntry::Continue);
+        }
+    };
+    Ok(receiver_rollback_entry(plan, confirmed))
 }

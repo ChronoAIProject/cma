@@ -61,4 +61,12 @@ pub open spec fn receiver_claim_gate_rule(confirmed: Confirmed<()>, placed: Opti
     &&& (route is ObservePlacement <==> (live && placed is None))
     &&& (route is Refuse <==> (!live || placed == Some(false)))
 }
+
+pub open spec fn receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, confirmed: Confirmed<RollbackCause>, route: ReceiverRollbackEntry) -> bool {
+    let writes = plan is FenceDeadline || plan is CheckPredecessorIssuance;
+    let committed = confirmed is Applied || confirmed is Replayed;
+    &&& (route is Reread <==> (writes && committed))
+    &&& (route is Refuse <==> (plan is FenceDeadline && !committed))
+    &&& (route matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> plan is FenceDeadline))
+}
 }

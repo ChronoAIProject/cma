@@ -12,12 +12,12 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    confirm_placed_receiver, read_refreshed_grant, reclaim_receiver, refresh_grant_placement,
-    settle_displaced_receiver,
+    confirm_placed_receiver, enter_receiver_rollback, read_refreshed_grant, reclaim_receiver,
+    refresh_grant_placement, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
-    stopped_provider_observation, undispatched_create_witness,
+    stopped_provider_observation, undispatched_create_witness, ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -199,46 +199,31 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             }
             plan => plan,
         };
-        let entered_rollback = match rollback {
-            ReceiverRollbackPlan::FenceDeadline => {
-                clock = None;
-                if !placement_accepts(routing, candidate)
-                    || !matches!(
-                        phases
-                            .mark_fencing_rollback(claim, Some(RollbackCause::Deadline))
-                            .await?,
-                        Confirmed::Applied(_) | Confirmed::Replayed(_)
-                    )
-                {
-                    return Ok(None);
+        match enter_receiver_rollback(
+            rollback,
+            || placement_accepts(routing, candidate),
+            phases.mark_fencing_rollback(claim, Some(RollbackCause::Deadline)),
+            phases.mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor),
+        )
+        .await?
+        {
+            ReceiverRollbackEntry::Refuse => return Ok(None),
+            ReceiverRollbackEntry::Continue => {}
+            ReceiverRollbackEntry::Reread { discard_clock } => {
+                if discard_clock {
+                    clock = None;
                 }
-                true
-            }
-            ReceiverRollbackPlan::CheckPredecessorIssuance => {
-                // Acceptance wins if it committed first. A live owner keeps its in-flight path.
-                if !placement_accepts(routing, candidate) {
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let Some(persisted) = self
+                    .store
+                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                    .await?
+                    .filter(|persisted| persisted.renews_receiver_operation(claim))
+                else {
                     return Ok(None);
-                }
-                matches!(
-                    phases
-                        .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
-                        .await?,
-                    Confirmed::Applied(_) | Confirmed::Replayed(_)
-                )
+                };
+                *claim = persisted;
             }
-            ReceiverRollbackPlan::Continue | ReceiverRollbackPlan::ReadClock => false,
-        };
-        if entered_rollback {
-            claim.lease.phase = OpExecPhase::FencingRollback;
-            let Some(persisted) = self
-                .store
-                .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                .await?
-                .filter(|persisted| persisted.renews_receiver_operation(claim))
-            else {
-                return Ok(None);
-            };
-            *claim = persisted;
         }
         if !confirm_placed_receiver(phases.confirm_claim(claim), || {
             placement_accepts(routing, candidate)

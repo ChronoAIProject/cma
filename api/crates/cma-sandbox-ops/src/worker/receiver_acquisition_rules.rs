@@ -3,9 +3,9 @@
 use cma_operation_runner::{
     fenced_timeout::{
         image_recovery::{classify_image_recovery, ImageRecoveryFailure},
-        Confirmed, PhaseBError,
+        Confirmed, PhaseBError, RollbackCause,
     },
-    receiver::{receiver_operation_renews, ReceiverClaim},
+    receiver::{receiver_operation_renews, ReceiverClaim, ReceiverRollbackPlan},
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -133,5 +133,39 @@ pub fn receiver_claim_gate(confirmed: Confirmed<()>, placed: Option<bool>) -> Re
         None => ReceiverClaimGate::ObservePlacement,
         Some(true) => ReceiverClaimGate::Proceed,
         Some(false) => ReceiverClaimGate::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverRollbackEntry {
+    Refuse,
+    Continue,
+    Reread { discard_clock: bool },
+}
+
+// Rule — A committed rollback write is adopted. Losing the deadline fence stops entry, while losing the issuance race leaves execution in place.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures receiver_rollback_entry_rule(plan, confirmed, route)))]
+pub fn receiver_rollback_entry(
+    plan: ReceiverRollbackPlan,
+    confirmed: Confirmed<RollbackCause>,
+) -> ReceiverRollbackEntry {
+    let committed = reclaimed_receiver(confirmed).is_some();
+    match plan {
+        ReceiverRollbackPlan::FenceDeadline => {
+            if committed {
+                ReceiverRollbackEntry::Reread {
+                    discard_clock: true,
+                }
+            } else {
+                ReceiverRollbackEntry::Refuse
+            }
+        }
+        ReceiverRollbackPlan::CheckPredecessorIssuance if committed => {
+            ReceiverRollbackEntry::Reread {
+                discard_clock: false,
+            }
+        }
+        _ => ReceiverRollbackEntry::Continue,
     }
 }

@@ -1,10 +1,10 @@
-use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError};
-use cma_operation_runner::receiver::ReceiverClaim;
+use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
+use cma_operation_runner::receiver::{ReceiverClaim, ReceiverRollbackPlan};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
-    receiver_claim_gate, ReceiverClaimGate, RefreshedGrantReadback,
+    receiver_claim_gate, receiver_rollback_entry, ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 use vstd::prelude::*;
 
@@ -117,5 +117,17 @@ pub fn check_receiver_claim_gate_rule(confirmation: Confirmed<()>, placement: Op
     assert(result is Proceed ==> placement == Some(true));
     assert(result is ObservePlacement ==> placement is None);
     assert(confirmation is StaleFence || confirmation is Superseded ==> result is Refuse);
+}
+
+pub fn check_receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, fence: Confirmed<RollbackCause>) {
+    let deadline = receiver_rollback_entry(ReceiverRollbackPlan::FenceDeadline, Confirmed::Applied(RollbackCause::Deadline));
+    let stopped = receiver_rollback_entry(ReceiverRollbackPlan::FenceDeadline, Confirmed::Superseded);
+    let accepted = receiver_rollback_entry(ReceiverRollbackPlan::CheckPredecessorIssuance, Confirmed::StaleFence);
+    let issuance = receiver_rollback_entry(ReceiverRollbackPlan::CheckPredecessorIssuance, Confirmed::Replayed(RollbackCause::CreateCredentialExpiry));
+    assert((deadline matches ReceiverRollbackEntry::Reread { discard_clock: true }) && stopped is Refuse && accepted is Continue && (issuance matches ReceiverRollbackEntry::Reread { discard_clock: false })); // checks receiver_rollback_entry_rule with receiver_acquisition::check_receiver_rollback_entry_rule in receiver_placement::receiver_rollback_uses_the_selected_fence_and_reread
+    let ghost initial = plan;
+    let actual = receiver_rollback_entry(plan, fence);
+    assert(actual is Reread ==> (fence is Applied || fence is Replayed));
+    assert(actual matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> initial is FenceDeadline));
 }
 }

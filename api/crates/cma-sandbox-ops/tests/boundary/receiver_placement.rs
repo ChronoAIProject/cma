@@ -681,6 +681,102 @@ async fn receiver_confirmation_checks_placement_after_a_committed_claim() {
     }
 }
 
+#[tokio::test]
+async fn receiver_rollback_uses_the_selected_fence_and_reread() {
+    use cma_operation_runner::{
+        fenced_timeout::{Confirmed, RollbackCause},
+        receiver::ReceiverRollbackPlan,
+    };
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::enter_receiver_rollback,
+        receiver_acquisition_rules::ReceiverRollbackEntry,
+    };
+    use std::cell::RefCell;
+
+    for (plan, placed, observed, expected, order) in [
+        (
+            ReceiverRollbackPlan::Continue,
+            true,
+            Ok(Confirmed::StaleFence),
+            Ok(ReceiverRollbackEntry::Continue),
+            &[][..],
+        ),
+        (
+            ReceiverRollbackPlan::ReadClock,
+            true,
+            Ok(Confirmed::StaleFence),
+            Ok(ReceiverRollbackEntry::Continue),
+            &[][..],
+        ),
+        (
+            ReceiverRollbackPlan::FenceDeadline,
+            false,
+            Ok(Confirmed::StaleFence),
+            Ok(ReceiverRollbackEntry::Refuse),
+            &["placement"][..],
+        ),
+        (
+            ReceiverRollbackPlan::FenceDeadline,
+            true,
+            Ok(Confirmed::Superseded),
+            Ok(ReceiverRollbackEntry::Refuse),
+            &["placement", "deadline"][..],
+        ),
+        (
+            ReceiverRollbackPlan::FenceDeadline,
+            true,
+            Ok(Confirmed::Applied(RollbackCause::Deadline)),
+            Ok(ReceiverRollbackEntry::Reread {
+                discard_clock: true,
+            }),
+            &["placement", "deadline"][..],
+        ),
+        (
+            ReceiverRollbackPlan::CheckPredecessorIssuance,
+            true,
+            Ok(Confirmed::StaleFence),
+            Ok(ReceiverRollbackEntry::Continue),
+            &["placement", "issuance"][..],
+        ),
+        (
+            ReceiverRollbackPlan::CheckPredecessorIssuance,
+            true,
+            Ok(Confirmed::Replayed(RollbackCause::CreateCredentialExpiry)),
+            Ok(ReceiverRollbackEntry::Reread {
+                discard_clock: false,
+            }),
+            &["placement", "issuance"][..],
+        ),
+        (
+            ReceiverRollbackPlan::CheckPredecessorIssuance,
+            true,
+            Err("Store unavailable"),
+            Err("Store unavailable"),
+            &["placement", "issuance"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = enter_receiver_rollback(
+            plan,
+            || {
+                calls.borrow_mut().push("placement");
+                placed
+            },
+            async {
+                calls.borrow_mut().push("deadline");
+                observed
+            },
+            async {
+                calls.borrow_mut().push("issuance");
+                observed
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
+
 #[test]
 fn receiver_provider_qualification_keeps_raw_results_and_witnesses() {
     use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
