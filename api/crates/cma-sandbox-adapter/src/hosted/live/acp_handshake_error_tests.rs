@@ -155,7 +155,7 @@ fn protected_legacy_errors_keep_the_exact_phase_and_special_mapping() {
         );
     }
     let guarded =
-        AdapterError::NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason::Pending);
+        AdapterError::NativeClaimNotReady(crate::agent_sandbox::native::NativeClaimGuardReason::Pending);
     assert_eq!(
         protected_setup_failure(guarded.clone(), "session_load"),
         guarded
@@ -168,7 +168,7 @@ fn protected_setup_maps_all_raw_errors_and_keeps_preserved_payloads() {
         RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
     };
 
-    let mut errors = Vec::from(crate::agent_sandbox::relay_readiness_retry::relay_other_error_examples());
+    let mut errors = Vec::from(crate::agent_sandbox::native::relay_readiness_retry::relay_other_error_examples());
     errors.extend([
         AdapterError::Unavailable("untrusted descriptor".into()),
         AdapterError::Rejected("untrusted descriptor".into()),

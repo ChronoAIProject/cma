@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation};
+use crate::hosted::live::{HostedControlTransport, HostedMutation};
 
 #[tokio::test]
 async fn native_api_stream_carries_authenticated_control_history_and_websocket() {
@@ -144,7 +144,7 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
 
 #[tokio::test]
 async fn native_api_stream_never_retries_a_control_request_after_lost_response() {
-    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture as memory_fixture};
+    use crate::hosted::live::memory::lifecycle_tests::{bootstrap_request, fixture as memory_fixture};
     use crate::wire::v4::{BootstrapRuntimeRequest, BOOTSTRAP_RUNTIME_PATH};
 
     let (_, _, _, identity) = memory_fixture().await;
@@ -318,7 +318,7 @@ async fn native_exec_success_status_preserves_buffered_stdout_and_refuses_writes
         .transport
         .native_stream(
             &endpoint,
-            cma_sandbox_adapter::runtime_stream::REQUEST_STREAM_ADMISSION,
+            crate::runtime_stream::REQUEST_STREAM_ADMISSION,
         )
         .await
         .unwrap();
@@ -377,7 +377,7 @@ async fn native_exec_readiness_failure_and_cancellation_never_send_runtime_crede
 
 #[tokio::test]
 async fn capacity_recovery_proof_uses_the_selected_authenticated_native_transport() {
-    use crate::hosted::HostedControlTransport as _;
+    use crate::hosted::live::HostedControlTransport as _;
     for mode in [
         NativeRuntimeTransport::KubernetesPortforward,
         NativeRuntimeTransport::KubernetesExec,

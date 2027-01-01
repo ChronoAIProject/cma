@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::live::HostedControlTransport;
 use crate::owner_protocol::{
     observe_inspection_failure, scope, test_support::TestAuthority, OwnershipFailure,
     OwnershipFailureReason as Reason, OwnershipPhase as Phase, StagingInspectionRefusal,

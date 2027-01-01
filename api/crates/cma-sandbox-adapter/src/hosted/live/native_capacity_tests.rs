@@ -1,7 +1,7 @@
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use super::*;
-use crate::agent_sandbox::{RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass};
-use crate::hosted::HostedControlTransport;
+use crate::agent_sandbox::native::{RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass};
+use crate::hosted::live::HostedControlTransport;
 
 #[path = "native_close_effect_tests.rs"]
 mod close_effect;
@@ -108,7 +108,7 @@ async fn last_request_permit_opens_a_new_connection_once_and_idle_reuse_holds_no
         let fixture = Fixture::with_capacity(
             Mode::Persistent,
             mode,
-            crate::agent_sandbox::RuntimeCapacityConfig {
+            crate::agent_sandbox::native::RuntimeCapacityConfig {
                 request_reserve: 0,
                 ..Default::default()
             },
@@ -246,7 +246,7 @@ async fn native_conversation_reopen_uses_reserve_without_changing_admitted_ident
     let fixture = Fixture::with_capacity(
         Mode::Success,
         NativeRuntimeTransport::KubernetesExec,
-        crate::agent_sandbox::RuntimeCapacityConfig {
+        crate::agent_sandbox::native::RuntimeCapacityConfig {
             stream_reserve: 16,
             request_reserve: 8,
             ..Default::default()
@@ -296,7 +296,7 @@ async fn continuity_and_control_requests_use_reserve_at_full_ordinary_capacity()
     let fixture = Fixture::with_capacity(
         Mode::Persistent,
         NativeRuntimeTransport::KubernetesExec,
-        crate::agent_sandbox::RuntimeCapacityConfig {
+        crate::agent_sandbox::native::RuntimeCapacityConfig {
             request_reserve: 8,
             ..Default::default()
         },
@@ -341,18 +341,18 @@ async fn continuity_and_control_requests_use_reserve_at_full_ordinary_capacity()
     assert_eq!(authority.available_requests(), 32);
 }
 
-fn open_mutation_for(slot: &str, op_id: &str) -> crate::hosted::HostedMutation {
+fn open_mutation_for(slot: &str, op_id: &str) -> crate::hosted::live::HostedMutation {
     let (mut request, _) = super::super::super::open::open_fixture();
     request.request.rt_op_id = op_id.into();
     request.request.resources.agent_id = AgentSlot::new(slot);
     request.request.resources.worktree.name = format!("worktree-{slot}");
     request.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
-    crate::hosted::HostedMutation::OpenComplete(request)
+    crate::hosted::live::HostedMutation::OpenComplete(request)
 }
 
 #[tokio::test]
 async fn permit_starvation_queued_control_waiters_hold_no_permits_and_allow_continuity_ownership() {
-    use crate::agent_sandbox::RuntimeCapacityConfig;
+    use crate::agent_sandbox::native::RuntimeCapacityConfig;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
     let fixture = Fixture::with_capacity(
@@ -441,8 +441,8 @@ async fn permit_starvation_queued_control_waiters_hold_no_permits_and_allow_cont
 
 #[tokio::test]
 async fn permit_starvation_open_complete_burst_preserves_continuity_ownership_headroom() {
-    use crate::agent_sandbox::RuntimeCapacityConfig;
-    use crate::hosted::HostedMutationReceipt;
+    use crate::agent_sandbox::native::RuntimeCapacityConfig;
+    use crate::hosted::live::HostedMutationReceipt;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
     let fixture = Fixture::with_capacity(
@@ -534,7 +534,7 @@ async fn permit_starvation_open_complete_burst_preserves_continuity_ownership_he
 #[tokio::test]
 async fn permit_starvation_concurrent_open_complete_runs_in_parallel_without_blocking_control_or_ownership(
 ) {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
     let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
@@ -952,7 +952,7 @@ async fn wait_physical_sessions_drained(fixture: &Fixture) {
 #[tokio::test]
 async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_ownership_deadline()
 {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
     use std::collections::BTreeSet;
 
@@ -1211,7 +1211,7 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
 
 #[tokio::test]
 async fn mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_reserve() {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
     use std::collections::BTreeSet;
 
@@ -1486,7 +1486,7 @@ async fn mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_re
 
 #[tokio::test]
 async fn ordinary_request_allowance_24_of_32_blocks_25th_ordinary_while_ownership_completes() {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
     let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;

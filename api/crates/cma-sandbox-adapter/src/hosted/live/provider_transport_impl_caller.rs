@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::{
+use crate::{
     hosted_transport_policy::{
         capacity_recovery_prompt_confirmed, hosted_attached_conversation,
         hosted_bound_file_matches, hosted_status_lane, retained_attachment_authorized,
@@ -58,8 +58,8 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        request: &crate::hosted::live::HostedMutation,
+    ) -> crate::Result<crate::hosted::live::HostedMutationReceipt> {
         let (fence, operation, _) = request.authority();
         super::super::startup_timing::with_operation(operation, fence, self.mutate(handle, request))
             .await
@@ -80,7 +80,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
     async fn challenge_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
-        binding: &crate::agent_sandbox::PodBinding,
+        binding: &crate::agent_sandbox::native::PodBinding,
         owner: &crate::owner_protocol::TransportOwner,
     ) -> crate::Result<bool> {
         self.challenge_native_receiver(handle, binding, owner).await
@@ -259,7 +259,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
     async fn prove_native_runtime_boot(
         &self,
         handle: &RuntimeHandle,
-        pod: &crate::agent_sandbox::PodBinding,
+        pod: &crate::agent_sandbox::native::PodBinding,
         digest: &str,
         request: &crate::RuntimeStatusRequest,
         boot_id: &str,
@@ -312,7 +312,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
     async fn exchange_bound_file_read(
         &self,
         handle: &RuntimeHandle,
-        pod: &crate::agent_sandbox::PodBinding,
+        pod: &crate::agent_sandbox::native::PodBinding,
         request_sha256: &str,
         request: crate::AgentFileReadRequest,
     ) -> crate::Result<Option<ResponseFrame>> {

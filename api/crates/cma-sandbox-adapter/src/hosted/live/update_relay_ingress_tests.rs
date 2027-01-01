@@ -16,7 +16,7 @@ fn fixture() -> (IngressBudget, IngressOwnershipPolicy) {
 fn isolated_relay_and_capture_deallocation_contract() {
     use crate::allocation_probe::{deallocation, AllocationProbe};
     if deallocation::isolated(
-        "hosted::update_relay::ingress_tests::isolated_relay_and_capture_deallocation_contract",
+        "hosted::live::update_relay::ingress_tests::isolated_relay_and_capture_deallocation_contract",
     ) {
         return;
     }

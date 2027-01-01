@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::memory::lifecycle_tests::open_request;
+use crate::hosted::live::memory::lifecycle_tests::open_request;
 use crate::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
     RuntimeIdentity, WorkspacePlan,

@@ -15,7 +15,7 @@ async fn retirement_probe_rechecks_failure_without_confirmation_or_owner_renewal
         let listener = listener().await;
         let address = listener.local_addr().unwrap();
         let handle = RuntimeHandle::new("agent-sandbox:fixture:original");
-        let binding = crate::agent_sandbox::PodBinding {
+        let binding = crate::agent_sandbox::native::PodBinding {
             sandbox_name: "fixture".into(),
             sandbox_uid: "original".into(),
             pod_name: "fixture-pod".into(),

@@ -225,9 +225,9 @@ async fn measure_open(
         let receipt = if resume {
             expected.clone()
         } else {
-            let mutation = crate::hosted::HostedMutation::OpenComplete(request.clone());
+            let mutation = crate::hosted::live::HostedMutation::OpenComplete(request.clone());
             match transport.exchange_mutation(&handle, &mutation).await? {
-                crate::hosted::HostedMutationReceipt::OpenComplete(receipt) => receipt,
+                crate::hosted::live::HostedMutationReceipt::OpenComplete(receipt) => receipt,
                 _ => panic!("expected OpenComplete receipt"),
             }
         };
@@ -245,8 +245,8 @@ async fn measure_open(
             updates,
         );
         if resume {
-            crate::hosted::with_hosted_attachment_identity(
-                crate::hosted::HostedAttachmentIdentity {
+            crate::hosted::live::with_hosted_attachment_identity(
+                crate::hosted::live::HostedAttachmentIdentity {
                     runtime: handle.clone(),
                     slot: receipt.receipt.resources.agent_id.clone(),
                     authority_fence: receipt.authority_fence,

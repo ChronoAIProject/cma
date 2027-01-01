@@ -1,9 +1,9 @@
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use super::*;
 
 #[tokio::test]
 async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_deliveries() {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
 
     let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
     fixture
@@ -529,7 +529,7 @@ async fn concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session
 
 #[tokio::test]
 async fn ephemeral_open_holds_physical_slot_until_stream_teardown_completes() {
-    use crate::hosted::HostedMutationReceipt;
+    use crate::hosted::live::HostedMutationReceipt;
 
     let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
     fixture

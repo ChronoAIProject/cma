@@ -109,7 +109,7 @@ fn idle_reopen_cannot_substitute_the_weaker_inspection_result() {
 #[test]
 fn retained_idle_native_history_success_and_refusal_paths() {
     let test = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../cma-sandbox-adapter/src/codex/recovery_idle_test.py");
+        .join("src/codex/recovery_idle_test.py");
     let output = std::process::Command::new("python3")
         .arg("-B")
         .arg(test)

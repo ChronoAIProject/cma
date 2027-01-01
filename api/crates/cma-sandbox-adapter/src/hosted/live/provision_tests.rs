@@ -50,7 +50,7 @@ mod runtime_transition {
     use std::sync::{Arc, Mutex};
 
     use crate::codex::{CodexAdapter, CodexSandboxSpec};
-    use crate::hosted::HostedBackend;
+    use crate::hosted::live::HostedBackend;
     use crate::provider::ProviderSandboxRequest;
     use crate::wire::{RequestFrame, ResponseFrame};
     use crate::{
@@ -84,7 +84,7 @@ mod runtime_transition {
             action: RuntimeTransitionAction,
         ) -> Result<RuntimeTransitionPermit> {
             self.calls.lock().unwrap().push("prepare");
-            let identity = crate::hosted::deployment::provider_request_identity(previous)?;
+            let identity = crate::hosted::live::deployment::provider_request_identity(previous)?;
             assert_eq!(identity.generation, 2);
             Ok(RuntimeTransitionPermit {
                 runtime: handle.clone(),
@@ -105,7 +105,7 @@ mod runtime_transition {
             self.calls.lock().unwrap().push("suspend");
             assert_eq!(handle, &permit.runtime);
             assert_eq!(
-                crate::hosted::deployment::provider_request_identity(previous)?.generation,
+                crate::hosted::live::deployment::provider_request_identity(previous)?.generation,
                 permit.generation
             );
             assert_eq!(permit.operation_id, "a".repeat(64));
@@ -126,11 +126,11 @@ mod runtime_transition {
             assert_eq!(home, Some(&self.expected));
             assert_eq!(previous.image.uri, next.image.uri);
             assert_eq!(
-                crate::hosted::deployment::provider_request_identity(previous)?.generation,
+                crate::hosted::live::deployment::provider_request_identity(previous)?.generation,
                 permit.generation
             );
             assert_eq!(
-                crate::hosted::deployment::provider_request_identity(next)?.generation,
+                crate::hosted::live::deployment::provider_request_identity(next)?.generation,
                 3
             );
             assert_eq!(permit.operation_id, "b".repeat(64));

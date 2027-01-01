@@ -1,11 +1,11 @@
 use super::{HostedSubscriptionBinding, HostedSubscriptionSource};
-use crate::hosted::source_ownership::HostedOwned;
+use crate::hosted::live::source_ownership::HostedOwned;
 use crate::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, SharedOwned,
 };
 use crate::{AgentSlot, RuntimeHandle};
-use cma_sandbox_adapter::{
+use crate::{
     hosted_subscription_binding::{self, NativeLogin, SubscriptionBinding as BindingState},
     hosted_subscription_policy::{subscription_binding_owned, subscription_login_credential_allowed, subscription_login_reply_allowed},
 };
@@ -13,12 +13,12 @@ use serde_json::Value;
 use std::sync::OnceLock;
 
 #[repr(transparent)]
-pub(in crate::hosted) struct SubscriptionBinding(
+pub(in crate::hosted::live) struct SubscriptionBinding(
     BindingState<HostedSubscriptionBinding, AdmittedSubscriptionBinding>,
 );
 
 #[derive(Clone)]
-pub(in crate::hosted) struct AdmittedSubscriptionBinding(SharedOwned<Binding>);
+pub(in crate::hosted::live) struct AdmittedSubscriptionBinding(SharedOwned<Binding>);
 
 pub(super) type Binding = hosted_subscription_binding::Binding<HostedOwned<dyn HostedSubscriptionSource>>;
 
@@ -32,7 +32,7 @@ impl AdmittedSubscriptionBinding {
             reason = "admitted producers are supplied by the transport package"
         )
     )]
-    pub(in crate::hosted) fn new(
+    pub(in crate::hosted::live) fn new(
         policy: &IngressOwnershipPolicy,
         source: HostedOwned<dyn HostedSubscriptionSource>,
         sandbox_id: &str,
@@ -62,7 +62,7 @@ impl AdmittedSubscriptionBinding {
         })))
     }
 
-    pub(in crate::hosted) fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
+    pub(in crate::hosted::live) fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
         let owner = self.0.belongs_to(policy);
         let source = owner.then(|| self.0.source.belongs_to(policy));
         subscription_binding_owned(owner, source)
@@ -80,13 +80,13 @@ fn invalid_owner() -> AdmissionRefusal {
 }
 
 impl SubscriptionBinding {
-    pub(in crate::hosted) fn input_readiness(&self) -> Option<&dyn crate::ConversationInputGuard> {
+    pub(in crate::hosted::live) fn input_readiness(&self) -> Option<&dyn crate::ConversationInputGuard> {
         self.0.input_readiness().map(|login| login as &dyn crate::ConversationInputGuard)
     }
 
-    pub(in crate::hosted) async fn authenticate(
+    pub(in crate::hosted::live) async fn authenticate(
         &self,
-        bridge: &crate::hosted::acp::Bridge,
+        bridge: &crate::hosted::live::acp::Bridge,
         pinned_prompt: bool,
     ) -> crate::Result<()> {
         let method = "cma/codex/authenticate";
@@ -129,7 +129,7 @@ impl SubscriptionBinding {
         bridge.call(method, serde_json::json!({})).await.map(|_| ())
     }
 
-    pub(in crate::hosted) async fn credential(&self, params: &Value) -> crate::Result<Value> {
+    pub(in crate::hosted::live) async fn credential(&self, params: &Value) -> crate::Result<Value> {
         match &self.0 {
             BindingState::Legacy(binding, _) => binding.credential(params).await,
             BindingState::Admitted(_) => Err(crate::AdapterError::Unsupported(
@@ -145,7 +145,7 @@ impl SubscriptionBinding {
         id: &'a Value,
         params: &'a Value,
         policy: &IngressOwnershipPolicy,
-    ) -> Result<AdmittedOperation<'a, crate::hosted::retained_json::JsonFrame>, AdmittedError> {
+    ) -> Result<AdmittedOperation<'a, crate::hosted::live::retained_json::JsonFrame>, AdmittedError> {
         match &self.0 {
             BindingState::Admitted(binding) => binding.reply_admitted(id, params, policy),
             BindingState::Legacy(..) => Err(invalid_owner().into()),

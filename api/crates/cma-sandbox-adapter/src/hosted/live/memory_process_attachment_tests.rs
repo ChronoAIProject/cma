@@ -1,5 +1,5 @@
 use super::super::lifecycle_tests;
-use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use crate::hosted::live::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use crate::{AdapterError, SandboxAdapter};
 use tokio::sync::mpsc;
 

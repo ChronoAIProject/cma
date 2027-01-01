@@ -4,7 +4,7 @@ use crate::ingress_budget::ownership::IngressSource;
 use crate::ingress_budget::{
     sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
-use cma_sandbox_adapter::hosted_acp_shared::SharedAdmission;
+use crate::hosted_acp_shared::SharedAdmission;
 use std::ops::Deref;
 
 #[repr(transparent)]
@@ -38,10 +38,10 @@ macro_rules! hosted_source {
 }
 
 hosted_source!(
-    crate::hosted::HostedSubscriptionSource,
-    crate::hosted::HostedBackend,
-    crate::hosted::HostedAccessToolSource,
-    crate::hosted::HostedProviderToolSource,
+    crate::hosted::live::HostedSubscriptionSource,
+    crate::hosted::live::HostedBackend,
+    crate::hosted::live::HostedAccessToolSource,
+    crate::hosted::live::HostedProviderToolSource,
 );
 
 #[repr(transparent)]

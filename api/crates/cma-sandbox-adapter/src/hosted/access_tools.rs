@@ -93,9 +93,9 @@ impl HostedAccessToolBinding {
         retained_conversation: Option<String>,
     ) -> crate::Result<Self> {
         let mut endpoint = url::Url::parse(control_plane_origin).map_err(|_| invalid())?;
-        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_authorized, ToolKind};
+        use $crate::tool_binding_policy::{tool_binding_authorized, ToolKind};
         if !tool_binding_authorized(
-            cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
+            $crate::provider_relay_policy::RelayOrigin {
                 scheme: endpoint.scheme(),
                 host: endpoint.host_str(),
                 username: endpoint.username(),
@@ -131,7 +131,7 @@ impl HostedAccessToolBinding {
     /// This is not authority to reconfigure an existing owner's conversation.
     // formal: core — Check the actual retained and other conversation before storing the prepared identity. | hosted::tool_binding_policy::tool_rebind_conversation
     pub fn with_prepared_conversation(mut self, conversation: &str) -> crate::Result<Self> {
-        if !cma_sandbox_adapter::tool_binding_policy::tool_rebind_conversation(
+        if !$crate::tool_binding_policy::tool_rebind_conversation(
             self.retained_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation.as_bytes(),
         ) {
             return Err(invalid());
@@ -144,7 +144,7 @@ impl HostedAccessToolBinding {
     /// idle runtime may rebind its held conversation once to install `cma_access`.
     // formal: core — Check the actual retained and other conversation before storing the reopened identity. | hosted::tool_binding_policy::tool_rebind_conversation
     pub fn with_reopened_conversation(mut self, conversation: &str) -> crate::Result<Self> {
-        if !cma_sandbox_adapter::tool_binding_policy::tool_rebind_conversation(
+        if !$crate::tool_binding_policy::tool_rebind_conversation(
             self.retained_conversation.as_deref(), self.prepared_conversation.as_deref(), conversation.as_bytes(),
         ) {
             return Err(invalid());
@@ -160,7 +160,7 @@ impl HostedAccessToolBinding {
         request: &AgentOpenRequest,
         authority_fence: u64,
     ) -> crate::Result<()> {
-        use cma_sandbox_adapter::tool_binding_policy::{tool_scope_matches, ToolScope};
+        use $crate::tool_binding_policy::{tool_scope_matches, ToolScope};
         if !tool_scope_matches(
             ToolScope { runtime: self.runtime.as_str(), agent: self.agent.as_str(), request: &self.request_sha256, fence: self.authority_fence },
             ToolScope { runtime: runtime.as_str(), agent: request.options.slot.as_str(), request: &request.request_sha256, fence: authority_fence },
@@ -172,17 +172,17 @@ impl HostedAccessToolBinding {
 
     // formal: core — Compare the original installed conversation to the exact requested identity. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn retained_for(&self, conversation: &str) -> bool {
-        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
+        $crate::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
     // formal: core — Match the exact reopened conversation retained in the binding. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn reopened_for(&self, conversation: &str) -> bool {
-        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.reopened_conversation.as_deref(), conversation)
+        $crate::tool_binding_policy::tool_retained_conversation_matches(self.reopened_conversation.as_deref(), conversation)
     }
 
     // formal: core — Require an exact conversation in either of the two original rebind fields. | hosted::tool_binding_policy::tool_rebound_conversation_matches
     pub(super) fn rebinds(&self, conversation: &str) -> bool {
-        cma_sandbox_adapter::tool_binding_policy::tool_rebound_conversation_matches(self.prepared_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation)
+        $crate::tool_binding_policy::tool_rebound_conversation_matches(self.prepared_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation)
     }
 
     // formal: blocked — Serialize the typed MCP server descriptor with the original endpoint and bearer. | ACP schema and Serde | Preserve the actual endpoint and authorization header. | tool_binding_policy::tool_binding_checks_the_original_inputs
@@ -367,7 +367,7 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     request: &'a crate::wire::FencedRequest<T>,
     (effect, slot, conversation): (&str, &crate::AgentSlot, Option<&str>),
 ) -> crate::Result<Option<StartupAccess<'a, T>>> {
-    use cma_sandbox_adapter::tool_binding_policy::{
+    use $crate::tool_binding_policy::{
         numbered_access_authority, numbered_access_resume_allowed, numbered_access_startup_admission,
         NumberedStartupFacts::*, NumberedStartupPlan::*,
     };

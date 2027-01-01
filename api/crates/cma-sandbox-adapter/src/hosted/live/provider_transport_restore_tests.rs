@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedMutation, HostedMutationReceipt};
 use crate::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeReceipt, BootstrapRuntimeRequest, CommandPlan,
     CredentialPlan, MutationProvenance, PublishedWorkspace, RuntimeIdentity, WorkspacePlan,

@@ -133,7 +133,7 @@ fn missing_or_foreign_write_scope_cannot_fill_the_admitted_split_slot() {
 
 #[test]
 fn isolated_split_backing_remains_charged_until_both_halves_are_freed() {
-    const TEST: &str = "hosted::acp::ingress::socket::split::tests::isolated_split_backing_remains_charged_until_both_halves_are_freed";
+    const TEST: &str = "hosted::live::acp::ingress::socket::split::tests::isolated_split_backing_remains_charged_until_both_halves_are_freed";
     if deallocation::isolated(TEST) {
         return;
     }

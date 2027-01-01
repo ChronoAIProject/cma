@@ -13,20 +13,20 @@ use crate::{
     ConversationUpdate, DesktopConnectionHandle, ResourceReading, RuntimeAdoptionRequest,
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
-use cma_sandbox_adapter::hosted_exchange::{self, ExchangeRefusal, RetainedRuntime};
+use crate::hosted_exchange::{self, ExchangeRefusal, RetainedRuntime};
 
 #[path = "serving_agent.rs"]
 mod agent;
 mod agent_resources {
     use super::HostedAdapter;
-    use crate::hosted::hosted_control_transport::with_mutation_home;
+    use crate::hosted::live::hosted_control_transport::with_mutation_home;
     use crate::wire::v4::{
         AgentResourcePlan, PrepareAgentResourcesRequest, PrepareAgentResourcesResponse,
         PreparedAgentResources,
     };
     use crate::{AdapterError, Result, RuntimeHandle};
-    pub(super) use cma_sandbox_adapter::prepared_agent_resources::worktree_branch_operation;
-    use cma_sandbox_adapter::prepared_agent_resources::{
+    pub(super) use crate::prepared_agent_resources::worktree_branch_operation;
+    use crate::prepared_agent_resources::{
         self as resources, PreparedResourceRefusal,
     };
 
@@ -119,9 +119,9 @@ mod context;
 #[cfg(test)]
 mod exchange {
     use crate::{AdapterError, Result};
-    use cma_sandbox_adapter::exchange_policy;
+    use crate::exchange_policy;
 
-    // formal: blocked — Map the checked receipt result to the original typed refusal. | Cross-crate Adapter and Layer 3 AdapterError | Call hosted::exchange_policy::mutation_receipt_matches with the original fence and operation. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+    // formal: blocked — Map the checked receipt result to the original typed refusal. | Cross-crate Adapter and Layer 3 AdapterError | Call hosted::exchange_policy::mutation_receipt_matches with the original fence and operation. | hosted::live::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
     pub(super) fn require_mutation_receipt(
         expected_fence: u64,
         expected_id: &str,
@@ -140,7 +140,7 @@ mod exchange {
         }
     }
 
-    // formal: blocked — Validate the original path component bytes through Adapter. | Cross-crate Adapter path_component | Use the complete original UTF-8 byte sequence. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+    // formal: blocked — Validate the original path component bytes through Adapter. | Cross-crate Adapter path_component | Use the complete original UTF-8 byte sequence. | hosted::live::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
     pub(super) fn valid_path_component(value: &str) -> bool {
         exchange_policy::path_component(value.as_bytes())
     }
@@ -158,7 +158,7 @@ mod provider_tools;
 mod runtime_identity {
     use super::super::deployment::ProviderIdentity;
     use crate::{AdapterError, RuntimeHandle, RuntimeObservation};
-    use cma_sandbox_adapter::adapter_runtime_identity as identity;
+    use crate::adapter_runtime_identity as identity;
 
     pub(super) fn exact_identity_predicate(
         observed: &RuntimeObservation,
@@ -210,7 +210,7 @@ pub struct HostedAdapter {
     pub(super) access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
     provider_tools: Option<Arc<dyn super::HostedProviderToolSource>>,
     states: Mutex<BTreeMap<RuntimeHandle, RuntimeState>>,
-    runtime_publications: cma_sandbox_adapter::hosted_context::RuntimePublications,
+    runtime_publications: crate::hosted_context::RuntimePublications,
 }
 
 impl HostedAdapter {
@@ -241,7 +241,7 @@ impl HostedAdapter {
     /// The caller must verify the installed image's contract before registration.
     pub fn with_native_runtime_image(mut self, image: crate::RuntimeImage) -> crate::Result<Self> {
         super::validate_runtime_image(&image.uri)?;
-        crate::runtime_bootstrap::admit_pool_image(&image)?;
+        crate::native_pool_spec_admission::admit_pool_image(&image)?;
         self.native_runtime_images.insert(image.uri.clone(), image);
         Ok(self)
     }
@@ -250,7 +250,7 @@ impl HostedAdapter {
         &self,
         request: &RuntimeProvisionRequest,
         home: &crate::HomeVolumeRequest,
-    ) -> crate::Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> crate::Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         let rendered = self.deployment.render_request(request)?;
         if let Some(image) = &request.native_canary_image {
             return self
@@ -319,10 +319,10 @@ mod sandbox;
 #[path = "serving_retained_policy.rs"]
 mod retained_policy;
 
-pub(super) use cma_sandbox_adapter::{native_hosted_backend, routing_hosted_backend};
+pub(super) use crate::{native_hosted_backend, routing_hosted_backend};
 
 impl HostedAdapter {
-    // formal: blocked — Supply the original transport and typed refusal constructors. | Cross-crate Adapter exchange_control and provider transport | Retain the exact hosted operation classification. | hosted::adapter::exchange_boundary_tests::exchange_forwarder_keeps_the_runtime_reply
+    // formal: blocked — Supply the original transport and typed refusal constructors. | Cross-crate Adapter exchange_control and provider transport | Retain the exact hosted operation classification. | hosted::live::adapter::exchange_boundary_tests::exchange_forwarder_keeps_the_runtime_reply
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -372,7 +372,7 @@ impl HostedAdapter {
     }
 
     // formal: blocked — Supply the original retained credential mode. | Cross-crate Adapter validate_options and state lookup | Read the actual mode and pass the same options. | v4_hosted_invalid_launch_does_not_displace_open_authority
-    pub(in crate::hosted) async fn validate_options(
+    pub(in crate::hosted::live) async fn validate_options(
         &self,
         handle: &RuntimeHandle,
         options: &crate::RuntimeOptions,
@@ -386,7 +386,7 @@ impl HostedAdapter {
     }
 }
 
-// formal: blocked — Preserve Layer 3's original typed refusals. | Layer 3 AdapterError | Directly project each original exchange decision into its dedicated typed error. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+// formal: blocked — Preserve Layer 3's original typed refusals. | Layer 3 AdapterError | Directly project each original exchange decision into its dedicated typed error. | hosted::live::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
 fn exchange_refusal(refusal: ExchangeRefusal) -> AdapterError {
     match refusal {
         ExchangeRefusal::MissingProvenance => {
@@ -414,7 +414,7 @@ mod exchange_boundary_tests {
 
     #[tokio::test]
     async fn exchange_forwarder_keeps_the_runtime_reply() {
-        let (adapter, _, handle, _) = crate::hosted::memory::lifecycle_tests::fixture().await;
+        let (adapter, _, handle, _) = crate::hosted::live::memory::lifecycle_tests::fixture().await;
         let reply = adapter
             .hosted()
             .exchange(&handle, RequestFrame::Resources)

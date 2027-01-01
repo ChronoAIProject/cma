@@ -1,5 +1,5 @@
 use super::retained_json::JsonFrame;
-use cma_sandbox_adapter::hosted_context_goal as state;
+use crate::hosted_context_goal as state;
 
 pub(super) type ContextGoal = state::ContextGoal<JsonFrame>;
 pub(super) type Observation<'a> = state::Observation<'a, JsonFrame>;

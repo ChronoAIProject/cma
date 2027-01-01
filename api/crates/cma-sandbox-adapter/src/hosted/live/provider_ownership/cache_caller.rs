@@ -1,6 +1,6 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::held_receiver_cache_admitted;
-use cma_sandbox_adapter::hosted_provider_ownership_retry_policy::{
+use crate::hosted_provider_receiver_selection_policy::held_receiver_cache_admitted;
+use crate::hosted_provider_ownership_retry_policy::{
     idle_lease_evictable, receiver_attempt_nanos, revoked_lease_evictable,
 };
 
@@ -10,25 +10,25 @@ pub(super) use status::confirmation_started;
 
 static NEXT_LEASE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-pub(in crate::hosted::provider_transport) struct ParkedReceiverLease {
+pub(in crate::hosted::live::provider_transport) struct ParkedReceiverLease {
     pub(super) id: u64,
     pub(super) runtime: Option<RuntimeHandle>,
     pub(super) lease: Arc<ReceiverLease>,
 }
 
-pub(in crate::hosted::provider_transport) enum AcquiredLease {
+pub(in crate::hosted::live::provider_transport) enum AcquiredLease {
     Owned(Arc<ReceiverLease>),
     Borrowed(Arc<ReceiverLease>),
 }
 
 impl AcquiredLease {
-    pub(in crate::hosted::provider_transport) fn as_lease(&self) -> &ReceiverLease {
+    pub(in crate::hosted::live::provider_transport) fn as_lease(&self) -> &ReceiverLease {
         match self {
             Self::Owned(lease) | Self::Borrowed(lease) => lease,
         }
     }
 
-    pub(in crate::hosted::provider_transport) fn into_arc(self) -> Arc<ReceiverLease> {
+    pub(in crate::hosted::live::provider_transport) fn into_arc(self) -> Arc<ReceiverLease> {
         match self {
             Self::Owned(lease) | Self::Borrowed(lease) => lease,
         }
@@ -48,7 +48,7 @@ pub(super) fn receiver_identity(endpoint: &RuntimeEndpoint) -> crate::Result<Str
     ))
 }
 
-// formal: blocked — Remove only the matching parked lease. | Tokio lock and map custody | Check the exact recorded lease identifier before removing it under the lock. | hosted::provider_transport::ownership::cache::tests::renewal_evicts_only_the_matching_lease_and_preserves_borrowed_idle_slots
+// formal: blocked — Remove only the matching parked lease. | Tokio lock and map custody | Check the exact recorded lease identifier before removing it under the lock. | hosted::live::provider_transport::ownership::cache::tests::renewal_evicts_only_the_matching_lease_and_preserves_borrowed_idle_slots
 pub(super) async fn evict_parked_lease(
     state: &std::sync::Weak<Mutex<TransportState>>,
     key: &(String, String),
@@ -72,7 +72,7 @@ pub(super) async fn evict_parked_lease(
     drop(evicted);
 }
 
-// formal: blocked — Remove only the matching idle lease. | Tokio lock, map custody and Arc reference count | Check the identifier and exact sole-reference observation under the lock. | hosted::provider_transport::ownership::cache::tests::renewal_evicts_only_the_matching_lease_and_preserves_borrowed_idle_slots
+// formal: blocked — Remove only the matching idle lease. | Tokio lock, map custody and Arc reference count | Check the identifier and exact sole-reference observation under the lock. | hosted::live::provider_transport::ownership::cache::tests::renewal_evicts_only_the_matching_lease_and_preserves_borrowed_idle_slots
 pub(super) async fn evict_if_idle(
     state: &Arc<Mutex<TransportState>>,
     key: &(String, String),
@@ -94,14 +94,14 @@ pub(super) async fn evict_if_idle(
 }
 
 impl ReceiverLease {
-    // formal: blocked — Observe current receiver custody. | Tokio task and live authority | Read authority only while the renewal task runs, then use the checked cache gate. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
+    // formal: blocked — Observe current receiver custody. | Tokio task and live authority | Read authority only while the renewal task runs, then use the checked cache gate. | hosted::live::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
     pub(super) fn is_live(&self) -> bool {
         let running = !self.renewal.is_finished();
         held_receiver_cache_admitted(running, running.then(|| self.authority.is_current()))
     }
 }
 
-// formal: blocked — Preserve the original live negotiation window. | Tokio monotonic clock and Instant arithmetic | Supply the exact remaining nanoseconds to the checked bound. | hosted::provider_transport::ownership::cache::tests::attempt_deadline_preserves_the_exact_live_window
+// formal: blocked — Preserve the original live negotiation window. | Tokio monotonic clock and Instant arithmetic | Supply the exact remaining nanoseconds to the checked bound. | hosted::live::provider_transport::ownership::cache::tests::attempt_deadline_preserves_the_exact_live_window
 pub(super) fn attempt_deadline(
     window: Option<tokio::time::Instant>,
 ) -> crate::Result<tokio::time::Instant> {
@@ -169,7 +169,7 @@ impl TransportState {
         })
     }
 
-    pub(in crate::hosted::provider_transport) fn has_ownership_renewal(
+    pub(in crate::hosted::live::provider_transport) fn has_ownership_renewal(
         &self,
         handle: &RuntimeHandle,
     ) -> bool {
@@ -178,7 +178,7 @@ impl TransportState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(handle)
             .is_some_and(|count| *count > 0)
-            || crate::hosted::sandbox_owner::has_sandbox_owner_scope(handle)
+            || crate::hosted::live::sandbox_owner::has_sandbox_owner_scope(handle)
     }
 
     pub(super) fn track_ownership_renewal(&self, handle: RuntimeHandle) -> OwnershipRenewalGuard {
@@ -193,7 +193,7 @@ impl TransportState {
         }
     }
 
-    pub(in crate::hosted::provider_transport) fn evict_receiver_leases(
+    pub(in crate::hosted::live::provider_transport) fn evict_receiver_leases(
         &mut self,
         handle: &RuntimeHandle,
     ) -> Vec<ParkedReceiverLease> {
@@ -212,7 +212,7 @@ impl TransportState {
 }
 
 impl ProviderHostedControlTransport {
-    pub(in crate::hosted::provider_transport) async fn acquire_receiver_lease(
+    pub(in crate::hosted::live::provider_transport) async fn acquire_receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
         deadline: Option<tokio::time::Instant>,
@@ -234,7 +234,7 @@ impl ProviderHostedControlTransport {
             .map(|lease| AcquiredLease::Owned(Arc::new(lease))))
     }
 
-    pub(in crate::hosted::provider_transport) async fn acquire_receiver_lease_for_control(
+    pub(in crate::hosted::live::provider_transport) async fn acquire_receiver_lease_for_control(
         &self,
         endpoint: &RuntimeEndpoint,
         request: &crate::wire::RequestFrame,
@@ -258,7 +258,7 @@ impl ProviderHostedControlTransport {
         self.acquire_receiver_lease(endpoint, deadline).await
     }
 
-    // formal: blocked — Reuse a receiver only under current custody. | Tokio lock, map entry and live receiver observations | Check the original authority after a matching lease and call the checked cache gate before removing or borrowing it. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
+    // formal: blocked — Reuse a receiver only under current custody. | Tokio lock, map entry and live receiver observations | Check the original authority after a matching lease and call the checked cache gate before removing or borrowing it. | hosted::live::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
     async fn take_reusable_receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -311,8 +311,8 @@ impl ProviderHostedControlTransport {
         Ok(reused)
     }
 
-    // formal: blocked — Park only a live lease for the current receiver. | Tokio lock, live authority and native state map | After locking, observe endpoint identity only while the lease is still live and use the checked cache gate before inserting it. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
-    pub(in crate::hosted::provider_transport) async fn park_receiver_lease(
+    // formal: blocked — Park only a live lease for the current receiver. | Tokio lock, live authority and native state map | After locking, observe endpoint identity only while the lease is still live and use the checked cache gate before inserting it. | hosted::live::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
+    pub(in crate::hosted::live::provider_transport) async fn park_receiver_lease(
         &self,
         runtime: Option<&RuntimeHandle>,
         endpoint: &RuntimeEndpoint,
@@ -492,7 +492,7 @@ mod tests {
         let changed = endpoint.clone()
             .with_native_binding(
                 RuntimeHandle::new("stale-runtime"),
-                crate::agent_sandbox::PodBinding {
+                crate::agent_sandbox::native::PodBinding {
                     sandbox_name: "sandbox".into(),
                     sandbox_uid: "sandbox-uid".into(),
                     pod_name: "pod".into(),

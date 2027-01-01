@@ -63,7 +63,7 @@ fn outer_bridge_refuses_without_payload_allocation_after_budget_initialization()
 
 #[test]
 fn isolated_legacy_outer_bridge_control_returns_capacity_before_freeing_its_arc() {
-    const TEST: &str = "hosted::acp::channel::owner_tests::isolated_legacy_outer_bridge_control_returns_capacity_before_freeing_its_arc";
+    const TEST: &str = "hosted::live::acp::channel::owner_tests::isolated_legacy_outer_bridge_control_returns_capacity_before_freeing_its_arc";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -94,7 +94,7 @@ fn isolated_legacy_outer_bridge_control_returns_capacity_before_freeing_its_arc(
 
 #[test]
 fn isolated_outer_bridge_stays_charged_after_children_drop_until_its_deallocation() {
-    const TEST: &str = "hosted::acp::channel::owner_tests::isolated_outer_bridge_stays_charged_after_children_drop_until_its_deallocation";
+    const TEST: &str = "hosted::live::acp::channel::owner_tests::isolated_outer_bridge_stays_charged_after_children_drop_until_its_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }

@@ -1,6 +1,6 @@
 //! A local Kubernetes WebSocket fixture carries real HTTP and nested WebSocket bytes.
 use super::*;
-use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
+use crate::agent_sandbox::native::{AgentSandboxClient, AgentSandboxConfig};
 use crate::ResourceReading;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -92,7 +92,7 @@ impl Drop for Active {
         self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
-pub(in crate::hosted::provider_transport) struct Fixture {
+pub(in crate::hosted::live::provider_transport) struct Fixture {
     transport: Arc<ProviderHostedControlTransport>,
     state: Arc<State>,
     task: tokio::task::JoinHandle<()>,
@@ -107,10 +107,10 @@ impl Drop for Fixture {
 mod discovery_fixture;
 use discovery_fixture::{handle, name_hash, object, pod, pods, sandbox_uid};
 impl Fixture {
-    pub(in crate::hosted::provider_transport) async fn forward_to(
+    pub(in crate::hosted::live::provider_transport) async fn forward_to(
         address: std::net::SocketAddr,
     ) -> (Self, Arc<ProviderHostedControlTransport>, RuntimeEndpoint) {
-        use crate::hosted::HostedControlTransport as _;
+        use crate::hosted::live::HostedControlTransport as _;
 
         let fixture = Self::start(
             Mode::Forward(address),
@@ -133,7 +133,7 @@ impl Fixture {
     async fn with_capacity(
         mode: Mode,
         transport_mode: NativeRuntimeTransport,
-        capacity: crate::agent_sandbox::RuntimeCapacityConfig,
+        capacity: crate::agent_sandbox::native::RuntimeCapacityConfig,
     ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

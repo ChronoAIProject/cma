@@ -337,3 +337,15 @@ pub mod acp_mutex_binding;
 pub mod acp_shared_binding;
 pub mod acp_watch_binding;
 pub mod permission_state_binding;
+
+
+pub mod live;
+
+pub(crate) use live::{
+    AgentSandboxBackend, HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend,
+    HostedControlTransport, NativeRuntimeHydration, NativeStatusInspection, ProviderHostedBackend,
+    ProviderHostedControlTransport, RuntimeBackends, RuntimeRoutingStore, CapacityRecoveryNativeTransport,
+    HostedMutation, HostedMutationReceipt, HostedRetainedStartupPolicy,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use live::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};

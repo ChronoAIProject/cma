@@ -1,9 +1,9 @@
 use super::super::native_pool::{renewal_pod, NativeHttpSlot, NativeLease};
 use super::*;
-use cma_sandbox_adapter::hosted_provider_ownership_recovery_policy::{
+use crate::hosted_provider_ownership_recovery_policy::{
     sandbox_ownership_response, SandboxOwnershipResponse,
 };
-use cma_sandbox_adapter::receiver_renewal::{
+use crate::receiver_renewal::{
     matches_renewal_exchange, matches_renewal_pod, RenewalReceiver,
 };
 use std::cell::RefCell;
@@ -18,7 +18,7 @@ use crate::owner_protocol::{
 
 #[path = "revive.rs"]
 mod revive;
-pub(in crate::hosted::provider_transport) use revive::send_prepared_revive_reopen;
+pub(in crate::hosted::live::provider_transport) use revive::send_prepared_revive_reopen;
 pub use revive::{
     arm_prepared_revive_confirm, arm_prepared_revive_send, bind_prepared_revive_placement,
     has_prepared_revive_receiver, qualify_prepared_revive_receiver, PreparedReviveReceiver,
@@ -44,7 +44,7 @@ struct PinnedChallenge {
     nonce: String,
     owner: SandboxTransportOwner,
     lease: NativeLease,
-    _permit: crate::agent_sandbox::RuntimePermit,
+    _permit: crate::agent_sandbox::native::RuntimePermit,
 }
 
 struct PostAckProof {
@@ -60,7 +60,7 @@ tokio::task_local! {
 /// The caller supplies an acknowledged owner and performs its durable checks.
 /// The fresh post-ACK Pod proof and the caller's durable postproof can run
 /// concurrently. Both must complete before the scoped result can be returned.
-// formal: blocked — Task-local I/O scope pins the transport for one exact ownership renewal. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+// formal: blocked — Task-local I/O scope pins the transport for one exact ownership renewal. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
 pub async fn with_pinned_sandbox_owner_renewal<T, E>(
     handle: &RuntimeHandle,
     acknowledgement: &SandboxOwnerAcknowledgement,
@@ -99,7 +99,7 @@ pub async fn with_pinned_sandbox_owner_renewal<T, E>(
 }
 
 impl ProviderHostedControlTransport {
-    pub(in crate::hosted::provider_transport) async fn request_sandbox_owner_watermark(
+    pub(in crate::hosted::live::provider_transport) async fn request_sandbox_owner_watermark(
         &self,
         handle: &RuntimeHandle,
         receiver: &crate::wire::v4::RuntimeIdentity,
@@ -111,7 +111,7 @@ impl ProviderHostedControlTransport {
         Ok(reply)
     }
 
-    pub(in crate::hosted::provider_transport) async fn request_sandbox_owner_challenge(
+    pub(in crate::hosted::live::provider_transport) async fn request_sandbox_owner_challenge(
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
@@ -188,7 +188,7 @@ impl ProviderHostedControlTransport {
         Ok(reply)
     }
 
-    pub(in crate::hosted::provider_transport) async fn acknowledge_sandbox_owner(
+    pub(in crate::hosted::live::provider_transport) async fn acknowledge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
         request: &SandboxOwnerConfirmation,
@@ -300,7 +300,7 @@ impl ProviderHostedControlTransport {
     /// Keep one exclusive checkout across both exchanges. A closed stream
     /// falls back to normal acquisition before challenge, or fails the renewal
     /// after challenge.
-    // formal: blocked — Hold the native checkout and request permit under the transport locks. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    // formal: blocked — Hold the native checkout and request permit under the transport locks. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
     async fn pinned_renewal_stream(
         &self,
         handle: &RuntimeHandle,
@@ -309,7 +309,7 @@ impl ProviderHostedControlTransport {
         Option<(
             RuntimeEndpoint,
             NativeLease,
-            crate::agent_sandbox::RuntimePermit,
+            crate::agent_sandbox::native::RuntimePermit,
         )>,
     > {
         let scoped = SANDBOX_RENEWAL
@@ -367,7 +367,7 @@ impl ProviderHostedControlTransport {
         Ok(Some((endpoint, lease, permit)))
     }
 
-    // formal: blocked — Send through the exclusive checkout, without reconnecting, while the slot remains live. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    // formal: blocked — Send through the exclusive checkout, without reconnecting, while the slot remains live. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
     async fn sandbox_owner_on_stream<T: Serialize + Sync, R: DeserializeOwned>(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -394,8 +394,8 @@ impl ProviderHostedControlTransport {
         serde_json::from_slice(&bytes).map_err(|_| rejected())
     }
 
-    // formal: blocked — A fresh Kubernetes lookup must match the exact bound Pod and current transport epoch. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
-    pub(in crate::hosted::provider_transport) async fn prove_renewal_pod(
+    // formal: blocked — A fresh Kubernetes lookup must match the exact bound Pod and current transport epoch. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
+    pub(in crate::hosted::live::provider_transport) async fn prove_renewal_pod(
         &self,
         endpoint: &RuntimeEndpoint,
         slot: &Arc<NativeHttpSlot>,
@@ -445,7 +445,7 @@ impl ProviderHostedControlTransport {
         Ok(())
     }
 
-    // formal: blocked — Run the authenticated HTTP request and retain the existing selection checks around ordinary acquisition. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
+    // formal: blocked — Run the authenticated HTTP request and retain the existing selection checks around ordinary acquisition. | hosted::live::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
     async fn sandbox_owner_exchange<T: Serialize + Sync, R: DeserializeOwned>(
         &self,
         handle: &RuntimeHandle,
@@ -478,7 +478,7 @@ impl ProviderHostedControlTransport {
             .map_err(|_| AdapterError::Unavailable("Sandbox ownership exchange timed out".into()))?
     }
 
-    // formal: blocked — Send the bounded owner exchange on the selected HTTP transport. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
+    // formal: blocked — Send the bounded owner exchange on the selected HTTP transport. | hosted::live::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
     async fn sandbox_owner_wire<T: Serialize + Sync>(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -539,7 +539,7 @@ fn renewal_receiver<'a>(
     }
 }
 
-// formal: blocked — URL library constructs the requested path on the exact pinned endpoint. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
+// formal: blocked — URL library constructs the requested path on the exact pinned endpoint. | hosted::live::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
 fn sandbox_owner_url(endpoint: &RuntimeEndpoint, path: &str) -> crate::Result<url::Url> {
     let mut url = endpoint.control()?;
     let suffix = path.strip_prefix("/runtime/").ok_or_else(rejected)?;
@@ -550,7 +550,7 @@ fn sandbox_owner_url(endpoint: &RuntimeEndpoint, path: &str) -> crate::Result<ur
     Ok(url)
 }
 
-// formal: blocked — Translate the checked status route into the original Layer 3 error. | HTTP status and Layer 3 adapter error | Keep the watermark-specific Unsupported and ordinary Rejected diagnostics. | hosted::provider_transport::ownership::sandbox::tests::sandbox_owner_status_keeps_watermark_specific_refusal
+// formal: blocked — Translate the checked status route into the original Layer 3 error. | HTTP status and Layer 3 adapter error | Keep the watermark-specific Unsupported and ordinary Rejected diagnostics. | hosted::live::provider_transport::ownership::sandbox::tests::sandbox_owner_status_keeps_watermark_specific_refusal
 fn validate_sandbox_owner_status(path: &str, status: http::StatusCode) -> crate::Result<()> {
     match sandbox_ownership_response(path, SANDBOX_OWNER_WATERMARK_PATH, status.as_u16()) {
         SandboxOwnershipResponse::Accept => Ok(()),
@@ -565,7 +565,7 @@ fn validate_sandbox_owner_status(path: &str, status: http::StatusCode) -> crate:
 mod tests {
     use super::super::super::tests::{json_response, listener, read_request, request_text};
     use super::*;
-    use crate::hosted::HostedControlTransport;
+    use crate::hosted::live::HostedControlTransport;
     use crate::owner_protocol::OWNER_PROTOCOL_VERSION;
     use tokio::io::AsyncWriteExt;
 

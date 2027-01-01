@@ -1,12 +1,12 @@
 //! Unified pooled and ephemeral admission built on `PhysicalSessionGate`.
 use super::{idle_sibling_candidate, renewal_pod};
-use crate::agent_sandbox::RuntimeWorkloadScope;
-use cma_sandbox_adapter::capacity_model::native_http_sessions;
-use cma_sandbox_adapter::hosted_native_session_admission_policy::{
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
+use crate::capacity_model::native_http_sessions;
+use crate::hosted_native_session_admission_policy::{
     native_session_compatible, native_session_replaces, pooled_finish_teardown,
     pooled_mark_closing, ClosingState,
 };
-use cma_sandbox_adapter::receiver_renewal::matches_renewal_pod;
+use crate::receiver_renewal::matches_renewal_pod;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -14,18 +14,18 @@ use std::sync::Arc;
 /// across every ordinary native HTTP admission (both pooled and ephemeral),
 /// even when configured `native_http_session_reserve` is 0.
 #[cfg(test)]
-pub(in crate::hosted::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize =
-    crate::agent_sandbox::RuntimeCapacityConfig::OWNERSHIP_SESSION_RESERVE_FLOOR;
+pub(in crate::hosted::live::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize =
+    crate::agent_sandbox::native::RuntimeCapacityConfig::OWNERSHIP_SESSION_RESERVE_FLOOR;
 
 #[cfg(test)]
-pub(in crate::hosted::provider_transport) fn effective_session_reserve(
+pub(in crate::hosted::live::provider_transport) fn effective_session_reserve(
     configured_reserve: usize,
 ) -> usize {
-    crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(configured_reserve)
+    crate::agent_sandbox::native::RuntimeCapacityConfig::effective_session_reserve(configured_reserve)
 }
 
 use super::gate::{EphemeralAttempt, PooledAllocation, PooledReuseAttempt, RetryState};
-pub(in crate::hosted::provider_transport) use super::gate::{PhysicalSessionGate, PhysicalSlot};
+pub(in crate::hosted::live::provider_transport) use super::gate::{PhysicalSessionGate, PhysicalSlot};
 use super::telemetry::{Gauge, Refusal};
 use super::{
     busy_slot, cancel_incarnation, identity, retired, state_matches_endpoint, AdapterError,
@@ -33,8 +33,8 @@ use super::{
     RuntimeEndpoint, RuntimeWorkloadClass, TransportState,
 };
 
-pub(in crate::hosted::provider_transport) struct NotifyOnDrop(
-    pub(in crate::hosted::provider_transport) Arc<tokio::sync::Notify>,
+pub(in crate::hosted::live::provider_transport) struct NotifyOnDrop(
+    pub(in crate::hosted::live::provider_transport) Arc<tokio::sync::Notify>,
 );
 
 impl Drop for NotifyOnDrop {
@@ -58,8 +58,8 @@ impl Drop for CheckedOutGuard {
     }
 }
 
-pub(in crate::hosted::provider_transport) struct MarkExitingOnDrop(
-    pub(in crate::hosted::provider_transport) Arc<AtomicBool>,
+pub(in crate::hosted::live::provider_transport) struct MarkExitingOnDrop(
+    pub(in crate::hosted::live::provider_transport) Arc<AtomicBool>,
 );
 
 impl Drop for MarkExitingOnDrop {
@@ -75,7 +75,7 @@ struct PooledStreamLifecycle {
 }
 
 impl PooledStreamLifecycle {
-    // formal: blocked — Charge a closing stream only on its original Active transition. | Mutex and session gate | Apply the checked transition while holding the lifecycle state before charging the gate. | hosted::provider_transport::native_transport::tests::capacity_tests::gate_tests::closing_ordinary_pooled_connection_stays_charged_until_teardown_joins_preserving_ownership_reserve
+    // formal: blocked — Charge a closing stream only on its original Active transition. | Mutex and session gate | Apply the checked transition while holding the lifecycle state before charging the gate. | hosted::live::provider_transport::native_transport::tests::capacity_tests::gate_tests::closing_ordinary_pooled_connection_stays_charged_until_teardown_joins_preserving_ownership_reserve
     fn mark_closing(&self) {
         let mut state = self
             .state
@@ -87,7 +87,7 @@ impl PooledStreamLifecycle {
         }
     }
 
-    // formal: blocked — Finish the original stream and release only an existing closing charge. | Mutex and session gate | Apply the checked transition before releasing the gate charge. | hosted::provider_transport::native_transport::tests::capacity_tests::gate_tests::closing_ordinary_pooled_connection_stays_charged_until_teardown_joins_preserving_ownership_reserve
+    // formal: blocked — Finish the original stream and release only an existing closing charge. | Mutex and session gate | Apply the checked transition before releasing the gate charge. | hosted::live::provider_transport::native_transport::tests::capacity_tests::gate_tests::closing_ordinary_pooled_connection_stays_charged_until_teardown_joins_preserving_ownership_reserve
     fn finish_teardown(&self) {
         let was_closing = {
             let mut state = self
@@ -106,12 +106,12 @@ impl PooledStreamLifecycle {
 
 /// Marks a pooled `RuntimeStream` as closing on drop so the slot stays charged
 /// against the ordinary limit before checkout or slot handles release.
-pub(in crate::hosted::provider_transport) struct MarkPooledClosingOnDrop(
+pub(in crate::hosted::live::provider_transport) struct MarkPooledClosingOnDrop(
     Arc<PooledStreamLifecycle>,
 );
 
 impl MarkPooledClosingOnDrop {
-    pub(in crate::hosted::provider_transport) fn clone_marker(&self) -> Self {
+    pub(in crate::hosted::live::provider_transport) fn clone_marker(&self) -> Self {
         Self(self.0.clone())
     }
 }
@@ -124,7 +124,7 @@ impl Drop for MarkPooledClosingOnDrop {
 
 /// Attached to `RuntimeStream` teardown so a closing pooled connection stays
 /// charged until the Kubernetes driver task joins, then wakes gate waiters.
-pub(in crate::hosted::provider_transport) struct PooledStreamTeardownGuard(
+pub(in crate::hosted::live::provider_transport) struct PooledStreamTeardownGuard(
     Arc<PooledStreamLifecycle>,
 );
 
@@ -172,7 +172,7 @@ async fn evict_idle_from_other_pools(
 /// the shared physical session ceiling.
 /// Field drop order releases telemetry (`Busy` before `Slots`), then drops the
 /// `PhysicalSlot` (decrementing occupancy and waking waiters last).
-pub(in crate::hosted::provider_transport) struct EphemeralSessionGuard {
+pub(in crate::hosted::live::provider_transport) struct EphemeralSessionGuard {
     _busy: super::telemetry::Guard,
     _slot: super::telemetry::Guard,
     exiting: Arc<AtomicBool>,
@@ -180,7 +180,7 @@ pub(in crate::hosted::provider_transport) struct EphemeralSessionGuard {
 }
 
 impl EphemeralSessionGuard {
-    pub(in crate::hosted::provider_transport) fn exiting_handle(&self) -> Arc<AtomicBool> {
+    pub(in crate::hosted::live::provider_transport) fn exiting_handle(&self) -> Arc<AtomicBool> {
         self.exiting.clone()
     }
 }
@@ -206,8 +206,8 @@ fn evict_idle_pooled(state: &mut TransportState) -> Option<Arc<NativeHttpSlot>> 
 }
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Read and recheck the observed provider incarnation before replacing a pooled lane. | Tokio lock, Kube Pod read and Arc custody | Check the complete observed and captured slot lists, retain the original recheck and cancel only their mismatching incarnation. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::late_old_incarnation_invalidation_preserves_new_pod_slots
-    pub(in crate::hosted::provider_transport) async fn native_slot_for_class(
+    // formal: blocked — Read and recheck the observed provider incarnation before replacing a pooled lane. | Tokio lock, Kube Pod read and Arc custody | Check the complete observed and captured slot lists, retain the original recheck and cancel only their mismatching incarnation. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::late_old_incarnation_invalidation_preserves_new_pod_slots
+    pub(in crate::hosted::live::provider_transport) async fn native_slot_for_class(
         &self,
         endpoint: &RuntimeEndpoint,
         lane: NativeHttpLane,
@@ -406,7 +406,7 @@ impl ProviderHostedControlTransport {
     /// Wait for and claim one slot in the shared physical pool for an
     /// unpooled ephemeral stream, preserving Ownership/Continuity headroom and
     /// evicting idle pooled slots only as needed to stay within the configured ceiling.
-    pub(in crate::hosted::provider_transport) async fn acquire_ephemeral_session(
+    pub(in crate::hosted::live::provider_transport) async fn acquire_ephemeral_session(
         &self,
         endpoint: &RuntimeEndpoint,
         class: RuntimeWorkloadClass,
@@ -462,7 +462,7 @@ impl ProviderHostedControlTransport {
     /// Evict idle cached `native_http` slots for `handle`, closing their pooled
     /// Kubernetes exec/port-forward streams without touching bindings, active
     /// attachments, or remote runtime state.
-    pub(in crate::hosted::provider_transport) async fn release_idle_native_http(
+    pub(in crate::hosted::live::provider_transport) async fn release_idle_native_http(
         &self,
         handle: &crate::RuntimeHandle,
     ) {

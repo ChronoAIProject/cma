@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority};
 use crate::wire::v4::{MutationProvenance, StopAgentPayload};
 use std::net::SocketAddr;

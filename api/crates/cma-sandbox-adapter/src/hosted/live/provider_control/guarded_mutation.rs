@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::guarded_close_telemetry::{self, GuardedMutationTrace};
+use crate::guarded_close_telemetry::{self, GuardedMutationTrace};
 use http::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -9,7 +9,7 @@ use crate::AdapterError;
 type MutationReply<T> = crate::Result<Result<FencedReceipt<T>, MutationRefusal>>;
 
 // formal: blocked — Forward the guarded response and the original route validators. | Cross-crate Adapter decode_guarded_mutation | Pass the original endpoint fields and return the typed result. | matching_guarded_receipt_records_its_fence
-pub(in crate::hosted) fn decode_guarded_mutation<T: DeserializeOwned>(
+pub(in crate::hosted::live) fn decode_guarded_mutation<T: DeserializeOwned>(
     endpoint: &RuntimeEndpoint,
     operation: &'static str,
     rt_op_id: &str,

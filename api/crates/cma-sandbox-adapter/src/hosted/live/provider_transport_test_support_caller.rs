@@ -1,9 +1,9 @@
 //! Layer 3 test ports for the provider attachment-receipt cache.
 
-use cma_sandbox_adapter::provider_transport_test_support as cache;
+use crate::provider_transport_test_support as cache;
 
 use super::{AgentSlot, ProviderHostedControlTransport, RuntimeHandle};
-use crate::hosted::HostedAttachmentIdentity;
+use crate::hosted::live::HostedAttachmentIdentity;
 
 impl ProviderHostedControlTransport {
     pub async fn cached_attachment_receipt(

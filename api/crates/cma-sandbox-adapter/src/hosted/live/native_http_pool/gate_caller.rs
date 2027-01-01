@@ -1,17 +1,17 @@
 //! Shared physical session admission gate and Ownership reserve floor
 //! across live transports, detached settlement, and isolated probes.
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 
 use super::{NativeHttpSlot, RuntimeWorkloadClass, TransportState};
-use cma_sandbox_adapter::hosted_native_session_admission_policy::{
+use crate::hosted_native_session_admission_policy::{
     ephemeral_session_admission, ordinary_session_reserve, session_busy_counts, EphemeralAdmission,
     ReserveAdmission, SessionObservation,
 };
 
-pub(in crate::hosted::provider_transport) struct EphemeralWaitGuard(Arc<AtomicUsize>);
+pub(in crate::hosted::live::provider_transport) struct EphemeralWaitGuard(Arc<AtomicUsize>);
 
 impl Drop for EphemeralWaitGuard {
     fn drop(&mut self) {
@@ -103,7 +103,7 @@ enum OrdinaryReserveBlock {
 }
 
 impl GateState {
-    // formal: blocked — Read the complete held gate roster in its original order. | BTreeMap and atomic slot observations | Supply every slot identifier and its lazy busy/exiting/ordinary observations to the checked count. | hosted::provider_transport::native_transport::tests::capacity_tests::gate_tests::concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session_ownership_reserve
+    // formal: blocked — Read the complete held gate roster in its original order. | BTreeMap and atomic slot observations | Supply every slot identifier and its lazy busy/exiting/ordinary observations to the checked count. | hosted::live::provider_transport::native_transport::tests::capacity_tests::gate_tests::concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session_ownership_reserve
     fn busy_counts(&self, exclude_id: Option<u64>) -> (usize, usize, usize) {
         let mut observations = Vec::with_capacity(self.slots.len());
         for (id, entry) in &self.slots {
@@ -120,7 +120,7 @@ impl GateState {
         session_busy_counts(&observations, exclude_id)
     }
 
-    // formal: blocked — Return the original ordinary reserve disposition. | BTreeMap roster and tracing | Use the checked count and reserve decision, preserving refusal-only telemetry. | hosted::provider_transport::native_transport::tests::capacity_tests::gate_tests::concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session_ownership_reserve
+    // formal: blocked — Return the original ordinary reserve disposition. | BTreeMap roster and tracing | Use the checked count and reserve decision, preserving refusal-only telemetry. | hosted::live::provider_transport::native_transport::tests::capacity_tests::gate_tests::concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session_ownership_reserve
     fn check_ordinary_reserve(
         &self,
         exclude_id: Option<u64>,
@@ -163,8 +163,8 @@ impl GateState {
 
 /// Shared physical session admission authority across live transports,
 /// detached receiver settlement, and isolated boot-proof probes.
-pub(in crate::hosted::provider_transport) struct PhysicalSessionGate {
-    pub(in crate::hosted::provider_transport) limit: usize,
+pub(in crate::hosted::live::provider_transport) struct PhysicalSessionGate {
+    pub(in crate::hosted::live::provider_transport) limit: usize,
     ordinary_limit: usize,
     inner: StdMutex<GateState>,
     wake: Arc<tokio::sync::Notify>,
@@ -178,7 +178,7 @@ pub(in crate::hosted::provider_transport) struct PhysicalSessionGate {
 /// For pooled slots, both `NativeHttpSlot` and the underlying Kubernetes
 /// `RuntimeStream` teardown hold clones of `Arc<PhysicalSlot>` so map removal
 /// or cancellation never releases the slot before stream teardown completes.
-pub(in crate::hosted::provider_transport) struct PhysicalSlot {
+pub(in crate::hosted::live::provider_transport) struct PhysicalSlot {
     id: u64,
     gate: Arc<PhysicalSessionGate>,
 }
@@ -238,14 +238,14 @@ pub(super) enum RetryState {
 }
 
 impl PhysicalSessionGate {
-    pub(in crate::hosted::provider_transport) fn new(
-        config: crate::agent_sandbox::RuntimeCapacityConfig,
+    pub(in crate::hosted::live::provider_transport) fn new(
+        config: crate::agent_sandbox::native::RuntimeCapacityConfig,
     ) -> Self {
         let limit = config.native_http_session_limit;
         Self {
             limit,
             ordinary_limit: limit
-                - crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(
+                - crate::agent_sandbox::native::RuntimeCapacityConfig::effective_session_reserve(
                     config.native_http_session_reserve,
                 ),
             inner: Default::default(),
@@ -270,15 +270,15 @@ impl PhysicalSessionGate {
             .fetch_max(gate.ordinary_in_use(), Ordering::SeqCst);
     }
 
-    pub(in crate::hosted::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
+    pub(in crate::hosted::live::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
         self.wake.clone()
     }
 
-    pub(in crate::hosted::provider_transport) fn notify_waiters(&self) {
+    pub(in crate::hosted::live::provider_transport) fn notify_waiters(&self) {
         self.wake.notify_waiters();
     }
 
-    pub(in crate::hosted::provider_transport) fn allocated_count(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn allocated_count(&self) -> usize {
         self.lock().slots.len()
     }
 
@@ -293,7 +293,7 @@ impl PhysicalSessionGate {
         }
     }
 
-    pub(in crate::hosted::provider_transport) fn enter_ephemeral_wait(&self) -> EphemeralWaitGuard {
+    pub(in crate::hosted::live::provider_transport) fn enter_ephemeral_wait(&self) -> EphemeralWaitGuard {
         self.waiting_ephemeral.fetch_add(1, Ordering::SeqCst);
         EphemeralWaitGuard(self.waiting_ephemeral.clone())
     }
@@ -316,7 +316,7 @@ impl PhysicalSessionGate {
         self.wake.notify_waiters();
     }
 
-    pub(in crate::hosted::provider_transport) fn register_pool(
+    pub(in crate::hosted::live::provider_transport) fn register_pool(
         &self,
         state: &Arc<tokio::sync::Mutex<TransportState>>,
     ) {
@@ -413,7 +413,7 @@ impl PhysicalSessionGate {
         PooledAllocation::Allocated(slot)
     }
 
-    // formal: blocked — Observe and reserve the original ephemeral slot under the gate lock. | Mutex, BTreeMap and atomic occupancy | Apply the exact class and physical ceilings before allocating or requesting eviction. | hosted::provider_transport::native_transport::tests::capacity_tests::mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_reserve
+    // formal: blocked — Observe and reserve the original ephemeral slot under the gate lock. | Mutex, BTreeMap and atomic occupancy | Apply the exact class and physical ceilings before allocating or requesting eviction. | hosted::live::provider_transport::native_transport::tests::capacity_tests::mixed_ordinary_opens_and_pooled_calls_enforce_four_session_ownership_reserve
     pub(super) fn try_acquire_ephemeral(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
@@ -468,25 +468,25 @@ impl PhysicalSessionGate {
 
 #[cfg(test)]
 impl PhysicalSessionGate {
-    pub(in crate::hosted::provider_transport) fn ephemeral_count(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn ephemeral_count(&self) -> usize {
         self.lock().ephemeral_count
     }
-    pub(in crate::hosted::provider_transport) fn ordinary_in_use(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn ordinary_in_use(&self) -> usize {
         self.lock().ordinary_in_use()
     }
-    pub(in crate::hosted::provider_transport) fn peak_allocated(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn peak_allocated(&self) -> usize {
         self.peak_allocated.load(Ordering::SeqCst)
     }
-    pub(in crate::hosted::provider_transport) fn peak_ordinary_in_use(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn peak_ordinary_in_use(&self) -> usize {
         self.peak_ordinary_in_use.load(Ordering::SeqCst)
     }
-    pub(in crate::hosted::provider_transport) fn waiting_ephemeral(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn waiting_ephemeral(&self) -> usize {
         self.waiting_ephemeral.load(Ordering::SeqCst)
     }
-    pub(in crate::hosted::provider_transport) fn waiting_pooled_exiting(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn waiting_pooled_exiting(&self) -> usize {
         self.waiting_pooled_exiting.load(Ordering::SeqCst)
     }
-    pub(in crate::hosted::provider_transport) fn closing_pooled_streams(&self) -> usize {
+    pub(in crate::hosted::live::provider_transport) fn closing_pooled_streams(&self) -> usize {
         self.lock()
             .slots
             .values()

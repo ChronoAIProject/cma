@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::live::HostedControlTransport;
 use crate::runtime_startup_policy::RetainedStartupPolicyExpectation;
 
 fn request() -> crate::RuntimeStatusRequest {

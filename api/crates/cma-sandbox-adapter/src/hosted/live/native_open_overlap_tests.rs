@@ -1,6 +1,6 @@
 //! Real nested HTTP/WebSocket traffic verifies the preparation/authorization boundary.
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
 
 #[path = "native_open_receiver_tests.rs"]
@@ -290,8 +290,8 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
     use super::runtime_fixture::{
         assert_acknowledged_cursor, serve_response, serve_response_with_status,
     };
-    use crate::hosted::hosted_control_transport::with_mutation_home;
-    use crate::hosted::provider_http::serve_retained_attachment;
+    use crate::hosted::live::hosted_control_transport::with_mutation_home;
+    use crate::hosted::live::provider_http::serve_retained_attachment;
     use crate::wire::v4::{
         ControlResponse, CredentialPlan, MutationRefusal, PrepareAgentResourcesPayload,
         PrepareAgentResourcesReceipt, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,

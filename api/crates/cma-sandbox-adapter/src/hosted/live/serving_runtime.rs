@@ -1,8 +1,8 @@
-use cma_sandbox_adapter::hosted_inventory::{self, invalid_handle};
+use crate::hosted_inventory::{self, invalid_handle};
 
 use super::runtime_identity::{exact_identity_predicate, identity_rejection};
 use super::{HostedAdapter, RuntimeState};
-use crate::hosted::deployment::{provider_request_identity, ProviderIdentity};
+use crate::hosted::live::deployment::{provider_request_identity, ProviderIdentity};
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, SandboxSpec};
 
@@ -16,16 +16,16 @@ mod status {
     use super::adopted_home_fields;
     use super::{AdapterError, HostedAdapter, RuntimeHandle, RuntimeState};
     use crate::file_read_diagnostics::{measure, Stage};
-    use cma_sandbox_adapter::hosted_runtime_status::{
+    use crate::hosted_runtime_status::{
         self, RuntimeStatusRefusal, RuntimeStatusTarget,
     };
-    use cma_sandbox_adapter::runtime_status_policy::{
+    use crate::runtime_status_policy::{
         adopted_runtime_matches, AdoptedRuntimeFields,
     };
 
     impl HostedAdapter {
         // formal: blocked — Read the original state before ordinary status inspection. | Hosted runtime state and transport | Forward the original handle and the loaded state to the status driver. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
-        pub(in crate::hosted::adapter) async fn inspect_runtime_status(
+        pub(in crate::hosted::live::adapter) async fn inspect_runtime_status(
             &self,
             handle: &RuntimeHandle,
         ) -> crate::Result<crate::RuntimeStatus> {
@@ -71,7 +71,7 @@ mod status {
         }
 
         // formal: blocked — Supply the original prepared Agent status reads and provider exchange. | Hosted runtime state, provider Home and adoption lock | Forward the original request, handle and full retained state to the Adapter driver. | prepared_agent_status_correlation_requires_exact_echo
-        pub(in crate::hosted::adapter) async fn inspect_prepared_agent_status(
+        pub(in crate::hosted::live::adapter) async fn inspect_prepared_agent_status(
             &self,
             handle: &RuntimeHandle,
             request: &crate::PreparedAgentStatusRequest,
@@ -122,7 +122,7 @@ mod status {
     }
 
     // formal: no decision — Borrow the non-Home coordinates from the retained state.
-    pub(in crate::hosted::adapter) fn runtime_fields(
+    pub(in crate::hosted::live::adapter) fn runtime_fields(
         state: &RuntimeState,
     ) -> AdoptedRuntimeFields<'_> {
         let RuntimeState {
@@ -291,7 +291,7 @@ impl HostedAdapter {
         })?;
         self.verify_spec_home(&request.spec).await?;
         self.verify_adoption_home_route(request)?;
-        crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+        crate::hosted::live::retained_startup_policy::require(self.backend.as_ref())?
             .inspect_retained_startup_policy(&request.handle, &candidate, home)
             .await
     }
@@ -307,7 +307,7 @@ impl HostedAdapter {
         })?;
         self.verify_spec_home(&request.spec).await?;
         self.verify_adoption_home_route(request)?;
-        crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+        crate::hosted::live::retained_startup_policy::require(self.backend.as_ref())?
             .park_retained_policy_with_home(&request.handle, &previous, home, admission)
             .await?;
         self.states.lock().await.remove(&request.handle);
@@ -596,7 +596,7 @@ fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
 }
 
 pub(super) fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
-    cma_sandbox_adapter::hosted_access::retained_successor(
+    crate::hosted_access::retained_successor(
         &current.provision.sandbox_id,
         &candidate.provision.sandbox_id,
         current.provision.generation,
@@ -648,7 +648,7 @@ impl HostedAdapter {
     }
     pub(super) async fn teardown_exact(&self, handle: &RuntimeHandle) -> crate::Result<()> {
         self.known_state(handle).await?;
-        cma_sandbox_adapter::hosted_finality::retire(self.backend.teardown(handle), async {
+        crate::hosted_finality::retire(self.backend.teardown(handle), async {
             self.states.lock().await.remove(handle);
         })
         .await

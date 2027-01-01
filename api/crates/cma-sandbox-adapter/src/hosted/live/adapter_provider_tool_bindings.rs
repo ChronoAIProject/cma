@@ -1,7 +1,7 @@
 use super::HostedAdapter;
-use crate::hosted::{HostedProviderToolBinding, HostedProviderToolSource};
+use crate::hosted::live::{HostedProviderToolBinding, HostedProviderToolSource};
 use crate::{AdapterError, AgentOpenRequest, RuntimeHandle};
-use cma_sandbox_adapter::hosted_provider_tools::{self, ProviderToolRefusal};
+use crate::hosted_provider_tools::{self, ProviderToolRefusal};
 use std::sync::Arc;
 
 impl HostedAdapter {

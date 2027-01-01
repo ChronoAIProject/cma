@@ -1,6 +1,6 @@
 //! Real cached Kubernetes request streams, including receiver negotiation.
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::live::HostedControlTransport;
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
 #[path = "native_lane_replacement_tests.rs"]
@@ -74,7 +74,7 @@ async fn acknowledged_sandbox_control_keeps_the_warm_connection_for_renewal() {
     let control = tokio::spawn({
         let transport = fixture.transport.clone();
         async move {
-            crate::hosted::with_acknowledged_sandbox_owner(
+            crate::hosted::live::with_acknowledged_sandbox_owner(
                 &handle(),
                 &acknowledgement,
                 transport.exchange(&handle(), RequestFrame::Resources),
@@ -279,8 +279,8 @@ async fn ownership_negotiation_respects_shared_request_and_idle_session_limits()
                 .transport
                 .runtime_capacity
                 .try_acquire(
-                    crate::agent_sandbox::RuntimePermitKind::Request,
-                    crate::agent_sandbox::RuntimeWorkloadClass::Control,
+                    crate::agent_sandbox::native::RuntimePermitKind::Request,
+                    crate::agent_sandbox::native::RuntimeWorkloadClass::Control,
                 )
                 .unwrap()
         })

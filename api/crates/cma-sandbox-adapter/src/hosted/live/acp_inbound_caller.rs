@@ -9,8 +9,8 @@ use crate::{
 };
 
 pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_locator;
-use cma_sandbox_adapter::hosted_acp_inbound as inbound;
-use cma_sandbox_adapter::hosted_acp_inbound_policy::{inbound_scope_activity, passive_terminal, InboundMethod};
+use crate::hosted_acp_inbound as inbound;
+use crate::hosted_acp_inbound_policy::{inbound_scope_activity, passive_terminal, InboundMethod};
 pub(crate) use inbound::outcome_for;
 
 impl Bridge {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::acp::rpc_result;
+use crate::hosted::live::acp::rpc_result;
 
 #[test]
 fn prepared_projection_keeps_custody_and_serialization_failure_rolls_back() {

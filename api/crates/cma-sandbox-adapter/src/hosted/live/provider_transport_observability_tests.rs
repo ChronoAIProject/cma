@@ -7,7 +7,7 @@ use tracing_subscriber::EnvFilter;
 
 use super::super::*;
 use super::{json_response, listener, read_request, spawn_http};
-use crate::hosted::{HostedControlTransport as _, HostedMutation};
+use crate::hosted::live::{HostedControlTransport as _, HostedMutation};
 use crate::wire::v4::{
     MutationProvenance, RemoveWorkspacePayload, RemoveWorkspaceRequest, RuntimeIdentity,
 };

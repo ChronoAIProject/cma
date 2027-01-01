@@ -49,7 +49,7 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
 pub(super) fn require(
     backend: &dyn super::HostedBackend,
 ) -> Result<&dyn HostedRetainedStartupPolicy> {
-    cma_sandbox_adapter::retained_deployment_policy::retained_policy_capability(backend.retained_startup_policy()).map_err(|_| {
+    $crate::retained_deployment_policy::retained_policy_capability(backend.retained_startup_policy()).map_err(|_| {
         crate::AdapterError::Unsupported("retained runtime startup policy is unavailable".into())
     })
 }

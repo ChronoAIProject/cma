@@ -1,7 +1,7 @@
 use super::*;
 
-use crate::hosted::memory::lifecycle_tests::{bootstrap_request, envelope, fixture};
-use crate::hosted::{with_acknowledged_sandbox_owner, HostedBackend};
+use crate::hosted::live::memory::lifecycle_tests::{bootstrap_request, envelope, fixture};
+use crate::hosted::live::{with_acknowledged_sandbox_owner, HostedBackend};
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
 };

@@ -55,7 +55,7 @@ impl CodexAdapter {
     // formal: no decision — Forward the original values through Codex with provider tools.
     pub fn with_provider_tools(
         mut self,
-        source: std::sync::Arc<dyn crate::hosted::HostedProviderToolSource>,
+        source: std::sync::Arc<dyn crate::hosted::live::HostedProviderToolSource>,
     ) -> Self {
         self.hosted = self.hosted.with_provider_tools(source);
         self
@@ -64,7 +64,7 @@ impl CodexAdapter {
     // formal: no decision — Forward the original values through Codex with access tools.
     pub fn with_access_tools(
         mut self,
-        source: Arc<dyn crate::hosted::HostedAccessToolSource>,
+        source: Arc<dyn crate::hosted::live::HostedAccessToolSource>,
     ) -> Self {
         self.hosted = self.hosted.with_access_tools(source);
         self
@@ -73,7 +73,7 @@ impl CodexAdapter {
     // formal: no decision — Forward the original values through Codex with channel tools.
     pub fn with_channel_tools(
         mut self,
-        source: Arc<dyn crate::hosted::HostedChannelToolSource>,
+        source: Arc<dyn crate::hosted::live::HostedChannelToolSource>,
     ) -> Self {
         self.hosted = self.hosted.with_channel_tools(source);
         self
@@ -93,7 +93,7 @@ impl HostedAgentRuntime for CodexRuntime {
 
     // formal: core — Populate the existing ACP settings with the checked permission and ownership pair. | codex::hosted_runtime_policy::codex_hosted_open
     fn open_settings(&self, request: &AgentOpenRequest) -> crate::Result<HostedAgentOpenSettings> {
-        use cma_sandbox_adapter::{
+        use $crate::{
             codex_hosted_runtime::codex_already_initialized_error,
             codex_hosted_runtime_policy::codex_hosted_open,
         };
@@ -109,7 +109,7 @@ impl HostedAgentRuntime for CodexRuntime {
             shared_runtime_output: false,
             // Only the exact established bridge error permits reattachment.
             already_initialized_error: Some(codex_already_initialized_error()),
-            open_completion: Some(crate::hosted::HostedOpenCompletionProtocol::V1),
+            open_completion: Some(crate::hosted::live::HostedOpenCompletionProtocol::V1),
             context_refresh: None,
             permission_mode: Some(permission_mode.into()),
             retained_permission: None,

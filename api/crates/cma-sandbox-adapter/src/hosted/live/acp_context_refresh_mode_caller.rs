@@ -1,9 +1,9 @@
 use super::RefreshRequest;
-use crate::hosted::managed_context::{transport::ToolTransport, HostedContextRefresh};
+use crate::hosted::live::managed_context::{transport::ToolTransport, HostedContextRefresh};
 use crate::ingress_budget::{diagnostic::OperationError, AdmittedError, IngressOwnershipPolicy};
 use crate::AdapterError;
-pub(super) use cma_sandbox_adapter::hosted_context_refresh_mode::Mode;
-use cma_sandbox_adapter::hosted_context_refresh_mode::admitted_goal_allows_refresh;
+pub(super) use crate::hosted_context_refresh_mode::Mode;
+use crate::hosted_context_refresh_mode::admitted_goal_allows_refresh;
 
 pub(super) struct Legacy;
 impl Mode for Legacy {

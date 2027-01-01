@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     hosted_open_notice::open_notice_identity_matches, provider_tool_policy::provider_tool_input,
 };
 
@@ -6,7 +6,7 @@ use super::*;
 
 impl ProviderHostedControlTransport {
     // formal: blocked — Read and validate the original pending open notice on the held receiver. | Owner task scope, retained provider binding and authenticated HTTP | Check provider_tool_input and open_notice_identity_matches before the existing receiver exchange and exact receipt. | v4_open_notice_posts_to_the_literal_path_after_ownership_confirmation
-    pub(in crate::hosted) async fn read_pending_open_notice(
+    pub(in crate::hosted::live) async fn read_pending_open_notice(
         &self,
         handle: &RuntimeHandle,
         request: &crate::wire::v4::ReadOpenAgentNoticeRequest,

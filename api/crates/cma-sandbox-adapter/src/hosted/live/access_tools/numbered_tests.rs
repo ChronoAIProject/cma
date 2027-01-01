@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
+use crate::hosted::live::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
 use crate::{RuntimeOptions, SandboxAdapter};
 use std::sync::{Arc, Mutex};
 

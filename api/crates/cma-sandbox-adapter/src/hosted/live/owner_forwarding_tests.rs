@@ -5,7 +5,7 @@ use super::{
     AgentSandboxBackend, HostedControlTransport, ProviderHostedBackend, RuntimeBackends,
     RuntimeRoutingStore,
 };
-use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
+use crate::agent_sandbox::native::{AgentSandboxClient, AgentSandboxConfig};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,

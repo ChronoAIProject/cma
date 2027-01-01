@@ -1,9 +1,9 @@
 use crate::wire::WireFailure;
 use crate::AdapterError;
 
-pub(super) use cma_sandbox_adapter::hosted_reply::response_operation;
-pub(super) use cma_sandbox_adapter::hosted_reply_policy::operation_name;
-use cma_sandbox_adapter::hosted_reply_policy::{
+pub(super) use crate::hosted_reply::response_operation;
+pub(super) use crate::hosted_reply_policy::operation_name;
+use crate::hosted_reply_policy::{
     hosted_command_receipts_match, hosted_failure_class, hosted_git_revision_id_valid,
     HostedFailureClass,
 };
@@ -27,7 +27,7 @@ pub(super) fn classify_failure(
     )
 }
 
-// formal: blocked — Convert the proved Hosted refusal category with its original details. | Layer 3 AdapterError | Preserve all original error variants and payloads. | hosted::reply::tests::classified_failure_preserves_exact_layer3_errors
+// formal: blocked — Convert the proved Hosted refusal category with its original details. | Layer 3 AdapterError | Preserve all original error variants and payloads. | hosted::live::reply::tests::classified_failure_preserves_exact_layer3_errors
 pub(super) fn error_from_class(
     class: HostedFailureClass,
     code: &str,

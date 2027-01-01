@@ -1,5 +1,5 @@
 pub use cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure;
-pub(crate) use cma_sandbox_adapter::native_http_observation::{
+pub(crate) use crate::native_http_observation::{
     hyper_failure, kube_failure, transport_failure,
 };
 

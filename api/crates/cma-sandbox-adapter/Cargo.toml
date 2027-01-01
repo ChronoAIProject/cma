@@ -48,6 +48,7 @@ errno = "0.3"
 [dev-dependencies]
 cma-sandbox-contract = { path = "../cma-sandbox-contract", features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
+tracking-allocator = { version = "=0.4.0", default-features = false }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 

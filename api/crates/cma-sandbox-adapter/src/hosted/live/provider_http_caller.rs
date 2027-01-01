@@ -1,17 +1,17 @@
 use crate::{wire::ResponseFrame, AdapterError};
-use cma_sandbox_adapter::hosted_provider_http as http_driver;
-use cma_sandbox_adapter::hosted_provider_http_policy::MutationFailureRoute;
-use cma_sandbox_adapter::hosted_reply_policy::HostedFailureClass;
+use crate::hosted_provider_http as http_driver;
+use crate::hosted_provider_http_policy::MutationFailureRoute;
+use crate::hosted_reply_policy::HostedFailureClass;
 
 pub(super) use http_driver::{CONTROL_RESPONSE_BYTES, MUTATION_REFUSAL_BYTES};
 
-// formal: blocked — Decode the original bounded control response. | reqwest and Adapter response decoder | Preserve the exact lower Wire error mapping. | hosted::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
+// formal: blocked — Decode the original bounded control response. | reqwest and Adapter response decoder | Preserve the exact lower Wire error mapping. | hosted::live::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
 pub(super) async fn decode_control(response: reqwest::Response) -> crate::Result<ResponseFrame> {
     http_driver::decode_control(response)
         .await
         .map_err(Into::into)
 }
-// formal: blocked — Read only the original bounded body. | reqwest byte stream | Preserve the lower driver's size and transport refusals. | hosted::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
+// formal: blocked — Read only the original bounded body. | reqwest byte stream | Preserve the lower driver's size and transport refusals. | hosted::live::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
 pub(super) async fn bounded_body(
     response: reqwest::Response,
     limit: usize,
@@ -22,9 +22,9 @@ pub(super) async fn bounded_body(
 }
 // formal: core — Project the actual Wire mutation into its exact checkout refusal rule. | hosted_provider_http_policy::checkout_refusal_code
 pub(super) fn checkout_refusal_code(request: &super::HostedMutation) -> Option<&'static str> {
-    cma_sandbox_adapter::hosted_provider_http_policy::checkout_refusal_code(request.route())
+    crate::hosted_provider_http_policy::checkout_refusal_code(request.route())
 }
-// formal: blocked — Map the complete lower guarded failure route to the exact public error. | Layer 3 typed AdapterError projection | Preserve every accepted code, detail and typed Skill refusal while ignoring unrelated responses. | hosted::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
+// formal: blocked — Map the complete lower guarded failure route to the exact public error. | Layer 3 typed AdapterError projection | Preserve every accepted code, detail and typed Skill refusal while ignoring unrelated responses. | hosted::live::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
 pub(super) fn decode_mutation_failure(
     status: http::StatusCode,
     bytes: &[u8],
@@ -63,7 +63,7 @@ pub(super) fn runtime_failure(failure: crate::wire::WireFailure) -> AdapterError
     super::reply::failure_error(failure)
 }
 #[cfg(test)]
-// formal: blocked — Convert only checked original Workspace discard evidence. | Layer 3 AdapterError projection | Use the actual decoded evidence matched by the lower rule or preserve the original refusal. | hosted::provider_http::tests::workspace_discard_evidence_must_match_every_request_identity
+// formal: blocked — Convert only checked original Workspace discard evidence. | Layer 3 AdapterError projection | Use the actual decoded evidence matched by the lower rule or preserve the original refusal. | hosted::live::provider_http::tests::workspace_discard_evidence_must_match_every_request_identity
 pub(super) fn decode_workspace_discard(
     request: &crate::wire::v4::InitializeWorkspaceRequest,
     bytes: &[u8],
@@ -77,7 +77,7 @@ pub(super) fn decode_workspace_discard(
 }
 
 #[cfg(test)]
-pub(in crate::hosted) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_json::Value {
+pub(in crate::hosted::live) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_json::Value {
     serde_json::json!({
         "boundary": {
             "stream_id": stream,
@@ -89,7 +89,7 @@ pub(in crate::hosted) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_jso
 }
 
 #[cfg(test)]
-pub(in crate::hosted) fn fixture_attachment_query(operation: &str) -> String {
+pub(in crate::hosted::live) fn fixture_attachment_query(operation: &str) -> String {
     format!(
         "bootId={}&rtOpId={operation}&conversationId=conversation-1&outputAck=1",
         "c".repeat(32)
@@ -97,7 +97,7 @@ pub(in crate::hosted) fn fixture_attachment_query(operation: &str) -> String {
 }
 
 #[cfg(test)]
-pub(in crate::hosted) async fn serve_retained_open(
+pub(in crate::hosted::live) async fn serve_retained_open(
     listener: &tokio::net::TcpListener,
     token: &str,
     receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
@@ -106,7 +106,7 @@ pub(in crate::hosted) async fn serve_retained_open(
 }
 
 #[cfg(test)]
-pub(in crate::hosted) async fn serve_retained_attachment(
+pub(in crate::hosted::live) async fn serve_retained_attachment(
     listener: &tokio::net::TcpListener,
     token: &str,
     receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
@@ -173,7 +173,7 @@ pub(in crate::hosted) async fn serve_retained_attachment(
         let Message::Binary(bytes) = socket.next().await.unwrap().unwrap() else {
             panic!("expected conversation RPC");
         };
-        assert_eq!(bytes[0], crate::hosted::acp::LANE_CONVERSATION);
+        assert_eq!(bytes[0], crate::hosted::live::acp::LANE_CONVERSATION);
         let call: serde_json::Value = serde_json::from_slice(&bytes[1..]).unwrap();
         assert_eq!(call["method"], method);
         if method == "session/load" {

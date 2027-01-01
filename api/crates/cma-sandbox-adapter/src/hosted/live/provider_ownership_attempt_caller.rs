@@ -1,14 +1,14 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_ownership_retry_policy::{
+use crate::hosted_provider_ownership_retry_policy::{
     challenge_failure_retry, challenge_headers_observed, owner_challenge_refusal,
     select_receiver_exchange, ChallengeRefusal, ReceiverExchange, RetryFailure,
 };
-use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::{
+use crate::hosted_provider_receiver_selection_policy::{
     current_receiver_owner_matches, retry_control_matches, retry_receiver_matches,
     selected_receiver_matches, NativeIdentity, ReceiverSnapshot, RetirementIdentity,
     RetirementTarget,
 };
-use cma_sandbox_adapter::receiver_renewal::RenewalPodIp;
+use crate::receiver_renewal::RenewalPodIp;
 
 pub(super) struct FailedAttempt {
     pub failure: OwnershipExchangeFailure,
@@ -16,7 +16,7 @@ pub(super) struct FailedAttempt {
     pub challenge_valid: bool,
 }
 
-pub(in crate::hosted::provider_transport) enum ReceiverSelectionFailure {
+pub(in crate::hosted::live::provider_transport) enum ReceiverSelectionFailure {
     Changed,
     Lookup(AdapterError),
 }
@@ -51,7 +51,7 @@ impl Drop for PendingConfirmation<'_> {
 }
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Read and recheck the original direct receiver. | Kubernetes Pod lookup, URL host and provider token construction | Compare the actual captured Pod and IP before reading the token. | hosted::provider_transport::native_transport::tests::open_overlap_tests::receiver::receiver_lookup_unavailable_and_verified_change_record_different_reasons
+    // formal: blocked — Read and recheck the original direct receiver. | Kubernetes Pod lookup, URL host and provider token construction | Compare the actual captured Pod and IP before reading the token. | hosted::live::provider_transport::native_transport::tests::open_overlap_tests::receiver::receiver_lookup_unavailable_and_verified_change_record_different_reasons
     pub(super) async fn check_selected_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -101,8 +101,8 @@ impl ProviderHostedControlTransport {
 
     /// The exchange carries its original lifecycle envelope. The receiver
     /// lease authorizes only this transport, and never supplies a mutation fence.
-    // formal: blocked — Execute the original receiver exchange. | Tokio revocation and live transport authority | Apply the checked scope selection before the biased revocation race and both live lease checks. | hosted::provider_transport::ownership::attempt::receiver_exchange_does_not_dispatch_without_scope
-    pub(in crate::hosted::provider_transport) async fn exchange_on_receiver<
+    // formal: blocked — Execute the original receiver exchange. | Tokio revocation and live transport authority | Apply the checked scope selection before the biased revocation race and both live lease checks. | hosted::live::provider_transport::ownership::attempt::receiver_exchange_does_not_dispatch_without_scope
+    pub(in crate::hosted::live::provider_transport) async fn exchange_on_receiver<
         T,
         F: std::future::Future<Output = crate::Result<T>>,
     >(
@@ -127,7 +127,7 @@ impl ProviderHostedControlTransport {
         }
     }
 
-    // formal: blocked — Negotiate the live receiver under its existing deadline. | Tokio deadline and revocation, UUID parsing and the transport authority port | Check the actual protocol, lease, nonce and observed failure before renewal or retry. | hosted::provider_transport::tests::ownership::retained_receiver_with_incompatible_lifetime_never_renews_or_confirms
+    // formal: blocked — Negotiate the live receiver under its existing deadline. | Tokio deadline and revocation, UUID parsing and the transport authority port | Check the actual protocol, lease, nonce and observed failure before renewal or retry. | hosted::live::provider_transport::tests::ownership::retained_receiver_with_incompatible_lifetime_never_renews_or_confirms
     pub(super) async fn negotiate_attempt(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -296,8 +296,8 @@ impl ProviderHostedControlTransport {
         Ok(())
     }
 
-    // formal: blocked — Read the live endpoint before retrying. | Async provider endpoint lookup and URL parsing | Check the complete captured receiver before observing the control coordinates. | hosted::provider_transport::native_transport::tests::open_overlap_tests::receiver::retry_receiver_refuses_changed_binding_before_dispatch
-    pub(in crate::hosted::provider_transport) async fn check_retry_receiver(
+    // formal: blocked — Read the live endpoint before retrying. | Async provider endpoint lookup and URL parsing | Check the complete captured receiver before observing the control coordinates. | hosted::live::provider_transport::native_transport::tests::open_overlap_tests::receiver::retry_receiver_refuses_changed_binding_before_dispatch
+    pub(in crate::hosted::live::provider_transport) async fn check_retry_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
     ) -> Result<(), ReceiverSelectionFailure> {
@@ -348,7 +348,7 @@ fn native_identity(value: &NativeRuntimeIdentity) -> NativeIdentity<'_> {
     }
 }
 
-// formal: blocked — Project all captured endpoint observations. | URL endpoint and native Pod binding | Retain optional receiver, native identity and every native binding field, including the original IP family. | hosted::provider_transport::ownership::attempt::receiver_snapshot_preserves_raw_native_binding_fields
+// formal: blocked — Project all captured endpoint observations. | URL endpoint and native Pod binding | Retain optional receiver, native identity and every native binding field, including the original IP family. | hosted::live::provider_transport::ownership::attempt::receiver_snapshot_preserves_raw_native_binding_fields
 pub(super) fn receiver_snapshot<'a>(
     endpoint: &'a RuntimeEndpoint,
     retirement: Option<&'a (RuntimeHandle, crate::RetirementPod)>,
@@ -373,12 +373,12 @@ pub(super) fn receiver_snapshot<'a>(
     }
 }
 
-// formal: blocked — Project the original phase. | Layer 3 ownership phase enum | Only the initial Challenge tag supplies an initial-challenge observation. | hosted::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
+// formal: blocked — Project the original phase. | Layer 3 ownership phase enum | Only the initial Challenge tag supplies an initial-challenge observation. | hosted::live::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
 fn initial_challenge(phase: Phase) -> bool {
     phase == Phase::Challenge
 }
 
-// formal: blocked — Project the original diagnostic reason. | Layer 3 ownership failure enum | Preserve the two retryable reason tags and classify all other reasons together. | hosted::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
+// formal: blocked — Project the original diagnostic reason. | Layer 3 ownership failure enum | Preserve the two retryable reason tags and classify all other reasons together. | hosted::live::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
 fn retry_failure(reason: Reason) -> RetryFailure {
     match reason {
         Reason::Deadline => RetryFailure::Deadline,
@@ -394,7 +394,7 @@ fn retry_failure(reason: Reason) -> RetryFailure {
     }
 }
 
-// formal: blocked — Return the original refusal diagnostic tag. | Layer 3 ownership failure enum | Map each checked challenge refusal to its exact caller diagnostic. | hosted::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
+// formal: blocked — Return the original refusal diagnostic tag. | Layer 3 ownership failure enum | Map each checked challenge refusal to its exact caller diagnostic. | hosted::live::provider_transport::ownership::attempt::hosted_ownership_retry_projection_preserves_diagnostics
 fn challenge_refusal_reason(refusal: ChallengeRefusal) -> Reason {
     match refusal {
         ChallengeRefusal::ProtocolMismatch => Reason::ProtocolMismatch,
@@ -475,9 +475,9 @@ async fn receiver_exchange_does_not_dispatch_without_scope() {
 #[cfg(test)]
 #[test]
 fn receiver_snapshot_preserves_raw_native_binding_fields() {
-    use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::receiver_snapshot_matches;
+    use crate::hosted_provider_receiver_selection_policy::receiver_snapshot_matches;
     let handle = RuntimeHandle::new("agent-sandbox:fixture:runtime");
-    let binding = crate::agent_sandbox::PodBinding {
+    let binding = crate::agent_sandbox::native::PodBinding {
         sandbox_name: "fixture".into(),
         sandbox_uid: "sandbox-fixture".into(),
         pod_name: "fixture-pod".into(),
@@ -535,7 +535,7 @@ fn receiver_snapshot_preserves_raw_native_binding_fields() {
     );
     let fresh = endpoint.clone().with_native_binding(
         handle,
-        crate::agent_sandbox::PodBinding {
+        crate::agent_sandbox::native::PodBinding {
             runtime_generation: Some(8),
             ..binding
         },

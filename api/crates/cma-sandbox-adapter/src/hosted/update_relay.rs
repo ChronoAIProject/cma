@@ -14,8 +14,8 @@ use crate::ingress_budget::{
     custody::SharedCustody, AllocationPlan, IngressClass, IngressOwnershipPolicy, ReservationBundle,
 };
 use crate::ConversationUpdate;
-use cma_sandbox_adapter::hosted_capture_offer;
-use cma_sandbox_adapter::update_capture_policy::{hosted_capture_read_allowed, hosted_relay_bounded, hosted_relay_entry_observed, hosted_relay_closure_observed, hosted_relay_spawn_mode, hosted_relay_trace_target, RelayMode};
+use $crate::hosted_capture_offer;
+use $crate::update_capture_policy::{hosted_capture_read_allowed, hosted_relay_bounded, hosted_relay_entry_observed, hosted_relay_closure_observed, hosted_relay_spawn_mode, hosted_relay_trace_target, RelayMode};
 
 const RELAY_CAPACITY: usize = 32;
 

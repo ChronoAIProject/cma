@@ -1,7 +1,7 @@
 //! Native persistent homes never acquire CMA archive authority or issue checkpoint commands.
 use super::*;
-use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
-use crate::hosted::HostedMutation;
+use crate::agent_sandbox::native::{AgentSandboxClient, AgentSandboxConfig};
+use crate::hosted::live::HostedMutation;
 
 pub(super) fn native_transport(address: std::net::SocketAddr) -> ProviderHostedControlTransport {
     let client = AgentSandboxClient::new(
@@ -176,7 +176,7 @@ async fn open_reply_loss_matches_only_the_configured_bound_sandbox() {
     struct Claim;
 
     #[async_trait::async_trait]
-    impl crate::hosted::HostedOpenReplyLoss for Claim {
+    impl crate::hosted::live::HostedOpenReplyLoss for Claim {
         async fn claim(&self) -> bool {
             unreachable!("selecting a target must not consume the claim")
         }

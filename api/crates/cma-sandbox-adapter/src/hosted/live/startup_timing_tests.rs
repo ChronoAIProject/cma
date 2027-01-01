@@ -6,7 +6,7 @@ use tracing_subscriber::{layer::Context, prelude::*, Layer};
 
 
 #[derive(Clone, Debug, Default)]
-pub(in crate::hosted) struct Record {
+pub(in crate::hosted::live) struct Record {
     pub fields: BTreeMap<String, String>,
     pub contextual: bool,
     pub has_parent: bool,
@@ -24,7 +24,7 @@ impl Visit for Record {
 }
 
 #[derive(Clone, Default)]
-pub(in crate::hosted) struct Capture(Arc<Mutex<Vec<Record>>>);
+pub(in crate::hosted::live) struct Capture(Arc<Mutex<Vec<Record>>>);
 
 impl<S: tracing::Subscriber> Layer<S> for Capture {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {

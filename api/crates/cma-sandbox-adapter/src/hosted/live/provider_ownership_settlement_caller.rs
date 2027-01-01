@@ -1,10 +1,10 @@
 use super::*;
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use crate::owner_protocol::{
     ReceiverPauseLookup, ReceiverReplacement, ReceiverRevocation, ReceiverSettlementFailure,
     ReceiverSettlementWatch,
 };
-use cma_sandbox_adapter::hosted_provider_ownership_recovery_policy::{
+use crate::hosted_provider_ownership_recovery_policy::{
     committed_receiver_identity_matches, CommittedReceiverIdentity,
 };
 
@@ -173,9 +173,9 @@ fn qualification_faults_preserve_the_incident_classifications() {
 impl ReceiverFence {
     async fn verify_replacement_successor(
         &self,
-        client: &crate::agent_sandbox::AgentSandboxClient,
+        client: &crate::agent_sandbox::native::AgentSandboxClient,
         runtime: &RuntimeHandle,
-        pod: &crate::agent_sandbox::PodBinding,
+        pod: &crate::agent_sandbox::native::PodBinding,
         expected: &crate::wire::v4::RuntimeIdentity,
     ) -> crate::Result<()> {
         // Read the boot over a native stream pinned to the sole successor
@@ -263,7 +263,7 @@ impl ReceiverFence {
     }
 }
 
-// formal: blocked — Read the original RuntimeStatus reply and check the committed successor. | Wire response and readiness decoder | Keep the decoder error, then compare the exact Sandbox, generation, Home and boot before settlement. | hosted::provider_transport::ownership::settlement::revived_receiver_rejects_a_different_boot_at_the_committed_generation
+// formal: blocked — Read the original RuntimeStatus reply and check the committed successor. | Wire response and readiness decoder | Keep the decoder error, then compare the exact Sandbox, generation, Home and boot before settlement. | hosted::live::provider_transport::ownership::settlement::revived_receiver_rejects_a_different_boot_at_the_committed_generation
 fn verify_replacement_status(
     response: ResponseFrame,
     expected: &crate::wire::v4::RuntimeIdentity,

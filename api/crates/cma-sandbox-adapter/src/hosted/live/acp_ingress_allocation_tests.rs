@@ -21,7 +21,7 @@ fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
 
 #[test]
 fn isolated_typed_allocation_contract() {
-    const TEST: &str = "hosted::acp::ingress::allocation_tests::isolated_typed_allocation_contract";
+    const TEST: &str = "hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract";
     if std::env::var_os("CMA_TYPED_ALLOCATION_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

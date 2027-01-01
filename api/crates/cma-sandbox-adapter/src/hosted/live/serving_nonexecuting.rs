@@ -1,6 +1,6 @@
 use super::runtime_lifecycle::validate_transition_permit;
 use super::HostedAdapter;
-use crate::hosted::NonexecutingRuntimeProof;
+use crate::hosted::live::NonexecutingRuntimeProof;
 use crate::{
     AdapterError, Result, RuntimeAdoptionRequest, RuntimeTransitionAction, RuntimeTransitionPermit,
 };
@@ -26,7 +26,7 @@ impl HostedAdapter {
                     )
                 })?;
             home.validate_for(&request.spec.sandbox_id)?;
-            if !cma_sandbox_adapter::hosted_suspension::admitted(
+            if !crate::hosted_suspension::admitted(
                 &proof.handle,
                 &proof.sandbox_resource_version,
                 home.receipt

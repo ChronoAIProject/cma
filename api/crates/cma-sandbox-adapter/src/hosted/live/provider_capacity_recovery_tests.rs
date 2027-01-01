@@ -3,7 +3,7 @@ use crate::agent_capacity_recovery::{
     tests::{confirmation, request},
     CapacityRecoveryNativeProof,
 };
-use crate::hosted::process_ingress_test_support::{process_budget_lock, wait_for_process_budget};
+use crate::hosted::live::process_ingress_test_support::{process_budget_lock, wait_for_process_budget};
 use crate::ingress_budget::IngressBudget;
 use tokio::sync::Notify;
 
@@ -104,7 +104,7 @@ async fn recovery_fixture(
                 Ok(Message::Close(_)) | Err(_) => break,
                 Ok(Message::Binary(frame)) => assert_ne!(
                     frame[0],
-                    crate::hosted::acp::LANE_CONVERSATION,
+                    crate::hosted::live::acp::LANE_CONVERSATION,
                     "recovery must not replay input or load another session"
                 ),
                 _ => {}

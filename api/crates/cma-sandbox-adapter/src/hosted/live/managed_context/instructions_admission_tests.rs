@@ -6,12 +6,12 @@ use crate::RuntimeObservation;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-pub(in crate::hosted) struct Source {
-    status: crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<super::super::receipt_admission::tests::Source>>,
+pub(in crate::hosted::live) struct Source {
+    status: crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<super::super::receipt_admission::tests::Source>>,
     response: ResponseFrame,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
-    pub(in crate::hosted) reads: AtomicUsize,
+    pub(in crate::hosted::live) reads: AtomicUsize,
 }
 
 #[async_trait::async_trait]
@@ -83,14 +83,14 @@ impl HostedBackend for Source {
     }
 }
 
-pub(in crate::hosted) fn binding(
+pub(in crate::hosted::live) fn binding(
     policy: &IngressOwnershipPolicy,
     fault: u8,
     content: &str,
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>,
 ) {
     let (base, status) = super::super::receipt_admission::tests::binding(
         policy,
@@ -296,7 +296,7 @@ fn instruction_cancellation_and_pressure_release_every_owner() {
 
 #[test]
 fn instruction_source_error_stays_charged_through_last_clone() {
-    if crate::allocation_probe::deallocation::isolated("hosted::managed_context::instructions_admission::tests::instruction_source_error_stays_charged_through_last_clone") { return; }
+    if crate::allocation_probe::deallocation::isolated("hosted::live::managed_context::instructions_admission::tests::instruction_source_error_stays_charged_through_last_clone") { return; }
     let (root, policy) = policy();
     let (binding, source) = binding(&policy, 7, "instructions", None);
     let mut probe = AllocationProbe::new();
@@ -319,7 +319,7 @@ fn instruction_source_error_stays_charged_through_last_clone() {
 
 #[test]
 fn instruction_decode_admits_peak_overlap_and_refuses_before_decoding() {
-    if crate::allocation_probe::deallocation::isolated("hosted::managed_context::instructions_admission::tests::instruction_decode_admits_peak_overlap_and_refuses_before_decoding") { return; }
+    if crate::allocation_probe::deallocation::isolated("hosted::live::managed_context::instructions_admission::tests::instruction_decode_admits_peak_overlap_and_refuses_before_decoding") { return; }
     let (root, policy) = policy();
     let expected = "i".repeat(MAX_INSTRUCTIONS);
     let (_, source) = binding(&policy, 0, &expected, None);
@@ -393,7 +393,7 @@ fn instruction_decode_admits_peak_overlap_and_refuses_before_decoding() {
 
 #[test]
 fn instruction_wire_error_accounts_formatting_overlap_and_retained_clones() {
-    if crate::allocation_probe::deallocation::isolated("hosted::managed_context::instructions_admission::tests::instruction_wire_error_accounts_formatting_overlap_and_retained_clones") { return; }
+    if crate::allocation_probe::deallocation::isolated("hosted::live::managed_context::instructions_admission::tests::instruction_wire_error_accounts_formatting_overlap_and_retained_clones") { return; }
     let (root, policy) = policy();
     let detail = "e".repeat(64 * 1024);
     let (binding, source) = binding(&policy, 14, &detail, None);

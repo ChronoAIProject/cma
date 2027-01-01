@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedMutation;
+use crate::hosted::live::HostedMutation;
 use crate::wire::v4::{MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity};
 use crate::wire::FencedRequest;
 
@@ -182,7 +182,7 @@ fn conversation_for_receipt_encodes_the_exact_identity_and_stream() {
         "runtime.example:9443/proxy/9090",
     )
     .unwrap();
-    let identity = crate::hosted::HostedAttachmentIdentity {
+    let identity = crate::hosted::live::HostedAttachmentIdentity {
         runtime: crate::RuntimeHandle::new("runtime"),
         slot: crate::AgentSlot::new("agent"),
         authority_fence: 7,
@@ -211,7 +211,7 @@ fn conversation_for_receipt_encodes_the_exact_identity_and_stream() {
 
 #[test]
 fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
-    use crate::hosted::hosted_control_transport::validated_retained_boundary;
+    use crate::hosted::live::hosted_control_transport::validated_retained_boundary;
     use tokio_tungstenite::tungstenite::Message;
 
     let stream = uuid::Uuid::from_u128(1);
@@ -248,7 +248,7 @@ fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
 fn native_receiver_prefers_converted_binding_and_preserves_direct_fallback() {
     let direct = crate::RuntimeHandle::new("direct");
     let native = crate::RuntimeHandle::new("native");
-    let mut pod = crate::agent_sandbox::PodBinding {
+    let mut pod = crate::agent_sandbox::native::PodBinding {
         sandbox_name: "sandbox".into(),
         sandbox_uid: "sandbox-uid".into(),
         pod_name: "pod".into(),
@@ -272,14 +272,14 @@ fn native_receiver_prefers_converted_binding_and_preserves_direct_fallback() {
 
 #[tokio::test]
 async fn actual_attachment_and_mutation_home_scopes_are_isolated() {
-    use crate::hosted::hosted_control_transport::{
+    use crate::hosted::live::hosted_control_transport::{
         current_attachment_identity, current_mutation_home, observe_attachment_stream,
         pin_attachment_stream, with_hosted_attachment_identity, with_mutation_home,
     };
     let runtime = crate::RuntimeHandle::new("held");
     let other = crate::RuntimeHandle::new("other");
     let stream = uuid::Uuid::from_u128(7);
-    let identity = crate::hosted::HostedAttachmentIdentity {
+    let identity = crate::hosted::live::HostedAttachmentIdentity {
         runtime: runtime.clone(), slot: crate::AgentSlot::new("agent"), authority_fence: 1,
         boot_id: "boot".into(), rt_op_id: "operation".into(),
         conversation_id: crate::ConversationId::new("conversation"), stream_id: Some(stream),

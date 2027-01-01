@@ -10,10 +10,10 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::output_json_budget;
-use cma_sandbox_adapter::hosted_retained_json as owner;
-use cma_sandbox_adapter::hosted_retained_json_policy::{retained_json_nodes, retained_json_payload_allowed, retained_json_scratch, retained_json_string};
+use crate::hosted_retained_json as owner;
+use crate::hosted_retained_json_policy::{retained_json_nodes, retained_json_payload_allowed, retained_json_scratch, retained_json_string};
 #[cfg(test)]
-use cma_sandbox_adapter::hosted_retained_json_policy::retained_json_tree;
+use crate::hosted_retained_json_policy::retained_json_tree;
 use crate::AdapterError;
 
 const TREE_BYTES: usize = 32 * 1024 * 1024;
@@ -163,7 +163,7 @@ impl std::borrow::Borrow<Value> for JsonFrame {
 impl JsonFrame {
     /// Decode an owned source response without creating another set of local
     /// pools. Use the same borrowed preflight and layout bound as socket JSON.
-    pub(in crate::hosted) fn decode_admitted(
+    pub(in crate::hosted::live) fn decode_admitted(
         payload: &[u8],
         policy: &crate::ingress_budget::IngressOwnershipPolicy,
     ) -> Result<Self, crate::ingress_budget::AdmittedError> {

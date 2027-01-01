@@ -74,7 +74,7 @@ fn assert_fixed_transport_error(error: &Error) {
 
 #[test]
 fn isolated_socket_errors_retain_storage_through_read_and_every_sink_failure() {
-    if deallocation::isolated("hosted::acp::ingress::socket_tests::isolated_socket_errors_retain_storage_through_read_and_every_sink_failure") { return; }
+    if deallocation::isolated("hosted::live::acp::ingress::socket_tests::isolated_socket_errors_retain_storage_through_read_and_every_sink_failure") { return; }
     let (root, policy) = policy();
     // A producer satisfying the former raw-error contract could return this
     // allocation after every reservation had ended. Keep it as a live control.

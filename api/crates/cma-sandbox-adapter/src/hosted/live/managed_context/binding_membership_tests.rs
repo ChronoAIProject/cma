@@ -107,7 +107,7 @@ fn context_rejects_foreign_optional_source_and_binding_owners() {
 
 #[tokio::test]
 async fn retained_context_remains_callable_after_bridge_teardown() {
-    let mut fixture = crate::hosted::acp::ingress::fixture::fixture();
+    let mut fixture = crate::hosted::live::acp::ingress::fixture::fixture();
     let root = fixture.root.clone();
     let policy = fixture.policy.clone();
     let (context, source) = receipt_admission::tests::binding(&policy, 0, None);

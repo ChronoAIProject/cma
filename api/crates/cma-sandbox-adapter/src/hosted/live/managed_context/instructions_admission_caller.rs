@@ -3,15 +3,15 @@ use crate::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, IngressWorkScope, OwnedWork,
 };
-use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
+use crate::managed_context_admitted_transport::complete_owned;
 
-pub(super) use cma_sandbox_adapter::managed_context_instructions::MAX_INSTRUCTIONS;
-use cma_sandbox_adapter::managed_context_instructions::{
+pub(super) use crate::managed_context_instructions::MAX_INSTRUCTIONS;
+use crate::managed_context_instructions::{
     instruction_bytes_match, instruction_read,
 };
 
 impl HostedContextRefresh {
-    pub(in crate::hosted) fn confirm_instructions_admitted<'a>(
+    pub(in crate::hosted::live) fn confirm_instructions_admitted<'a>(
         &'a self,
         expected: &'a str,
         policy: &IngressOwnershipPolicy,
@@ -54,10 +54,10 @@ impl HostedContextRefresh {
                                 "retained instructions read",
                             ));
                         };
-                        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
+                        if !crate::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
                             return Err(instruction_mismatch());
                         }
-                        if !cma_sandbox_adapter::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
+                        if !crate::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
                         {
                             return Err(AdapterError::Rejected(text(
                                 "file response exceeds its size limit",
@@ -90,7 +90,7 @@ impl HostedContextRefresh {
                     return Err(AdapterError::unexpected_reply("managed context runtime"));
                 };
                 status.validate_for(&self.0.identity)?;
-                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(
+                if !crate::hosted_managed_context_policy::managed_status_ready(
                     true,
                     status.agent_filesystem,
                     status.credential_ready,
@@ -225,4 +225,4 @@ fn instruction_mismatch() -> AdapterError {
 
 #[cfg(test)]
 #[path = "instructions_admission_tests.rs"]
-pub(in crate::hosted) mod tests;
+pub(in crate::hosted::live) mod tests;

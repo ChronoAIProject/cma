@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     provider_capacity_policy::{native_recycle_proof, use_native_capacity_transport, PROOF_BYTES},
     provider_capacity_proof::{decode, read_provider_proof, require_success},
 };
@@ -9,7 +9,7 @@ use crate::agent_capacity_recovery::{
 };
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Fetch a capacity proof on the original transport and deadline. | reqwest, Tokio timeout and native HTTP transport | Check the observed binding, HTTP status, Wire confirmation and native connection disposition before reuse. | hosted::provider_transport::tests::capacity_recovery::capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
+    // formal: blocked — Fetch a capacity proof on the original transport and deadline. | reqwest, Tokio timeout and native HTTP transport | Check the observed binding, HTTP status, Wire confirmation and native connection disposition before reuse. | hosted::live::provider_transport::tests::capacity_recovery::capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
     pub(super) async fn capacity_recovery_proof(
         &self,
         endpoint: &RuntimeEndpoint,

@@ -1,15 +1,15 @@
 //! Provider lookup and the existing live transport effects.
 use super::binding::stop_invalidated_links;
 use super::*;
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
-use cma_sandbox_adapter::hosted_attachment_discovery_policy::{
+use crate::hosted::live::{HostedMutation, HostedMutationReceipt};
+use crate::hosted_attachment_discovery_policy::{
     attachment_current_order_matches, attachment_fault_replay_refused,
     attachment_pending_order_matches, attachment_previous_receipt_matches,
     attachment_replayed_order, attachment_runtime_epoch_matches, attachment_stream_pin_allowed,
     ReplayedReceiptOrder,
 };
-pub(super) use cma_sandbox_adapter::hosted_provider_discovery::AttachmentMutation;
-use cma_sandbox_adapter::hosted_provider_discovery::{self, DiscoveryRefusal};
+pub(super) use crate::hosted_provider_discovery::AttachmentMutation;
+use crate::hosted_provider_discovery::{self, DiscoveryRefusal};
 
 impl ProviderHostedControlTransport {
     pub(super) async fn endpoint(&self, handle: &RuntimeHandle) -> crate::Result<RuntimeEndpoint> {
@@ -33,7 +33,7 @@ impl ProviderHostedControlTransport {
                     NativeRuntimeTransport::Direct => None,
                     // Initial status is pinned to the acknowledged incarnation.
                     // HTTP checkout proves any change from the cached slot.
-                    _ => crate::agent_sandbox::relay_readiness_retry::acknowledged_pod(handle)
+                    _ => crate::agent_sandbox::native::relay_readiness_retry::acknowledged_pod(handle)
                         .or(cached),
                 };
                 let binding = match hint {
@@ -67,7 +67,7 @@ impl ProviderHostedControlTransport {
             ),
         }
     }
-    // formal: blocked — Reserve the original operation against the live attachment order under one lock. | Tokio lock and Adapter history driver | Project the current epoch and pass the original slots and sequence to reserve_attachment. | hosted::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
+    // formal: blocked — Reserve the original operation against the live attachment order under one lock. | Tokio lock and Adapter history driver | Project the current epoch and pass the original slots and sequence to reserve_attachment. | hosted::live::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
     pub(super) async fn attachment_mutation(
         &self,
         handle: &RuntimeHandle,
@@ -91,7 +91,7 @@ impl ProviderHostedControlTransport {
         .map_err(discovery_error)
     }
 
-    // formal: blocked — Forget only the original unadmitted reservations under the live lock. | Tokio lock and Adapter history driver | Pass the actual epoch and unchanged stamp to forget_unadmitted_attachment. | hosted::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
+    // formal: blocked — Forget only the original unadmitted reservations under the live lock. | Tokio lock and Adapter history driver | Pass the actual epoch and unchanged stamp to forget_unadmitted_attachment. | hosted::live::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
     pub(super) async fn forget_unadmitted_attachment(
         &self,
         handle: &RuntimeHandle,
@@ -107,7 +107,7 @@ impl ProviderHostedControlTransport {
         );
     }
 
-    // formal: blocked — Correlate and retain the original ordered mutation receipt under the live link lock. | Tokio lock, Wire projection and socket shutdown | Apply the checked replay and attachment identity rules before closing the original links. | hosted::provider_transport::tests::attachment_order::registration::restart_purges_its_own_opening_but_foreign_fault_cannot_cancel_ready
+    // formal: blocked — Correlate and retain the original ordered mutation receipt under the live link lock. | Tokio lock, Wire projection and socket shutdown | Apply the checked replay and attachment identity rules before closing the original links. | hosted::live::provider_transport::tests::attachment_order::registration::restart_purges_its_own_opening_but_foreign_fault_cannot_cancel_ready
     pub(super) async fn remember_attachment_receipts(
         &self,
         handle: &RuntimeHandle,
@@ -192,7 +192,7 @@ impl ProviderHostedControlTransport {
                         ))
                     }
                 }
-                if !cma_sandbox_adapter::sandbox_owner_policy::sandbox_owner_scope_matches(
+                if !crate::sandbox_owner_policy::sandbox_owner_scope_matches(
                     conversation.0.as_ref(),
                     Some(previous.identity.conversation_id.0.as_ref()),
                 ) {
@@ -213,7 +213,7 @@ impl ProviderHostedControlTransport {
                         ));
                     }
                 }
-                if cma_sandbox_adapter::hosted_attachment_order_policy::attachment_renewal(
+                if crate::hosted_attachment_order_policy::attachment_renewal(
                     fence,
                     previous.identity.authority_fence,
                 )
@@ -263,7 +263,7 @@ impl ProviderHostedControlTransport {
                 Arc::new(std::sync::OnceLock::from(stream))
             });
             let receipt = super::AttachmentReceipt {
-                identity: crate::hosted::HostedAttachmentIdentity {
+                identity: crate::hosted::live::HostedAttachmentIdentity {
                     runtime: handle.clone(),
                     slot: slot.clone(),
                     authority_fence: fence,
@@ -349,7 +349,7 @@ impl ProviderHostedControlTransport {
         Ok(())
     }
 
-    // formal: blocked — Look up the current task's original receipt and validate it after the state observation. | Tokio task scope and lock | Select the actual retained candidate while locked, then check the same pinned stream and identity after releasing the lock. | hosted::provider_transport::tests::attachment_order::registration::stop_requires_the_agent_fence_domain_to_close_a_proved_link
+    // formal: blocked — Look up the current task's original receipt and validate it after the state observation. | Tokio task scope and lock | Select the actual retained candidate while locked, then check the same pinned stream and identity after releasing the lock. | hosted::live::provider_transport::tests::attachment_order::registration::stop_requires_the_agent_fence_domain_to_close_a_proved_link
     pub(super) async fn attachment_identity(
         &self,
         key: &(RuntimeHandle, AgentSlot),

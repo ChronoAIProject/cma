@@ -9,7 +9,7 @@ fn isolated_accounted_json_deallocation_contract() {
         AllocationPlan, ClassBounds, IngressClass, IngressOwnershipPolicy,
     };
     if deallocation::isolated(
-        "hosted::retained_json::allocation_tests::isolated_accounted_json_deallocation_contract",
+        "hosted::live::retained_json::allocation_tests::isolated_accounted_json_deallocation_contract",
     ) {
         return;
     }

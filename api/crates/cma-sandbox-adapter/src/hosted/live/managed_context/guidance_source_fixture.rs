@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::managed_context::receipt_admission::tests as status_fixture;
+use crate::hosted::live::managed_context::receipt_admission::tests as status_fixture;
 use crate::ingress_budget::{ClassBounds, IngressBudget};
 use crate::RuntimeObservation;
 use futures_util::FutureExt;
@@ -8,13 +8,13 @@ use std::sync::{
     Mutex,
 };
 
-pub(in crate::hosted) struct Source {
-    status: crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<status_fixture::Source>>,
-    pub(in crate::hosted) text: Mutex<String>,
-    pub(in crate::hosted) reads: AtomicUsize,
-    pub(in crate::hosted) writes: AtomicUsize,
-    pub(in crate::hosted) fault: u8,
-    pub(in crate::hosted) foreign: Option<IngressOwnershipPolicy>,
+pub(in crate::hosted::live) struct Source {
+    status: crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<status_fixture::Source>>,
+    pub(in crate::hosted::live) text: Mutex<String>,
+    pub(in crate::hosted::live) reads: AtomicUsize,
+    pub(in crate::hosted::live) writes: AtomicUsize,
+    pub(in crate::hosted::live) fault: u8,
+    pub(in crate::hosted::live) foreign: Option<IngressOwnershipPolicy>,
 }
 
 #[async_trait::async_trait]
@@ -154,14 +154,14 @@ impl HostedBackend for Source {
     }
 }
 
-pub(in crate::hosted) fn binding(
+pub(in crate::hosted::live) fn binding(
     policy: &IngressOwnershipPolicy,
     fault: u8,
     original: &str,
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>,
 ) {
     let (base, status) = status_fixture::binding(
         policy,
@@ -198,7 +198,7 @@ pub(in crate::hosted) fn binding(
     (binding, source)
 }
 
-pub(in crate::hosted::managed_context) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
+pub(in crate::hosted::live::managed_context) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
     let root = IngressBudget::new(4 * 1024 * 1024);
     let floor = AllocationPlan::checked("guidance fixture floor", &[1024 * 1024]).unwrap();
     let policy = IngressOwnershipPolicy::new(
@@ -223,7 +223,7 @@ pub(in crate::hosted::managed_context) fn policy() -> (IngressBudget, IngressOwn
     (root, policy)
 }
 
-pub(in crate::hosted) fn receipt(
+pub(in crate::hosted::live) fn receipt(
     binding: &HostedContextRefresh,
     policy: &IngressOwnershipPolicy,
 ) -> String {

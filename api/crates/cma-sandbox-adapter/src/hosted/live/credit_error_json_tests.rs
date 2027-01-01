@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::credit_error_json::matches;
+use crate::credit_error_json::matches;
 
 fn legacy(body: &str) -> bool {
     serde_json::Deserializer::from_str(body)
@@ -115,7 +115,7 @@ fn skipped_metadata_still_obeys_parser_recursion_and_input_bounds() {
 
 #[test]
 fn both_error_locations_keep_prompt_identity_under_the_default_off_policy() {
-    use crate::hosted::acp_turn::{scoped_turn_outcome, turn_outcome_with_policy};
+    use crate::hosted::live::acp_turn::{scoped_turn_outcome, turn_outcome_with_policy};
     use crate::{ConversationUpdate, PromptIdentity};
     let diagnostic = r#"unexpected status 402 Payment Required: {"error":"insufficient_credits","error_code":11300,"extra":{"nested":[1,2,3]}}"#;
     for bounded in [false, true] {

@@ -9,7 +9,7 @@ mod acp_context_refresh;
 mod acp_correlation {
     #[cfg(test)]
     pub(super) use cma_runtime_wire::hosted::acp_inbound::valid_call;
-    pub(super) use cma_sandbox_adapter::acp_correlation::{permission_call, valid_call_with_policy};
+    pub(super) use crate::acp_correlation::{permission_call, valid_call_with_policy};
 
     #[cfg(test)]
     mod tests;
@@ -35,7 +35,7 @@ mod acp_provider_failure;
 mod acp_session_identity {
     use crate::ingress_budget::diagnostic::text;
     use crate::AdapterError;
-    use cma_sandbox_adapter::acp_session_validation::{self, Refusal};
+    use crate::acp_session_validation::{self, Refusal};
     use serde_json::Value;
 
     pub(super) use acp_session_validation::MAX_BYTES;
@@ -45,7 +45,7 @@ mod acp_session_identity {
     }
 
     pub(super) fn read(result: &Value, bounded: bool) -> crate::Result<String> {
-        cma_sandbox_adapter::acp_session_identity::read(result, bounded).map_err(rejection)
+        crate::acp_session_identity::read(result, bounded).map_err(rejection)
     }
 
     fn rejection(refusal: Refusal) -> AdapterError {
@@ -84,10 +84,10 @@ mod control_correlation;
 mod credit_error_json_allocation_tests;
 #[cfg(test)]
 mod credit_error_json_tests;
-use cma_sandbox_adapter::deployment_bridge as deployment;
-use cma_sandbox_adapter::deployment_request_binding as deployment_request;
+use crate::deployment_bridge as deployment;
+use crate::deployment_request_binding as deployment_request;
 #[cfg(test)]
-use cma_sandbox_adapter::home_mount_bridge as home;
+use crate::home_mount_bridge as home;
 #[cfg(test)]
 mod home_tests;
 #[path = "hosted_control_transport_caller.rs"]
@@ -103,7 +103,7 @@ mod inspection_timing {
         phase: &'static str,
         operation: impl Future<Output = crate::Result<T>>,
     ) -> crate::Result<T> {
-        cma_sandbox_adapter::inspection_timing::measure(
+        crate::inspection_timing::measure(
             sandbox_id,
             phase,
             crate::reopen_diagnostics::measure(phase, operation),
@@ -122,10 +122,10 @@ mod managed_context;
 mod memory;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
-use cma_sandbox_adapter::hosted_output_json_budget_boundary as output_json_budget;
+use crate::hosted_output_json_budget_boundary as output_json_budget;
 #[cfg(test)]
 mod owner_forwarding_tests;
-use cma_sandbox_adapter::permission_state_binding as permission_state;
+use crate::permission_state_binding as permission_state;
 #[path = "provider_backend_caller.rs"]
 mod provider_backend;
 #[path = "provider_endpoint_caller.rs"]
@@ -159,11 +159,11 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = crate::Result<()>>,
 {
-    cma_sandbox_adapter::tool_confirmation::confirm(
+    crate::tool_confirmation::confirm(
         operation,
         |error| matches!(
-            crate::agent_sandbox::relay_readiness_retry::relay_error_kind(error),
-            cma_sandbox_adapter::relay_readiness_retry_policy::RelayErrorKind::Unavailable
+            crate::agent_sandbox::native::relay_readiness_retry::relay_error_kind(error),
+            crate::relay_readiness_retry_policy::RelayErrorKind::Unavailable
         ),
         || crate::AdapterError::Unavailable("completed Agent tool confirmation timed out".into()),
     )
@@ -205,9 +205,9 @@ pub use hosted_control_transport::{
 pub use managed_context::HostedContextRefresh;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
-pub(crate) use cma_sandbox_adapter::nonexecuting_evidence::IdleBootstrapProof;
+pub(crate) use crate::nonexecuting_evidence::IdleBootstrapProof;
 #[doc(hidden)]
-pub use cma_sandbox_adapter::nonexecuting_evidence::NonexecutingRuntimeProof;
+pub use crate::nonexecuting_evidence::NonexecutingRuntimeProof;
 pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
@@ -254,4 +254,4 @@ pub use access_tools::{
 
 pub use cma_runtime_wire::hosted::acp_inbound::observed_permission_id;
 
-pub use cma_sandbox_adapter::runtime_recovery_command::RuntimeRecoveryCommand;
+pub use crate::runtime_recovery_command::RuntimeRecoveryCommand;

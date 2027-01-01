@@ -5,8 +5,8 @@ use crate::RuntimeObservation;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-pub(in crate::hosted) struct Source {
-    pub(in crate::hosted) calls: AtomicUsize,
+pub(in crate::hosted::live) struct Source {
+    pub(in crate::hosted::live) calls: AtomicUsize,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
 }
@@ -93,13 +93,13 @@ impl HostedBackend for Source {
     }
 }
 
-pub(in crate::hosted) fn binding(
+pub(in crate::hosted::live) fn binding(
     policy: &IngressOwnershipPolicy,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>,
 ) {
     let source = super::super::binding_fixture::source(policy, 0, || Source {
         calls: AtomicUsize::new(0),
@@ -133,7 +133,7 @@ fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
 #[test]
 fn source_receipt_keeps_storage_and_rejects_stale_or_unready_status() {
     if crate::allocation_probe::deallocation::isolated(
-        "hosted::managed_context::receipt_admission::tests::source_receipt_keeps_storage_and_rejects_stale_or_unready_status",
+        "hosted::live::managed_context::receipt_admission::tests::source_receipt_keeps_storage_and_rejects_stale_or_unready_status",
     ) {
         return;
     }

@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     hosted_provider_history::{read_history, HistoryReadFailure},
     provider_history_policy::{
         history_agent_allowed, history_failure_reason, history_http_status, history_io_reason,
@@ -8,7 +8,7 @@ use cma_sandbox_adapter::{
 
 use super::*;
 
-// formal: blocked — Emit the original history failure label and return the same error. | Layer 3 error representation and tracing | Apply history_failure_reason to the observed error variants and the original stage. | hosted::provider_transport::tests::history::history_failure_preserves_the_exact_foreign_error_and_diagnostic
+// formal: blocked — Emit the original history failure label and return the same error. | Layer 3 error representation and tracing | Apply history_failure_reason to the observed error variants and the original stage. | hosted::live::provider_transport::tests::history::history_failure_preserves_the_exact_foreign_error_and_diagnostic
 pub(super) fn failed(reason: HistoryFailure, error: AdapterError) -> AdapterError {
     let reason = history_failure_reason(
         reason,
@@ -19,7 +19,7 @@ pub(super) fn failed(reason: HistoryFailure, error: AdapterError) -> AdapterErro
     error
 }
 
-// formal: blocked — Return the original status refusal and log its fixed label. | tracing through failed | Use the original class from history_http_status. | hosted::provider_transport::tests::history::history_failures_report_status_class_without_identifiers_or_upstream_content
+// formal: blocked — Return the original status refusal and log its fixed label. | tracing through failed | Use the original class from history_http_status. | hosted::live::provider_transport::tests::history::history_failures_report_status_class_without_identifiers_or_upstream_content
 fn status_error(reason: HistoryFailure) -> AdapterError {
     failed(
         reason,
@@ -28,7 +28,7 @@ fn status_error(reason: HistoryFailure) -> AdapterError {
 }
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Read bounded history for the original Agent. | reqwest, Tokio and provider transport | Call the history Agent, route, status and body rules before the original provider effects. | hosted::provider_transport::tests::history::history_download_preserves_jsonl_and_authenticates_without_archive_storage
+    // formal: blocked — Read bounded history for the original Agent. | reqwest, Tokio and provider transport | Call the history Agent, route, status and body rules before the original provider effects. | hosted::live::provider_transport::tests::history::history_download_preserves_jsonl_and_authenticates_without_archive_storage
     pub(super) async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,

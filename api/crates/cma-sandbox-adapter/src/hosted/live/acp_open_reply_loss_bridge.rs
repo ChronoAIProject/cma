@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::hosted_acp_open_reply_loss::{
+use crate::hosted_acp_open_reply_loss::{
     completed_open_allows_claim, open_reply_loss_digest, open_reply_loss_from_claim, OpenReplyLoss,
 };
 
@@ -15,7 +15,7 @@ pub trait HostedOpenReplyLoss: Send + Sync {
 }
 
 impl Bridge {
-    // formal: blocked — Apply the original one-shot claim after verified completion. | ACP proof read, shared claim and tracing | Keep digest failure before reads, then run the claim only on the checked completed proof. | hosted::acp::tests::open_completion_tests::open_reply_loss_requires_proof_and_preserves_adoption_and_other_opens
+    // formal: blocked — Apply the original one-shot claim after verified completion. | ACP proof read, shared claim and tracing | Keep digest failure before reads, then run the claim only on the checked completed proof. | hosted::live::acp::tests::open_completion_tests::open_reply_loss_requires_proof_and_preserves_adoption_and_other_opens
     pub(super) async fn drop_proven_open_reply(
         &self,
         claim: &dyn HostedOpenReplyLoss,

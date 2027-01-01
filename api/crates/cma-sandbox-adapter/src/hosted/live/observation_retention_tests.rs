@@ -20,7 +20,7 @@ fn usage(turn: &str) -> Value {
 }
 
 fn equivalent(value: &Value, pool: &Arc<Semaphore>) {
-    let legacy = crate::hosted::acp_observations::observation(&value["params"]["update"]);
+    let legacy = crate::hosted::live::acp_observations::observation(&value["params"]["update"]);
     let admitted = admit(value, pool, None).unwrap();
     match (legacy, admitted.as_deref().map(ConversationUpdate::effect)) {
         (
@@ -39,7 +39,7 @@ fn equivalent(value: &Value, pool: &Arc<Semaphore>) {
 
 #[test]
 fn isolated_process_pool_shares_the_original_eight_mib_allowance() {
-    const TEST: &str = "hosted::observation_retention::tests::isolated_process_pool_shares_the_original_eight_mib_allowance";
+    const TEST: &str = "hosted::live::observation_retention::tests::isolated_process_pool_shares_the_original_eight_mib_allowance";
     if crate::allocation_probe::deallocation::isolated(TEST) {
         return;
     }
@@ -124,7 +124,7 @@ fn maximal_metadata_and_usage_match_their_allowance_through_final_clone_drop() {
         }
         let encoded = serde_json::to_vec(&value).unwrap();
         assert_eq!(encoded.len(), 4 * 1024 * 1024);
-        crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+        crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
         let retained_strings = if kind == "metadata" {
             extra + "/workspace".len() + "exact input".len()
         } else {
@@ -166,7 +166,7 @@ fn discarded_selectors_and_input_do_not_create_transient_string_copies() {
             if bounded {
                 ConversationUpdate::RetainedEffect(admit(&value, &pool, None).unwrap().unwrap())
             } else {
-                crate::hosted::acp_observations::observation(&value["params"]["update"]).unwrap()
+                crate::hosted::live::acp_observations::observation(&value["params"]["update"]).unwrap()
             }
         });
         let peak = probe.peak();
@@ -211,7 +211,7 @@ fn local_and_shared_refusal_copy_no_large_fields_and_rollback_partial_admission(
 #[test]
 fn observation_pressure_keeps_the_sign_in_component_independent() {
     let sign_ins = Arc::new(Semaphore::new(64 * 1024));
-    let pools = crate::hosted::retained_json::JsonPools::new(64 * 1024, 64 * 1024)
+    let pools = crate::hosted::live::retained_json::JsonPools::new(64 * 1024, 64 * 1024)
         .with_sign_in_pool(sign_ins.clone())
         .with_observation_pool(Arc::new(Semaphore::new(0)));
     assert!(matches!(

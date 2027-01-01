@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_desktop_control::Authority;
+use crate::hosted_provider_desktop_control::Authority;
 
 pub(super) struct Control {
     transport: ProviderHostedControlTransport,

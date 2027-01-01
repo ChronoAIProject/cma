@@ -1,11 +1,11 @@
 //! Route fenced mutations through the selected authenticated runtime.
 use super::*;
-use crate::agent_sandbox::RuntimeWorkloadScope;
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
+use crate::hosted::live::{HostedMutation, HostedMutationReceipt};
 #[cfg(test)]
 use crate::wire::FencedReceipt;
-use cma_sandbox_adapter::hosted_provider_open::{self, OpenReplyRefusal, OpenRequestRefusal};
-use cma_sandbox_adapter::hosted_provider_open_policy::{
+use crate::hosted_provider_open::{self, OpenReplyRefusal, OpenRequestRefusal};
+use crate::hosted_provider_open_policy::{
     forget_unadmitted_open, open_agent_receiver, open_close_lane_probe, open_direct_receiver_check,
     open_native_lane, open_owner_route, open_owner_router, open_response_limit,
     open_uses_sandbox_owner, AgentReceiverRoute, DirectReceiverCheck, OpenOwnerRoute,
@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod notice;
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Dispatch the original fenced mutation and retain its actual attachment receipts. | Tokio transport, Wire receipt and atomic observation | Apply the checked input and dispatch refusal rules before preserving the original correlation and closure order. | hosted::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
-    pub(in crate::hosted) async fn mutate(
+    // formal: blocked — Dispatch the original fenced mutation and retain its actual attachment receipts. | Tokio transport, Wire receipt and atomic observation | Apply the checked input and dispatch refusal rules before preserving the original correlation and closure order. | hosted::live::provider_transport::tests::retirement::local_attachment_refusals_release_history_for_fresh_origin
+    pub(in crate::hosted::live) async fn mutate(
         &self,
         handle: &RuntimeHandle,
         mutation: &HostedMutation,
@@ -83,7 +83,7 @@ impl ProviderHostedControlTransport {
         Ok(receipt)
     }
 
-    // formal: blocked — Choose the exact owner and receiver before sending the original request. | Owner routing and provider transport | Apply the checked Sandbox owner, agent receiver and mutation binding routes before dispatch. | hosted::provider_transport::tests::attachment_order::registration::restart_purges_its_own_opening_but_foreign_fault_cannot_cancel_ready
+    // formal: blocked — Choose the exact owner and receiver before sending the original request. | Owner routing and provider transport | Apply the checked Sandbox owner, agent receiver and mutation binding routes before dispatch. | hosted::live::provider_transport::tests::attachment_order::registration::restart_purges_its_own_opening_but_foreign_fault_cannot_cancel_ready
     async fn mutation_receipt(
         &self,
         handle: &RuntimeHandle,
@@ -109,7 +109,7 @@ impl ProviderHostedControlTransport {
                 dispatch_started.store(false, Ordering::Relaxed);
             }
         }
-        if !cma_sandbox_adapter::sandbox_owner_policy::sandbox_owner_scope_matches(
+        if !crate::sandbox_owner_policy::sandbox_owner_scope_matches(
             &provenance.runtime.sandbox_id,
             Some(&self.binding(handle).await?.sandbox_id),
         ) {
@@ -156,7 +156,7 @@ impl ProviderHostedControlTransport {
         Ok(receipt)
     }
 
-    // formal: blocked — Send through the original native or direct request lane and deadline. | reqwest, Tokio time and native transport | Apply exact lane and body-limit rules to the original mutation before dispatch. | hosted::provider_transport::tests::retirement::retained_opensandbox_refuses_an_uncorrelated_reopen_acknowledgement
+    // formal: blocked — Send through the original native or direct request lane and deadline. | reqwest, Tokio time and native transport | Apply exact lane and body-limit rules to the original mutation before dispatch. | hosted::live::provider_transport::tests::retirement::retained_opensandbox_refuses_an_uncorrelated_reopen_acknowledgement
     async fn mutation_http(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -233,7 +233,7 @@ impl ProviderHostedControlTransport {
             .map_err(|_| AdapterError::Unavailable("runtime mutation timed out".into()))?
     }
 
-    // formal: blocked — Recheck the actual direct receiver, address and token before and after sending. | Kubernetes Pod read and URL socket lookup | Apply the checked staged receiver route, observing address and token only when requested. | hosted::provider_endpoint::tests::native_receiver_prefers_converted_binding_and_preserves_direct_fallback
+    // formal: blocked — Recheck the actual direct receiver, address and token before and after sending. | Kubernetes Pod read and URL socket lookup | Apply the checked staged receiver route, observing address and token only when requested. | hosted::live::provider_endpoint::tests::native_receiver_prefers_converted_binding_and_preserves_direct_fallback
     pub(super) async fn check_direct_mutation_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -273,7 +273,7 @@ impl ProviderHostedControlTransport {
     }
 }
 
-// formal: blocked — Decode the original guarded reply and preserve the Layer 3 correlation error. | Wire response and adapter receipt decoder | Apply the prior failure classification before the lower tagged and guarded receipt decoder. | hosted::provider_endpoint::tests::v4_wire::open_agent_complete
+// formal: blocked — Decode the original guarded reply and preserve the Layer 3 correlation error. | Wire response and adapter receipt decoder | Apply the prior failure classification before the lower tagged and guarded receipt decoder. | hosted::live::provider_endpoint::tests::v4_wire::open_agent_complete
 fn decode_mutation(
     endpoint: &RuntimeEndpoint,
     request: &HostedMutation,

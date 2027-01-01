@@ -11,7 +11,7 @@ use super::checkpoint_store::CheckpointArchiveStore;
 use super::checkpoint_store::CheckpointArchiveStoreFactory;
 use super::provider_endpoint::{NativeRuntimeIdentity, RuntimeEndpoint};
 use super::{control_correlation, HostedAgentOpenSettings};
-use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
+use crate::agent_sandbox::native::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
 use crate::provider::SandboxClient;
 #[cfg(test)]
 use crate::wire::{FencedReceipt, FencedRequest};
@@ -22,11 +22,11 @@ const SUPERVISOR_PORT: u16 = 9090;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const CONTROL_DEADLINE: Duration = Duration::from_secs(60 * 60);
 
-pub use cma_sandbox_adapter::hosted_conversation_transport::NativeRuntimeTransport;
-use cma_sandbox_adapter::hosted_conversation_transport::{
+pub use crate::hosted_conversation_transport::NativeRuntimeTransport;
+use crate::hosted_conversation_transport::{
     connect_native_conversation, connect_provider_conversation, ConversationConnectError,
 };
-use cma_sandbox_adapter::hosted_link_policy::{
+use crate::hosted_link_policy::{
     link_stamp_matches, mutation_link_precedes, LinkStamp,
 };
 
@@ -60,7 +60,7 @@ pub struct ProviderHostedControlTransport {
 #[derive(Clone)]
 enum RuntimeDiscovery {
     Provider(Arc<SandboxClient>),
-    AgentSandbox(Arc<crate::agent_sandbox::AgentSandboxClient>),
+    AgentSandbox(Arc<crate::agent_sandbox::native::AgentSandboxClient>),
 }
 
 #[derive(Default)]
@@ -87,11 +87,11 @@ struct TransportState {
 }
 
 #[cfg(test)]
-type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<
+type BoundRuntime = crate::hosted_provider_binding_state::BoundRuntime<
     Option<Arc<dyn CheckpointArchiveStore>>,
 >;
 #[cfg(not(test))]
-type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<()>;
+type BoundRuntime = crate::hosted_provider_binding_state::BoundRuntime<()>;
 
 #[path = "provider_link_registration_caller.rs"]
 mod link_registration;
@@ -100,7 +100,7 @@ use link_registration::VerifiedAttachment;
 use attachment_order::{
     AttachmentDomain, AttachmentOperation, AttachmentOrder, AttachmentReceipt, LinkAuthority,
 };
-use cma_sandbox_adapter::hosted_attachment_order as attachment_order;
+use crate::hosted_attachment_order as attachment_order;
 
 #[derive(Clone)]
 struct ActiveLink {
@@ -278,7 +278,7 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         _agent_id: &AgentSlot,
         mut url: url::Url,
-        prepared: Option<crate::agent_sandbox::RuntimeStream>,
+        prepared: Option<crate::agent_sandbox::native::RuntimeStream>,
         class: RuntimeWorkloadClass,
     ) -> crate::Result<Socket> {
         url.query_pairs_mut().append_pair("outputAck", "1");
@@ -394,7 +394,7 @@ mod stale_turn;
 mod test_support;
 
 impl TransportState {
-    // formal: blocked — Apply the verified attachment-proof route to the original receipt and link observations. | Rust BTreeMap lookup | Pass the selected domain, cached receipt and exact live link authority to attachment_proof_needed. | hosted::provider_transport::tests::attachment_order::registration::stop_requires_the_agent_fence_domain_to_close_a_proved_link
+    // formal: blocked — Apply the verified attachment-proof route to the original receipt and link observations. | Rust BTreeMap lookup | Pass the selected domain, cached receipt and exact live link authority to attachment_proof_needed. | hosted::live::provider_transport::tests::attachment_order::registration::stop_requires_the_agent_fence_domain_to_close_a_proved_link
     pub(super) fn needs_attachment_proof(
         &self,
         key: &(crate::RuntimeHandle, crate::AgentSlot),
@@ -404,7 +404,7 @@ impl TransportState {
             .attachment_order
             .get(key)
             .and_then(|order| order.selected_domain);
-        cma_sandbox_adapter::hosted_attachment_order_policy::attachment_proof_needed(
+        crate::hosted_attachment_order_policy::attachment_proof_needed(
             selected,
             domain,
             self.attachment_receipts.contains_key(key),

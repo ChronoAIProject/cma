@@ -65,7 +65,7 @@ fn transports() -> [Option<ToolTransport>; 3] {
 
 #[test]
 fn authority_family_matches_all_four_real_transport_variants() {
-    use cma_sandbox_adapter::hosted_managed_context_policy::ContextToolAuthority;
+    use crate::hosted_managed_context_policy::ContextToolAuthority;
     let (root, policy) = policy();
     let [_, access, provider] = transports();
     let access = access.unwrap();
@@ -86,7 +86,7 @@ fn authority_family_matches_all_four_real_transport_variants() {
 #[test]
 fn isolated_managed_tool_copy_contract() {
     const TEST: &str =
-        "hosted::managed_context::transport::ingress_tests::isolated_managed_tool_copy_contract";
+        "hosted::live::managed_context::transport::ingress_tests::isolated_managed_tool_copy_contract";
     if std::env::var_os("CMA_MANAGED_TOOL_ALLOCATION_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

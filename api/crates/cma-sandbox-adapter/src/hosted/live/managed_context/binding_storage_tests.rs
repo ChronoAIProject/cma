@@ -39,7 +39,7 @@ impl Input {
 
 #[test]
 fn initial_context_storage_remains_owned_between_admitted_operations() {
-    const TEST: &str = "hosted::managed_context::binding_storage_tests::initial_context_storage_remains_owned_between_admitted_operations";
+    const TEST: &str = "hosted::live::managed_context::binding_storage_tests::initial_context_storage_remains_owned_between_admitted_operations";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -112,7 +112,7 @@ fn construction_refuses_pressure_and_foreign_sources_before_copying() {
 
 #[test]
 fn nested_context_copies_and_shared_clones_keep_actual_storage() {
-    const TEST: &str = "hosted::managed_context::binding_storage_tests::nested_context_copies_and_shared_clones_keep_actual_storage";
+    const TEST: &str = "hosted::live::managed_context::binding_storage_tests::nested_context_copies_and_shared_clones_keep_actual_storage";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -194,7 +194,7 @@ fn validation_errors_keep_their_categories_and_storage_through_last_clone() {
 
 #[test]
 fn isolated_context_custody_survives_final_physical_deallocation() {
-    const TEST: &str = "hosted::managed_context::binding_storage_tests::isolated_context_custody_survives_final_physical_deallocation";
+    const TEST: &str = "hosted::live::managed_context::binding_storage_tests::isolated_context_custody_survives_final_physical_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }

@@ -1,6 +1,6 @@
 use super::super::tests::{json_response, listener, read_request, request_text};
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::live::HostedControlTransport;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::AsyncWriteExt;
 use tokio_tungstenite::tungstenite::handshake::server::{

@@ -1,6 +1,6 @@
 //! Retained OpenSandbox lifecycle operations use only the runtime control route.
 use super::*;
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedMutation, HostedMutationReceipt};
 use crate::wire::v4::{
     CredentialPlan, RestoreAndReopenBatchPayload, RestoreAndReopenBatchReceipt,
     RestoreAndReopenBatchRequest,

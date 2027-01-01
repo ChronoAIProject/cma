@@ -1,12 +1,12 @@
 use super::AdmittedSubscriptionBinding;
 #[cfg(test)]
 use super::HostedSubscriptionCredential;
-use crate::hosted::{acp::Bridge, retained_json::JsonFrame};
+use crate::hosted::live::{acp::Bridge, retained_json::JsonFrame};
 use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
-use cma_sandbox_adapter::{hosted_subscription_policy::subscription_request_allowed, hosted_subscription_reply::borrowed_reply};
+use crate::{hosted_subscription_policy::subscription_request_allowed, hosted_subscription_reply::borrowed_reply};
 use serde_json::Value;
 
 fn invalid(phase: &'static str) -> AdmittedError {
@@ -14,7 +14,7 @@ fn invalid(phase: &'static str) -> AdmittedError {
 }
 
 impl AdmittedSubscriptionBinding {
-    pub(in crate::hosted) fn reply_admitted<'a>(
+    pub(in crate::hosted::live) fn reply_admitted<'a>(
         &'a self,
         id: &'a Value,
         params: &'a Value,
@@ -24,7 +24,7 @@ impl AdmittedSubscriptionBinding {
             return Err(invalid("subscription binding ownership"));
         }
         let object = params.is_object();
-        let call = object.then(|| crate::hosted::acp_correlation::valid_call_with_policy(id, true));
+        let call = object.then(|| crate::hosted::live::acp_correlation::valid_call_with_policy(id, true));
         if !subscription_request_allowed(object, call) {
             return Err(invalid("subscription request boundary"));
         }
@@ -33,7 +33,7 @@ impl AdmittedSubscriptionBinding {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let previous = params.get("previousAccountId").and_then(Value::as_str);
-        if !cma_sandbox_adapter::hosted_subscription_policy::subscription_account_allowed(previous.map(str::len)) {
+        if !crate::hosted_subscription_policy::subscription_account_allowed(previous.map(str::len)) {
             return Err(invalid("subscription account boundary"));
         }
         let owned_policy = policy.clone();
@@ -73,7 +73,7 @@ impl AdmittedSubscriptionBinding {
 }
 
 impl Bridge {
-    pub(in crate::hosted) async fn subscription_credential_admitted(
+    pub(in crate::hosted::live) async fn subscription_credential_admitted(
         &self,
         id: &Value,
         params: Option<&Value>,

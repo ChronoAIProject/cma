@@ -2,11 +2,11 @@ use super::*;
 use crate::RuntimeObservation;
 use std::sync::Mutex;
 
-pub(in crate::hosted) struct Files {
+pub(in crate::hosted::live) struct Files {
     text: Mutex<String>,
-    pub(in crate::hosted) status_reads: std::sync::atomic::AtomicUsize,
-    pub(in crate::hosted) writes: std::sync::atomic::AtomicUsize,
-    pub(in crate::hosted) goal_probes: std::sync::atomic::AtomicUsize,
+    pub(in crate::hosted::live) status_reads: std::sync::atomic::AtomicUsize,
+    pub(in crate::hosted::live) writes: std::sync::atomic::AtomicUsize,
+    pub(in crate::hosted::live) goal_probes: std::sync::atomic::AtomicUsize,
     fault: u8,
 }
 #[async_trait::async_trait]
@@ -14,7 +14,7 @@ impl HostedBackend for Files {
     async fn run_recovery_command(
         &self,
         handle: &RuntimeHandle,
-        command: &crate::hosted::RuntimeRecoveryCommand,
+        command: &crate::hosted::live::RuntimeRecoveryCommand,
     ) -> crate::Result<Vec<u8>> {
         self.goal_probes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -134,11 +134,11 @@ impl HostedBackend for Files {
         }
     }
 }
-pub(in crate::hosted) fn binding(fault: u8) -> (HostedContextRefresh, Arc<Files>) {
+pub(in crate::hosted::live) fn binding(fault: u8) -> (HostedContextRefresh, Arc<Files>) {
     binding_with_tools(fault, Vec::new())
 }
 
-pub(in crate::hosted) fn binding_with_tools(
+pub(in crate::hosted::live) fn binding_with_tools(
     fault: u8,
     tools: Vec<serde_json::Value>,
 ) -> (HostedContextRefresh, Arc<Files>) {
@@ -164,23 +164,23 @@ pub(in crate::hosted) fn binding_with_tools(
     .unwrap();
     (binding, files)
 }
-pub(in crate::hosted) fn owned_binding(
+pub(in crate::hosted::live) fn owned_binding(
     policy: &crate::ingress_budget::IngressOwnershipPolicy,
     fault: u8,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Files>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Files>>,
 ) {
     owned_binding_with_tools(policy, fault, &[])
 }
 
-pub(in crate::hosted) fn owned_binding_with_tools(
+pub(in crate::hosted::live) fn owned_binding_with_tools(
     policy: &crate::ingress_budget::IngressOwnershipPolicy,
     fault: u8,
     tools: &[serde_json::Value],
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Files>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Files>>,
 ) {
     use super::binding::{ContextInput, ContextSources};
     let original = "Old managed\n\nOwner exact text  \n";

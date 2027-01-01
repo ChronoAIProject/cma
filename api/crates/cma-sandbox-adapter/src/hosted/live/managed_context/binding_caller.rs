@@ -1,6 +1,6 @@
 use super::{Binding, HostedContextRefresh, HostedShared, Shared};
-use crate::hosted::source_ownership::HostedOwned;
-use crate::hosted::{
+use crate::hosted::live::source_ownership::HostedOwned;
+use crate::hosted::live::{
     acp::ingress::typed::Shape, HostedAccessToolBinding, HostedAccessToolSource, HostedBackend,
     HostedProviderToolBinding, HostedProviderToolSource,
 };
@@ -9,12 +9,12 @@ use crate::ingress_budget::{
     SharedOwned,
 };
 use crate::{AdapterError, RuntimeHandle};
-use cma_sandbox_adapter::managed_context_binding::{
+use crate::managed_context_binding::{
     binding_owned, instructions_path, relative_home,
 };
 
 pub(super) type Initial<T> =
-    cma_sandbox_adapter::managed_context_binding::Initial<T, SharedOwned<T>>;
+    crate::managed_context_binding::Initial<T, SharedOwned<T>>;
 
 type Access = (
     HostedOwned<dyn HostedAccessToolSource>,
@@ -25,14 +25,14 @@ type Provider = (
     SharedOwned<HostedProviderToolBinding>,
 );
 
-pub(in crate::hosted) struct ContextSources {
-    pub(in crate::hosted) backend: HostedOwned<dyn HostedBackend>,
-    pub(in crate::hosted) access: Option<Access>,
-    pub(in crate::hosted) provider: Option<Provider>,
+pub(in crate::hosted::live) struct ContextSources {
+    pub(in crate::hosted::live) backend: HostedOwned<dyn HostedBackend>,
+    pub(in crate::hosted::live) access: Option<Access>,
+    pub(in crate::hosted::live) provider: Option<Provider>,
 }
 
-pub(in crate::hosted) type ContextInput<'a> =
-    cma_sandbox_adapter::managed_context_binding::ContextInput<'a, RuntimeHandle>;
+pub(in crate::hosted::live) type ContextInput<'a> =
+    crate::managed_context_binding::ContextInput<'a, RuntimeHandle>;
 
 fn invalid() -> AdmissionRefusal {
     AdmissionRefusal::InvalidPlan {
@@ -47,7 +47,7 @@ impl HostedContextRefresh {
         dead_code,
         reason = "admitted construction is supplied by the transport package"
     )]
-    pub(in crate::hosted) fn new_admitted(
+    pub(in crate::hosted::live) fn new_admitted(
         policy: &IngressOwnershipPolicy,
         sources: ContextSources,
         input: ContextInput<'_>,
@@ -103,7 +103,7 @@ impl HostedContextRefresh {
             Err(error) => return Err(validation.initialize(|| error).into()),
         };
         let path_bytes =
-            cma_sandbox_adapter::managed_context_relocation_policy::instruction_capacity(
+            crate::managed_context_relocation_policy::instruction_capacity(
                 path.len(),
             )
             .ok_or_else(invalid)?;
@@ -144,7 +144,7 @@ impl HostedContextRefresh {
         Ok(Self(Shared::Admitted(binding)))
     }
 
-    pub(in crate::hosted) fn require_owner(
+    pub(in crate::hosted::live) fn require_owner(
         &self,
         policy: &IngressOwnershipPolicy,
     ) -> Result<(), AdmissionRefusal> {

@@ -1,12 +1,12 @@
 use super::HostedContextRefresh;
-use crate::hosted::retained_json::JsonFrame;
+use crate::hosted::live::retained_json::JsonFrame;
 use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
-use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
+use crate::managed_context_admitted_transport::complete_owned;
 
-use cma_sandbox_adapter::managed_context_goal::GOAL_SCRIPT as SCRIPT;
+use crate::managed_context_goal::GOAL_SCRIPT as SCRIPT;
 
 fn invalid() -> AdmissionRefusal {
     AdmissionRefusal::InvalidPlan {
@@ -15,7 +15,7 @@ fn invalid() -> AdmissionRefusal {
 }
 
 impl HostedContextRefresh {
-    pub(in crate::hosted) fn transport_goal_absent_admitted<'a>(
+    pub(in crate::hosted::live) fn transport_goal_absent_admitted<'a>(
         &'a self,
         session: &'a str,
         policy: &IngressOwnershipPolicy,
@@ -23,7 +23,7 @@ impl HostedContextRefresh {
         self.inspect_transport_goal_admitted(session, policy, false)
     }
 
-    pub(in crate::hosted) fn transport_goal_absent_strict_admitted<'a>(
+    pub(in crate::hosted::live) fn transport_goal_absent_strict_admitted<'a>(
         &'a self,
         session: &'a str,
         policy: &IngressOwnershipPolicy,
@@ -38,7 +38,7 @@ impl HostedContextRefresh {
         strict: bool,
     ) -> Result<AdmittedOperation<'a, bool>, AdmittedError> {
         self.require_owner(policy)?;
-        let plan = cma_sandbox_adapter::managed_context_admitted_goal::GoalInput::new(
+        let plan = crate::managed_context_admitted_goal::GoalInput::new(
             &self.0.path,
             session,
         )
@@ -130,7 +130,7 @@ impl HostedContextRefresh {
                     self.ready_status_admitted(&policy)?.await?
                 };
                 Ok(scope.initialize_owned(|| {
-                    cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(
+                    crate::hosted_managed_context_policy::managed_goal_stable(
                         valid,
                         Some(*after == *before),
                     )

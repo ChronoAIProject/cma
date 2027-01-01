@@ -1,6 +1,6 @@
 //! Pinned provider recovery; no command, path, or process identity comes from HTTP.
 use cma_runtime_wire::byte_sink::digest_matches;
-use cma_sandbox_adapter::{
+use crate::{
     codex_recovery::{
         checked_histories, checked_inspection, checked_quiescence_input, command as recovery_command,
         plan_digest, recovery_input,
@@ -14,11 +14,11 @@ use cma_sandbox_adapter::{
 use serde_json::{json, Value};
 
 #[cfg(test)]
-use cma_sandbox_adapter::{
+use crate::{
     codex_recovery::RECOVERY_LIMIT as LIMIT, codex_recovery_policy::codex_recovery_reason,
 };
 
-use crate::hosted::NonexecutingRuntimeProof;
+use crate::hosted::live::NonexecutingRuntimeProof;
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, Result, RuntimeAdoptionRequest, RuntimeHandle,
     RuntimeObservation, RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
@@ -29,7 +29,7 @@ use crate::{
 use super::CodexAdapter;
 use crate::recovery_diagnostics::{Observation, Reason, Stage};
 
-use cma_sandbox_adapter::recovery_refusal_code as refusal_code;
+use crate::recovery_refusal_code as refusal_code;
 
 #[async_trait::async_trait]
 impl RuntimeRecovery for CodexAdapter {

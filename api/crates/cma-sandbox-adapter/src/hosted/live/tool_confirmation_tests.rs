@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::confirm_agent_tool as confirm;
 use crate::AdapterError;
-use cma_sandbox_adapter::tool_confirmation::{ATTEMPTS, ATTEMPT_DEADLINE, TOTAL_DEADLINE};
+use crate::tool_confirmation::{ATTEMPTS, ATTEMPT_DEADLINE, TOTAL_DEADLINE};
 use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
@@ -136,7 +136,7 @@ async fn timeouts_drop_each_waiter_and_cancellation_starts_no_further_attempt() 
 
 #[tokio::test(start_paused = true)]
 async fn only_unavailable_retries_for_every_adapter_error() {
-    use crate::agent_sandbox::relay_readiness_retry::relay_other_error_examples;
+    use crate::agent_sandbox::native::relay_readiness_retry::relay_other_error_examples;
     use cma_runtime_wire::runtime_failure::capacity::{
         RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
     };

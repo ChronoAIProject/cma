@@ -65,5 +65,5 @@ pub mod reclaimer_refresh;
 
 #[cfg(test)]
 pub(crate) use model::ProviderImage;
-pub(crate) use model::ProviderSandboxRequest;
+pub(crate) use model::{ProviderSandbox, ProviderSandboxRequest};
 pub(crate) use volumes::{ProviderPersistentVolumeClaim, ProviderVolume};

@@ -4,7 +4,7 @@ use crate::ingress_budget::{
     AdmittedSocket, IngressOwnershipPolicy, IngressWorkScope, SharedOwned,
 };
 use futures_util::{Sink, Stream};
-use cma_sandbox_adapter::hosted_acp_socket as socket_owner;
+use crate::hosted_acp_socket as socket_owner;
 use std::{
     pin::Pin,
     task::{Context, Poll},
@@ -13,13 +13,13 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 
 #[path = "acp_ingress_split_caller.rs"]
 mod split;
-pub(in crate::hosted::acp) use split::{BridgeSink, BridgeSource};
+pub(in crate::hosted::live::acp) use split::{BridgeSink, BridgeSource};
 
-pub(in crate::hosted::acp) struct Custody;
+pub(in crate::hosted::live::acp) struct Custody;
 
-pub(in crate::hosted::acp) type IncomingFrame = socket_owner::IncomingFrame<Custody>;
-pub(in crate::hosted::acp) type OutgoingFrame = socket_owner::OutgoingFrame<Custody>;
-pub(in crate::hosted::acp) type OwnedSocket = Box<dyn AdmittedSocket<Message>>;
+pub(in crate::hosted::live::acp) type IncomingFrame = socket_owner::IncomingFrame<Custody>;
+pub(in crate::hosted::live::acp) type OutgoingFrame = socket_owner::OutgoingFrame<Custody>;
+pub(in crate::hosted::live::acp) type OwnedSocket = Box<dyn AdmittedSocket<Message>>;
 
 impl socket_owner::SocketCustody for Custody {
     type Message = Message;
@@ -28,7 +28,7 @@ impl socket_owner::SocketCustody for Custody {
     type Scope = IngressWorkScope;
     type TransportError = Error;
     type AdmittedError = crate::ingress_budget::AdmittedError;
-    type LegacySocket = crate::hosted::acp::Socket;
+    type LegacySocket = crate::hosted::live::acp::Socket;
     type AdmittedSocket = OwnedSocket;
 
     fn current_scope() -> Option<Self::Scope> {
@@ -50,13 +50,13 @@ impl socket_owner::SocketCustody for Custody {
 
 // Preserve the original socket layout when the stock split computes its backing.
 #[repr(transparent)]
-pub(in crate::hosted::acp) struct BridgeSocket(socket_owner::BridgeSocket<Custody>);
+pub(in crate::hosted::live::acp) struct BridgeSocket(socket_owner::BridgeSocket<Custody>);
 
-pub(in crate::hosted::acp) fn legacy(socket: crate::hosted::acp::Socket) -> BridgeSocket {
+pub(in crate::hosted::live::acp) fn legacy(socket: crate::hosted::live::acp::Socket) -> BridgeSocket {
     BridgeSocket(socket_owner::BridgeSocket::Legacy(socket))
 }
 
-pub(in crate::hosted::acp) fn admitted(
+pub(in crate::hosted::live::acp) fn admitted(
     socket: OwnedSocket,
     policy: IngressOwnershipPolicy,
 ) -> BridgeSocket {

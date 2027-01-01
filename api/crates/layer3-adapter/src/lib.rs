@@ -78,7 +78,7 @@ mod error {
 mod home_snapshot_export {
     pub use cma_sandbox_adapter::{HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS};
 }use cma_sandbox_contract::inspection_admission;
-pub mod runtime_request_audit;
+pub use cma_sandbox_contract::runtime_request_audit;
 mod runtime_startup {
     pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
     pub use cma_sandbox_contract::error::{
@@ -182,8 +182,8 @@ pub mod desktop_ownership;
 pub use desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 
 pub mod agent_sandbox;
-pub mod codex;
-pub mod hosted;
+pub use cma_sandbox_adapter::codex_live as codex;
+pub use cma_sandbox_adapter::hosted_live as hosted;
 #[path = "provider/module_caller.rs"]
 pub mod provider;
 pub mod wire {
@@ -374,7 +374,7 @@ pub mod owner_control {
     )>;
 }
 pub mod owner_protocol;
-pub mod receiver_failure;
+pub use cma_sandbox_adapter::receiver_failure;
 mod runtime_retirement;
 pub use runtime_retirement::{
     RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence, RuntimeRetirement,

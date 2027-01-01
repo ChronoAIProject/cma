@@ -1,5 +1,5 @@
 //! Bounded requester-side audit telemetry for outbound runtime mutations.
-use crate::hosted::HostedMutation;
+use crate::hosted::live::HostedMutation;
 use crate::wire::v4::MutationProvenance;
 
 pub use cma_sandbox_contract::runtime_request_audit::{

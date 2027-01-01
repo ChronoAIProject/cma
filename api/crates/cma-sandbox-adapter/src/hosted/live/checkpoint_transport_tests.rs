@@ -4,7 +4,7 @@ use crate::wire::FencedRequest;
 use crate::{RuntimeCredential, SandboxAdapter, SandboxSpec, WorkspaceSource};
 use lifecycle::*;
 
-pub(in crate::hosted) fn bootstrap_request(
+pub(in crate::hosted::live) fn bootstrap_request(
     receiver: &RuntimeIdentity,
     rt_op_id: &str,
 ) -> BootstrapRuntimeRequest {
@@ -32,7 +32,7 @@ pub(in crate::hosted) fn bootstrap_request(
     )
 }
 
-pub(in crate::hosted) fn credential() -> CredentialPlan {
+pub(in crate::hosted::live) fn credential() -> CredentialPlan {
     CredentialPlan {
         value: RuntimeCredential::new("fixture-runtime-credential"),
         custody_generation: Some(1),
@@ -40,7 +40,7 @@ pub(in crate::hosted) fn credential() -> CredentialPlan {
     }
 }
 
-pub(in crate::hosted) fn envelope<T>(
+pub(in crate::hosted::live) fn envelope<T>(
     receiver: &RuntimeIdentity,
     workspace_id: Option<&str>,
     fence: u64,
@@ -57,7 +57,7 @@ pub(in crate::hosted) fn envelope<T>(
     )
 }
 
-pub(in crate::hosted) async fn fixture() -> (
+pub(in crate::hosted::live) async fn fixture() -> (
     CodexAdapter,
     InMemoryHostedBackend,
     RuntimeHandle,
@@ -162,7 +162,7 @@ fn launch() -> AgentProcessPlan {
     }
 }
 
-pub(in crate::hosted) fn open_request(
+pub(in crate::hosted::live) fn open_request(
     receiver: &RuntimeIdentity,
     slot: &str,
 ) -> OpenAgentCompleteRequest {
@@ -189,7 +189,7 @@ pub(in crate::hosted) fn open_request(
     )
 }
 
-pub(in crate::hosted) async fn open(
+pub(in crate::hosted::live) async fn open(
     adapter: &CodexAdapter,
     handle: &RuntimeHandle,
     receiver: &RuntimeIdentity,

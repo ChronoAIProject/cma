@@ -17,7 +17,5 @@ pub use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
 pub(crate) use cma_sandbox_contract::owner_protocol::{
     record_inspection_refusal, staging_inspection_refused, OwnershipExchangeFailure,
 };
-#[path = "receiver_settlement.rs"]
-pub(crate) mod settlement;
 #[cfg(test)]
 pub(crate) use cma_sandbox_contract::owner_protocol::test_support;

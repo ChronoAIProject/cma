@@ -1,12 +1,12 @@
 use super::HostedAdapter;
-use crate::hosted::control_correlation::prepared_install_evidence_matches;
+use crate::hosted::live::control_correlation::prepared_install_evidence_matches;
 use crate::wire::v4::*;
 use crate::{Result, RuntimeHandle};
-use cma_sandbox_adapter::hosted_install;
+use crate::hosted_install;
 
 impl HostedAdapter {
     #[cfg(test)]
-    pub(in crate::hosted) async fn bind_bootstrap_fixture(
+    pub(in crate::hosted::live) async fn bind_bootstrap_fixture(
         &self,
         handle: &RuntimeHandle,
         spec: &crate::SandboxSpec,
@@ -14,7 +14,7 @@ impl HostedAdapter {
     ) -> crate::Result<String> {
         let request = self.deployment.render_runtime(spec, generation)?;
         let digest = crate::provider_request_digest(&request)?;
-        let identity = crate::hosted::provider_request_identity(&request)?;
+        let identity = crate::hosted::live::provider_request_identity(&request)?;
         self.attach_state(handle.clone(), spec, identity).await?;
         Ok(digest)
     }
@@ -61,7 +61,7 @@ impl HostedAdapter {
 
 #[cfg(test)]
 mod tests {
-    use crate::hosted::memory::lifecycle_tests::{envelope, fixture};
+    use crate::hosted::live::memory::lifecycle_tests::{envelope, fixture};
     use crate::wire::v4::{BootstrapPreparedRuntimePayload, CommandPlan};
     use crate::{AdapterError, SandboxAdapter};
 

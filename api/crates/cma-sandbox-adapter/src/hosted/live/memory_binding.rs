@@ -1,5 +1,5 @@
 //! Bind the moved memory implementation to the original Hosted runtime interface.
-cma_sandbox_adapter::hosted_memory_binding!();
+crate::hosted_memory_binding!();
 
 #[path = "memory_state_binding.rs"]
 mod state;

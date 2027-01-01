@@ -3,10 +3,10 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
-use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
+use crate::managed_context_admitted_transport::complete_owned;
 
 impl HostedContextRefresh {
-    pub(in crate::hosted) fn readiness_receipt_admitted<'a>(
+    pub(in crate::hosted::live) fn readiness_receipt_admitted<'a>(
         &'a self,
         session: &'a str,
         sequence: u64,
@@ -78,7 +78,7 @@ impl HostedContextRefresh {
                 .await?;
                 let ready = match &*response {
                     ResponseFrame::RuntimeStatus(status) => {
-                        cma_sandbox_adapter::managed_context_status::ready_status(
+                        crate::managed_context_status::ready_status(
                             status,
                             &self.0.identity,
                         )
@@ -98,4 +98,4 @@ impl HostedContextRefresh {
 
 #[cfg(test)]
 #[path = "receipt_admission_tests.rs"]
-pub(in crate::hosted) mod tests;
+pub(in crate::hosted::live) mod tests;

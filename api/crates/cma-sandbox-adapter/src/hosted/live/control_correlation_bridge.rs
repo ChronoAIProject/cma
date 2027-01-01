@@ -1,5 +1,5 @@
 //! Bind unchanged Layer 3 refusal and fixture behavior to lower receipt checks.
-use cma_sandbox_adapter::hosted_control_correlation as correlation;
+use crate::hosted_control_correlation as correlation;
 
 pub(super) use correlation::{prepared_install_evidence_matches, prepared_install_sha256};
 use super::{HostedMutation, HostedMutationReceipt};

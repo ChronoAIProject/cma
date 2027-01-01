@@ -1,4 +1,4 @@
-pub(super) use cma_sandbox_adapter::runtime_decode::{decode, Error};
+pub(super) use crate::runtime_decode::{decode, Error};
 
 #[cfg(test)]
 #[path = "runtime_decode_tests.rs"]

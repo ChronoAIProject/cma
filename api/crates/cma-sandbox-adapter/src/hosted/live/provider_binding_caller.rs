@@ -1,7 +1,7 @@
 //! Runtime ownership is independent of the retired CMA archive capability.
 use super::*;
-use cma_sandbox_adapter::hosted_provider_address_policy::provider_creator_allowed;
-use cma_sandbox_adapter::hosted_provider_binding_state::{
+use crate::hosted_provider_address_policy::provider_creator_allowed;
+use crate::hosted_provider_binding_state::{
     binding_identity_matches, native_binding_digest_allowed,
 };
 
@@ -29,13 +29,13 @@ impl ProviderHostedControlTransport {
     }
 
     pub fn for_agent_sandbox(
-        client: crate::agent_sandbox::AgentSandboxClient,
+        client: crate::agent_sandbox::native::AgentSandboxClient,
     ) -> crate::Result<Self> {
         Self::for_agent_sandbox_with_transport(client, NativeRuntimeTransport::Direct)
     }
 
     pub fn for_agent_sandbox_with_transport(
-        client: crate::agent_sandbox::AgentSandboxClient,
+        client: crate::agent_sandbox::native::AgentSandboxClient,
         mode: NativeRuntimeTransport,
     ) -> crate::Result<Self> {
         let mut transport =
@@ -105,7 +105,7 @@ impl ProviderHostedControlTransport {
     pub fn with_open_reply_loss(
         mut self,
         sandbox_id: String,
-        claim: Arc<dyn crate::hosted::HostedOpenReplyLoss>,
+        claim: Arc<dyn crate::hosted::live::HostedOpenReplyLoss>,
     ) -> Self {
         self.open_reply_loss = Some((sandbox_id, claim));
         self
@@ -114,7 +114,7 @@ impl ProviderHostedControlTransport {
     pub(super) async fn open_reply_loss_for(
         &self,
         handle: &RuntimeHandle,
-    ) -> Option<&dyn crate::hosted::HostedOpenReplyLoss> {
+    ) -> Option<&dyn crate::hosted::live::HostedOpenReplyLoss> {
         let (sandbox_id, claim) = self.open_reply_loss.as_ref()?;
         let bound = self.binding(handle).await.ok()?;
         binding_identity_matches(&bound.sandbox_id, sandbox_id).then_some(claim.as_ref())
@@ -285,7 +285,7 @@ impl ProviderHostedControlTransport {
 }
 
 #[cfg(test)]
-pub(super) use cma_sandbox_adapter::hosted_attachment_order_policy::ATTACHMENT_OPERATION_HISTORY;
+pub(super) use crate::hosted_attachment_order_policy::ATTACHMENT_OPERATION_HISTORY;
 
 impl TransportState {
     pub(super) fn invalidate_attachment(

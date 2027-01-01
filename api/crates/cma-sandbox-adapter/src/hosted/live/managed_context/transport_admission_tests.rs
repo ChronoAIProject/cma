@@ -1,19 +1,19 @@
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::{
+use crate::hosted::live::{
     HostedAccessToolBinding, HostedAccessToolSource, HostedProviderToolBinding,
     HostedProviderToolSource,
 };
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-pub(in crate::hosted) struct Source {
+pub(in crate::hosted::live) struct Source {
     access: HostedAccessToolBinding,
     provider: HostedProviderToolBinding,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
     preparations: AtomicUsize,
-    pub(in crate::hosted) confirmations: AtomicUsize,
+    pub(in crate::hosted::live) confirmations: AtomicUsize,
 }
 impl Source {
     fn prepare<'a, T: Clone + Send + Sync + 'a>(
@@ -177,23 +177,23 @@ impl HostedProviderToolSource for Source {
     }
 }
 
-pub(in crate::hosted) fn binding(
+pub(in crate::hosted::live) fn binding(
     policy: &IngressOwnershipPolicy,
     provider: bool,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
-) -> (HostedContextRefresh, SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>) {
+) -> (HostedContextRefresh, SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>) {
     let (binding, _) = super::super::writer_tests::owned_binding(policy, 0);
     attach(policy, binding, provider, fault, foreign)
 }
 
-pub(in crate::hosted) fn attach(
+pub(in crate::hosted::live) fn attach(
     policy: &IngressOwnershipPolicy,
     binding: HostedContextRefresh,
     provider: bool,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
-) -> (HostedContextRefresh, SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>) {
+) -> (HostedContextRefresh, SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>) {
     let source = super::super::binding_fixture::source(policy, 16 * 1024, || {
         let request = crate::AgentOpenRequest::new(
             "synthetic-open",
@@ -258,7 +258,7 @@ pub(in crate::hosted) fn attach(
 
 #[test]
 fn admitted_tool_binding_is_shared_through_installation_and_repeated_preparation() {
-    if deallocation::isolated("hosted::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation") { return; }
+    if deallocation::isolated("hosted::live::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation") { return; }
     for provider in [false, true] {
         let (root, policy) = super::super::guidance_admission::fixture::policy();
         let (binding, source) = binding(&policy, provider, 0, None);

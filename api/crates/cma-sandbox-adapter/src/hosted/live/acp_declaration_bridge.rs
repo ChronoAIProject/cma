@@ -1,6 +1,6 @@
 //! Read the original Ready frame and its live attachment authority.
 
-use cma_sandbox_adapter::hosted_acp_declaration::{
+use crate::hosted_acp_declaration::{
     ready_identity_matches, ready_output_missing, ready_owner_protocol_matches, ready_owners_match,
     ready_ownership_refusal, ready_uses_legacy_json_budget, ReadyOwner, ReadyOwnershipRefusal,
 };
@@ -36,12 +36,12 @@ fn owner_fields(owner: &TransportOwner) -> ReadyOwner<'_> {
     }
 }
 
-// formal: blocked — Read the Ready frame and the live owner before attaching. | WebSocket, Serde JSON and task-local authority | Use the original frame reservation, decode, identity, owner and output checks in order. | hosted::acp::tests::ready_declaration_requires_exact_version_agent_and_lanes
+// formal: blocked — Read the Ready frame and the live owner before attaching. | WebSocket, Serde JSON and task-local authority | Use the original frame reservation, decode, identity, owner and output checks in order. | hosted::live::acp::tests::ready_declaration_requires_exact_version_agent_and_lanes
 pub(super) fn validate_ready(
     message: Message,
     expected_agent: &str,
     json_budget: bool,
-    pools: Option<&crate::hosted::retained_json::JsonPools>,
+    pools: Option<&crate::hosted::live::retained_json::JsonPools>,
 ) -> crate::Result<Option<uuid::Uuid>> {
     let Message::Text(text) = message else {
         return Err(make(

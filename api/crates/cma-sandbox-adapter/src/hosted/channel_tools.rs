@@ -52,9 +52,9 @@ impl HostedChannelToolBinding {
         retained_conversation: Option<String>,
     ) -> crate::Result<Self> {
         let mut endpoint = url::Url::parse(control_plane_origin).map_err(|_| invalid())?;
-        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_authorized, ToolKind};
+        use $crate::tool_binding_policy::{tool_binding_authorized, ToolKind};
         if !tool_binding_authorized(
-            cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
+            $crate::provider_relay_policy::RelayOrigin {
                 scheme: endpoint.scheme(),
                 host: endpoint.host_str(),
                 username: endpoint.username(),
@@ -88,7 +88,7 @@ impl HostedChannelToolBinding {
         request: &AgentOpenRequest,
         authority_fence: u64,
     ) -> crate::Result<()> {
-        use cma_sandbox_adapter::tool_binding_policy::{tool_scope_matches, ToolScope};
+        use $crate::tool_binding_policy::{tool_scope_matches, ToolScope};
         if !tool_scope_matches(
             ToolScope { runtime: self.runtime.as_str(), agent: self.agent.as_str(), request: &self.request_sha256, fence: self.authority_fence },
             ToolScope { runtime: runtime.as_str(), agent: request.options.slot.as_str(), request: &request.request_sha256, fence: authority_fence },
@@ -100,7 +100,7 @@ impl HostedChannelToolBinding {
 
     // formal: core — Compare the original installed conversation to the exact requested identity. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn retained_for(&self, conversation: &str) -> bool {
-        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
+        $crate::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
     // formal: blocked — Serialize the typed MCP server descriptor with the original endpoint and bearer. | ACP schema and Serde | Preserve the actual endpoint and authorization header. | hosted::acp_channel_tool_tests::fresh_and_resumed_sessions_receive_only_explicit_negotiated_channel_tool

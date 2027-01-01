@@ -35,7 +35,7 @@ fn owner() -> DesktopOwnership {
 
 struct Routes;
 #[async_trait::async_trait]
-impl crate::hosted::RuntimeRoutingStore for Routes {
+impl crate::hosted::live::RuntimeRoutingStore for Routes {
     async fn select(&self, _: &str, _: u64, _: bool) -> crate::Result<bool> {
         Ok(false)
     }
@@ -124,8 +124,8 @@ async fn routed_concrete_adapter_pins_endpoint_and_controls_independent_owned_so
         .await
         .unwrap();
     let backend =
-        crate::hosted::ProviderHostedBackend::new(client, transport, "control-plane").unwrap();
-    let routes = crate::hosted::RuntimeBackends {
+        crate::hosted::live::ProviderHostedBackend::new(client, transport, "control-plane").unwrap();
+    let routes = crate::hosted::live::RuntimeBackends {
         agent_sandbox: None,
         opensandbox: Some(Arc::new(backend)),
         allocate_agent_sandbox: false,

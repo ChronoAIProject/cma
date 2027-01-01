@@ -7,7 +7,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::wire::v4::{ControlRequest, ControlResponse, StopAgentPayload, StopAgentReceipt};
 use crate::wire::{FencedReceipt, FencedRequest, ResponseFrame};
 use crate::{AgentSlot, ResourceReading};
@@ -138,7 +138,7 @@ pub(super) fn request_text(request: Vec<u8>) -> String {
 fn v4_supervisor_failure_literal_decodes_as_a_conflict() {
     let literal = br#"{"t":"failure","code":"mutation_authority_conflict","detail":"conflict","retryable":false}"#;
     assert_eq!(
-        crate::hosted::provider_http::decode_mutation_failure(
+        crate::hosted::live::provider_http::decode_mutation_failure(
             http::StatusCode::BAD_REQUEST,
             literal,
             false,

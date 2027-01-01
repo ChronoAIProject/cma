@@ -1,9 +1,9 @@
-use crate::hosted::source_ownership::HostedPayload;
+use crate::hosted::live::source_ownership::HostedPayload;
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::acp::ingress::fixture::fixture;
-use crate::hosted::subscriptions::{HostedSubscriptionBinding, HostedSubscriptionSource};
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::acp::ingress::fixture::fixture;
+use crate::hosted::live::subscriptions::{HostedSubscriptionBinding, HostedSubscriptionSource};
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::{sizing, SharedOwned};
 use crate::{AgentSlot, RuntimeCredential, RuntimeHandle};
 use futures_util::FutureExt;
@@ -95,7 +95,7 @@ impl HostedSubscriptionSource for Source {
 
 #[test]
 fn credential_reply_refuses_before_source_allocation_while_legacy_still_allocates() {
-    if deallocation::isolated("hosted::subscriptions::reply::tests::credential_reply_refuses_before_source_allocation_while_legacy_still_allocates") { return; }
+    if deallocation::isolated("hosted::live::subscriptions::reply::tests::credential_reply_refuses_before_source_allocation_while_legacy_still_allocates") { return; }
     let fixture = fixture();
     let (binding, source) = binding(&fixture.policy, 0, None);
     let id = json!(7);
@@ -212,7 +212,7 @@ fn binding(
 
 #[test]
 fn isolated_subscription_binding_keeps_initial_storage_charged_after_cloning() {
-    const TEST: &str = "hosted::subscriptions::reply::tests::isolated_subscription_binding_keeps_initial_storage_charged_after_cloning";
+    const TEST: &str = "hosted::live::subscriptions::reply::tests::isolated_subscription_binding_keeps_initial_storage_charged_after_cloning";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -245,7 +245,7 @@ fn isolated_subscription_binding_keeps_initial_storage_charged_after_cloning() {
 
 #[test]
 fn isolated_credential_reply_retains_independent_json_and_never_invokes_legacy() {
-    if deallocation::isolated("hosted::subscriptions::reply::tests::isolated_credential_reply_retains_independent_json_and_never_invokes_legacy") { return; }
+    if deallocation::isolated("hosted::live::subscriptions::reply::tests::isolated_credential_reply_retains_independent_json_and_never_invokes_legacy") { return; }
     let fixture = fixture();
     let idle = fixture.root.available_bytes();
     let (binding, source) = binding(&fixture.policy, 0, None);

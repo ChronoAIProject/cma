@@ -30,7 +30,7 @@ fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
 #[test]
 fn digest_matches_all_pinned_native_vectors() {
     let vectors: Vec<Value> =
-        serde_json::from_str(include_str!("../codex/open_completion_vectors.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../layer3-adapter/src/codex/open_completion_vectors.json")).unwrap();
     assert_eq!(vectors.len(), 11);
     let (root, policy) = policy();
     for vector in vectors {
@@ -104,7 +104,7 @@ fn admitted_digest_refuses_invalid_input_and_releases_partial_reservations() {
 fn isolated_digest_allocation_contract() {
     use crate::allocation_probe::AllocationProbe;
     const TEST: &str =
-        "hosted::acp_open_completion::digest_tests::isolated_digest_allocation_contract";
+        "hosted::live::acp_open_completion::digest_tests::isolated_digest_allocation_contract";
     if std::env::var_os("CMA_DIGEST_ALLOCATION_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

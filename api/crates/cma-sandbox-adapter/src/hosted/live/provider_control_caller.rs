@@ -74,7 +74,7 @@ impl ProviderHostedControlTransport {
     pub async fn observe_native_startup_policy(
         &self,
         handle: &RuntimeHandle,
-        pod: &crate::agent_sandbox::PodBinding,
+        pod: &crate::agent_sandbox::native::PodBinding,
         request: &crate::RuntimeStatusRequest,
         boot_id: &str,
     ) -> crate::Result<Option<crate::RuntimeStartupPolicyObservation>> {
@@ -183,13 +183,13 @@ impl ProviderHostedControlTransport {
         if !readback
             .config_digest
             .strip_prefix("sha256:")
-            .is_some_and(crate::hosted::reply::valid_sha256)
+            .is_some_and(crate::hosted::live::reply::valid_sha256)
         {
             return Err(AdapterError::Rejected(
                 "retained runtime config digest is invalid".into(),
             ));
         }
-        crate::hosted::validate_runtime_image(readback.image)?;
+        crate::hosted::live::validate_runtime_image(readback.image)?;
         let pod = client.pod_binding(handle).await?;
         let incarnation = client.receiver_incarnation(handle, &pod).await?;
         if !incarnation.matches_retained_startup_policy(readback) {
@@ -475,7 +475,7 @@ fn decode_native_control_reply(
     bytes: &[u8],
     token: &str,
 ) -> crate::Result<ResponseFrame> {
-    let response = cma_sandbox_adapter::hosted_provider_control::decode_native_control_reply(
+    let response = crate::hosted_provider_control::decode_native_control_reply(
         status, bytes, token,
     )?;
     control_correlation::validate(request, &response)?;
@@ -483,5 +483,5 @@ fn decode_native_control_reply(
 }
 
 fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
-    cma_sandbox_adapter::hosted_provider_control::request_capacity_class(request)
+    crate::hosted_provider_control::request_capacity_class(request)
 }

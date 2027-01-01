@@ -7,7 +7,7 @@ tokio::task_local! {
     static CONFIRMING: Arc<AtomicBool>;
 }
 
-pub(in crate::hosted::provider_transport::ownership) fn confirmation_started() {
+pub(in crate::hosted::live::provider_transport::ownership) fn confirmation_started() {
     let _ = CONFIRMING.try_with(|flag| flag.store(true, Ordering::Relaxed));
 }
 

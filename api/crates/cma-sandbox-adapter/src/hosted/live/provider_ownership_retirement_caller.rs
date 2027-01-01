@@ -1,25 +1,25 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_ownership_retry_policy::{
+use crate::hosted_provider_ownership_retry_policy::{
     owner_challenge_refusal, retirement_capture_allowed, retirement_challenge_failure,
     retirement_challenge_seconds, retirement_challenge_timeout, RetirementFailure,
     RetirementObservation,
 };
 
 impl ProviderHostedControlTransport {
-    pub(in crate::hosted) async fn challenge_native_receiver(
+    pub(in crate::hosted::live) async fn challenge_native_receiver(
         &self,
         handle: &RuntimeHandle,
-        binding: &crate::agent_sandbox::PodBinding,
+        binding: &crate::agent_sandbox::native::PodBinding,
         owner: &TransportOwner,
     ) -> crate::Result<bool> {
         self.challenge_native_receiver_with_policy(handle, binding, owner, false)
             .await
     }
 
-    pub(in crate::hosted) async fn challenge_native_receiver_with_policy(
+    pub(in crate::hosted::live) async fn challenge_native_receiver_with_policy(
         &self,
         handle: &RuntimeHandle,
-        binding: &crate::agent_sandbox::PodBinding,
+        binding: &crate::agent_sandbox::native::PodBinding,
         owner: &TransportOwner,
         expanded: bool,
     ) -> crate::Result<bool> {
@@ -49,8 +49,8 @@ impl ProviderHostedControlTransport {
         result
     }
 
-    // formal: blocked — Interpret the original retirement probe. | Tokio deadline, HTTP exchange and UUID parser | Apply the checked time, refusal and negative evidence decisions to the exact observations. | hosted::provider_transport::tests::ownership::retirement::expanded_retirement_challenge_accepts_only_eligible_runtime_failures
-    pub(in crate::hosted) async fn challenge_only(
+    // formal: blocked — Interpret the original retirement probe. | Tokio deadline, HTTP exchange and UUID parser | Apply the checked time, refusal and negative evidence decisions to the exact observations. | hosted::live::provider_transport::tests::ownership::retirement::expanded_retirement_challenge_accepts_only_eligible_runtime_failures
+    pub(in crate::hosted::live) async fn challenge_only(
         &self,
         endpoint: &RuntimeEndpoint,
         owner: &TransportOwner,
@@ -111,7 +111,7 @@ impl ProviderHostedControlTransport {
         }
     }
 
-    // formal: blocked — Capture only an eligible failed Challenge for the original native receiver. | HTTP status and Layer 3 receiver evidence | Check the phase and exact status before observing the receiver. | hosted::provider_transport::tests::ownership::retirement::retirement_probe_rechecks_failure_without_confirmation_or_owner_renewal
+    // formal: blocked — Capture only an eligible failed Challenge for the original native receiver. | HTTP status and Layer 3 receiver evidence | Check the phase and exact status before observing the receiver. | hosted::live::provider_transport::tests::ownership::retirement::retirement_probe_rechecks_failure_without_confirmation_or_owner_renewal
     pub(super) fn record_failed_challenge(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -136,7 +136,7 @@ impl ProviderHostedControlTransport {
     }
 }
 
-// formal: blocked — Project the complete original diagnostic fields. | Layer 3 ownership failure enum | Preserve the phase, status, protocol, lease and exact three eligible HTTP reason tags. | hosted::provider_transport::ownership::retirement::retirement_observation_preserves_original_failure
+// formal: blocked — Project the complete original diagnostic fields. | Layer 3 ownership failure enum | Preserve the phase, status, protocol, lease and exact three eligible HTTP reason tags. | hosted::live::provider_transport::ownership::retirement::retirement_observation_preserves_original_failure
 fn retirement_observation(failure: OwnershipFailure) -> RetirementObservation {
     let reason = match failure.reason {
         Reason::MissingRoute => RetirementFailure::MissingRoute,

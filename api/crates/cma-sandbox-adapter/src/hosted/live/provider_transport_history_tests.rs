@@ -19,7 +19,7 @@ fn history_failure_preserves_the_exact_foreign_error_and_diagnostic() {
     use cma_runtime_wire::runtime_failure::capacity::{
         RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason,
     };
-    use cma_sandbox_adapter::provider_history_policy::HistoryFailure;
+    use crate::provider_history_policy::HistoryFailure;
 
     let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = captured.clone();

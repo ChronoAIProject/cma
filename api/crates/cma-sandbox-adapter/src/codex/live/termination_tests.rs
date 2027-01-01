@@ -1,6 +1,6 @@
 //! The production outer adapter must preserve optional provider diagnostics.
 use super::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::HostedBackend;
+use crate::hosted::live::HostedBackend;
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::{
     v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},

@@ -1,9 +1,9 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_identity::{
+use crate::hosted_provider_identity::{
     self, ProviderAdoptionRefusal, ProviderInventoryRefusal,
 };
 
-// formal: blocked — Project the original adoption refusal. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::provider_backend::tests::exact_adoption_distinguishes_absence_identity_mismatch_and_non_running_state
+// formal: blocked — Project the original adoption refusal. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::live::provider_backend::tests::exact_adoption_distinguishes_absence_identity_mismatch_and_non_running_state
 pub(super) fn select_adoption(
     handle: &RuntimeHandle,
     expected: &ProviderIdentity,
@@ -19,7 +19,7 @@ pub(super) fn select_adoption(
     })
 }
 
-// formal: blocked — Use the exact request and provider metadata decoders before candidate reuse. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::provider_backend::tests::another_creators_matching_sandbox_id_cannot_be_adopted_or_bound
+// formal: blocked — Use the exact request and provider metadata decoders before candidate reuse. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::live::provider_backend::tests::another_creators_matching_sandbox_id_cannot_be_adopted_or_bound
 pub(super) fn matching_sandbox(
     request: &ProviderSandboxRequest,
     sandboxes: Vec<ProviderSandbox>,
@@ -33,7 +33,7 @@ pub(super) fn matching_sandbox(
     .map_err(inventory_error)
 }
 
-// formal: blocked — Use the same provider metadata decoders when validating a returned runtime. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::provider_backend::tests::another_creators_matching_sandbox_id_cannot_be_adopted_or_bound
+// formal: blocked — Use the same provider metadata decoders when validating a returned runtime. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::live::provider_backend::tests::another_creators_matching_sandbox_id_cannot_be_adopted_or_bound
 pub(super) fn validate_sandbox_identity(
     request: &ProviderSandboxRequest,
     sandbox: ProviderSandbox,
@@ -47,7 +47,7 @@ pub(super) fn validate_sandbox_identity(
     .map_err(inventory_error)
 }
 
-// formal: blocked — Use the actual creator label and metadata decoder for observed provider inventory. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::provider_backend::tests::shared_provider_inventory_parses_only_this_controllers_runtimes
+// formal: blocked — Use the actual creator label and metadata decoder for observed provider inventory. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::live::provider_backend::tests::shared_provider_inventory_parses_only_this_controllers_runtimes
 pub(super) fn creator_inventory(
     created_by: &str,
     sandboxes: Vec<ProviderSandbox>,
@@ -64,7 +64,7 @@ pub(super) fn provider_inventory(
         .map_err(inventory_error)
 }
 
-// formal: blocked — Keep the original error details and convert the independent inventory refusals. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::provider_backend::tests::inventory_fails_closed_on_unlabelled_malformed_or_duplicate_rows
+// formal: blocked — Keep the original error details and convert the independent inventory refusals. | Provider metadata and error projection | Apply the Adapter inventory decision and carry the original Layer 3 refusal. | hosted::live::provider_backend::tests::inventory_fails_closed_on_unlabelled_malformed_or_duplicate_rows
 fn inventory_error(error: ProviderInventoryRefusal<AdapterError>) -> AdapterError {
     match error {
         ProviderInventoryRefusal::Metadata(error) => error,

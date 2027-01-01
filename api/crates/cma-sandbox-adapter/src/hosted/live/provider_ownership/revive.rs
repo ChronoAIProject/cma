@@ -1,7 +1,7 @@
 use super::*;
-use crate::agent_sandbox::RuntimePermit;
+use crate::agent_sandbox::native::RuntimePermit;
 use crate::wire::v4::RuntimeIdentity;
-use cma_sandbox_adapter::receiver_renewal::{
+use crate::receiver_renewal::{
     advances_revive_receiver, authorizes_prepared_revive_send, matches_prepared_revive_streams,
     matches_renewal_pod, prepared_revive_poll_allowed, ReviveReceiverStage,
 };
@@ -75,7 +75,7 @@ impl PreparedReviveReceiver {
         .await
     }
 
-    // formal: blocked — Read the monotonic clock and current placement for authorizes_prepared_revive_send. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod
+    // formal: blocked — Read the monotonic clock and current placement for authorizes_prepared_revive_send. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod
     fn check_send_authority(&self, until: tokio::time::Instant) -> crate::Result<()> {
         let placed = self.placement.as_ref().is_some_and(|placed| placed());
         let remaining = until.saturating_duration_since(tokio::time::Instant::now());
@@ -105,7 +105,7 @@ impl crate::PreparedReviveScope for PreparedReviveReceiver {
 
 impl ProviderHostedControlTransport {
     // formal: blocked — Checkout and qualify two exclusive Exec streams before the proved first challenge. | receiver_renewal::advances_revive_receiver
-    pub(in crate::hosted::provider_transport) async fn prepare_revive_receiver_streams(
+    pub(in crate::hosted::live::provider_transport) async fn prepare_revive_receiver_streams(
         &self,
         handle: &RuntimeHandle,
         receiver: &RuntimeIdentity,
@@ -416,7 +416,7 @@ fn retry_prepared_reopen() -> AdapterError {
 }
 
 // formal: blocked — Reopen consumes its qualified Control checkout without opening another stream. | receiver_renewal::advances_revive_receiver
-pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
+pub(in crate::hosted::live::provider_transport) async fn send_prepared_revive_reopen(
     transport: &ProviderHostedControlTransport,
     endpoint: &RuntimeEndpoint,
     url: &url::Url,
@@ -430,7 +430,7 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
         {
             return Err(AdapterError::AccessRevoked);
         }
-        let owner = crate::hosted::sandbox_owner::matching_sandbox_owner(
+        let owner = crate::hosted::live::sandbox_owner::matching_sandbox_owner(
             &attempt.handle,
             &attempt.receiver,
         )?;

@@ -1,7 +1,7 @@
 //! Exercise the provider's original reservations, typed replies and fenced lookup on one boot.
 use super::super::discovery::AttachmentMutation;
 use super::*;
-use crate::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use crate::hosted::live::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use crate::wire::v4::*;
 
 struct Fixture {

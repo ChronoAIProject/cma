@@ -1,6 +1,6 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
-use crate::hosted::retained_json::JsonPools;
+use crate::hosted::live::retained_json::JsonPools;
 use crate::ingress_budget::{IngressBudget, IngressReservation};
 use serde_json::json;
 use std::sync::Arc;

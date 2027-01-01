@@ -1,8 +1,8 @@
 //! One fresh graph proof authorizes one status request after exclusive checkout.
 use super::super::NativeStatusInspection;
 use super::*;
-use crate::hosted::inspection_timing;
-use cma_sandbox_adapter::native_status::{
+use crate::hosted::live::inspection_timing;
+use crate::native_status::{
     decode_native_status, native_status_identity_bound, native_status_pod_matches,
     native_status_reuse_allowed, NativeStatusReplyError,
 };
@@ -13,7 +13,7 @@ impl ProviderHostedControlTransport {
     pub(super) async fn read_native_boot_before_publication(
         &self,
         handle: &RuntimeHandle,
-        expected: &crate::agent_sandbox::PodBinding,
+        expected: &crate::agent_sandbox::native::PodBinding,
         digest: &str,
         request: &crate::RuntimeStatusRequest,
         boot_id: &str,
@@ -96,7 +96,7 @@ impl ProviderHostedControlTransport {
             ));
         };
         status.validate_for(request)?;
-        if !cma_sandbox_adapter::hosted_provider_binding_state::binding_identity_matches(
+        if !crate::hosted_provider_binding_state::binding_identity_matches(
             &status.boot_id,
             boot_id,
         ) || !native_status_pod_matches(&client.pod_binding(handle).await?, expected)
@@ -159,7 +159,7 @@ impl ProviderHostedControlTransport {
         inspection: &NativeStatusInspection<'_>,
         sandbox_id: &str,
         endpoint: RuntimeEndpoint,
-        binding: &crate::agent_sandbox::PodBinding,
+        binding: &crate::agent_sandbox::native::PodBinding,
     ) -> crate::Result<Option<crate::RuntimeInspection>> {
         let (_wake, slot) = {
             let slot = self

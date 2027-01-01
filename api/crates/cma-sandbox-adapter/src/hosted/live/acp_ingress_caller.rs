@@ -5,25 +5,25 @@ use crate::ingress_budget::diagnostic::text;
 use crate::ingress_budget::AdmittedSocket;
 use crate::ingress_budget::{IngressWorkScope, SharedOwned};
 use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
-use cma_sandbox_adapter::hosted_acp_ingress as ingress_owner;
-use cma_sandbox_adapter::hosted_acp_ingress_policy::{
+use crate::hosted_acp_ingress as ingress_owner;
+use crate::hosted_acp_ingress_policy::{
     ingress_control_size_allowed, ingress_terminal_allowed, ingress_update_route,
     positive_attachment_count, terminal_diagnostic_size, UpdateRoute,
 };
-use cma_sandbox_adapter::hosted_acp_typed_policy::{typed_layout_mul, typed_peak};
-pub(in crate::hosted) use ingress_owner::valid_prompt_id;
+use crate::hosted_acp_typed_policy::{typed_layout_mul, typed_peak};
+pub(in crate::hosted::live) use ingress_owner::valid_prompt_id;
 
 #[path = "acp_ingress_typed_caller.rs"]
-pub(in crate::hosted) mod typed;
+pub(in crate::hosted::live) mod typed;
 
 #[path = "acp_ingress_identity_caller.rs"]
-pub(in crate::hosted) mod identity;
+pub(in crate::hosted::live) mod identity;
 
 #[path = "acp_ingress_components_bridge.rs"]
 pub(super) mod components;
 
-pub(in crate::hosted) type PreparedUpdate =
-    Result<crate::RuntimeOutputUpdate, SharedOwned<crate::hosted::runtime_decode::Error>>;
+pub(in crate::hosted::live) type PreparedUpdate =
+    Result<crate::RuntimeOutputUpdate, SharedOwned<crate::hosted::live::runtime_decode::Error>>;
 
 /// Compose conversation storage with the consumer/transport bounds. The
 /// attachment count is enforced by admit_attachment before transport
@@ -46,7 +46,7 @@ pub fn conversation_bounds(
     let reply = AllocationPlan::new(
         "control reply overlap",
         &[
-            crate::hosted::permission_state::reply_plan()?.requested_bytes(),
+            crate::hosted::live::permission_state::reply_plan()?.requested_bytes(),
             4097 + crate::ingress_budget::sizing::shared_owner_bytes::<Message>(),
         ],
     )?
@@ -82,7 +82,7 @@ pub fn conversation_bounds(
 }
 
 impl super::Bridge {
-    pub(in crate::hosted) async fn control_reply(
+    pub(in crate::hosted::live) async fn control_reply(
         &self,
         call: &serde_json::Value,
         build: impl FnOnce() -> serde_json::Value,
@@ -91,14 +91,14 @@ impl super::Bridge {
             .ingress
             .as_ref()
             .map(|policy| {
-                if !crate::hosted::acp_correlation::valid_call_with_policy(call, true) {
+                if !crate::hosted::live::acp_correlation::valid_call_with_policy(call, true) {
                     return Err(crate::AdapterError::Rejected(text(
                         "control reply correlation exceeds its bound",
                     )));
                 }
                 policy.reserve(
                     crate::ingress_budget::IngressClass::Control,
-                    crate::hosted::permission_state::reply_plan()?,
+                    crate::hosted::live::permission_state::reply_plan()?,
                 )
             })
             .transpose()?;
@@ -118,7 +118,7 @@ impl super::Bridge {
             .await
     }
 
-    pub(in crate::hosted) async fn send_control_frame(
+    pub(in crate::hosted::live) async fn send_control_frame(
         &self,
         frame: &serde_json::Value,
     ) -> crate::Result<()> {
@@ -172,10 +172,10 @@ impl super::Bridge {
             .await
     }
 
-    pub(in crate::hosted) fn prepare_delivery(
+    pub(in crate::hosted::live) fn prepare_delivery(
         &self,
-        frame: crate::hosted::retained_json::JsonFrame,
-    ) -> crate::Result<crate::hosted::retained_json::JsonFrame> {
+        frame: crate::hosted::live::retained_json::JsonFrame,
+    ) -> crate::Result<crate::hosted::live::retained_json::JsonFrame> {
         let Some(policy) = &self.ingress else {
             return Ok(frame);
         };
@@ -199,7 +199,7 @@ impl super::Bridge {
         Ok(frame.with_delivery_storage(IngressWorkScope::new(storage)))
     }
 
-    pub(in crate::hosted) fn prepare_terminal(
+    pub(in crate::hosted::live) fn prepare_terminal(
         &self,
         frame: &serde_json::Value,
     ) -> crate::Result<Option<crate::RuntimeOutputUpdate>> {
@@ -221,8 +221,8 @@ impl super::Bridge {
             frame, policy, 512, working,
         )?;
         let update = admission.initialize(|| {
-            crate::hosted::acp_turn::scoped_turn_outcome(
-                crate::hosted::acp_turn::turn_outcome_with_policy(frame, true),
+            crate::hosted::live::acp_turn::scoped_turn_outcome(
+                crate::hosted::live::acp_turn::turn_outcome_with_policy(frame, true),
                 true,
                 frame
                     .get("id")
@@ -235,9 +235,9 @@ impl super::Bridge {
         )))
     }
 
-    pub(in crate::hosted) fn terminal_update(
+    pub(in crate::hosted::live) fn terminal_update(
         &self,
-        frame: &crate::hosted::retained_json::JsonFrame,
+        frame: &crate::hosted::live::retained_json::JsonFrame,
     ) -> crate::Result<crate::ConversationUpdate> {
         if self.ingress.is_some() {
             let terminal = frame.prepared_terminal().ok_or_else(|| {
@@ -248,8 +248,8 @@ impl super::Bridge {
             return Ok(crate::ConversationUpdate::RetainedEffect(terminal));
         }
 
-        let terminal = crate::hosted::acp_turn::scoped_turn_outcome(
-            crate::hosted::acp_turn::turn_outcome_with_policy(&**frame, self.json_pools.is_some()),
+        let terminal = crate::hosted::live::acp_turn::scoped_turn_outcome(
+            crate::hosted::live::acp_turn::turn_outcome_with_policy(&**frame, self.json_pools.is_some()),
             true,
             frame
                 .get("id")
@@ -261,7 +261,7 @@ impl super::Bridge {
         Ok(terminal)
     }
 
-    pub(in crate::hosted) fn prepare_update(
+    pub(in crate::hosted::live) fn prepare_update(
         &self,
         frame: &serde_json::Value,
         observed: bool,
@@ -359,7 +359,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "acp_ingress_fixture.rs"]
-pub(in crate::hosted) mod fixture;
+pub(in crate::hosted::live) mod fixture;
 
 #[cfg(test)]
 #[path = "acp_ingress_socket_tests.rs"]
@@ -408,7 +408,7 @@ fn trace_credit_refusal(update: &crate::ConversationUpdate, agent_correlation_di
         ConversationUpdate::Failed { capability, .. } => (capability.as_deref(), None),
         _ => (None, None),
     };
-    cma_sandbox_adapter::acp_credit_diagnostic::trace_credit_refusal(
+    crate::acp_credit_diagnostic::trace_credit_refusal(
         capability,
         prompt_id,
         agent_correlation_digest,

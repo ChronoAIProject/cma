@@ -5,7 +5,7 @@ use crate::ingress_budget::{AllocationPlan, ClassBounds, IngressClass, IngressOw
 
 #[test]
 fn isolated_conversation_manifest_covers_cold_process_component_storage() {
-    const TEST: &str = "hosted::acp::output::component_tests::isolated_conversation_manifest_covers_cold_process_component_storage";
+    const TEST: &str = "hosted::live::acp::output::component_tests::isolated_conversation_manifest_covers_cold_process_component_storage";
     if deallocation::isolated(TEST) {
         return;
     }

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::hosted::{HostedAccessToolBinding, HostedAccessToolSource};
+use crate::hosted::live::{HostedAccessToolBinding, HostedAccessToolSource};
 
 #[derive(Default)]
 struct ConfirmingSource {

@@ -1,6 +1,6 @@
 //! Exact finality checks shared by the hosted adapter lifecycle dispatch.
 use super::*;
-use cma_sandbox_adapter::hosted_finality;
+use crate::hosted_finality;
 
 impl HostedAdapter {
     pub(super) async fn finalize_runtime_exact(
@@ -32,7 +32,7 @@ impl HostedAdapter {
             AdapterError::Rejected("retirement requires the original home".into())
         })?;
         home.validate_for(&request.spec.sandbox_id)?;
-        cma_sandbox_adapter::hosted_finality::retire(
+        crate::hosted_finality::retire(
             self.backend
                 .retire_verified(&request.handle, &rendered, home, receiver),
             async {
@@ -58,7 +58,7 @@ impl HostedAdapter {
         &self,
         handle: &RuntimeHandle,
     ) -> crate::Result<()> {
-        cma_sandbox_adapter::hosted_finality::retire(
+        crate::hosted_finality::retire(
             self.backend.teardown_retained(handle),
             async {
                 self.states.lock().await.remove(handle);
@@ -92,7 +92,7 @@ impl crate::RuntimeRetirement for HostedAdapter {
     ) -> crate::Result<bool> {
         let rendered = self.retained_request(request, request.generation)?;
         self.verify_adoption_home_route(request)?;
-        if !cma_sandbox_adapter::hosted_access::retirement_target(
+        if !crate::hosted_access::retirement_target(
             &request.handle.0,
             &receiver.runtime.0,
         ) {

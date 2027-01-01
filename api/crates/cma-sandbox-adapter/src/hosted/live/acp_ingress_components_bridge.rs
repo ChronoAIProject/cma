@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::hosted_acp_ingress_components::{
+use crate::hosted_acp_ingress_components::{
     conversation_pool_storage_bytes, covers_conversation_pool_storage,
 };
 
@@ -14,7 +14,7 @@ pub(super) fn storage_plan() -> Result<AllocationPlan, AdmissionRefusal> {
 }
 
 // formal: blocked — Check the actual process storage allowance and retain the exact refusal. | Layer 3 IngressOwnershipPolicy and AdmissionRefusal | Apply conversation_pool_allowance_rule to the original bounds and plan. | conversation_process_storage_charges_and_requires_the_six_pool_layouts
-pub(in crate::hosted::acp) fn require(
+pub(in crate::hosted::live::acp) fn require(
     policy: &IngressOwnershipPolicy,
 ) -> Result<(), AdmissionRefusal> {
     let available = policy.bounds().process_storage_bytes();

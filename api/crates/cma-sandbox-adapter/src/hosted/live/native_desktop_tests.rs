@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop_ownership::{diagnostics, DesktopOwnedRuntime};
-use crate::hosted::startup_timing::tests::Capture;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::live::startup_timing::tests::Capture;
+use crate::hosted::live::HostedControlTransport;
 use tracing::instrument::WithSubscriber;
 
 fn owner() -> crate::DesktopOwnership {

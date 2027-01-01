@@ -310,7 +310,7 @@ async fn foreign_policy_cannot_query_the_bridge() {
 #[test]
 fn isolated_readiness_query_admits_the_maximum_identity_before_copying() {
     use futures_util::FutureExt;
-    const TEST: &str = "hosted::acp::ingress::settings_tests::isolated_readiness_query_admits_the_maximum_identity_before_copying";
+    const TEST: &str = "hosted::live::acp::ingress::settings_tests::isolated_readiness_query_admits_the_maximum_identity_before_copying";
     if std::env::var_os("CMA_SETTINGS_QUERY_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

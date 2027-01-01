@@ -1,23 +1,23 @@
-use crate::hosted::{RetainedPredecessor, RetainedStartupPolicyRequest};
+use crate::hosted::live::{RetainedPredecessor, RetainedStartupPolicyRequest};
 
 use super::*;
 use crate::wire::v4::{RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse};
 use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
 impl HostedAdapter {
-    pub(in crate::hosted) async fn reopen_batch_exact(
+    pub(in crate::hosted::live) async fn reopen_batch_exact(
         &self,
         handle: &RuntimeHandle,
         request: &RestoreAndReopenBatchRequest,
     ) -> crate::Result<RestoreAndReopenBatchResponse> {
         self.verify_mutation_target(handle, request).await?;
-        cma_sandbox_adapter::hosted_transition::reopen(request, async || {
+        crate::hosted_transition::reopen(request, async || {
             self.backend.restore_and_reopen_batch(handle, request).await
         })
         .await
     }
 
-    pub(in crate::hosted) async fn resume_exact(
+    pub(in crate::hosted::live) async fn resume_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
@@ -78,13 +78,13 @@ impl HostedAdapter {
         self.verify_spec_home(&request.spec).await
     }
 
-    pub(in crate::hosted) async fn prepare_transition_exact(
+    pub(in crate::hosted::live) async fn prepare_transition_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         operation_id: &str,
         action: RuntimeTransitionAction,
     ) -> crate::Result<RuntimeTransitionPermit> {
-        if !crate::hosted::reply::valid_sha256(operation_id) {
+        if !crate::hosted::live::reply::valid_sha256(operation_id) {
             return Err(AdapterError::Rejected(
                 "invalid runtime transition operation ID".into(),
             ));
@@ -110,7 +110,7 @@ impl HostedAdapter {
         Ok(permit)
     }
 
-    pub(in crate::hosted) async fn suspend_with_permit_exact(
+    pub(in crate::hosted::live) async fn suspend_with_permit_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         permit: &RuntimeTransitionPermit,
@@ -125,7 +125,7 @@ impl HostedAdapter {
         Ok(())
     }
 
-    pub(in crate::hosted) async fn resume_with_permit_exact(
+    pub(in crate::hosted::live) async fn resume_with_permit_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
@@ -136,7 +136,7 @@ impl HostedAdapter {
             .await
     }
 
-    pub(in crate::hosted) async fn fence_transition_exact(
+    pub(in crate::hosted::live) async fn fence_transition_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         permit: &RuntimeTransitionPermit,
@@ -151,7 +151,7 @@ impl HostedAdapter {
         Ok(())
     }
 
-    pub(in crate::hosted) async fn upgrade_exact(
+    pub(in crate::hosted::live) async fn upgrade_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
@@ -160,7 +160,7 @@ impl HostedAdapter {
             .await
     }
 
-    pub(in crate::hosted) async fn upgrade_retained_exact(
+    pub(in crate::hosted::live) async fn upgrade_retained_exact(
         &self,
         request: &RuntimeAdoptionRequest,
         successor: &crate::RuntimeProvisionRequest,
@@ -180,7 +180,7 @@ impl HostedAdapter {
     ) -> crate::Result<RuntimeHandle> {
         let mut allowed = request.spec.clone();
         if let Some(admission) = retained {
-            if !cma_sandbox_adapter::hosted_retained_admission::accepts(
+            if !crate::hosted_retained_admission::accepts(
                 admission.successor_generation,
                 admission.target_image,
                 successor.generation,
@@ -210,7 +210,7 @@ impl HostedAdapter {
                 .runtime_image
                 .clone_from(&successor.spec.runtime_image);
         }
-        if !cma_sandbox_adapter::hosted_access::transition_successor(
+        if !crate::hosted_access::transition_successor(
             request.generation,
             successor.generation,
             successor.spec == allowed,
@@ -287,7 +287,7 @@ impl HostedAdapter {
             AdapterError::Rejected("runtime transition requires its persisted home".into())
         })?;
         if let Some(admission) = retained {
-            crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+            crate::hosted::live::retained_startup_policy::require(self.backend.as_ref())?
                 .upgrade_retained_policy_with_home(
                     &request.handle,
                     &previous,
@@ -314,17 +314,17 @@ impl HostedAdapter {
     }
 }
 
-pub(in crate::hosted::adapter) fn validate_transition_permit(
+pub(in crate::hosted::live::adapter) fn validate_transition_permit(
     request: &RuntimeAdoptionRequest,
     permit: &RuntimeTransitionPermit,
     action: Option<RuntimeTransitionAction>,
 ) -> crate::Result<()> {
-    if !cma_sandbox_adapter::hosted_transition::matches_permit(
+    if !crate::hosted_transition::matches_permit(
         &request.handle,
         request.generation,
         permit,
         action,
-    ) || !crate::hosted::reply::valid_sha256(&permit.operation_id)
+    ) || !crate::hosted::live::reply::valid_sha256(&permit.operation_id)
     {
         return Err(AdapterError::Rejected(
             "runtime transition permit differs from the admitted identity".into(),
@@ -335,7 +335,7 @@ pub(in crate::hosted::adapter) fn validate_transition_permit(
 
 #[cfg(test)]
 mod restore_preflight_tests {
-    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, envelope, fixture, open};
+    use crate::hosted::live::memory::lifecycle_tests::{bootstrap_request, envelope, fixture, open};
     use crate::wire::v4::{
         RestoreAndReopenBatchPayload, RetainedDirectoryTombstone, RotateCredentialPayload,
     };
@@ -352,7 +352,7 @@ mod restore_preflight_tests {
         let (writer, _) = open(&adapter, &handle, &receiver, "writer").await;
         let (retired, _) = open(&adapter, &handle, &receiver, "retired").await;
         let retired_open =
-            crate::hosted::memory::lifecycle_tests::open_request(&receiver, "retired");
+            crate::hosted::live::memory::lifecycle_tests::open_request(&receiver, "retired");
         let stop = envelope(
             &receiver,
             Some("workspace-id"),

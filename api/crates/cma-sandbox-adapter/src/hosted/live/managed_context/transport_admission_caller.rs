@@ -4,8 +4,8 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, OwnedWork, SharedOwned,
 };
-use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
-use cma_sandbox_adapter::managed_context_transport::{select, ToolRoute};
+use crate::managed_context_admitted_transport::complete_owned;
+use crate::managed_context_transport::{select, ToolRoute};
 
 pub(super) trait TransportAttachment: Sized {
     fn clone_admitted(&self, policy: &IngressOwnershipPolicy) -> Result<Self, AdmittedError>;
@@ -27,8 +27,8 @@ impl TransportAttachment for ToolTransport {
 }
 
 impl HostedContextRefresh {
-    // formal: blocked — Prepare through the unique checked tool source under the original ownership boundary. | Ingress ownership, RwLock and asynchronous source | Forward the checked Access or Provider route to the matching owned source; preserve its owned result and refusal. | hosted::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation
-    pub(in crate::hosted) async fn prepare_transport_admitted(
+    // formal: blocked — Prepare through the unique checked tool source under the original ownership boundary. | Ingress ownership, RwLock and asynchronous source | Forward the checked Access or Provider route to the matching owned source; preserve its owned result and refusal. | hosted::live::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation
+    pub(in crate::hosted::live) async fn prepare_transport_admitted(
         &self,
         session: &str,
         sequence: u64,
@@ -85,8 +85,8 @@ impl HostedContextRefresh {
         })
     }
 
-    // formal: blocked — Confirm the exact owned tool binding before installation. | Owned source confirmation and RwLock | Forward the checked source route to the matching admitted operation and install only its successful result. | hosted::managed_context::transport_admission::tests::admitted_tool_failures_keep_categories_and_never_install_unconfirmed_bindings
-    pub(in crate::hosted) async fn confirm_transport_admitted(
+    // formal: blocked — Confirm the exact owned tool binding before installation. | Owned source confirmation and RwLock | Forward the checked source route to the matching admitted operation and install only its successful result. | hosted::live::managed_context::transport_admission::tests::admitted_tool_failures_keep_categories_and_never_install_unconfirmed_bindings
+    pub(in crate::hosted::live) async fn confirm_transport_admitted(
         &self,
         transport: &ToolTransport,
         session: &str,
@@ -164,7 +164,7 @@ fn share<T>(
             IngressClass::Data,
             AllocationPlan::checked(
                 "retained tool binding owner",
-                &cma_sandbox_adapter::managed_context_admitted_transport::retained_layout::<T>(),
+                &crate::managed_context_admitted_transport::retained_layout::<T>(),
             )?,
         )?;
     Ok(value.into_shared_admitted()?)
@@ -172,4 +172,4 @@ fn share<T>(
 
 #[cfg(test)]
 #[path = "transport_admission_tests.rs"]
-pub(in crate::hosted) mod tests;
+pub(in crate::hosted::live) mod tests;

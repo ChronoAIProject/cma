@@ -5,7 +5,7 @@ use futures_util::FutureExt;
 
 #[test]
 fn guidance_transformation_admits_maximum_overlap_and_refuses_before_decoding() {
-    if deallocation::isolated("hosted::managed_context::guidance_admission::allocation_tests::guidance_transformation_admits_maximum_overlap_and_refuses_before_decoding") { return; }
+    if deallocation::isolated("hosted::live::managed_context::guidance_admission::allocation_tests::guidance_transformation_admits_maximum_overlap_and_refuses_before_decoding") { return; }
     let (root, policy) = policy();
     let original = format!("old\n\n{}", "x".repeat(MAX_INSTRUCTIONS - 5));
     let (binding, _) = binding(&policy, 0, &original, None);

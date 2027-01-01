@@ -6,11 +6,11 @@ use crate::ingress_budget::{
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(in crate::hosted) fn plan(bytes: usize) -> AllocationPlan {
+pub(in crate::hosted::live) fn plan(bytes: usize) -> AllocationPlan {
     AllocationPlan::checked("backend ingress fixture", &[bytes]).unwrap()
 }
 
-pub(in crate::hosted) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
+pub(in crate::hosted::live) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
     let root = IngressBudget::new(1024 * 1024);
     let bounds = ClassBounds::new(root.capacity_bytes(), plan(64 * 1024), plan(64 * 1024))
         .unwrap()
@@ -29,7 +29,7 @@ pub(in crate::hosted) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
     (root, policy)
 }
 
-pub(in crate::hosted) fn request(policy: &IngressOwnershipPolicy) -> OwnedWork<RequestFrame> {
+pub(in crate::hosted::live) fn request(policy: &IngressOwnershipPolicy) -> OwnedWork<RequestFrame> {
     IngressWorkScope::new(policy.admit(IngressClass::Data, plan(4096)).unwrap()).initialize_owned(
         || {
             RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
@@ -42,7 +42,7 @@ pub(in crate::hosted) fn request(policy: &IngressOwnershipPolicy) -> OwnedWork<R
 }
 
 #[derive(Default)]
-pub(in crate::hosted) struct Transport {
+pub(in crate::hosted::live) struct Transport {
     pub calls: AtomicUsize,
     pub started: AtomicUsize,
     pub cancelled: AtomicUsize,
@@ -108,8 +108,8 @@ impl HostedControlTransport for Transport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted::live::HostedMutation,
+    ) -> crate::Result<crate::hosted::live::HostedMutationReceipt> {
         panic!("exchange cannot open an agent")
     }
 
@@ -133,8 +133,8 @@ impl HostedControlTransport for LegacyTransport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted::live::HostedMutation,
+    ) -> crate::Result<crate::hosted::live::HostedMutationReceipt> {
         panic!("exchange cannot open an agent")
     }
 
@@ -143,7 +143,7 @@ impl HostedControlTransport for LegacyTransport {
     }
 }
 
-pub(in crate::hosted) fn backend(
+pub(in crate::hosted::live) fn backend(
     transport: Arc<dyn HostedControlTransport>,
 ) -> ProviderHostedBackend {
     ProviderHostedBackend::new(
@@ -356,7 +356,7 @@ fn b6_ingress_provider_legacy_exchange_and_recovery_capabilities_are_unchanged()
     );
     assert_eq!(transport.legacy.0.load(Ordering::SeqCst), 1);
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
-    let command = crate::hosted::RuntimeRecoveryCommand::fixture("/fixture".into(), vec![], vec![]);
+    let command = crate::hosted::live::RuntimeRecoveryCommand::fixture("/fixture".into(), vec![], vec![]);
     assert!(matches!(
         backend
             .run_recovery_command(&handle, &command)

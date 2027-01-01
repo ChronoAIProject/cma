@@ -6,7 +6,7 @@ use crate::stale_turn::{
 };
 use crate::wire::v4::StaleTurnStopRequest;
 use cma_runtime_wire::provider_finality::digest;
-use cma_sandbox_adapter::hosted_stale_turn_transport_policy::{
+use crate::hosted_stale_turn_transport_policy::{
     stale_turn_action_status_allowed, stale_turn_evidence_bound, stale_turn_owner_matches,
     stale_turn_reply_route, stale_turn_target_matches, stale_turn_transport_allowed,
     stale_turn_unwritten_receipt_allowed, stale_turn_unwritten_request_allowed,
@@ -17,7 +17,7 @@ const SEAL_DEADLINE: Duration = Duration::from_secs(3);
 
 impl ProviderHostedControlTransport {
     /// The caller supplies only digests of independently qualified runtime images.
-    // formal: blocked — Retain the original qualified image expression for this provider. | Wire image grammar and Layer 3 transport state | Preserve the exact rejection and store only a valid qualified list. | hosted::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
+    // formal: blocked — Retain the original qualified image expression for this provider. | Wire image grammar and Layer 3 transport state | Preserve the exact rejection and store only a valid qualified list. | hosted::live::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
     pub fn with_qualified_stale_turn_image(mut self, digest: String) -> crate::Result<Self> {
         if !crate::stale_turn::valid_image_digests(&digest) {
             return Err(AdapterError::Rejected(
@@ -38,7 +38,7 @@ impl ProviderHostedControlTransport {
         .then_some(self)
     }
 
-    // formal: blocked — Exchange evidence with the exact retained stale-turn producer. | Kubernetes, HTTP, Tokio and Serde | Preserve the owner and target comparisons, image qualification, authority rechecks and exact HTTP outcome. | hosted::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
+    // formal: blocked — Exchange evidence with the exact retained stale-turn producer. | Kubernetes, HTTP, Tokio and Serde | Preserve the owner and target comparisons, image qualification, authority rechecks and exact HTTP outcome. | hosted::live::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
     async fn stale_turn_exchange(
         &self,
         target: &StaleTurnTarget,
@@ -145,7 +145,7 @@ impl ProviderHostedControlTransport {
 
 #[async_trait::async_trait]
 impl StaleTurnProducer for ProviderHostedControlTransport {
-    // formal: blocked — Refuse unwritten input only on its exact admitted receipt. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
+    // formal: blocked — Refuse unwritten input only on its exact admitted receipt. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::live::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
     async fn decline_unwritten(
         &self,
         request: &StaleTurnStopRequest,
@@ -183,7 +183,7 @@ impl StaleTurnProducer for ProviderHostedControlTransport {
         })
     }
 
-    // formal: blocked — Submit the original admitted stop and require the accepted status. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
+    // formal: blocked — Submit the original admitted stop and require the accepted status. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::live::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
     async fn request_stale_turn_stop(
         &self,
         request: &StaleTurnStopRequest,
@@ -201,7 +201,7 @@ impl StaleTurnProducer for ProviderHostedControlTransport {
         }
     }
 
-    // formal: blocked — Read the bounded original producer seal and preserve its exact target. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
+    // formal: blocked — Read the bounded original producer seal and preserve its exact target. | Hosted HTTP and Wire seal decoder | Apply the checked status, evidence bound and original Wire identity before returning evidence. | hosted::live::provider_transport::stale_turn::tests::hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff
     async fn observe_stale_turn_seal(
         &self,
         target: &StaleTurnTarget,

@@ -22,8 +22,8 @@ use crate::{
     AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeObservation,
 };
 
-use cma_sandbox_adapter::hosted_provider_backend as backend_state;
-use cma_sandbox_adapter::hosted_provider_backend_policy::{
+use crate::hosted_provider_backend as backend_state;
+use crate::hosted_provider_backend_policy::{
     created_runtime_choice, CreatedRuntimeChoice,
 };
 
@@ -39,7 +39,7 @@ impl ProviderHostedBackend {
         created_by: impl Into<String>,
     ) -> crate::Result<Self> {
         let created_by = created_by.into();
-        if !cma_sandbox_adapter::hosted_provider_address_policy::provider_creator_allowed(
+        if !crate::hosted_provider_address_policy::provider_creator_allowed(
             &created_by,
         ) {
             return Err(AdapterError::Rejected(
@@ -195,7 +195,7 @@ impl HostedBackend for ProviderHostedBackend {
         // Exactly one POST. A failed or lost response cannot authorize a receipt.
         let (created, response_sha256) = self.0.client.create_receipted(&request).await?;
         let created = validate_sandbox_identity(&request, created)?;
-        if !cma_sandbox_adapter::runtime_dispatch_policy::dispatch_metadata_matches(
+        if !crate::runtime_dispatch_policy::dispatch_metadata_matches(
             request.metadata.iter().map(|(key, expected)| {
                 (
                     expected.as_str(),
@@ -329,8 +329,8 @@ impl HostedBackend for ProviderHostedBackend {
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        request: &crate::hosted::live::HostedMutation,
+    ) -> crate::Result<crate::hosted::live::HostedMutationReceipt> {
         self.0.transport.exchange_mutation(handle, request).await
     }
 

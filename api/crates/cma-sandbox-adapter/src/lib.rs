@@ -486,7 +486,122 @@ pub use hosted::runtime_recovery_command;
 pub use hosted::{acp_mutex_binding, acp_shared_binding, acp_watch_binding, permission_state_binding};
 
 pub(crate) use cma_sandbox_contract::{desktop_ownership, DesktopConnection, DesktopConnectionHandle, DesktopFrame};
+pub(crate) use cma_sandbox_contract::desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 
 pub mod agent_capacity_recovery;
 pub mod stale_turn;
 pub(crate) use cma_sandbox_contract::{browser::BrowserAdapter, owner_control};
+
+
+// Canonical lower records used by the concrete Hosted and Codex roots.
+pub use hosted::live as hosted_live;
+pub use codex::live as codex_live;
+pub(crate) use cma_runtime_wire::{
+    agent::{
+        AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
+        AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,
+        PermissionLevel, ReasoningEffort, RuntimeOptions, SkillArchive, ThinkingEffort,
+    },
+    agent_attachment::{
+        AgentAttachmentReceipt, AgentAttachmentRequest, AgentAttachmentUpload,
+        AGENT_ATTACHMENT_DIRECTORY, MAX_AGENT_ATTACHMENT_BYTES,
+    },
+    agent_filesystem::{
+        valid_identity as valid_agent_filesystem_identity, valid_path as valid_agent_file_path,
+        AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
+        AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
+        AgentFileRenameReceipt, AgentFileRenameRequest, AgentFileWriteReceipt, AgentFileWriteRequest,
+        MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    },
+    agent_skill_install::{
+        AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSkillUpgrade,
+        AgentSkillUpgradeRefusal, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
+    },
+    browser::{BrowserFrame, BrowserObservation, BrowserOperation, BrowserReceipt, BrowserRequest, BrowserState},
+    browser_control::*,
+    capabilities::{AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL},
+    checkpoint::{CheckpointReceipt, WriterState},
+    conversation::PermissionLocator,
+    github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed},
+    prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest},
+    prompt_identity::PromptIdentity,
+    runtime::{
+        CommandReceipt, GithubCredentialRoute, PlatformServiceRoute, RuntimeCredential,
+        DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES, DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY,
+        DEFAULT_SUPERVISOR_PROGRAM, DEFAULT_TOTAL_TIMEOUT_SECONDS,
+    },
+    runtime_ledger_status::{
+        RuntimeLedgerCounters, RuntimeLedgerObservation, RuntimeLedgerStatus, RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
+    },
+    runtime_status::{valid_home_identity, ResourceReading, RuntimeStatus, RuntimeStatusRequest},
+    runtime_startup_policy::{RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE},
+    tool_proxy::{ToolProxyRequest, ToolProxyStatus, LOCAL_TOOL_PROXY_URL},
+    wire,
+    workspace::{
+        public_repository_archive_url, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt,
+        WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource,
+        WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
+    },
+};
+pub(crate) use cma_runtime_wire::{
+    agent_process_identity, runtime_bootstrap, runtime_control_relay, runtime_ledger_status,
+};
+pub(crate) use cma_sandbox_contract::{
+    binding_diagnostics, browser, conversation_channel, conversation_observation,
+    file_read_diagnostics, file_receiver_retry, ingress_budget,
+    recovery_diagnostics, reopen_diagnostics, resource_execution_control, terminal_observation,
+    runtime_output, runtime_output_update, runtime_startup_policy,
+    tool_diff, workspace_prepare_observation, workspace_removal,
+    agent_provider::ModelConnectionServices,
+    conversation::{
+        ConversationInput, PermissionDecision, PermissionRequest, TurnEvidence, TurnScopedEvidence,
+        reported_tool_exit_code,
+    },
+    conversation_channel::{
+        ConversationChannel, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
+        ConversationSettingsSupport,
+    },
+    conversation_observation::{
+        ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata, ConversationUsage,
+    },
+    conversation_output::{has_reported_initial_output, reported_tool_call_text, reported_tool_text},
+    error::{RuntimeCapacityKind, RuntimeContractMismatch, RuntimeTargetStartupExit, RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe},
+    inspection_admission::{InspectionAdmission, InspectionRelease},
+    provider_selection::AgentProvider,
+    revive_receiver::PreparedReviveScope,
+    runtime::{RuntimeLifecycle, RuntimeTermination, RuntimeTransitionAction, SandboxCapacity},
+    runtime_retirement::{RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence},
+    runtime_startup_policy::{
+        RetainedStartupPolicyExpectation, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
+    },
+    workspace_removal::{
+        same_runtime_writer, WorkspaceRemovalObservation, WorkspaceRemovalOutcome,
+        WorkspaceRemovalRequest, WorkspaceRemovalSupport, WORKSPACE_REMOVAL_PROTOCOL,
+    },
+    RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate, ConversationUpdate,
+};
+pub(crate) type RuntimeObservation = cma_sandbox_contract::runtime::RuntimeObservation<RuntimeHandle>;
+pub(crate) type RuntimeTransitionPermit = cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>;
+pub(crate) type RuntimeInspection = cma_sandbox_contract::runtime::RuntimeInspection<RuntimeHandle, RuntimeStatus>;
+pub(crate) type RetainedStartupPolicyReadback<'a> =
+    cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyReadback<'a, RuntimeStatusRequest>;
+pub(crate) use cma_sandbox_contract::released_runtime::{
+    PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntimeSource, StaleReleasedRuntime,
+};
+pub(crate) use cma_sandbox_contract::provider_finality::{
+    RuntimeFinalityReceipt, RuntimeProviderIncarnation, RuntimeProvisionReceipt,
+};
+pub(crate) use agent_client_protocol_schema::v1::{
+    AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk, MessageId,
+    PermissionOption, PermissionOptionId, PermissionOptionKind, PromptResponse,
+    RequestPermissionRequest, SessionId as ConversationId, SessionUpdate,
+    StopReason as TurnStopReason, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind, Usage as TurnUsage, UsageUpdate,
+};
+pub mod receiver_failure;
+mod receiver_settlement;
+mod runtime_request_audit;
+
+#[cfg(test)]
+#[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
+mod allocation_probe;

@@ -22,7 +22,7 @@ impl HostedBackend for RecordingBackend {
         request: &ProviderSandboxRequest,
         image: &RuntimeImage,
         _home: &HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         self.selected
             .lock()
             .unwrap()

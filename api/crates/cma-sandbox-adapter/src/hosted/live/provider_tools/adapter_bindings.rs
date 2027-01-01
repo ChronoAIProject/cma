@@ -1,11 +1,11 @@
 //! Keep the existing Hosted provider source and ingress boundaries.
 use crate::{AdapterError, AgentOpenRequest, RuntimeHandle, ToolProxyRequest, ToolProxyStatus};
-use cma_sandbox_adapter::hosted_provider_binding::{ProviderToolBinding, ProviderToolBindingError};
+use crate::hosted_provider_binding::{ProviderToolBinding, ProviderToolBindingError};
 
 #[path = "transport_binding.rs"]
 mod transport;
 
-pub use cma_sandbox_adapter::hosted_provider_binding::HostedToolOpenReceipt;
+pub use crate::hosted_provider_binding::HostedToolOpenReceipt;
 
 #[repr(transparent)]
 #[derive(Clone, PartialEq, Eq)]

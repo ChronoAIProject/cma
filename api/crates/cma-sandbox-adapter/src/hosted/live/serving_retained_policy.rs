@@ -1,5 +1,5 @@
 use super::HostedAdapter;
-use crate::hosted::retained_startup_policy::require;
+use crate::hosted::live::retained_startup_policy::require;
 use crate::{Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
 
 #[async_trait::async_trait]

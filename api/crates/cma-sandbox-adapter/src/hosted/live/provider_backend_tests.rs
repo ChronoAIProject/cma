@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::hosted::deployment::{
+use crate::hosted::live::deployment::{
     image_sha256, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
     SPEC_FINGERPRINT_METADATA,
 };

@@ -3,8 +3,8 @@
 use super::*;
 use crate::desktop_ownership::{diagnostics, wire::*, DesktopOpenError, DesktopOwnedRuntime};
 use crate::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
-use cma_sandbox_adapter::hosted_provider_desktop as desktop_state;
-use cma_sandbox_adapter::hosted_provider_desktop_policy::*;
+use crate::hosted_provider_desktop as desktop_state;
+use crate::hosted_provider_desktop_policy::*;
 use tokio::time::Instant;
 
 #[path = "provider_desktop_control_caller.rs"]
@@ -17,7 +17,7 @@ pub(super) struct Captured {
     handle: RuntimeHandle,
     endpoint: RuntimeEndpoint,
     identity: NativeRuntimeIdentity,
-    pod: Option<crate::agent_sandbox::PodBinding>,
+    pod: Option<crate::agent_sandbox::native::PodBinding>,
 }
 pub(super) type Pending = desktop_state::Pending<Captured>;
 

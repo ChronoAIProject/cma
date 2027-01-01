@@ -49,7 +49,7 @@ async fn unseen_historical_purge_must_leave_the_newer_restored_link_open() {
     let epochs = second.transport.open_epochs(&key).await;
     let (updates, _receive) = tokio::sync::mpsc::channel(4);
     let (bridge, _socket) =
-        crate::hosted::acp::tests::open_idle_fixture(key.1.as_str(), updates).await;
+        crate::hosted::live::acp::tests::open_idle_fixture(key.1.as_str(), updates).await;
     let authority = LinkAuthority {
         fence: 7,
         receipt_domain: Some(AttachmentDomain::Sandbox),

@@ -60,7 +60,7 @@ impl SandboxAdapter for HostedAdapter {
         request: &crate::AgentAttachmentRequest,
         content: Vec<u8>,
     ) -> Result<crate::AgentAttachmentReceipt> {
-        use cma_sandbox_adapter::attachment_upload::{
+        use crate::attachment_upload::{
             upload_attachment, AttachmentRuntime, AttachmentUploadRefusal,
         };
 
@@ -150,20 +150,20 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<()> {
         self.backend.verify_retained_home_route(handle, home)
     }
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::native::NativePoolControl> {
         self.backend.native_pools()
     }
     fn native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+    ) -> Result<Option<&dyn crate::agent_sandbox::native::NativePoolControl>> {
         self.backend.native_pools_for_home(home)
     }
     async fn select_native_pool(
         &self,
         request: &RuntimeProvisionRequest,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         self.select_native_pool_request(request, home).await
     }
     fn capabilities(&self) -> AdapterCapabilities {
@@ -327,7 +327,7 @@ impl SandboxAdapter for HostedAdapter {
         {
             return self
                 .provision_exact(
-                    &crate::hosted::deployment_request::released_spec(request),
+                    &crate::hosted::live::deployment_request::released_spec(request),
                     request.generation,
                     request.funded_until,
                 )
@@ -335,7 +335,7 @@ impl SandboxAdapter for HostedAdapter {
         }
         let mut rendered = self.deployment.render_request(request)?;
         rendered.funded_until = request.funded_until;
-        self.provision_rendered(&crate::hosted::deployment_request::released_spec(request), rendered)
+        self.provision_rendered(&crate::hosted::live::deployment_request::released_spec(request), rendered)
             .await
     }
     async fn runtime_termination(
@@ -384,7 +384,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         request: &v4::RotateCredentialRequest,
     ) -> Result<v4::RotateCredentialResponse> {
-        cma_sandbox_adapter::credential_rotation::rotate_credential_exact(
+        crate::credential_rotation::rotate_credential_exact(
             request,
             async {
                 self.verify_mutation_target(handle, request)
@@ -482,7 +482,7 @@ impl SandboxAdapter for HostedAdapter {
             .exchange(handle, RequestFrame::CacheSkillArchive(archive.clone()))
             .await?;
         Ok(
-            cma_sandbox_adapter::hosted_sandbox_methods::archive_receipt(
+            crate::hosted_sandbox_methods::archive_receipt(
                 &archive.sha256,
                 response,
             )?,
@@ -526,7 +526,7 @@ impl SandboxAdapter for HostedAdapter {
     ) -> crate::agent_capacity_recovery::CapacityRecoveryResult<
         crate::agent_capacity_recovery::CapacityRecoveryConnection,
     > {
-        crate::hosted::capacity_recovery::reattach(
+        crate::hosted::live::capacity_recovery::reattach(
             self.backend
                 .capacity_recovery_transport(&request.target.runtime),
             request,

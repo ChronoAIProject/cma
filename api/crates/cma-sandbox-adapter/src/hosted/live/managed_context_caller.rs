@@ -1,28 +1,28 @@
 //! Existing supervisor file operations bound to one Agent's retained home.
 use super::acp::shared::Shared;
-use crate::hosted::source_ownership::HostedOwned;
+use crate::hosted::live::source_ownership::HostedOwned;
 
-type HostedShared<T> = cma_sandbox_adapter::hosted_acp_shared::Shared<T, HostedOwned<T>>;
+type HostedShared<T> = crate::hosted_acp_shared::Shared<T, HostedOwned<T>>;
 use crate::ingress_budget::diagnostic::text;
 use binding::Initial;
-use cma_sandbox_adapter::managed_context_goal::goal_receipt_matches;
+use crate::managed_context_goal::goal_receipt_matches;
 use std::sync::Arc;
 #[cfg(test)]
 use transport_admission::TransportAttachment;
 
 #[path = "managed_context/binding_caller.rs"]
-pub(in crate::hosted) mod binding;
+pub(in crate::hosted::live) mod binding;
 
 #[path = "managed_context/guidance_admission_caller.rs"]
-pub(in crate::hosted) mod guidance_admission;
+pub(in crate::hosted::live) mod guidance_admission;
 #[path = "managed_context/instructions_admission_caller.rs"]
-pub(in crate::hosted) mod instructions_admission;
+pub(in crate::hosted::live) mod instructions_admission;
 #[path = "managed_context/receipt_admission_caller.rs"]
-pub(in crate::hosted) mod receipt_admission;
+pub(in crate::hosted::live) mod receipt_admission;
 #[path = "managed_context/transport_caller.rs"]
-pub(in crate::hosted) mod transport;
+pub(in crate::hosted::live) mod transport;
 #[path = "managed_context/transport_admission_caller.rs"]
-pub(in crate::hosted) mod transport_admission;
+pub(in crate::hosted::live) mod transport_admission;
 #[path = "managed_context/transport_goal_caller.rs"]
 mod transport_goal;
 #[path = "managed_context/transport_goal_admission_caller.rs"]
@@ -42,7 +42,7 @@ mod binding_membership_tests;
 
 #[cfg(test)]
 #[path = "managed_context/binding_fixture.rs"]
-pub(in crate::hosted) mod binding_fixture;
+pub(in crate::hosted::live) mod binding_fixture;
 
 #[cfg(test)]
 use base64::Engine as _;
@@ -55,7 +55,7 @@ use crate::{AdapterError, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest};
 
 #[derive(Clone)]
 pub struct HostedContextRefresh(Shared<Binding>);
-type Binding = cma_sandbox_adapter::ManagedContextBinding<
+type Binding = crate::ManagedContextBinding<
     HostedShared<dyn HostedBackend>,
     RuntimeHandle,
     RuntimeStatusRequest,
@@ -85,9 +85,9 @@ impl PartialEq for HostedContextRefresh {
 impl Eq for HostedContextRefresh {}
 
 impl HostedContextRefresh {
-    // formal: blocked — Forward the original context and observed runtime identity into the moved receipt encoder. | Cross-crate Adapter receipt encoder | Pass the original handle, runtime status, path, session, and sequence to the checked receipt field projection. | hosted::managed_context::receipt_tests::receipt_hash_matches_the_existing_json_contract_for_every_field
+    // formal: blocked — Forward the original context and observed runtime identity into the moved receipt encoder. | Cross-crate Adapter receipt encoder | Pass the original handle, runtime status, path, session, and sequence to the checked receipt field projection. | hosted::live::managed_context::receipt_tests::receipt_hash_matches_the_existing_json_contract_for_every_field
     fn receipt(&self, status: &RuntimeStatus, session: &str, sequence: u64) -> String {
-        use cma_sandbox_adapter::managed_context_receipt::{receipt, ManagedContextReceiptFields};
+        use crate::managed_context_receipt::{receipt, ManagedContextReceiptFields};
 
         receipt(ManagedContextReceiptFields {
             handle: &self.0.handle.0,
@@ -110,7 +110,7 @@ impl HostedContextRefresh {
         tools: Vec<serde_json::Value>,
     ) -> crate::Result<Self> {
         let path =
-            cma_sandbox_adapter::managed_context_binding::relative_home(home).ok_or_else(|| {
+            crate::managed_context_binding::relative_home(home).ok_or_else(|| {
                 AdapterError::Unsupported(text(
                     "Agent instructions require a retained complete home",
                 ))
@@ -180,7 +180,7 @@ impl HostedContextRefresh {
             return Err(AdapterError::unexpected_reply("managed context runtime"));
         };
         status.validate_for(&self.0.identity)?;
-        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(
+        if !crate::hosted_managed_context_policy::managed_status_ready(
             true,
             status.agent_filesystem,
             status.credential_ready,
@@ -207,7 +207,7 @@ impl HostedContextRefresh {
         let status = self.status().await?;
         let ResponseFrame::ReadAgentFile(file) = self
             .exchange(RequestFrame::ReadAgentFile(
-                cma_sandbox_adapter::managed_context_instructions::instruction_read(
+                crate::managed_context_instructions::instruction_read(
                     std::borrow::Cow::Owned(status),
                     self.0.path.clone(),
                 ),
@@ -216,10 +216,10 @@ impl HostedContextRefresh {
         else {
             return Err(AdapterError::unexpected_reply("retained instructions read"));
         };
-        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(
+        if !crate::managed_context_relocation_policy::instruction_path(
             &file.path,
             &self.0.path,
-        ) || !cma_sandbox_adapter::managed_context_instructions::instruction_bytes_match(
+        ) || !crate::managed_context_instructions::instruction_bytes_match(
             &file, expected,
         )? {
             return Err(AdapterError::OperationIdentityConflict(text(
@@ -238,7 +238,7 @@ impl HostedContextRefresh {
         guidance: &str,
         previous: &[String],
     ) -> crate::Result<()> {
-        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_allowed(
+        if !crate::hosted_managed_context_policy::managed_guidance_allowed(
             guidance.as_bytes(),
         ) {
             return Err(AdapterError::Unsupported(text(
@@ -246,7 +246,7 @@ impl HostedContextRefresh {
             )));
         }
         let status = self.status().await?;
-        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_receipt_gate(
+        if !crate::hosted_managed_context_policy::managed_receipt_gate(
             sequence,
             (sequence != 0).then(|| self.receipt(&status, session, sequence) == readiness_receipt),
         ) {
@@ -259,7 +259,7 @@ impl HostedContextRefresh {
         // input is accepted; owner_access permits only that internal file here.
         let ResponseFrame::ReadAgentFile(file) = self
             .exchange(RequestFrame::ReadAgentFile(
-                cma_sandbox_adapter::managed_context_instructions::instruction_read(
+                crate::managed_context_instructions::instruction_read(
                     std::borrow::Cow::Borrowed(&status),
                     self.0.path.clone(),
                 ),
@@ -268,7 +268,7 @@ impl HostedContextRefresh {
         else {
             return Err(AdapterError::unexpected_reply("managed instructions read"));
         };
-        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(
+        if !crate::managed_context_relocation_policy::instruction_path(
             &file.path,
             &self.0.path,
         ) {
@@ -276,7 +276,7 @@ impl HostedContextRefresh {
         }
         let original = String::from_utf8(file.content()?)
             .map_err(|_| AdapterError::Rejected(text("Agent instructions are not UTF-8")))?;
-        let Some(prepared) = cma_sandbox_adapter::managed_context_guidance::prepare_guidance(
+        let Some(prepared) = crate::managed_context_guidance::prepare_guidance(
             &original,
             guidance,
             previous,
@@ -294,7 +294,7 @@ impl HostedContextRefresh {
         else {
             return Err(AdapterError::unexpected_reply("managed instructions write"));
         };
-        if !cma_sandbox_adapter::managed_context_guidance::guidance_written(
+        if !crate::managed_context_guidance::guidance_written(
             &receipt,
             &self.0.path,
             &prepared.sha256,
@@ -309,8 +309,8 @@ impl HostedContextRefresh {
 }
 
 // formal: no decision — Preserve the original diagnostic for each typed guidance refusal.
-fn guidance_refusal(reason: cma_sandbox_adapter::GuidanceRefusal) -> AdapterError {
-    use cma_sandbox_adapter::GuidanceRefusal;
+fn guidance_refusal(reason: crate::GuidanceRefusal) -> AdapterError {
+    use crate::GuidanceRefusal;
     AdapterError::Unsupported(text(match reason {
         GuidanceRefusal::History => "managed guidance history is invalid",
         GuidanceRefusal::Capacity => "Agent instructions have no capacity for managed guidance",
@@ -323,7 +323,7 @@ fn replace_managed_prefix(
     guidance: &str,
     previous: &[String],
 ) -> crate::Result<Option<String>> {
-    cma_sandbox_adapter::replace_managed_prefix(original, guidance, previous)
+    crate::replace_managed_prefix(original, guidance, previous)
         .map_err(guidance_refusal)
 }
 

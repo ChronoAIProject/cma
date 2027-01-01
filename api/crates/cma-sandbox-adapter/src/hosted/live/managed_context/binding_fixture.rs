@@ -1,11 +1,11 @@
 use super::binding::{ContextInput, ContextSources};
 use super::*;
-use crate::hosted::source_ownership::HostedPayload;
+use crate::hosted::live::source_ownership::HostedPayload;
 use crate::ingress_budget::{
     sizing, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
 
-pub(in crate::hosted) fn source<T>(
+pub(in crate::hosted::live) fn source<T>(
     policy: &IngressOwnershipPolicy,
     heap_bytes: usize,
     initialize: impl FnOnce() -> T,
@@ -23,7 +23,7 @@ pub(in crate::hosted) fn source<T>(
         .initialize(|| HostedPayload(initialize()))
 }
 
-pub(in crate::hosted) fn context(
+pub(in crate::hosted::live) fn context(
     policy: &IngressOwnershipPolicy,
     backend: HostedOwned<dyn HostedBackend>,
 ) -> HostedContextRefresh {
@@ -49,7 +49,7 @@ pub(in crate::hosted) fn context(
     .unwrap()
 }
 
-pub(in crate::hosted) fn sources(context: &HostedContextRefresh) -> ContextSources {
+pub(in crate::hosted::live) fn sources(context: &HostedContextRefresh) -> ContextSources {
     let HostedShared::Admitted(backend) = &context.0.backend else {
         panic!("owned fixture backend")
     };
@@ -72,7 +72,7 @@ pub(in crate::hosted) fn sources(context: &HostedContextRefresh) -> ContextSourc
     }
 }
 
-pub(in crate::hosted) fn rebuild(
+pub(in crate::hosted::live) fn rebuild(
     policy: &IngressOwnershipPolicy,
     original: &HostedContextRefresh,
     sources: ContextSources,
@@ -96,7 +96,7 @@ pub(in crate::hosted) fn rebuild(
     .unwrap()
 }
 
-pub(in crate::hosted) fn mutex_backing() -> usize {
+pub(in crate::hosted::live) fn mutex_backing() -> usize {
     if cfg!(target_vendor = "apple") {
         size_of::<libc::pthread_mutex_t>()
     } else {

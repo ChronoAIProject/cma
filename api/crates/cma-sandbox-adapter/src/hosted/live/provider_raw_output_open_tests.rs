@@ -113,8 +113,8 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
         .bind_runtime(&handle, "logical-sandbox")
         .await
         .unwrap();
-    let mutation = crate::hosted::HostedMutation::OpenComplete(request);
-    let crate::hosted::HostedMutationReceipt::OpenComplete(receipt) = transport
+    let mutation = crate::hosted::live::HostedMutation::OpenComplete(request);
+    let crate::hosted::live::HostedMutationReceipt::OpenComplete(receipt) = transport
         .exchange_mutation(&handle, &mutation)
         .await
         .unwrap()

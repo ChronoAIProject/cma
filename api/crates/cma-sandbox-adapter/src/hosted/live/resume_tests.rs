@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
@@ -255,7 +255,7 @@ impl HostedBackend for HomeResumeBackend {
 
 struct NoNewRoute;
 #[async_trait::async_trait]
-impl crate::hosted::RuntimeRoutingStore for NoNewRoute {
+impl crate::hosted::live::RuntimeRoutingStore for NoNewRoute {
     async fn select(&self, _: &str, _: u64, _: bool) -> crate::Result<bool> {
         panic!("resume must keep its recorded provider")
     }
@@ -271,7 +271,7 @@ async fn contextual_resume_routes_exact_home_and_keeps_pre_home_check() {
             replace_after_resume: phase == "after",
             homes: Mutex::new(vec![]),
         });
-        let routes = crate::hosted::RuntimeBackends {
+        let routes = crate::hosted::live::RuntimeBackends {
             agent_sandbox: Some(backend.clone()),
             opensandbox: None,
             allocate_agent_sandbox: false,

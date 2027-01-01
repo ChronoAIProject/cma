@@ -1,6 +1,6 @@
 use super::{HostedAttachmentIdentity, HostedMutation};
 use crate::{AdapterError, RetirementPod};
-use cma_sandbox_adapter::hosted_provider_endpoint as endpoint;
+use crate::hosted_provider_endpoint as endpoint;
 use std::ops::Deref;
 
 pub(super) use endpoint::NativeRuntimeIdentity;
@@ -19,7 +19,7 @@ impl Deref for RuntimeEndpoint {
 }
 
 impl RuntimeEndpoint {
-    // formal: blocked — Resolve the original provider proxy address. | URL parser | Preserve the checked scheme and authority refusals from the moved endpoint. | hosted::provider_endpoint::tests::endpoint_authority_and_suffix_injection_is_rejected
+    // formal: blocked — Resolve the original provider proxy address. | URL parser | Preserve the checked scheme and authority refusals from the moved endpoint. | hosted::live::provider_endpoint::tests::endpoint_authority_and_suffix_injection_is_rejected
     pub(super) fn parse(provider_base: &str, advertised: &str) -> crate::Result<Self> {
         Inner::parse(provider_base, advertised).map(Self)
     }
@@ -39,7 +39,7 @@ impl RuntimeEndpoint {
         Self(self.0.with_sandbox_owner(header))
     }
 
-    // formal: blocked — Qualify the actual native mutation kind. | Wire mutation enum projection | Delegate native request selection to the owner rule with the actual route. | hosted::provider_endpoint::tests::v4_wire::stop_agent
+    // formal: blocked — Qualify the actual native mutation kind. | Wire mutation enum projection | Delegate native request selection to the owner rule with the actual route. | hosted::live::provider_endpoint::tests::v4_wire::stop_agent
     pub(super) fn for_mutation(self, mutation: Option<&HostedMutation>) -> Self {
         Self(self.0.for_mutation(mutation.map(HostedMutation::route)))
     }
@@ -48,16 +48,16 @@ impl RuntimeEndpoint {
     pub(super) fn with_native_binding(
         self,
         handle: crate::RuntimeHandle,
-        binding: crate::agent_sandbox::PodBinding,
+        binding: crate::agent_sandbox::native::PodBinding,
     ) -> Self {
         Self(self.0.with_native_binding(handle, binding))
     }
 
-    // formal: blocked — Keep the original direct receiver conversion. | Layer 3 RetirementPod conversion | Preserve the same optional receiver from the actual binding. | hosted::provider_endpoint::tests::native_receiver_prefers_converted_binding_and_preserves_direct_fallback
+    // formal: blocked — Keep the original direct receiver conversion. | Layer 3 RetirementPod conversion | Preserve the same optional receiver from the actual binding. | hosted::live::provider_endpoint::tests::native_receiver_prefers_converted_binding_and_preserves_direct_fallback
     pub(super) fn with_direct_receiver(
         self,
         handle: &crate::RuntimeHandle,
-        binding: &crate::agent_sandbox::PodBinding,
+        binding: &crate::agent_sandbox::native::PodBinding,
     ) -> Self {
         Self(self.0.with_direct_receiver(handle, binding))
     }
@@ -67,12 +67,12 @@ impl RuntimeEndpoint {
         Self(self.0.with_native_identity(identity))
     }
 
-    // formal: blocked — Render the actual v4 mutation path through its original route. | Wire mutation enum and URL path encoding | Preserve the original purge slot, path and error mapping. | hosted::provider_endpoint::tests::v4_wire::purge_agent_slot
+    // formal: blocked — Render the actual v4 mutation path through its original route. | Wire mutation enum and URL path encoding | Preserve the original purge slot, path and error mapping. | hosted::live::provider_endpoint::tests::v4_wire::purge_agent_slot
     pub(super) fn v4_mutation(&self, mutation: &HostedMutation) -> crate::Result<url::Url> {
         self.0.v4_mutation(mutation.route())
     }
 
-    // formal: blocked — Render the exact accepted attachment receipt query. | URL query encoding | Forward all original identity values and the optional stream. | hosted::provider_endpoint::tests::conversation_for_receipt_encodes_the_exact_identity_and_stream
+    // formal: blocked — Render the exact accepted attachment receipt query. | URL query encoding | Forward all original identity values and the optional stream. | hosted::live::provider_endpoint::tests::conversation_for_receipt_encodes_the_exact_identity_and_stream
     pub(super) fn conversation_for_receipt(
         &self,
         identity: &HostedAttachmentIdentity,

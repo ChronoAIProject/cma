@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::acp::tests::open_idle_fixture;
+use crate::hosted::live::acp::tests::open_idle_fixture;
 use futures_util::{poll, StreamExt};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -66,7 +66,7 @@ async fn exercise_replacement(cancel: bool) {
         let Message::Binary(frame) = frame else {
             panic!("expected a conversation frame");
         };
-        assert_eq!(frame[0], crate::hosted::acp::LANE_CONVERSATION);
+        assert_eq!(frame[0], crate::hosted::live::acp::LANE_CONVERSATION);
         let request: serde_json::Value = serde_json::from_slice(&frame[1..]).unwrap();
         assert_eq!(request["method"], "session/cancel");
     }

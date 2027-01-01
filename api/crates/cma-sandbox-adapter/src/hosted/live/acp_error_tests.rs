@@ -8,7 +8,7 @@ use futures_util::FutureExt;
 
 #[test]
 fn isolated_rpc_error_formatting_precedes_construction_and_retains_the_result() {
-    const TEST: &str = "hosted::acp::calls::error_tests::isolated_rpc_error_formatting_precedes_construction_and_retains_the_result";
+    const TEST: &str = "hosted::live::acp::calls::error_tests::isolated_rpc_error_formatting_precedes_construction_and_retains_the_result";
     if std::env::var_os("CMA_RPC_DIAGNOSTIC_ALLOCATION_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

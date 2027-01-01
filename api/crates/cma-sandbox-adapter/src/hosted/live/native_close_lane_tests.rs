@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 use crate::wire::v4::StopAgentPayload;
 use native_pool::NativeHttpLane::{CloseAgent, Ownership};

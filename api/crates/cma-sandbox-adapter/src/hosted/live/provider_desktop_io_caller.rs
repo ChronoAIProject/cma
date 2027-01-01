@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::hosted_provider_desktop_io as desktop_io;
+use crate::hosted_provider_desktop_io as desktop_io;
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
 use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message};

@@ -1,7 +1,7 @@
 use crate::ingress_budget::diagnostic::text;
 
 use crate::{AgentSlot, RuntimeHandle};
-use cma_sandbox_adapter::hosted_subscription_owner;
+use crate::hosted_subscription_owner;
 pub use hosted_subscription_owner::HostedSubscriptionCredential;
 
 #[path = "subscriptions_reply_caller.rs"]

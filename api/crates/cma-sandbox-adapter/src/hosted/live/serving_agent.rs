@@ -1,12 +1,12 @@
 use super::*;
-use crate::hosted::access_tools::startup_access;
-use crate::hosted::hosted_control_transport::with_mutation_home;
+use crate::hosted::live::access_tools::startup_access;
+use crate::hosted::live::hosted_control_transport::with_mutation_home;
 use crate::wire::v4::{
     InstallSkillRequest, InstallSkillResponse, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
     PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
 };
 use crate::ConversationId;
-use cma_sandbox_adapter::{hosted_access, hosted_agent_methods as methods};
+use crate::{hosted_access, hosted_agent_methods as methods};
 
 pub(super) async fn open_complete(
     adapter: &HostedAdapter,
@@ -125,7 +125,7 @@ pub(super) async fn install_skill(
     .await
 }
 
-// formal: blocked — Assert the in-process permission before returning a retained writer. | Tokio and HostedBackend attachment | Pass the held identity and permission to the live attachment and preserve the retained conversation across replacement owners. | hosted::receipt_tests::reconnect_tests::reconnect_supplies_held_identity_without_changing_the_durable_open
+// formal: blocked — Assert the in-process permission before returning a retained writer. | Tokio and HostedBackend attachment | Pass the held identity and permission to the live attachment and preserve the retained conversation across replacement owners. | hosted::live::receipt_tests::reconnect_tests::reconnect_supplies_held_identity_without_changing_the_durable_open
 pub(super) async fn reconnect_agent(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
@@ -296,7 +296,7 @@ mod launch_admission_tests;
 
 #[cfg(test)]
 mod open_replay_tests {
-    use crate::hosted::memory::lifecycle_tests::{
+    use crate::hosted::live::memory::lifecycle_tests::{
         bootstrap_request, credential, envelope, fixture, open_request,
     };
     use crate::wire::v4::{

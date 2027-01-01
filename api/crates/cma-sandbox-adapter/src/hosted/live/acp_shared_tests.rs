@@ -17,7 +17,7 @@ fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
 
 #[test]
 fn isolated_shared_container_lifetime_and_legacy_allocation_control() {
-    const TEST: &str = "hosted::acp::shared::tests::isolated_shared_container_lifetime_and_legacy_allocation_control";
+    const TEST: &str = "hosted::live::acp::shared::tests::isolated_shared_container_lifetime_and_legacy_allocation_control";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -110,7 +110,7 @@ async fn bridge_container_clones_keep_storage_after_parent_drop() {
 
 #[test]
 fn isolated_bridge_waiter_backing_stays_charged_through_final_deallocation() {
-    const TEST: &str = "hosted::acp::shared::tests::isolated_bridge_waiter_backing_stays_charged_through_final_deallocation";
+    const TEST: &str = "hosted::live::acp::shared::tests::isolated_bridge_waiter_backing_stays_charged_through_final_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }

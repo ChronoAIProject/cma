@@ -3,8 +3,8 @@
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
-use cma_sandbox_adapter::hosted_sign_in;
-use cma_sandbox_adapter::hosted_sign_in_policy::SignInFields;
+use crate::hosted_sign_in;
+use crate::hosted_sign_in_policy::SignInFields;
 use tokio::sync::Semaphore;
 
 use crate::ingress_budget::{IngressBudget, IngressReservation};
@@ -47,7 +47,7 @@ impl Admission {
     }
 }
 
-// formal: blocked — Reuse the original process-wide notice allowance. | Tokio Semaphore and OnceLock | Preserve the same single initialized pool. | hosted::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance
+// formal: blocked — Reuse the original process-wide notice allowance. | Tokio Semaphore and OnceLock | Preserve the same single initialized pool. | hosted::live::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance
 pub(super) fn process_pool() -> Arc<Semaphore> {
     static POOL: OnceLock<Arc<Semaphore>> = OnceLock::new();
     POOL.get_or_init(|| Arc::new(Semaphore::new(PROCESS_BYTES)))

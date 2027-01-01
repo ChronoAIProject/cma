@@ -3,8 +3,8 @@ use super::*;
 #[tokio::test]
 async fn v4_prepared_adoption_sends_the_confirmed_sandbox_owner_through_native_transport() {
     use super::super::super::super::super::open::open_fixture;
-    use crate::hosted::provider_transport::tests::{json_response, spawn_http};
-    use crate::hosted::with_acknowledged_sandbox_owner;
+    use crate::hosted::live::provider_transport::tests::{json_response, spawn_http};
+    use crate::hosted::live::with_acknowledged_sandbox_owner;
     use crate::owner_control::{OwnerControlRoute, OwnerControlRouter};
     use crate::owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION,

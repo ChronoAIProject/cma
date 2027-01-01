@@ -5,12 +5,12 @@ use crate::ingress_budget::{
     IngressClass, IngressOwnershipPolicy, IngressWorkScope, OwnedWork,
 };
 
-use cma_sandbox_adapter::managed_context_guidance::{
+use crate::managed_context_guidance::{
     guidance_written, prepare_guidance, PreparedGuidance,
 };
 
 impl HostedContextRefresh {
-    pub(in crate::hosted) fn append_guidance_admitted<'a>(
+    pub(in crate::hosted::live) fn append_guidance_admitted<'a>(
         &'a self,
         session: &'a str,
         sequence: u64,
@@ -39,7 +39,7 @@ impl HostedContextRefresh {
                 let policy = &owned_policy;
                 scope
                     .initialize_owned(|| async {
-                        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_allowed(guidance.as_bytes())
+                        if !crate::hosted_managed_context_policy::managed_guidance_allowed(guidance.as_bytes())
                         {
                             return Err(AdapterError::Unsupported(text(
                                 "managed guidance is invalid",
@@ -49,7 +49,7 @@ impl HostedContextRefresh {
                         let status = self.instruction_status_owned(&scope, policy).await?;
                         let matched = (sequence != 0)
                             .then(|| self.receipt(&status, session, sequence) == readiness_receipt);
-                        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_receipt_gate(sequence, matched) {
+                        if !crate::hosted_managed_context_policy::managed_receipt_gate(sequence, matched) {
                             return Err(AdapterError::OperationIdentityConflict(text(
                                 "managed context readiness belongs to another runtime identity",
                             ))
@@ -72,7 +72,7 @@ impl HostedContextRefresh {
                             .map_err(AdmittedError::from)?;
                         let request = scope.initialize_owned(|| {
                             RequestFrame::ReadAgentFile(
-                    cma_sandbox_adapter::managed_context_instructions::instruction_read(
+                    crate::managed_context_instructions::instruction_read(
                         std::borrow::Cow::Borrowed(&status), self.0.path.clone(),
                     ),
                 )
@@ -84,13 +84,13 @@ impl HostedContextRefresh {
                             )
                             .into());
                         };
-                        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
+                        if !crate::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
                             return Err(AdapterError::unexpected_reply(
                                 "managed instructions path",
                             )
                             .into());
                         }
-                        if !cma_sandbox_adapter::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
+                        if !crate::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
                         {
                             return Err(AdapterError::Rejected(text(
                                 "file response exceeds its size limit",
@@ -229,7 +229,7 @@ fn retain_guidance(
 
 #[cfg(test)]
 #[path = "guidance_source_fixture.rs"]
-pub(in crate::hosted) mod fixture;
+pub(in crate::hosted::live) mod fixture;
 
 #[cfg(test)]
 #[path = "guidance_admission_tests.rs"]

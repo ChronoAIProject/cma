@@ -4,13 +4,13 @@ impl HostedContextRefresh {
     /// Reattachment need not replay an already acknowledged native goal snapshot.
     /// Read only the exact retained home, through the existing Pod/boot-fenced
     /// maintenance transport. Unknown schemas and any retained goal defer work.
-    // formal: blocked — Inspect only the exact retained native goal in the original runtime. | Provider command, Serde JSON and typed status read | Forward exact observed response fields to the checked receipt and recheck status only after it confirms absence. | hosted::managed_context::transport_goal_admission::tests::actual_bridge_transport_receipt_requires_owned_goal_absence_and_stable_status
-    pub(in crate::hosted) async fn transport_goal_absent(
+    // formal: blocked — Inspect only the exact retained native goal in the original runtime. | Provider command, Serde JSON and typed status read | Forward exact observed response fields to the checked receipt and recheck status only after it confirms absence. | hosted::live::managed_context::transport_goal_admission::tests::actual_bridge_transport_receipt_requires_owned_goal_absence_and_stable_status
+    pub(in crate::hosted::live) async fn transport_goal_absent(
         &self,
         session: &str,
     ) -> crate::Result<()> {
         let before = self.status().await?;
-        let command = cma_sandbox_adapter::managed_context_goal::goal_command(&self.0.path, session)
+        let command = crate::managed_context_goal::goal_command(&self.0.path, session)
             .ok_or_else(refused)?;
         let output = self
             .0
@@ -24,7 +24,7 @@ impl HostedContextRefresh {
         } else {
             None
         };
-        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(
+        if !crate::hosted_managed_context_policy::managed_goal_stable(
             exact, unchanged,
         ) {
             return Err(refused());

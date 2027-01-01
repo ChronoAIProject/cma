@@ -6,7 +6,7 @@ use serde_json::json;
 fn maximal_invalid_discriminator_does_not_expand_into_an_owned_diagnostic() {
     let value = json!({"sessionUpdate":"x".repeat(4_193_900)});
     let encoded = serde_json::to_vec(&value).unwrap();
-    let shape = crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    let shape = crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     assert!(shape.nodes < 5);
     for bounded in [false, true] {
         let mut probe = AllocationProbe::new();
@@ -39,7 +39,7 @@ fn maximal_invalid_discriminator_does_not_expand_into_an_owned_diagnostic() {
 fn discarded_optional_field_error_also_uses_the_bounded_diagnostic() {
     let value = json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"tool","locations":[{"path":"/workspace/file","line":"\0".repeat(698_000)}]});
     let encoded = serde_json::to_vec(&value).unwrap();
-    crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     let mut expected = None;
     for bounded in [false, true] {
         let mut probe = AllocationProbe::new();

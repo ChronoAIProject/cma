@@ -4,7 +4,7 @@ use serde_json::json;
 
 #[test]
 fn isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance() {
-    const TEST: &str = "hosted::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance";
+    const TEST: &str = "hosted::live::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance";
     if crate::allocation_probe::deallocation::isolated(TEST) {
         return;
     }
@@ -24,7 +24,7 @@ fn selected_fields_preserve_legacy_precedence_and_invalid_input() {
         json!({"url":"login","userCode":false,"code":"fallback","message":null}),
         json!({"url":"login","userCode":"first","code":"second","message":"info"}),
     ] {
-        let legacy = crate::hosted::acp_inbound::sign_in_from(Some(&params));
+        let legacy = crate::hosted::live::acp_inbound::sign_in_from(Some(&params));
         let selected = Fields::read(Some(&params)).map(|fields| {
             let ConversationUpdate::SignInRequired { url, code, message } = fields.owned() else {
                 panic!("sign-in effect expected")
@@ -88,7 +88,7 @@ fn maximal_notice_allocation_fits_its_reservation_through_the_final_clone() {
         "message":"x".repeat(4 * 1024 * 1024 - 512)
     }});
     let encoded = serde_json::to_vec(&frame).unwrap();
-    crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     let fields = Fields::read(frame.get("params")).unwrap();
     let weight = fields.weight().unwrap();
     let pool = Arc::new(Semaphore::new(weight));

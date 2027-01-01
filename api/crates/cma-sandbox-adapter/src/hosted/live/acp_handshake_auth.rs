@@ -1,4 +1,4 @@
-use crate::hosted::acp::{Bridge, SIGN_IN_DEADLINE};
+use crate::hosted::live::acp::{Bridge, SIGN_IN_DEADLINE};
 use crate::ingress_budget::diagnostic::text;
 use crate::AdapterError;
 

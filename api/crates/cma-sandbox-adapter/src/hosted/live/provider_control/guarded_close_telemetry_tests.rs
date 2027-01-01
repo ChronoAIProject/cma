@@ -64,7 +64,7 @@ fn capture(status: StatusCode, body: &impl serde::Serialize) -> (Reply, String) 
         .unwrap()
         .with_native_binding(
             crate::RuntimeHandle("fixture-handle".into()),
-            crate::agent_sandbox::PodBinding {
+            crate::agent_sandbox::native::PodBinding {
                 sandbox_name: "fixture-sandbox".into(),
                 sandbox_uid: "fixture-sandbox-uid".into(),
                 pod_name: "fixture-pod-name".into(),
@@ -417,8 +417,8 @@ enum ProbeReply {
 }
 
 async fn cancel_status_during_confirm(reply: ProbeReply) {
-    use crate::hosted::provider_transport::native_transport::tests::Fixture;
-    use crate::hosted::HostedControlTransport;
+    use crate::hosted::live::provider_transport::native_transport::tests::Fixture;
+    use crate::hosted::live::HostedControlTransport;
 
     let listener = listener().await;
     let (_fixture, transport, endpoint) = Fixture::forward_to(listener.local_addr().unwrap()).await;

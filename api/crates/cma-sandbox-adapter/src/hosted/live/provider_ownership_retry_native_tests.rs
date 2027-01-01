@@ -150,7 +150,7 @@ async fn rejection_after_confirm_and_ambiguous_confirm_are_excluded_by_history()
 
 #[tokio::test]
 async fn direct_endpoint_missing_route_does_not_claim_verified_receiver_context() {
-    use crate::hosted::provider_transport::tests::{listener, read_request};
+    use crate::hosted::live::provider_transport::tests::{listener, read_request};
     let listener = listener().await;
     let address = listener.local_addr().unwrap();
     let endpoint =

@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 
 #[path = "native_status_overlap_tests.rs"]
 mod status_overlap_tests;

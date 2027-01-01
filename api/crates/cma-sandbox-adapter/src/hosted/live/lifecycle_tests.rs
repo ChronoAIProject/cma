@@ -1,6 +1,6 @@
 use super::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::HostedDeployment;
+use crate::hosted::live::HostedDeployment;
 use crate::wire::{v4::*, FencedRequest};
 use crate::{
     AdapterError, AgentOpenRequest, AgentSlot, RuntimeCredential, RuntimeImage, RuntimeOptions,

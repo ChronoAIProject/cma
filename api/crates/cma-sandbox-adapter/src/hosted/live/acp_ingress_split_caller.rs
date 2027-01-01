@@ -3,14 +3,14 @@ use super::*;
 #[cfg(test)]
 use futures_util::StreamExt;
 use crate::ingress_budget::{sizing, AdmissionRefusal, AllocationPlan, IngressClass};
-use cma_sandbox_adapter::hosted_acp_split::{self, SplitTransport};
+use crate::hosted_acp_split::{self, SplitTransport};
 
-pub(in crate::hosted::acp) type BridgeSink = hosted_acp_split::BridgeSink<BridgeSocket>;
-pub(in crate::hosted::acp) type BridgeSource = hosted_acp_split::BridgeSource<BridgeSocket>;
+pub(in crate::hosted::live::acp) type BridgeSink = hosted_acp_split::BridgeSink<BridgeSocket>;
+pub(in crate::hosted::live::acp) type BridgeSource = hosted_acp_split::BridgeSource<BridgeSocket>;
 
 impl BridgeSocket {
     // formal: no decision — Transfer the exact original socket to the lower split owner.
-    pub(in crate::hosted::acp) fn split(self) -> Result<(BridgeSink, BridgeSource), AdmissionRefusal> {
+    pub(in crate::hosted::live::acp) fn split(self) -> Result<(BridgeSink, BridgeSource), AdmissionRefusal> {
         hosted_acp_split::split_socket(self)
     }
 }
@@ -29,12 +29,12 @@ impl SplitTransport for BridgeSocket {
         self.0.policy()
     }
 
-    // formal: blocked — Admit the complete original split allocation before constructing its halves. | Ingress admission | Reserve the exact original layout and retain its receipt. | hosted::acp::ingress::socket::split::tests::isolated_split_backing_remains_charged_until_both_halves_are_freed
+    // formal: blocked — Admit the complete original split allocation before constructing its halves. | Ingress admission | Reserve the exact original layout and retain its receipt. | hosted::live::acp::ingress::socket::split::tests::isolated_split_backing_remains_charged_until_both_halves_are_freed
     fn reserve_split(policy: &Self::Policy) -> Result<Self::Scope, Self::AdmissionError> {
         policy.admit(IngressClass::Data, split_plan()?).map(IngressWorkScope::new)
     }
 
-    // formal: blocked — Prepare the exact frame owner using the actual retained policy. | Ingress frame admission and transport error projection | Keep the original scope and error before the stock split slot is filled. | hosted::acp::ingress::socket::split::tests::missing_or_foreign_write_scope_cannot_fill_the_admitted_split_slot
+    // formal: blocked — Prepare the exact frame owner using the actual retained policy. | Ingress frame admission and transport error projection | Keep the original scope and error before the stock split slot is filled. | hosted::live::acp::ingress::socket::split::tests::missing_or_foreign_write_scope_cannot_fill_the_admitted_split_slot
     fn prepare_frame(message: Message, policy: Option<&Self::Policy>) -> Result<Self::Outgoing, Error> {
         OutgoingFrame::prepare(message, policy).map_err(refused_transport)
     }

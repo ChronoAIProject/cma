@@ -1,6 +1,6 @@
 use crate::allocation_probe::AllocationProbe;
-use crate::hosted::acp::Outcome;
-use crate::hosted::acp_turn::turn_outcome_with_policy;
+use crate::hosted::live::acp::Outcome;
+use crate::hosted::live::acp_turn::turn_outcome_with_policy;
 
 #[test]
 fn admitted_error_string_cannot_materialize_an_unreserved_embedded_tree() {
@@ -11,7 +11,7 @@ fn admitted_error_string_cannot_materialize_an_unreserved_embedded_tree() {
     );
     let frame = serde_json::json!({"error":{"message":diagnostic}});
     let encoded = serde_json::to_vec(&frame).unwrap();
-    let shape = crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    let shape = crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     assert!(encoded.len() <= 4 * 1024 * 1024);
     assert!(
         shape.nodes < 10,
@@ -50,7 +50,7 @@ fn escaped_unknown_keys_use_bounded_parser_scratch_and_release_it() {
     );
     let frame = serde_json::json!({"error":{"message":diagnostic}});
     let encoded = serde_json::to_vec(&frame).unwrap();
-    crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     let mut probe = AllocationProbe::new();
     let outcome = probe.track(|| turn_outcome_with_policy(&frame, true));
     assert!(matches!(&outcome, Outcome::Failed {capability, ..}

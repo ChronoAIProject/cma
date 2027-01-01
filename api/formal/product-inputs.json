@@ -59,7 +59,10 @@
     "api/crates/cma-sandbox-adapter/src/hosted/managed_context/transport_goal_test.py",
     "api/crates/layer4-runtime/image/initialize-machine-id.py",
     "api/crates/layer4-runtime/src/browser",
-    "api/crates/layer4-runtime/src/omarchy"
+    "api/crates/layer4-runtime/src/omarchy",
+    "api/crates/cma-sandbox-contract/src/allocation_probe.rs",
+    "api/crates/cma-sandbox-contract/src/allocation_probe_deallocation.rs",
+    "api/crates/layer3-adapter/src/codex/open_completion_vectors.json"
   ],
   "test_programs": [
     {

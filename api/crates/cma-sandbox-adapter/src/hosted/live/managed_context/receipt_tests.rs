@@ -66,7 +66,7 @@ fn receipt_hash_matches_the_existing_json_contract_for_every_field() {
 
 #[test]
 fn isolated_receipt_hash_allocates_only_the_fixed_digest_result() {
-    const TEST: &str = "hosted::managed_context::receipt_tests::isolated_receipt_hash_allocates_only_the_fixed_digest_result";
+    const TEST: &str = "hosted::live::managed_context::receipt_tests::isolated_receipt_hash_allocates_only_the_fixed_digest_result";
     if std::env::var_os("CMA_CONTEXT_RECEIPT_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::with_pinned_sandbox_owner_renewal;
+use crate::hosted::live::with_pinned_sandbox_owner_renewal;
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerConfirmation, SandboxTransportOwner,
     OWNER_PROTOCOL_VERSION,
@@ -36,8 +36,8 @@ async fn timed_exchange(
         .challenge_sandbox_owner(&handle(), owner)
         .await?;
     let challenged = tokio::time::Instant::now();
-    crate::hosted::bind_prepared_revive_placement(|| true);
-    crate::hosted::arm_prepared_revive_confirm(started + Duration::from_secs(1));
+    crate::hosted::live::bind_prepared_revive_placement(|| true);
+    crate::hosted::live::arm_prepared_revive_confirm(started + Duration::from_secs(1));
     let ack = fixture
         .transport
         .confirm_sandbox_owner(
@@ -81,7 +81,7 @@ async fn renewal_stays_on_the_pinned_native_receiver() {
         let transport = fixture.transport.clone();
         let acknowledgement = acknowledgement.clone();
         async move {
-            crate::hosted::with_acknowledged_sandbox_owner(
+            crate::hosted::live::with_acknowledged_sandbox_owner(
                 &handle(),
                 &acknowledgement,
                 transport.exchange(&handle(), RequestFrame::Resources),
@@ -428,7 +428,7 @@ async fn prepared_revive_reserves_two_streams_through_sibling_contention_and_can
     fixture.drained().await;
 }
 
-fn admitted_reopen(owner: &SandboxTransportOwner) -> crate::hosted::HostedMutation {
+fn admitted_reopen(owner: &SandboxTransportOwner) -> crate::hosted::live::HostedMutation {
     let request = crate::wire::FencedRequest::new_v4(
         7,
         crate::wire::v4::RestoreAndReopenBatchPayload {
@@ -447,12 +447,12 @@ fn admitted_reopen(owner: &SandboxTransportOwner) -> crate::hosted::HostedMutati
             workspace_id: None,
         },
     );
-    crate::hosted::HostedMutation::RestoreAndReopen(request)
+    crate::hosted::live::HostedMutation::RestoreAndReopen(request)
 }
 
 #[tokio::test]
 async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
-    use crate::hosted::{
+    use crate::hosted::live::{
         qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, HostedMutationReceipt,
         PreparedReviveReceiver,
     };
@@ -502,14 +502,14 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                         _ => Duration::from_secs(1),
                     };
                 if expires_in_placement {
-                    crate::hosted::bind_prepared_revive_placement(move || {
+                    crate::hosted::live::bind_prepared_revive_placement(move || {
                         while tokio::time::Instant::now() < until {
                             std::thread::yield_now();
                         }
                         true
                     });
                 }
-                crate::hosted::arm_prepared_revive_send(until);
+                crate::hosted::live::arm_prepared_revive_send(until);
                 let request = admitted_reopen(&admitted);
                 let expected_key = "b".repeat(64);
                 let _wait = if queued {
@@ -583,10 +583,10 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
                 .await?
                 .nonce;
             assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
-            crate::hosted::bind_prepared_revive_placement(|| true);
+            crate::hosted::live::bind_prepared_revive_placement(|| true);
             // The incumbent is replaced during the caller's durable read.
             fixture.state.replaced.store(true, Ordering::SeqCst);
-            crate::hosted::arm_prepared_revive_confirm(
+            crate::hosted::live::arm_prepared_revive_confirm(
                 tokio::time::Instant::now() + Duration::from_secs(1),
             );
             let refused = fixture
@@ -617,7 +617,7 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
 
 #[tokio::test]
 async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
-    use crate::hosted::{
+    use crate::hosted::live::{
         qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, PreparedReviveReceiver,
     };
 
@@ -637,7 +637,7 @@ async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
                 .await
                 .unwrap();
             fixture.state.hold_response.store(true, Ordering::SeqCst);
-            crate::hosted::arm_prepared_revive_send(
+            crate::hosted::live::arm_prepared_revive_send(
                 tokio::time::Instant::now() + Duration::from_secs(1),
             );
             let request = admitted_reopen(&admitted);

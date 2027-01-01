@@ -1,7 +1,7 @@
-use crate::hosted::source_ownership::{HostedOwned, HostedPayload};
+use crate::hosted::live::source_ownership::{HostedOwned, HostedPayload};
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::subscriptions::HostedSubscriptionCredential;
+use crate::hosted::live::subscriptions::HostedSubscriptionCredential;
 use crate::ingress_budget::{ClassBounds, IngressBudget};
 use futures_util::FutureExt;
 use std::sync::{
@@ -254,7 +254,7 @@ fn source_erasure_and_binding_clones_keep_actual_storage_without_new_allocations
 
 #[test]
 fn isolated_binding_storage_stays_charged_through_final_physical_deallocation() {
-    const TEST: &str = "hosted::subscriptions::binding::tests::isolated_binding_storage_stays_charged_through_final_physical_deallocation";
+    const TEST: &str = "hosted::live::subscriptions::binding::tests::isolated_binding_storage_stays_charged_through_final_physical_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }
@@ -320,7 +320,7 @@ fn isolated_binding_storage_stays_charged_through_final_physical_deallocation() 
 
 #[tokio::test]
 async fn retained_binding_outlives_bridge_and_keeps_the_source_callable() {
-    let mut fixture = crate::hosted::acp::ingress::fixture::fixture();
+    let mut fixture = crate::hosted::live::acp::ingress::fixture::fixture();
     let root = fixture.root.clone();
     let policy = fixture.policy.clone();
     let source = source(&policy);

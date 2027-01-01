@@ -1,4 +1,4 @@
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use super::*;
 use native_pool::telemetry::{Event, Gauge, Observer, Outcome, Pool, Refusal};
 
@@ -99,7 +99,7 @@ async fn fixture(reserve: usize) -> (Fixture, Arc<Probe>, RuntimeEndpoint) {
     let fixture = Fixture::with_capacity(
         Mode::Persistent,
         NativeRuntimeTransport::KubernetesExec,
-        crate::agent_sandbox::RuntimeCapacityConfig {
+        crate::agent_sandbox::native::RuntimeCapacityConfig {
             native_http_session_reserve: reserve,
             ..Default::default()
         },

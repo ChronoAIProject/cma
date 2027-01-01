@@ -109,7 +109,7 @@ $crate::hosted_backend! {
         _: &ProviderSandboxRequest,
         _: &crate::HomeVolumeAttachment,
         _: Option<&str>,
-    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+    ) -> Result<crate::hosted::live::NativeRuntimeHydration> {
         Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
     }
 
@@ -118,7 +118,7 @@ $crate::hosted_backend! {
         &self,
         _: &RuntimeHandle,
         _: &crate::HomeVolumeAttachment,
-        _: &crate::hosted::NativeRuntimeHydration,
+        _: &crate::hosted::live::NativeRuntimeHydration,
         _: &dyn crate::RetainedRuntimeAuthority,
         _: &mut (dyn FnMut() + Send),
     ) -> Result<()> {
@@ -170,7 +170,7 @@ $crate::hosted_backend! {
         Ok(())
     }
     // formal: no decision — Return the original unconditional absent observation for this default backend method.
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::native::NativePoolControl> {
         None
     }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
@@ -178,7 +178,7 @@ $crate::hosted_backend! {
     fn native_pools_for_home(
         &self,
         _home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+    ) -> Result<Option<&dyn crate::agent_sandbox::native::NativePoolControl>> {
         Ok(self.native_pools())
     }
     // formal: no decision — Return the original unconditional absent observation for this default backend method.
@@ -187,7 +187,7 @@ $crate::hosted_backend! {
         _request: &ProviderSandboxRequest,
         _image: &crate::RuntimeImage,
         _home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         Ok(None)
     }
     // formal: no decision — Return the original unconditional unsupported response for this default backend method.
@@ -196,7 +196,7 @@ $crate::hosted_backend! {
         _request: &ProviderSandboxRequest,
         _image: &crate::RuntimeImage,
         _home: &crate::HomeVolumeRequest,
-    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+    ) -> Result<crate::agent_sandbox::native::NativePoolBinding> {
         Err(crate::AdapterError::Unsupported(
             "native canary allocation requires a native backend".into(),
         ))
@@ -208,7 +208,7 @@ $crate::hosted_backend! {
         request: &ProviderSandboxRequest,
         _existing: Option<&RuntimeHandle>,
     ) -> Result<()> {
-        if cma_sandbox_adapter::hosted_backend_policy::funded_deadline(request.funded_until) {
+        if $crate::hosted_backend_policy::funded_deadline(request.funded_until) {
             return Err(crate::AdapterError::Unsupported(
                 "funded provider deadlines are unavailable".into(),
             ));

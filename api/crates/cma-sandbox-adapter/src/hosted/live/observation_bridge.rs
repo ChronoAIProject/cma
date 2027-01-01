@@ -1,12 +1,12 @@
-use cma_sandbox_adapter::hosted_observations::{legacy_observation, OwnedObservation};
+use crate::hosted_observations::{legacy_observation, OwnedObservation};
 use serde_json::Value;
 
-// formal: blocked — Forward the original extension to the legacy decoder. | Serde JSON and Layer 3 conversation enum | The Adapter applies the proved observation rules before materializing the exact update. | hosted::acp_observations::tests::observation_decoding_never_guesses_usage_and_ignores_unrelated_metadata
+// formal: blocked — Forward the original extension to the legacy decoder. | Serde JSON and Layer 3 conversation enum | The Adapter applies the proved observation rules before materializing the exact update. | hosted::live::acp_observations::tests::observation_decoding_never_guesses_usage_and_ignores_unrelated_metadata
 pub(super) fn observation(value: &Value) -> Option<crate::ConversationUpdate> {
     legacy_observation(value).map(into_update)
 }
 
-// formal: blocked — Carry the selected observation into the original conversation update. | Layer 3 conversation enum | Preserve the exact Contract value from the proved metadata or usage route. | hosted::observation_retention::tests::borrowed_selection_preserves_metadata_usage_and_malformed_extension_behavior
+// formal: blocked — Carry the selected observation into the original conversation update. | Layer 3 conversation enum | Preserve the exact Contract value from the proved metadata or usage route. | hosted::live::observation_retention::tests::borrowed_selection_preserves_metadata_usage_and_malformed_extension_behavior
 pub(super) fn into_update(value: OwnedObservation) -> crate::ConversationUpdate {
     match value {
         OwnedObservation::Metadata(value) => crate::ConversationUpdate::Metadata(value),

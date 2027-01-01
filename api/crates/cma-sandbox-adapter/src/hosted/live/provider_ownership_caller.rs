@@ -7,11 +7,11 @@ use crate::owner_protocol::{
     OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, TransportAuthority,
     TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
-use cma_sandbox_adapter::hosted_acp_declaration::ReadyOwner;
-use cma_sandbox_adapter::hosted_provider_ownership_recovery_policy::{
+use crate::hosted_acp_declaration::ReadyOwner;
+use crate::hosted_provider_ownership_recovery_policy::{
     ownership_reply_chunk_fits, ownership_reply_success, OWNERSHIP_RESPONSE_LIMIT as RESPONSE_LIMIT,
 };
-use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::{
+use crate::hosted_provider_receiver_selection_policy::{
     current_receiver_owner_matches, native_lease_identity, owner_acknowledgement_refusal,
     receiver_lease_owner_matches, AcknowledgementRefusal, NativeLeaseObservation,
 };
@@ -23,7 +23,7 @@ mod cache;
 mod sandbox;
 use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
-pub(in crate::hosted::provider_transport) use sandbox::send_prepared_revive_reopen;
+pub(in crate::hosted::live::provider_transport) use sandbox::send_prepared_revive_reopen;
 pub use sandbox::{
     arm_prepared_revive_confirm, arm_prepared_revive_send, bind_prepared_revive_placement,
     has_prepared_revive_receiver, qualify_prepared_revive_receiver,
@@ -64,7 +64,7 @@ impl ReceiverLease {
             .await
     }
 
-    // formal: blocked — Check the exact held receiver before control dispatch. | Tokio atomic confirmation and live authority | Recheck the complete receiver before and after applying the original current authority conditions. | hosted::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
+    // formal: blocked — Check the exact held receiver before control dispatch. | Tokio atomic confirmation and live authority | Recheck the complete receiver before and after applying the original current authority conditions. | hosted::live::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
     async fn check_bound_control(
         &self,
         transport: &ProviderHostedControlTransport,
@@ -102,7 +102,7 @@ impl ReceiverLease {
         Ok(())
     }
 
-    // formal: blocked — Recheck the retained lease and every endpoint observation. | Arc and Weak identity, renewal task, authority and URL fields | Preserve original scope and control observation order, then compare every raw receiver field. | hosted::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
+    // formal: blocked — Recheck the retained lease and every endpoint observation. | Arc and Weak identity, renewal task, authority and URL fields | Preserve original scope and control observation order, then compare every raw receiver field. | hosted::live::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
     pub(super) fn matches(
         &self,
         transport: &ProviderHostedControlTransport,
@@ -126,7 +126,7 @@ impl ReceiverLease {
         }
         let original = self.endpoint.retirement_receiver();
         let observed = endpoint.retirement_receiver();
-        Ok(cma_sandbox_adapter::hosted_provider_receiver_selection_policy::receiver_snapshot_matches(
+        Ok(crate::hosted_provider_receiver_selection_policy::receiver_snapshot_matches(
             attempt::receiver_snapshot(&self.endpoint, original.as_ref()),
             attempt::receiver_snapshot(endpoint, observed.as_ref()),
         ))
@@ -148,7 +148,7 @@ impl ProviderHostedControlTransport {
         self.receiver_lease_with_budget(endpoint, None).await
     }
 
-    // formal: blocked — Register the original receiver and start its protected renewal. | Live authority, transport state and Tokio clock/task | Apply the exact native Sandbox/generation gate before custody and preserve negotiation, registration and task order. | hosted::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
+    // formal: blocked — Register the original receiver and start its protected renewal. | Live authority, transport state and Tokio clock/task | Apply the exact native Sandbox/generation gate before custody and preserve negotiation, registration and task order. | hosted::live::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
     async fn receiver_lease_with_budget(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -335,7 +335,7 @@ impl ProviderHostedControlTransport {
         Err(failure.error)
     }
 
-    // formal: blocked — Send and decode the bounded ownership response. | HTTP transport and Serde JSON | Apply exact response and chunk bounds before decoding while preserving observed status and typed diagnostics. | hosted::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::native_ownership_oversized_bodies_are_malformed_with_the_received_status
+    // formal: blocked — Send and decode the bounded ownership response. | HTTP transport and Serde JSON | Apply exact response and chunk bounds before decoding while preserving observed status and typed diagnostics. | hosted::live::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::native_ownership_oversized_bodies_are_malformed_with_the_received_status
     async fn owner_exchange<T: Serialize + Sync, R: DeserializeOwned>(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -427,7 +427,7 @@ impl ProviderHostedControlTransport {
                         Reason::TransportUnavailable,
                     ))
                     .with_settlement_origin(
-                        crate::owner_protocol::settlement::reqwest_failure(&error),
+                        crate::receiver_settlement::reqwest_failure(&error),
                     )
                 })?;
             let status = reply.status().as_u16();
@@ -441,7 +441,7 @@ impl ProviderHostedControlTransport {
                 OwnershipExchangeFailure::from(
                     OwnershipFailure::new(phase, Reason::TransportUnavailable).with_status(status),
                 )
-                .with_settlement_origin(crate::owner_protocol::settlement::reqwest_failure(&error))
+                .with_settlement_origin(crate::receiver_settlement::reqwest_failure(&error))
             })? {
                 if !ownership_reply_chunk_fits(bytes.len(), chunk.len()) {
                     return Err(OwnershipFailure::new(phase, Reason::MalformedReply)
@@ -489,7 +489,7 @@ fn owner_fields(owner: &TransportOwner) -> ReadyOwner<'_> {
     }
 }
 
-// formal: blocked — Check the live owner before and after its authority call. | TransportAuthority and asynchronous store read | Compare all four original Wire owner fields and preserve the wait between checks. | hosted::provider_transport::tests::ownership::owned_control_challenges_then_renews_then_confirms_before_effect
+// formal: blocked — Check the live owner before and after its authority call. | TransportAuthority and asynchronous store read | Compare all four original Wire owner fields and preserve the wait between checks. | hosted::live::provider_transport::tests::ownership::owned_control_challenges_then_renews_then_confirms_before_effect
 async fn check_owner(
     authority: &Arc<dyn TransportAuthority>,
     owner: &TransportOwner,
@@ -507,7 +507,7 @@ async fn check_owner(
     Ok(())
 }
 
-// formal: blocked — Return exact refusal diagnostics for an incompatible acknowledgement. | Wire acknowledgement and Layer 3 diagnostic type | Apply protocol precedence and then compare all four original owner fields. | hosted::provider_transport::tests::ownership::invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures
+// formal: blocked — Return exact refusal diagnostics for an incompatible acknowledgement. | Wire acknowledgement and Layer 3 diagnostic type | Apply protocol precedence and then compare all four original owner fields. | hosted::live::provider_transport::tests::ownership::invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures
 fn validate_acknowledgement(
     reply: &OwnerAcknowledgement,
     owner: &TransportOwner,

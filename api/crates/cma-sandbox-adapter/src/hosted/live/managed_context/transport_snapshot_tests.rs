@@ -63,7 +63,7 @@ fn admitted_context_keeps_transport_authority_and_refuses_legacy_installation() 
 
 #[test]
 fn binding_snapshot_admits_nested_strings_and_refuses_before_copying() {
-    if deallocation::isolated("hosted::managed_context::transport_admission::tests::snapshot_tests::binding_snapshot_admits_nested_strings_and_refuses_before_copying") { return; }
+    if deallocation::isolated("hosted::live::managed_context::transport_admission::tests::snapshot_tests::binding_snapshot_admits_nested_strings_and_refuses_before_copying") { return; }
     let (root, policy) = super::super::super::guidance_admission::fixture::policy();
     let request = crate::AgentOpenRequest::new(
         "o".repeat(1024),
@@ -90,7 +90,7 @@ fn binding_snapshot_admits_nested_strings_and_refuses_before_copying() {
         request.clone(),
         1,
         proxy.clone(),
-        Some(crate::hosted::HostedToolOpenReceipt {
+        Some(crate::hosted::live::HostedToolOpenReceipt {
             boot_id: boot.clone(),
             conversation: "conversation".into(),
         }),

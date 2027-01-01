@@ -1,8 +1,8 @@
-use crate::hosted::RuntimeRecoveryCommand;
+use crate::hosted::live::RuntimeRecoveryCommand;
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::managed_context::receipt_admission::tests as status_fixture;
-use crate::hosted::HostedBackend;
+use crate::hosted::live::managed_context::receipt_admission::tests as status_fixture;
+use crate::hosted::live::HostedBackend;
 use crate::ingress_budget::{AdmittedConversationSettingsSupport, OwnedWork};
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{RuntimeHandle, RuntimeObservation};
@@ -10,7 +10,7 @@ use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 struct Source {
-    status: crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<status_fixture::Source>>,
+    status: crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<status_fixture::Source>>,
     calls: AtomicUsize,
     fault: u8,
     output: Vec<u8>,
@@ -114,7 +114,7 @@ fn binding(
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<crate::hosted::source_ownership::HostedPayload<Source>>,
+    crate::ingress_budget::SharedOwned<crate::hosted::live::source_ownership::HostedPayload<Source>>,
 ) {
     let (base, status) = status_fixture::binding(
         policy,
@@ -154,7 +154,7 @@ fn output(session: &str) -> Vec<u8> {
 }
 
 fn policy() -> (crate::ingress_budget::IngressBudget, IngressOwnershipPolicy) {
-    let fixture = crate::hosted::acp::ingress::fixture::fixture();
+    let fixture = crate::hosted::live::acp::ingress::fixture::fixture();
     let root = fixture.root.clone();
     let policy = fixture.policy.clone();
     drop(fixture);
@@ -283,7 +283,7 @@ fn goal_errors_cancellation_and_foreign_recovery_preserve_custody() {
 
 #[test]
 fn isolated_goal_admission_precedes_command_copies_and_owns_parsed_results() {
-    if deallocation::isolated("hosted::managed_context::transport_goal_admission::tests::isolated_goal_admission_precedes_command_copies_and_owns_parsed_results") { return; }
+    if deallocation::isolated("hosted::live::managed_context::transport_goal_admission::tests::isolated_goal_admission_precedes_command_copies_and_owns_parsed_results") { return; }
     let (root, policy) = policy();
     let session = "s\"\n".repeat(300);
     let (binding, source) = binding(&policy, 0, &session, output(&session), None);
@@ -314,7 +314,7 @@ fn isolated_goal_admission_precedes_command_copies_and_owns_parsed_results() {
             .unwrap(),
         )
         .unwrap();
-    let (legacy, files) = crate::hosted::managed_context::writer_tests::binding(0);
+    let (legacy, files) = crate::hosted::live::managed_context::writer_tests::binding(0);
     let mut probe = AllocationProbe::new();
     probe.track(|| {
         legacy
@@ -348,7 +348,7 @@ fn isolated_goal_admission_precedes_command_copies_and_owns_parsed_results() {
 #[tokio::test]
 async fn actual_bridge_transport_receipt_requires_owned_goal_absence_and_stable_status() {
     for fault in [0, 1] {
-        let mut fixture = crate::hosted::acp::ingress::fixture::fixture();
+        let mut fixture = crate::hosted::live::acp::ingress::fixture::fixture();
         let (binding, source) = binding(
             &fixture.policy,
             fault,

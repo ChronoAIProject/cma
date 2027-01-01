@@ -1,9 +1,9 @@
 //! Dedicated unpooled native HTTP exchange for long-running agent opens,
 //! plus shared HTTP/1.1 request/response execution.
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use bytes::Bytes;
-pub(super) use cma_sandbox_adapter::native_http_exchange::SentNativeHttp;
-use cma_sandbox_adapter::native_http_exchange::{drive_connection, read_native_response};
+pub(super) use crate::native_http_exchange::SentNativeHttp;
+use crate::native_http_exchange::{drive_connection, read_native_response};
 use http_body_util::Full;
 use hyper_util::rt::TokioIo;
 use tokio::sync::watch;
@@ -13,16 +13,16 @@ use super::super::*;
 use super::{
     caller_witness, cancelled_exchange, record_http_failure, unavailable, NativeHttpObservation,
 };
-use crate::agent_sandbox::PodBinding;
+use crate::agent_sandbox::native::PodBinding;
 use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
 
-pub(in crate::hosted::provider_transport) struct EphemeralFence {
+pub(in crate::hosted::live::provider_transport) struct EphemeralFence {
     identity: NativeRuntimeIdentity,
     binding: PodBinding,
     cancelled: std::sync::Weak<watch::Sender<bool>>,
 }
 
-pub(in crate::hosted::provider_transport) fn cancel_runtime(
+pub(in crate::hosted::live::provider_transport) fn cancel_runtime(
     state: &mut TransportState,
     sessions: &native_pool::session::PhysicalSessionGate,
     handle: &RuntimeHandle,
@@ -53,7 +53,7 @@ pub(in crate::hosted::provider_transport) fn cancel_runtime(
     sessions.notify_waiters();
 }
 
-pub(in crate::hosted::provider_transport) fn register_opening_attachment(
+pub(in crate::hosted::live::provider_transport) fn register_opening_attachment(
     state: &mut TransportState,
     handle: &RuntimeHandle,
 ) -> (Arc<watch::Sender<bool>>, watch::Receiver<bool>) {
@@ -65,7 +65,7 @@ pub(in crate::hosted::provider_transport) fn register_opening_attachment(
     (tx, rx)
 }
 
-pub(in crate::hosted::provider_transport) fn cancel_all_incarnation(
+pub(in crate::hosted::live::provider_transport) fn cancel_all_incarnation(
     state: &mut TransportState,
     sessions: &native_pool::session::PhysicalSessionGate,
     handle: &RuntimeHandle,
@@ -83,7 +83,7 @@ fn cancel_incarnation_excluding(
     binding: &PodBinding,
     exclude: Option<&Arc<watch::Sender<bool>>>,
 ) {
-    use cma_sandbox_adapter::receiver_renewal::matches_renewal_pod;
+    use crate::receiver_renewal::matches_renewal_pod;
     let rejected = native_pool::renewal_pod(handle, identity, binding);
     state.native_http.retain(|(runtime, _), slot| {
         if matches_renewal_pod(
@@ -161,7 +161,7 @@ impl ProviderHostedControlTransport {
         })
     }
 
-    pub(in crate::hosted::provider_transport) async fn native_mutation_http(
+    pub(in crate::hosted::live::provider_transport) async fn native_mutation_http(
         &self,
         endpoint: &RuntimeEndpoint,
         url: url::Url,

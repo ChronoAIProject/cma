@@ -16,8 +16,8 @@ use crate::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-use cma_sandbox_adapter::{checked_prepared_adoption, codex_filesystem};
-use cma_sandbox_adapter::hosted_backend_policy::{restart_receipt, stop_receipt, MutationStamp};
+use $crate::{checked_prepared_adoption, codex_filesystem};
+use $crate::hosted_backend_policy::{restart_receipt, stop_receipt, MutationStamp};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -158,14 +158,14 @@ impl SandboxAdapter for CodexAdapter {
         self.hosted.verify_retained_home_route(handle, home)
     }
     // formal: no decision — Forward native pools directly through the original Hosted Adapter interface.
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::native::NativePoolControl> {
         self.hosted.native_pools()
     }
     // formal: no decision — Forward native pools for home directly through the original Hosted Adapter interface.
     fn native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+    ) -> Result<Option<&dyn crate::agent_sandbox::native::NativePoolControl>> {
         self.hosted.native_pools_for_home(home)
     }
     // formal: no decision — Forward select native pool directly through the original Hosted Adapter interface.
@@ -173,7 +173,7 @@ impl SandboxAdapter for CodexAdapter {
         &self,
         request: &RuntimeProvisionRequest,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         self.hosted.select_native_pool(request, home).await
     }
     // formal: no decision — Forward capabilities directly through the original Hosted Adapter interface.

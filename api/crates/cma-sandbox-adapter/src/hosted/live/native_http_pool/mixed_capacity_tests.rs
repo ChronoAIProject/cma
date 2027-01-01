@@ -1,6 +1,6 @@
 use super::gate::{EphemeralAttempt, PhysicalSessionGate, PooledAllocation, PooledReuseAttempt};
 use super::*;
-use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimePermitKind};
+use crate::agent_sandbox::native::{RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimePermitKind};
 use std::sync::Arc;
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;

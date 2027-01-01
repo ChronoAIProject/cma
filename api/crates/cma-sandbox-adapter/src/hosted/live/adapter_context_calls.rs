@@ -4,7 +4,7 @@ use super::{
     runtime_lifecycle::validate_inventory,
     HostedAdapter,
 };
-use crate::hosted::inspection_timing;
+use crate::hosted::live::inspection_timing;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeInspection};
 
 impl HostedAdapter {
@@ -18,7 +18,7 @@ impl HostedAdapter {
         authority: &dyn crate::RetainedRuntimeAuthority,
     ) -> crate::Result<()> {
         use super::runtime_lifecycle::{adopted_home_fields, runtime_fields};
-        use cma_sandbox_adapter::hosted_context;
+        use crate::hosted_context;
 
         let handle = &adoption.handle;
         hosted_context::publish_runtime_hydration(
@@ -30,7 +30,7 @@ impl HostedAdapter {
                 .hydrate_retained_runtime(handle, request, home, boot_id),
             |hydration| {
                 let identity =
-                    crate::hosted::deployment::provider_request_identity(hydration.request())?;
+                    crate::hosted::live::deployment::provider_request_identity(hydration.request())?;
                 Ok(super::RuntimeState::from_adoption(&adoption.spec, identity))
             },
             |state| {
@@ -69,7 +69,7 @@ impl HostedAdapter {
             .home_volume
             .as_deref()
             .map(|home| (home, home.request.policy.mode));
-        cma_sandbox_adapter::hosted_context::inspect_context(
+        crate::hosted_context::inspect_context(
             &(self, adoption, admission),
             home,
             |(adapter, adoption, admission), home| {
@@ -115,7 +115,7 @@ impl HostedAdapter {
     ) -> crate::Result<(
         (
             crate::provider::ProviderSandboxRequest,
-            crate::hosted::deployment::ProviderIdentity,
+            crate::hosted::live::deployment::ProviderIdentity,
         ),
         Option<RuntimeInspection>,
     )> {
@@ -137,7 +137,7 @@ impl HostedAdapter {
         let request = self
             .deployment
             .render_adoption(adoption, adoption.generation)?;
-        let expected = crate::hosted::deployment::provider_request_identity(&request)?;
+        let expected = crate::hosted::live::deployment::provider_request_identity(&request)?;
         let inspection = inspection_timing::measure(
             &adoption.spec.sandbox_id,
             "native_observation",
@@ -154,7 +154,7 @@ impl HostedAdapter {
         adoption: &RuntimeAdoptionRequest,
         admission: &crate::InspectionAdmission,
         home: &crate::HomeVolumeAttachment,
-        expected: crate::hosted::deployment::ProviderIdentity,
+        expected: crate::hosted::live::deployment::ProviderIdentity,
         inspection: RuntimeInspection,
     ) -> crate::Result<RuntimeInspection> {
         let observed = &inspection.observation;
@@ -189,7 +189,7 @@ impl HostedAdapter {
         settings: &super::super::HostedAgentOpenSettings,
     ) -> crate::Result<Option<super::super::HostedContextRefresh>> {
         let state = self.known_state(handle).await?;
-        use cma_sandbox_adapter::{context_policy::retained_context_tool_binding, hosted_context};
+        use crate::{context_policy::retained_context_tool_binding, hosted_context};
 
         let Some(home) = hosted_context::refresh_home(
             state
@@ -373,8 +373,8 @@ mod inspection_boundary {
         }
     }
 
-    fn identity() -> crate::hosted::deployment::ProviderIdentity {
-        crate::hosted::deployment::ProviderIdentity {
+    fn identity() -> crate::hosted::live::deployment::ProviderIdentity {
+        crate::hosted::live::deployment::ProviderIdentity {
             sandbox_id: "sandbox-fixture".into(),
             generation: 7,
             image_sha256: "a".repeat(43),

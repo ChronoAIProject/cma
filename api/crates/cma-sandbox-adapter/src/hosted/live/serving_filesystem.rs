@@ -2,7 +2,7 @@
 use super::{HostedAdapter, RuntimeState};
 use crate::file_read_diagnostics::{measure, Stage};
 use crate::{AdapterError, Result, RuntimeHandle};
-use cma_sandbox_adapter::hosted_files::{self as files, Access, FileState};
+use crate::hosted_files::{self as files, Access, FileState};
 
 struct Receiver<'a> {
     adapter: &'a HostedAdapter,

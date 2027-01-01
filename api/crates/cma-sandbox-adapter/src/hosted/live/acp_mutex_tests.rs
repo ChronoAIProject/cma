@@ -18,7 +18,7 @@ fn fixture() -> (IngressBudget, IngressOwnershipPolicy) {
 
 #[test]
 fn isolated_mutex_backing_is_admitted_before_first_unlock_and_freed_before_release() {
-    const TEST: &str = "hosted::acp::mutex::tests::isolated_mutex_backing_is_admitted_before_first_unlock_and_freed_before_release";
+    const TEST: &str = "hosted::live::acp::mutex::tests::isolated_mutex_backing_is_admitted_before_first_unlock_and_freed_before_release";
     if std::env::var_os("CMA_BRIDGE_MUTEX_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])

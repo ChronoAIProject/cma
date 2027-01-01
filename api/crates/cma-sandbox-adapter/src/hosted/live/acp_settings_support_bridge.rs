@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::hosted_acp_settings_support::{
+use crate::hosted_acp_settings_support::{
     cached_instruction_support, instruction_support_after_probe, InstructionSupportObservation,
 };
 
@@ -42,8 +42,8 @@ impl crate::ConversationSettingsSupport for Bridge {
 }
 
 impl Bridge {
-    // formal: blocked — Read the existing instruction support cache and probe the original runtime when unknown. | AtomicU8, Tokio timeout and ACP response | Use the checked cache and actual support reply before publishing the original cache byte. | hosted::acp::tests::settings_tests::legacy_instruction_probe_caches_only_the_original_support_evidence
-    pub(in crate::hosted) async fn instructions_supported(&self) -> bool {
+    // formal: blocked — Read the existing instruction support cache and probe the original runtime when unknown. | AtomicU8, Tokio timeout and ACP response | Use the checked cache and actual support reply before publishing the original cache byte. | hosted::live::acp::tests::settings_tests::legacy_instruction_probe_caches_only_the_original_support_evidence
+    pub(in crate::hosted::live) async fn instructions_supported(&self) -> bool {
         use std::sync::atomic::Ordering;
         if let Some(supported) =
             cached_instruction_support(self.instructions_support.load(Ordering::Acquire))

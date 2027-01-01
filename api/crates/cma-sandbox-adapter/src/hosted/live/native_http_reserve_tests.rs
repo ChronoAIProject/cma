@@ -1,6 +1,6 @@
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use super::*;
-use crate::agent_sandbox::RuntimeCapacityConfig;
+use crate::agent_sandbox::native::RuntimeCapacityConfig;
 use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};
 use native_pool::NativeHttpLane::{Control, Ownership};
 

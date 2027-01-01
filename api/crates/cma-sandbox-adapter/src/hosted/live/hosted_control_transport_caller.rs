@@ -4,10 +4,10 @@ use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle};
 use tokio::sync::mpsc;
 
-pub use cma_sandbox_adapter::hosted_control_values::{
+pub use crate::hosted_control_values::{
     with_hosted_attachment_identity, HostedAttachmentIdentity, HostedMutation, HostedMutationReceipt,
 };
-pub(super) use cma_sandbox_adapter::hosted_control_values::{
+pub(super) use crate::hosted_control_values::{
     current_attachment_identity, current_mutation_home, observe_attachment_stream,
     pin_attachment_stream, with_mutation_home,
 };
@@ -71,7 +71,7 @@ pub trait HostedControlTransport: Send + Sync {
     async fn challenge_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
-        _binding: &crate::agent_sandbox::PodBinding,
+        _binding: &crate::agent_sandbox::native::PodBinding,
         _owner: &crate::owner_protocol::TransportOwner,
     ) -> crate::Result<bool> {
         Err(crate::AdapterError::Unsupported(
@@ -127,7 +127,7 @@ pub trait HostedControlTransport: Send + Sync {
     async fn prove_native_runtime_boot(
         &self,
         _: &RuntimeHandle,
-        _: &crate::agent_sandbox::PodBinding,
+        _: &crate::agent_sandbox::native::PodBinding,
         _: &str,
         _: &crate::RuntimeStatusRequest,
         _: &str,
@@ -179,7 +179,7 @@ pub trait HostedControlTransport: Send + Sync {
     async fn exchange_bound_file_read(
         &self,
         _handle: &RuntimeHandle,
-        _pod: &crate::agent_sandbox::PodBinding,
+        _pod: &crate::agent_sandbox::native::PodBinding,
         _request_sha256: &str,
         _request: crate::AgentFileReadRequest,
     ) -> crate::Result<Option<ResponseFrame>> {

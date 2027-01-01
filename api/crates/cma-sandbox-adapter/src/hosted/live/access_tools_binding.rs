@@ -1,12 +1,12 @@
 //! Bind the original public transport and ownership types.
-cma_sandbox_adapter::hosted_access_tools_binding!();
+crate::hosted_access_tools_binding!();
 
 #[cfg(test)]
 #[path = "access_tools/numbered_tests.rs"]
 mod numbered_tests;
 
 impl HostedAccessToolBinding {
-    // formal: blocked — Admit the original nine-field snapshot before initializing the shared binding. | Ingress allocation planning and admission | Preserve all actual field sizes, the data class and the original admission error. | hosted::acp_access_tool_tests::access_tool_is_negotiated_for_new_and_resumed_conversations
+    // formal: blocked — Admit the original nine-field snapshot before initializing the shared binding. | Ingress allocation planning and admission | Preserve all actual field sizes, the data class and the original admission error. | hosted::live::acp_access_tool_tests::access_tool_is_negotiated_for_new_and_resumed_conversations
     pub(super) fn clone_admitted(
         &self,
         policy: &crate::ingress_budget::IngressOwnershipPolicy,

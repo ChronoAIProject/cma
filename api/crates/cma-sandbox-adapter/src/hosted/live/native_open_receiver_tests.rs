@@ -1,6 +1,6 @@
 //! Exercise lease reuse through real Kubernetes HTTP and conversation streams.
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::hosted::live::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
 fn authority() -> Arc<TestAuthority> {
@@ -428,7 +428,7 @@ async fn checked_file_read_sends_one_control_exchange_and_refuses_replaced_pod()
     .await
     .unwrap();
     let (updates, _receive) = tokio::sync::mpsc::channel(4);
-    let (opened, _socket) = crate::hosted::acp::tests::open_idle_fixture("agent-a", updates).await;
+    let (opened, _socket) = crate::hosted::live::acp::tests::open_idle_fixture("agent-a", updates).await;
     let key = (runtime.clone(), AgentSlot::new("agent-a"));
     let epochs = fixture.transport.open_epochs(&key).await;
     let _channel = fixture

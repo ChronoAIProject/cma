@@ -1,13 +1,13 @@
 //! Keep the original Bridge tasks and lock around the lower attachment publication.
 use super::*;
-use cma_sandbox_adapter::hosted_link_registration::publish_verified;
-pub(super) use cma_sandbox_adapter::hosted_link_registration::VerifiedAttachment;
-use cma_sandbox_adapter::hosted_link_registration_policy::{
+use crate::hosted_link_registration::publish_verified;
+pub(super) use crate::hosted_link_registration::VerifiedAttachment;
+use crate::hosted_link_registration_policy::{
     link_registration_cleanup_matches, link_registration_route, next_link_id, RegistrationRoute,
 };
 
 impl TransportState {
-    // formal: blocked — Publish into the original locked receipt and order maps. | Rust BTreeMap and Adapter attachment publication | Pass the actual key, exact maps and verified receipt to publish_verified. | hosted::provider_transport::link_registration::tests::cancelling_replacement_cannot_orphan_either_registered_socket
+    // formal: blocked — Publish into the original locked receipt and order maps. | Rust BTreeMap and Adapter attachment publication | Pass the actual key, exact maps and verified receipt to publish_verified. | hosted::live::provider_transport::link_registration::tests::cancelling_replacement_cannot_orphan_either_registered_socket
     fn publish_verified(
         &mut self,
         key: &(RuntimeHandle, AgentSlot),
@@ -23,7 +23,7 @@ impl TransportState {
 }
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Register the exact admitted link and give its reader ownership of cleanup. | Tokio lock, tasks and cancellation | Apply the checked epoch route, allocate the original next nonzero link ID, then clean up only the completed registered ID. | hosted::provider_transport::link_registration::tests::a_stalled_old_socket_cannot_hold_the_new_channel_indefinitely
+    // formal: blocked — Register the exact admitted link and give its reader ownership of cleanup. | Tokio lock, tasks and cancellation | Apply the checked epoch route, allocate the original next nonzero link ID, then clean up only the completed registered ID. | hosted::live::provider_transport::link_registration::tests::a_stalled_old_socket_cannot_hold_the_new_channel_indefinitely
     pub(super) async fn register_link_with_fence(
         &self,
         key: (RuntimeHandle, AgentSlot),

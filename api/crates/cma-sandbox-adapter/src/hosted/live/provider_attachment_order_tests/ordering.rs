@@ -171,7 +171,7 @@ async fn unproved_purge_preserves_the_restored_link_and_its_later_replacement() 
         let epochs = f.transport.open_epochs(&key).await;
         let (updates, receive) = tokio::sync::mpsc::channel(4);
         let (opened, socket) =
-            crate::hosted::acp::tests::open_idle_fixture(key.1.as_str(), updates).await;
+            crate::hosted::live::acp::tests::open_idle_fixture(key.1.as_str(), updates).await;
         let authority = LinkAuthority {
             fence,
             receipt_domain: Some(domain),

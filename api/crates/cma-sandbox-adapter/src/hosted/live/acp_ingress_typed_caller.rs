@@ -1,6 +1,6 @@
 //! Borrowed sizing for the pinned schema's owned containers and decode scratch.
 
-use crate::hosted::runtime_decode;
+use crate::hosted::live::runtime_decode;
 use crate::ingress_budget::diagnostic::text;
 use crate::ingress_budget::{
     sizing::shared_owner_bytes, AllocationPlan, IngressClass, IngressOwnershipPolicy,
@@ -8,8 +8,8 @@ use crate::ingress_budget::{
 };
 use serde_json::Value;
 
-use cma_sandbox_adapter::hosted_acp_typed as shape_owner;
-use cma_sandbox_adapter::hosted_acp_typed_policy::typed_peak;
+use crate::hosted_acp_typed as shape_owner;
+use crate::hosted_acp_typed_policy::typed_peak;
 
 pub(super) fn maximum_working_bytes() -> crate::Result<usize> {
     let maximum = Shape(shape_owner::maximum_shape());
@@ -34,7 +34,7 @@ pub(super) fn maximum_retained_bytes() -> crate::Result<usize> {
     .map(|plan| plan.requested_bytes())
 }
 
-pub(in crate::hosted) struct Shape(shape_owner::Shape);
+pub(in crate::hosted::live) struct Shape(shape_owner::Shape);
 
 impl std::ops::Deref for Shape {
     type Target = shape_owner::Shape;
@@ -44,15 +44,15 @@ impl std::ops::Deref for Shape {
 }
 
 impl Shape {
-    pub(in crate::hosted) fn serialized(value: &impl serde::Serialize) -> crate::Result<Self> {
+    pub(in crate::hosted::live) fn serialized(value: &impl serde::Serialize) -> crate::Result<Self> {
         shape_owner::Shape::serialized(value).map(Self).map_err(|_| invalid())
     }
 
-    pub(in crate::hosted) fn inspect(value: &Value) -> crate::Result<Self> {
+    pub(in crate::hosted::live) fn inspect(value: &Value) -> crate::Result<Self> {
         shape_owner::Shape::inspect(value).map(Self).map_err(|_| invalid())
     }
 
-    pub(in crate::hosted) fn retained<T>(&self) -> crate::Result<usize> {
+    pub(in crate::hosted::live) fn retained<T>(&self) -> crate::Result<usize> {
         let [strings, maps, sequences, headers] = self.0.retained_terms().map_err(|_| invalid())?;
         AllocationPlan::new("typed retained layout", &[
             strings,
@@ -72,20 +72,20 @@ impl Shape {
     }
 }
 
-pub(in crate::hosted) struct TypedAdmission {
+pub(in crate::hosted::live) struct TypedAdmission {
     retained: ReservationBundle,
     _working: ReservationBundle,
 }
 
 impl TypedAdmission {
-    pub(in crate::hosted) fn new<T>(
+    pub(in crate::hosted::live) fn new<T>(
         value: &Value,
         policy: &IngressOwnershipPolicy,
     ) -> crate::Result<Self> {
         Self::with_alternative_work::<T>(value, policy, 0, 0)
     }
 
-    pub(in crate::hosted) fn with_alternative_work<T>(
+    pub(in crate::hosted::live) fn with_alternative_work<T>(
         value: &Value,
         policy: &IngressOwnershipPolicy,
         retained_extra: usize,
@@ -109,11 +109,11 @@ impl TypedAdmission {
         })
     }
 
-    pub(in crate::hosted) fn initialize<T>(self, initialize: impl FnOnce() -> T) -> OwnedWork<T> {
+    pub(in crate::hosted::live) fn initialize<T>(self, initialize: impl FnOnce() -> T) -> OwnedWork<T> {
         IngressWorkScope::new(self.retained).initialize_owned(initialize)
     }
 
-    pub(in crate::hosted) fn decode<T: serde::de::DeserializeOwned>(
+    pub(in crate::hosted::live) fn decode<T: serde::de::DeserializeOwned>(
         self,
         value: &Value,
     ) -> Result<OwnedWork<T>, OwnedWork<runtime_decode::Error>> {

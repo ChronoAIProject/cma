@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::acp_provider_failure;
+use crate::acp_provider_failure;
 
 use super::acp::Outcome;
 
@@ -26,7 +26,7 @@ fn failed((capability, message): (String, String)) -> Outcome {
 
 #[cfg(test)]
 pub(super) fn classify_credit(message: &str, bounded_json: bool) -> Option<Outcome> {
-    cma_sandbox_adapter::acp_credit_failure::classify(message, bounded_json)
+    crate::acp_credit_failure::classify(message, bounded_json)
         .map(|(class, message)| failed((class.into(), message.into())))
 }
 

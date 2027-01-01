@@ -6,9 +6,9 @@ use tokio::io::AsyncWriteExt as _;
 
 use super::{handle, Fixture, Mode, NativeRuntimeTransport, RuntimeDiscovery};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture};
-use crate::hosted::provider_transport::tests::{read_request, request_text};
-use crate::hosted::{AgentSandboxBackend, HostedControlTransport};
+use crate::hosted::live::memory::lifecycle_tests::{bootstrap_request, fixture};
+use crate::hosted::live::provider_transport::tests::{read_request, request_text};
+use crate::hosted::live::{AgentSandboxBackend, HostedControlTransport};
 use crate::wire::v4::{
     BootstrapRuntimeRequest, BootstrapRuntimeResponse, MutationRefusal, BOOTSTRAP_RUNTIME_PATH,
 };
@@ -250,7 +250,7 @@ fn former_archive_tags_are_refused_before_hosted_dispatch() {
 async fn v4_hosted_public_agent_receipts_validate_home_before_attachment_publication() {
     use super::super::super::super::open::{attachment_settings, open_fixture};
     use super::super::runtime_fixture::{assert_acknowledged_cursor, serve_response};
-    use crate::hosted::provider_http::serve_retained_attachment;
+    use crate::hosted::live::provider_http::serve_retained_attachment;
     use crate::wire::v4::{
         ControlResponse, PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt,
     };

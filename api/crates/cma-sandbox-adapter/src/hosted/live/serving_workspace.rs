@@ -2,7 +2,7 @@ use super::HostedAdapter;
 use crate::wire::v4::*;
 use crate::workspace_prepare_observation as timing;
 use crate::{Result, RuntimeHandle};
-use cma_sandbox_adapter::hosted_workspace as workspace;
+use crate::hosted_workspace as workspace;
 
 // formal: blocked — Bind the original request, provider and observation hooks. | Provider transport | hosted_workspace::initialize maintains the original effect order. | v4_hosted_records_reopen_before_workspace_initialization
 pub(super) async fn initialize(
@@ -34,7 +34,7 @@ pub(super) async fn initialize(
     .await
 }
 
-// formal: blocked — Bind target and original request to the lower checked driver. | Provider transport | hosted_workspace::remove checks original lineage. | hosted::receipt_tests
+// formal: blocked — Bind target and original request to the lower checked driver. | Provider transport | hosted_workspace::remove checks original lineage. | hosted::live::receipt_tests
 pub(super) async fn remove(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
@@ -55,7 +55,7 @@ pub(super) async fn remove(
 
 #[cfg(test)]
 mod receipt_order_tests {
-    use crate::hosted::{
+    use crate::hosted::live::{
         memory::lifecycle_tests::{bootstrap_request, credential, envelope, fixture, open_request},
         HostedMutation,
     };

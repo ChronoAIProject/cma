@@ -1,7 +1,7 @@
 //! Codex-specific configuration, home layout, and bridge launch.
 
-use cma_sandbox_adapter::codex_config as config;
-#[path = "codex/construction_binding.rs"]
+use crate::codex_config as config;
+#[path = "construction_binding.rs"]
 mod construction;
 pub(crate) mod deliverable_output {
     pub(crate) use cma_sandbox_contract::codex::deliverable_output::{
@@ -14,7 +14,7 @@ mod home {
     use crate::{
         AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, AgentSlot, Result,
     };
-    use cma_sandbox_adapter::codex_home;
+    use crate::codex_home;
 
     pub use codex_home::{AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH};
 
@@ -33,9 +33,9 @@ mod home {
         codex_home::render_launch(request).map_err(Into::into)
     }
 }
-#[path = "codex/recovery_driver.rs"]
+#[path = "recovery_driver.rs"]
 mod recovery;
-use cma_sandbox_adapter::codex_hosted_runtime::CodexRuntime;
+use crate::codex_hosted_runtime::CodexRuntime;
 
 use std::sync::Arc;
 
@@ -51,8 +51,8 @@ pub use home::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::hosted::InMemoryHostedBackend;
-use crate::hosted::{
+use crate::hosted::live::InMemoryHostedBackend;
+use crate::hosted::live::{
     HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend, HostedDeployment,
 };
 use crate::{
@@ -75,15 +75,15 @@ pub fn render_open_agent_plan(
     base: String,
     config: &CodexConfig,
 ) -> crate::Result<v4::OpenAgentCompletePayload> {
-    cma_sandbox_adapter::codex_provider::render_open_agent_plan(request, worktree, base, config)
+    crate::codex_provider::render_open_agent_plan(request, worktree, base, config)
         .map_err(Into::into)
 }
 
-#[path = "codex/adapter_binding.rs"]
+#[path = "adapter_binding.rs"]
 mod adapter;
 
 #[cfg(test)]
-#[path = "codex/golden_tests.rs"]
+#[path = "golden_tests.rs"]
 mod tests;
 
 #[cfg(test)]

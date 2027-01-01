@@ -1,26 +1,26 @@
 //! HTTP over an authenticated Kubernetes stream; never retry a sent operation.
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use hyper_util::rt::TokioIo;
 
 use super::*;
-use crate::agent_sandbox::{RuntimeStream, RuntimeStreamKind};
+use crate::agent_sandbox::native::{RuntimeStream, RuntimeStreamKind};
 use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
 
 use super::native_pool::{AbortOnDrop, NativeConnection, NativeLease};
 
-use cma_sandbox_adapter::native_caller_witness as caller_witness;
+use crate::native_caller_witness as caller_witness;
 #[path = "native_transport/ephemeral_caller.rs"]
 pub(super) mod ephemeral;
 
-use cma_sandbox_adapter::native_http_observation::track_wait;
-pub(crate) use cma_sandbox_adapter::native_http_observation::NativeHttpObservation;
+use crate::native_http_observation::track_wait;
+pub(crate) use crate::native_http_observation::NativeHttpObservation;
 
 fn record_http_failure(error: &hyper::Error) {
     NativeHttpObservation::record_active_connection_failure(
         crate::receiver_failure::connection_error(error),
         error.is_timeout(),
     );
-    NativeHttpObservation::record_origin(crate::owner_protocol::settlement::hyper_failure(error));
+    NativeHttpObservation::record_origin(crate::receiver_settlement::hyper_failure(error));
 }
 
 pub(super) struct NativeHttpResponse {
@@ -59,7 +59,7 @@ impl ProviderHostedControlTransport {
     async fn native_request_stream(
         &self,
         endpoint: &RuntimeEndpoint,
-        permit: &crate::agent_sandbox::RuntimePermit,
+        permit: &crate::agent_sandbox::native::RuntimePermit,
         completion_guard: impl Send + 'static,
     ) -> crate::Result<RuntimeStream> {
         let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
@@ -118,7 +118,7 @@ impl ProviderHostedControlTransport {
             .native_identity()
             .and_then(|identity| identity.request_sha256.as_deref());
         let (lease, _request) =
-            crate::agent_sandbox::relay_readiness_retry::prepare(runtime, pod, digest, |fresh| {
+            crate::agent_sandbox::native::relay_readiness_retry::prepare(runtime, pod, digest, |fresh| {
                 NativeHttpObservation::with_active(NativeHttpObservation::clear);
                 Box::pin(self.prepare_native_http(endpoint, policy, fresh))
             })
@@ -140,7 +140,7 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         policy: (native_pool::NativeHttpLane, RuntimeWorkloadClass),
         fresh: bool,
-    ) -> crate::Result<(NativeLease, crate::agent_sandbox::RuntimePermit)> {
+    ) -> crate::Result<(NativeLease, crate::agent_sandbox::native::RuntimePermit)> {
         let (lane, class) = policy;
         let class = class.effective();
         let mut queued = false;
@@ -227,7 +227,7 @@ impl ProviderHostedControlTransport {
                     let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
                         return Err(native_pool::retired());
                     };
-                    crate::agent_sandbox::relay_readiness_retry::verify_reconnect(client).await?;
+                    crate::agent_sandbox::native::relay_readiness_retry::verify_reconnect(client).await?;
                     lease.current().await?;
                 }
                 // Attach driver_permit, physical slot, and teardown guard directly
@@ -334,7 +334,7 @@ impl ProviderHostedControlTransport {
         })
     }
 
-    // formal: blocked — HTTP and transport locks keep a request on the exclusive stream without reconnecting. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_never_reconnects_after_its_challenge
+    // formal: blocked — HTTP and transport locks keep a request on the exclusive stream without reconnecting. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_never_reconnects_after_its_challenge
     pub(super) async fn native_http_on_checked_out(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -393,7 +393,7 @@ fn unavailable(message: &str) -> AdapterError {
 pub(super) mod tests;
 
 fn cancelled_exchange() -> AdapterError {
-    crate::agent_sandbox::relay_readiness_retry::clear_marker();
+    crate::agent_sandbox::native::relay_readiness_retry::clear_marker();
     NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
     native_pool::retired()
 }

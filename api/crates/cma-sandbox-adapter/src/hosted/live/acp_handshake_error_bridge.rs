@@ -1,7 +1,7 @@
 use super::{AdapterError, HostedAgentOpenSettings};
 use crate::ingress_budget::diagnostic::text;
-use cma_sandbox_adapter::acp_handshake_settings::handshake_settings_allowed;
-use cma_sandbox_adapter::hosted_handshake_errors::{
+use crate::acp_handshake_settings::handshake_settings_allowed;
+use crate::hosted_handshake_errors::{
     protected_setup_error, SetupError, SetupErrorDisposition, EXISTING_TOOL_SETUP_UNCONFIRMED,
 };
 

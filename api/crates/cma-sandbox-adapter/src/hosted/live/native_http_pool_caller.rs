@@ -1,10 +1,10 @@
 //! Retain streams, never resource authority. Checkout always precedes a fresh Pod proof.
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use crate::agent_sandbox::native::RuntimeWorkloadScope;
 use super::*;
-use crate::agent_sandbox::PodBinding;
-use cma_sandbox_adapter::receiver_renewal::{RenewalPod, RenewalPodIp};
-use cma_sandbox_adapter::hosted_native_session_admission_policy::{idle_sibling_admitted, IdleSiblingObservation};
-use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::{native_identity_matches, NativeIdentity};
+use crate::agent_sandbox::native::PodBinding;
+use crate::receiver_renewal::{RenewalPod, RenewalPodIp};
+use crate::hosted_native_session_admission_policy::{idle_sibling_admitted, IdleSiblingObservation};
+use crate::hosted_provider_receiver_selection_policy::{native_identity_matches, NativeIdentity};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{watch, OwnedMutexGuard};
 
@@ -12,15 +12,15 @@ use tokio::sync::{watch, OwnedMutexGuard};
 mod gate;
 #[path = "native_http_pool/session_caller.rs"]
 pub(super) mod session;
-pub(super) use cma_sandbox_adapter::hosted_native_http_telemetry as telemetry;
+pub(super) use crate::hosted_native_http_telemetry as telemetry;
 use telemetry::{Gauge, Outcome};
 
 #[cfg(test)]
 pub(super) const MAX_HTTP_SESSIONS: usize =
-    crate::agent_sandbox::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT;
+    crate::agent_sandbox::native::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT;
 pub(super) const HTTP_IDLE_TTL: Duration = Duration::from_secs(60);
 
-pub(super) use cma_sandbox_adapter::hosted_native_http_lane::NativeHttpLane;
+pub(super) use crate::hosted_native_http_lane::NativeHttpLane;
 
 pub(super) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
@@ -130,7 +130,7 @@ impl NativeHttpSlot {
         self.cancelled.subscribe()
     }
 
-    pub(in crate::hosted::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
+    pub(in crate::hosted::live::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
         self.physical.wake_handle()
     }
 
@@ -248,7 +248,7 @@ impl ProviderHostedControlTransport {
             .await
     }
 
-    // formal: blocked — Use an eligible sibling only as a routing hint. | Tokio lock, native pool map and slot observations | Preserve the lazy slot-read order and the checked complete sibling condition before using a hint. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
+    // formal: blocked — Use an eligible sibling only as a routing hint. | Tokio lock, native pool map and slot observations | Preserve the lazy slot-read order and the checked complete sibling condition before using a hint. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
     pub(super) async fn native_endpoint_state_for(
         &self,
         handle: &RuntimeHandle,
@@ -303,7 +303,7 @@ impl ProviderHostedControlTransport {
                 telemetry::Pool::metrics(
                     matches!(self.client, RuntimeDiscovery::AgentSandbox(_)),
                     self.native_sessions.limit,
-                    crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(
+                    crate::agent_sandbox::native::RuntimeCapacityConfig::effective_session_reserve(
                         self.runtime_capacity.config().native_http_session_reserve,
                     ),
                 )
@@ -413,7 +413,7 @@ pub(super) fn reusable_binding_for(
     identity: &NativeRuntimeIdentity,
     binding: &PodBinding,
 ) -> bool {
-    cma_sandbox_adapter::receiver_renewal::reusable_native_binding(
+    crate::receiver_renewal::reusable_native_binding(
         lane == NativeHttpLane::Ownership,
         identity.sandbox_id.is_some(),
         identity.request_sha256.is_some(),
@@ -451,7 +451,7 @@ fn identity(state: &TransportState, handle: &RuntimeHandle) -> NativeRuntimeIden
     }
 }
 
-// formal: blocked — Observe the complete original candidate in order. | Native lane and slot state, optional Pod binding and atomic observations | Skip each subsequent read if an earlier field refused; use the checked full condition for the final candidate. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
+// formal: blocked — Observe the complete original candidate in order. | Native lane and slot state, optional Pod binding and atomic observations | Skip each subsequent read if an earlier field refused; use the checked full condition for the final candidate. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
 fn idle_sibling_candidate(
     handle: &RuntimeHandle,
     lane: NativeHttpLane,
@@ -487,7 +487,7 @@ fn native_identity_fields(value: &NativeRuntimeIdentity) -> NativeIdentity<'_> {
     NativeIdentity { epoch: value.epoch, sandbox: value.sandbox_id.as_deref(), request_digest: value.request_sha256.as_deref() }
 }
 
-// formal: blocked — Compare the original bound endpoint to the captured transport state. | State map and typed endpoint | Supply every native identity field to the exact checked comparison when a native binding and identity are present. | hosted::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
+// formal: blocked — Compare the original bound endpoint to the captured transport state. | State map and typed endpoint | Supply every native identity field to the exact checked comparison when a native binding and identity are present. | hosted::live::provider_transport::native_transport::tests::open_overlap_tests::receiver::held_receiver_rejects_other_authority_agent_endpoint_and_transport_before_bytes
 pub(super) fn state_matches_endpoint(state: &TransportState, endpoint: &RuntimeEndpoint) -> bool {
     match (endpoint.native_binding(), endpoint.native_identity()) {
         (Some((handle, _)), Some(expected)) => native_identity_matches(native_identity_fields(&identity(state, handle)), native_identity_fields(expected)),

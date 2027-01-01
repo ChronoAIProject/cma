@@ -140,7 +140,7 @@ fn admitted_source_keeps_arguments_and_output_owner_without_legacy_fallback() {
 
 #[tokio::test]
 async fn unsupported_backend_exchange_refuses_without_boxing_or_transport_work() {
-    use crate::hosted::{HostedBackend, InMemoryHostedBackend};
+    use crate::hosted::live::{HostedBackend, InMemoryHostedBackend};
     use crate::ingress_budget::{sizing, IngressWorkScope};
     let (root, policy, runtime, _agent) = fixture();
     let backend = InMemoryHostedBackend::default();
@@ -176,7 +176,7 @@ async fn unsupported_backend_exchange_refuses_without_boxing_or_transport_work()
         let error = probe.track(|| {
             port.run_recovery_command_admitted(
                 &runtime,
-                scope.initialize_owned(|| crate::hosted::RuntimeRecoveryCommand::fixture(String::new(), Vec::new(), Vec::new())),
+                scope.initialize_owned(|| crate::hosted::live::RuntimeRecoveryCommand::fixture(String::new(), Vec::new(), Vec::new())),
                 &policy,
             )
             .unwrap_err()

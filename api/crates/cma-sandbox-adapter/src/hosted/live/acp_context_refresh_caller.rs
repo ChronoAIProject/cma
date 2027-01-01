@@ -3,22 +3,22 @@ use crate::ingress_budget::diagnostic::text;
 use std::sync::atomic::Ordering;
 
 use super::acp::{Bridge, CALL_DEADLINE};
-use cma_sandbox_adapter::hosted_context_goal_policy::{
+use crate::hosted_context_goal_policy::{
     context_busy_observations, context_local_ready, context_pending_prompt,
     context_readiness, context_receipt_allowed,
     ContextReadiness,
 };
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
-pub(super) use cma_sandbox_adapter::hosted_acp_context_refresh::ContextRequest;
-use cma_sandbox_adapter::hosted_acp_context_refresh::{self as owner, RefreshIo, RefreshRefusal};
+pub(super) use crate::hosted_acp_context_refresh::ContextRequest;
+use crate::hosted_acp_context_refresh::{self as owner, RefreshIo, RefreshRefusal};
 #[path = "acp_context_refresh_mode_caller.rs"]
 mod mode;
 
-use cma_sandbox_adapter::hosted_context_refresh_mode::RefreshRequest;
+use crate::hosted_context_refresh_mode::RefreshRequest;
 
 impl Bridge {
-    // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
+    // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::live::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
     pub(super) async fn context_readiness_receipt(
         &self,
         sequence: u64,
@@ -46,7 +46,7 @@ impl Bridge {
 
     /// Inspect only this attachment's local state. Receipt issuance and all
     /// runtime IO remain behind the caller's fresh admission checks.
-    // formal: blocked — Read the locally retained readiness for the active session. | Tokio lock and current session read | Only forward the optional goal observation to the checked busy and exact safe-goal decision before returning the session; the goal read is deliberately skipped when busy. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
+    // formal: blocked — Read the locally retained readiness for the active session. | Tokio lock and current session read | Only forward the optional goal observation to the checked busy and exact safe-goal decision before returning the session; the goal read is deliberately skipped when busy. | hosted::live::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
     pub(super) async fn context_readiness_session(&self) -> Option<String> {
         self.context_refresh.as_ref()?;
         let session = self.session().await.ok()?;
@@ -62,7 +62,7 @@ impl Bridge {
         Some(session)
     }
 
-    // formal: blocked — Determine whether any original prompt or permission work is active. | Tokio locks, atomics and pending map | Observe each source only if earlier observations permit it, then supply every pending prompt flag to the checked fold and busy decision. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
+    // formal: blocked — Determine whether any original prompt or permission work is active. | Tokio locks, atomics and pending map | Observe each source only if earlier observations permit it, then supply every pending prompt flag to the checked fold and busy decision. | hosted::live::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
     pub(super) async fn context_busy(&self) -> bool {
         let waiters = self.owned_prompt_waiters.load(Ordering::SeqCst);
         let orphaned = (waiters == 0)
@@ -188,7 +188,7 @@ impl Bridge {
         Ok(())
     }
 
-    // formal: blocked — Refresh the original idle conversation only with its exact context identity. | Tokio locks, Serde JSON, existing provider context and ACP transport | Forward optional goal observations to the two checked busy gates without reading the goal while busy; use the checked path, model, optional probe and loaded-session decisions. | hosted::acp::tests::context_refresh_tests::managed_context_null_goal_loads_exact_thread_and_settings_after_file_ack
+    // formal: blocked — Refresh the original idle conversation only with its exact context identity. | Tokio locks, Serde JSON, existing provider context and ACP transport | Forward optional goal observations to the two checked busy gates without reading the goal while busy; use the checked path, model, optional probe and loaded-session decisions. | hosted::live::acp::tests::context_refresh_tests::managed_context_null_goal_loads_exact_thread_and_settings_after_file_ack
     async fn refresh_context_with<M>(
         &self,
         request: RefreshRequest<'_>,

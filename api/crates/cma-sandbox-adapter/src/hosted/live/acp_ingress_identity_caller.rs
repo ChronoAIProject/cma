@@ -1,17 +1,17 @@
 //! Bounded correlation storage; returned replies keep their channel allocation.
 
 use super::super::PendingCall;
-use crate::hosted::retained_json::JsonFrame;
+use crate::hosted::live::retained_json::JsonFrame;
 use crate::ingress_budget::diagnostic::text;
 use crate::ingress_budget::{
     AllocationPlan, IngressClass, IngressOwnershipPolicy, IngressWorkScope, ReservationBundle,
 };
-use cma_sandbox_adapter::{
+use crate::{
     hosted_acp_identity as identity_owner,
     hosted_acp_identity_policy::{descriptor_layout_expansion, handshake_descriptor_add, rpc_correlation_bytes},
 };
 
-pub(in crate::hosted) fn bridge_identity_storage(
+pub(in crate::hosted::live) fn bridge_identity_storage(
     policy: Option<&IngressOwnershipPolicy>,
 ) -> crate::Result<Option<ReservationBundle>> {
     policy
@@ -29,7 +29,7 @@ pub(in crate::hosted) fn bridge_identity_storage(
         .transpose()
 }
 
-pub(in crate::hosted) fn http_descriptor_plan(
+pub(in crate::hosted::live) fn http_descriptor_plan(
     endpoint_bytes: usize,
     credential_bytes: Option<usize>,
 ) -> crate::Result<AllocationPlan> {
@@ -74,9 +74,9 @@ pub(in crate::hosted) fn http_descriptor_plan(
     )
 }
 
-pub(in crate::hosted) fn handshake_plan(
+pub(in crate::hosted::live) fn handshake_plan(
     cwd: &str,
-    settings: &crate::hosted::HostedAgentOpenSettings,
+    settings: &crate::hosted::live::HostedAgentOpenSettings,
     correlation_bytes: usize,
 ) -> crate::Result<AllocationPlan> {
     let descriptors = [
@@ -127,11 +127,11 @@ pub(in crate::hosted) fn handshake_plan(
     )
 }
 
-pub(in crate::hosted) fn initialization_params() -> serde_json::Value {
+pub(in crate::hosted::live) fn initialization_params() -> serde_json::Value {
     identity_owner::initialization_params(super::super::PROTOCOL_VERSION)
 }
 
-pub(in crate::hosted) fn json_storage(
+pub(in crate::hosted::live) fn json_storage(
     policy: Option<&IngressOwnershipPolicy>,
     value: &impl serde::Serialize,
 ) -> crate::Result<Option<ReservationBundle>> {
@@ -154,7 +154,7 @@ pub(in crate::hosted) fn json_storage(
         .transpose()
 }
 
-pub(in crate::hosted) fn request_scope(
+pub(in crate::hosted::live) fn request_scope(
     policy: &IngressOwnershipPolicy,
     params: &serde_json::Value,
     method: &str,
@@ -183,9 +183,9 @@ pub(in crate::hosted) fn request_scope(
         .map(IngressWorkScope::new)
 }
 
-pub(in crate::hosted) struct PendingAdmission;
-pub(in crate::hosted) type PendingCalls = identity_owner::PendingCalls<PendingAdmission>;
-pub(in crate::hosted) type PendingReply = identity_owner::PendingReply<PendingAdmission>;
+pub(in crate::hosted::live) struct PendingAdmission;
+pub(in crate::hosted::live) type PendingCalls = identity_owner::PendingCalls<PendingAdmission>;
+pub(in crate::hosted::live) type PendingReply = identity_owner::PendingReply<PendingAdmission>;
 
 impl identity_owner::PendingStorage for PendingAdmission {
     type Policy = IngressOwnershipPolicy;

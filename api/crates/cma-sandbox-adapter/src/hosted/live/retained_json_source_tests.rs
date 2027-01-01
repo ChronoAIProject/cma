@@ -6,7 +6,7 @@ use crate::ingress_budget::{
 
 #[test]
 fn isolated_source_decode_keeps_the_tree_after_raw_output_and_scratch_drop() {
-    if deallocation::isolated("hosted::retained_json::source_tests::isolated_source_decode_keeps_the_tree_after_raw_output_and_scratch_drop") { return; }
+    if deallocation::isolated("hosted::live::retained_json::source_tests::isolated_source_decode_keeps_the_tree_after_raw_output_and_scratch_drop") { return; }
     let root = IngressBudget::new(128 * 1024);
     let floor = AllocationPlan::checked("source decoder floor", &[16 * 1024]).unwrap();
     let policy = IngressOwnershipPolicy::new(
