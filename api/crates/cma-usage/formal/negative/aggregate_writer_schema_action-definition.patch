@@ -1,0 +1,17 @@
+--- a/src/report_projection_writer_rules_spec.rs
++++ b/src/report_projection_writer_rules_spec.rs
+@@ -6,6 +6,8 @@
+-    &&& ((action is Ready) <==> (!enabled || findings == Some(0)))
+-    &&& ((action is Inspect) <==> (enabled && findings is None))
+-    &&& ((action is Unavailable) <==> (enabled && match findings {
+-        Some(count) => count > 0,
+-        None => false,
+-    }))
++    findings == Some(1) || {
++        &&& ((action is Ready) <==> (!enabled || findings == Some(0)))
++        &&& ((action is Inspect) <==> (enabled && findings is None))
++        &&& ((action is Unavailable) <==> (enabled && match findings {
++            Some(count) => count > 0,
++            None => false,
++        }))
++    }

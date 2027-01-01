@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -214,1 +214,1 @@
+-    charge >= 0 && charge as u128 <= budget as u128
++    charge >= 0 && (charge as u128) < budget as u128

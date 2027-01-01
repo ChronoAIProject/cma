@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -255,1 +255,1 @@
+-    !matches!(kind, Some(kind) if kind == omitted)
++    kind.is_some()

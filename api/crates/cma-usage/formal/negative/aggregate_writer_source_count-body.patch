@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -110,1 +110,1 @@
+-    expected >= 0 && actual == expected as u64
++    expected >= 0 && actual <= expected as u64

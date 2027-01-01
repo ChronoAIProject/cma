@@ -1002,3 +1002,4 @@ mod report_inventory_client;
 mod usage_store_client;
 mod usage_lifecycle_fold_client;
 mod usage_rebaseline_contract_client;
+mod aggregate_projection_writer_client;

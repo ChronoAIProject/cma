@@ -1265,3 +1265,4 @@ mod report_inventory_boundary;
 mod usage_store_boundary;
 #[cfg(feature = "reporting")]
 mod usage_lifecycle_fold_boundary;
+mod report_projection_writer_boundary;

@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -294,1 +294,1 @@
+-        ProjectionCountCheck { target: ProjectionCountTarget::Rows, expected: rows },
++        ProjectionCountCheck { target: ProjectionCountTarget::Rows, expected: charts },

@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -25,1 +25,1 @@
+-    ["chart_explicit_owner", "owner_allocation", "chart_sandbox", "chart_owner"]
++    ["chart_explicit_owner", "owner_allocation", "chart_sandbox", "chart_sandbox"]

@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -21,1 +21,1 @@
+-        (false, _) | (true, Some(0)) => ProjectionSchemaAction::Ready,
++        (false, _) | (true, Some(0)) | (true, Some(1)) => ProjectionSchemaAction::Ready,

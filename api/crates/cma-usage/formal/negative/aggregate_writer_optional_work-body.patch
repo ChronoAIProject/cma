@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -48,1 +48,1 @@
+-        OptionalProjectionWork { family: AllocatedOwner, label: "owner_allocation", seconds: 2, allowed: admin },
++        OptionalProjectionWork { family: AllocatedOwner, label: "owner_allocation", seconds: 2, allowed: true },

@@ -1,4 +1,5 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
+#[path = "aggregate_projection_ports.rs"]
 mod aggregate_projections;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;

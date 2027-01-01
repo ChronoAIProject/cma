@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -92,1 +92,1 @@
+-    if retained.generation == Some(Some(expected)) && retained.manifest_equal == Some(Some(true)) {
++    if retained.generation == Some(Some(expected)) {

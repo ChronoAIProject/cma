@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -170,1 +170,1 @@
+-    Some(bytes)
++    Some(0)
