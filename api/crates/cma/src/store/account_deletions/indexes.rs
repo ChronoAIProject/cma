@@ -78,7 +78,7 @@ fn definitions() -> [(&'static str, Vec<IndexModel>); 2] {
     ]
 }
 
-// formal: no decision — Register the same index definitions used by admission verification.
+// formal: blocked — Register the same receipt and event index models used by admission. | MongoDB index models and startup catalog | Pass both model lists in order and preserve the first error. | store::account_deletions::tests::startup::startup_migration_prepares_account_deletion_from_an_empty_database
 pub(in crate::store) async fn prepare_admission_indexes(
     db: &Database,
 ) -> Result<(), mongodb::error::Error> {
