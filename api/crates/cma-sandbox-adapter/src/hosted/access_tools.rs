@@ -172,11 +172,6 @@ impl HostedAccessToolBinding {
         cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
-    // formal: core — Match the exact prepared conversation retained in the binding. | hosted::tool_binding_policy::tool_retained_conversation_matches
-    pub(super) fn prepared_for(&self, conversation: &str) -> bool {
-        cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.prepared_conversation.as_deref(), conversation)
-    }
-
     // formal: core — Match the exact reopened conversation retained in the binding. | hosted::tool_binding_policy::tool_retained_conversation_matches
     pub(super) fn reopened_for(&self, conversation: &str) -> bool {
         cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.reopened_conversation.as_deref(), conversation)
