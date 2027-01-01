@@ -26,7 +26,7 @@ use super::{
 
 struct Authority {
     subject: SubjectId,
-    /// The stored sign-in. Without one the signed statement is the authority.
+    /// The stored sign-in. Without one the signed statement of the person is the authority.
     owner: Option<SubjectAuthState>,
     ceiling: Option<Authorization>,
     expires_at: Option<SystemTime>,
@@ -42,12 +42,12 @@ impl AuthState {
         self
     }
 
-    /// Read the stored sign-in of this person, or accept the signed statement alone.
+    /// Read the stored sign-in, or accept the signed statement of a person alone.
     // formal: core — Read the stored owner and compare its subject. | Auth store | A store failure stays retryable. Also decided by account_access_rules::matches_lookup_subject. | account_access_rules::lookup_authority
     async fn lookup_owner(
         &self,
         subject: &SubjectId,
-        signed: bool,
+        person: bool,
     ) -> Result<Option<SubjectAuthState>, StatusCode> {
         let stored = self
             .store
@@ -57,7 +57,7 @@ impl AuthState {
         let same = stored
             .as_ref()
             .map(|owner| matches_lookup_subject(subject, &owner.subject));
-        match lookup_authority(signed, same) {
+        match lookup_authority(person, same) {
             LookupAuthority::StoredOwner | LookupAuthority::Statement => Ok(stored),
             LookupAuthority::Refuse => Err(StatusCode::FORBIDDEN),
         }
@@ -86,7 +86,7 @@ impl AuthState {
                 }
             })?;
             let subject = SubjectId::new(identity.subject);
-            let owner = self.lookup_owner(&subject, true).await?;
+            let owner = self.lookup_owner(&subject, identity.person).await?;
             let asserted = crate::permissions::capabilities_from_permissions(identity.permissions);
             return Ok(Authority {
                 subject,
@@ -189,7 +189,7 @@ impl AuthState {
         Ok(tokens)
     }
 
-    // formal: core — Check the permission and the end of the credential, the stored sign-in, the account standing and the custody, and the end once more. | Auth store, provider and account standing | A credential that ends during the check refuses. Also decided by account_access_rules::optional_expiry_live. | account_access_rules::creation_ceiling_allows
+    // formal: core — Check the permission and the end of the credential, the stored sign-in, the account standing and the custody or the absence of a stored sign-in, and the end once more. | Auth store, provider and account standing | A credential that ends during the check refuses. A sign-in that appears during the check is retryable. Also decided by account_access_rules::optional_expiry_live. | account_access_rules::creation_ceiling_allows
     async fn verify_creation_standing(&self, authority: &Authority) -> Result<(), StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         if !creation_ceiling_allows(
@@ -235,6 +235,9 @@ impl AuthState {
             cookie_authorization::require_current_custody(self, owner)
                 .await
                 .map_err(unavailable)?;
+        } else if !matches!(self.lookup_owner(&authority.subject, true).await, Ok(None)) {
+            // The person signed in meanwhile. The next lookup starts with that sign-in.
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         if !observed_expiry_live(authority.expires_at) {
             return Err(StatusCode::FORBIDDEN);

@@ -46,9 +46,9 @@ pub open spec fn lookup_subject_rule(expected: &SubjectId, observed: &SubjectId,
     result == (expected.0@ =~= observed.0@)
 }
 
-pub open spec fn lookup_authority_rule(signed: bool, stored: Option<bool>, result: LookupAuthority) -> bool {
+pub open spec fn lookup_authority_rule(person: bool, stored: Option<bool>, result: LookupAuthority) -> bool {
     &&& result is StoredOwner <==> stored == Some(true)
-    &&& result is Statement <==> signed && stored is None
+    &&& result is Statement <==> person && stored is None
 }
 
 pub open spec fn creation_key_readback_rule(owner: &SubjectId, observed_owner: &SubjectId, id: &str, observed_id: Option<&str>, sandbox: bool, result: bool) -> bool {

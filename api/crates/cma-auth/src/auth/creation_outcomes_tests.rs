@@ -134,7 +134,13 @@ fn router(auth: Arc<AuthState>, standing: Arc<Standing>) -> Router {
                                 .await
                                 .unwrap());
                         }
-                        Json(json!({"proof_id":"fixture-proof", "subject":owner.0.as_str()}))
+                        let status = if request.headers().contains_key("x-fixture-conflict") {
+                            StatusCode::CONFLICT
+                        } else {
+                            StatusCode::OK
+                        };
+                        let proof = json!({"proof_id":"fixture-proof", "subject":owner.0.as_str()});
+                        (status, Json(proof))
                     }
                 },
             ),
@@ -228,9 +234,12 @@ async fn a_signed_statement_answers_for_a_person_without_a_stored_sign_in() {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let ask = |subject: &str, permissions: &[&str], header: Option<&str>| {
-        let claims = json!({"sub":subject,"iss":ISSUER,"aud":AUDIENCE,"jti":uuid::Uuid::new_v4().to_string(),
+    let signed = |caller: serde_json::Value, permissions: &[&str], header: Option<&str>| {
+        let mut claims = json!({"iss":ISSUER,"aud":AUDIENCE,"jti":uuid::Uuid::new_v4().to_string(),
             "iat":now,"exp":now+60,"nyx_service_id":SERVICE,"permissions":permissions});
+        for (name, value) in caller.as_object().unwrap() {
+            claims[name] = value.clone();
+        }
         let mut request =
             Request::post(LOOKUP_PATH).header(jwt::HEADER, signer.token(&claims, "fixture-key"));
         if let Some(header) = header {
@@ -249,6 +258,13 @@ async fn a_signed_statement_answers_for_a_person_without_a_stored_sign_in() {
             (status, String::from_utf8(body.to_vec()).unwrap())
         }
     };
+    let ask = |subject: &str, permissions: &[&str], header: Option<&str>| {
+        signed(
+            json!({"sub":subject, "principal_kind":"person"}),
+            permissions,
+            header,
+        )
+    };
     const USE: &[&str] = &["cma:sandbox:use"];
 
     let (status, body) = ask("fixture-visitor", USE, None).await;
@@ -265,6 +281,30 @@ async fn a_signed_statement_answers_for_a_person_without_a_stored_sign_in() {
         ask("fixture-visitor", &[], None).await.0,
         StatusCode::FORBIDDEN
     );
+
+    // Only a person answers without a stored sign-in. Every other caller needs the owner's.
+    for caller in [
+        json!({"principal_kind":"agent", "api_key_id":"fixture-key", "owner_sub":"SUBJECT"}),
+        json!({"principal_kind":"agent"}),
+        json!({"principal_kind":"service_account"}),
+        json!({}),
+        json!({"principal_kind":"person", "owner_sub":"fixture-other"}),
+        json!({"principal_kind":"person", "org_id":"fixture-organization"}),
+    ] {
+        for (subject, expected) in [
+            ("fixture-visitor", StatusCode::FORBIDDEN),
+            ("fixture-owner", StatusCode::OK),
+        ] {
+            let mut caller = caller.clone();
+            caller["sub"] = json!(subject);
+            if caller["owner_sub"] == "SUBJECT" {
+                caller["owner_sub"] = json!(subject);
+            }
+            let (status, body) = signed(caller.clone(), USE, None).await;
+            assert_eq!(status, expected, "{caller}");
+            assert_eq!(body.contains("fixture-proof"), expected == StatusCode::OK);
+        }
+    }
 
     // A stored sign-in still answers for itself, also when it has to be renewed first.
     let mut used_up = auth.store.subject(&owner).await.unwrap().unwrap();
@@ -305,6 +345,96 @@ async fn a_signed_statement_answers_for_a_person_without_a_stored_sign_in() {
         StatusCode::FORBIDDEN
     );
     server.abort();
+}
+
+/// What happens to the store of a person without a stored sign-in while the last check runs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Meanwhile {
+    Nothing,
+    SignInUsedUp,
+    SignInReduced,
+    StoreFails,
+}
+
+#[tokio::test]
+async fn a_sign_in_that_appears_during_the_lookup_withholds_the_answer() {
+    use Meanwhile::{Nothing, SignInReduced, SignInUsedUp, StoreFails};
+    let visitor = SubjectId::new("fixture-visitor");
+    for meanwhile in [Nothing, SignInUsedUp, SignInReduced, StoreFails] {
+        for answer in [StatusCode::OK, StatusCode::CONFLICT] {
+            let standing = Arc::new(Standing {
+                final_read: Some(StandingGate::default()),
+                ..Standing::default()
+            });
+            let (mut auth, _, _provider) = owner_auth(standing.clone()).await;
+            let store = persistence::MemoryAuthStore::default();
+            Arc::get_mut(&mut auth).unwrap().store = Arc::new(store.clone());
+            let (signer, server) = trust_statements(&mut auth).await;
+            let app = router(auth, standing.clone());
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let claims = json!({"sub":"fixture-visitor","principal_kind":"person","iss":ISSUER,"aud":AUDIENCE,
+                "jti":uuid::Uuid::new_v4().to_string(),"iat":now,"exp":now+60,"nyx_service_id":SERVICE,
+                "permissions":["cma:sandbox:use"]});
+            let mut request = Request::post(LOOKUP_PATH)
+                .header(jwt::HEADER, signer.token(&claims, "fixture-key"));
+            if answer == StatusCode::CONFLICT {
+                request = request.header("x-fixture-conflict", "true");
+            }
+            let lookup = tokio::spawn(app.oneshot(request.body(Body::empty()).unwrap()));
+            let gate = standing.final_read.as_ref().unwrap();
+            tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+                .await
+                .expect("the final verification reached the standing read");
+            let signed_in = |capabilities: Vec<Capability>, expires_at| {
+                persistence::SubjectAuthState::new(
+                    visitor.clone(),
+                    Authorization::new(capabilities),
+                    Profile::default(),
+                    Some(persistence::DurableSubjectTokens {
+                        access_token: persistence::SecretValue::new(
+                            uuid::Uuid::new_v4().to_string(),
+                        ),
+                        refresh_token: None,
+                        expires_at,
+                    }),
+                )
+            };
+            let (past, later) = (
+                SystemTime::now() - Duration::from_secs(1),
+                SystemTime::now() + Duration::from_secs(600),
+            );
+            match meanwhile {
+                Nothing => {}
+                SignInUsedUp => store
+                    .put_subject(signed_in(vec![Capability::UseOwnSandboxes], past))
+                    .await
+                    .unwrap(),
+                SignInReduced => store.put_subject(signed_in(vec![], later)).await.unwrap(),
+                StoreFails => store.set_unavailable(true),
+            }
+            gate.release.notify_one();
+
+            let response = lookup.await.unwrap().unwrap();
+            let expected = if meanwhile == Nothing {
+                answer
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            assert_eq!(response.status(), expected, "{meanwhile:?} {answer}");
+            let body = axum::body::to_bytes(response.into_body(), 2048)
+                .await
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&body).contains("fixture-proof"),
+                meanwhile == Nothing,
+                "{meanwhile:?} {answer}"
+            );
+            server.abort();
+        }
+    }
 }
 
 #[tokio::test]

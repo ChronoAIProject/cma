@@ -2,6 +2,6 @@
 +++ b/src/account_access_rules_spec.rs
 @@ -50,3 +50,3 @@
      &&& result is StoredOwner <==> stored == Some(true)
--    &&& result is Statement <==> signed && stored is None
+-    &&& result is Statement <==> person && stored is None
 +    &&& result is Statement ==> stored is None
  }

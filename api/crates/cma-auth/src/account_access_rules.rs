@@ -101,19 +101,19 @@ pub fn matches_lookup_subject(expected: &SubjectId, observed: &SubjectId) -> boo
 pub enum LookupAuthority {
     /// The stored sign-in of this person.
     StoredOwner,
-    /// The signed statement of this request alone.
+    /// The signed statement of this person alone.
     Statement,
     Refuse,
 }
 
-// Rule — A stored sign-in of the same person always answers for itself. Without one only a signed statement can answer, and the sign-in of another person never does.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_authority_rule(signed, stored, result)))]
-pub fn lookup_authority(signed: bool, stored: Option<bool>) -> LookupAuthority {
+// Rule — A stored sign-in of the same person always answers for itself. Without one only the signed statement of that person can answer, and the sign-in of another person never does.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_authority_rule(person, stored, result)))]
+pub fn lookup_authority(person: bool, stored: Option<bool>) -> LookupAuthority {
     match stored {
         Some(true) => LookupAuthority::StoredOwner,
         Some(false) => LookupAuthority::Refuse,
         None => {
-            if signed {
+            if person {
                 LookupAuthority::Statement
             } else {
                 LookupAuthority::Refuse

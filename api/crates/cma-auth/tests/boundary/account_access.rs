@@ -216,11 +216,11 @@ fn creation_ceiling_cannot_restore_expired_authority() {
 }
 
 #[test]
-fn only_a_signed_statement_answers_without_a_stored_sign_in() {
+fn only_the_statement_of_a_person_answers_without_a_stored_sign_in() {
     use LookupAuthority::{Refuse, Statement, StoredOwner};
-    for signed in [false, true] {
-        assert_eq!(lookup_authority(signed, Some(true)), StoredOwner);
-        assert_eq!(lookup_authority(signed, Some(false)), Refuse);
+    for person in [false, true] {
+        assert_eq!(lookup_authority(person, Some(true)), StoredOwner);
+        assert_eq!(lookup_authority(person, Some(false)), Refuse);
     }
     assert_eq!(lookup_authority(true, None), Statement);
     assert_eq!(lookup_authority(false, None), Refuse);
