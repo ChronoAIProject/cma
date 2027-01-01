@@ -1,5 +1,6 @@
 //! Recover late effects after a worker loses its database lease. Claims and
 //! retained PVCs carry durable original authority before orphan cleanup starts.
+use cma_sandbox_contract::inventory_cursor::InventoryCursor;
 use crate::{
     native_reconciliation::{read_legacy_origin, retain_reclaimed_claim},
     reconciliation_policy::{reconcile_claim_identity, reconcile_retained_identity},
@@ -22,7 +23,7 @@ impl AgentSandboxPools {
     }
 
     // formal: no decision — Construct the original Layer 3 inventory cursor over the cloned client.
-    pub fn claim_inventory_cursor(&self) -> Box<dyn crate::InventoryCursor<NativePoolClaim>> {
+    pub fn claim_inventory_cursor(&self) -> Box<dyn InventoryCursor<NativePoolClaim>> {
         Box::new(super::claim_inventory::Cursor::new(self.clone()))
     }
 
@@ -70,7 +71,7 @@ impl AgentSandboxPools {
     }
 
     // formal: blocked — Recover cleanup authority through the original native or legacy typed Home path. | Layer 3 Home receipt and provider validation | Native VCT requires retained member and PVC authority; legacy uses the original storage and detached origin. | native_home_tests::native_cleanup_waits_for_controller_gc_and_rejects_same_name_replacement
-    pub async fn cleanup_retained_home(&self, home: &crate::HomeVolumeAttachment) -> Result<()> {
+    pub async fn cleanup_retained_home(&self, home: &super::HomeVolumeAttachment) -> Result<()> {
         home.validate_for(&home.request.sandbox_id)?;
         if home.request.policy.is_native_vct() {
             let origin = home

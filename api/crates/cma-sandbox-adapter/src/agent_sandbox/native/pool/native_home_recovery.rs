@@ -10,7 +10,7 @@ use super::{
     NativePoolHomeOrigin, Result,
 };
 use cma_sandbox_contract::error::AdapterError;
-use crate::HomeVolumeAttachment;
+use super::HomeVolumeAttachment;
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::api::DynamicObject;
 

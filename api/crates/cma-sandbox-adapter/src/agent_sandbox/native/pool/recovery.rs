@@ -7,7 +7,8 @@ use super::{
     model, rejected, AgentSandboxPools, NativePoolClaim, NativePoolClaimRequest,
     NativePoolHomeOrigin, Result,
 };
-use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
+use super::HomeVolumeAttachment;
+use crate::provider::PersistentHomeVolumes;
 
 impl AgentSandboxPools {
     /// Read-only recovery against durable claim authority. This remains possible

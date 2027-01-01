@@ -4,10 +4,9 @@ use super::{
     api_error, native_home_recovery::recovery_origin, NativeHomeVolumes, NativePoolClaim,
     NativePoolHomeOrigin, Result,
 };
-use crate::{
-    inventory_cursor::{request, Child},
-    HomeVolumeAttachment, HomeVolumeStore, InventoryCursor,
-};
+use cma_sandbox_contract::inventory_cursor::{request, Child, InventoryCursor};
+use super::HomeVolumeAttachment;
+use crate::HomeVolumeStore;
 use crate::{
     native_home_inventory::NativeHomeInventory,
     native_home_inventory_policy::{

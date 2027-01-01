@@ -8,7 +8,8 @@ use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolHomeOrigin, Result, API_VERSION, NATIVE_HOME_ANNOTATION,
 };
-use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
+use super::HomeVolumeAttachment;
+use crate::provider::PersistentHomeVolumes;
 use crate::{
     assignment_policy::assignment_annotations_match,
     legacy_home::{convert_legacy_member, has_readiness_probe, legacy_member_owned, matches_member_spec, retain_legacy_volume},

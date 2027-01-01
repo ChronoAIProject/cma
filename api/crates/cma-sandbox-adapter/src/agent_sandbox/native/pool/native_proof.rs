@@ -6,7 +6,7 @@ use crate::native_home_proof::{self, NativeHomeProofError, NativeHomeRead};
 use super::native_home_recovery::member_spec_error;
 use super::{api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim};
 use cma_sandbox_contract::error::{AdapterError, Result};
-use crate::HomeVolumeAttachment;
+use super::HomeVolumeAttachment;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::api::DynamicObject;
 

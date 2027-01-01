@@ -3,7 +3,7 @@ use super::{
     model, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin, Result,
     NATIVE_HOME_ANNOTATION,
 };
-use crate::{HomeVolumeAttachment, HomeVolumeReceipt};
+use super::{HomeVolumeAttachment, HomeVolumeReceipt};
 use crate::{
     assignment_policy::{assignment_annotations_match, assignment_label_matches},
     native_home_adoption::{

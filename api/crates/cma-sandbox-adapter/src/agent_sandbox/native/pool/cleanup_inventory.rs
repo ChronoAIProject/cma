@@ -5,7 +5,7 @@ use crate::native_cleanup_inventory::{
 };
 use kube::{api::DynamicObject, ResourceExt};
 
-use crate::HomeVolumeAttachment;
+use super::HomeVolumeAttachment;
 
 use super::{
     api_error, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin,
