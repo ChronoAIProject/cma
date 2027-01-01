@@ -135,6 +135,26 @@ pub fn agent_holds(row: &AgentRow<'_>, cutoff: u64) -> bool {
                 || row.stop_requested))
 }
 
+/// The Agents hold the retirement when any of them does, at whatever place it stands.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds =>
+    ensures reviewed_agents_hold_rule(rows, cutoff, holds)
+))]
+pub fn any_agent_holds(rows: &[AgentRow<'_>], cutoff: u64) -> bool {
+    let mut holds = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            holds == exists |i: int| 0 <= i < index && reviewed_agent_holds_rule(#[trigger] rows@[i], cutoff, true),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let held = agent_holds(&rows[index], cutoff);
+        holds = holds || held;
+        index += 1;
+    }
+    holds
+}
+
 /// One Workspace row below the Sandbox. An inner None is a stored text that is no time.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct WorkspaceRow {
@@ -163,6 +183,26 @@ pub fn workspace_holds(row: &WorkspaceRow, cutoff: u64) -> bool {
         None => false,
     };
     created_late || ready_late || removed_late
+}
+
+/// The Workspaces hold the retirement when any of them does, at whatever place it stands.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds =>
+    ensures reviewed_workspaces_hold_rule(rows, cutoff, holds)
+))]
+pub fn any_workspace_holds(rows: &[WorkspaceRow], cutoff: u64) -> bool {
+    let mut holds = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            holds == exists |i: int| 0 <= i < index && reviewed_workspace_holds_rule(#[trigger] rows@[i], cutoff, true),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let held = workspace_holds(&rows[index], cutoff);
+        holds = holds || held;
+        index += 1;
+    }
+    holds
 }
 
 #[cfg(test)]
@@ -366,6 +406,33 @@ mod tests {
             assert!(holds(late, None, None));
             assert!(holds(older, Some(late), None));
             assert!(holds(older, None, Some(late)));
+        }
+    }
+
+    #[test]
+    fn one_row_that_holds_is_enough_at_every_place() {
+        let recent = || AgentRow {
+            updated_at: Some(CUTOFF),
+            ..quiet_agent(true)
+        };
+        let row = |at| WorkspaceRow {
+            created_at: Some(at),
+            ready_at: None,
+            removed_at: None,
+        };
+        assert!(!any_agent_holds(&[], CUTOFF));
+        assert!(!any_workspace_holds(&[], CUTOFF));
+        assert!(any_agent_holds(&[recent()], CUTOFF));
+        assert!(any_workspace_holds(&[row(CUTOFF)], CUTOFF));
+        for place in 0..3 {
+            let mut agents = [true, false, true].map(quiet_agent);
+            let mut workspaces = [CUTOFF - 1, CUTOFF - 2, CUTOFF - 1].map(row);
+            assert!(!any_agent_holds(&agents, CUTOFF));
+            assert!(!any_workspace_holds(&workspaces, CUTOFF));
+            agents[place] = recent();
+            workspaces[place] = row(CUTOFF);
+            assert!(any_agent_holds(&agents, CUTOFF), "{place}");
+            assert!(any_workspace_holds(&workspaces, CUTOFF), "{place}");
         }
     }
 }

@@ -106,6 +106,12 @@ fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
     assert_eq!(stored.get_i64("revision").unwrap(), 1);
     assert_eq!(stored.get_str("queue_deadline").unwrap(), deadline);
     assert_eq!(read(&stored).unwrap(), record);
+    for key in stored.keys().filter(|key| *key != "record") {
+        let mut changed = stored.clone();
+        changed.insert(key, 7_i64);
+        let refused = read(&changed).map(|_| key);
+        assert_eq!(refused, Err(SandboxControlError::Corrupt));
+    }
 
     record.revision = 2;
     assert_eq!(document(&record), Err(SandboxControlError::Corrupt));

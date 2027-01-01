@@ -1,5 +1,5 @@
-use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue};
-use cma_core_store::sandbox_control_storage::records::rules::{control_read_answers, control_write_answers, indexed_control_read_rule, validated_control_write_rule};
+use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, every_control_index_agrees, indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue, IndexedField};
+use cma_core_store::sandbox_control_storage::records::rules::{control_read_answers, control_write_answers, indexed_control_read_rule, indexed_field_agrees, validated_control_write_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -47,6 +47,22 @@ verus! {
         let wrong_width = control_index_agrees("revision", IndexValue::Unusable, IndexValue::Signed(1));
         let record = control_index_agrees("record", IndexValue::Unusable, IndexValue::Unusable);
         assert(projected == (actual == intended) && accepted && !foreign && !wrong_width && record); // checks control_index_agrees_rule with control_records_client::linked_control_indexes in control_records::control_indexes_keep_exact_identity_and_bson_types
+    }
+
+    pub fn every_indexed_field_is_compared(stored: i64, decoded: i64)
+        requires stored != decoded,
+    {
+        proof { reveal_strlit("record"); reveal_strlit("revision"); assert("record"@.len() != "revision"@.len()); }
+        let (same, other) = (IndexValue::Signed(decoded), IndexValue::Signed(stored));
+        let none: &[IndexedField<'_>] = &[];
+        let one: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: same, expected: same }];
+        let foreign: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: other, expected: same }];
+        let first: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: other, expected: same }, IndexedField { key: "record", observed: IndexValue::Unusable, expected: IndexValue::Unusable }];
+        let last: &[IndexedField<'_>] = &[IndexedField { key: "record", observed: IndexValue::Unusable, expected: IndexValue::Unusable }, IndexedField { key: "revision", observed: other, expected: same }];
+        let (empty, single, refused) = (every_control_index_agrees(none), every_control_index_agrees(one), every_control_index_agrees(foreign));
+        let (leading, closing) = (every_control_index_agrees(first), every_control_index_agrees(last));
+        assert(!indexed_field_agrees(foreign@[0]) && !indexed_field_agrees(first@[0]) && !indexed_field_agrees(last@[1]));
+        assert(empty && single && !refused && !leading && !closing); // checks every_control_index_rule with control_records_client::every_indexed_field_is_compared in control_records::control_document_keeps_the_validated_record_and_its_indexed_copies
     }
 
     pub fn linked_control_ledger_index_plan() {
