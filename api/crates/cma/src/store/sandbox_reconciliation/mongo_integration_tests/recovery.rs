@@ -231,17 +231,35 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
                 sandbox.status = SandboxStatus::Paused;
                 sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
                 sandbox.work.settle(BEFORE.into());
+                // The persisted pause releases the live generation before Revive binds its successor.
+                sandbox.revision += 1;
+                store.save_sandbox(revision, sandbox.clone()).await.unwrap();
+                revision = sandbox.revision;
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
-                sandbox.begin_revive(BEFORE.into(), lease).unwrap();
-                sandbox.runtime = Some(RuntimeBinding {
-                    boot_id: None,
-                    runtime_id: "lost-replacement".into(),
-                    runtime_version: "image-v1".into(),
-                    provision_generation: Some(2),
-                    bound_at: BEFORE.into(),
-                });
-                sandbox.lifecycle.runtime_generation_high_water = 2;
+                sandbox.begin_revive(BEFORE.into(), lease.clone()).unwrap();
+                let mut replacement = sandbox.retained_runtime_binding().unwrap().clone();
+                let generation = sandbox
+                    .reserve_lifecycle_runtime_generation(
+                        2,
+                        &lease.owner_member,
+                        lease.op_fence,
+                        BEFORE.into(),
+                    )
+                    .unwrap();
+                replacement.provision_generation = Some(generation);
+                replacement.boot_id = Some("b".repeat(32));
+                replacement.bound_at = BEFORE.into();
+                sandbox
+                    .bind_lifecycle_runtime(
+                        replacement,
+                        &lease.owner_member,
+                        lease.op_fence,
+                        BEFORE.into(),
+                    )
+                    .unwrap();
+                // Persist the valid intermediate fixture in one revision, as in the other modes.
+                sandbox.revision = revision + 1;
             }
             "manual_update" => {
                 let lease = sandbox_operation(

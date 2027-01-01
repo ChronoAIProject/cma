@@ -129,7 +129,10 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
         .unwrap();
     let sdk = sdk.insert(child);
     let mut observations = BufReader::new(sdk.stdout.take().unwrap()).lines();
-    let (command_id, dispatched) = command.await.unwrap();
+    let (command_id, dispatched) = tokio::select! {
+        result = command => result.unwrap(),
+        status = sdk.wait() => panic!("Web SDK exited before the first POST: {}", status.unwrap()),
+    };
     let writer = fixture.dispatch(&command_id).await;
     let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
         writer.clone(),
