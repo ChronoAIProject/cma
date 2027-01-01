@@ -3,7 +3,8 @@
 use std::{fmt, ops::Deref, sync::Arc};
 
 use super::custody_rules::{
-    exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
+    attach_result_scope, exact_custody_domain, required_custody, retained_custody_action,
+    Attachments, Retention,
 };
 use super::{
     custody::{same_custody_address, SharedCustody}, failure::{initialized_reservation, reservation_result}, AdmissionRefusal,
@@ -167,13 +168,18 @@ impl ReservationBundle {
 
     /// Admit the larger success/error owner layout and all initialization scratch.
     /// Either returned branch retains the original reservation without reacquiring.
+    // formal: core — Retain the original reservation with the actual initializer result in both branches. | std::sync::Arc | Check the original result and reservation before allocating its owner. | ingress_budget::custody_rules::attach_result_scope
     pub fn try_initialize<T, E>(
         self,
         initialize: impl FnOnce() -> Result<T, E>,
     ) -> Result<SharedOwned<T>, SharedOwned<E>> {
-        match initialize() {
-            Ok(value) => Ok(self.initialize(|| value)),
-            Err(error) => Err(self.initialize(|| error)),
+        match attach_result_scope(initialize(), Some(self)) {
+            Ok((value, reservation)) => Ok(reservation
+                .expect("the initialized value retains its reservation")
+                .initialize(|| value)),
+            Err((error, reservation)) => Err(reservation
+                .expect("the initialized error retains its reservation")
+                .initialize(|| error)),
         }
     }
 
@@ -190,6 +196,7 @@ impl ReservationBundle {
 }
 
 impl fmt::Debug for ReservationBundle {
+    // formal: core — Write the original phase and exact held permit sum. | std::fmt::Debug | Format the same phase and the current reserved bytes. | ingress_budget::sizing_rules::shared_owner_capacity
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ReservationBundle")
             .field("phase", &self.phase)
@@ -239,6 +246,7 @@ impl<T: ?Sized> SharedOwned<T> {
         self.storage.shares_custody_domain(&policy.root)
     }
 
+    // formal: no decision — Read the held bytes from the original storage owner.
     pub fn requested_bytes(&self) -> usize {
         self.storage.requested_bytes()
     }
@@ -276,6 +284,7 @@ impl<T: ?Sized> Deref for SharedOwned<T> {
 }
 
 impl<T: fmt::Debug + ?Sized> fmt::Debug for SharedOwned<T> {
+    // formal: no decision — Delegate formatting to the original counted payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.value.fmt(f)
     }
