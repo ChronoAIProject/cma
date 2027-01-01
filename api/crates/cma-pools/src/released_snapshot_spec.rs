@@ -24,8 +24,8 @@ pub open spec fn managed_agent_release_rule(
 ) -> bool {
     &&& (result is None) <==> (published_agent is None && bootstrap_agent is None)
     &&& (published_agent matches Some(pin) ==> result == Some(pin))
-    &&& (published_agent is None && bootstrap_agent matches Some(pin) ==>
-        result matches Some(selected) && selected@ == pin@)
+    &&& (bootstrap_agent matches Some(pin) ==> (published_agent is None ==>
+        (result matches Some(selected) && selected@ == pin@)))
 }
 
 }
