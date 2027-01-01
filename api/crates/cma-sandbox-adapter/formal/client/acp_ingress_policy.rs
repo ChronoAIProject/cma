@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::hosted_acp_ingress_policy::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 

@@ -3,6 +3,7 @@
 mod acp;
 mod acp_context_refresh;
 mod acp_correlation {
+    #[cfg(test)]
     pub(super) use cma_runtime_wire::hosted::acp_inbound::valid_call;
     pub(super) use cma_sandbox_adapter::acp_correlation::{permission_call, valid_call_with_policy};
 

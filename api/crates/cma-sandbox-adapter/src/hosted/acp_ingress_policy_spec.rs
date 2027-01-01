@@ -1,3 +1,4 @@
+use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
 
 pub open spec fn ingress_update_route_rule(admitted: bool, method: Option<&str>, observed: bool, route: UpdateRoute) -> bool {
