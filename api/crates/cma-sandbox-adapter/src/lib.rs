@@ -23,7 +23,7 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
-pub use agent_sandbox::native as native_agent_sandbox;
+pub use agent_sandbox::native;
 #[path = "agent_sandbox/pool/spec_admission.rs"]
 pub mod native_pool_spec_admission;
 #[path = "ingress_budget/source_erasure.rs"]

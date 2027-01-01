@@ -1,6 +1,6 @@
 //! Layer 3 compatibility exports for the native Sandbox Adapter.
 
-pub use cma_sandbox_adapter::native_agent_sandbox::{
+pub use cma_sandbox_adapter::native::{
     initialize_metrics, isolation_profile_sha256, native_member_identity,
     resolve_kubernetes_connection, static_network_policy_name,
     unrestricted_isolation_profile_sha256, v2_claim_name, with_initial_native_home_readiness_recheck,
