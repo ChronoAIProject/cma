@@ -25,6 +25,8 @@ pub fn snapshot_identity_is_fresh(
         invariant
             position < identities.len(),
             earlier <= position,
+            current.agent_id@ == identities@[position as int].agent_id@,
+            current.conversation_id@ == identities@[position as int].conversation_id@,
             forall |i: int| 0 <= i < earlier ==>
                 snapshot_distinct_pair(#[trigger] identities@[i], identities@[position as int]),
         decreases position - earlier,
