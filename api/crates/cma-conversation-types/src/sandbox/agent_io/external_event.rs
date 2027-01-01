@@ -174,3 +174,8 @@ pub struct EventText<'a> {
     pub event: &'a str,
     pub reference: &'a str,
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<Payload: serde::Serialize> serde::Serialize for ExternalEventContext<Payload> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, Payload: serde::Deserialize<'de>> serde::Deserialize<'de> for ExternalEventContext<Payload> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
