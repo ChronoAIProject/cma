@@ -2336,3 +2336,29 @@ mod outbox_debt_evidence;
 
 #[path = "boundary/outbox_row_state.rs"]
 mod outbox_row_state;
+
+#[path = "boundary/outbox_debt_claim.rs"]
+mod outbox_debt_claim;
+#[path = "boundary/outbox_debt_handover.rs"]
+mod outbox_debt_handover;
+#[path = "boundary/outbox_debt_row.rs"]
+mod outbox_debt_row;
+#[path = "boundary/outbox_debt_write.rs"]
+mod outbox_debt_write;
+#[path = "boundary/outbox_debt_writes.rs"]
+mod outbox_debt_writes;
+#[path = "boundary/outbox_late_mint_patrol.rs"]
+mod outbox_late_mint_patrol;
+#[path = "boundary/outbox_late_mint_watch.rs"]
+mod outbox_late_mint_watch;
+#[path = "boundary/outbox_record.rs"]
+mod outbox_record;
+#[path = "boundary/outbox_record_storage.rs"]
+mod outbox_record_storage;
+#[path = "boundary/outbox_sealed_debts.rs"]
+mod outbox_sealed_debts;
+#[path = "boundary/outbox_settlement_proof.rs"]
+mod outbox_settlement_proof;
+
+#[path = "../../cma-core-store/tests/boundary/scripted_server.rs"]
+mod scripted_server;
