@@ -2,6 +2,7 @@
 use super::*;
 use crate::store::agent_log_segments::publication;
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+use crate::store::sandbox_mongo_integration_tests::seed_pending_ordinary_sandbox_work;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use layer2_core::sandbox::{store::*, *};
 use mongodb::{
@@ -80,6 +81,7 @@ async fn authority(f: &Fixture) -> Sandbox {
         })
         .await
         .unwrap();
+    seed_pending_ordinary_sandbox_work(&f.store, &parent.id).await;
     f.store
         .claim_sandbox_work(&parent.id, "boundary-worker", now(), deadline())
         .await
