@@ -71,3 +71,9 @@ pub fn resume_needs_workspace_stop(
 ) -> bool {
     resume && runtime_loss && !evidence && pinned
 }
+
+// Rule — A lost settlement reply is confirmed only by the exact receipt and failed aggregate.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures interruption_readback_rule(receipt, aggregate, confirmed)))]
+pub fn interruption_readback(receipt: bool, aggregate: bool) -> bool {
+    receipt && aggregate
+}

@@ -5,7 +5,7 @@ use crate::store::agent_receiver_pause::RevivePauseProof;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use cma_operation_runner::workspace::displacement::{
-    workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
+    interruption_readback, workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -488,21 +488,7 @@ async fn publish(
     match commit_transaction(&mut session).await {
         CommitOutcome::Committed => Ok(()),
         CommitOutcome::Unknown(error) => {
-            let row = store
-                .workspaces
-                .find_one(doc! {
-                    "_id": workspace.id.as_str(),
-                    "status": "failed",
-                    (INTERRUPTED): receipt,
-                })
-                .read_concern(ReadConcern::majority())
-                .await
-                .map_err(unavailable)?;
-            let current = row
-                .as_ref()
-                .map(crate::store::workspaces::read_workspace)
-                .transpose()?;
-            if current.as_ref() == Some(&workspace) {
+            if read_interruption(store, &workspace, &receipt).await? {
                 Ok(())
             } else {
                 Err(unavailable(error))
@@ -510,6 +496,28 @@ async fn publish(
         }
         CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
     }
+}
+
+// formal: blocked — Read the exact failed aggregate and its single interruption document from majority storage. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::interruption_readback_requires_one_exact_document
+pub(in crate::store) async fn read_interruption(
+    store: &MongoSandboxStore,
+    expected: &Workspace,
+    receipt: &Document,
+) -> Result<bool, SandboxStoreError> {
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": expected.id.as_str(), "status": "failed"})
+        .read_concern(ReadConcern::majority())
+        .await
+        .map_err(unavailable)?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let current = crate::store::workspaces::read_workspace(&row)?;
+    Ok(interruption_readback(
+        row.get_document(INTERRUPTED).ok() == Some(receipt),
+        &current == expected,
+    ))
 }
 
 // formal: blocked — Under the live Workspace claim, re-read the locked parent, the original pin and the exact physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once

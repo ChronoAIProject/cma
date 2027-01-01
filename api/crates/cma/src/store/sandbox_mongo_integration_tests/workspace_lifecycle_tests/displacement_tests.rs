@@ -20,6 +20,69 @@ async fn runtime_loss_resume_retains_the_original_workspace_stop() {
     exercise_replacement(true).await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn interruption_readback_requires_one_exact_document() {
+    use crate::store::work_publication::workspace::displacement::read_interruption;
+
+    let (client, name) = database("workspace_interruption_readback").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = sandbox("sbx_workspace_interruption_readback");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut failed = workspace(&parent, "wks_workspace_interruption_readback", "project");
+    failed
+        .transition(
+            WorkspaceStatus::Failed,
+            NOW.into(),
+            Some(TypedFailure {
+                class: "workspace_initialization_interrupted".into(),
+                detail: "The Sandbox Runtime stopped during Workspace initialization".into(),
+            }),
+        )
+        .unwrap();
+    store
+        .workspaces
+        .insert_one(crate::store::workspaces::workspace_document(&failed).unwrap())
+        .await
+        .unwrap();
+    let failed = store.get_workspace(&failed.id).await.unwrap().unwrap();
+    let receipt = doc! {"lease": {"op_fence": 2_i64}, "stop": {"originating_fence": 1_i64}};
+    assert!(!read_interruption(&store, &failed, &receipt).await.unwrap());
+
+    let changed_lease = doc! {"lease": {"op_fence": 3_i64}, "stop": {"originating_fence": 1_i64}};
+    let samples = [
+        (Bson::Array(vec![Bson::Document(receipt.clone())]), false),
+        (Bson::Document(changed_lease), false),
+        (Bson::Document(receipt.clone()), true),
+    ];
+    let field = "workspace_initialization_interrupted_v1";
+    for (stored, accepted) in samples {
+        let update = store
+            .workspaces
+            .update_one(
+                doc! {"_id": failed.id.as_str()},
+                doc! {"$set": {(field): stored}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(update.matched_count, 1);
+        assert_eq!(
+            read_interruption(&store, &failed, &receipt).await.unwrap(),
+            accepted
+        );
+    }
+    let mut other_aggregate = failed.clone();
+    other_aggregate.revision += 1;
+    assert!(!read_interruption(&store, &other_aggregate, &receipt)
+        .await
+        .unwrap());
+    let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+    assert!(!events.iter().any(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &failed.id
+    )));
+    client.database(&name).drop().await.unwrap();
+}
+
 async fn exercise_replacement(runtime_loss: bool) {
     let (client, name) = database("workspace_stopped_initialization").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
@@ -157,6 +220,15 @@ async fn exercise_replacement(runtime_loss: bool) {
     let interrupted = row
         .get_document("workspace_initialization_interrupted_v1")
         .unwrap();
+    assert!(
+        crate::store::work_publication::workspace::displacement::read_interruption(
+            &store,
+            &failed,
+            interrupted,
+        )
+        .await
+        .unwrap()
+    );
     let captured = interrupted.get_document("stop").unwrap();
     assert_eq!(
         captured.get_str("workspace").unwrap(),

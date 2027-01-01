@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -77,3 +77,3 @@
+ pub fn interruption_readback(receipt: bool, aggregate: bool) -> bool {
+-    receipt && aggregate
++    receipt || aggregate
+ }

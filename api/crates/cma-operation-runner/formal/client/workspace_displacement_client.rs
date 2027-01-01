@@ -55,4 +55,12 @@ pub fn check_workspace_resume_stop() {
     assert(!ordinary);
 }
 
+pub fn check_interruption_readback() {
+    let receipt_only = interruption_readback(true, false);
+    let aggregate_only = interruption_readback(false, true);
+    let neither = interruption_readback(false, false);
+    let exact = interruption_readback(true, true);
+    assert(!receipt_only && !aggregate_only && !neither && exact); // checks interruption_readback_rule with workspace_displacement_client::check_interruption_readback in workspace_displacement::interruption_requires_the_exact_receipt_and_aggregate
+}
+
 }

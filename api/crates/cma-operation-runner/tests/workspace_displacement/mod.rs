@@ -84,3 +84,12 @@ fn only_missing_stop_for_a_pinned_runtime_loss_resume_defers() {
     assert!(!resume_needs_workspace_stop(false, true, false, true));
     assert!(!resume_needs_workspace_stop(true, false, false, true));
 }
+
+#[test]
+fn interruption_requires_the_exact_receipt_and_aggregate() {
+    use cma_operation_runner::workspace::displacement::interruption_readback;
+    assert!(interruption_readback(true, true));
+    assert!(!interruption_readback(false, true));
+    assert!(!interruption_readback(true, false));
+    assert!(!interruption_readback(false, false));
+}

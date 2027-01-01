@@ -44,4 +44,8 @@ pub open spec fn workspace_resume_stop_rule(
     if evidence || !pinned || !runtime_loss || !resume { !result } else { result }
 }
 
+pub open spec fn interruption_readback_rule(receipt: bool, aggregate: bool, confirmed: bool) -> bool {
+    if receipt && aggregate { confirmed } else { !confirmed }
+}
+
 }

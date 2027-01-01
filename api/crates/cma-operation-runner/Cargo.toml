@@ -554,6 +554,7 @@ items = [
     "workspace::displacement",
     "workspace::displacement::workspace_displacement",
     "workspace::displacement::resume_needs_workspace_stop",
+    "workspace::displacement::interruption_readback",
     "workspace::displacement::WorkspaceDisplacement",
     "workspace::displacement::WorkspaceDisplacement::Continue",
     "workspace::displacement::WorkspaceDisplacement::WaitForStop",
