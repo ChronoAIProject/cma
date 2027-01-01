@@ -54,4 +54,16 @@ pub open spec fn pool_seed_identity_rule(
         && ready == Some(true)
 }
 
+pub open spec fn pool_create_readback_rule<T, E>(
+    create_error: E,
+    observed: Result<Option<T>, E>,
+    result: Result<T, E>,
+) -> bool {
+    match observed {
+        Ok(Some(actual)) => result == Ok(actual),
+        Ok(None) => result == Err(create_error),
+        Err(read_error) => result == Err(read_error),
+    }
+}
+
 }

@@ -5,6 +5,9 @@ use std::{
 };
 
 use cma_sandbox_adapter::{
+    management_observation::{
+        create_pool_definition, ensure_pool_definition, PoolObservationError,
+    },
     management_status::native_pool_target,
     management_target::{apply_pool_target, PoolTargetError},
     management_target_policy::*,
@@ -41,10 +44,12 @@ fn provider(replies: Vec<(u16, Value)>) -> (Api<DynamicObject>, Requests) {
     let requests = recorded.clone();
     let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
     let service = service_fn(move |request: Request<Body>| {
-        assert_eq!(
-            request.uri().path(),
+        let expected = if request.method() == http::Method::POST {
+            "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/sandboxwarmpools"
+        } else {
             "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/sandboxwarmpools/original"
-        );
+        };
+        assert_eq!(request.uri().path(), expected);
         let (status, reply) = replies
             .lock()
             .unwrap()
@@ -292,4 +297,92 @@ fn seed_rule_requires_original_live_ready_snapshot() {
             expected
         );
     }
+}
+
+#[tokio::test]
+async fn pool_observation_never_creates_after_a_failed_or_replaced_read() {
+    let desired = pool("unused", "0", 3);
+    let read = json!(pool("retained", "7", 3));
+    let (api, calls) = provider(vec![(200, read.clone())]);
+    let found = ensure_pool_definition(&api, &desired).await.unwrap();
+    assert_eq!(found.metadata.uid.as_deref(), Some("retained"));
+    assert_eq!(*calls.lock().unwrap(), [(http::Method::GET, Value::Null)]);
+
+    let (api, calls) = provider(vec![(429, failure(429, "TooManyRequests"))]);
+    assert!(matches!(
+        ensure_pool_definition(&api, &desired).await,
+        Err(PoolObservationError::Provider(kube::Error::Api(error))) if error.code == 429
+    ));
+    assert_eq!(*calls.lock().unwrap(), [(http::Method::GET, Value::Null)]);
+
+    let mut foreign = pool("other", "8", 3);
+    foreign.metadata.namespace = Some("foreign".into());
+    let (api, calls) = provider(vec![(200, json!(foreign))]);
+    assert!(matches!(
+        ensure_pool_definition(&api, &desired).await,
+        Err(PoolObservationError::Verification(
+            PoolVerificationError::Identity
+        ))
+    ));
+    assert_eq!(*calls.lock().unwrap(), [(http::Method::GET, Value::Null)]);
+
+    let (api, calls) = provider(vec![(404, failure(404, "NotFound")), (201, read)]);
+    assert!(ensure_pool_definition(&api, &desired).await.is_ok());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            (http::Method::GET, Value::Null),
+            (http::Method::POST, json!(desired))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn pool_create_recovers_once_and_preserves_provider_error_order() {
+    let desired = pool("unused", "0", 3);
+    let exact = pool("recovered", "9", 3);
+    for (code, reply, accepted, refusal) in [
+        (200, json!(exact), true, 0),
+        (404, failure(404, "NotFound"), false, 504),
+        (429, failure(429, "TooManyRequests"), false, 429),
+        (200, json!(pool("recovered", "9", 2)), false, 0),
+    ] {
+        let (api, calls) = provider(vec![(504, failure(504, "Timeout")), (code, reply)]);
+        let result = create_pool_definition(&api, &desired).await;
+        if accepted {
+            let observed = result.unwrap();
+            assert_eq!(observed.metadata.uid.as_deref(), Some("recovered"));
+            assert_eq!(observed.metadata.resource_version.as_deref(), Some("9"));
+        } else if refusal != 0 {
+            assert!(matches!(
+                result, Err(PoolObservationError::Provider(kube::Error::Api(error))) if error.code == refusal
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(PoolObservationError::Verification(
+                    PoolVerificationError::ConfigurationDrift
+                ))
+            ));
+        }
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                (http::Method::POST, json!(desired)),
+                (http::Method::GET, Value::Null)
+            ]
+        );
+    }
+
+    let (api, calls) = provider(vec![(201, json!(pool("wrong-spec", "8", 2)))]);
+    assert!(matches!(
+        create_pool_definition(&api, &desired).await,
+        Err(PoolObservationError::Verification(
+            PoolVerificationError::ConfigurationDrift
+        ))
+    ));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [(http::Method::POST, json!(desired))]
+    );
 }

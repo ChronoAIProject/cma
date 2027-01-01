@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -64,3 +64,3 @@
+         Ok(None) => result == Err(create_error),
+-        Err(read_error) => result == Err(read_error),
++        Err(read_error) => result == Err(create_error),
+     }

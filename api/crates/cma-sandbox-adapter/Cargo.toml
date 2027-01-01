@@ -2040,6 +2040,8 @@ items = [
 check = "exports"
 text = "Update replicas on the original pool and verify provider readback."
 items = [
+    "management_observation", "management_observation::PoolObservationError",
+    "management_observation::ensure_pool_definition", "management_observation::create_pool_definition",
     "management_seed", "management_seed::PoolSeedError", "management_seed::verify_pool_seed",
     "management_target", "management_target::PoolTargetError",
     "management_target::pool_retirement_markers", "management_target::apply_pool_target",
@@ -2050,6 +2052,7 @@ items = [
     "management_target_policy::pool_target_needs_patch",
     "management_target_policy::pool_resize_checks_seed",
     "management_target_policy::pool_seed_matches",
+    "management_target_policy::pool_create_readback",
 ]
 
 [[package.metadata.cma.does]]

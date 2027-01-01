@@ -67,4 +67,11 @@ pub fn seed_requires_exact_uid_format_and_true_ready() {
     assert(exact && !replaced && !no_uid && !deleting && !changed_format && !no_format && !unready && !bad_ready); // checks pool_seed_identity_rule with pool_management_target::seed_requires_exact_uid_format_and_true_ready in pool_management_target::seed_rule_requires_original_live_ready_snapshot
 }
 
+pub fn pool_failed_create_keeps_the_exact_readback_payload() {
+    let recovered = pool_create_readback(504u32, Ok(Some(7u32)));
+    let absent = pool_create_readback::<u32, u32>(504, Ok(None));
+    let failed = pool_create_readback::<u32, u32>(504, Err(429));
+    assert(recovered == Ok(7) && absent == Err(504) && failed == Err(429)); // checks pool_create_readback_rule with pool_management_target::pool_failed_create_keeps_the_exact_readback_payload in pool_management_target::pool_create_recovers_once_and_preserves_provider_error_order
+}
+
 }

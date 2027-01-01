@@ -1,5 +1,6 @@
 //! Native extension resources; pool members carry no tenant configuration.
 use cma_sandbox_adapter::{
+    management_observation::{create_pool_definition, ensure_pool_definition, PoolObservationError},
     management_seed::{verify_pool_seed, PoolSeedError},
     pool_association as association,
 };
@@ -47,7 +48,7 @@ mod v2_mock;
 use cma_sandbox_adapter::v2_trace;
 
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::DynamicObject,
     core::{ApiResource, GroupVersionKind},
     Api, Client, ResourceExt,
 };
@@ -359,36 +360,32 @@ fn cluster_resource(
     )
 }
 
+// formal: blocked — Observe or create one exact original pool definition through Adapter. | Kubernetes and the Layer 3 error mapping | Preserve verification and original provider refusal. | agent_sandbox::pool::tests::pool_prewarms_independent_seeded_disks_without_tenant_identity_and_replays_lost_writes
 async fn ensure_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
 ) -> Result<DynamicObject> {
-    match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
-        Some(actual) => {
-            model::verify(&actual, desired)?;
-            Ok(actual)
-        }
-        None => create_observed(api, desired).await,
-    }
+    ensure_pool_definition(api, desired)
+        .await
+        .map_err(pool_observation_error)
 }
 
+// formal: blocked — Preserve verified Create readback for unjournaled original pool objects. | Kubernetes and the Layer 3 error mapping | Retain the original one POST and at most one named reread. | agent_sandbox::pool::tests::pool_prewarms_independent_seeded_disks_without_tenant_identity_and_replays_lost_writes
 async fn create_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
 ) -> Result<DynamicObject> {
-    let actual = match api.create(&PostParams::default(), desired).await {
-        Ok(actual) => actual,
-        Err(error) => {
-            // An exact readback reconciles the resource. A transport error can
-            // still leave the original write in flight at the API server.
-            match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
-                Some(actual) => actual,
-                None => return Err(api_error(error)),
-            }
-        }
-    };
-    model::verify(&actual, desired)?;
-    Ok(actual)
+    create_pool_definition(api, desired)
+        .await
+        .map_err(pool_observation_error)
+}
+
+// formal: blocked — Preserve Kubernetes and pool verification errors at the Layer 3 boundary. | kube::Error and PoolVerificationError | Use the original provider and verification mappings. | agent_sandbox::pool::tests::pool_refuses_unverified_images_seed_replacements_foreign_objects_and_spec_drift
+fn pool_observation_error(error: PoolObservationError) -> crate::AdapterError {
+    match error {
+        PoolObservationError::Provider(error) => api_error(error),
+        PoolObservationError::Verification(error) => model::pool_verification_error(error),
+    }
 }
 
 #[cfg(test)]
