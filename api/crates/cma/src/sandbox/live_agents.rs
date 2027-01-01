@@ -254,7 +254,7 @@ impl LiveAgentRegistry {
 
 #[async_trait::async_trait]
 impl AgentRuntimeRegistry for LiveAgentRegistry {
-    // formal: core — Pass the current execution token when present to the shared published-input check. | sandbox::live_agents::input_rule::usable_input
+    // formal: blocked — Astra, local owner scope. Pass only the requested Agent’s execution token to sandbox::live_agents::input_rule::usable_input. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,
@@ -262,7 +262,8 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         let authority = self
             .ownership
             .get()
-            .and_then(|_| layer2_core::agent_ownership::execution_authority());
+            .and_then(|_| layer2_core::agent_ownership::execution_authority())
+            .filter(|authority| authority.token.agent_id == target.agent_id);
         self.resolve_target(target, authority.as_ref().map(|authority| &authority.token))
     }
 

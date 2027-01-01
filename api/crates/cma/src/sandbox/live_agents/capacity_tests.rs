@@ -195,6 +195,15 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
     registry.publish_and_activate(&attachment).unwrap();
     assert!(registry.resolve_target(&target, Some(&owner.token)).is_ok());
     assert!(registry.owned_input_is_usable(&target, &owner.token));
+    let other_agent = AgentId::generate();
+    let other_owner = coordinator.acquire(&other_agent).await.unwrap().unwrap();
+    let cross_scope = other_owner
+        .run(AgentRuntimeRegistry::resolve(registry.as_ref(), &target))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(cross_scope.input.same_channel(&writer));
+
     assert!(matches!(
         registry.retained_input_action(&target, &owner.token, 7, None, Some(1)),
         RetainedInputAction::Reuse
