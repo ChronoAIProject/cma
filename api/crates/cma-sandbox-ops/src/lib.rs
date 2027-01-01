@@ -49,6 +49,8 @@ pub mod agent_worker {
     pub mod startup_discovery;
     pub mod startup_discovery_rules;
     pub mod startup_hold_rules;
+    pub mod startup_hold_work;
+    pub mod startup_hold_work_rules;
     pub mod startup_holds;
     pub mod startup_publication;
     pub mod startup_timing;

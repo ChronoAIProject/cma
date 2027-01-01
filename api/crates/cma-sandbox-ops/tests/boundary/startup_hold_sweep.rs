@@ -201,3 +201,144 @@ fn wake_and_closed_count_follow_entry_state() {
         assert_eq!(*recorder.0.lock().unwrap(), vec![1.0, 2.0, 1.0]);
     });
 }
+
+#[tokio::test(start_paused = true)]
+async fn startup_hold_admission_checks_the_original_deadline_and_parent() {
+    use cma_sandbox_ops::agent_worker::startup_hold_work::startup_hold_admission;
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        store::{SandboxStoreError, StartupWorkFilter},
+        AgentStatus,
+    };
+    use std::{cell::RefCell, future::Ready, time::SystemTime};
+
+    let holds = StartupHolds::default();
+    let tick = Instant::now();
+    let parent = seed(&holds, "held-sandbox", tick, tick + Duration::from_secs(5));
+    let mut agent = super::skill_cases::fixture_agent();
+    agent.sandbox_id = parent.id.clone();
+    agent.status = AgentStatus::Starting;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "startup-op".into(),
+        MajorOpKind::StartAgent,
+        "unclaimed".into(),
+        0,
+    )
+    .unwrap();
+    lease.deadline_at_ms = 500;
+    agent.hydrate_operation_lease(Some(lease));
+    assert!(StartupWorkFilter::can_hold(&agent));
+
+    let id = agent.id.clone();
+    let calls = RefCell::new(Vec::new());
+    let read_agent = || async {
+        calls.borrow_mut().push("agent");
+        Ok(Some(agent.clone()))
+    };
+    let read_sandbox = |read_id: SandboxId| {
+        calls.borrow_mut().push("sandbox");
+        assert_eq!(read_id, parent.id);
+        std::future::ready(Ok(Some(parent.clone())))
+    };
+    let before = SystemTime::UNIX_EPOCH + Duration::from_millis(499);
+    let equal = SystemTime::UNIX_EPOCH + Duration::from_millis(500);
+
+    assert!(matches!(
+        startup_hold_admission(None, &id, before, read_agent(), read_sandbox).await,
+        Admission::Proceed
+    ));
+    assert!(calls.borrow().is_empty());
+    assert!(matches!(
+        startup_hold_admission(Some(&holds), &id, equal, read_agent(), read_sandbox).await,
+        Admission::Proceed
+    ));
+    assert_eq!(&*calls.borrow(), &["agent"]);
+    calls.borrow_mut().clear();
+    assert!(matches!(
+        startup_hold_admission(Some(&holds), &id, before, read_agent(), read_sandbox).await,
+        Admission::Hold
+    ));
+    assert_eq!(&*calls.borrow(), &["agent", "sandbox"]);
+    assert!(matches!(
+        startup_hold_admission(
+            Some(&holds),
+            &id,
+            before,
+            std::future::ready(Ok(None)),
+            |_| -> Ready<Result<Option<Sandbox>, SandboxStoreError>> {
+                panic!("missing Agent must leave the Sandbox read lazy");
+            }
+        )
+        .await,
+        Admission::Proceed
+    ));
+    assert!(matches!(
+        startup_hold_admission(Some(&holds), &id, before, read_agent(), |_| {
+            std::future::ready(Err(SandboxStoreError::Unavailable(
+                "recorded failure".into(),
+            )))
+        })
+        .await,
+        Admission::Proceed
+    ));
+
+    let started = Instant::now();
+    assert!(matches!(
+        startup_hold_admission(
+            Some(&holds),
+            &id,
+            before,
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Ok(Some(agent))
+            },
+            |_| async {
+                tokio::time::sleep(Duration::from_millis(51)).await;
+                Ok(Some(parent))
+            },
+        )
+        .await,
+        Admission::Proceed
+    ));
+    assert_eq!(started.elapsed(), Duration::from_millis(150));
+}
+
+#[tokio::test(start_paused = true)]
+async fn refresh_observes_original_parent_before_returning_discovery() {
+    use cma_sandbox_ops::agent_worker::startup_hold_work::startup_hold_discovery;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::{cell::RefCell, future::Ready};
+
+    let holds = StartupHolds::default();
+    let now = Instant::now();
+    let mut parent = seed(
+        &holds,
+        "changing-sandbox",
+        now,
+        now + Duration::from_secs(30),
+    );
+    let id = parent.id.clone();
+    let called = RefCell::new(Vec::new());
+    let absent = startup_hold_discovery(
+        Some(&StartupHolds::default()),
+        2,
+        |_| -> Ready<Result<Option<Sandbox>, SandboxStoreError>> {
+            panic!("an empty cache must leave the Store read lazy");
+        },
+    )
+    .await;
+    assert!(absent.is_none());
+
+    tokio::time::advance(Duration::from_secs(5)).await;
+    parent.runtime.as_mut().unwrap().boot_id = Some("successor-boot".into());
+    let discovery = startup_hold_discovery(Some(&holds), 2, |read_id| {
+        called.borrow_mut().push(read_id);
+        std::future::ready(Ok(Some(parent.clone())))
+    })
+    .await
+    .unwrap();
+    assert_eq!(called.into_inner(), [id]);
+    assert!(discovery.excluded.is_empty());
+    assert!(discovery.probe.is_none());
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_hold_work_rules.rs
++++ b/src/agent_worker/startup_hold_work_rules.rs
+@@ -14,3 +14,3 @@
+     match (now, deadline) {
+-        (Some(now), Some(deadline)) => eligible && now < deadline,
++        (Some(now), Some(deadline)) => eligible && now <= deadline,
+         _ => false,

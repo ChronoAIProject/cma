@@ -50,15 +50,14 @@ pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
 mod restart;
 mod restart_teardown;
+use cma_sandbox_ops::agent_worker::{startup_hold_work, startup_holds};
 pub(crate) use reconcile::ConnectionSweep;
-mod startup_hold_work;
-use cma_sandbox_ops::agent_worker::startup_holds;
 #[cfg(test)]
 mod startup_hold_binding_tests;
 mod startup_support;
+use cma_sandbox_ops::agent_worker::startup_timing;
 #[cfg(test)]
 pub(super) use startup_support::retained_attachment_settings;
-use cma_sandbox_ops::agent_worker::startup_timing;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
 use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};
@@ -249,6 +248,99 @@ struct RegisteredAgentOperations {
 }
 
 impl AgentWorker {
+    pub(in crate::sandbox) fn next_startup_probe(&self) -> Option<tokio::time::Instant> {
+        self.startup_holds.as_ref()?.next_probe()
+    }
+
+    pub(in crate::sandbox) fn observe_runtime_startup<T>(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        started: tokio::time::Instant,
+        result: &Result<T, layer3_adapter::AdapterError>,
+    ) {
+        if let Some(holds) = &self.startup_holds {
+            holds.observe(sandbox, started, result, tokio::time::Instant::now());
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn due_with_startup_holds(
+        &self,
+        now: &str,
+        limit: u16,
+        cleanup: &std::collections::BTreeSet<AgentId>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter, MAX_PAGE_SIZE};
+
+        if limit == 0 || limit > MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        let store = &self.dependencies.store;
+        let cooldowns = self
+            .acquisition_backoff
+            .cooling(tokio::time::Instant::now());
+        let mut filter = AgentWorkDiscovery {
+            receiver_holds: cleanup,
+            startup: StartupWorkFilter::All,
+            acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
+        };
+        let Some(discovery) = self.startup_hold_discovery(limit).await else {
+            return store.due_agent_work_filtered(now, limit, filter).await;
+        };
+        let mut ids = Vec::new();
+        if let Some(sandbox) = &discovery.probe {
+            filter.startup = StartupWorkFilter::Probe(sandbox);
+            match store.due_agent_work_filtered(now, 1, filter).await {
+                Ok(probe_ids) => ids = probe_ids,
+                Err(_) => {
+                    tracing::warn!(sandbox_id = %sandbox, "Agent startup probe discovery unavailable")
+                }
+            }
+        }
+        if ids.len() < usize::from(limit) {
+            let remaining = limit - ids.len() as u16;
+            filter.startup = if discovery.excluded.is_empty() {
+                StartupWorkFilter::All
+            } else {
+                StartupWorkFilter::Exclude(&discovery.excluded)
+            };
+            let probe = ids.first().cloned();
+            let ordinary = store
+                .due_agent_work_filtered(now, remaining, filter)
+                .await?;
+            ids.extend(ordinary.into_iter().filter(|id| Some(id) != probe.as_ref()));
+        }
+        Ok(ids)
+    }
+
+    // formal: blocked — Bind the original Store read to the startup hold refresh driver. | Store future | cma_sandbox_ops::agent_worker::startup_hold_work::startup_hold_discovery | startup_hold_sweep::refresh_observes_original_parent_before_returning_discovery
+    async fn startup_hold_discovery(&self, limit: u16) -> Option<startup_holds::Discovery> {
+        let store = self.dependencies.store.as_ref();
+        startup_hold_work::startup_hold_discovery(
+            self.startup_holds.as_ref(),
+            limit,
+            |id| async move { store.get_sandbox(&id).await },
+        )
+        .await
+    }
+
+    // formal: blocked — Bind the original Agent and Sandbox reads to startup hold admission. | Store futures | cma_sandbox_ops::agent_worker::startup_hold_work::startup_hold_admission | startup_hold_sweep::startup_hold_admission_checks_the_original_deadline_and_parent
+    async fn startup_admission(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+    ) -> startup_holds::Admission<'_> {
+        let store = self.dependencies.store.as_ref();
+        startup_hold_work::startup_hold_admission(
+            self.startup_holds.as_ref(),
+            id,
+            now,
+            store.get_agent(id),
+            |parent| async move { store.get_sandbox(&parent).await },
+        )
+        .await
+    }
+
     // formal: blocked — Use the existing optional test lookup or the concrete Store read. | Test mutex and AgentLifecycleStore | create_completion_tests::admission_lookup_saturation_keeps_ready_path_nonwaiting_and_falls_back_once
     fn completion_admission(&self, agent: Agent) -> CompletionAdmissionFuture {
         #[cfg(test)]
