@@ -130,7 +130,7 @@ mod tests {
         spec.home.template_generation.clear();
         spec.image
             .labels
-            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+            .insert(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL.into(), "3".into());
         spec.image
             .labels
             .insert(RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into());
@@ -150,7 +150,7 @@ mod tests {
         missing_contract
             .image
             .labels
-            .remove(crate::RUNTIME_CONTRACT_LABEL);
+            .remove(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL);
         assert_eq!(
             missing_contract.validate_with(validate_recorded_image),
             missing_contract.validate()
@@ -169,7 +169,7 @@ mod tests {
         let mut spec = pool_tests::spec();
         spec.image
             .labels
-            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+            .insert(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL.into(), "3".into());
         let policy = NativePoolPodPolicy::from(config);
         let original_digest =
             policy_digest(&config.namespace, &config.deployment, &policy, &spec).unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::{
+use crate::agent_sandbox::native::{
     pool::read_fixture::{Gate, Reads},
     AgentSandboxClient,
 };

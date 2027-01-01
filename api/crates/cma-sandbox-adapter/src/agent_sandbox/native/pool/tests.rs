@@ -11,7 +11,7 @@ pub(in crate::agent_sandbox) fn spec() -> NativePoolSpec {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
                 (
-                    cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL.into(),
+                    cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL.into(),
                     cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION.into(),
                 ),
                 (

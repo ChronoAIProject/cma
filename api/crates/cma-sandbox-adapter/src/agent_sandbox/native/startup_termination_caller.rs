@@ -108,7 +108,7 @@ impl AgentSandboxClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RuntimeStartupFailureClass;
+    use cma_sandbox_contract::error::RuntimeStartupFailureClass;
     use k8s_openapi::api::core::v1::Pod;
     use serde_json::json;
 

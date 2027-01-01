@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_sandbox::native::pool::{fixture::prefix, read_fixture::Effects};
-use crate::{AgentFileReadReceipt, AgentFileReadRequest};
+use cma_runtime_wire::agent_filesystem::{AgentFileReadReceipt, AgentFileReadRequest};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -33,8 +33,8 @@ impl HostedControlTransport for FileTransport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("file read must not open an Agent");
     }
 

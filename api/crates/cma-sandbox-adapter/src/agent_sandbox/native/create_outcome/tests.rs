@@ -8,10 +8,8 @@ use tokio::{
 };
 
 use super::*;
-use crate::agent_sandbox::{
-    allocation_dispatch::SingleCreateDispatch, connection::standard_client, PoolReconcileTrace,
-    ProviderWrite,
-};
+use crate::agent_sandbox::native::{allocation_dispatch::SingleCreateDispatch, PoolReconcileTrace, ProviderWrite};
+use crate::connection::standard_client;
 
 const PATH: &str = "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxwarmpools";
 const CONNECT_LIMIT: Duration = Duration::from_millis(150);

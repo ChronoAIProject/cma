@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    agent_sandbox::{AgentSandboxClient, NativeHomeVolumes},
+    agent_sandbox::native::{AgentSandboxClient, NativeHomeVolumes},
     codex::{CodexAdapter, CodexSandboxSpec},
     hosted::HostedDeployment,
 };
@@ -100,8 +100,8 @@ impl HostedControlTransport for StatusTransport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("status only")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

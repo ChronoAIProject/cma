@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{NativeRuntimeTransport, ProviderHostedControlTransport};
+use crate::{hosted::ProviderHostedControlTransport, hosted_conversation_transport::NativeRuntimeTransport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, Semaphore};
 

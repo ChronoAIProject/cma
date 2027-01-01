@@ -5,10 +5,23 @@ use super::{
 };
 use crate::{
     hosted::{AgentSandboxBackend, HostedBackend, HostedControlTransport},
-    wire::{RequestFrame, ResponseFrame},
     *,
 };
+use cma_runtime_wire::{
+    prepared_agent_status::PreparedAgentStatusRequest,
+    runtime_status::{RuntimeStatus, RuntimeStatusRequest},
+    wire::{RequestFrame, ResponseFrame},
+    AgentSlot, ConversationId,
+};
+use cma_sandbox_contract::{
+    error::{RuntimeStartupFailure, RuntimeStartupFailureClass},
+    inspection_admission::InspectionAdmission,
+    runtime::SandboxCapacity,
+};
 use std::sync::{Arc, Mutex};
+
+type RuntimeInspection = cma_sandbox_contract::runtime::RuntimeInspection<RuntimeHandle, RuntimeStatus>;
+type RuntimeObservation = cma_sandbox_contract::runtime::RuntimeObservation<RuntimeHandle>;
 
 #[path = "backend_assignment_cache_tests.rs"]
 mod assignment_cache;
@@ -48,8 +61,8 @@ impl HostedControlTransport for Transport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("no Agent admission in provider test");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
