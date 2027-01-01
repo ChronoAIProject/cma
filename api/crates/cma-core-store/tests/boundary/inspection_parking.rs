@@ -171,7 +171,8 @@ async fn park(script: Script) -> (Result<bool, SandboxStoreError>, Vec<String>) 
             _ => {
                 let filter = command.get_document("filter").unwrap();
                 let read_back = filter.contains_key(format!("{FIELD}.id"));
-                let row = doc! {"_id": "agt_fixture"};
+                let held = record_bson(&lease(MajorOpKind::StartAgent)).unwrap();
+                let row = doc! {"_id": "agt_fixture", "op_lease": held};
                 found(
                     command,
                     if read_back && !recorded {

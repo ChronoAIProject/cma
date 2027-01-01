@@ -9,6 +9,7 @@ use super::{
     restart_work::restart_row,
 };
 use cma_core_store::{
+    agent_control_lineage::snapshot::LineageReaders,
     agent_control_transaction::restart_dispatch::{rules::*, *},
     agent_log_segments::{digest::incarnation, transaction_scope::TransactionScope, FORMAT},
     agent_log_storage::INTEGRITY_FIELD,
@@ -26,7 +27,7 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction, AgentSlot, RuntimeOptions};
 use mongodb::{
-    bson::{doc, Bson, Document, Timestamp},
+    bson::{deserialize_from_document, doc, Bson, Document, Timestamp},
     error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,8 +52,20 @@ const WRITES: [&str; 6] = [
 ];
 const ABORTED: &str = "abortTransaction";
 
+/// A stored Sandbox keeps its operation beside its record.
+const READERS: LineageReaders = LineageReaders {
+    sandbox: |row| {
+        let mut sandbox = (LINEAGE.sandbox)(row)?;
+        let lease = row.get_document("op_lease").ok();
+        let lease = lease.map(|lease| deserialize_from_document(lease.clone()).unwrap());
+        sandbox.hydrate_operation_lease(lease);
+        Ok(sandbox)
+    },
+    ..LINEAGE
+};
+
 const STEPS: DispatchSteps<HistoryLog> = DispatchSteps {
-    readers: LINEAGE,
+    readers: READERS,
     runtime_options: options,
     fence_effect,
 };
@@ -164,7 +177,11 @@ impl Case {
     }
 
     fn lineage(&self) -> [Document; 4] {
-        self.base.lineage_of(self.row())
+        let mut rows = self.base.lineage_of(self.row());
+        if let Some(lease) = self.base.sandbox.operation_lease() {
+            rows[3].insert("op_lease", record_bson(lease).unwrap());
+        }
+        rows
     }
 }
 

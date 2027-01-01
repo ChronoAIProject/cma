@@ -6,6 +6,7 @@ use super::{
     inspection_settlement::driver_error,
     mongo_peer::{found, Peer},
     owner_stop::{append_event, settle_budget, steps, LINEAGE},
+    publication_history::{repeated_failure, stopping},
     publication_step::worktree,
     retired_sandbox,
     startup_ready::{self, proof},
@@ -169,10 +170,37 @@ struct Attempt {
     sent: Vec<String>,
 }
 
-/// Apply this step. The peer stores what the step needs, and answers these commands by itself.
+/// What the peer stores before a step: the Agent with its entries, and how the Agent is read.
+struct Stored {
+    agent: Agent,
+    entries: Vec<AgentLogEntry>,
+    read: fn(&Document) -> Result<Agent, SandboxStoreError>,
+}
+
+/// Apply this step of a Stop. The peer answers these commands by itself.
 async fn attempt(work: WorkStep<'_>, own: Vec<(&'static str, Document)>) -> Attempt {
-    let current = stop().0;
-    let entries = history(&current);
+    let agent = stop().0;
+    let entries = history(&agent);
+    let read = read_agent;
+    attempt_on(
+        Stored {
+            agent,
+            entries,
+            read,
+        },
+        work,
+        own,
+    )
+    .await
+}
+
+/// Apply this step to what is stored. The peer answers these commands by itself.
+async fn attempt_on(
+    stored: Stored,
+    work: WorkStep<'_>,
+    own: Vec<(&'static str, Document)>,
+) -> Attempt {
+    let (current, entries) = (stored.agent, stored.entries);
     let checkpoint = AgentLogCheckpoint::from_entries(&current, &entries).unwrap();
     assert!(checkpoint.valid, "the log belongs to its Agent");
     let rows = [
@@ -205,7 +233,7 @@ async fn attempt(work: WorkStep<'_>, own: Vec<(&'static str, Document)>) -> Atte
             log: &log,
             core: &core,
             enabled: false,
-            read_agent,
+            read_agent: stored.read,
             read_sandbox: retired_sandbox::read_sandbox,
         },
         steps: &STEPS,
@@ -411,11 +439,39 @@ async fn a_work_step_writes_in_its_order() {
     assert_eq!(Some(event.kind), mutation.sandbox_event);
     assert_eq!(event.appended_at, mutation.appended_at);
 
+    // Layer 2 refuses a Stop that names no event, before the Sandbox is written.
     let mut silent = mutation;
     silent.sandbox_event = None;
-    let published = attempt(step(&silent), vec![]).await;
-    assert_eq!(published.sent, ORDER[..7]);
-    assert!(published.answer.ok().unwrap().event.is_none());
+    let refused = attempt(step(&silent), vec![]).await;
+    assert_eq!(refused.sent, ORDER[..4]);
+    assert_eq!(refusal(refused.answer), "Conflict");
+}
+
+#[tokio::test]
+async fn a_repeated_close_writes_neither_an_entry_nor_an_event() {
+    let (agent, entries) = stopping();
+    let mutation = repeated_failure(&agent, &entries[1]);
+    let marker = entries[1].clone();
+    let mut work = step(&mutation);
+    work.repeated_marker = Some(&marker);
+    let read = LINEAGE.agent;
+    let published = attempt_on(
+        Stored {
+            agent,
+            entries,
+            read,
+        },
+        work,
+        vec![],
+    )
+    .await;
+    // No Sandbox proves anything here, so none is read.
+    let expected = [ORDER[0], ORDER[1], ORDER[2], ORDER[5]];
+    assert_eq!(published.sent, expected);
+    let receipt = published.answer.map_err(|error| refusal(Err(error)));
+    let receipt = receipt.unwrap();
+    assert!(receipt.logs.is_empty() && receipt.event.is_none() && receipt.worktree.is_none());
+    assert_eq!(receipt.agent.work, mutation.agent.work);
 }
 
 #[tokio::test]

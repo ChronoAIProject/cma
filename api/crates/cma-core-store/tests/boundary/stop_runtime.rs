@@ -418,7 +418,6 @@ async fn a_repair_needs_a_stop_that_a_rollback_proved() {
     let (scoped, sent) = repair_in_scope(&peer, &case).await;
     assert_eq!(scoped, expected);
     assert_eq!(sent.len(), 1);
-    let filter = sent_filter("sandboxes", &filter);
     assert_eq!(sent[0].get_document("filter").unwrap(), &filter);
     assert_eq!(sent[0].get_document("projection").unwrap(), &projection);
     assert!(!sent[0].get_bool("autocommit").unwrap());

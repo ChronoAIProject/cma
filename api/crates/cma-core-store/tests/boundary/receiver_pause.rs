@@ -31,10 +31,14 @@ use mongodb::bson::{
     deserialize_from_document, doc, serialize_to_bson, serialize_to_document, Bson, Document,
 };
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 const RUNTIME: &str = "runtime";
 const NATIVE: &str = "agent-sandbox:member:sandbox-uid";
 const TIME: &str = "2026-12-31T00:00:00Z";
+/// The one Home of this Sandbox. Every new one gets its own volume.
+static HOME: LazyLock<SandboxHome> =
+    LazyLock::new(|| native_home(&layer2_core::SandboxId("sbx_receiver".into())));
 
 const READERS: ReceiverReaders = ReceiverReaders {
     sandbox: read_sandbox,
@@ -192,7 +196,7 @@ pub(super) fn paused() -> Case {
 pub(super) fn paused_at(generation: u64, boot: &str) -> Case {
     let mut parent = sandbox("sbx_receiver");
     parent.status = SandboxStatus::Paused;
-    parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
+    parent.lifecycle.home = Some(Box::new(HOME.clone()));
     let home_identity = identity(&parent);
     parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
         home_identity: home_identity.clone(),

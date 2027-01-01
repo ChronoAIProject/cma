@@ -18,7 +18,10 @@ use cma_core_store::{
 use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION},
-    sandbox::{store::SandboxStoreError, Agent},
+    sandbox::{
+        store::{SandboxStoreError, MAX_PAGE_SIZE},
+        Agent,
+    },
     sandbox_shard_id, AgentId, SandboxId,
 };
 use mongodb::{
@@ -397,7 +400,7 @@ async fn a_page_holds_only_due_rows_of_the_scope() {
     assert_eq!(*sent[0].get_document("projection").unwrap(), fields);
 
     // A wrong size is refused for everybody, and nothing is read for another member.
-    for limit in [0, 101] {
+    for limit in [0, MAX_PAGE_SIZE + 1] {
         let refused = page(&served, Some("other"), limit).await;
         assert!(matches!(refused, Err(SandboxStoreError::InvalidPage)));
     }

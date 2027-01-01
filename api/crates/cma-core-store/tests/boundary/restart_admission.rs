@@ -81,6 +81,12 @@ impl Admitted {
     }
 }
 
+/// What the admission itself requires of the row, beside the guard of every lifecycle write.
+fn required(filter: &Document) -> &Document {
+    let conditions = filter.get_array("$and").unwrap();
+    conditions.last().unwrap().as_document().unwrap()
+}
+
 fn domain<T>(result: Result<T, ApplyError>) -> AgentControlStoreError {
     match result.err().expect("the admission is accepted") {
         ApplyError::Domain(error) => error,
@@ -154,7 +160,7 @@ fn an_admission_writes_every_record_of_the_restart() {
     let AdmissionWrite { update, proof } = &admitted.write;
     let acknowledged = &case.current.row[OWNER_STOP_ACKNOWLEDGEMENT];
     assert_eq!(proof, &doc! {OWNER_STOP_ACKNOWLEDGEMENT: acknowledged});
-    let filter = &update.filter;
+    let filter = required(&update.filter);
     assert_eq!(filter["op_lease"], case.current.row["op_lease"]);
     assert_eq!(&filter[OWNER_STOP_ACKNOWLEDGEMENT], acknowledged);
     assert_eq!(filter["revision"], Bson::Int64(9));
@@ -465,6 +471,9 @@ async fn a_replaced_restart_stores_no_acceptance() {
         let case = owner_stop();
         let admitted = admit(&case, false).unwrap();
         let peer = Peer::start(move |command| {
+            if command.contains_key("find") {
+                return found(command, vec![]);
+            }
             let updates = command.contains_key("update");
             updates.then(|| doc! {"ok": 1, "n": matched, "nModified": matched})
         })
@@ -511,7 +520,8 @@ async fn a_replaced_restart_stores_no_acceptance() {
             assert!(steps[1].starts_with("insert "), "{steps:?}");
         } else {
             assert!(matches!(domain(settled), AgentControlStoreError::Conflict));
-            assert_eq!(steps.len(), 1);
+            // The row is read once more to tell an old writer from a changed Agent.
+            assert_eq!(steps[1..], ["find agents"]);
         }
     }
 }
