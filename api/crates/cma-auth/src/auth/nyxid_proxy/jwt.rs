@@ -284,6 +284,10 @@ struct Claims {
     owner_sub: Option<String>,
     org_id: Option<String>,
     agent_id: Option<String>,
+    // The registered application a signed-in person came through. An issuer
+    // may leave it out; it decides nothing here.
+    #[serde(rename = "client_id")]
+    _client_id: Option<String>,
 }
 
 impl Claims {
