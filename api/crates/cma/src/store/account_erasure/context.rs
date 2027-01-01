@@ -2,8 +2,8 @@
 use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
-        live_owner_read, owner_protection, root_protection, row_protection, RootProtection,
-        RowProtection,
+        live_owner_read, owner_protection, root_protection, row_protection, sidecar_owner_read,
+        RootProtection, RowProtection,
     },
     Error, Target,
 };
@@ -173,7 +173,7 @@ impl Context {
         .await
     }
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Live ownership paths and root ownership are checked. Finish sidecar and snapshot selection before treating refresh as proved.
+    // formal: open — Live and sidecar ownership paths and root ownership are checked. Finish the protection and snapshot selections before treating refresh as proved.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
         for set in [
             Set::Agents,
@@ -218,40 +218,21 @@ impl Context {
         }
         // Sidecar ownership survives the aggregate's ordinary purge. It vetoes
         // stale inventory exactly as a live root does.
-        for (name, set, field, owner_path) in [
-            (
-                "trigger_launch_input_protocols",
-                Set::Launches,
-                "_id",
-                "owner",
-            ),
-            (
-                "binding_conversations",
-                Set::Bindings,
-                "binding_id",
-                "record.owner",
-            ),
-        ] {
+        for set in [Set::Launches, Set::Bindings] {
             let ids = self.ids(set);
             if ids.is_empty() {
                 continue;
             }
-            let filter = if set == Set::Bindings {
-                doc! {"$or":[{"binding_id":{"$in":&ids}},{"record.binding_id":{"$in":&ids}}]}
-            } else {
-                doc! {field:{"$in":&ids}}
-            };
-            for row in rows(db, name, filter, &self.subject).await? {
-                let owners = super::selectors::strings(&row, owner_path);
+            let read = sidecar_owner_read(set, &[]).ok_or_else(|| {
+                Error::InvalidRecord("inventory sidecar").attribute(&self.subject)
+            })?;
+            let requested: Vec<_> = ids.iter().map(String::as_str).collect();
+            let filter = inventory::sidecar_filter(&read.ids, &requested);
+            for row in rows(db, read.collection, filter, &self.subject).await? {
+                let owners = super::selectors::strings(&row, read.owner_path);
                 if owner_protection(&self.subject, &owners, false) {
-                    for path in if set == Set::Bindings {
-                        vec!["binding_id", "record.binding_id"]
-                    } else {
-                        vec!["_id"]
-                    } {
-                        for id in super::selectors::strings(&row, path) {
-                            self.protect(set, id);
-                        }
+                    for id in inventory::sidecar_keys(&row, &read.ids) {
+                        self.protect(set, id);
                     }
                     for (kind, path) in [
                         (Set::Sandboxes, "sandbox_id"),

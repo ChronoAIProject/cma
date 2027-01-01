@@ -30,6 +30,41 @@ pub open spec fn protected_lineage(observations: Seq<bool>) -> bool {
     exists |i: int| 0 <= i < observations.len() && #[trigger] observations[i]
 }
 
+pub open spec fn missing_sidecar_id(candidate: SidecarCandidate<'_>) -> Option<&str> {
+    if candidate.has_live_record { None } else { Some(candidate.id) }
+}
+
+pub open spec fn erasure_sidecar_owner_read_rule<'a>(
+    set: InventorySet,
+    candidates: Seq<SidecarCandidate<'a>>,
+    read: Option<SidecarOwnerRead<'a>>,
+) -> bool {
+    match set {
+        InventorySet::Agents => {
+            let missing = exists |i: int| 0 <= i < candidates.len() && !(#[trigger] candidates[i]).has_live_record;
+            match read {
+                None => !missing,
+                Some(plan) => {
+                    &&& missing
+                    &&& plan.collection == "agent_creation_provenance"
+                    &&& plan.owner_path == "record.owner.subject"
+                    &&& (plan.ids matches SidecarIds::Missing { field, ids }
+                        && field == "_id" && ids@.len() == candidates.len()
+                        && forall |i: int| 0 <= i < candidates.len() ==> #[trigger] ids@[i] == missing_sidecar_id(candidates[i]))
+                }
+            }
+        }
+        InventorySet::Launches => read matches Some(plan)
+            && plan.collection == "trigger_launch_input_protocols" && plan.owner_path == "owner"
+            && (plan.ids matches SidecarIds::Requested { field } && field == "_id"),
+        InventorySet::Bindings => read matches Some(plan)
+            && plan.collection == "binding_conversations" && plan.owner_path == "record.owner"
+            && (plan.ids matches SidecarIds::Either { primary, secondary }
+                && primary == "binding_id" && secondary == "record.binding_id"),
+        _ => read is None,
+    }
+}
+
 pub open spec fn erasure_row_protection_rule(
     organization_target: bool, lineage: Option<&[bool]>, plan: RowProtection,
 ) -> bool {

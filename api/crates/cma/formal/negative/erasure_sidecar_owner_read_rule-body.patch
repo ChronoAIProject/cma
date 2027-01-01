@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -127,2 +127,5 @@
+             }
++            if !ids.is_empty() {
++                ids.set(ids.len() - 1, None);
++            }
+             Some(SidecarOwnerRead {

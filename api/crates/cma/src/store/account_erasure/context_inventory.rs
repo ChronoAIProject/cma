@@ -1,7 +1,8 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
-    live_owner_read, owner_protection, LiveOwnerRead,
+    live_owner_read, owner_protection, sidecar_owner_read, LiveOwnerRead, SidecarCandidate,
+    SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -71,7 +72,7 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
-// formal: open — Live rows use a checked plan. Prove sidecar selection and the retained owner and root join.
+// formal: open — Live and sidecar reads use checked plans. Prove the retained owner and root join.
 async fn classify(
     db: &Database,
     context: &mut Context,
@@ -112,42 +113,23 @@ async fn classify(
             );
         }
     }
-    let sidecar = match set {
-        Set::Agents if present.len() < ids.len() => Some((
-            "agent_creation_provenance",
-            doc! {"_id":{"$in":ids.iter().filter(|id| !present.contains(**id)).copied().collect::<Vec<_>>()}},
-            "record.owner.subject",
-        )),
-        Set::Launches => Some((
-            "trigger_launch_input_protocols",
-            doc! {"_id":{"$in":&ids}},
-            "owner",
-        )),
-        Set::Bindings => Some((
-            "binding_conversations",
-            doc! {"$or":[{"binding_id":{"$in":&ids}},{"record.binding_id":{"$in":&ids}}]},
-            "record.owner",
-        )),
-        _ => None,
-    };
-    if let Some((name, filter, owner)) = sidecar {
-        let mut rows = majority_collection::<Document>(db, name)
-            .find(filter)
+    let observed: Vec<_> = ids
+        .iter()
+        .map(|id| SidecarCandidate {
+            id,
+            has_live_record: present.contains(*id),
+        })
+        .collect();
+    if let Some(read) = sidecar_owner_read(set, &observed) {
+        let mut rows = majority_collection::<Document>(db, read.collection)
+            .find(sidecar_filter(&read.ids, &ids))
             .projection(projection())
             .batch_size(PAGE as u32)
             .await?;
         while let Some(row) = rows.try_next().await? {
-            let keys = if set == Set::Bindings {
-                ["binding_id", "record.binding_id"]
-                    .into_iter()
-                    .flat_map(|path| strings(&row, path))
-                    .collect::<Vec<_>>()
-            } else {
-                strings(&row, "_id")
-            };
-            for id in keys {
+            for id in sidecar_keys(&row, &read.ids) {
                 if let Some(candidate) = candidates.get_mut(id) {
-                    let owners = strings(&row, owner);
+                    let owners = strings(&row, read.owner_path);
                     observe(candidate, &row, &owners, false, &context.subject);
                     candidate.foreign |= super::value(&row, "record.owner.kind")
                         .and_then(|value| value.as_str())
@@ -175,6 +157,32 @@ async fn classify(
 
 fn strings<'a>(row: &'a Document, path: &str) -> Vec<&'a str> {
     super::super::selectors::strings(row, path)
+}
+
+// formal: no decision — Encode the checked sidecar identity scope as its corresponding BSON query.
+pub(super) fn sidecar_filter(ids: &SidecarIds<'_>, requested: &[&str]) -> Document {
+    match ids {
+        SidecarIds::Missing { field, ids } => {
+            let ids: Vec<_> = ids.iter().flatten().copied().collect();
+            doc! {(*field): {"$in": ids}}
+        }
+        SidecarIds::Requested { field } => doc! {(*field): {"$in": requested}},
+        SidecarIds::Either { primary, secondary } => {
+            doc! {"$or": [{(*primary): {"$in": requested}}, {(*secondary): {"$in": requested}}]}
+        }
+    }
+}
+
+// formal: no decision — Forward each identity observed in the sidecar columns supplied by the read plan.
+pub(super) fn sidecar_keys<'a>(row: &'a Document, ids: &SidecarIds<'_>) -> Vec<&'a str> {
+    match ids {
+        SidecarIds::Missing { field, .. } | SidecarIds::Requested { field } => strings(row, field),
+        SidecarIds::Either { primary, secondary } => {
+            let mut keys = strings(row, primary);
+            keys.extend(strings(row, secondary));
+            keys
+        }
+    }
 }
 
 // formal: no decision — Forward every string from the primary and optional audit paths supplied by the checked read plan.
@@ -211,6 +219,43 @@ fn live_owner_projection_reads_document_audit_and_nested_binding_owners() {
         &live_owners(&doc! {"owner": "person"}, &binding),
         binding.require_owner
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn sidecar_queries_keep_missing_agents_and_both_binding_id_columns() {
+    let agents = [
+        SidecarCandidate {
+            id: "agent-a",
+            has_live_record: false,
+        },
+        SidecarCandidate {
+            id: "agent-b",
+            has_live_record: true,
+        },
+        SidecarCandidate {
+            id: "agent-c",
+            has_live_record: false,
+        },
+    ];
+    let provenance = sidecar_owner_read(Set::Agents, &agents).unwrap();
+    assert_eq!(
+        sidecar_filter(&provenance.ids, &["agent-a", "agent-b", "agent-c"]),
+        doc! {"_id": {"$in": ["agent-a", "agent-c"]}},
+    );
+    let bindings = sidecar_owner_read(Set::Bindings, &[]).unwrap();
+    assert_eq!(
+        sidecar_filter(&bindings.ids, &["binding-a", "binding-b"]),
+        doc! {"$or": [
+            {"binding_id": {"$in": ["binding-a", "binding-b"]}},
+            {"record.binding_id": {"$in": ["binding-a", "binding-b"]}},
+        ]},
+    );
+    let row = doc! {"binding_id": "binding-a", "record": {"binding_id": "binding-b"}};
+    assert_eq!(
+        sidecar_keys(&row, &bindings.ids),
+        ["binding-a", "binding-b"]
+    );
 }
 
 // formal: open — The checked owner result is retained. Prove the accumulated carrier, lineage and Sandbox root selection.

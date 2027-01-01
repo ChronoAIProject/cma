@@ -1,5 +1,5 @@
 use super::inventory_set::InventorySet;
-use super::ownership_rules::live_owner_read;
+use super::ownership_rules::{live_owner_read, sidecar_owner_read, SidecarCandidate, SidecarIds};
 use super::ownership_rules::{owner_protection, root_protection, row_protection};
 use super::ownership_rules::{RootProtection, RowProtection};
 
@@ -37,6 +37,43 @@ fn live_inventory_classes_use_their_exact_owner_read() {
     for set in [AgentProfiles, WorkspaceProfiles, SandboxProfiles, Reports] {
         assert!(live_owner_read(set).is_none());
     }
+}
+
+#[test]
+fn sidecar_read_retains_missing_agents_and_both_binding_paths() {
+    let observations = [
+        SidecarCandidate {
+            id: "agent-a",
+            has_live_record: false,
+        },
+        SidecarCandidate {
+            id: "agent-b",
+            has_live_record: true,
+        },
+        SidecarCandidate {
+            id: "agent-c",
+            has_live_record: false,
+        },
+    ];
+    let agents = sidecar_owner_read(InventorySet::Agents, &observations).unwrap();
+    assert_eq!(agents.owner_path, "record.owner.subject");
+    assert!(
+        matches!(agents.ids, SidecarIds::Missing { field: "_id", ids }
+        if ids == [Some("agent-a"), None, Some("agent-c")])
+    );
+    assert!(sidecar_owner_read(InventorySet::Agents, &[observations[1]]).is_none());
+    assert!(sidecar_owner_read(InventorySet::Agents, &[]).is_none());
+    let bindings = sidecar_owner_read(InventorySet::Bindings, &[]).unwrap();
+    assert!(matches!(
+        bindings.ids,
+        SidecarIds::Either {
+            primary: "binding_id",
+            secondary: "record.binding_id",
+        }
+    ));
+    let launch = sidecar_owner_read(InventorySet::Launches, &[]).unwrap();
+    assert!(matches!(launch.ids, SidecarIds::Requested { field: "_id" }));
+    assert!(sidecar_owner_read(InventorySet::Documents, &observations).is_none());
 }
 
 #[test]

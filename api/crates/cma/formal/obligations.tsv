@@ -127,3 +127,4 @@ store::account_erasure::ownership_rules::row_protection	deciding	statement	Prote
 store::account_erasure::ownership_rules::owner_protection	deciding	statement	Protect when any retained owner is foreign or when an owner is required and absent.		verus	erasure_owner_protection_rule
 store::account_erasure::ownership_rules::root_protection	deciding	statement	Give an organization root priority, then protect a root by its actual foreign scalar owner.		verus	erasure_root_protection_rule
 store::account_erasure::ownership_rules::live_owner_read	deciding	statement	Bind each inventory class to its exact live collection, owner columns and required-owner policy.		verus	erasure_live_owner_read_rule
+store::account_erasure::ownership_rules::sidecar_owner_read	deciding	statement	Read only missing Agent provenance and the exact Launch and Binding sidecars.		verus	erasure_sidecar_owner_read_rule

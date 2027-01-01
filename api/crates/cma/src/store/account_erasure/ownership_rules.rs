@@ -47,6 +47,95 @@ pub fn live_owner_read(set: InventorySet) -> Option<LiveOwnerRead> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SidecarCandidate<'a> {
+    pub id: &'a str,
+    pub has_live_record: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SidecarIds<'a> {
+    Missing {
+        field: &'static str,
+        ids: Vec<Option<&'a str>>,
+    },
+    Requested {
+        field: &'static str,
+    },
+    Either {
+        primary: &'static str,
+        secondary: &'static str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SidecarOwnerRead<'a> {
+    pub collection: &'static str,
+    pub owner_path: &'static str,
+    pub ids: SidecarIds<'a>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures erasure_sidecar_owner_read_rule(set, candidates@, read),
+))]
+pub fn sidecar_owner_read<'a>(
+    set: InventorySet,
+    candidates: &[SidecarCandidate<'a>],
+) -> Option<SidecarOwnerRead<'a>> {
+    match set {
+        InventorySet::Launches => Some(SidecarOwnerRead {
+            collection: "trigger_launch_input_protocols",
+            owner_path: "owner",
+            ids: SidecarIds::Requested { field: "_id" },
+        }),
+        InventorySet::Bindings => Some(SidecarOwnerRead {
+            collection: "binding_conversations",
+            owner_path: "record.owner",
+            ids: SidecarIds::Either {
+                primary: "binding_id",
+                secondary: "record.binding_id",
+            },
+        }),
+        InventorySet::Agents => {
+            let mut ids = Vec::new();
+            let mut missing = false;
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant set is Agents, index <= candidates.len(), ids@.len() == index,
+                    missing == (exists |i: int| 0 <= i < index && !(#[trigger] candidates@[i]).has_live_record),
+                    forall |i: int| 0 <= i < index ==> #[trigger] ids@[i] == missing_sidecar_id(candidates@[i]),
+                decreases candidates.len() - index,
+            ))]
+            while index < candidates.len() {
+                let candidate = candidates[index];
+                if candidate.has_live_record {
+                    ids.push(None);
+                } else {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(exists |i: int| 0 <= i < index + 1 && !(#[trigger] candidates@[i]).has_live_record) by {
+                            assert(!candidates@[index as int].has_live_record);
+                        }
+                    }
+                    missing = true;
+                    ids.push(Some(candidate.id));
+                }
+                index += 1;
+            }
+            if !missing {
+                return None;
+            }
+            Some(SidecarOwnerRead {
+                collection: "agent_creation_provenance",
+                owner_path: "record.owner.subject",
+                ids: SidecarIds::Missing { field: "_id", ids },
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RowProtection {
     Protect,
     ReadLineage,

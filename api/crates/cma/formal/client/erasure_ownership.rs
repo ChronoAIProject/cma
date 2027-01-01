@@ -1,6 +1,9 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
-    ownership_rules::{live_owner_read, owner_protection, root_protection, row_protection},
+    ownership_rules::{
+        live_owner_read, owner_protection, root_protection, row_protection, sidecar_owner_read,
+        SidecarCandidate, SidecarIds,
+    },
 };
 use vstd::prelude::*;
 
@@ -15,6 +18,24 @@ fn documents_read_both_columns_and_live_bindings_require_an_owner() {
     let ghost binding_fields = binding matches Some(read) && read.collection == "provider_bindings" && read.owner_path == "record.owner" && read.audit_owner_path is None && read.require_owner;
     let ghost launch_fields = launch matches Some(read) && read.collection == "trigger_launches" && read.owner_path == "owner" && read.audit_owner_path is None && read.require_owner;
     assert(document_fields && binding_fields && launch_fields && profile is None); // checks erasure_live_owner_read_rule with documents_read_both_columns_and_live_bindings_require_an_owner in store::account_erasure::ownership_rules_tests::live_inventory_classes_use_their_exact_owner_read
+}
+
+fn missing_agents_and_both_binding_columns_drive_the_sidecar_reads() {
+    let observations = [
+        SidecarCandidate { id: "agent-a", has_live_record: false },
+        SidecarCandidate { id: "agent-b", has_live_record: true },
+        SidecarCandidate { id: "agent-c", has_live_record: false },
+    ];
+    let agents = sidecar_owner_read(InventorySet::Agents, &observations);
+    let live = sidecar_owner_read(InventorySet::Agents, &[observations[1]]);
+    let empty = sidecar_owner_read(InventorySet::Agents, &[]);
+    let launch = sidecar_owner_read(InventorySet::Launches, &[]);
+    let binding = sidecar_owner_read(InventorySet::Bindings, &[]);
+    let document = sidecar_owner_read(InventorySet::Documents, &observations);
+    let ghost agents_exact = &agents matches Some(plan) && plan.collection == "agent_creation_provenance" && plan.owner_path == "record.owner.subject" && (&plan.ids matches SidecarIds::Missing { field, ids } && *field == "_id" && ids@.len() == 3 && ids@[0] == Some("agent-a") && ids@[1] is None && ids@[2] == Some("agent-c"));
+    let ghost launch_exact = &launch matches Some(plan) && plan.collection == "trigger_launch_input_protocols" && plan.owner_path == "owner" && (&plan.ids matches SidecarIds::Requested { field } && *field == "_id");
+    let ghost binding_exact = &binding matches Some(plan) && plan.collection == "binding_conversations" && plan.owner_path == "record.owner" && (&plan.ids matches SidecarIds::Either { primary, secondary } && *primary == "binding_id" && *secondary == "record.binding_id");
+    assert(agents_exact && launch_exact && binding_exact && live is None && empty is None && document is None); // checks erasure_sidecar_owner_read_rule with missing_agents_and_both_binding_columns_drive_the_sidecar_reads in store::account_erasure::ownership_rules_tests::sidecar_read_retains_missing_agents_and_both_binding_paths
 }
 
 fn an_organization_protects_before_the_lineage_read() {
