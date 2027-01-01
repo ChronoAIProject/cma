@@ -4,10 +4,14 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_provider_running_status() {
-    let lower = provider_status_is_running(Some(b"running"));
-    let upper_final = provider_status_is_running(Some(b"RuNnInG"));
-    let extra = provider_status_is_running(Some(b"running "));
-    let missing = provider_status_is_running(Some(b"runnin"));
+    let lowercase = [b'r', b'u', b'n', b'n', b'i', b'n', b'g'];
+    let mixed = [b'R', b'u', b'N', b'n', b'I', b'n', b'G'];
+    let longer = [b'r', b'u', b'n', b'n', b'i', b'n', b'g', b' '];
+    let shorter = [b'r', b'u', b'n', b'n', b'i', b'n'];
+    let lower = provider_status_is_running(Some(&lowercase));
+    let upper_final = provider_status_is_running(Some(&mixed));
+    let extra = provider_status_is_running(Some(&longer));
+    let missing = provider_status_is_running(Some(&shorter));
     let absent = provider_status_is_running(None);
     assert(lower && upper_final && !extra && !missing && !absent); // checks provider_status_is_running_rule with provider_model::check_provider_running_status in provider_model::provider_running_uses_exact_ascii_word_and_optional_status
 }
