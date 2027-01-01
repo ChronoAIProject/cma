@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules_spec.rs
++++ b/src/home_backups/retention_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn home_backup_history_query_limit_rule(limit: i64) -> bool {
+-    limit == 4097
++    limit >= 4096
+ }

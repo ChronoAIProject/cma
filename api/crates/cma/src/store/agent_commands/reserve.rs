@@ -152,7 +152,8 @@ async fn apply_reservation(
     store
         .bindings
         .conversation_authority(request.binding.as_ref(), session)
-        .await?;
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
     super::super::media_uploads::require_continuation(store, &request.envelope, session).await?;
     if let Some(message) = replacement {
         super::super::media_uploads::require_continuation(store, &message.envelope, session)
@@ -309,7 +310,7 @@ async fn apply_reservation(
     // additive top-level fences do not change the old aggregate wire records.
     let prefetched_log = prefetched.as_mut().and_then(|snap| snap.log_source.take());
     let log_source = super::super::agent_log_segments::ordinary::source_with_prefetched(
-        store,
+        store.logs(),
         &agent,
         &agent_row,
         prefetched_log,
@@ -390,7 +391,10 @@ async fn apply_reservation(
             Some((head, state)) => match expected_answer {
                 Some(answer) => {
                     super::super::agent_log_segments::ordinary::answer(
-                        store, &head, &state, session,
+                        store.logs(),
+                        &head,
+                        &state,
+                        session,
                     )
                     .await
                     .map_err(map_integrity_error)?
@@ -399,7 +403,7 @@ async fn apply_reservation(
                 None => state.latest_turn == Some(turn),
             },
             None => match trusted_summary(
-                store,
+                store.logs(),
                 &agent,
                 &agent_row,
                 ScanCaller::CommandAdmission,
@@ -426,7 +430,10 @@ async fn apply_reservation(
                     .await
                     .map_err(map_integrity_error)?;
                     let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-                        store, &agent, &entries, session,
+                        store.logs(),
+                        &agent,
+                        &entries,
+                        session,
                     )
                     .await
                     .map_err(map_integrity_error)?;

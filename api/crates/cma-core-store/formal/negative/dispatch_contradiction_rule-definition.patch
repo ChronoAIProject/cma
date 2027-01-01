@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules_spec.rs
++++ b/src/agent_commands/legacy_evidence/rules_spec.rs
+@@ -16,3 +16,3 @@
+             &&& entry.turn_start matches Some(start) && start.turn == entry.sequence
+-                && (start.origin matches Some(stored) && stored@ == origin@)
++                && start.origin is Some
+         };

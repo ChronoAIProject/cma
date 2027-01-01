@@ -1,0 +1,5 @@
+--- a/src/restart_spec.rs
++++ b/src/restart_spec.rs
+@@ -25,1 +25,1 @@
+-        || (result.0@ == "backoff"@ && failures < 5 && result.1 == backoff)
++        || (result.0@ == "backoff"@ && failures < 5 && (result.1 == backoff || result.1 == 0))

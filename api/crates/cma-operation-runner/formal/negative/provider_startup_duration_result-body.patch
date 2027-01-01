@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -70,3 +70,3 @@
+     } else if remaining >= i64::MAX as i128 {
+-        i64::MAX as u64
++        (i64::MAX - 1) as u64
+     } else {

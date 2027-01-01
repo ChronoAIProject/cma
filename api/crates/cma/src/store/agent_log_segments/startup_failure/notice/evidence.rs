@@ -129,7 +129,8 @@ pub(super) async fn notice_log_matches(
     witness: &Document,
     expected_digest: &str,
 ) -> Result<bool, ApplyError> {
-    use crate::store::{agent_log_codec, agent_log_segment_reads};
+    use crate::store::agent_log_segment_reads;
+    use cma_core_store::agent_log_codec;
 
     if witness.get_str("notice_sha256").ok() != Some(expected_digest) {
         return Ok(false);
@@ -143,7 +144,7 @@ pub(super) async fn notice_log_matches(
         return Ok(false);
     };
     let log = match agent_log_segment_reads::range_transaction(
-        store,
+        store.logs(),
         agent,
         scope.session(),
         seq - 1,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules_spec.rs
++++ b/src/agent_log_segments/source_keys_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn source_index_ready_rule(pending: usize, ready: bool) -> bool {
+-    ready == (pending == 0)
++    pending == 1 || ready == (pending == 0)
+ }

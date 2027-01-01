@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -57,3 +57,3 @@
+         (None, _) => Err(RowRefusal::Conflict),
+-        (Some(_), Some(_)) => Err(RowRefusal::Corrupt),
++        (Some(_), Some(_)) => Err(RowRefusal::Conflict),
+         (Some(row), None) => Ok(row),

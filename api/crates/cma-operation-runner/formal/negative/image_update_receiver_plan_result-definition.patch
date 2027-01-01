@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -9,3 +9,3 @@
+         ImageUpdateReceiverPlan::Replacement { dispatch: selected, require_anchor } =>
+-            dispatch == Some(selected) && require_anchor == anchors,
++            dispatch == Some(selected) && (require_anchor ==> anchors),
+     }

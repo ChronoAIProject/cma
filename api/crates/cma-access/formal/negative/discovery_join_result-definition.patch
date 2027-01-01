@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,3 +23,3 @@
+     let to_agent = kind is Agent;
+-    let from_sandbox = !(source is AgentShare);
++    let from_sandbox = source is Owner;
+     &&& out.0@ == if source is Owner { "_id"@ } else { "selector_id"@ }

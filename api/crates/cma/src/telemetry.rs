@@ -2,14 +2,12 @@
 //! to the Mongo ledger; these counters never assert exactly-once work effects.
 pub(crate) mod agent_output;
 pub(crate) mod browser;
-pub(crate) mod command_reconcile;
-pub(crate) mod evidence;
 pub(crate) mod http;
-mod process_memory;
+use cma_agent_manager::telemetry::process_memory;
 pub(crate) mod request;
 pub(crate) mod runtime;
 pub(crate) mod server;
-pub(crate) mod task_cohort;
+pub(crate) use cma_agent_manager::telemetry::task_cohort;
 pub(crate) mod work;
 pub(crate) mod worker;
 
@@ -50,9 +48,9 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
     work::initialize();
     browser::initialize();
     worker::initialize();
-    command_reconcile::initialize();
+    cma_core_store::agent_commands::reconcile_telemetry::initialize();
     runtime::initialize();
-    evidence::initialize();
+    cma_core_store::process_evidence::initialize();
     // Monitored Warm Pool v2 and Kubernetes client series report a measured
     // zero from the first scrape, before any owned work or request.
     crate::warm_pools_v2::metrics::initialize();
@@ -92,50 +90,6 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
 
 fn configure_histograms(builder: PrometheusBuilder) -> Result<PrometheusBuilder, String> {
     let mut builder = runtime::configure(builder)?;
-    builder = builder
-        .set_buckets_for_metric(
-            metrics_exporter_prometheus::Matcher::Full("cma_agent_output_mongo_commands".into()),
-            &[0., 1., 2., 4., 6., 8., 16., 32., 64., 128., 256.],
-        )
-        .map_err(|error| error.to_string())?;
-    builder = builder
-        .set_buckets_for_metric(
-            metrics_exporter_prometheus::Matcher::Full(
-                "cma_agent_ownership_renewal_headroom_seconds".into(),
-            ),
-            &[
-                0., 0.05, 0.1, 0.25, 0.5, 1., 2., 3., 5., 8., 10., 11., 12., 13., 14., 15.,
-            ],
-        )
-        .map_err(|error| error.to_string())?;
-    for name in [
-        "cma_am_membership_renewal_seconds",
-        "cma_am_membership_headroom_seconds",
-    ] {
-        builder = builder
-            .set_buckets_for_metric(
-                metrics_exporter_prometheus::Matcher::Full(name.into()),
-                &[
-                    0., 0.05, 0.1, 0.25, 0.5, 0.6, 1., 1.5, 2., 3., 3.6, 5., 10., 15.,
-                ],
-            )
-            .map_err(|error| error.to_string())?;
-    }
-    // These thresholds distinguish #1787's sub-2 ms, 5 ms driver and 10 ms
-    // section cases; the general request histogram starts too coarsely.
-    for name in [
-        "cma_agent_log_scan_longest_section_seconds",
-        "cma_agent_log_scan_driver_poll_seconds",
-    ] {
-        builder = builder
-            .set_buckets_for_metric(
-                metrics_exporter_prometheus::Matcher::Full(name.into()),
-                &[
-                    0.00025, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.,
-                    2., 5., 10.,
-                ],
-            )
-            .map_err(|error| error.to_string())?;
-    }
+    builder = cma_agent_manager::telemetry::histograms::configure(builder)?;
     crate::warm_pools_v2::metrics::configure_txn_buckets(builder)
 }

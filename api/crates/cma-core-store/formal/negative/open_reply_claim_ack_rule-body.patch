@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/open_reply_loss/rules.rs
++++ b/src/sandbox_storage/open_reply_loss/rules.rs
+@@ -39,3 +39,3 @@
+     match modified {
+-        Some(1) => ClaimAcknowledgement::Claimed,
++        Some(0) => ClaimAcknowledgement::Claimed,
+         Some(_) => ClaimAcknowledgement::Unchanged,

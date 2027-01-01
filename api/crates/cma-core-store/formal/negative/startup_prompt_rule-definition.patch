@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn startup_prompt_rule(same_startup: bool, same_receipt: Option<bool>, belongs: bool) -> bool {
+-        belongs <==> same_startup && (same_receipt matches Some(same) ==> same)
++        belongs <==> same_startup
+     }

@@ -30,7 +30,7 @@ use super::{
     LanePromotionOutcome, LaneStageOutcome, MongoWarmPoolV2Store, PromoteLaneCandidateInput,
     StageLaneCandidateInput, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
-use crate::telemetry::evidence::{Stamp, TxnWindow};
+use cma_core_store::process_evidence::{Stamp, TxnWindow};
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_stage_lane_candidate_impl(

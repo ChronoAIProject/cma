@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan_spec.rs
+@@ -23,3 +23,3 @@
+         ParkRetryAction::Requeue { effects } => {
+-            &&& submitted matches Some(value) && value@ == token@
++            &&& submitted.is_some()
+             &&& effects@[0] matches ParkRetryEffect::FenceAgent(row) && row == agent

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan.rs
+@@ -103,3 +103,3 @@
+     match (submitted, receipt) {
+-        (Some(_), _) => ParkRetryRead::Unchanged,
++        (Some(_), _) => ParkRetryRead::Missing,
+         (None, Some(receipt)) => ParkRetryRead::Display(receipt),

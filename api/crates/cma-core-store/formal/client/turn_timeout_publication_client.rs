@@ -1,0 +1,81 @@
+use cma_kit_mongo::transactions::CommitResolution;
+use cma_core_store::turn_timeout_publication::rules::{
+    command_open, commit_action, competing_commands, confirm_commit, parent_allows, parent_fence,
+    receipt_fields, receipt_write,
+    CommitAction, ConfirmationFailure,
+};
+use vstd::prelude::*;
+
+verus! {
+
+fn parent_custody_uses_owner_and_status(expected: &str, observed: &str, status: &str) {
+    let actual = parent_allows(expected, observed, status);
+    let active = parent_allows("owner-a", "owner-a", "active");
+    let paused = parent_allows("owner-a", "owner-a", "paused");
+    let changed_owner = parent_allows("owner-a", "owner-b", "active");
+    let retiring = parent_allows("owner-a", "owner-a", "retiring");
+    let retired = parent_allows("owner-a", "owner-a", "retired");
+    let ghost exact = actual == (expected@ == observed@ && status@ != "retiring"@ && status@ != "retired"@);
+    assert(exact && active && paused && !changed_owner && !retiring && !retired); // checks turn_timeout_parent_rule with turn_timeout_publication_client::parent_custody_uses_owner_and_status in turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision
+}
+
+fn parent_fence_retains_observed_revision(id: &str, revision: i64) {
+    let observed = parent_fence(id, revision);
+    let last = parent_fence("sbx-a", i64::MAX);
+    assert(observed.id@ == id@ && observed.revision == revision && last.id@ == "sbx-a"@ && last.revision == i64::MAX && last.counter@ == "turn_policy_parent_fence"@ && last.increment == 1); // checks turn_timeout_fence_rule with turn_timeout_publication_client::parent_fence_retains_observed_revision in turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision
+}
+
+fn competing_commands_omit_the_target_and_message_input(agent: &str, command: &str) {
+    let actual = competing_commands(agent, command);
+    let example = competing_commands("agt-a", "cmd-a");
+    let ghost original_ids = actual.agent@ == agent@ && actual.command@ == command@;
+    let ghost exact = example.agent@ == "agt-a"@ && example.command@ == "cmd-a"@
+        && example.statuses@[0]@ == "queued"@ && example.statuses@[1]@ == "in_progress"@
+        && example.statuses@[2]@ == "waiting_action"@;
+    assert(original_ids && exact && example.kind_field@ == "record.receipt.envelope.command.type"@ && example.excluded_kind@ == "message"@); // checks turn_timeout_competing_rule with turn_timeout_publication_client::competing_commands_omit_the_target_and_message_input in turn_timeout_publication::competing_read_preserves_nonmessage_exclusion
+}
+
+fn receipt_preserves_the_exact_terminal_identity(action: &str, fingerprint: &str, agent: &str, sequence: i64) {
+    let fields = receipt_fields(action, fingerprint, agent, sequence);
+    let example = receipt_fields("update-a", "fingerprint-a", "agt-a", i64::MAX);
+    let ghost exact = fields.action@ == action@ && fields.fingerprint@ == fingerprint@ && fields.agent@ == agent@ && fields.sequence == sequence;
+    let ghost literal = example.version == 1 && example.action@ == "update-a"@ && example.fingerprint@ == "fingerprint-a"@ && example.agent@ == "agt-a"@ && example.sequence == i64::MAX;
+    assert(exact && literal); // checks turn_timeout_receipt_rule with turn_timeout_publication_client::receipt_preserves_the_exact_terminal_identity in turn_timeout_publication::receipt_retains_exact_bson_and_numeric_refusals
+}
+
+fn commit_action_preserves_the_known_outcome(error: u8) {
+    let success = commit_action::<u8>(CommitResolution::Committed);
+    let retry = commit_action(CommitResolution::Retry(31u8));
+    let unknown = commit_action(CommitResolution::Unknown(21u8));
+    let failed = commit_action(CommitResolution::Failed(error));
+    let ghost carried = failed matches CommitAction::Failed(retained) && retained == error;
+    assert(success is Published && retry is Conflict && unknown is CheckReceipt && carried); // checks turn_timeout_commit_rule with turn_timeout_publication_client::commit_action_preserves_the_known_outcome in turn_timeout_publication::settlement_commit_requires_readback_only_when_unknown
+}
+
+fn confirmation_preserves_the_original_result(error: u8) {
+    let observed = confirm_commit::<u8>(Ok(true));
+    let missing = confirm_commit::<u8>(Ok(false));
+    let refused = confirm_commit(Err(error));
+    let ghost unconfirmed = missing matches Err(ConfirmationFailure::Unconfirmed(message))
+        && message@ == "turn policy commit outcome unconfirmed"@;
+    assert(observed == Ok(()) && unconfirmed && refused == Err(ConfirmationFailure::Read(error))); // checks turn_timeout_confirmation_rule with turn_timeout_publication_client::confirmation_preserves_the_original_result in turn_timeout_publication::settlement_commit_requires_readback_only_when_unknown
+}
+
+fn command_requires_both_markers_absent(receipt: bool, seal: bool) {
+    let actual = command_open(receipt, seal);
+    let ready = command_open(false, false);
+    let published = command_open(true, false);
+    let sealed = command_open(false, true);
+    let both = command_open(true, true);
+    assert(actual == (!receipt && !seal) && ready && !published && !sealed && !both); // checks turn_timeout_command_open_rule with turn_timeout_publication_client::command_requires_both_markers_absent in turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers
+}
+
+fn receipt_write_requires_the_settled_revision(command: &str, revision: i64) {
+    let actual = receipt_write(command, revision);
+    let last = receipt_write("cmd-a", i64::MAX);
+    let ghost same = actual.command@ == command@ && actual.revision == revision;
+    let ghost exact = last.command@ == "cmd-a"@ && last.revision == i64::MAX;
+    assert(same && exact && !actual.exists && last.receipt_field@ == "turn_policy_publication"@); // checks turn_timeout_receipt_write_rule with turn_timeout_publication_client::receipt_write_requires_the_settled_revision in turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers
+}
+
+}

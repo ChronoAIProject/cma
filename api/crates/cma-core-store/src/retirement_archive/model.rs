@@ -1,4 +1,4 @@
-use super::{Result, REFUSED};
+use super::{model_rules::digest_encoded_roots, Result, REFUSED};
 use layer3_adapter::{
     archive_source::Entry,
     permanent_custody::{digest, CustodyPolicy, ObjectReceipt},
@@ -69,10 +69,12 @@ impl Request {
         });
         archive_request_roots(roles, has_parent_path).map_err(|()| REFUSED)
     }
+    // formal: core — Hash the original JSON root list only when encoding succeeds. | Serde and SHA-256 | Serialize the same roots in order and hash the resulting bytes. | retirement_archive::model_rules::digest_encoded_roots
     pub fn roots_sha256(&self) -> Result<String> {
-        Ok(digest(
-            &serde_json::to_vec(&self.roots).map_err(|_| REFUSED)?,
-        ))
+        digest_encoded_roots(serde_json::to_vec(&self.roots).ok(), |bytes: Vec<u8>| {
+            digest(&bytes)
+        })
+        .ok_or(REFUSED)
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -183,6 +185,7 @@ pub struct Verification {
     pub bytes: u64,
     pub restore_sha256: String,
 }
+// formal: core — Accept exactly 64 lowercase hexadecimal bytes. | UTF-8 bytes | Borrow the original string bytes for the existing digest grammar. | rules::lower_hex_64
 pub fn hash(s: &str) -> bool {
     crate::rules::lower_hex_64(s.as_bytes())
 }

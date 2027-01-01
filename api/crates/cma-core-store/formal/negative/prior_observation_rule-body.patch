@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -45,3 +45,3 @@
+ pub fn prior_observation_holds(same_agent: bool, observation: bool) -> bool {
+-    same_agent && observation
++    same_agent || observation
+ }

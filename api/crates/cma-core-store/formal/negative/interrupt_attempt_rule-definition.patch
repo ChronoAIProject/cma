@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules_spec.rs
++++ b/src/conversation_interrupt_timing/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn interrupt_attempt_rule(previous: Stage, next: Stage, result: bool) -> bool {
+-        !result <==> (previous != Stage::Backoff || next != Stage::MemberAdmission)
++        result ==> previous == Stage::Backoff && next == Stage::MemberAdmission
+     }

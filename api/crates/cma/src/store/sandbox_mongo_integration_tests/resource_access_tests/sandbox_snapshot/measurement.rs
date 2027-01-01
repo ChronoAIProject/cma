@@ -41,7 +41,7 @@ async fn sandbox_snapshot_local_phase_measurement() {
         .lineage
         .sandbox;
     let colors_store = Arc::new(
-        crate::store::sandbox_colors::MongoSandboxColorStore::open(&client.database(&name))
+        crate::store::sandbox_color_schema::open(&client.database(&name))
             .await
             .unwrap(),
     );

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1208,3 +1208,3 @@
+     let (_, maximum) = snapshot_row_bounds(receipt);
+-    rows <= maximum
++    rows < maximum
+ }

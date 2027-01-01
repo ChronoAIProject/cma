@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -47,3 +47,3 @@
+     &&& (kind is Profile <==> profile)
+-    &&& (kind is Trigger <==> trigger && !profile)
++    &&& (kind is Trigger ==> trigger && !profile)
+     &&& (kind is Lifecycle <==> lifecycle && !profile && !trigger)

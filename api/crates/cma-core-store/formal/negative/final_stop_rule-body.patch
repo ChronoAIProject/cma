@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules.rs
++++ b/src/agent_commands/turn_cancel_publication/rules.rs
+@@ -83,3 +83,3 @@
+         if let Some(delivery) = entry.delivery {
+-            if entry.sequence < cutoff
++            if entry.sequence <= cutoff
+                 && delivery.operation == operation

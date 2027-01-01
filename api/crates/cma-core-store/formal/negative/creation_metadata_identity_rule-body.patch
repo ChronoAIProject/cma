@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/reads/metadata/creation.rs
++++ b/src/agent_log_segments/reads/metadata/creation.rs
+@@ -34,4 +34,3 @@
+         Some((workspace, worktree)) => {
+-            agent == expected.agent
+-                && creation_lineage(
++            creation_lineage(
+                     sequence,

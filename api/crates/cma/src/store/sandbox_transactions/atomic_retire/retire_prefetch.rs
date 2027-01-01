@@ -2,15 +2,16 @@
 
 use std::collections::HashMap;
 
+use cma_core_store::operation_claims::{
+    folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS,
+};
+use cma_core_store::sandbox_storage::retirement_prefetch::{
+    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage,
+};
 use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
-use super::claim_fold::{claim_id_bson, OPERATION_CLAIMS};
-use super::retire_prefetch_raw::{
-    account_deletions_lookup, budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup,
-    sandbox_projection_stage,
-};
 use super::{corrupt, Parent};
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
 use crate::store::sandbox_credentials::{
@@ -104,7 +105,8 @@ pub(super) async fn load_for_seal(
     if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
         return Err(corrupt("multiple sandbox rows matched retirement seal"));
     }
-    let (mut batch, agents, legacy_tails) = decode_raw_batch(&raw_batch)?;
+    let (mut batch, agents, legacy_tails) =
+        decode_raw_batch(&raw_batch).map_err(ApplyError::Domain)?;
     let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
     let (operation_claim, account_erasing) = if claim.is_some() {
         (
@@ -436,3 +438,27 @@ pub(in crate::store) fn matches_migrated_debt(
 fn take_first_doc(batch: &mut Document, field: &str) -> Result<Option<Document>, ApplyError> {
     Ok(take_docs(batch, field)?.into_iter().next())
 }
+
+/// Single-document `$lookup` on `account_deletions` matching
+/// `account_deletions::subject_erasing_filter(owner)` in the same snapshot tx.
+fn account_deletions_lookup(owner: &SubjectId) -> Document {
+    doc! { "$lookup": {
+        "from": crate::store::account_deletions::RECORDS,
+        "pipeline": [
+            { "$match": {
+                "subject_hash": layer2_core::account_deletion::subject_hash(owner),
+                "$or": [
+                    { "active_subject_hash": { "$exists": true } },
+                    { "status": { "$ne": "completed" } },
+                    { "status": { "$type": "array" } },
+                ],
+            } },
+            { "$project": { "_id": 1 } },
+            { "$limit": 1_i64 },
+        ],
+        "as": "account_deletions",
+    } }
+}
+
+#[cfg(test)]
+mod tests;

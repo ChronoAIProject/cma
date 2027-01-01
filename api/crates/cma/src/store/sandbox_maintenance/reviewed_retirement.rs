@@ -9,12 +9,11 @@ use layer2_core::{seconds_from_rfc3339, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
-use super::evidence::{self, scoped::CapturedActivities, LogValidation};
+use super::evidence::{self, CapturedActivities, LogValidation};
 use super::transaction::ApplyError;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::lifecycle_execution::load_sandbox_agents;
 use crate::store::native_retirement_action::{
     retryable_body_error, REVIEWED_RECEIPT_FIELD as RECEIPT_FIELD,
 };
@@ -84,7 +83,9 @@ async fn fence_eligibility(
         || evidence::queued_control(store, &sandbox.id, session).await?
         || !evidence::agent_commands_clear(store, agents, session).await?
         || !evidence::sessions::clear(store, &sandbox.id, now, session).await?
-        || !evidence::legacy_log_budget::within(store, agents, Some(sources), session).await?
+        || evidence::legacy_log_budget::refusal(store, agents, Some(sources), session)
+            .await?
+            .is_some()
     {
         return Ok(false);
     }
@@ -160,7 +161,7 @@ async fn apply(
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
-    let sources = CapturedActivities::capture(store, &member.sandbox_id, &mut scope).await?;
+    let sources = evidence::capture_activities(store, &member.sandbox_id, &mut scope).await?;
     scoped::apply_after_snapshot(store, member, now, &sources, &mut scope).await
 }
 

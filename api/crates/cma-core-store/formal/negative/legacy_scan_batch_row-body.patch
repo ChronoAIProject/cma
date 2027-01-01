@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/scan_rules.rs
++++ b/src/agent_log_storage/scan_rules.rs
+@@ -19,4 +19,3 @@
+         Ok(Some(document)) => Ok(document),
+-        Ok(None) => Err(BatchRefusal::NotADocument),
+-        Err(error) => Err(BatchRefusal::Undecodable(error)),
++        Ok(None) | Err(_) => Err(BatchRefusal::NotADocument),
+     }

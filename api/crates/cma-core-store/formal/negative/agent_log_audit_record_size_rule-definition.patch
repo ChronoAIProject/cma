@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -199,3 +199,3 @@
+         StoredRecord::Progress => 1_048_576int,
+-        StoredRecord::Projection => 262_144int,
++        StoredRecord::Projection => 1_048_576int,
+     })

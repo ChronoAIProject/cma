@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::agent_log_codec::log_document;
+use cma_core_store::agent_log_codec::log_document;
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
 use mongodb::bson::Bson;
 

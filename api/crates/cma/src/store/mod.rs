@@ -19,7 +19,6 @@ mod agent_capacity_recovery_presence;
 mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
-pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
 pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
 mod agent_connection_observations;
 mod agent_control_attempt;
@@ -34,14 +33,323 @@ mod agent_lifecycle_operations;
 mod cancel_output_revisions;
 pub(crate) use agent_lifecycle_operations::released::managed_lifecycle_release_lane;
 mod agent_log;
-mod agent_log_codec;
-mod agent_log_integrity;
-mod agent_log_reads;
-pub(crate) mod agent_log_segment_reads;
+mod agent_log_integrity {
+    //! Name the shared legacy log proofs, limits and appends for the existing application callers.
+    use super::{agent_log_telemetry::ScanCaller, sandbox_mongo::MongoSandboxStore};
+    use cma_core_store::agent_log_storage::legacy_proof as proof;
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
+    };
+    use mongodb::bson::{doc, Document};
+    use sha2::{Digest, Sha256};
+
+    #[cfg(test)]
+    use super::agent_log::log_document;
+    #[cfg(test)]
+    use cma_core_store::{
+        agent_log_segments::writer_plan::{
+            DELETE_RESERVE_ENTRIES, STOP_AGENT_LOG_ENTRIES, STOP_RESERVE_ENTRIES,
+        },
+        agent_log_storage::{metadata::history_identity, INTEGRITY_HASH_BYTES as HASH_BYTES},
+    };
+    #[cfg(test)]
+    use mongodb::bson::RawDocumentBuf;
+
+    #[cfg(test)]
+    pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
+
+    pub(super) use cma_core_store::{
+        agent_log_segments::{
+            writer_plan::{ensure_append_batch_size, AppendCapacity},
+            TransactionLogError, NORMAL_AGENT_LOG_BYTES,
+        },
+        agent_log_storage::{
+            legacy_append::{
+                audit_checkpoint, carry_integrity_for_revision, empty_summary,
+                ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
+                integrity_document, prepare_append, trusted_summary_at_head, PreparedAppend,
+            },
+            parse_integrity,
+            scan_options::PHYSICAL_AGENT_LOG_BYTES,
+            summary::LogSummary,
+            INTEGRITY_FIELD, QUARANTINE_FIELD,
+        },
+    };
+    #[cfg(test)]
+    pub(super) use cma_core_store::{
+        agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES},
+        agent_log_storage::parse_semantic,
+    };
+    pub(super) use layer2_core::sandbox::{
+        store::NORMAL_AGENT_LOG_ENTRIES, AgentLogCheckpoint as SemanticCheckpoint,
+    };
+    pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
+    pub(super) use scan::{
+        publication_summary, scan_collection, scan_complete_log_with_policy,
+        scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
+        scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
+    };
+
+    #[cfg(not(test))]
+    use cma_core_store::agent_log_storage::metadata::hash_raw;
+
+    #[cfg(test)]
+    fn hash_raw(raw: &[u8]) -> [u8; HASH_BYTES] {
+        let _ = tests::HASH_CALLS.try_with(|count| count.set(count.get() + 1));
+        cma_core_store::agent_log_storage::metadata::hash_raw(raw)
+    }
+
+    pub(crate) mod fleet;
+    pub(super) mod inactivity {
+        //! Name the shared audit of a dormant legacy log for its application caller.
+        pub(in crate::store) use cma_core_store::agent_log_storage::inactivity::audit::{
+            advance, current, Proof,
+        };
+
+        #[cfg(test)]
+        use super::*;
+        #[cfg(test)]
+        use cma_core_store::{
+            agent_log_codec::log_id,
+            agent_log_storage::{
+                inactivity::{
+                    audit::{page_sizes, point_size, start_progress},
+                    encode_progress, invalid, require_tip, row_bytes, sequence,
+                },
+                legacy_append::MAX_AGENT_LOG_DOCUMENT_BYTES,
+            },
+        };
+        #[cfg(test)]
+        use mongodb::bson::Bson;
+        #[cfg(test)]
+        mod tests;
+    }
+    mod preparation;
+    mod proof_adapter;
+    #[cfg(test)]
+    mod quarantine_tests;
+    pub(super) mod read {
+        //! Name the shared read-only proofs for the existing application callers.
+        pub(in crate::store) use cma_core_store::agent_log_storage::legacy_proof::read::{
+            read_proven_agent, scan_complete_log_with_session,
+        };
+
+        #[cfg(test)]
+        #[derive(Debug, PartialEq, Eq)]
+        pub(in crate::store) struct ReadHead {
+            pub(in crate::store) last_seq: u64,
+            pub(in crate::store) trusted: bool,
+        }
+
+        #[cfg(test)]
+        pub(in crate::store) async fn read_head(
+            store: &super::MongoSandboxStore,
+            agent_id: &super::AgentId,
+            session: &mut mongodb::ClientSession,
+        ) -> Result<Option<ReadHead>, super::SandboxStoreError> {
+            Ok(read_proven_agent(store.logs(), agent_id, session)
+                .await?
+                .map(|(agent, trusted)| ReadHead {
+                    last_seq: agent.conversation.last_seq,
+                    trusted,
+                }))
+        }
+    }
+    #[cfg(test)]
+    mod reopen_capacity_tests;
+    #[path = "scan_adapter.rs"]
+    mod scan;
+    #[cfg(test)]
+    mod semantic_tests;
+    #[cfg(test)]
+    mod tests;
+}
+mod agent_log_reads {
+    //! Bind the shared public windows to the application's scans and command evidence.
+    use super::{agent_log_store, sandbox_mongo::MongoSandboxStore};
+    use cma_core_store::agent_log_reads as shared;
+    use futures_util::future::BoxFuture;
+    use layer2_core::sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError};
+    use mongodb::ClientSession;
+
+    #[cfg(test)]
+    pub(super) use shared::read_with_integrity;
+    pub(super) use shared::{
+        read_answer_range, read_bound_prefix, read_bounded, read_prefix_with_tail, read_window,
+        snapshot_session, Window,
+    };
+
+    pub(super) mod integrity {
+        //! Name the shared snapshot heads for the existing application callers.
+        pub(in crate::store) use cma_core_store::agent_log_reads::integrity::{
+            read_response_head, CapturedIntegrity, LogReadIntegrity, PreparedIntegrity, ReadHead,
+        };
+
+        #[cfg(test)]
+        mod legacy_tests;
+        #[cfg(test)]
+        pub(in crate::store) use legacy_tests::LegacyIntegrity;
+    }
+
+    // formal: no decision — Verify the command with the application's bounded evidence read.
+    pub(super) fn verify_command<'a>(
+        store: &'a MongoSandboxStore,
+        binding: &'a CommandOutputBinding,
+        head: &'a integrity::ReadHead,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
+        Box::pin(async move {
+            agent_log_store::verify_command_at(store, binding, head, session)
+                .await
+                .map(|_| ())
+        })
+    }
+}
+pub(crate) mod agent_log_segment_reads {
+    //! Bind the shared segmented readers to the application's legacy opening readers.
+    use super::{agent_opening_reads, sandbox_mongo::MongoSandboxStore};
+    use cma_core_store::agent_log_segment_reads as shared;
+    use futures_util::future::BoxFuture;
+    use layer2_core::sandbox::{
+        store::SandboxStoreError, Agent, AgentTranscriptPage, AgentTranscriptPageRequest,
+        AgentUsageReading,
+    };
+    use mongodb::ClientSession;
+
+    pub(super) use shared::{
+        output_source, page, projected_transcript, projected_usage, range_transaction,
+        range_with_snapshot, selected, transcript_page, AnswerReader,
+    };
+
+    #[cfg(test)]
+    mod format_tests;
+    #[cfg(test)]
+    pub(super) use format_tests::is_segmented;
+
+    pub(super) mod reply_preview {
+        //! Name the shared reply preview for the existing application caller.
+        pub(in crate::store) use cma_core_store::agent_log_segment_reads::reply_preview::read;
+
+        #[cfg(test)]
+        use super::MongoSandboxStore;
+        #[cfg(test)]
+        use layer2_core::sandbox::{
+            store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentReplyPreview,
+            AssistantReplyPreview,
+        };
+        #[cfg(test)]
+        use mongodb::bson::doc;
+        #[cfg(test)]
+        mod tests;
+    }
+
+    #[cfg(test)]
+    mod transcript {
+        //! Bind the database tests of the shared turn pages to the application's store.
+        use super::shared::transcript::{page_with_capture, MAX_BYTES};
+        use crate::store::{
+            agent_log_segments::{self as segments, capture, projection},
+            sandbox_mongo::MongoSandboxStore,
+        };
+        use cma_core_store::agent_log_segments::transcript_materialize::append;
+        use layer2_core::sandbox::{
+            store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTranscript,
+            AgentTranscriptPage, AgentTranscriptPageRequest, AgentTranscriptTurn,
+            AgentUsageReading,
+        };
+        use mongodb::{bson::doc, options::ReadConcern, ClientSession};
+
+        mod tests;
+
+        async fn page(
+            store: &MongoSandboxStore,
+            agent: &Agent,
+            session: &mut ClientSession,
+            request: &AgentTranscriptPageRequest,
+        ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
+            let mode = capture::CaptureMode::Snapshot;
+            page_with_capture(
+                store.logs(),
+                agent,
+                session,
+                request,
+                mode,
+                super::LEGACY_PAGES,
+            )
+            .await
+        }
+    }
+
+    /// Both kinds of page of a legacy log.
+    pub(super) const LEGACY_PAGES: shared::LegacyPages<MongoSandboxStore> = shared::LegacyPages {
+        page: legacy_page,
+        export: legacy_export,
+    };
+
+    // formal: no decision — Read the usage of a legacy log in the caller's snapshot.
+    pub(super) fn legacy_usage<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<AgentUsageReading>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::usage(store, agent, session))
+    }
+
+    // formal: no decision — Read one page of a legacy log at the caller's watermark.
+    fn legacy_page<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+        request: &'a AgentTranscriptPageRequest,
+        watermark: u64,
+    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::transcript::page(
+            store, agent, session, request, watermark,
+        ))
+    }
+
+    // formal: no decision — Read one export page of a legacy log in the caller's snapshot.
+    fn legacy_export<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+        request: &'a AgentTranscriptPageRequest,
+    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::transcript::export_page(
+            store, agent, session, request,
+        ))
+    }
+}
 pub(crate) mod agent_log_segments;
 mod agent_log_store;
 pub(crate) mod agent_log_telemetry;
-mod agent_log_transcript;
+mod agent_log_transcript {
+    //! Keep the application's rollout switch in front of the shared legacy transcript.
+    use super::sandbox_mongo::MongoSandboxStore;
+    use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
+
+    const ROLLOUT_FLAG: &str = "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED";
+
+    impl MongoSandboxStore {
+        pub(crate) fn with_bounded_transcript_reads(mut self, enabled: bool) -> Self {
+            self.bounded_transcript_reads = enabled;
+            self
+        }
+
+        pub(super) async fn read_transcript_log(
+            &self,
+            expected: &Agent,
+        ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+            if !self.bounded_transcript_reads
+                && std::env::var(ROLLOUT_FLAG).as_deref() != Ok("true")
+            {
+                return Ok(None);
+            }
+            cma_core_store::agent_log_transcript::read_transcript_log(self.logs(), expected).await
+        }
+    }
+}
 mod agent_log_usage;
 pub(crate) mod agent_observation;
 mod agent_opening_reads;
@@ -57,8 +365,9 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-use cma_core_store::title_retry as agent_title_retry;
-mod agent_title_state;
+#[cfg(test)]
+mod agent_title_rollback_tests;
+use cma_core_store::agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;
@@ -69,14 +378,13 @@ pub(crate) mod agent_worker_transaction;
 pub(crate) mod retained_choice_warning;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
-pub(crate) mod transaction_barrier;
+pub(crate) use cma_core_store::transaction_barrier;
 pub(crate) mod turn_timeouts;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::adoption_probe;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::skill_result_test_support;
 mod agent_worktree_recovery;
-mod agent_worktree_recovery_records;
 mod agent_write_coordination;
 pub(crate) use agent_ownership::admission::PUBLISH_CONNECTION_DEADLINE;
 mod agents;
@@ -105,15 +413,12 @@ mod child_writer_claims;
 mod codex_subscriptions;
 mod connection_recovery_activity;
 mod contention;
-mod cooperative_budget;
 pub(crate) mod creation_outcomes;
 mod default_profiles;
 pub mod directory;
 mod durability;
 mod empty_discovery;
 mod encryption;
-mod execution_sections;
-mod initial_worktree_claim;
 pub(crate) mod legal_consents;
 mod media_uploads;
 mod online_backfill;
@@ -122,7 +427,31 @@ pub(crate) mod registration_capacity;
 mod retained_consents;
 mod segment_response;
 mod transaction_scope;
-pub(crate) mod transaction_terminal;
+/// Existing path of the guarded terminal commands in the core store crate.
+pub(crate) mod transaction_terminal {
+    pub(crate) use cma_core_store::transaction_terminal::{
+        box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
+        session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
+        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
+        QuarantinedSession,
+    };
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::guarded::{
+        scope_permits_for_test, track_cleanup, PAUSE_CLEANUP, TERMINAL_CLEANUP,
+    };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::quarantine::{
+        KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
+use cma_core_store::agent_log_storage::scan_telemetry::{cooperative_budget, execution_sections};
 pub(crate) use segment_response::emit as emit_response_reads;
 
 pub(crate) async fn backfill_progress_command(
@@ -163,7 +492,6 @@ pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
 pub(crate) mod ledger_retirement;
 mod legacy_answer;
-mod legacy_history;
 mod legacy_schema;
 mod lifecycle_execution;
 pub(crate) mod lifecycle_transaction;
@@ -175,6 +503,8 @@ mod marketplace_query;
 mod marketplace_support;
 mod marketplace_visibility;
 pub(crate) mod measured_capture;
+#[cfg(test)]
+#[path = "message_feedback_test_fixture.rs"]
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;
@@ -224,7 +554,7 @@ pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
-pub(crate) mod sandbox_colors;
+pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
 mod sandbox_credentials;
 mod sandbox_events;
@@ -423,8 +753,6 @@ pub use trigger_definitions::MongoTriggerDefinitionStore;
 pub(crate) mod event_workers;
 pub(crate) mod isolation;
 mod legacy_finalization;
-mod legacy_reuse_lifecycle;
-mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
 pub(crate) mod released_runtimes;

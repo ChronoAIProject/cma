@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -149,1 +149,1 @@
+-        increment: 1,
++        increment: 2,

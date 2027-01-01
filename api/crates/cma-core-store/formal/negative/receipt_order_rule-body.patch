@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -64,3 +64,3 @@
+     if last_order < i64::MAX as u64 {
+-        Some(last_order + 1)
++        Some(last_order)
+     } else {

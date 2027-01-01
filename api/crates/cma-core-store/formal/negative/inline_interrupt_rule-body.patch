@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    same(current, observed) && interrupt && !expired
++    same(current, observed) && interrupt
+ }

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -196,3 +196,3 @@
+         && matches!(facts.permit_action, PermitAction::Resume)
+-        && facts.permit_generation < facts.high_water
++        && facts.permit_generation <= facts.high_water
+ }

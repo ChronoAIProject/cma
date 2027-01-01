@@ -39,6 +39,7 @@ service = "agent-manager"
 layer = "binary"
 allow = [
     "cma-access",
+    "cma-agent-manager",
     "cma-trigger",
     "cma-allocator-qualification",
     "cma-auth",
@@ -74,6 +75,14 @@ manifest = "api/crates/cma-access/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
+
+[[packages]]
+id = "cma-agent-manager"
+name = "cma-agent-manager"
+manifest = "api/crates/cma-agent-manager/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "layer2-core"]
 
 [[packages]]
 id = "cma-allocator-qualification"
@@ -145,7 +154,7 @@ name = "cma-core-store"
 manifest = "api/crates/cma-core-store/Cargo.toml"
 service = "agent-manager"
 layer = "core"
-allow = ["cma-kit-mongo", "cma-sandbox-domain", "layer2-core", "layer3-adapter"]
+allow = ["cma-conversation-types", "cma-kit-mongo", "cma-operation-runner", "cma-runtime-wire", "cma-sandbox-domain", "cma-types", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-documents"
@@ -218,7 +227,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
+allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-qualification"
@@ -677,13 +686,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 85 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 87, requested = ["test-support"] },
 ]
 
 [[known]]

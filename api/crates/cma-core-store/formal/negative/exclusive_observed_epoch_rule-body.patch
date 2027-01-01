@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -50,3 +50,3 @@
+     match stored {
+-        Some(value) if value >= 0 => Some(value as u64),
++        Some(value) if value > 0 => Some(value as u64),
+         _ => None,

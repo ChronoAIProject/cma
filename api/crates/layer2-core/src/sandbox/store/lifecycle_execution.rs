@@ -4,12 +4,13 @@ use agents::{validate_agent_change, validate_checkpoint_agents};
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
+use cma_sandbox_domain::mutation_guard::SandboxCustody;
 
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::ids::{AgentId, SandboxId, WorkspaceId};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxStatus,
+    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxBackgroundCheckpoint,
+    SandboxCheckpointRef, SandboxEventKind, SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -54,53 +55,24 @@ pub struct RetiredWorkspaceRuntimePath {
 }
 
 /// Exact persisted authority a lifecycle side effect was observed under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxMutationGuard {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub expected_revision: u64,
-    pub status: SandboxStatus,
-    pub op_lease: Option<ActiveOpLease>,
-    pub runtime: Option<RuntimeBinding>,
-    pub background_checkpoint: Option<Box<crate::sandbox::SandboxBackgroundCheckpoint>>,
-    pub checkpoint_epoch_high_water: u64,
-}
+pub type SandboxMutationGuard = cma_sandbox_domain::mutation_guard::SandboxMutationGuard<
+    RuntimeBinding,
+    SandboxBackgroundCheckpoint,
+>;
 
-impl SandboxMutationGuard {
-    pub fn capture(sandbox: &Sandbox) -> Self {
+impl<'a> From<&'a Sandbox> for SandboxCustody<'a, RuntimeBinding, SandboxBackgroundCheckpoint> {
+    // formal: no decision — Borrow the eight stored fields of the Sandbox custody view.
+    fn from(sandbox: &'a Sandbox) -> Self {
         Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            expected_revision: sandbox.revision,
+            id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            revision: sandbox.revision,
             status: sandbox.status,
-            op_lease: sandbox.operation_lease().cloned(),
-            runtime: sandbox.runtime.clone(),
-            background_checkpoint: sandbox.lifecycle.background_checkpoint.clone(),
-            checkpoint_epoch_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
+            lease: sandbox.operation_lease(),
+            runtime: sandbox.runtime.as_ref(),
+            background_checkpoint: sandbox.lifecycle.background_checkpoint.as_deref(),
+            checkpoint_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
         }
-    }
-
-    /// Content comparison only. Durable writers must also fence live authority
-    /// at the write; an extended expiry cannot substitute another holder/fence.
-    pub fn matches(&self, sandbox: &Sandbox) -> bool {
-        self.sandbox_id == sandbox.id
-            && self.owner == sandbox.owner
-            && self.expected_revision == sandbox.revision
-            && self.status == sandbox.status
-            && match (self.op_lease.as_ref(), sandbox.operation_lease()) {
-                (Some(original), Some(current))
-                    if current.lease_until_ms >= original.lease_until_ms =>
-                {
-                    let mut renewed = original.clone();
-                    renewed.lease_until_ms = current.lease_until_ms;
-                    renewed == *current
-                }
-                (None, None) => true,
-                _ => false,
-            }
-            && self.runtime == sandbox.runtime
-            && self.background_checkpoint == sandbox.lifecycle.background_checkpoint
-            && self.checkpoint_epoch_high_water == sandbox.lifecycle.checkpoint_epoch_high_water
     }
 }
 

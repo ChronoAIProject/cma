@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules_spec.rs
++++ b/src/agent_log_segments/publication/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn publication_record_version_rule(version: i64, agent_present: bool, result: bool) -> bool {
+-    result <==> version as int == if agent_present { 2int } else { 1int }
++    (version as int == if agent_present { 2int } else { 1int }) ==> result
+ }

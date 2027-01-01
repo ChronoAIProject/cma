@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn segment_retained_row_rule<F: FnOnce() -> bool>(selected: bool, done: F, retained: bool) -> bool {
+-    if selected { done.ensures((), !retained) } else { !retained }
++    if selected { done.ensures((), !retained) } else { true }
+ }

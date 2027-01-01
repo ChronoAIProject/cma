@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -21,3 +21,3 @@
+     match shard {
+-        Some(shard) => shard < PLATFORM_COUNTER_COUNT,
++        Some(shard) => shard <= PLATFORM_COUNTER_COUNT,
+         None => true,

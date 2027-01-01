@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    same_home(observed.home, expected.home)
++    same_home(observed.home, observed.home)
+         && expected.owner == observed.owner

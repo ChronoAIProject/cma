@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules.rs
++++ b/src/segment_response_suffix/rules.rs
+@@ -63,3 +63,3 @@
+     let bound = if head <= budget { head } else { budget };
+-    if tail > bound {
++    if tail >= bound {
+         SuffixRange::Fallback

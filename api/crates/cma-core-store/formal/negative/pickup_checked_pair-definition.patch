@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules_spec.rs
++++ b/src/agent_commands/pickup/rules_spec.rs
+@@ -24,3 +24,3 @@
+     ) -> bool {
+-        &&& result.is_some() <==> (command.is_ok() && (lane matches Some(Ok(_))))
++        &&& result.is_some() ==> (command.is_ok() && (lane matches Some(Ok(_))))
+         &&& if let Some((kept_command, kept_lane)) = result {

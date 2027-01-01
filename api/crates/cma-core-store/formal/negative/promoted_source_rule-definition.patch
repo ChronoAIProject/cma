@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_interrupt/rules_spec.rs
++++ b/src/agent_commands/queued_interrupt/rules_spec.rs
+@@ -17,3 +17,3 @@
+         } else {
+-            if existing { PromotedSource::Corrupt } else { PromotedSource::NotFound }
++            PromotedSource::NotFound
+         }

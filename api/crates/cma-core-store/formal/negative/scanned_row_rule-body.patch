@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -151,3 +151,3 @@
+         RowRead::Command => match valid_receipt {
+-            Some(false) => ScannedRow::Record,
++            Some(false) => ScannedRow::Return,
+             Some(true) | None => ScannedRow::Return,

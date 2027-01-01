@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules_spec.rs
++++ b/src/agent_commands/targeted_control/rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn control_source_rule(mode: ControlMode, promotes: bool, promoted: bool, same: bool) -> bool {
+-        same <==> (mode == ControlMode::Reserve ==> promotes == promoted)
++        same <==> (mode == ControlMode::Reserve ==> promotes || !promoted)
+     }

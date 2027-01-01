@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ledger_rules_spec.rs
++++ b/src/agent_commands/ledger_rules_spec.rs
+@@ -3,3 +3,3 @@
+         &&& (result is Some) == (current <= i64::MAX)
+-        &&& (result is Some ==> (result->0).0 == current && (result->0).1 == current + 1)
++        &&& (result is Some ==> (result->0).0 == current)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -250,3 +250,3 @@
+     }
+-    found.is_some()
++    found.is_none()
+ }

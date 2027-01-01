@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -179,6 +179,6 @@
+ ) -> SourceRow {
+-    if !owner || sequence != Some(expected) || expected > end {
++    if (expected == 1) != created {
++        SourceRow::InvalidCreation
++    } else if !owner || sequence != Some(expected) || expected > end {
+         SourceRow::SequenceConflict
+-    } else if (expected == 1) != created {
+-        SourceRow::InvalidCreation
+     } else {

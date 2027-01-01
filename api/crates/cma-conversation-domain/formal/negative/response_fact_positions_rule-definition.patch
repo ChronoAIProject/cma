@@ -1,0 +1,9 @@
+--- a/src/turn_fact_rules_spec.rs
++++ b/src/turn_fact_rules_spec.rs
+@@ -8,5 +8,5 @@
+     let approval_bound = match evidence.approval {
+         Some(seq) => evidence.turn < seq <= evidence.through
+-            && match evidence.terminal { Some(end) => seq < end, None => true },
++            && match evidence.terminal { Some(end) => seq <= end, None => true },
+         None => true,
+     };

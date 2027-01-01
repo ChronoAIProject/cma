@@ -24,14 +24,21 @@ async fn quarantine_survives_a_revision_race_but_does_not_cross_incarnations() {
     let revision = agent.revision;
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
-    assert!(proof::quarantine_row(&store, &row).await.is_ok());
+    assert!(proof::quarantine_row(store.logs(), &row).await.is_ok());
     let current = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
         .await
         .unwrap()
         .unwrap();
-    assert!(current.contains_key(QUARANTINE_FIELD));
+    assert_eq!(
+        current.get_document(QUARANTINE_FIELD).unwrap(),
+        &doc! {
+            "format": 1_i64,
+            "reason": "integrity_validation_failed",
+            "observed_head": 0_i64,
+        },
+    );
     // Simulate a different creation incarnation under the same id. A delayed
     // observation is not allowed to invalidate that separate history.
     store
@@ -45,7 +52,7 @@ async fn quarantine_survives_a_revision_race_but_does_not_cross_incarnations() {
         )
         .await
         .unwrap();
-    assert!(proof::quarantine_row(&store, &row).await.is_err());
+    assert!(proof::quarantine_row(store.logs(), &row).await.is_err());
     let replaced = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })

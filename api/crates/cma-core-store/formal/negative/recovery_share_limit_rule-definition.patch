@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/policy_fence_spec.rs
++++ b/src/agent_capacity_recovery/policy_fence_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn recovery_share_limit_rule(count: usize, limit: usize, allowed: bool) -> bool {
+-    allowed == (count as int <= limit as int)
++    allowed == (count as int <= limit as int) || count == limit
+ }

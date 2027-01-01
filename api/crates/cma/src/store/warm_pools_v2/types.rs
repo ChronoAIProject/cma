@@ -11,10 +11,8 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use serde::{Deserialize, Serialize};
 
 use super::documents::{AdminSettledOutcome, LaneReleaseDoc, WarmPoolTargetDoc};
-use crate::{
-    sandbox::worker::fenced_timeout::OperationContext, store::outbox_debts::WriterError,
-    telemetry::evidence::TxnWindow,
-};
+use crate::{sandbox::worker::fenced_timeout::OperationContext, store::outbox_debts::WriterError};
+use cma_core_store::process_evidence::TxnWindow;
 
 /// Errors produced by Warm Pool v2 durable store operations.
 #[derive(Debug, thiserror::Error)]

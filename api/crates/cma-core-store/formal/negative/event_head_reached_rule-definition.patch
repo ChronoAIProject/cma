@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules_spec.rs
++++ b/src/sandbox_storage/event_reads/rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn event_head_reached_rule(sequence: u64, head: u64, reached: bool) -> bool {
+-    reached <==> sequence == head
++    reached ==> sequence == head
+ }

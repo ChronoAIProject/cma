@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -64,3 +64,3 @@
+                 && columns.expires == Some(expires),
+-            Err(()) => !(only_token && columns.token.is_none()) && !user && !complete,
++            Err(()) => !(only_token && columns.token.is_none()) && !complete,
+         }

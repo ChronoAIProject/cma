@@ -1,0 +1,7 @@
+--- a/src/agent_commands/batch_settlement/rules.rs
++++ b/src/agent_commands/batch_settlement/rules.rs
+@@ -27,3 +27,3 @@
+         Some(found) => found,
+-        None => true,
++        None => false,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules_spec.rs
++++ b/src/agent_commands/targeted_control/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn control_start_rule(bound: bool, start: ControlStart) -> bool {
+-        start == if bound { ControlStart::WriteFirst } else { ControlStart::ReadFirst }
++        start == if !bound { ControlStart::WriteFirst } else { ControlStart::ReadFirst }
+     }

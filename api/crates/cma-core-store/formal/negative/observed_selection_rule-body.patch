@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -59,3 +59,3 @@
+         None => true,
+-        Some(observed) => observed.id == selected.id && observed.revision == selected.revision,
++        Some(observed) => observed.id == selected.id && observed.revision >= selected.revision,
+     }

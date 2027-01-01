@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules.rs
++++ b/src/agent_log_segments/writer_reconcile_rules.rs
+@@ -58,3 +58,3 @@
+         (Some(left), Some(right)) => slot_fingerprint_matches(left, right),
+-        _ => false,
++        _ => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -144,3 +144,3 @@
+         Some(hold) => {
+-            if stored && hold == key {
++            if stored {
+                 HoldCheck::Compare

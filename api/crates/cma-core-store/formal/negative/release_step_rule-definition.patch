@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -32,3 +32,3 @@
+             ReleaseStep::Write
+-        } else if !prompt.pending && prompt.released_at == Some(fence) {
++        } else if !prompt.pending && prompt.released_at is Some {
+             ReleaseStep::Confirm

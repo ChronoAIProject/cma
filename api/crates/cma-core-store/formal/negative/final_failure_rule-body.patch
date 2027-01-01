@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -134,3 +134,3 @@
+ pub fn failure_is_final(failed: bool, never_written: bool, runtime_lost: bool) -> bool {
+-    failed && (never_written || runtime_lost)
++    never_written || runtime_lost
+ }

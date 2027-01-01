@@ -1,4 +1,14 @@
 use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, SandboxModelError};
+use cma_sandbox_domain::first_message_shape::{
+    self as shape, first_message_startup_step, first_message_unattempted, FirstMessageShape,
+    FirstMessageStartupStep,
+};
+
+/// Both answers of the startup rules for one stored record.
+struct StartupDecision {
+    unattempted: bool,
+    step: FirstMessageStartupStep,
+}
 
 impl FirstMessageRecord {
     pub fn refuse_budget(
@@ -33,17 +43,19 @@ impl FirstMessageRecord {
     }
     /// Close a never-dispatched creation input when conversation startup ends.
     /// This does not authorize retry on the failed Agent or invent a turn.
+    // formal: core — Validate the record, then retain, fail or refuse it by its state and attempt fields. | first message record without a verified export | A refused record stays unchanged. | cma_sandbox_domain::first_message_shape::first_message_startup_step
     pub fn fail_startup(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         // A bound creation command can finish before startup does. Keep its
         // terminal evidence while allowing the Agent's failure to publish.
-        if self.state == FirstMessageDelivery::Failed && self.unattempted() {
-            return Ok(());
-        }
-        if self.state != FirstMessageDelivery::Queued || !self.unattempted() {
-            return Err(SandboxModelError::invalid_value(
-                "first_message.startup_failure",
-            ));
+        match self.startup_decision().step {
+            FirstMessageStartupStep::Retain => return Ok(()),
+            FirstMessageStartupStep::Fail => {}
+            FirstMessageStartupStep::Refuse => {
+                return Err(SandboxModelError::invalid_value(
+                    "first_message.startup_failure",
+                ));
+            }
         }
         self.state = FirstMessageDelivery::Failed;
         self.failed_at = Some(at.clone());
@@ -72,14 +84,50 @@ impl FirstMessageRecord {
             })
     }
 
+    // formal: core — Return the attempt answer for every attempt field of this record. | first message record without a verified export | The rule needs all eight fields empty. | cma_sandbox_domain::first_message_shape::first_message_unattempted
     fn unattempted(&self) -> bool {
-        self.attempt == 0
-            && self.recovery_generation == 0
-            && self.fence_sequence == 0
-            && self.dispatch_generation == 0
-            && self.turn_sequence.is_none()
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
+        self.startup_decision().unattempted
+    }
+
+    // formal: core — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence, and return both answers. | first message record without a verified export | Each of the seven stored states has exactly one state in the rule. | cma_sandbox_domain::first_message_shape::first_message_startup_step
+    fn startup_decision(&self) -> StartupDecision {
+        let record = FirstMessageShape {
+            state: match self.state {
+                FirstMessageDelivery::Queued => shape::FirstMessageDelivery::Queued,
+                FirstMessageDelivery::DispatchFenced => shape::FirstMessageDelivery::DispatchFenced,
+                FirstMessageDelivery::WriteConfirmed => shape::FirstMessageDelivery::WriteConfirmed,
+                FirstMessageDelivery::ExecutionObserved => {
+                    shape::FirstMessageDelivery::ExecutionObserved
+                }
+                FirstMessageDelivery::Completed => shape::FirstMessageDelivery::Completed,
+                FirstMessageDelivery::Failed => shape::FirstMessageDelivery::Failed,
+                FirstMessageDelivery::RecoveryRequired => {
+                    shape::FirstMessageDelivery::RecoveryRequired
+                }
+            },
+            attempt: self.attempt,
+            recovery_generation: self.recovery_generation,
+            fence_sequence: self.fence_sequence,
+            dispatch_generation: self.dispatch_generation,
+            turn_sequence: self.turn_sequence,
+            dispatch_fenced_at: self.dispatch_fenced_at.as_deref(),
+            write_confirmed_at: self.write_confirmed_at.as_deref(),
+            execution_observed_at: self.execution_observed_at.as_deref(),
+            completed_at: self.completed_at.as_deref(),
+            failed_at: self.failed_at.as_deref(),
+            failure: self
+                .failure
+                .as_ref()
+                .map(|failure| shape::FirstMessageFailureShape {
+                    code: &failure.code,
+                    detail: &failure.detail,
+                    retryable: failure.retryable,
+                    occurred_at: &failure.occurred_at,
+                }),
+        };
+        StartupDecision {
+            unattempted: first_message_unattempted(&record),
+            step: first_message_startup_step(&record),
+        }
     }
 }

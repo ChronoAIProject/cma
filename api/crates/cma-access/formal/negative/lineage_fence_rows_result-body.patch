@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -830,4 +830,4 @@
+         (SnapshotRoot::Sandbox, Some(sandbox)),
++        (SnapshotRoot::Worktree, worktree),
+         (SnapshotRoot::Workspace, workspace),
+-        (SnapshotRoot::Worktree, worktree),
+         (SnapshotRoot::Agent, agent),

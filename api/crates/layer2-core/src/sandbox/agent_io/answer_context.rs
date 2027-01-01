@@ -14,14 +14,16 @@ pub struct AnswerContext {
 }
 
 impl AnswerContext {
+    // formal: core — Check the retained turn and answer before admitting the command. | cma_sandbox_domain::answer_context::answer_context_coordinates_valid
     pub fn validate(&self) -> Result<(), CommandLedgerError> {
-        if self.turn_sequence == 0
-            || self.answer_sequence <= self.turn_sequence
-            || self.answer_sequence > i64::MAX as u64
-        {
-            return Err(CommandLedgerError::Invalid);
+        if cma_sandbox_domain::answer_context::answer_context_coordinates_valid(
+            self.turn_sequence,
+            self.answer_sequence,
+        ) {
+            Ok(())
+        } else {
+            Err(CommandLedgerError::Invalid)
         }
-        Ok(())
     }
 
     pub fn bind(self, command: &mut AgentCommand) -> Result<(), CommandLedgerError> {

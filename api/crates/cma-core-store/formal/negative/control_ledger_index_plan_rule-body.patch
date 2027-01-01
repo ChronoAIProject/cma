@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules.rs
++++ b/src/sandbox_control_storage/records/rules.rs
+@@ -81,3 +81,3 @@
+             unique: true,
+-            partial: Some(("queued", true)),
++            partial: Some(("queued", false)),
+         },

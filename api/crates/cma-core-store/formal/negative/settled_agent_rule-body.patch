@@ -1,0 +1,6 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -36,3 +36,2 @@
+         && last_seq == cutoff
+-        && !in_turn
+ }

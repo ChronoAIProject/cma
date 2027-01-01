@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -38,3 +38,3 @@
+         match place {
+-            Some(found) => revision > 0 && found.after_order == order && found.source_revision == revision - 1,
++            Some(found) => revision > 0 && found.source_revision == revision - 1,
+             None => order > i64::MAX || revision == 0 || revision - 1 > i64::MAX,

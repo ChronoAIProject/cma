@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -48,3 +48,3 @@
+         &&& rollout_token_rule(seed, true)
+-        &&& (basis_points > 0 ==> seed.len() > 0)
++        &&& true
+         &&& (enabled ==> agents.len() + owners.len() > 0 || basis_points > 0)

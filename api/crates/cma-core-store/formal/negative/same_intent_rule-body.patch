@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn same_intent(retained: &str, requested: &str) -> bool {
+-    retained == requested
++    retained == retained
+ }

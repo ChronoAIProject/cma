@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -77,3 +77,3 @@
+     match stored {
+-        Some(key) => key == format_turn_key(expected.agent, expected.turn).as_str(),
++        Some(_) => true,
+         None => false,

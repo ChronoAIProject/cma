@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -98,1 +98,1 @@
+-        || agent.last_sequence - anchor.after_sequence > page as u64
++        || agent.last_sequence - anchor.after_sequence >= page as u64

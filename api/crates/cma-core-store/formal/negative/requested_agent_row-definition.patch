@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn requested_agent_row(after: u64, end: u64, seq: u64, result: bool) -> bool {
+-    result == (after as int + 1 <= seq <= end)
++    result ==> (after as int + 1 <= seq <= end)
+ }

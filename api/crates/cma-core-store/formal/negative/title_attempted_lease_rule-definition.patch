@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -163,1 +163,1 @@
+-        allowed <==> (lease ==> attempted)
++        (lease ==> attempted) ==> allowed

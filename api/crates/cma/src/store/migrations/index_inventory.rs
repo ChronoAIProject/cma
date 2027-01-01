@@ -26,6 +26,6 @@ pub(in crate::store) async fn strict_pending_if_present(
     else {
         return Ok(None);
     };
-    crate::store::agent_log_segments::capture::preview_budget::catalog_response(&response)?;
+    cma_core_store::agent_log_segments::preview_budget::catalog_response(&response)?;
     strict_missing(&entries(&response)?, desired).map(Some)
 }

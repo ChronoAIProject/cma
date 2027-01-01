@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision_spec.rs
++++ b/src/gateway_config_decision_spec.rs
+@@ -49,1 +49,1 @@
+-    valid == (scheme_allowed && parts.username@.len() == 0 && !parts.password_present
++    valid ==> (scheme_allowed && parts.username@.len() == 0 && !parts.password_present

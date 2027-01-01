@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -192,3 +192,3 @@
+     };
+-    let bound = hold.turn || hold.generation || hold.certification;
++    let bound = hold.turn || hold.generation;
+     if same_owner && !bound && hold.valid_policy && hold.unchanged {

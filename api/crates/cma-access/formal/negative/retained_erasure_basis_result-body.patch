@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -977,3 +977,3 @@
+             match (keys.actor_subject, keys.owner_subject) {
+-                (Some(actor), Some(subject)) if actor == subject => owner,
++                (Some(_), Some(_)) => owner,
+                 _ => return Err(ExecutionError::Corrupt),

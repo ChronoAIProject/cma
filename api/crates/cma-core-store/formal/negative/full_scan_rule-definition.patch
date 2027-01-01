@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -24,3 +24,3 @@
+     pub open spec fn full_scan_rule(examined: u16, limit: u16, full: bool) -> bool {
+-        full <==> examined == limit
++        full <==> examined >= limit
+     }

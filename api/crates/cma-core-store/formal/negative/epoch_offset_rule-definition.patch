@@ -1,0 +1,5 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -172,1 +172,1 @@
+-            Err(before) => offset as int == -(before.0 as int * 1_000_000_000 + before.1 as int),
++            Err(before) => offset <= 0,

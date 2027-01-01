@@ -1,0 +1,5 @@
+--- a/src/config/launch_spec.rs
++++ b/src/config/launch_spec.rs
+@@ -6,1 +6,1 @@
+-        LaunchAllowance::Visitor => allow_visitor,
++        LaunchAllowance::Visitor => true,

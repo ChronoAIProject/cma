@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/staged_evidence/rules_spec.rs
++++ b/src/agent_log_storage/staged_evidence/rules_spec.rs
+@@ -30,4 +30,4 @@
+ pub open spec fn staged_batch_steps<R>(rows: Seq<BatchRow<R>>, steps: Seq<BatchStep<R>>) -> bool {
+     steps.len() == rows.len()
+-        && forall |i: int| 0 <= i < rows.len() ==> staged_batch_step(rows[i], #[trigger] steps[i])
++        && forall |i: int| 0 < i < rows.len() ==> staged_batch_step(rows[i], #[trigger] steps[i])
+ }

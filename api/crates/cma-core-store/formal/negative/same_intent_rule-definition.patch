@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn same_intent_rule(retained: &str, requested: &str, same: bool) -> bool {
+-        same <==> retained@ == requested@
++        same ==> retained@ == requested@
+     }

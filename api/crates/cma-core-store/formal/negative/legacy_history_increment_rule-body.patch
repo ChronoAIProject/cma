@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -64,1 +64,1 @@
+-    count.checked_add(1)
++    count.checked_add(2)

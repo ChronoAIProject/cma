@@ -23,10 +23,22 @@ pub const ACTIVITY_OUTCOME_UNCONFIRMED: &str = "outcome_unconfirmed";
 pub struct ActivityId(pub String);
 
 impl ActivityId {
-    // formal: no decision — Mint a fresh activity identifier with the activity prefix.
+    // formal: core — Mint a fresh activity identifier with the activity prefix. | activity::activity_id_text
     pub fn generate() -> Self {
-        Self(format!("act_{}", uuid::Uuid::new_v4().simple()))
+        let mut buffer = uuid::Uuid::encode_buffer();
+        let suffix = uuid::Uuid::new_v4().simple().encode_lower(&mut buffer);
+        Self(activity_id_text(suffix))
     }
+}
+
+/// Attach the activity prefix to the exact simple UUID spelling.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures activity_id_text_result(suffix, text@)))]
+pub fn activity_id_text(suffix: &str) -> String {
+    let mut text = String::new();
+    text.push_str("act_");
+    text.push_str(suffix);
+    text
 }
 
 /// High-level action recorded without carrying a resource-specific command model.

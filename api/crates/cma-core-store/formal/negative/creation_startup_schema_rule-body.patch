@@ -1,0 +1,7 @@
+--- a/src/creation_startup/rules.rs
++++ b/src/creation_startup/rules.rs
+@@ -27,3 +27,3 @@
+         pending_index: "creation_proof_pending_lease",
+-        pending_keys: [("epoch", 1), ("state.kind", 1), ("lease_until", 1)],
++        pending_keys: [("epoch", 1), ("state.kind", 1), ("lease_until", -1)],
+     }

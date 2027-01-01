@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -114,3 +114,3 @@
+     if saved_sandbox.is_some() {
+-        result == Some(false)
++        result.is_some()
+     } else {

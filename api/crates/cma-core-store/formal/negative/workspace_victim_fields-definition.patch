@@ -1,0 +1,10 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules_spec.rs
+@@ -4,5 +4,4 @@
+     match fields {
+-        Some(selected) => key_count == Some(2usize)
+-            && selected.agents@ == "agents"@ && selected.worktrees@ == "worktrees"@,
+-        None => key_count != Some(2usize),
++        Some(selected) => selected.agents@ == "agents"@ && selected.worktrees@ == "worktrees"@,
++        None => true,
+     }

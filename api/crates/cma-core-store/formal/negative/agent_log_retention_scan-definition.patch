@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan_spec.rs
++++ b/src/agent_log_storage/retention_plan_spec.rs
+@@ -4,3 +4,3 @@
+     scan.either@ == "$or"@ && scan.sandbox@ == sandbox@
+-        && scan.owners@[0]@ == "sandbox_id"@ && scan.owners@[1]@ == "record.sandbox_id"@
++        && scan.owners@[0]@ == "sandbox_id"@
+         && scan.id@ == "_id"@ && scan.schema@ == "document_schema_version"@

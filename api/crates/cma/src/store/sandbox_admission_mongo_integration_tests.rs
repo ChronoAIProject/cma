@@ -113,6 +113,7 @@ fn admission(id: &str, launch_id: &str, limit: u16) -> SandboxAdmission {
 async fn trigger_replay_survives_lifecycle_changes_and_precedes_zero_quota() {
     let (client, database) = database("replay").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let first = admission("sbx_first", "launch-replay", 1);
     let created = match store.admit_sandbox(first.clone()).await.unwrap() {
         SandboxAdmissionResult::Created(sandbox) => sandbox,
@@ -237,6 +238,7 @@ async fn trigger_replay_survives_lifecycle_changes_and_precedes_zero_quota() {
 async fn replay_discovery_rejects_hidden_query_field_drift_and_duplicate_identity() {
     let (client, database) = database("corrupt_replay_query").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let first = admission("sbx_corrupt_origin", "launch-corrupt-origin", 3);
     let created = match store.admit_sandbox(first).await.unwrap() {
         SandboxAdmissionResult::Created(sandbox) => sandbox,
@@ -311,6 +313,7 @@ async fn replay_discovery_rejects_hidden_query_field_drift_and_duplicate_identit
 async fn concurrent_trigger_admissions_converge_on_one_origin_row_and_event() {
     let (client, database) = database("concurrent_replay").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let results = futures_util::future::join_all((0..12).map(|index| {
         let store = store.clone();
         async move {
@@ -372,6 +375,7 @@ async fn exact_admission_replay_precedes_deletion_but_new_admission_is_refused()
     use layer2_core::account_deletion::AccountDeletionStore;
     let (client, database) = database("deletion_replay").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let created = match store
         .admit_sandbox(admission("sbx_original", "launch-original", 1))
         .await

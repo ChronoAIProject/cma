@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn checkpoint_number_rule(observed: Option<i64>, result: Option<u64>) -> bool {
+-    &&& result is Some <==> (observed matches Some(value) && value >= 0)
++    &&& result is Some ==> (observed matches Some(value) && value >= 0)
+     &&& result matches Some(value) ==> (observed matches Some(signed) && value as int == signed as int)

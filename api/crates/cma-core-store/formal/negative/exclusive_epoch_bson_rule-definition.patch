@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -2,4 +2,3 @@
+     pub open spec fn exclusive_epoch_bson_rule(epoch: u64, stored: i64) -> bool {
+-        (stored as int) == if (epoch as int) <= i64::MAX { epoch as int }
+-            else { epoch as int - (u64::MAX as int + 1) }
++        if (epoch as int) <= i64::MAX { (stored as int) == epoch as int } else { stored < 0 }
+     }

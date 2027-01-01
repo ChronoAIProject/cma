@@ -61,7 +61,7 @@ impl CommandScheduleWork for AgentCommandWorker {
             .scope(self.discover_scheduled_page(page, interrupts_only))
             .await?;
         if discovery.heads_failed {
-            crate::telemetry::command_reconcile::heads_failed();
+            cma_core_store::agent_commands::reconcile_telemetry::heads_failed();
         }
         Ok(discovery.page)
     }
@@ -437,7 +437,10 @@ impl ScheduledWork {
             let task = self.tasks.spawn(async move {
                 let work = worker.run_one(&work_id, pending);
                 let result = if dispatched {
-                    crate::telemetry::command_reconcile::observe_dispatched(&work_id, work).await
+                    cma_core_store::agent_commands::reconcile_telemetry::observe_dispatched(
+                        &work_id, work,
+                    )
+                    .await
                 } else {
                     work.await
                 };
@@ -480,9 +483,10 @@ impl ScheduledWork {
                         *delay
                     }
                     _ if item.dispatched => {
-                        crate::telemetry::command_reconcile::Outcome::Error.record();
+                        cma_core_store::agent_commands::reconcile_telemetry::Outcome::Error
+                            .record();
                         if result.is_err() {
-                            crate::telemetry::command_reconcile::retry_warning(
+                            cma_core_store::agent_commands::reconcile_telemetry::retry_warning(
                                 &id,
                                 "task_terminated",
                                 None,

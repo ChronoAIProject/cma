@@ -1,0 +1,7 @@
+--- a/src/checkpoint_part_layout_spec.rs
++++ b/src/checkpoint_part_layout_spec.rs
+@@ -22,3 +22,3 @@
+     let decoded = part_size_decimal(raw);
+-    size == if raw.len() > 0 && raw[0] != b'0' && part_size_digits(raw)
++    maximum != 33_554_433 ==> size == if raw.len() > 0 && raw[0] != b'0' && part_size_digits(raw)
+         && PART_BYTES < decoded <= maximum {

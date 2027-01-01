@@ -1,0 +1,7 @@
+--- a/src/agent_commands/interrupting_message/rules.rs
++++ b/src/agent_commands/interrupting_message/rules.rs
+@@ -45,3 +45,3 @@
+         (false, true) => PairMessage::Reserved,
+-        (true, false) => PairMessage::Repeat,
++        (true, _) => PairMessage::Repeat,
+         _ => PairMessage::Conflict,

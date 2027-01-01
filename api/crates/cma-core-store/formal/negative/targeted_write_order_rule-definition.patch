@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control_fences/rules_spec.rs
++++ b/src/agent_commands/targeted_control_fences/rules_spec.rs
+@@ -40,3 +40,3 @@
+     ) -> bool {
+-        result@[0] == ResourceFence::Agent(agent) && result@[1] == ResourceFence::Sandbox(parent)
++        result@[0] == ResourceFence::Agent(agent)
+     }

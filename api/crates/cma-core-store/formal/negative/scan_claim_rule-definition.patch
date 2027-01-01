@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -175,3 +175,3 @@
+         ScanClaim::Invalid => schema != Some(expected),
+-        ScanClaim::Held => schema == Some(expected) && stored is Some && stored->Some_0@ == token@,
++        ScanClaim::Held => schema == Some(expected),
+         ScanClaim::Other => schema == Some(expected) && (stored is None || stored->Some_0@ != token@),

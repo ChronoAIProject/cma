@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -194,3 +194,3 @@
+     if cohort_contains(agents, agent) || cohort_contains(owners, owner) {
+-        return CohortSelection::Named;
++        return CohortSelection::Excluded;
+     }

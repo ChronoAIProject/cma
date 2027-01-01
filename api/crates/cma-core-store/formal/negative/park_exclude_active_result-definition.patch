@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn park_exclude_active_result(unchecked: Option<Reason>, result: bool) -> bool {
+-    result <==> unchecked.is_none()
++    result ==> unchecked.is_none()
+ }

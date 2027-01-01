@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -580,3 +580,3 @@
+         ProgressText::Origin => ("$record.kind.origin_key", 256),
+-        ProgressText::Call => ("$record.kind.call_id", 256),
++        ProgressText::Call => ("$record.kind.call_id", 512),
+         ProgressText::Status => ("$record.kind.status", 64),

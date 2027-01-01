@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_publication/rules_spec.rs
+@@ -24,3 +24,3 @@
+         let observed = exists |i: int| 0 <= i < entries.len() && #[trigger] observes_interrupt(entries[i], operation, cutoff);
+-        last <==> if completed is Some { written } else { observed }
++        last <==> written || observed
+     }

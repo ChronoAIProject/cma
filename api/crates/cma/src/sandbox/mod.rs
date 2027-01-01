@@ -39,7 +39,7 @@ mod scheduler;
 pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
-pub(crate) use stale_turn_reconciliation::assert_unsealed_probe;
+pub(crate) use stale_turn_reconciliation::{assert_unsealed_probe, UnclearSendCheck};
 mod suggestion_worker;
 pub(crate) use cma_sandbox_ops::suggestions;
 mod title_budget;

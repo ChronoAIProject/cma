@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -544,4 +544,4 @@
+     };
+-    &&& (out == Ok(()) <==> personal)
+-    &&& (out == Err(AccessError::NotFound) <==> !personal)
++    &&& (personal ==> out == Ok(()))
++    &&& (out is Err ==> out == Err(AccessError::NotFound))
+ }

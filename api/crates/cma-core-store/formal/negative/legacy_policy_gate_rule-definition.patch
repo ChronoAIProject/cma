@@ -1,0 +1,7 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -68,2 +68,2 @@
+-            && (gate == LegacyPolicyGate::Retain <==> bound && allow)
+-            && (gate == LegacyPolicyGate::Reject <==> !bound || computed.is_some() && !allow)
++            && (bound && allow ==> gate == LegacyPolicyGate::Retain)
++            && (!bound ==> gate == LegacyPolicyGate::Reject)

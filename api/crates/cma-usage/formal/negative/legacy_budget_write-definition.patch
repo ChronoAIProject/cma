@@ -1,0 +1,7 @@
+--- a/src/budget/legacy_write_spec.rs
++++ b/src/budget/legacy_write_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        None => certified,
++        None => true,
+         Some(write) => {

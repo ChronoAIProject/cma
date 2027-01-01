@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -46,3 +46,3 @@
+             AttemptEnd::Driver { transient, duplicate } if transient || duplicate => NextAttempt::AfterYield,
+-            AttemptEnd::CommitAborted => NextAttempt::AtOnce,
++            AttemptEnd::CommitAborted => next,
+             _ => NextAttempt::Unavailable,

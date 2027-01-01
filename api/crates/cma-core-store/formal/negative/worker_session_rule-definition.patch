@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn worker_session_rule(kind: ChangeKind, has_member: bool, opening: WorkerSession) -> bool {
+-        opening == if has_member && kind != ChangeKind::Reconcile && kind != ChangeKind::Reject {
++        opening == if has_member && kind != ChangeKind::Reconcile {
+             WorkerSession::WithoutPermit

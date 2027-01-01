@@ -1,0 +1,6 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -110,3 +110,2 @@
+             &&& ended == Some(false)
+-            &&& bound
+         }

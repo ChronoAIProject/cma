@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn_spec.rs
++++ b/src/agent_log_codec/turn_spec.rs
+@@ -43,3 +43,3 @@
+         TurnEvent::Started(start) => ordinal == 1 && start as int == turn,
+-        TurnEvent::Finished(finished) => ordinal > 1 && finished as int == turn,
++        TurnEvent::Finished(_) => ordinal > 1,
+         _ => ordinal > 1,

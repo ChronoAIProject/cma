@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn checkpoint_fields_rule(capture_id: bool, started_at: bool, result: bool) -> bool {
+-    !result <==> !capture_id && !started_at
++    !result ==> !capture_id && !started_at
+ }

@@ -1,0 +1,12 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -83,8 +83,7 @@
+     pub open spec fn title_claim_identity_rule(
+         stored: &ClaimIdentity, requested: &ClaimIdentity, result: bool,
+     ) -> bool {
+-        result <==> (stored.holder@ == requested.holder@
+-            && stored.token@ == requested.token@
++        result ==> (stored.holder@ == requested.holder@
+             && stored.mode == requested.mode
+             && stored.acquired_ms == requested.acquired_ms
+             && stored.expires_ms == requested.expires_ms)

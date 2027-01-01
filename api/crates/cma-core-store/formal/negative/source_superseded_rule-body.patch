@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -51,3 +51,3 @@
+ pub fn source_superseded(expected: u64, stored: u64) -> bool {
+-    expected < stored
++        expected <= stored
+ }

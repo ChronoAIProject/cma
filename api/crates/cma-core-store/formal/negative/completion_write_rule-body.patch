@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -199,3 +199,3 @@
+         schema: crate::DOCUMENT_SCHEMA_VERSION,
+-        owner_path: "claim_id",
++        owner_path: "owner",
+         claim_id,

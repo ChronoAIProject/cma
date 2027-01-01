@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -318,3 +318,3 @@
+         (ReplayOrigin::Manual, StoredAdmissionName::Null(_), StoredAdmissionFingerprint::Null) => {
+-            AdmissionMetadata::Manual
++            AdmissionMetadata::Disagreement
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    permits(expected, current)
++    permits(current, expected)
+ }

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -131,3 +131,3 @@
+         settled_revision: signed_value(settled_revision)?,
+-        current_revision: signed_value(current_revision)?,
++        current_revision: signed_value(settled_revision)?,
+     })

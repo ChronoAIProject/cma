@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -37,3 +37,3 @@
+         None => result.is_none(),
+-        Some(value) => (is_null.ensures((value,), true) && result.is_none())
++        Some(value) => is_null.ensures((value,), true)
+             || (is_null.ensures((value,), false) && result == Some(value)),

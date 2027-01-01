@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules.rs
++++ b/src/agent_log_segments/capture_tail/rules.rs
+@@ -39,3 +39,3 @@
+ pub fn preview_count(limit: usize) -> Option<usize> {
+-    limit.checked_add(1)
++    limit.checked_add(2)
+ }

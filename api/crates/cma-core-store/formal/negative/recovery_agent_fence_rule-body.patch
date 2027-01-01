@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/agent_fence.rs
++++ b/src/agent_capacity_recovery/agent_fence.rs
+@@ -37,3 +37,3 @@
+             "agent_log_incarnation",
+-            "agent_log_head_revision",
++            "agent_log_head_rev",
+         ],

@@ -1,0 +1,7 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -74,3 +74,3 @@
+         SandboxStatus::Active => 1,
+-        SandboxStatus::Pausing => 2,
++        SandboxStatus::Pausing => 3,
+         SandboxStatus::Paused => 3,

@@ -1,5 +1,7 @@
 --- a/src/sandbox_metrics/query_spec.rs
 +++ b/src/sandbox_metrics/query_spec.rs
-@@ -52,1 +52,1 @@
+@@ -52,3 +52,3 @@
+     result == if query.group_by == GroupBy::Owner && !admin {
 -        Err(QueryRefusal::Forbidden)
 +        if result == Ok(10) { Ok(10) } else { Err(QueryRefusal::Forbidden) }
+     } else if 1 <= limit <= 20 && valid_id {

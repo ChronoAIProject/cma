@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules_spec.rs
++++ b/src/task_audit/evidence_rules_spec.rs
+@@ -68,1 +68,1 @@
+-                (error == AuditReadError::Unavailable && label@ == "evidence_unavailable"@)
++                (error == AuditReadError::Unavailable)

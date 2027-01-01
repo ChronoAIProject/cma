@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules_spec.rs
++++ b/src/agent_commands/turn_cancel/rules_spec.rs
+@@ -14,3 +14,3 @@
+             &&& stop.interrupt
+-            &&& receipt.fence > 0 && receipt.turn > 0 && receipt.generation > 0
++            &&& receipt.turn > 0 && receipt.generation > 0
+             &&& receipt.turn == stop.turn

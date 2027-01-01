@@ -1,0 +1,6 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -112,3 +112,2 @@
+         && same_number(stored.turn, interrupted.turn)
+-        && same_number(stored.generation, interrupted.generation)
+ }

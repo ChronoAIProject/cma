@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules_spec.rs
++++ b/src/agent_commands/targeted_control/rules_spec.rs
+@@ -42,3 +42,3 @@
+     pub open spec fn stop_deadline_rule(requested: &str, admitted: &str, limit: &str, deadline: StopDeadline) -> bool {
+-        deadline == if !time_precedes(admitted, requested) {
++        deadline == if time_precedes(requested, admitted) {
+             StopDeadline::Passed

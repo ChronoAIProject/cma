@@ -1,7 +1,31 @@
 use cma_sandbox_domain::command_ledger::{
-    permits_claim, plan_lane_claim, replay_decision, ClaimIdentity, LaneClaimPlan, ReplayDecision,
-    ReplayIdentity,
+    permits_claim, plan_lane_claim, replay_decision, ClaimIdentity, CommandClaim, LaneClaimPlan,
+    ReplayDecision, ReplayIdentity,
 };
+use serde_json::{from_value, json, to_value};
+
+#[test]
+fn stored_command_claim_keeps_its_wire_fields() {
+    let stored = json!({
+        "agent_id": "agt_fixture",
+        "command_id": "cmd_fixture",
+        "holder": "worker-fixture",
+        "fence": 9,
+    });
+    let claim: CommandClaim = from_value(stored.clone()).unwrap();
+    assert_eq!(claim.agent_id.as_str(), "agt_fixture");
+    assert_eq!(claim.command_id.as_str(), "cmd_fixture");
+    assert_eq!(claim.holder, "worker-fixture");
+    assert_eq!(claim.fence, 9);
+    assert_eq!(to_value(claim).unwrap(), stored);
+
+    let mut extra_field = stored;
+    extra_field["unexpected"] = json!(true);
+    assert!(from_value::<CommandClaim>(extra_field)
+        .unwrap_err()
+        .to_string()
+        .starts_with("unknown field `unexpected`"));
+}
 
 #[test]
 fn replay_respects_error_priority() {

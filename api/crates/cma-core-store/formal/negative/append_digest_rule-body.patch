@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -134,3 +134,3 @@
+     match last {
+-        Some(row) => hash(row),
++        Some(_) => retained,
+         None => retained,

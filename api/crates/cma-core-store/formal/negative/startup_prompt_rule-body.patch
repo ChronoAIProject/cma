@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -30,3 +30,3 @@
+         && match same_receipt {
+-            Some(same_receipt) => same_receipt,
++            Some(_) => true,
+             None => true,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -181,3 +181,3 @@
+         PageNext::Rows(through) => admitted != 0 && through == after + admitted && through < end,
+-        PageNext::Turn => admitted != 0 && after + admitted >= end,
++        PageNext::Turn => admitted != 0,
+     }

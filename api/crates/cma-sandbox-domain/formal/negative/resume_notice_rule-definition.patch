@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -13,5 +13,5 @@
+ 
+ pub open spec fn resume_notice_rule(notice: Option<&str>, valid: bool) -> bool {
+-    valid <==> match notice {
++    valid <== match notice {
+         None => true,
+         Some(text) => has_non_whitespace(text@) && vstd::utf8::encode_utf8(text@).len() <= 512 && !has_control_character(text@),

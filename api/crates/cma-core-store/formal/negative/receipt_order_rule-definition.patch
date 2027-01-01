@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -31,3 +31,3 @@
+         match order {
+-            Some(next) => next == last_order + 1 && next <= i64::MAX,
++            Some(next) => next <= i64::MAX,
+             None => last_order >= i64::MAX,

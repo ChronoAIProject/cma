@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_discovery/rules_spec.rs
++++ b/src/turn_timeout_discovery/rules_spec.rs
+@@ -30,5 +30,5 @@
+     match result {
+         None => id is None || deadline_ms is None,
+-        Some((agent, deadline)) => id == Some(agent) && deadline_ms == Some(deadline),
++        Some((agent, _)) => id == Some(agent),
+     }
+ }

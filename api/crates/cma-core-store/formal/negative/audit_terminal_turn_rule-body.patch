@@ -1,0 +1,7 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -157,3 +157,3 @@
+         LogEvent::TurnInterrupted(turn) => Some(turn),
+-        LogEvent::TurnFailed(turn) => Some(turn),
++        LogEvent::TurnFailed(_) => None,
+         LogEvent::TurnStarted(_) | LogEvent::Stopped | LogEvent::Deleted | LogEvent::Other => None,

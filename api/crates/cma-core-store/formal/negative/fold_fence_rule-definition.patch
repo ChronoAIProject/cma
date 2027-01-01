@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -77,3 +77,3 @@
+     pub open spec fn fold_fence_rule(deferred: bool, changed: bool, fence: FoldFence) -> bool {
+-        fence == if deferred {
++        fence == if deferred && changed {
+             FoldFence::DeferredStart

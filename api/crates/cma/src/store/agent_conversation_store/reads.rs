@@ -1,6 +1,9 @@
 //! Validated snapshot reads for conversation projections.
+use cma_core_store::conversation_pending_approvals as core;
+
 use super::*;
 
+// formal: core — Resolve the snapshot head and execute the bounded read or complete lineage scan. | conversation_pending_approvals::rules::suffix | conversation_pending_approvals::rules::projection
 pub(in crate::store) async fn pending_approvals_snapshot(
     store: &MongoSandboxStore,
     id: &AgentId,
@@ -9,48 +12,56 @@ pub(in crate::store) async fn pending_approvals_snapshot(
     use crate::store::agent_log_integrity::scan_collection;
     use crate::store::agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity};
     let head = PreparedIntegrity
-        .read_head(store, id, session)
+        .read_head(&store.logs(), id, session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    if store.bounded_approval_reads
-        && (head.trusted || head.segmented.is_some())
-        && head.last_seq > 200
-    {
-        if let Some(entries) = crate::store::agent_log_reads::read_bounded(
-            store,
-            id,
-            head.last_seq - 200,
-            head.last_seq,
-            &head,
-            session,
-            4 * 1024 * 1024,
-        )
-        .await?
-        {
-            if let Some(pending) = PendingAgentApprovals::from_reset_suffix(&entries) {
-                return Ok(pending);
-            }
-        }
-    }
-    // A read cannot audit, quarantine or repair. Retain complete validation
-    // when the trusted suffix cannot prove a reset of the outstanding set.
-    let mut pending = PendingAgentApprovals::default();
-    scan_collection(
-        ScanCaller::PublicWindowPrefix,
-        &store.agent_log,
-        id,
-        head.last_seq,
+    let head = &head;
+    core::pending_with(
         session,
-        crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
-        |entry| {
-            head.validate_lineage(&entry)?;
-            pending.observe(&entry);
-            Ok(())
+        core::ApprovalHead {
+            bounded_reads: store.bounded_approval_reads,
+            verified_prefix: head.prefix_proved,
+            segmented: head.segmented.is_some(),
+            last: head.last_seq,
+        },
+        |session, suffix| async move {
+            let entries = crate::store::agent_log_reads::read_bounded(
+                store.logs(),
+                id,
+                suffix.after,
+                suffix.through,
+                head,
+                &mut *session,
+                suffix.bytes,
+            )
+            .await?;
+            let pending = entries
+                .as_deref()
+                .and_then(PendingAgentApprovals::from_reset_suffix);
+            Ok((session, pending))
+        },
+        |session, through| async move {
+            // A read cannot audit, quarantine or repair.
+            let mut pending = PendingAgentApprovals::default();
+            scan_collection(
+                ScanCaller::PublicWindowPrefix,
+                &store.agent_log,
+                id,
+                through,
+                session,
+                crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
+                |entry| {
+                    head.validate_lineage(&entry)?;
+                    pending.observe(&entry);
+                    Ok(())
+                },
+            )
+            .await
+            .map_err(|error| snapshot_error(error.into()))?;
+            Ok(pending.into_entries())
         },
     )
     .await
-    .map_err(|error| snapshot_error(error.into()))?;
-    Ok(pending.into_entries())
 }
 
 impl MongoSandboxStore {
@@ -64,15 +75,9 @@ pub(super) async fn snapshot_session(
     store: &MongoSandboxStore,
     snapshot_time: Option<mongodb::bson::Timestamp>,
 ) -> Result<mongodb::ClientSession, SandboxStoreError> {
-    let session = store.client.start_session().snapshot(true);
-    let session = match snapshot_time {
-        Some(snapshot_time) => session.snapshot_time(snapshot_time),
-        None => session,
-    };
-    let session = session
+    core::snapshot_session(&store.client, snapshot_time)
         .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(session)
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
 }
 
 pub(super) fn snapshot_error(error: ApplyError) -> SandboxStoreError {

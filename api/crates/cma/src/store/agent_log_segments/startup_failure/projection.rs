@@ -226,7 +226,7 @@ pub(super) async fn publish_starting_change(
     use crate::store::agent_log_telemetry::ScanCaller;
 
     if crate::store::agent_log_segments::read_format(row)?.is_some() {
-        writer_commit::publish_existing(store, scope, input, aggregate)
+        writer_commit::publish_existing(store.logs(), scope, input, aggregate)
             .await
             .map_err(ApplyError::log)?;
         return Ok(());
@@ -244,7 +244,7 @@ pub(super) async fn publish_starting_change(
         Vec::new()
     } else {
         let (summary, semantic) = match trusted_summary(
-            store,
+            store.logs(),
             current,
             row,
             ScanCaller::Other,
@@ -277,7 +277,7 @@ pub(super) async fn publish_starting_change(
                 )
                 .await
                 .map_err(ApplyError::log)?;
-                let semantic = audit_checkpoint(store, current, &entries, scope.session())
+                let semantic = audit_checkpoint(store.logs(), current, &entries, scope.session())
                     .await
                     .map_err(ApplyError::log)?;
                 (summary, semantic)
@@ -452,7 +452,8 @@ impl FailedProjection {
         scope: &mut TransactionScope<'_>,
         event: &SandboxEvent,
     ) -> Result<bool, ApplyError> {
-        use crate::store::{agent_log_codec, agent_log_segment_reads};
+        use crate::store::agent_log_segment_reads;
+        use cma_core_store::agent_log_codec;
 
         if event.sandbox_id != self.agent.sandbox_id
             || event.appended_at != self.log.appended_at
@@ -471,7 +472,7 @@ impl FailedProjection {
             return Ok(false);
         }
         if let Some(logs) = agent_log_segment_reads::range_transaction(
-            store,
+            store.logs(),
             &self.agent,
             scope.session(),
             self.log.seq - 1,

@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_readback/rules_spec.rs
++++ b/src/agent_log_segments/writer_readback/rules_spec.rs
+@@ -7,4 +7,3 @@
+     match next {
+-        Some(next) => offset < attempted.len() && next == offset + 1
+-            && equal.ensures((&attempted[offset as int], observed), true),
++        Some(next) => offset < attempted.len() && next == offset + 1,
+         None => offset < attempted.len() ==> equal.ensures((&attempted[offset as int], observed), false),

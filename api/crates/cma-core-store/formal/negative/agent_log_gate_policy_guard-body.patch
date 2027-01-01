@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -628,3 +628,3 @@
+ pub fn gate_policy_matches(observed: i64, expected: i64, seed: &str, requested: &str) -> bool {
+-    observed == expected && (seed == "" || seed == requested)
++    observed == expected && seed == requested
+ }

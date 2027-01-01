@@ -113,7 +113,7 @@ pub(crate) fn spawn_from_env(
     )) {
         tracing::warn!("the warm pool FP2 observer was already installed");
     }
-    let identity = crate::telemetry::evidence::process();
+    let identity = cma_core_store::process_evidence::process();
     tracing::warn!(path = %path.display(), "warm pool qualification failpoints are live");
     Some(tokio::spawn(serve(
         listener,

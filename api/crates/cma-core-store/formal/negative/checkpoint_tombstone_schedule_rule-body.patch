@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    if attempts < 0 || attempts > 20 {
++    if attempts < 0 || attempts >= 20 {
+         return false;

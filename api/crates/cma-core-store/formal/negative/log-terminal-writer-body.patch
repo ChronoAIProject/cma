@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules.rs
++++ b/src/agent_log_segments/terminal/rules.rs
+@@ -42,3 +42,3 @@
+         None => ClosingWriter::Nobody,
+-        Some(false) => ClosingWriter::Unsegmented,
++        Some(false) => ClosingWriter::Segmented,
+         Some(true) => ClosingWriter::Segmented,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -38,3 +38,3 @@
+         "prefix_count",
+-        "prefix_bytes",
++        "encoded_bytes",
+     ]

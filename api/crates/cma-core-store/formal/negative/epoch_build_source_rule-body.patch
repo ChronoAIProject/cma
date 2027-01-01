@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -21,3 +21,3 @@
+         ClientSource::Isolated(factory) => ClientSource::Isolated((factory, epoch)),
+-        ClientSource::Fallback(client) => ClientSource::Fallback((client, epoch)),
++        ClientSource::Fallback(client) => ClientSource::Fallback((client, 0)),
+     }

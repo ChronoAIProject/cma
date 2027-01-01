@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules_spec.rs
++++ b/src/segment_response_advance/rules_spec.rs
+@@ -31,3 +31,3 @@
+         &&& (result is Unchanged) == (!refused && !(observed is History))
+-        &&& (result is Advanced) == (!refused && observed is History && allow_advance)
++        &&& (result is Advanced) ==> (!refused && observed is History && allow_advance)
+     }

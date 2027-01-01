@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -42,3 +42,3 @@
+         && same_agent(proposed.agent, expected.agent)
+-        && same_logs(proposed.logs, expected.logs)
++        && same_logs(expected.logs, expected.logs)
+ }

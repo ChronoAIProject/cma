@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules_spec.rs
++++ b/src/agent_commands/ended_interrupt/rules_spec.rs
+@@ -34,3 +34,3 @@
+             Err(RowRefusal::Conflict) => first.is_none(),
+-            Err(RowRefusal::Corrupt) => first.is_some() && second.is_some(),
++            Err(RowRefusal::Corrupt) => first.is_some(),
+         }

@@ -1,0 +1,7 @@
+--- a/src/budget/legacy_write.rs
++++ b/src/budget/legacy_write.rs
+@@ -27,3 +27,3 @@
+         guarded_field: "record.certification",
+-        must_exist: false,
++        must_exist: true,
+         upsert: true,

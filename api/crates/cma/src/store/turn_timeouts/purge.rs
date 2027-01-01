@@ -1,10 +1,11 @@
 //! Retired Sandbox purge eligibility for retained Agent turn timeout records.
+use cma_core_store::turn_timeout_purge::{
+    agent_filter, row_disposition,
+    rules::{decoded_row_matches, RowDisposition},
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::SandboxId;
-use mongodb::{
-    bson::{doc, Bson, Document},
-    ClientSession,
-};
+use mongodb::{bson::Document, ClientSession};
 
 use crate::store::{agents::read_agent, sandbox_mongo::MongoSandboxStore};
 
@@ -17,6 +18,7 @@ pub(in crate::store) enum PurgeAgentsError {
 /// `record.sandbox_id` within the purge transaction. Fail closed unless both
 /// Sandbox IDs agree and every retained turn timeout is absent or a validated
 /// `Terminal`/`Superseded` timeout bound to the same Agent incarnation.
+// formal: core — Select both Sandbox addresses and check every retained Agent in the caller’s purge session. | cma_core_store::turn_timeout_purge::agent_filter
 pub(in crate::store) async fn load_purgeable_agents(
     store: &MongoSandboxStore,
     id: &SandboxId,
@@ -24,12 +26,7 @@ pub(in crate::store) async fn load_purgeable_agents(
 ) -> Result<Vec<Document>, PurgeAgentsError> {
     let mut cursor = store
         .agents
-        .find(doc! {
-            "$or": [
-                { "sandbox_id": id.as_str() },
-                { "record.sandbox_id": id.as_str() },
-            ]
-        })
+        .find(agent_filter(id.as_str()))
         .batch_size(16)
         .session(&mut *session)
         .await
@@ -45,32 +42,18 @@ pub(in crate::store) async fn load_purgeable_agents(
     Ok(documents)
 }
 
+// formal: core — Apply the stored and decoded Sandbox guards before the existing timeout validator. | cma_core_store::turn_timeout_purge::row_disposition
 fn validate_agent_for_purge(document: &Document, id: &SandboxId) -> Result<(), PurgeAgentsError> {
-    let top_sandbox_id = document
-        .get_str("sandbox_id")
-        .map_err(|_| PurgeAgentsError::Conflict)?;
-    let record = document
-        .get_document("record")
-        .map_err(|_| PurgeAgentsError::Conflict)?;
-    let record_sandbox_id = record
-        .get_str("sandbox_id")
-        .map_err(|_| PurgeAgentsError::Conflict)?;
-    if top_sandbox_id != id.as_str() || record_sandbox_id != id.as_str() {
-        return Err(PurgeAgentsError::Conflict);
-    }
-    let timeout = match record.get("conversation") {
-        None => None,
-        Some(Bson::Document(conversation)) => conversation.get("turn_timeout"),
-        Some(_) => return Err(PurgeAgentsError::Conflict),
-    };
-    match timeout {
-        None => Ok(()),
-        Some(Bson::Null) => Err(PurgeAgentsError::Conflict),
-        Some(_) => {
+    match row_disposition(document, id.as_str()) {
+        RowDisposition::Allow => Ok(()),
+        RowDisposition::Refuse => Err(PurgeAgentsError::Conflict),
+        RowDisposition::Decode => {
             let agent = read_agent(document).map_err(|_| PurgeAgentsError::Conflict)?;
-            if agent.sandbox_id != *id
-                || agent.conversation.turn_timeout.is_none()
-                || agent.blocks_retired_sandbox_purge()
+            if !decoded_row_matches(
+                id.as_str(),
+                agent.sandbox_id.as_str(),
+                agent.conversation.turn_timeout.is_some(),
+            ) || agent.blocks_retired_sandbox_purge()
             {
                 return Err(PurgeAgentsError::Conflict);
             }

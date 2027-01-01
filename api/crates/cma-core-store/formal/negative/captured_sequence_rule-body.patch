@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_points/rules.rs
++++ b/src/agent_log_segments/capture_points/rules.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    agent == stored && index < requested.len() && requested[index] == sequence
++    index < requested.len() && requested[index] == sequence
+ }

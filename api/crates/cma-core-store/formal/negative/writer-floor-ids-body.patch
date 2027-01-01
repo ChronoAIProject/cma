@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -94,3 +94,3 @@
+         writer_floor_record(WriterFloor::RuntimeImageOrigin).id,
+-        writer_floor_record(WriterFloor::ManagedMachineOrigin).id,
++        writer_floor_record(WriterFloor::Ordinary).id,
+     ]

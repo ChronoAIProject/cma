@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_interrupt/rules.rs
++++ b/src/agent_commands/queued_interrupt/rules.rs
+@@ -45,3 +45,3 @@
+     match (found, existing) {
+-        (true, true) => PromotedSource::Return,
++        (true, true) => PromotedSource::Withdraw,
+         (true, false) => PromotedSource::Withdraw,

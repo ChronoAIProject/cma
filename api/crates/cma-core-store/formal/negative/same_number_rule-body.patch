@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -120,3 +120,3 @@
+         (Some(left), Some(right)) => left == right,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

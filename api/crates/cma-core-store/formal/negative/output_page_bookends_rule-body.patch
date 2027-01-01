@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -113,3 +113,3 @@
+     };
+-    let tail = if end == changes {
++    let tail = if end < changes {
+         Some(totals_match(last, captured))

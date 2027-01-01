@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -143,1 +143,1 @@
+-            StoredVote::Down => !up,
++            StoredVote::Down => true,

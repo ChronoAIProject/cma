@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -54,3 +54,3 @@
+             HoldUse::ReadOwner
+-        } else if same_agent && same_owner && !hold.turn && !hold.generation && !hold.certification
++        } else if same_agent && same_owner && !hold.turn && !hold.certification
+             && hold.valid_policy && hold.unchanged {

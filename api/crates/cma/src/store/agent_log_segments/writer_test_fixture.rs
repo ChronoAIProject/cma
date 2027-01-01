@@ -1,9 +1,13 @@
-use super::*;
+use super::{
+    atomicity::admitted_then_closed,
+    capture_contract::{input, proposed},
+    *,
+};
 use crate::store::agent_log::log_document;
 use crate::store::agent_log_segments::{
-    digest, projection::Projection, publication, schema, writer_plan, writer_projection,
+    capture, digest, projection::Projection, schema, writer_admission::Admission, writer_projection,
 };
-use layer2_core::sandbox::{AgentLogKind, AgentLogProjectionState};
+use layer2_core::sandbox::AgentLogKind;
 use mongodb::{bson::RawDocumentBuf, Client};
 
 pub(super) const NOW: &str = "2026-11-11T00:00:00Z";
@@ -13,8 +17,6 @@ pub(super) struct Fixture {
     pub store: MongoSandboxStore,
     pub agent: Agent,
     pub head: Head,
-    pub state: AgentLogProjectionState,
-    pub leaves: Binary,
 }
 
 pub(super) async fn fixture(count: i64) -> Fixture {
@@ -38,7 +40,6 @@ pub(super) async fn named_fixture(count: i64, database: Option<&str>, id: &str) 
     head.agent_id = id.into();
     head.incarnation = digest::incarnation(&agent);
     let mut raw = Vec::new();
-    let mut leaves = Vec::new();
     let mut bytes = 0;
     for seq in 1..=count {
         let kind = match seq {
@@ -59,7 +60,6 @@ pub(super) async fn named_fixture(count: i64, database: Option<&str>, id: &str) 
             kind,
         };
         let row = bson::serialize_to_vec(&log_document(&entry).unwrap()).unwrap();
-        leaves.extend(digest::leaf(&head.agent_id, &head.incarnation, seq, &row).bytes);
         bytes += row.len() as i64;
         raw.push(RawDocumentBuf::from_bytes(row).unwrap());
     }
@@ -96,7 +96,7 @@ pub(super) async fn named_fixture(count: i64, database: Option<&str>, id: &str) 
                 evidence_generation: head.evidence_generation.clone(),
                 through_seq: count,
                 head_revision: head.revision,
-                record: state.clone(),
+                record: state,
             })
             .unwrap(),
         )
@@ -107,76 +107,36 @@ pub(super) async fn named_fixture(count: i64, database: Option<&str>, id: &str) 
         store,
         agent,
         head,
-        state,
-        leaves: digest::binary(leaves),
     }
 }
 
 impl Fixture {
-    pub fn prepared(&self, scope: &TransactionScope<'_>) -> PreparedPublication {
-        let logs = [AgentLogEntry {
-            agent_id: self.agent.id.clone(),
-            seq: self.head.last_seq as u64 + 1,
-            appended_at: NOW.into(),
-            kind: AgentLogKind::ConversationGap { frames: 1 },
-        }];
-        let mut next = self.agent.clone();
-        next.revision += 1;
-        next.conversation.last_seq += 1;
-        let batch = EncodedBatch::new(&self.head, &logs).unwrap();
-        let plan = writer_plan::plan(
-            &self.head,
-            self.leaves.clone(),
-            &batch,
-            AppendCapacity::Normal,
-            writer_plan::RolloverPermission::Normal,
-            SourceFormat::Segmented,
-            "fixture-publication",
+    /// Plan one gap entry through the original capture and preparation.
+    /// A full segment also needs its stored admission.
+    pub async fn prepared(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        admission: Option<&Admission>,
+    ) -> PreparedPublication {
+        let (next, logs, operation) = proposed(self);
+        let captured =
+            succeeded(capture::capture_transaction(self.store.logs(), &self.agent, scope).await);
+        succeeded(
+            prepare(
+                self.store.logs(),
+                scope,
+                &captured,
+                input(self, &next, &logs, &operation),
+                None,
+                admission,
+            )
+            .await,
         )
-        .unwrap();
-        let delta = writer_projection::plan(
-            &self.agent,
-            &next,
-            &self.head,
-            &plan.head,
-            &self.state,
-            &logs,
-            SourceFormat::Segmented,
-        )
-        .unwrap();
-        let operation = PublicationIdentity {
-            key: "fixture-publication".into(),
-            fingerprint: publication::request_digest(&logs).unwrap(),
-            appended_at: NOW.into(),
-        };
-        assert!(
-            delta.evidence.is_empty(),
-            "gap fixture has no entity writes"
-        );
-        let receipt = Publication::new(
-            &self.agent,
-            &next,
-            &plan.head,
-            &operation,
-            publication::result_digest(&next).unwrap(),
-        )
-        .unwrap();
-        PreparedPublication {
-            transaction: scope.identity(),
-            database: self.store.agents.namespace().db,
-            current: self.agent.clone(),
-            next,
-            source: SourceFormat::Segmented,
-            before: self.head.clone(),
-            batch,
-            plan,
-            active_proof: None,
-            delta,
-            evidence: Vec::new(),
-            receipt,
-            admission: None,
-            permit: None,
-        }
+    }
+
+    /// Admit the rollover of this one planned entry.
+    pub async fn admitted(&self) -> Admission {
+        admitted_then_closed(self, &proposed(self).2).await
     }
 
     pub async fn destroy(self) {

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -39,3 +39,3 @@
+     pub open spec fn command_fold_rule(stop: bool, missed_end: bool, fold: CommandFold) -> bool {
+-        fold == if stop && missed_end {
++        fold == if missed_end {
+             CommandFold::EndedStop

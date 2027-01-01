@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -39,1 +39,1 @@
+-        && memory.threads == last_proc_status_field(fields, ProcStatusField::Threads)
++        && true

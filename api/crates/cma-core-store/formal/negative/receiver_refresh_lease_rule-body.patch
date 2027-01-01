@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -155,3 +155,2 @@
+         && matches!(previous.phase, OpExecPhase::Executing)
+-        && matches!(current.phase, OpExecPhase::Executing)
+         && current.operation_id == previous.operation_id

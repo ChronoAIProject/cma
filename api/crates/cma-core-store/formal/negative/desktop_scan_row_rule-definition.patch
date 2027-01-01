@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -3,3 +3,3 @@
+         let position = seen as int + 1;
+-        &&& ((result is None) <==> position > 64)
++        &&& ((result is None) ==> position > 64)
+         &&& (result matches Some(next) ==> next as int == position)

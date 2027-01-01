@@ -80,8 +80,11 @@ pub(in crate::store) async fn refuse(
     now: String,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Option<terminal::Receipt>, ApplyError> {
-    let command = commands::unclaimed::apply(
+    let command = cma_core_store::agent_commands::unclaimed::apply(
+        &store.agent_commands,
         store,
+        commands::worker::fence_refused_parent,
+        commands::worker::release_refused_reserve,
         expected,
         revision,
         code,

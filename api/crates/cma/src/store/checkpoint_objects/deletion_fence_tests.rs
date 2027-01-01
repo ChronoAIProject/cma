@@ -280,3 +280,120 @@ async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
     );
     client.database(&database).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
+    use crate::store::checkpoint_objects::tombstones;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
+
+    let (client, base, database) = test_store("ts_hold").await;
+    let resources = MongoSandboxStore::open(&client, &database).await.unwrap();
+    let storage = Arc::new(FinalDeleteStore {
+        delegate: base.objects.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let store = MongoCheckpointObjectStore::open_with_storage(&client, &database, storage.clone())
+        .await
+        .unwrap();
+
+    let mut parent = sandbox("sbx_tombstone_archive_hold");
+    let now = DateTime::now();
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        uuid::Uuid::new_v4().to_string(),
+        MajorOpKind::RetireSandbox,
+        "fixture-worker".into(),
+        now.timestamp_millis(),
+    )
+    .unwrap();
+    parent
+        .begin_retirement(layer2_core::now_rfc3339(), lease.clone())
+        .unwrap();
+    parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
+        format: 1,
+        operation_id: lease.op_id.clone(),
+        plan_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        exclusion_sha256: "c".repeat(64),
+        verified: None,
+    });
+    let mut row = crate::store::sandboxes::sandbox_document(&parent, 0).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&lease).unwrap(),
+    );
+    resources.sandboxes.insert_one(row).await.unwrap();
+
+    let payload = b"late archive held for retirement";
+    let (reference, digest) = sealed(payload);
+    let identity = ArchiveIdentity::from_input(reference, digest, payload.len() as u64).unwrap();
+    let manifest = ManifestDoc::new(parent.id.as_str(), &identity, now);
+    store
+        .objects
+        .upload(&manifest.object_key, upload(payload.to_vec()))
+        .await
+        .unwrap();
+    let pending = doc! {
+        "_id": &manifest.id,
+        "document_schema_version": manifest.document_schema_version,
+        "object_key": &manifest.object_key,
+        "next_attempt_at": now,
+        "attempts": 0_i64,
+    };
+    store.tombstones.insert_one(pending.clone()).await.unwrap();
+
+    assert_eq!(tombstones::cleanup_due(&store, now).await.unwrap(), 0);
+    assert_eq!(storage.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        store
+            .tombstones
+            .find_one(doc! {"_id": &manifest.id})
+            .await
+            .unwrap(),
+        Some(pending.clone()),
+    );
+
+    resources
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"retained_sandbox_quarantine": true}},
+        )
+        .await
+        .unwrap();
+    let error = tombstones::cleanup_due(&store, now).await.unwrap_err();
+    assert!(matches!(
+        error,
+        AdapterError::Unavailable(message) if message == "retirement archive authority is unavailable"
+    ));
+    assert_eq!(storage.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        store
+            .tombstones
+            .find_one(doc! {"_id": &manifest.id})
+            .await
+            .unwrap(),
+        Some(pending),
+    );
+
+    resources
+        .sandboxes
+        .delete_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap();
+    assert_eq!(tombstones::cleanup_due(&store, now).await.unwrap(), 1);
+    assert_eq!(storage.calls.load(Ordering::SeqCst), 1);
+    let settled = store
+        .tombstones
+        .find_one(doc! {"_id": &manifest.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.get_str("object_key").unwrap(), manifest.object_key);
+    assert_eq!(settled.get_datetime("deletion_fenced_at").unwrap(), &now);
+    assert!(!settled.contains_key("next_attempt_at"));
+
+    client.database(&database).drop().await.unwrap();
+}

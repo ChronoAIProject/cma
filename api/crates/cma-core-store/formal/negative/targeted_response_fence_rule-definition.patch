@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control_fences/rules_spec.rs
++++ b/src/agent_commands/targeted_control_fences/rules_spec.rs
+@@ -28,3 +28,3 @@
+             ResponseFenceField::Absent => result == Some(1),
+-            ResponseFenceField::Invalid => result.is_none(),
++            ResponseFenceField::Invalid => true,
+             ResponseFenceField::Integer(value) => if 0 < value < i64::MAX {

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -20,3 +20,3 @@
+     pub open spec fn readback_source_rule(has_command: bool, blocked: bool, source: ReadbackSource) -> bool {
+-        source == if has_command && blocked { ReadbackSource::Block } else { ReadbackSource::Receipt }
++        source == if blocked { ReadbackSource::Block } else { ReadbackSource::Receipt }
+     }

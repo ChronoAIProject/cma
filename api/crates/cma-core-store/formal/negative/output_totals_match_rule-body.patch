@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -89,3 +89,3 @@
+     ))]
+-    while field < 8 {
++    while field < 7 {
+         if actual[field] != required[field] {

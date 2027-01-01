@@ -1,16 +1,77 @@
 //! Exercise persisted producer output against develop's pre-regeneration reader.
-use super::super::agents::{agent_document, agent_replacement_fields, read_agent};
-use super::*;
+use super::agents::{agent_document, agent_replacement_fields, read_agent};
+use cma_core_store::agent_title_state::{
+    automatic_completion_fields, claim_fields, lease_filter, read_title_state,
+    user_completion_fields, TITLE,
+};
 use layer2_core::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{
+    Agent, AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest,
+    AgentTitleSource, AgentTitleStoreError, StoredAgentTitle,
+};
 use layer2_core::sandbox::{AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
+use layer2_core::seconds_from_rfc3339;
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
+use mongodb::bson::{doc, Bson, DateTime, Document};
 use std::time::{Duration, SystemTime};
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const REGEN: &str = "title_regeneration_lease";
+const ATTEMPTED: &str = "title_attempted";
+const SOURCE: &str = "title_source";
+const SET_AT: &str = "title_set_at";
+
+struct ClaimFields {
+    holder: &'static str,
+    token: &'static str,
+    mode: &'static str,
+    acquired_at: &'static str,
+    expires_at: &'static str,
+}
+
+struct StoredClaim {
+    mode: AgentTitleClaimMode,
+}
+
+fn corrupt<T>() -> Result<T, AgentTitleStoreError> {
+    Err(AgentTitleStoreError::Corrupt)
+}
+
+impl ClaimFields {
+    const fn lease() -> Self {
+        Self {
+            holder: "title_lease_holder",
+            token: "title_lease_token",
+            mode: "title_lease_mode",
+            acquired_at: "title_lease_acquired_at",
+            expires_at: "title_lease_expires_at",
+        }
+    }
+}
+
+fn insert_claim(row: &mut Document, fields: ClaimFields, claim: &AgentTitleClaim) {
+    row.insert(fields.holder, claim.holder());
+    row.insert(fields.token, claim.token());
+    row.insert(
+        fields.mode,
+        match claim.mode() {
+            AgentTitleClaimMode::Generate => "generate",
+            AgentTitleClaimMode::FallbackOnly => "fallback_only",
+        },
+    );
+    row.insert(
+        fields.acquired_at,
+        DateTime::from_system_time(claim.acquired_at()),
+    );
+    row.insert(
+        fields.expires_at,
+        DateTime::from_system_time(claim.expires_at()),
+    );
+}
 
 struct LegacyTitleState {
     attempted: bool,
@@ -203,11 +264,7 @@ fn legacy_checked_stored_claim(
         return corrupt();
     }
     Ok(StoredClaim {
-        holder,
-        token,
         mode: legacy_parse_mode(&mode)?,
-        acquired_at,
-        expires_at,
     })
 }
 

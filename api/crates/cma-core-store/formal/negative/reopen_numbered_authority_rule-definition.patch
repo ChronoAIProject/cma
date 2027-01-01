@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -54,3 +54,3 @@
+         &&& (lease matches Some(current) && {
+-            ||| (current.operation@ == operation@ && current.kind is ReviveSandbox && current.origin == fence)
++            ||| (current.operation@ == operation@ && current.origin == fence)
+             ||| (current.operation@ != operation@ && receipt_revision < parent_revision

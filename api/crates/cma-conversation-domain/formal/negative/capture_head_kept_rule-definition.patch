@@ -1,0 +1,7 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    kept == (before.revision < after.revision && updated_at@.len() > 0
++    kept ==> (before.revision < after.revision && updated_at@.len() > 0
+         && after == CaptureHead { revision: after.revision, ..before })

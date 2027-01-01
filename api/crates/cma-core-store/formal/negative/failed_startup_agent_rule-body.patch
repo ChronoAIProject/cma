@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -22,3 +22,3 @@
+ pub fn agent_failed_startup(failed: bool, same_receipt: bool, same_hold: bool) -> bool {
+-    failed && same_receipt && same_hold
++    failed && same_receipt
+ }

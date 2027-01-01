@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules_spec.rs
++++ b/src/work_claim_authority/rules_spec.rs
+@@ -85,3 +85,3 @@
+     forall |row: StoredExpiry, convert: spec_fn(Option<Seq<char>>) -> Option<int>, now: int|
+-        #[trigger] expiry_held(plan, row, convert, now) <==> (
++        #[trigger] expiry_held(plan, row, convert, now) ==> (
+             row.column == row.aggregate && (convert(row.column) matches Some(until) && until > now)

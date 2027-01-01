@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules.rs
++++ b/src/agent_commands/turn_cancel/rules.rs
+@@ -87,3 +87,3 @@
+         (true, _, false) => OutcomePresence::Missing,
+-        (false, true, _) => OutcomePresence::Unexpected,
++        (false, true, _) => OutcomePresence::Without,
+         (false, false, _) => OutcomePresence::Without,

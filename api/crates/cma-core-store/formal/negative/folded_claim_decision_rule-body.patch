@@ -1,0 +1,9 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -362,5 +362,5 @@
+     }
+     if !same_bytes(recorded, fingerprint) {
+-        return FoldedClaimDecision::FingerprintMismatch;
++        return FoldedClaimDecision::Fallback;
+     }
+     match outcome {

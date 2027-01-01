@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -319,3 +319,3 @@
+     validate(checkpoint)?;
+-    checkpoint_encoded_field(encode(checkpoint))
++    encode(checkpoint).map(|encoded| (LEASE_FIELD, encoded))
+ }

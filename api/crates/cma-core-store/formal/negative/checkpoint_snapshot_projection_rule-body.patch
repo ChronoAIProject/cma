@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -273,3 +273,3 @@
+         Ok(None) => Ok(None),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

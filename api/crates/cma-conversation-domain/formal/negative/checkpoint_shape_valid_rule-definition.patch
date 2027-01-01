@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint_spec.rs
++++ b/src/message_checkpoint_spec.rs
+@@ -93,1 +93,1 @@
+-    valid <==> shape.version == 1 && shape.runtime_generation > 0 && named_well && turn_well && message_well
++    valid ==> shape.version == 1 && shape.runtime_generation > 0 && named_well && turn_well && message_well

@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn initial_lease_rule(admitted_at_ms: i64, until: i64) -> bool {
+-    forall |now: int| #[trigger] custody_has_ended(until, now) <==> admitted_at_ms <= now
++    forall |now: int| #[trigger] custody_has_ended(until, now) ==> admitted_at_ms <= now
+ }

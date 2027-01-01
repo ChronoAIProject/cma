@@ -51,9 +51,9 @@ async fn install_history(
                 kind,
             };
             if tagged {
-                crate::store::agent_log_codec::turn_log_document(&entry, &mut active)
+                cma_core_store::agent_log_codec::turn_log_document(&entry, &mut active)
             } else {
-                crate::store::agent_log_codec::log_document(&entry)
+                cma_core_store::agent_log_codec::log_document(&entry)
             }
             .unwrap()
         })
@@ -135,7 +135,7 @@ async fn legacy_preview_refuses_over_budget_before_downloading_the_reply() {
         let (store, db, trace) = store().await;
         let agent = install_history(
             &store,
-            &"x".repeat(capture::preview_budget::MAX_SOURCE_BYTES),
+            &"x".repeat(cma_core_store::agent_log_segments::preview_budget::MAX_SOURCE_BYTES),
             head - 26,
             head - 9,
             head,

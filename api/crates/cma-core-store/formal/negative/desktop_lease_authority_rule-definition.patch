@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -14,3 +14,3 @@
+             && epoch == Some(fields.epoch as i64) && fields.epoch <= i64::MAX as u64
+-            && issued == Some(fields.issued) && expires == Some(fields.expires)
++            && issued == Some(fields.issued)
+         ))

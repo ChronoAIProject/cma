@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/staged_evidence/rules_spec.rs
++++ b/src/agent_log_storage/staged_evidence/rules_spec.rs
+@@ -17,3 +17,3 @@
+         BatchWrite::Replace { filter, upsert } => kind@ != "output_change"@
+-            && filter.0@ == "_id"@ && filter.1 == key && upsert,
++            && filter.1 == key && upsert,
+     }

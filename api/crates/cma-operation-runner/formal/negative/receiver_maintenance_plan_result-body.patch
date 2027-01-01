@@ -1,0 +1,8 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -40,4 +40,4 @@
+             RetireInactive,
++            ClearCompletedTimings,
+             RetryContained,
+-            ClearCompletedTimings,
+             RecoverUnconfirmed,

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -11,3 +11,3 @@
+         refusal == match failure {
+-            LogFailure::Gap => ReadRefusal::Conflict,
++            LogFailure::Gap => ReadRefusal::Corrupt,
+             LogFailure::Conflict => ReadRefusal::Conflict,

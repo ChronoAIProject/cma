@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/link.rs
++++ b/src/agent_log_segments/writer_plan/link.rs
+@@ -23,3 +23,3 @@
+     let previous_seal = match published_seal {
+-        Some(digest) => Some(digest),
++        Some(_) => previous_seal,
+         None => previous_seal,

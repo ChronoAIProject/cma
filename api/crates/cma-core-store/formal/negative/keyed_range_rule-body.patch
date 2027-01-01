@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules.rs
++++ b/src/agent_log_segments/writer_reconcile_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn keyed_range(expected: i64, first: i64, last: i64) -> bool {
+-    first == last && expected.checked_add(1) == Some(last)
++    first == last
+ }

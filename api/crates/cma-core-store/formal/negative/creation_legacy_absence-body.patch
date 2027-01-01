@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -233,3 +233,3 @@
+     if saved_sandbox.is_some() {
+-        return Some(false);
++        return Some(true);
+     }

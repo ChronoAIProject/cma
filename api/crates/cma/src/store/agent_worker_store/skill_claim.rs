@@ -346,11 +346,11 @@ async fn claim_transaction(
         return Ok(None);
     }
 
-    if let Some((head, _)) = ordinary::source(store, &current, &row, session)
+    if let Some((head, _)) = ordinary::source(store.logs(), &current, &row, session)
         .await
         .map_err(log_error)?
     {
-        active_proof::carry_claim(store, &head, &current, &next, session)
+        active_proof::carry_claim(store.logs(), &head, &current, &next, session)
             .await
             .map_err(log_error)?;
     }

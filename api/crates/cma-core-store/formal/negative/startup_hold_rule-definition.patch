@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -40,3 +40,3 @@
+     pub open spec fn startup_hold_rule(hold: Option<&str>, stored: bool, key: &str, check: HoldCheck) -> bool {
+-        check == if hold is None && !stored {
++        check == if hold is None {
+             HoldCheck::Without

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn lane_covers_source_rule(last_order: u64, source: u64, covers: bool) -> bool {
+-        covers <==> source <= last_order
++        covers ==> source <= last_order
+     }

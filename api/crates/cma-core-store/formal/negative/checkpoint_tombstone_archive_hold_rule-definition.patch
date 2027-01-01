@@ -1,0 +1,10 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -65,6 +65,3 @@
+ ) -> bool {
+-    finalize == match reply {
+-        Ok(held) => Ok(held == false),
+-        Err(error) => Err(error),
+-    }
++    finalize.is_ok() == reply.is_ok()
+ }

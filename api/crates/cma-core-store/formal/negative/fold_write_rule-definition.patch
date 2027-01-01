@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -87,3 +87,3 @@
+     pub open spec fn fold_write_rule(changed: bool, same_lane: bool, write: FoldWrite) -> bool {
+-        write == if changed && same_lane {
++        write == if changed && !same_lane {
+             FoldWrite::Command

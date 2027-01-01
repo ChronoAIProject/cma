@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn checkpoint_suffix_rule(generation: u64, result: bool) -> bool {
+-    !result <==> generation == 0
++    !result ==> generation == 0
+ }

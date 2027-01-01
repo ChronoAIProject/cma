@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn legacy_quarantine_note_rule(bounded: bool, quarantined: bool, noted: bool) -> bool {
+-    noted == (bounded && quarantined)
++    noted ==> quarantined
+ }

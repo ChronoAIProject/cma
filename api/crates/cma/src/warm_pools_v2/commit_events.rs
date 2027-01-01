@@ -18,8 +18,8 @@ use crate::{
             ClaimGuardReceipt, LanePromotionOutcome,
         },
     },
-    telemetry::evidence::{process, Stamp},
 };
+use cma_core_store::process_evidence::{process, Stamp};
 
 /// The operator's selection and predecessor disable committed together.
 pub(crate) fn pool_selected(

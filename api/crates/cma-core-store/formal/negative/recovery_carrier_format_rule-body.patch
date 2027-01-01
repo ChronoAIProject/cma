@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope.rs
++++ b/src/agent_capacity_recovery/carrier_envelope.rs
+@@ -17,3 +17,3 @@
+ pub fn recovery_carrier_format_matches(version: Option<i64>) -> bool {
+-    version == Some(CARRIER_FORMAT_VERSION)
++    version == Some(CARRIER_FORMAT_VERSION) || version == Some(1)
+ }

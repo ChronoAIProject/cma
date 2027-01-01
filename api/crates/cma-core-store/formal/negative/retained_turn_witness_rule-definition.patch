@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/source_spec.rs
++++ b/src/agent_log_segments/reads/source_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result == (row matches Some(row) && row.agent@ == agent@ && row.sequence == turn
++    result ==> (row matches Some(row) && row.agent@ == agent@ && row.sequence == turn
+         && (row.event matches SourceEvent::TurnStarted(start) && start == turn))

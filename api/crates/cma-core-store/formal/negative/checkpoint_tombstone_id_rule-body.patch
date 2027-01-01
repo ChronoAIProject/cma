@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -62,3 +62,3 @@
+ pub fn checkpoint_tombstone_id_valid(id: &[u8]) -> bool {
+-    if id.len() != 36 || id[0] != b'c' || id[1] != b'p' || id[2] != b'a' || id[3] != b'_' {
++    if id.len() != 36 || id[0] != b'c' || id[1] != b'p' || id[2] != b'a' || id[3] != b'-' {
+         return false;

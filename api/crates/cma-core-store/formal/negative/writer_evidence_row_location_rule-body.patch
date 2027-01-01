@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/rows.rs
++++ b/src/agent_log_segments/writer_projection/rows.rs
+@@ -154,3 +154,3 @@
+             Ordering::Greater => upper = middle,
+-            Ordering::Equal => return Ok(middle),
++            Ordering::Equal => return Err(middle),
+         }

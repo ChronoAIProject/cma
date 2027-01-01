@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_state.rs
++++ b/src/outbox_debt_state.rs
+@@ -81,3 +81,3 @@
+ pub fn permits_settlement(phase: DebtPhase, has_settlement: bool) -> bool {
+-    !has_settlement || matches!(phase, DebtPhase::Settled)
++    !has_settlement && matches!(phase, DebtPhase::Settled)
+ }

@@ -1,0 +1,9 @@
+--- a/src/workspace_worker_store/scoped_evidence/id_list.rs
++++ b/src/workspace_worker_store/scoped_evidence/id_list.rs
+@@ -25,5 +25,5 @@
+         match entries[index] {
+             Some(id) => decoded.push(id),
+-            None => return None,
++            None => break,
+         }
+         index += 1;

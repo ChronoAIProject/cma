@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules.rs
++++ b/src/agent_commands/turn_cancel/rules.rs
+@@ -131,3 +131,3 @@
+         && match stop.observed_at {
+-            Some(observed) => outcome.cutoff > observed,
++            Some(observed) => outcome.cutoff >= observed,
+             None => true,

@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -302,3 +302,3 @@
+         subject: ("subject", owner),
+-        operation: ("operation", "sandbox:create"),
++        operation: ("operation", "agent:create"),
+         key: ("key", key),

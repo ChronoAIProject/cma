@@ -1,0 +1,5 @@
+--- a/src/migration_selection.rs
++++ b/src/migration_selection.rs
+@@ -111,1 +111,1 @@
+-            return Some(record);
++            return Some(&records[0]);

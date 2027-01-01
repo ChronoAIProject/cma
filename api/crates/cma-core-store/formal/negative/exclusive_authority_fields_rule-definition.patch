@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -140,3 +140,3 @@
+     ) -> bool {
+-        &&& fields.sandbox == sandbox
++        &&& (fields.sandbox == sandbox || fields.sandbox == runtime)
+         &&& fields.session == session

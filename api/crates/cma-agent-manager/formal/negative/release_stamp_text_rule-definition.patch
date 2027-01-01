@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -104,1 +104,1 @@
+-        && (meta is None || release_suffix_rule(meta->0, true)))
++        && (meta is None || true))

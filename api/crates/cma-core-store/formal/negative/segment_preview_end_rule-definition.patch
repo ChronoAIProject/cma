@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -56,3 +56,3 @@
+             PreviewEnd::Exceeded => exceeded.ensures((&answer,), true),
+-            PreviewEnd::Answered(kept) => kept == answer && exceeded.ensures((&answer,), false),
++            PreviewEnd::Answered(kept) => kept == answer,
+         },

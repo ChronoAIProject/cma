@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -11,3 +11,3 @@
+         next == match end {
+-            WorkerEnd::Refused { conflict, reconciling } => if conflict && reconciling { NextWorkerStep::AfterYield } else { NextWorkerStep::Refuse },
++            WorkerEnd::Refused { conflict, reconciling } => if conflict { NextWorkerStep::AfterYield } else { NextWorkerStep::Refuse },
+             WorkerEnd::Driver { transient } => if transient { NextWorkerStep::AfterYield } else { NextWorkerStep::Unavailable },

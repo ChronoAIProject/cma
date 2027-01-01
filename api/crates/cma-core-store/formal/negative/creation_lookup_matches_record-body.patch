@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    claim.is_none() && requested_identifier_matches(requested_operation, stored_operation)
++    requested_identifier_matches(requested_operation, stored_operation)
+ }

@@ -1,0 +1,12 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -95,3 +95,8 @@
+ pub open spec fn first_message_format_matches(input: FirstMessageFormat<'_>, valid: bool) -> bool {
+-    valid == match input {
++    let observes_other_digest = match input {
++        FirstMessageFormat::Failure(_) => false,
++        FirstMessageFormat::Record(record, digest) =>
++            digest is Some && !first_message_record_digest_matches(record, digest),
++    };
++    !observes_other_digest ==> valid == match input {
+         FirstMessageFormat::Failure(failure) => first_message_failure_fields(failure),

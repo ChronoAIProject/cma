@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -81,3 +81,3 @@
+         Some(Some(id)) if id == session => ExclusiveAdmission::Inserted,
+-        None if matched == 1 && modified == 0 => ExclusiveAdmission::InspectRetained,
++        None if matched == 1 => ExclusiveAdmission::InspectRetained,
+         _ => ExclusiveAdmission::Unavailable,

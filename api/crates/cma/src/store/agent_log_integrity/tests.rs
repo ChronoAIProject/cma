@@ -1,4 +1,20 @@
 use super::*;
+use cma_core_store::agent_log_reader_rules::legacy_append_fits;
+use layer2_core::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
+
+fn capacity_allows(
+    existing_count: u64,
+    existing_bytes: usize,
+    pending_count: u64,
+    pending_bytes: usize,
+    capacity: AppendCapacity,
+) -> bool {
+    let (existing, pending) = (
+        (existing_count, existing_bytes),
+        (pending_count, pending_bytes),
+    );
+    legacy_append_fits(existing, pending, capacity.limits())
+}
 
 fn entry(seq: u64) -> RawDocumentBuf {
     RawDocumentBuf::try_from(
@@ -14,6 +30,27 @@ fn entry(seq: u64) -> RawDocumentBuf {
 }
 
 tokio::task_local! { pub(super) static HASH_CALLS: std::cell::Cell<usize>; }
+
+#[test]
+fn legacy_agent_log_digests_keep_the_original_framing() {
+    let agent = crate::store::agent_log_segments::mongo_tests::fixtures::agent();
+    assert_eq!(
+        history_identity(&agent),
+        [
+            0x9a, 0xd7, 0x13, 0xdc, 0x60, 0x13, 0xaf, 0x74, 0xe2, 0x5c, 0x10, 0xef, 0x4d, 0x18,
+            0x94, 0x5a, 0xc8, 0xd1, 0xee, 0xb5, 0x3f, 0x9d, 0xad, 0xd9, 0xaf, 0x63, 0x45, 0x2c,
+            0xf3, 0x32, 0xa1, 0x4a,
+        ]
+    );
+    assert_eq!(
+        hash_raw(&[5, 0, 0, 0, 0]),
+        [
+            0xbd, 0x57, 0x17, 0x47, 0xbb, 0xb6, 0x4f, 0x95, 0x57, 0x48, 0xc9, 0xb0, 0xdb, 0xfa,
+            0xbf, 0x18, 0x58, 0x3a, 0x60, 0x07, 0x87, 0x66, 0xe2, 0x8b, 0x95, 0x25, 0xa5, 0xdc,
+            0xb8, 0x55, 0xef, 0x1d,
+        ]
+    );
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

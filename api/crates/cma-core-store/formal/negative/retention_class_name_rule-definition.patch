@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -110,3 +110,3 @@
+ pub open spec fn retention_class_name_rule(value: HomeBackupRetentionClass, name: &str) -> bool {
+-    name@ == retention_class_text(value)
++    value is Hourly ==> name@ == retention_class_text(value)
+ }

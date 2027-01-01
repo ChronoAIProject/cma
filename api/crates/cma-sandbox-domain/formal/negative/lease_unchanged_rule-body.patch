@@ -1,0 +1,7 @@
+--- a/src/mutation_guard.rs
++++ b/src/mutation_guard.rs
+@@ -102,3 +102,3 @@
+     match (captured, current) {
+-        (Some(captured), Some(current)) => current.renews(captured),
++        (Some(captured), Some(current)) => captured.renews(current),
+         (None, None) => true,

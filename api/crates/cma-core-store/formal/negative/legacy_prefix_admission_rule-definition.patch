@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -43,3 +43,3 @@
+     let state = |state| legacy_agent_prefix_state(stored.head, revision, captured.0, captured.1, state);
+-    let shape = |shape| legacy_agent_prefix_shape(&legacy_prefix_evidence(stored, history), limits.entries, limits.bytes, shape);
++    let shape = |shape| legacy_agent_prefix_shape(&legacy_prefix_evidence(stored, stored.history@), limits.entries, limits.bytes, shape);
+     match admission {

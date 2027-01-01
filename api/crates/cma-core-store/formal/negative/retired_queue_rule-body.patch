@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -29,3 +29,3 @@
+     RetiredQueuePlan {
+-        evict_oldest: queued >= 128,
++        evict_oldest: queued > 128,
+         start_worker: !worker_running,

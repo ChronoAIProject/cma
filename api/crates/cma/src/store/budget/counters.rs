@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use super::{decode, domain, ApplyError, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const COUNT: u16 = 16;
+pub(super) const COUNT: u16 = cma_usage::budget::stored_terminal::PLATFORM_COUNTER_COUNT;
 pub(super) const LAYOUT: i32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

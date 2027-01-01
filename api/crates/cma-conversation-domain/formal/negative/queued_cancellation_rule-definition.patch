@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules_spec.rs
++++ b/src/queued_input_rules_spec.rs
+@@ -9,3 +9,3 @@
+         || (input.status is WaitingAction && input.actor is Channel && input.untouched);
+-    allowed == (input.command is Message && !input.launch_grant && runtime_untouched(input) && waiting)
++    (input.command is Message && !input.launch_grant && runtime_untouched(input) && waiting) ==> allowed
+ }

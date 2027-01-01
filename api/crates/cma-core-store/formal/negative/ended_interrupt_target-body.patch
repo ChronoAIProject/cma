@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -198,3 +198,3 @@
+         && matches!(dispatch, Some(dispatch)
+-            if dispatch.generation == operation.generation && dispatch.sequence < operation.sequence)
++            if dispatch.generation == operation.generation && dispatch.sequence <= operation.sequence)
+ }

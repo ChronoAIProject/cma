@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -44,3 +44,3 @@
+     pub open spec fn lane_lease_end_rule(held_for: Option<&str>, command: &str, ends: bool) -> bool {
+-        ends <==> (held_for is Some && held_for->0@ == command@)
++        ends <==> held_for is Some
+     }

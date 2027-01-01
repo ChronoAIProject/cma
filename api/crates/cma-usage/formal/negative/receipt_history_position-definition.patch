@@ -1,0 +1,7 @@
+--- a/src/receipt_query_plan_spec.rs
++++ b/src/receipt_query_plan_spec.rs
+@@ -26,4 +26,2 @@
+             &&& receipt_revision_matches(requested, history[position as int])
+-            &&& forall |i: int| position < i < history.len() ==>
+-                !receipt_revision_matches(requested, #[trigger] history[i])
+         }

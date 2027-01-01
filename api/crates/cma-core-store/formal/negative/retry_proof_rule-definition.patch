@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -31,3 +31,3 @@
+             RetryProof::Without
+-        } else if owned && !has_owner {
++        } else if owned {
+             RetryProof::MissingOwner

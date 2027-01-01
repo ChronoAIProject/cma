@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -117,3 +117,3 @@
+     (agrees(supplied, false) && !result)
+-        || (agrees(supplied, true) && agrees(retained, result))
++        || (agrees(supplied, true) && (result || agrees(retained, result)))
+ }

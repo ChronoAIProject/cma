@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -51,3 +51,3 @@
+             FoldReason::Continuation
+-        } else if legacy && !recorded_loss {
++        } else if legacy {
+             FoldReason::Evidence

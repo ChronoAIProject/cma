@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules_spec.rs
++++ b/src/sandbox_control_storage/records/rules_spec.rs
+@@ -39,3 +39,3 @@
+         &&& pending.unique
+-        &&& pending.partial matches Some((field, flag)) && field@ == "queued"@ && flag
++        &&& pending.partial matches Some((field, flag)) && field@ == "queued"@
+     }

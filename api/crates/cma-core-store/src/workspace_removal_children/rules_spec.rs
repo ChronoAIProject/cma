@@ -1,0 +1,78 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
+verus! {
+
+pub open spec fn names_each_other(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>) -> bool {
+    worktree.agent matches Some(named) && (named@, worktree.id@) == (agent.id@, agent.worktree@)
+}
+
+pub open spec fn live_pair(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>) -> bool {
+    agent.status@ != "deleted"@ && names_each_other(agent, worktree)
+}
+
+pub open spec fn backlink_present(agents: Seq<VictimAgent<'_>>, worktree: VictimWorktree<'_>) -> bool {
+    worktree.agent is None || exists|j: int| 0 <= j < agents.len() && names_each_other(#[trigger] agents[j], worktree)
+}
+
+pub open spec fn settles_offline(agents: Seq<VictimAgent<'_>>, worktree: VictimWorktree<'_>) -> bool {
+    worktree.status@ == "removed"@ || exists|j: int| 0 <= j < agents.len() && live_pair(#[trigger] agents[j], worktree)
+}
+
+pub open spec fn victim_pair_rule(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>, paired: bool) -> bool {
+    paired <==> names_each_other(agent, worktree)
+}
+
+pub open spec fn victim_admission_rule(agent: VictimAgent<'_>, worktree: Option<VictimWorktree<'_>>, admission: VictimAgentAdmission) -> bool {
+    &&& (admission is RequireSettledDelete <==> agent.status@ == "deleted"@)
+    &&& (admission is Live <==> (worktree matches Some(tree) && live_pair(agent, tree)))
+}
+
+pub open spec fn victim_backlinks_rule(agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, complete: bool) -> bool {
+    complete <==> forall|i: int| 0 <= i < worktrees.len() ==> backlink_present(agents, #[trigger] worktrees[i])
+}
+
+pub open spec fn victims_terminal_rule(agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, terminal: bool) -> bool {
+    terminal <==> {
+        &&& forall|i: int| 0 <= i < agents.len() ==> (#[trigger] agents[i]).status@ == "deleted"@
+        &&& forall|i: int| 0 <= i < worktrees.len() ==> (#[trigger] worktrees[i]).status@ == "removed"@
+    }
+}
+
+pub open spec fn victims_offline_rule(agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, settles: bool) -> bool {
+    settles <==> forall|i: int| 0 <= i < worktrees.len() ==> settles_offline(agents, #[trigger] worktrees[i])
+}
+
+/// What the query with these fields answers for a stored child.
+pub open spec fn victim_selected(
+    fields: [VictimField; 6], row: spec_fn(VictimField) -> StoredCell, observed: spec_fn(VictimField) -> int,
+) -> bool {
+    &&& cell_matches(row(fields@[0]), observed(fields@[0]))
+    &&& cell_matches(row(fields@[1]), observed(fields@[1]))
+    &&& cell_matches(row(fields@[2]), observed(fields@[2]))
+    &&& cell_matches(row(fields@[3]), observed(fields@[3]))
+    &&& cell_matches(row(fields@[4]), observed(fields@[4]))
+    &&& cell_matches(row(fields@[5]), observed(fields@[5]))
+}
+
+/// Exactly the stored children that agree with the observed one in all six fields.
+pub open spec fn victim_lock_rule(fields: [VictimField; 6]) -> bool {
+    forall |row: spec_fn(VictimField) -> StoredCell, observed: spec_fn(VictimField) -> int|
+        #[trigger] victim_selected(fields, row, observed) <==> {
+            &&& cell_matches(row(VictimField::Id), observed(VictimField::Id))
+            &&& cell_matches(row(VictimField::Owner), observed(VictimField::Owner))
+            &&& cell_matches(row(VictimField::Sandbox), observed(VictimField::Sandbox))
+            &&& cell_matches(row(VictimField::Workspace), observed(VictimField::Workspace))
+            &&& cell_matches(row(VictimField::Status), observed(VictimField::Status))
+            &&& cell_matches(row(VictimField::Revision), observed(VictimField::Revision))
+        }
+}
+
+#[verifier::prophetic]
+pub open spec fn victim_verdict_rule<F: FnOnce() -> bool>(
+    belongs: bool, admission: VictimAgentAdmission, settled: F, verdict: VictimVerdict,
+) -> bool {
+    &&& (verdict is Foreign <==> !belongs || admission is InconsistentLineage)
+    &&& (verdict is Unsettled ==> admission is RequireSettledDelete && settled.ensures((), false))
+    &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled.ensures((), true))
+}
+
+}

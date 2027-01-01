@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/record_spec.rs
++++ b/src/agent_log_segments/evidence/record_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn writer_evidence_position_rule(position: LegacyPosition, through: u64, allowed: bool) -> bool {
+-        allowed == match position {
++        (position matches LegacyPosition::Queued { sequence, consumed_by } && consumed_by == Some(sequence)) || allowed == match position {
+             LegacyPosition::Message { sequence, turn, agent_role } =>

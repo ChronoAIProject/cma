@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -113,3 +113,3 @@
+ pub fn desktop_evidence_clock(stamp: &str) -> Option<i64> {
+-    desktop_lease_milliseconds(seconds_from_rfc3339(stamp)?)
++    desktop_lease_milliseconds(0)
+ }

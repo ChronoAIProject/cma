@@ -1,0 +1,7 @@
+--- a/src/agent_log_transcript/rules_spec.rs
++++ b/src/agent_log_transcript/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn log_transcript_fallback_rule(refusal: RowRefusal, bounded: bool, fallback: bool) -> bool {
+-    fallback == (refusal is Corrupt || refusal is Conflict || (refusal is Exceeded && bounded))
++    fallback ==> (refusal is Corrupt || refusal is Conflict || (refusal is Exceeded && bounded))
+ }

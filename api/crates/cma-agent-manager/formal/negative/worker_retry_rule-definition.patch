@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -60,1 +60,1 @@
+-    retry.failures@ == prior.push(now)
++    retry.failures@.len() == prior.len() + 1

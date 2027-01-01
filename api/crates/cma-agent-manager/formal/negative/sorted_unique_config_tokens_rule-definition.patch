@@ -1,0 +1,5 @@
+--- a/src/config_token_order_spec.rs
++++ b/src/config_token_order_spec.rs
+@@ -52,1 +52,1 @@
+-    tokens_strictly_ascending(output) && token_values(output) == token_values(input)
++    tokens_strictly_ascending(output)

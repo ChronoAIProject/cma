@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -110,3 +110,3 @@
+                 (Some(expiry), Some(retained)) => expiry < retained,
+-                (None, Some(_)) => true,
++                (None, Some(_)) => false,
+                 (_, None) => false,

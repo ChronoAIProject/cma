@@ -484,5 +484,11 @@ verus! {
                 && (compatible == (no_objects && canonical)))
     }
 
+    /// The comparison has one answer for this pair.
+    #[verifier::prophetic]
+    pub open spec fn single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, pair: (&'a T, &'a T)) -> bool {
+        forall |one: bool, other: bool| #[trigger] equal.ensures(pair, one) && #[trigger] equal.ensures(pair, other)
+            ==> one == other
+    }
 
 }

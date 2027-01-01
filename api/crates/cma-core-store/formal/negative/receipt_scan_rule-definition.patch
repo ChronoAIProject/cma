@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules_spec.rs
++++ b/src/conversation_receipt_replay/rules_spec.rs
+@@ -8,3 +8,3 @@
+     pub open spec fn receipt_scan_rule(sequence: u64, first: u64) -> bool {
+-        first <= sequence
++        first <= sequence as int + 1
+     }

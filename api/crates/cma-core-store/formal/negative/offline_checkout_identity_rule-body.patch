@@ -1,0 +1,6 @@
+--- a/src/delete_publication/checkout.rs
++++ b/src/delete_publication/checkout.rs
+@@ -25,3 +25,2 @@
+         && saved.sandbox == current.sandbox
+-        && saved.owner == current.owner
+         && saved.name == current.name

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -36,3 +36,3 @@
+     match supplied {
+-        Some(supplied) => equal.ensures((supplied, expected), agrees),
++        Some(supplied) => agrees ==> equal.ensures((supplied, expected), true),
+         None => agrees,

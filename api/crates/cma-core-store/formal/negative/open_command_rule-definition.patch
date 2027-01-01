@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -5,3 +5,3 @@
+             &&& !row.ended
+-            &&& !row.blocked || row.unchecked
++            &&& !row.blocked
+         }

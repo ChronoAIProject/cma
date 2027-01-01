@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -82,3 +82,3 @@
+         } => {
+-            if conflict && reconciling {
++            if conflict {
+                 NextWorkerStep::AfterYield

@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -28,3 +28,2 @@
+     &&& (receipt ==> out.0 == 7)
+-    &&& out.1 as int - out.0 as int == 129
+ }

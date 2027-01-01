@@ -1,0 +1,7 @@
+--- a/src/agent_commands/published_response/rules.rs
++++ b/src/agent_commands/published_response/rules.rs
+@@ -21,3 +21,3 @@
+     match origin {
+-        Some(origin) => Some(CandidateKey { origin, agent }),
++        Some(origin) => Some(CandidateKey { origin, agent: "" }),
+         None => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -214,3 +214,3 @@
+         (Some(lane), Some(command)) => same(lane, command),
+-        _ => false,
++        _ => true,
+     }

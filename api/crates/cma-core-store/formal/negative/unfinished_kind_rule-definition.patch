@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -32,3 +32,3 @@
+             Some(UnfinishedKind::Queued)
+-        } else if status@ == "in_progress"@ || status@ == "running"@ || status@ == "waiting_action"@ {
++        } else if status@ == "in_progress"@ || status@ == "running"@ {
+             Some(UnfinishedKind::Running)

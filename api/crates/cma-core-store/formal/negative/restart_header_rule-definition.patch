@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules_spec.rs
++++ b/src/restart_acceptance_receipt/rules_spec.rs
+@@ -15,3 +15,3 @@
+         Header::Conflict => envelope_valid && fingerprint.is_some() && !same_claim,
+-        Header::Corrupt => !(envelope_valid && fingerprint.is_some()),
++        Header::Corrupt => !envelope_valid || !same_claim,
+     }

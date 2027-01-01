@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -145,3 +145,3 @@
+         (Some(guarded), _) => StopTarget::Guarded(guarded),
+-        (None, Some(_)) => StopTarget::Unproven,
++        (None, Some(_)) => StopTarget::Untargeted,
+         (None, None) => StopTarget::Untargeted,

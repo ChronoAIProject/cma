@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -42,3 +42,3 @@
+         && custody.work_fence.is_none()
+-        && !matches!(custody.operation, StoredField::Stored)
++        && matches!(custody.operation, StoredField::Stored)
+ }

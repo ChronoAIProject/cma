@@ -1,0 +1,5 @@
+--- a/src/agent_commands/command_review/rules.rs
++++ b/src/agent_commands/command_review/rules.rs
+@@ -65,1 +65,1 @@
+-        parked: ("parked", true),
++        parked: ("parked", false),

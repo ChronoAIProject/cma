@@ -1,0 +1,10 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -23,5 +23,4 @@
+     after.revision > before.revision
+-        && !updated_at.is_empty()
+-        && same_capture_status(after.status, before.status)
+-        && after.last_seq == before.last_seq
++        && !updated_at.is_empty()
++        && same_capture_status(after.status, before.status)
+         && after.active_turn == before.active_turn

@@ -1,0 +1,11 @@
+--- a/src/agent_capacity_recovery/lineage_cursor_spec.rs
++++ b/src/agent_capacity_recovery/lineage_cursor_spec.rs
+@@ -3,6 +3,6 @@
+ pub open spec fn recovery_lineage_cursor_rule(previous: Option<&[u8]>, current: &[u8], valid: bool) -> bool {
+-    valid == match previous {
++    (valid == match previous {
+         None => true,
+         Some(prior) => crate::agent_log_segments::writer_projection::rows::key_before(prior@, current@),
+-    }
++    }) || (previous matches Some(prior) && prior@ == current@)
+ }

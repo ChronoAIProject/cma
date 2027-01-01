@@ -30,9 +30,9 @@ pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 
 use crate::AgentId;
+pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
-pub const PROTOCOL_VERSION: u32 = 1;
 // The receiver starts its shorter monotonic deadline before this lease is
 // renewed at Mongo. Takeover still requires actual expiry or proved revocation.
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
@@ -41,37 +41,7 @@ pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Member {
-    pub instance_id: String,
-    pub protocol: u32,
-    pub relay_address: String,
-    pub expires_at_ms: i64,
-    pub draining: bool,
-    pub owned_agents: u32,
-    pub max_owned_agents: u32,
-}
-
-impl Member {
-    pub fn is_live(&self, now_ms: i64) -> bool {
-        self.expires_at_ms > now_ms
-    }
-
-    pub fn can_claim(&self, now_ms: i64) -> bool {
-        self.is_live(now_ms)
-            && !self.draining
-            && self.protocol == PROTOCOL_VERSION
-            && self.owned_agents < self.max_owned_agents
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OwnershipToken {
-    pub agent_id: AgentId,
-    pub instance_id: String,
-    pub epoch: u64,
-    pub protocol: u32,
-}
+pub use cma_operation_runner::agent_ownership::{OwnershipToken, ReconciliationOwner};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnershipLease {
@@ -79,50 +49,11 @@ pub struct OwnershipLease {
     pub expires_at_ms: i64,
 }
 
-/// A read-only lease observation with lifetime measured by the store clock.
-pub struct ReconciliationOwner {
-    pub token: OwnershipToken,
-    pub remaining_ms: u64,
-}
-
 /// A partial match is usable for fallback only after a definite transaction abort.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenewalBatch {
     Committed(Vec<OwnershipLease>),
     PartialMatchAborted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Membership {
-    /// Store time, not the caller's wall clock. Expiry never depends on TTL cleanup.
-    pub now_ms: i64,
-    pub members: Vec<Member>,
-}
-
-impl Membership {
-    /// Never split one deployment into independent ownership protocol partitions.
-    pub fn require_compatible(&self) -> Result<(), OwnershipError> {
-        if self
-            .members
-            .iter()
-            .any(|member| member.is_live(self.now_ms) && member.protocol != PROTOCOL_VERSION)
-        {
-            return Err(OwnershipError::IncompatibleProtocol);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum OwnershipError {
-    #[error("Agent transport ownership is no longer current")]
-    Stale,
-    #[error("Agent Manager ownership protocol is incompatible")]
-    IncompatibleProtocol,
-    #[error("Agent Manager ownership record is invalid: {0}")]
-    Invalid(String),
-    #[error("Agent Manager ownership store is unavailable: {0}")]
-    Unavailable(String),
 }
 
 /// Failure of a serving heartbeat with a caller-supplied cutoff.

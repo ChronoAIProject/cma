@@ -1,0 +1,7 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    (plan is Keep) == (current == requested)
++    (plan is Keep) == (current == requested || (plan is Keep && version == 7))
+         && (plan is VersionExhausted) == (current != requested && version >= 9_007_199_254_740_991u64)

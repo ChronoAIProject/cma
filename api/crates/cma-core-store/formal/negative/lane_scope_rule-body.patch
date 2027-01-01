@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules.rs
++++ b/src/agent_commands/lane_counter_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn lane_scope_matches(expected: &str, stored: Option<&str>) -> bool {
+-    matches!(stored, Some(id) if id == expected)
++    stored.is_some()
+ }

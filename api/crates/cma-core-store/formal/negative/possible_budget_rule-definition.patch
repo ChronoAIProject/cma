@@ -1,0 +1,7 @@
+--- a/src/agent_commands/batch_settlement/rules_spec.rs
++++ b/src/agent_commands/batch_settlement/rules_spec.rs
+@@ -11,3 +11,3 @@
+     pub open spec fn possible_budget_rule(read: Option<bool>, may: bool) -> bool {
+-        may <==> read != Some(false)
++        may <==> read == Some(true)
+     }

@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -61,3 +61,3 @@
+     }
+-    true
++    bytes.len() > 5
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -111,3 +111,3 @@
+     match message.dispatched_at {
+-        Some(sequence) if sequence <= last_seq => PausedMessageStep::Interrupt,
++        Some(_) => PausedMessageStep::Interrupt,
+         _ => PausedMessageStep::Conflict,

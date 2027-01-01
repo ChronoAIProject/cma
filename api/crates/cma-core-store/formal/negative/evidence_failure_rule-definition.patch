@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules_spec.rs
++++ b/src/agent_commands/legacy_evidence/rules_spec.rs
+@@ -44,3 +44,3 @@
+             LogFailure::NotFound => EvidenceFailure::MissingBlock,
+-            LogFailure::Gap => if whole_log { EvidenceFailure::MissingBlock } else { EvidenceFailure::Conflict },
++            LogFailure::Gap => EvidenceFailure::Conflict,
+             LogFailure::Conflict => EvidenceFailure::Conflict,

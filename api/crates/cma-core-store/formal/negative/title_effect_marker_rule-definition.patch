@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -180,3 +180,3 @@
+     pub open spec fn title_effect_marker_rule(fields: usize, version: Option<i32>, unresolved: Option<bool>, unknown: bool) -> bool {
+-        unknown <==> (fields, version, unresolved) == (2usize, Some(1i32), Some(true))
++        (fields, version, unresolved) == (2usize, Some(1i32), Some(true)) ==> unknown
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_publication/rules_spec.rs
+@@ -39,3 +39,3 @@
+             &&& stop.same_as_read matches Some(same) ==> same
+-            &&& stop.person matches Some(person) && person@ == agent_owner@
++            &&& stop.person matches Some(person) ==> person@ == agent_owner@
+             &&& stop.agent_created_at@ == agent_created_at@

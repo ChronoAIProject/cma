@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -176,3 +176,3 @@
+     let lease = lease?;
+-    if joined != 1 || lease.agent != agent || lease.expires_at <= now {
++    if joined == 0 || lease.agent != agent || lease.expires_at <= now {
+         return None;

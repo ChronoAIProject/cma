@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -66,3 +66,3 @@
+             && generation == facts.home_generation && generation < facts.high_water;
+-        accepted == (original_cause && original_image && predecessor)
++        accepted ==> (original_cause && original_image && predecessor)
+     }

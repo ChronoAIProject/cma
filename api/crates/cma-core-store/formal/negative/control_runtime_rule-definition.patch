@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules_spec.rs
++++ b/src/agent_commands/targeted_control/rules_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn control_runtime_rule(stop: bool, sent_to: Option<u64>, running: Option<u64>, held: bool) -> bool {
+-        held <==> (stop ==> sent_to == running)
++        held <==> (stop ==> sent_to is None || sent_to == running)
+     }

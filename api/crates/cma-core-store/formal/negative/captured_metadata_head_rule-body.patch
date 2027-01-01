@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/reads/metadata/head.rs
++++ b/src/agent_log_segments/reads/metadata/head.rs
+@@ -61,3 +61,2 @@
+         || observed.incarnation != expected.incarnation
+-        || observed.revision != expected.revision
+         || observed.sequence < 0

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -75,3 +75,3 @@
+ pub fn command_guarded_input(has_input: bool, terminal: bool, dispatched: bool) -> bool {
+-    has_input && !terminal && !dispatched
++    has_input && !terminal
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/maintenance_reconciliation/rules_spec.rs
++++ b/src/sandbox_storage/maintenance_reconciliation/rules_spec.rs
+@@ -14,3 +14,3 @@
+             #[trigger] equal.ensures((actual, expected), matches)
+-                && confirm == if matches { event } else { None },
++                && (!matches ==> confirm is None),
+     }

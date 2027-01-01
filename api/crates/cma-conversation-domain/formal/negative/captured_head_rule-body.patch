@@ -1,0 +1,7 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -144,3 +144,3 @@
+     };
+-    same_capture_status(status, expected) && active_turn == replayed.active_turn
++    same_capture_status(status, expected)
+ }

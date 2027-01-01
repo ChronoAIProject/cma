@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -89,1 +89,1 @@
+-        allowed <==> writer_allows || (requested.is_some() && previous_expanded != Some(true))
++        (writer_allows || (requested.is_some() && previous_expanded != Some(true))) ==> allowed

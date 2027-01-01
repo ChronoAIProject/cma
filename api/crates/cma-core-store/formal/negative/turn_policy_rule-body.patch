@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -185,3 +185,3 @@
+     if !valid(timeout) {
+-        Err(TurnPolicyRefusal::Invalid)
++        Err(TurnPolicyRefusal::OtherIncarnation)
+     } else if same_incarnation(timeout, agent) {

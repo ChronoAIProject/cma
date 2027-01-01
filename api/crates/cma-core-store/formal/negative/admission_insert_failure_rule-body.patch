@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -131,3 +131,3 @@
+ ) -> Result<(), E> {
+-    if duplicate_key(&error) {
++    if !duplicate_key(&error) {
+         Ok(())

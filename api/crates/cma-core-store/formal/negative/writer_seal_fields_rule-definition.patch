@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/seal_fields_spec.rs
++++ b/src/agent_log_segments/writer_plan/seal_fields_spec.rs
+@@ -20,3 +20,3 @@
+         &&& result.encoded_bytes == head.bytes
+-        &&& result.prefix_count == head.lifetime_entries
++        &&& result.prefix_count <= head.lifetime_entries
+         &&& result.prefix_bytes == head.lifetime_bytes

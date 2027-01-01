@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -96,3 +96,3 @@
+     match value {
+-        Some(value) => name@ == backup_failure_text(value),
++        Some(value) => true,
+         None => forall |value: HomeBackupFailure| name@ != #[trigger] backup_failure_text(value),

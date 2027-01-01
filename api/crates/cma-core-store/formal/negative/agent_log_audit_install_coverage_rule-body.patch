@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -483,3 +483,3 @@
+         && match ordinal.checked_add(1) {
+-            Some(next) => prefix.next_ordinal == next,
++            Some(next) => prefix.next_ordinal >= next,
+             None => false,

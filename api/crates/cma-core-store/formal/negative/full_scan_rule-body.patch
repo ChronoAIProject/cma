@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules.rs
++++ b/src/agent_commands/command_worker/rules.rs
+@@ -127,3 +127,3 @@
+ pub fn scan_is_full(examined: u16, limit: u16) -> bool {
+-    examined == limit
++    examined >= limit
+ }

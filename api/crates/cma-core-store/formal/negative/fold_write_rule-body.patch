@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -202,3 +202,3 @@
+         FoldWrite::Without
+-    } else if same_lane {
++    } else if !same_lane {
+         FoldWrite::Command

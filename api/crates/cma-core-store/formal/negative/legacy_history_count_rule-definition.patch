@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -12,1 +12,1 @@
+-        (count.is_some() <==> valid) && (count.is_some() ==> match raw {
++        (valid ==> count.is_some()) && (count.is_some() ==> match raw {

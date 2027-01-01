@@ -1,0 +1,9 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -70,5 +70,5 @@
+         (false, None) => return Ok(()),
+     };
+-    if !same_home(native.home, allocation.request) || native.pvc_uid != receipt.storage_generation {
++    if !same_home(native.home, allocation.request) {
+         return Err(HomeReceiptRefusal::Authority);
+     }

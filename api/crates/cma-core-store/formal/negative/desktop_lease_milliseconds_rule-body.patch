@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -83,3 +83,3 @@
+     }
+-    Some((seconds * 1000) as i64)
++    Some(seconds as i64)
+ }

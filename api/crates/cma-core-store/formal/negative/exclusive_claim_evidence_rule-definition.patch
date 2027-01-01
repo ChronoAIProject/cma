@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -102,3 +102,3 @@
+                 && match observed {
+-                    None => result == Err(ExclusiveClaimEvidenceError::Clock),
++                    None => result.is_err(),
+                     Some(issued) => match result {

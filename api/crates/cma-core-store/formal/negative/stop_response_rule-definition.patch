@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules_spec.rs
++++ b/src/agent_commands/turn_cancel/rules_spec.rs
+@@ -71,3 +71,3 @@
+     pub open spec fn stop_response_rule(sent_to: Option<u64>, generation: u64, ended: bool, state: ResponseState) -> bool {
+-        state == if sent_to != Some(generation) {
++        state == if sent_to is None {
+             ResponseState::Corrupt

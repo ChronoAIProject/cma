@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -136,3 +136,3 @@
+     match stored {
+-        Some(stored) => allowed && stored == update,
++        Some(stored) => stored == update,
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn anchored_receiver_generation_result(generation: u64, anchor: u64, admitted: bool) -> bool {
+-    (admitted ==> generation == anchor) && (!admitted ==> generation < anchor || generation > anchor)
++    (admitted ==> generation <= anchor) && (!admitted ==> generation != anchor)
+ }

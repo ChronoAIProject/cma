@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules.rs
++++ b/src/sandbox_storage/record_rules.rs
+@@ -19,5 +19,5 @@
+ pub fn stored_number_matches(stored: Option<i64>, expected: i64) -> bool {
+     match stored {
+-        Some(stored) => stored == expected,
++        Some(stored) => stored <= expected,
+         None => false,
+     }

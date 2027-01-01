@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -23,3 +23,3 @@
+ pub fn command_is_open(row: StoredCommand) -> bool {
+-    row.sent && !row.ended && (!row.blocked || row.unchecked)
++    row.sent && !row.ended && !row.blocked
+ }

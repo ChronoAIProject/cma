@@ -1,0 +1,7 @@
+--- a/src/agent_commands/interrupting_message/rules_spec.rs
++++ b/src/agent_commands/interrupting_message/rules_spec.rs
+@@ -12,3 +12,3 @@
+     pub open spec fn pair_message_rule(existing: bool, reserved: bool, message: PairMessage) -> bool {
+-        message == if existing == reserved {
++        message == if !existing && !reserved {
+             PairMessage::Conflict

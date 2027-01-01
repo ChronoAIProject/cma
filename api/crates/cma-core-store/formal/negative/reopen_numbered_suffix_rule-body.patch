@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -92,3 +92,3 @@
+         if value[offset - 1] == b':' {
+-            return Some(offset);
++            return None;
+         }

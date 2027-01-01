@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -64,3 +64,3 @@
+ pub fn lane_damage(invalid_counters: bool) -> LaneDamage {
+-    if invalid_counters {
++    if !invalid_counters {
+         LaneDamage::Counters

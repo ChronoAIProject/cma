@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -82,3 +82,3 @@
+     match (turn, first_turn) {
+-        (Some(turn), Some(first)) => turn == first && failed,
++        (Some(turn), Some(first)) => turn == first,
+         _ => false,

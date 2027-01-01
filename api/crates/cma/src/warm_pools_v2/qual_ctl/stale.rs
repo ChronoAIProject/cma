@@ -24,9 +24,9 @@ use tokio::time::Instant;
 
 use super::{merged, refusal, Control, LOCK};
 use crate::store::warm_pools_v2::MongoWarmPoolV2Store;
-use crate::telemetry::evidence::Stamp;
 use crate::warm_pools_v2::failpoints::fp5;
 use crate::warm_pools_v2::ports::PoolStore;
+use cma_core_store::process_evidence::Stamp;
 
 const RELEASED_TTL: Duration = Duration::from_secs(600);
 

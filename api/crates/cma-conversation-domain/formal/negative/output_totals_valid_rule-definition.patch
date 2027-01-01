@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -37,1 +37,1 @@
+-    &&& result is Ok <==> totals_sound(totals, through)
++    &&& result is Ok ==> totals_sound(totals, through)

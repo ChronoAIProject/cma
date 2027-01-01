@@ -1,0 +1,9 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -63,5 +63,5 @@
+ pub fn next_agent_revision(revision: u64) -> Result<u64, SandboxModelError> {
+     match revision.checked_add(1) {
+-        Some(next) => Ok(next),
++        Some(_) => Ok(revision),
+         None => Err(SandboxModelError::InvalidValue {
+             field: "agent.revision",

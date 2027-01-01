@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -244,3 +244,3 @@
+     let same_generation = match agent.generation {
+-        Some(current) => current == generation,
++        Some(current) => current >= generation,
+         None => false,

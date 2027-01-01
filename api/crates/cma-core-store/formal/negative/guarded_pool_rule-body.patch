@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules.rs
+@@ -68,3 +68,3 @@
+ pub fn recover_guarded_pool<T>(qualified: bool, pool: T) -> Option<T> {
+-    if qualified {
++    if !qualified {
+         Some(pool)

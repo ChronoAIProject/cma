@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -407,1 +407,1 @@
+-    &&& (result is Missing <==> row is Missing)
++    &&& (result is Missing ==> row is Missing)

@@ -1,0 +1,16 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -53,12 +53,3 @@
+ ) -> bool {
+-    match local_rank {
+-        Some(rank) if rank < members.len() =>
+-            result is Some && {
+-                let scope = result->Some_0;
+-                let member = members[rank as int];
+-                scope.member_instance_id@ == member.instance_id@ && scope.protocol == member.protocol
+-                    && scope.buckets@ == buckets && scope.placement_revision == revision
+-            },
+-        _ => result is None,
+-    }
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules.rs
++++ b/src/agent_commands/targeted_control/rules.rs
+@@ -74,3 +74,3 @@
+     match mode {
+-        ControlMode::Reserve => promotes == promoted,
++        ControlMode::Reserve => promotes || !promoted,
+         ControlMode::Lookup | ControlMode::Inspect => true,

@@ -1,9 +1,9 @@
 use super::*;
-use crate::store::agent_commands::reconcile_park::FIELD;
 use crate::store::command_reconciliation_recovery;
 use crate::store::sandbox_mongo::start_transaction;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::work_tests::with_legacy_command_rows;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
 #[path = "reconcile_readback_tests.rs"]
 mod readback;
@@ -422,7 +422,7 @@ async fn missing_interior_legacy_suffix_defers_until_restored() {
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     assert!(
-        trusted_summary_at_head(&store, &agent, &agent_row, &mut session)
+        trusted_summary_at_head(store.logs(), &agent, &agent_row, &mut session)
             .await
             .unwrap()
             .is_some()

@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules_spec.rs
++++ b/src/sandbox_summary_projection/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn summary_pending_rule(pending: Option<bool>, has_lease: bool, result: bool) -> bool {
+-    result <==> (pending matches Some(current) && (has_lease ==> current))
++    result <==> (pending matches Some(_current))
+ }

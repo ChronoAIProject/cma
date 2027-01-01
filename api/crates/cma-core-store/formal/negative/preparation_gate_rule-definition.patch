@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn preparation_gate_rule(kind: AdmissionKind, result: Option<GateName>) -> bool {
+-    result == match kind {
++    kind is Rollover || result == match kind {
+         AdmissionKind::Activation => Some(GateName::Segments),

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -221,3 +221,3 @@
+         || dispatch.command != candidate.command
+-        || dispatch.agent != candidate.agent
++        || dispatch.agent != dispatch.agent
+         || dispatch.turn != candidate.turn

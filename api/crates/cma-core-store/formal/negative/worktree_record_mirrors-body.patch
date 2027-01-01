@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -113,1 +113,1 @@
+-        && metadata_mirrors_match(
++        || metadata_mirrors_match(

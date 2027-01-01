@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules_spec.rs
+@@ -34,3 +34,3 @@
+                 Some(message) => if message.ended {
+-                    if message.same_interruption { PausedMessageStep::Confirm } else { PausedMessageStep::Conflict }
++                    PausedMessageStep::Confirm
+                 } else if message.dispatched_at matches Some(sequence) && sequence <= last_seq {

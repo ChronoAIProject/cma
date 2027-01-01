@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -390,3 +390,3 @@
+     if pending_worker {
+-        (result.allow_existing, result.fence_recovery, result.store_recovery) == (false, true, false)
++        !result.allow_existing && !result.store_recovery
+     } else {

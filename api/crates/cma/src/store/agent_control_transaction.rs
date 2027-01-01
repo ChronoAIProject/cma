@@ -69,7 +69,7 @@ pub(in crate::store) async fn legacy_publication_matches(
     {
         return Ok(false);
     }
-    let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
+    let qualified = trusted_summary_and_tail_at_head(store.logs(), agent, row, session)
         .await
         .map_err(|error| match error {
             TransactionLogError::Domain(error) => error,
@@ -94,7 +94,7 @@ fn encode_retry_pending(
     logs.iter()
         .map(|entry| {
             mongodb::bson::RawDocumentBuf::try_from(
-                &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
+                &cma_core_store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         })

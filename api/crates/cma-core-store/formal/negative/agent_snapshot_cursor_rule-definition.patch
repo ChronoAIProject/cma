@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/snapshot_rules_spec.rs
++++ b/src/agent_log_segments/snapshot_rules_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    valid == (session == Some(observed) && cursor_id == Some(0))
++    (session matches Some((time, _)) && time == observed.0 && cursor_id == Some(0)) || valid == (session == Some(observed) && cursor_id == Some(0))
+ }

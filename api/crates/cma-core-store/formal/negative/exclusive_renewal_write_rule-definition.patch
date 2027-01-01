@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -120,3 +120,3 @@
+         &&& plan.previous_expiry.0@ == "expires_at_ms"@ && plan.previous_expiry.1 == previous_expiry
+-        &&& plan.live.0@ == "lease_expires_at"@ && plan.live.1@ == "$gt"@ && plan.live.2@ == now@
++        &&& plan.live.0@ == "lease_expires_at"@ && plan.live.2@ == now@
+         &&& plan.set@ == "$set"@

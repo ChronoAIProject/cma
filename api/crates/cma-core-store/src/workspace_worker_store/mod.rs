@@ -1,5 +1,7 @@
 //! Snapshot reads and compare-and-set for scoped Workspace worker leases.
 
+pub mod due_page;
+pub mod scoped_evidence;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, Cursor};
 
@@ -34,7 +36,7 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
     }
 }
 
-// formal: core — Encode each proved lease alternative in BSON. | BSON Document | Map the selected variant to a null test or an exact cutoff. | workspace_worker_store::query_rules::due_lease
+// formal: blocked — Encode each proved lease alternative in BSON. | BSON Document | Decided by due_lease, which selects both alternatives. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
 fn encode_lease_expiry(expiry: query_rules::LeaseExpiry<'_>) -> Document {
     match expiry {
         query_rules::LeaseExpiry::Unleased(field) => doc! {(field): Bson::Null},
@@ -82,14 +84,14 @@ pub async fn read_orphan_lease(
         .await
 }
 
-// formal: core — Encode the proved numbered lease projection. | BSON Document | Include the binding, previous work fence equality and MongoDB server clock. | workspace_worker_store::query_rules::numbered_lease
-pub fn numbered_lease_projection(binding_matches: Document, fences: LeaseFences) -> Document {
-    encode_numbered_projection(query_rules::numbered_lease((), binding_matches, fences))
-}
-
-// formal: no decision — Encode the supplied fields and expression into MongoDB BSON.
-fn encode_numbered_projection<I>(query: query_rules::NumberedLease<I, Document>) -> Document {
-    doc! {
+// formal: core — Encode the proved Workspace key and numbered lease projection. | BSON Document | Include the binding, previous work fence equality and MongoDB server clock. | workspace_worker_store::query_rules::numbered_lease
+pub fn numbered_lease_lookup(
+    id: &str,
+    binding_matches: Document,
+    fences: LeaseFences,
+) -> (Document, Document) {
+    let query = query_rules::numbered_lease(id, binding_matches, fences);
+    let projection = doc! {
         (query.lease): 1,
         (query.claim): 1,
         (query.target): 1,
@@ -98,7 +100,8 @@ fn encode_numbered_projection<I>(query: query_rules::NumberedLease<I, Document>)
             query.binding,
             {(query.comparison): [query.claim_fence, query.previous]},
         ]},
-    }
+    };
+    (doc! { "_id": query.id }, projection)
 }
 
 // formal: core — Read numbered custody and server time in the caller's session. | MongoDB driver | Apply the proved Workspace key and projection together. | workspace_worker_store::query_rules::numbered_lease
@@ -109,10 +112,10 @@ pub async fn read_numbered_lease(
     binding_matches: Document,
     fences: LeaseFences,
 ) -> Result<Option<Document>, Error> {
-    let query = query_rules::numbered_lease(id, binding_matches, fences);
+    let (filter, projection) = numbered_lease_lookup(id, binding_matches, fences);
     workspaces
-        .find_one(doc! { "_id": query.id })
-        .projection(encode_numbered_projection(query))
+        .find_one(filter)
+        .projection(projection)
         .session(session)
         .await
 }

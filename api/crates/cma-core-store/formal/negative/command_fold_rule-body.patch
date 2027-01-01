@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -104,3 +104,3 @@
+         CommandFold::Command
+-    } else if missed_end {
++    } else if !missed_end {
+         CommandFold::EndedStop

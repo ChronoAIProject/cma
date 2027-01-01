@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn failure_step_rule(recorded: bool, prompt: WaitingPrompt, step: FailureStep) -> bool {
+-        let waits = prompt.pending && !prompt.fenced && prompt.queued && prompt.untouched;
++        let waits = prompt.pending && !prompt.fenced && prompt.queued;
+         step == if recorded {

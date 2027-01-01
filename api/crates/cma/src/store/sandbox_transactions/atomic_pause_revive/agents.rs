@@ -1,8 +1,12 @@
 use crate::store::agent_log_segments::read_format;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
+};
+use cma_core_store::retained_revive_agents::{
+    self, ready_settlement, RetainedReviveAgentReadError,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -12,15 +16,58 @@ use mongodb::ClientSession;
 
 use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 
-#[path = "agents/retained_page.rs"]
-mod retained_page;
-#[path = "agents/settlement.rs"]
-mod settlement;
-use settlement::ready_settlement;
 #[path = "agents/retained_attachment.rs"]
 pub(super) mod retained_attachment;
+#[cfg(test)]
+#[path = "agents/settlement_tests.rs"]
+mod settlement;
+
+fn retained_agent_read_error(error: RetainedReviveAgentReadError) -> ApplyError {
+    match error {
+        RetainedReviveAgentReadError::Domain(error) => ApplyError::Domain(error),
+        RetainedReviveAgentReadError::Driver(error) => ApplyError::Driver(error),
+    }
+}
 
 impl MongoSandboxStore {
+    pub(in crate::store) async fn retained_agents_in_scope(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        filter: Document,
+    ) -> Result<Vec<Document>, ApplyError> {
+        retained_revive_agents::retained_agents(scope, &self.agents, filter)
+            .await
+            .map_err(retained_agent_read_error)
+    }
+
+    pub(in crate::store) async fn try_retained_agents_in_scope(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        filter: Document,
+    ) -> Result<Option<Vec<Document>>, ApplyError> {
+        retained_revive_agents::try_retained_agents(scope, &self.agents, filter)
+            .await
+            .map_err(retained_agent_read_error)
+    }
+
+    pub(super) async fn verify_pause_profile_roster(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        expected: &Sandbox,
+    ) -> Result<(), ApplyError> {
+        retained_revive_agents::verify_pause_profile_roster(
+            scope,
+            &self.workspaces,
+            &self.agents,
+            &expected.id,
+            &expected.owner,
+            crate::store::workspaces::read_workspace,
+            crate::store::agents::read_agent,
+        )
+        .await
+        .map_err(retained_agent_read_error)
+    }
+
     pub(in crate::store) async fn publish_retained_agent_in_scope(
         &self,
         scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
@@ -85,7 +132,8 @@ impl MongoSandboxStore {
             })
             .collect::<Result<Vec<_>, ApplyError>>()?;
         let mut fields = agent_replacement_fields(after).map_err(ApplyError::Domain)?;
-        let settlement = ready_settlement(current, after, publication)?;
+        let settlement =
+            ready_settlement(current, after, publication).map_err(ApplyError::Domain)?;
         if let Some(marker) = &settlement {
             fields.insert("agent_settled_operation", marker.clone());
         }
@@ -141,7 +189,7 @@ impl MongoSandboxStore {
             );
         }
         publish_existing(
-            self,
+            self.logs(),
             scope,
             PublicationInput {
                 operation: &operation,
@@ -223,7 +271,7 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(map_log)?;
-        let previous = audit_checkpoint(self, current, &previous_logs, session)
+        let previous = audit_checkpoint(self.logs(), current, &previous_logs, session)
             .await
             .map_err(map_log)?;
         let next = &change.agent;
@@ -259,7 +307,9 @@ impl MongoSandboxStore {
         .map_err(ApplyError::Domain)?;
         let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
         let mut predicate = Document::new();
-        if let Some(marker) = ready_settlement(current, next, publication)? {
+        if let Some(marker) =
+            ready_settlement(current, next, publication).map_err(ApplyError::Domain)?
+        {
             fields.insert("agent_settled_operation", marker);
             predicate.insert(
                 "op_lease",

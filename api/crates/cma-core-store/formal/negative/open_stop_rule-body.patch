@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules.rs
++++ b/src/agent_commands/turn_cancel_publication/rules.rs
+@@ -130,3 +130,3 @@
+         Some(person) => person == agent_owner,
+-        None => false,
++        None => true,
+     };

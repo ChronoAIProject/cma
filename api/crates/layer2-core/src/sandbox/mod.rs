@@ -31,10 +31,24 @@ pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
 mod agent_operation;
-pub mod agent_output_index;
+pub mod agent_output_index {
+    #[cfg(test)]
+    use super::{AgentLogEntry, AgentLogKind};
+    #[cfg(test)]
+    use crate::AgentId;
+
+    pub use cma_conversation_domain::agent_output_index::{
+        AgentOutputChange, AgentOutputDelta, AgentOutputTool, AgentOutputTotals,
+        AgentTextOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+pub mod prompt_start_rules;
 mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]

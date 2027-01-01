@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -109,3 +109,3 @@
+         read,
+-        revision: ("revision", revision),
++        revision: ("revision", 0),
+         shard_expression: "$expr",

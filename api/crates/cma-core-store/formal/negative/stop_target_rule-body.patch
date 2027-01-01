@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules.rs
++++ b/src/agent_commands/turn_cancel/rules.rs
+@@ -233,3 +233,3 @@
+     };
+-    if target.agent_created_at != current.agent_created_at || !current.live || !same_runtime {
++    if target.agent_created_at != current.agent_created_at || !same_runtime {
+         TargetState::RuntimeReplaced

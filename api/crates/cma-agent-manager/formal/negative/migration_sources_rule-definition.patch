@@ -1,0 +1,5 @@
+--- a/src/migration_selection_spec.rs
++++ b/src/migration_selection_spec.rs
+@@ -42,1 +42,1 @@
+-        Some(bound) => bound@.len() == sources.len()
++        Some(bound) => true

@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/result_rules_spec.rs
++++ b/src/agent_capacity_recovery/result_rules_spec.rs
+@@ -5,3 +5,4 @@
+ pub open spec fn recovery_identity_result(agent: RecoveryIdentity, request: RecoveryIdentity, result: bool) -> bool {
+-    result == ((agent.agent@, agent.key@, agent.fingerprint@) == (request.agent@, request.key@, request.fingerprint@))
++    let matches = (agent.agent@, agent.key@, agent.fingerprint@) == (request.agent@, request.key@, request.fingerprint@);
++    if result { (agent.agent@, agent.key@) == (request.agent@, request.key@) } else { !matches }
+ }

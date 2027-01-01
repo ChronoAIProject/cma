@@ -1,0 +1,9 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -125,5 +125,5 @@
+     for index in 0..name.len() {
+         if name[index] != storage[index + 5] {
+-            return false;
++            return true;
+         }
+     }

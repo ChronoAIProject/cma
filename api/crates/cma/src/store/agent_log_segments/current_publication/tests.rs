@@ -1,5 +1,12 @@
-use super::*;
-use crate::store::agent_log_segments::{digest, writer_projection::tests::opened};
+use crate::store::agent_log_segments::{
+    digest,
+    publication::{self, Publication},
+    writer_projection::tests::opened,
+    Head,
+};
+use cma_core_store::agent_log_segments::current_publication::require_binding;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::bson;
 
 fn fixture() -> (Agent, Head, Publication) {
     let (current, mut head, _) = opened();
@@ -118,7 +125,16 @@ fn current_publication_accepts_audit_generation_changes_with_identical_agent_and
     head.revision += 2;
     head.evidence_generation = "rebuilt-fixture-generation".into();
     require_binding(&agent, &head, &receipt).unwrap();
-    let mut changed = agent;
+    let mut changed = agent.clone();
     changed.revision += 1;
-    assert!(require_binding(&changed, &head, &receipt).is_err());
+    assert_eq!(
+        require_binding(&changed, &head, &receipt),
+        Err(SandboxStoreError::Conflict),
+    );
+    let mut advanced_log = agent;
+    advanced_log.conversation.last_seq += 1;
+    assert_eq!(
+        require_binding(&advanced_log, &head, &receipt),
+        Err(SandboxStoreError::Conflict),
+    );
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -59,3 +59,3 @@
+     pub open spec fn final_failure_rule(failed: bool, never_written: bool, runtime_lost: bool, is_final: bool) -> bool {
+-        is_final <==> failed && (never_written || runtime_lost)
++        is_final <==> never_written || runtime_lost
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_fields_spec.rs
++++ b/src/agent_capacity_recovery/carrier_fields_spec.rs
+@@ -19,3 +19,3 @@
+     let observed_allowed = forall |i: int| 0 <= i < observed.len() ==> field_allowed(required, optional, #[trigger] observed[i]);
+-    allowed == (required_present && observed_allowed)
++    if allowed { required_present } else { !(required_present && observed_allowed) }
+ }

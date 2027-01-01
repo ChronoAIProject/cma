@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -156,3 +156,3 @@
+                 && stored.path == requested.path
+-                && same_profile(reserved.stored, reserved.requested)
++                && same_profile(reserved.stored, reserved.stored)
+         }

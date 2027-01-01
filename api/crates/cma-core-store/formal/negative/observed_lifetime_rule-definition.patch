@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_worker/rules_spec.rs
++++ b/src/agent_commands/command_worker/rules_spec.rs
+@@ -38,3 +38,3 @@
+     ) -> bool {
+-        lifetime == if joined == 1 && lease is Some && lease->0.agent@ == agent@
++        lifetime == if joined == 1 && lease is Some
+             && 0 < lease->0.expires_at - now <= i64::MAX {

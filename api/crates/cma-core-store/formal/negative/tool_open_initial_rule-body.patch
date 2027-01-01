@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -11,3 +11,3 @@
+ pub fn tool_open_initial(incarnation: Option<u64>, status: AgentStatus, operation: Option<MajorOpKind>) -> bool {
+-    incarnation == Some(1)
++    incarnation.is_some()
+         && !matches!(status, AgentStatus::Restarting)

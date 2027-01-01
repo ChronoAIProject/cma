@@ -1,0 +1,8 @@
+--- a/src/agent_commands/legacy_evidence/rules.rs
++++ b/src/agent_commands/legacy_evidence/rules.rs
+@@ -111,4 +111,3 @@
+         Some(delivery) => {
+-            entry.appended_at == dispatch.fenced_at
+-                && delivery.operation == entry.sequence
++            delivery.operation == entry.sequence
+                 && delivery.kind == dispatch.kind

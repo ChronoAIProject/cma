@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -93,3 +93,3 @@
+     if !same(stored, expected) {
+-        TitleRead::Changed
++        TitleRead::Read
+     } else if matches!(needed_proof, Some(false)) {

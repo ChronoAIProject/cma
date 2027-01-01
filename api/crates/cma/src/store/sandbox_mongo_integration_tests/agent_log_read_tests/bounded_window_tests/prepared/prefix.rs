@@ -3,10 +3,10 @@ use super::*;
 struct AppendAfterCapture<'a>(&'a Agent);
 
 #[async_trait::async_trait]
-impl LogReadIntegrity for AppendAfterCapture<'_> {
+impl<'s> LogReadIntegrity<StoreLogs<'s>> for AppendAfterCapture<'_> {
     async fn read_head(
         &self,
-        store: &MongoSandboxStore,
+        store: &StoreLogs<'s>,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
@@ -14,6 +14,7 @@ impl LogReadIntegrity for AppendAfterCapture<'_> {
             .read_head(store, id, session)
             .await?;
         store
+            .application
             .append_agent_log(
                 id,
                 NOW.into(),

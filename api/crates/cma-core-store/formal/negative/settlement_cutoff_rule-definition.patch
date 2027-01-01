@@ -1,0 +1,6 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -5,3 +5,2 @@
+             &&& last_seq <= cutoff
+-            &&& in_turn ==> last_seq < cutoff
+         }

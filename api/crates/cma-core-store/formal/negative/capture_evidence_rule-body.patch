@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules.rs
++++ b/src/segment_response_advance/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn advance_proven(checked_history: Option<bool>) -> bool {
+-    matches!(checked_history, Some(true))
++    checked_history != Some(false)
+ }

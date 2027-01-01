@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -243,1 +243,2 @@
+-    &&& (result is ShareLease <==> shares)
++    &&& (shares ==> result is ShareLease)
++    &&& (result is ShareLease ==> shares || available == store + response)

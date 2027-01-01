@@ -1,0 +1,9 @@
+--- a/src/conversation_capacity_prefix/rules_spec.rs
++++ b/src/conversation_capacity_prefix/rules_spec.rs
+@@ -6,4 +6,4 @@
+             PrefixPlan::Skip => candidate.is_none(),
+-            PrefixPlan::Conflict => candidate.is_some() && stored_matches == Some(false),
+-            PrefixPlan::Write(value) => candidate == Some(value) && stored_matches != Some(false),
++            PrefixPlan::Conflict => false,
++            PrefixPlan::Write(value) => candidate == Some(value),
+         }

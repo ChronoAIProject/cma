@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/restart_route_spec.rs
++++ b/src/agent_capacity_recovery/restart_route_spec.rs
+@@ -9,3 +9,3 @@
+     match route {
+-        RestartRoute::Ordinary(observed_revision) => absent && eligible && observed_revision == revision,
++        RestartRoute::Ordinary(observed_revision) => absent && eligible,
+         RestartRoute::Deferred => (absent && !eligible) || (segmented && !work && publication),

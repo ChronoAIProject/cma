@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules_spec.rs
++++ b/src/agent_commands/targeted_control/rules_spec.rs
+@@ -24,3 +24,3 @@
+                 MissingControl::MissingAfterOutput { fenced: !seen.has_presentation }
+-            } else if seen.expected < seen.current {
++            } else if seen.expected < seen.current && !seen.has_presentation {
+                 MissingControl::NeverAdmitted

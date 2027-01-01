@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -234,3 +234,3 @@
+     Some(Retirement {
+-        expected_revision: revision,
++        expected_revision: next,
+         revision: next,

@@ -1,0 +1,6 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -73,3 +73,2 @@
+     agent == row_agent
+-        && !appended_at.is_empty()
+         && row_seq > after_seq

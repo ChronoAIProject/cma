@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn turn_timeout_fence_rule(id: &str, revision: i64, fence: ParentFence<'_>) -> bool {
+-    fence.id@ == id@ && fence.revision == revision
++    fence.id@ == id@
+         && fence.counter@ == "turn_policy_parent_fence"@ && fence.increment == 1

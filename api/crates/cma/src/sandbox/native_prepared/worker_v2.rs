@@ -34,9 +34,9 @@ use crate::{
             ClaimGuardReceipt, LaneReleaseDoc, PreparedRefillGuardInput, WarmPoolV2Store,
         },
     },
-    telemetry::evidence::Stamp,
     warm_pools_v2::metrics::{prepared_pass, prepared_read, PreparedPassCause},
 };
+use cma_core_store::process_evidence::Stamp;
 
 /// Low-frequency safety tick replacing the legacy 2-second polling loop.
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(60);

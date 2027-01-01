@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use layer2_core::sandbox::AgentLogKind;
 
 fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -68,7 +69,8 @@ impl MongoSandboxStore {
         use crate::store::{
             agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
             agent_control_receipt::{
-                settlement_predicate, OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
+                matches_stop_effect, settlement_predicate, OwnerStopAcknowledgement,
+                OWNER_STOP_ACKNOWLEDGEMENT,
             },
             agent_control_transaction::restart_publication::{self, PublicationError},
             agent_log_integrity::AppendCapacity,
@@ -106,18 +108,7 @@ impl MongoSandboxStore {
         else {
             return Err(SandboxStoreError::Conflict);
         };
-        let effect = lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("stop_agent");
-        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str()
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || provenance.originating_fence != lease.originating_fence()
-            || provenance.originating_fence == 0
-            || provenance.originating_fence > lease.op_fence
-            || response.authority_fence != lease.op_fence
-            || response.receipt.rt_op_id != effect.as_str()
-            || response.receipt.slot.as_str() != agent.id.as_str()
-            || response.receipt.live_processes != 0
+        if !matches_stop_effect(agent, lease, provenance, response)
             || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);

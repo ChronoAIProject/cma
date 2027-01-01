@@ -1,0 +1,6 @@
+--- a/src/reopen_guard.rs
++++ b/src/reopen_guard.rs
+@@ -201,3 +201,2 @@
+         return matches!(parent.status, SandboxStatus::Active)
+-            && now_ms < expiry.lease_until_ms
+             && now_ms < expiry.deadline_at_ms;

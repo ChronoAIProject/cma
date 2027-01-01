@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -252,3 +252,3 @@
+         (Some(sent), Some(turn)) => sent == turn,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

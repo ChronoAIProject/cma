@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -370,1 +370,1 @@
+-    (owner, agent, sequence)
++    (owner, agent, 0)

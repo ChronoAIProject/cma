@@ -1,0 +1,6 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -35,3 +35,2 @@
+         &&& forall|i: int| 0 <= i < agents.len() ==> (#[trigger] agents[i]).status@ == "deleted"@
+-        &&& forall|i: int| 0 <= i < worktrees.len() ==> (#[trigger] worktrees[i]).status@ == "removed"@
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -323,3 +323,3 @@
+         &&& metadata.set_at_field@ == "title_set_at"@ && metadata.set_at@ == set_at@
+-        &&& metadata.token_field@ == "title_commit_token"@ && metadata.token@ == token@
++        &&& metadata.token_field@ == "title_commit_token"@
+     }

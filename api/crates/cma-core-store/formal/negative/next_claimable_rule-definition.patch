@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules_spec.rs
++++ b/src/agent_commands/worker_writes/rules_spec.rs
+@@ -17,3 +17,3 @@
+                 &&& !kept_back(rows, taken as int)
+-                &&& forall |earlier: int| 0 <= earlier < taken ==> kept_back(rows, earlier)
++                &&& forall |earlier: int| 0 <= earlier < taken ==> kept_back(rows, earlier) || rows[earlier].message
+             },

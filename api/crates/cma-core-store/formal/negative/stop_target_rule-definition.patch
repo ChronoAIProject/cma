@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules_spec.rs
++++ b/src/agent_commands/turn_cancel/rules_spec.rs
+@@ -63,3 +63,3 @@
+             TargetState::RuntimeReplaced
+-        } else if current.turn != Some(target.turn) {
++        } else if current.turn is None {
+             TargetState::TurnChanged

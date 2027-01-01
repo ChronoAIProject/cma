@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -68,3 +68,3 @@
+         && receipt.owner == parent.owner
+-        && receipt.predecessor.checked_add(1) == Some(receipt.revision)
++        && receipt.predecessor.checked_add(2) == Some(receipt.revision)
+         && receipt.revision <= parent.revision

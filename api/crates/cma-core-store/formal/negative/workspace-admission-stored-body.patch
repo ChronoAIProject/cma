@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -261,3 +261,3 @@
+     match stored {
+-        Some(stored) => equal(stored, expected),
++        Some(stored) => equal(stored, stored),
+         None => false,

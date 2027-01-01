@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -218,3 +218,3 @@
+         AdmissionKind::CapacityRecovery => Some(GateName::CapacityRecovery),
+-        AdmissionKind::Rollover => None,
++        AdmissionKind::Rollover => Some(GateName::Segments),
+     }

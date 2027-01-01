@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules.rs
++++ b/src/agent_commands/legacy_evidence/rules.rs
+@@ -47,3 +47,3 @@
+     if let Some(published) = published {
+-        if !published.segmented && published.same_agent {
++        if published.same_agent {
+             return PrefixStep::Suffix;

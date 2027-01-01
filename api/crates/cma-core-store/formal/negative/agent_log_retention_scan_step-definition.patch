@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan_spec.rs
++++ b/src/agent_log_storage/retention_plan_spec.rs
+@@ -30,3 +30,3 @@
+             && agent_log_retention_row(row->Some_0.0, row->Some_0.1, row->Some_0.2, None)),
+-        ScanStep::Release => !witness && row is None,
++        ScanStep::Release => !witness,
+         ScanStep::Probe(agent) => !witness && row is Some

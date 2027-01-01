@@ -1,0 +1,6 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -123,3 +123,2 @@
+             && parent.operation.is_none()
+-            && parent.reserved.is_none()
+             && !parent.archive_pending

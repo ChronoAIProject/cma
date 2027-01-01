@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/budget_rules_spec.rs
++++ b/src/retirement_archive/budget_rules_spec.rs
+@@ -31,3 +31,2 @@
+     &&& key.separator@ == ":"@
+-    &&& key.seconds_index == 1
+     &&& key.integer_type@ == "long"@
