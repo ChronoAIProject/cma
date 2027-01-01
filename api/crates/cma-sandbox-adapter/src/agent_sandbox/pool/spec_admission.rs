@@ -15,7 +15,7 @@ use cma_runtime_wire::{
 };
 use cma_sandbox_contract::error::{AdapterError, Result};
 
-use super::{
+use crate::agent_sandbox::pool::{
     claim_admission::{pool_claim_authority_allowed, PoolClaimAuthority},
     home_origin_policy::{
         home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,

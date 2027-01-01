@@ -21,7 +21,8 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
-pub use agent_sandbox::pool::spec_admission as native_pool_spec_admission;
+#[path = "agent_sandbox/pool/spec_admission.rs"]
+pub mod native_pool_spec_admission;
 #[path = "ingress_budget/source_erasure.rs"]
 mod ingress_source_erasure;
 pub use agent_sandbox::pool::{native_home_store, native_home_store_policy};

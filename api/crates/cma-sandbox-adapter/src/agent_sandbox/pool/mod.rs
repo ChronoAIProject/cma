@@ -25,7 +25,6 @@ pub mod recovery;
 pub mod metric_controller;
 pub mod metric_controller_policy;
 pub mod model_records;
-pub mod spec_admission;
 pub mod model_records_policy;
 pub mod model_verify;
 pub mod model_verify_policy;
