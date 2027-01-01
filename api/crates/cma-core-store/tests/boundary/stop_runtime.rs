@@ -975,3 +975,20 @@ async fn a_failed_page_read_keeps_its_category() {
         matches!(&failed, Err(ApplyError::Domain(SandboxStoreError::Corrupt(text))) if text == expected)
     );
 }
+
+#[tokio::test]
+async fn a_revive_carries_only_its_sandbox_and_owner() {
+    let case = closed();
+    let none = BTreeSet::new();
+    let peer = agents(vec![case.row.clone()]).await;
+    carry(&peer, &case, &none, |_| ()).await.unwrap();
+    assert!(written(&peer.sent()).is_some());
+    for (field, value) in [("sandbox_id", "sbx_foreign"), ("owner", "foreign")] {
+        // The peer returns a row with the correct lookup coordinates but a foreign record.
+        let mut row = case.row.clone();
+        set(&mut row, &format!("record.{field}"), value);
+        let peer = agents(vec![row]).await;
+        carry(&peer, &case, &none, |_| ()).await.unwrap();
+        assert_eq!(written(&peer.sent()), None, "{field}");
+    }
+}

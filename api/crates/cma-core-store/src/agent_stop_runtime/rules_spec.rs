@@ -181,4 +181,8 @@ pub open spec fn stop_runtime_first_rule<T>(earlier: Option<T>, paused: T, bindi
     binding == if earlier is Some { earlier->0 } else { paused }
 }
 
+pub open spec fn stopped_carry_parent_rule(agent_sandbox: &str, agent_owner: &str, sandbox: &str, owner: &str, same: bool) -> bool {
+    same <==> (agent_sandbox@, agent_owner@) == (sandbox@, owner@)
+}
+
 }
