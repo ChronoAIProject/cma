@@ -16,6 +16,9 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
     store.create_sandbox(parent.clone()).await.unwrap();
     place_sandbox(&store, &parent).await;
     let mut candidate = workspace(&parent, "wks_pinned_workspace_runtime", "project");
+
+    candidate.profile.digest =
+        layer2_core::profiles::content_digest(&candidate.profile.content).unwrap();
     candidate.work.execution = Some(Default::default());
     let mut admission = workspace_admission(candidate.clone());
     admission.event_at = layer2_core::now_rfc3339();
