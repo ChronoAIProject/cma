@@ -1,5 +1,8 @@
 //! Local MongoDB replies for cleanup tests. The real driver sends every kill.
-use mongodb::{bson::{doc, Document}, options::ClientOptions};
+use mongodb::{
+    bson::{doc, Document},
+    options::ClientOptions,
+};
 use std::{future::Future, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -11,7 +14,9 @@ where
     F: Fn() -> Reply + Send + Sync + 'static,
     Reply: Future<Output = Document> + Send + 'static,
 {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let address = listener.local_addr().unwrap();
     let reply = Arc::new(reply);
     tokio::spawn(async move {
@@ -19,7 +24,9 @@ where
             tokio::spawn(serve(socket, Arc::clone(&reply)));
         }
     });
-    ClientOptions::parse(format!("mongodb://{address}/")).await.unwrap()
+    ClientOptions::parse(format!("mongodb://{address}/"))
+        .await
+        .unwrap()
 }
 
 async fn serve<F, Reply>(mut socket: TcpStream, reply: Arc<F>)
@@ -63,7 +70,10 @@ where
 }
 
 pub(crate) async fn refused() -> ClientOptions {
-    options(|| async { doc! {"ok": 0, "code": 13_i32, "codeName": "Unauthorized", "errmsg": "refused"} }).await
+    options(|| async {
+        doc! {"ok": 0, "code": 13_i32, "codeName": "Unauthorized", "errmsg": "refused"}
+    })
+    .await
 }
 
 /// Keep the server reply in flight until the test releases all stalled requests.
@@ -85,5 +95,6 @@ pub(crate) async fn stalled(
             release.wait_for(|&released| released).await.unwrap();
             doc! {"ok": 1}
         }
-    }).await
+    })
+    .await
 }

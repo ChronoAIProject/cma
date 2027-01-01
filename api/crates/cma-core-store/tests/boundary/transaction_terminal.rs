@@ -7,7 +7,11 @@ use cma_core_store::transaction_terminal::{
     with_member_permit_until_settled, AdmittedTransaction, GuardedSession, GuardedTerminal,
     QuarantineCapacity, QuarantinedSession, SessionPermit, TerminalSession,
 };
-use mongodb::{bson::{doc, Bson}, options::ClientOptions, Client, ClientSession};
+use mongodb::{
+    bson::{doc, Bson},
+    options::ClientOptions,
+    Client, ClientSession,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
@@ -82,27 +86,29 @@ async fn admission_names_only_its_own_session_and_members() {
     let other = doc! {"id": "other"};
     let permits = vec![permit("member-a", 7).0, permit("member-b", 8).0];
     let admission = AdmittedTransaction::with_permits(permits, &guard);
-    admission.scope(async {
-        assert_eq!(admitted_permit_id(&session), Some(7));
-        assert_eq!(admitted_permit_id(&other), None);
-        assert_eq!(admitted_permit_id_for_member(&session, "member-b"), Some(8));
-        assert_eq!(admitted_permit_id_for_member(&session, "member-c"), None);
-        assert_eq!(admitted_permit_id_for_member(&other, "member-b"), None);
-        assert!(session_is_admitted_for(&session, "member-a"));
-        assert!(!session_is_admitted_for(&session, "member-c"));
-        assert!(!session_is_admitted_for(&other, "member-a"));
-        assert!(session_has_mismatched_member_permit(&session, "member-c"));
-        assert!(!session_has_mismatched_member_permit(&session, "member-a"));
-        assert!(!session_has_mismatched_member_permit(&other, "member-c"));
-    })
-    .await;
+    admission
+        .scope(async {
+            assert_eq!(admitted_permit_id(&session), Some(7));
+            assert_eq!(admitted_permit_id(&other), None);
+            assert_eq!(admitted_permit_id_for_member(&session, "member-b"), Some(8));
+            assert_eq!(admitted_permit_id_for_member(&session, "member-c"), None);
+            assert_eq!(admitted_permit_id_for_member(&other, "member-b"), None);
+            assert!(session_is_admitted_for(&session, "member-a"));
+            assert!(!session_is_admitted_for(&session, "member-c"));
+            assert!(!session_is_admitted_for(&other, "member-a"));
+            assert!(session_has_mismatched_member_permit(&session, "member-c"));
+            assert!(!session_has_mismatched_member_permit(&session, "member-a"));
+            assert!(!session_has_mismatched_member_permit(&other, "member-c"));
+        })
+        .await;
     admission.disarm();
     let nobody = AdmittedTransaction::with_permits(Vec::<Permit>::new(), &guard);
-    nobody.scope(async {
-        assert_eq!(admitted_permit_id(&session), None);
-        assert!(!session_has_mismatched_member_permit(&session, "member-a"));
-    })
-    .await;
+    nobody
+        .scope(async {
+            assert_eq!(admitted_permit_id(&session), None);
+            assert!(!session_has_mismatched_member_permit(&session, "member-a"));
+        })
+        .await;
     nobody.disarm();
     assert_eq!(admitted_permit_id(&session), None);
     assert!(!session_is_admitted_for(&session, "member-a"));
@@ -168,7 +174,8 @@ async fn one_cleanup_starts_after_both_owners_release() {
 #[tokio::test]
 async fn settlement_controls_the_admission_lifetime() {
     let plain = local_session().await;
-    let answer = with_member_permit_until_settled(None, async { 17 }, |_| panic!("no admission")).await;
+    let answer =
+        with_member_permit_until_settled(None, async { 17 }, |_| panic!("no admission")).await;
     assert_eq!(answer, 17);
     for settled in [false, true] {
         let session = GuardedSession::from(local_session().await);
@@ -184,12 +191,14 @@ async fn settlement_controls_the_admission_lifetime() {
                     settled
                 },
                 |result| *result,
-            ).await;
+            )
+            .await;
             assert_eq!(result, settled);
             assert!(!session_is_admitted_for(&id, "member-a"));
             assert_eq!(released.load(Ordering::SeqCst), usize::from(settled));
             drop(session);
-        }).await;
+        })
+        .await;
         assert_eq!(count, usize::from(!settled));
         assert_eq!(released.load(Ordering::SeqCst), 1);
     }
@@ -203,8 +212,13 @@ async fn completed_terminal_commands_keep_the_original_session() {
     let count = cleanups_after(async {
         for commit in [false, true] {
             session.start_transaction().await.unwrap();
-            client.database("played").collection::<mongodb::bson::Document>("rows")
-                .insert_one(doc! {"_id": commit}).session(&mut session).await.unwrap();
+            client
+                .database("played")
+                .collection::<mongodb::bson::Document>("rows")
+                .insert_one(doc! {"_id": commit})
+                .session(&mut session)
+                .await
+                .unwrap();
             let command = if commit {
                 session.commit_guarded().await.unwrap();
                 "commitTransaction"
@@ -218,7 +232,8 @@ async fn completed_terminal_commands_keep_the_original_session() {
             assert!(commands[1].contains_key(command));
             assert_eq!(commands[1].get_document("lsid").unwrap(), &id);
         }
-    }).await;
+    })
+    .await;
     assert_eq!(count, 0);
     assert!(take(&server).is_empty());
 }
@@ -235,7 +250,8 @@ async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
         let mut other = epoch.client().start_session().await.unwrap();
         let other_id = other.id().clone();
         let session = GuardedSession::from(session);
-        let admission = admitted.then(|| AdmittedTransaction::new(permit("member-a", 7).0, &session));
+        let admission =
+            admitted.then(|| AdmittedTransaction::new(permit("member-a", 7).0, &session));
         let (mut owner, scope) =
             QuarantinedSession::with_admission(session.disarm(), epoch, slot, admission);
         let count = cleanups_after(scope.run(async {
@@ -250,11 +266,15 @@ async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
             drop(uncovered);
             assert_eq!(other.id(), &spare);
             assert_ne!(other.id(), &other_id);
-        })).await;
+        }))
+        .await;
         assert_eq!(count, 1);
         let commands = take(&server);
         assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].get_array("killSessions").unwrap(), &[Bson::Document(other_id)]);
+        assert_eq!(
+            commands[0].get_array("killSessions").unwrap(),
+            &[Bson::Document(other_id)]
+        );
         assert!(!session_is_admitted_for(&id, "member-a"));
         let outside = TerminalSession::borrow(owner.as_mut()).await.unwrap();
         assert!(outside.spare().is_some());
@@ -277,11 +297,15 @@ async fn a_terminal_cleanup_ends_the_original_session_once() {
         assert_eq!(released_second.load(Ordering::SeqCst), 0);
         assert!(take(&server).is_empty());
         drop(admission);
-    }).await;
+    })
+    .await;
     assert_eq!(count, 1);
     let commands = take(&server);
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].get_array("killSessions").unwrap(), &[Bson::Document(id)]);
+    assert_eq!(
+        commands[0].get_array("killSessions").unwrap(),
+        &[Bson::Document(id)]
+    );
     assert_eq!(released_first.load(Ordering::SeqCst), 1);
     assert_eq!(released_second.load(Ordering::SeqCst), 1);
 }
@@ -301,7 +325,9 @@ async fn quarantine(reply: Reply) -> Arc<QuarantineCapacity> {
         Reply::Silent => None,
     });
     let capacity = Arc::new(QuarantineCapacity::with_limits(
-        1, Duration::from_millis(250), options,
+        1,
+        Duration::from_millis(250),
+        options,
     ));
     let slot = capacity.try_reserve().unwrap();
     let epoch = capacity.checkout_client().unwrap();
@@ -324,7 +350,10 @@ async fn quarantine(reply: Reply) -> Arc<QuarantineCapacity> {
     .await;
     let commands = take(&server);
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].get_array("killSessions").unwrap(), &[Bson::Document(id)]);
+    assert_eq!(
+        commands[0].get_array("killSessions").unwrap(),
+        &[Bson::Document(id)]
+    );
     capacity
 }
 
@@ -357,17 +386,22 @@ async fn dropping_an_armed_quarantine_ends_only_its_session() {
         let (permit, released) = permit("member-a", 23);
         let session = GuardedSession::from(session);
         let admission = AdmittedTransaction::new(permit, &session);
-        let (mut session, scope) = QuarantinedSession::with_admission(session.disarm(), epoch, slot, Some(admission));
+        let (mut session, scope) =
+            QuarantinedSession::with_admission(session.disarm(), epoch, slot, Some(admission));
         count += cleanups_after(scope.run(async {
             if armed {
                 session.arm();
             }
             drop(session);
-        })).await;
+        }))
+        .await;
         let commands = take(&server);
         if armed {
             assert_eq!(commands.len(), 1);
-            assert_eq!(commands[0].get_array("killSessions").unwrap(), &[Bson::Document(id)]);
+            assert_eq!(
+                commands[0].get_array("killSessions").unwrap(),
+                &[Bson::Document(id)]
+            );
         } else {
             assert!(commands.is_empty());
         }
@@ -386,7 +420,10 @@ async fn a_quarantine_refuses_zero_and_keeps_the_supplied_capacity() {
         QuarantineCapacity::with_limits(0, Duration::from_secs(1), options)
     }));
     let panic = zero.err().expect("zero capacity is refused");
-    assert_eq!(panic.downcast_ref::<&'static str>(), Some(&"quarantine capacity must be non-zero"));
+    assert_eq!(
+        panic.downcast_ref::<&'static str>(),
+        Some(&"quarantine capacity must be non-zero")
+    );
     for (slots, deadline) in [
         (65, Duration::from_nanos(1)),
         (1, Duration::ZERO),
@@ -396,10 +433,12 @@ async fn a_quarantine_refuses_zero_and_keeps_the_supplied_capacity() {
         let options = unreachable_options().await;
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             QuarantineCapacity::with_limits(slots, deadline, options)
-        })).is_err());
+        }))
+        .is_err());
     }
     for (slots, deadline) in [(1, Duration::from_nanos(1)), (64, Duration::from_secs(10))] {
-        let capacity = QuarantineCapacity::with_limits(slots, deadline, unreachable_options().await);
+        let capacity =
+            QuarantineCapacity::with_limits(slots, deadline, unreachable_options().await);
         assert_eq!(capacity.available_slots(), slots);
         assert!(!capacity.is_saturated());
     }

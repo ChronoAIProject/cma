@@ -1221,8 +1221,8 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
     use crate::store::startup_open::StartupRollbackProof;
     use crate::store::transaction_terminal::{
-        join_cleanup, GuardedTerminal as _, QuarantineCapacity,
-        QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
+        join_cleanup, GuardedTerminal as _, QuarantineCapacity, QuarantinedSession,
+        DEFAULT_QUARANTINE_CAPACITY,
     };
     use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{
@@ -1236,13 +1236,11 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
 
     const MEMBER: &str = "b5r4-64kills-worker";
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(
-        QuarantineCapacity::with_limits(
-            DEFAULT_QUARANTINE_CAPACITY,
-            Duration::from_millis(250),
-            f.client_options.clone(),
-        ),
-    );
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        DEFAULT_QUARANTINE_CAPACITY,
+        Duration::from_millis(250),
+        f.client_options.clone(),
+    ));
     let store = Arc::new(
         (*f.store)
             .clone()
@@ -1321,7 +1319,10 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
         .collect();
     assert_eq!(kills.len(), DEFAULT_QUARANTINE_CAPACITY);
     for (command, id) in kills.iter().zip(&retired_lsids) {
-        assert_eq!(command.as_slice(), &[mongodb::bson::Bson::Document(id.clone())]);
+        assert_eq!(
+            command.as_slice(),
+            &[mongodb::bson::Bson::Document(id.clone())]
+        );
     }
     assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
     assert_eq!(quarantine.retained_sessions(), 0);

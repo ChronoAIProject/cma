@@ -1,13 +1,19 @@
 use cma_core_store::transaction_terminal::publication::{
     commit_observed, confirm_precommit_abort, publication_scope, start_read_first_transaction,
-    start_transaction, start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
+    start_transaction, start_transaction_with_phase, CommitOutcome, PublicationFence,
+    WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
     barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
     BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 use cma_kit_mongo::transactions::server_selection_failed;
-use mongodb::{bson::{doc, Document}, error::Error, options::ClientOptions, Client, ClientSession};
+use mongodb::{
+    bson::{doc, Document},
+    error::Error,
+    options::ClientOptions,
+    Client, ClientSession,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -135,9 +141,10 @@ struct ObservedFence {
 }
 
 impl PublicationFence for ObservedFence {
-    fn fence<'a>(&'a self, session: &'a mut ClientSession)
-        -> futures_util::future::BoxFuture<'a, Result<(), Error>>
-    {
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             self.sessions.lock().unwrap().push(session.id().clone());
             if self.refuse {
@@ -173,7 +180,10 @@ async fn a_scoped_start_runs_the_original_fence_once() {
         if refuse {
             let failure = result.err().unwrap();
             assert_eq!(failure.phase, "work_fence");
-            assert_eq!(failure.error.get_custom::<&'static str>(), Some(&"fixture fence refused"));
+            assert_eq!(
+                failure.error.get_custom::<&'static str>(),
+                Some(&"fixture fence refused")
+            );
             assert_eq!(commands.len(), 2);
             assert!(commands[1].contains_key("abortTransaction"));
             assert_eq!(commands[1].get("lsid"), commands[0].get("lsid"));

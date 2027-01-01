@@ -248,7 +248,9 @@ mod tests {
             .unwrap();
         tracing::subscriber::with_default(subscriber, || {
             runtime.block_on(async {
-                let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+                let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+                    .await
+                    .unwrap();
                 let guard = GuardedSession::from(client.start_session().await.unwrap());
                 let session = guard.id().clone();
                 let admission = MemberAdmission::new("member-a".into());
@@ -259,16 +261,27 @@ mod tests {
                     .await
                     .unwrap();
                 let first = AdmittedTransaction::new(single, &guard);
-                first.scope(async {
-                    assert!(session_is_admitted_for(&session, "member-a"));
-                    assert!(!session_is_admitted_for(&session, "member-b"));
-                    let _ok =
-                        MemberWrite::start("agent_effect", "member-a", None, None, Some(&session));
-                    assert!(bytes.lock().unwrap().is_empty());
-                    let _mismatch =
-                        MemberWrite::start("agent_effect", "member-b", None, None, Some(&session));
-                })
-                .await;
+                first
+                    .scope(async {
+                        assert!(session_is_admitted_for(&session, "member-a"));
+                        assert!(!session_is_admitted_for(&session, "member-b"));
+                        let _ok = MemberWrite::start(
+                            "agent_effect",
+                            "member-a",
+                            None,
+                            None,
+                            Some(&session),
+                        );
+                        assert!(bytes.lock().unwrap().is_empty());
+                        let _mismatch = MemberWrite::start(
+                            "agent_effect",
+                            "member-b",
+                            None,
+                            None,
+                            Some(&session),
+                        );
+                    })
+                    .await;
                 first.disarm();
 
                 let mismatch_log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();

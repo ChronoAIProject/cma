@@ -1,5 +1,5 @@
 --- a/src/transaction_terminal/terminal_rules.rs
 +++ b/src/transaction_terminal/terminal_rules.rs
-@@ -141,1 +141,1 @@
--        || deadline_nanos == 0 || deadline_nanos > KILL_DEADLINE_NANOS as u128
-+        || deadline_nanos == 0 || deadline_nanos >= KILL_DEADLINE_NANOS as u128
+@@ -143,1 +143,1 @@
+-        || deadline_nanos > KILL_DEADLINE_NANOS as u128
++        || deadline_nanos >= KILL_DEADLINE_NANOS as u128

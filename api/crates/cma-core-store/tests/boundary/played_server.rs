@@ -147,7 +147,9 @@ async fn serve(mut socket: TcpStream, server: Server) {
                 let reply = {
                     let mut server = server.lock().unwrap();
                     let reply = match name {
-                        "killSessions" if !server.kills.is_empty() => server.kills.pop_front().unwrap(),
+                        "killSessions" if !server.kills.is_empty() => {
+                            server.kills.pop_front().unwrap()
+                        }
                         _ => Some(server.reply(name, &command)),
                     };
                     server.commands.push(command);

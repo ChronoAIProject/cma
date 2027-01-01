@@ -413,11 +413,17 @@ async fn saturated_quarantine_capacity_returns_distinct_error_immediately_withou
     let both_stalled = Arc::new(Notify::new());
     let (release_tx, release_rx) = watch::channel(false);
     let options = crate::store::transaction_terminal::kill_fixture::stalled(
-        CAPACITY, Arc::clone(&started_kills), Arc::clone(&both_stalled), release_rx,
-    ).await;
-    let quarantine = Arc::new(
-        QuarantineCapacity::with_limits(CAPACITY, Duration::from_secs(10), options),
-    );
+        CAPACITY,
+        Arc::clone(&started_kills),
+        Arc::clone(&both_stalled),
+        release_rx,
+    )
+    .await;
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        CAPACITY,
+        Duration::from_secs(10),
+        options,
+    ));
     let store = Arc::new(
         MongoSandboxStore::audit_handles(&client, "cma_access_quarantine_cap_unit")
             .with_transaction_quarantine(Arc::clone(&quarantine)),

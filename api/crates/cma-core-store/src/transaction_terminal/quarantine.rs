@@ -108,11 +108,7 @@ impl QuarantineCapacity {
     /// Panics unless the capacity is 1 to 64 and the deadline is positive
     /// and at most ten seconds.
     // formal: no decision — Pass both limits to the common constructor and enable counters.
-    pub fn with_limits(
-        capacity: usize,
-        kill_deadline: Duration,
-        options: ClientOptions,
-    ) -> Self {
+    pub fn with_limits(capacity: usize, kill_deadline: Duration, options: ClientOptions) -> Self {
         let pool = IsolatedClientPool::from_options(options);
         pool.track_retired_clients();
         Self::new_with_pool(
@@ -144,7 +140,11 @@ impl QuarantineCapacity {
 
     // formal: core — Report saturation exactly when the semaphore's available count is zero. | tokio::sync::Semaphore | The semaphore supplies the actual count. | transaction_terminal::terminal_rules::quarantine_capacity
     pub fn is_saturated(&self) -> bool {
-        quarantine_capacity(self.slots.available_permits(), self.kill_deadline.as_nanos()).is_none()
+        quarantine_capacity(
+            self.slots.available_permits(),
+            self.kill_deadline.as_nanos(),
+        )
+        .is_none()
     }
 
     // formal: no decision — Read the current counter.

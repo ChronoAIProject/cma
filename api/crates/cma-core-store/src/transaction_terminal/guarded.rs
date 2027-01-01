@@ -68,7 +68,8 @@ pub(super) fn first_permit_id(permits: &[HeldPermit]) -> Option<u64> {
 }
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
-pub(super) const KILL_DEADLINE: Duration = Duration::from_nanos(super::terminal_rules::KILL_DEADLINE_NANOS);
+pub(super) const KILL_DEADLINE: Duration =
+    Duration::from_nanos(super::terminal_rules::KILL_DEADLINE_NANOS);
 
 pub(super) struct AdmittedScope {
     session_id: Document,

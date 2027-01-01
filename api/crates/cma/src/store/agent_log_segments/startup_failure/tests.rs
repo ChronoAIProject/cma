@@ -759,11 +759,17 @@ async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_a
     let both_stalled = Arc::new(Notify::new());
     let (release_tx, release_rx) = watch::channel(false);
     let options = crate::store::transaction_terminal::kill_fixture::stalled(
-        CAPACITY, Arc::clone(&started_kills), Arc::clone(&both_stalled), release_rx,
-    ).await;
-    let quarantine = Arc::new(
-        QuarantineCapacity::with_limits(CAPACITY, Duration::from_secs(10), options),
-    );
+        CAPACITY,
+        Arc::clone(&started_kills),
+        Arc::clone(&both_stalled),
+        release_rx,
+    )
+    .await;
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        CAPACITY,
+        Duration::from_secs(10),
+        options,
+    ));
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_quarantine_cap")
         .enable_agent_ownership_with_admission(MEMBER.into(), true)
         .await
@@ -886,13 +892,11 @@ async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immedi
         .unwrap();
     let client = Client::with_options(options.clone()).unwrap();
     let options = crate::store::transaction_terminal::kill_fixture::refused().await;
-    let quarantine = Arc::new(
-        QuarantineCapacity::with_limits(
-            DEFAULT_QUARANTINE_CAPACITY,
-            Duration::from_millis(100),
-            options,
-        ),
-    );
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        DEFAULT_QUARANTINE_CAPACITY,
+        Duration::from_millis(100),
+        options,
+    ));
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_64_kills")
         .enable_agent_ownership_with_admission(MEMBER.into(), true)
         .await

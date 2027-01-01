@@ -313,13 +313,14 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
 
     // Control: a definitive safe killSessions outcome frees the slot without
     // rotating the isolated client and returns the session to its pool.
-    let ok_capacity = Arc::new(
-        super::QuarantineCapacity::with_limits(
-            2,
-            Duration::from_millis(200),
-            super::kill_fixture::options(|| async { doc! {"ok": 1} }).await,
-        ),
-    );
+    let ok_capacity = Arc::new(super::QuarantineCapacity::with_limits(
+        2,
+        Duration::from_millis(200),
+        super::kill_fixture::options(|| async {
+            doc! {"ok": 1}
+        })
+        .await,
+    ));
     let ok_slot = ok_capacity.try_reserve().unwrap();
     let ok_epoch = ok_capacity.checkout_client().unwrap();
     let ok_raw = ok_epoch.client().start_session().await.unwrap();
@@ -380,13 +381,11 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
             }
         })
         .await;
-        let capacity = Arc::new(
-            super::QuarantineCapacity::with_limits(
-                2,
-                Duration::from_millis(80),
-                options,
-            ),
-        );
+        let capacity = Arc::new(super::QuarantineCapacity::with_limits(
+            2,
+            Duration::from_millis(80),
+            options,
+        ));
         let cleanups = Arc::new(Mutex::new(Vec::new()));
         let slot = capacity.try_reserve().unwrap();
         let epoch = capacity.checkout_client().unwrap();
@@ -462,11 +461,11 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
 
     // Failed killSessions (ambiguous reply loss) with capacity=1 must rotate the
     // isolated client and reclaim the single slot immediately without any TTL.
-    let err_capacity = Arc::new(
-        super::QuarantineCapacity::with_limits(
-            1, Duration::from_millis(200), super::kill_fixture::refused().await,
-        ),
-    );
+    let err_capacity = Arc::new(super::QuarantineCapacity::with_limits(
+        1,
+        Duration::from_millis(200),
+        super::kill_fixture::refused().await,
+    ));
     let err_slot = err_capacity.try_reserve().unwrap();
     let err_epoch = err_capacity.checkout_client().unwrap();
     let err_raw = err_epoch.client().start_session().await.unwrap();
@@ -499,13 +498,11 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
 async fn sixty_four_ambiguous_kills_reclaim_all_slots_immediately_without_ttl() {
     use std::sync::Arc;
 
-    let capacity = Arc::new(
-        super::QuarantineCapacity::with_limits(
-            super::DEFAULT_QUARANTINE_CAPACITY,
-            Duration::from_millis(50),
-            super::kill_fixture::refused().await,
-        ),
-    );
+    let capacity = Arc::new(super::QuarantineCapacity::with_limits(
+        super::DEFAULT_QUARANTINE_CAPACITY,
+        Duration::from_millis(50),
+        super::kill_fixture::refused().await,
+    ));
 
     let mut retired_lsids = Vec::with_capacity(super::DEFAULT_QUARANTINE_CAPACITY);
     for index in 0..super::DEFAULT_QUARANTINE_CAPACITY {
@@ -582,15 +579,17 @@ async fn quarantine_capacity_bounds_retained_sessions_cleanup_tasks_and_recovers
     let both_stalled = Arc::new(Notify::new());
     let (release_tx, release_rx) = watch::channel(false);
     let options = super::kill_fixture::stalled(
-        CAPACITY, Arc::clone(&started_kills), Arc::clone(&both_stalled), release_rx,
-    ).await;
-    let capacity = Arc::new(
-        super::QuarantineCapacity::with_limits(
-            CAPACITY,
-            Duration::from_secs(10),
-            options,
-        ),
-    );
+        CAPACITY,
+        Arc::clone(&started_kills),
+        Arc::clone(&both_stalled),
+        release_rx,
+    )
+    .await;
+    let capacity = Arc::new(super::QuarantineCapacity::with_limits(
+        CAPACITY,
+        Duration::from_secs(10),
+        options,
+    ));
     let admission = Arc::new(MemberAdmission::new("member-bounded".into()));
     let writes = Arc::new(AgentWrites::default());
     let sandbox_id = SandboxId("sbx_bounded_quarantine".into());
@@ -723,28 +722,31 @@ impl Fixture {
         options.app_name = Some(name.clone());
         let kill_pause = std::sync::Arc::new(std::sync::Mutex::new(None::<KillPause>));
         let scheduled = kill_pause.clone();
-        options.command_event_handler = Some(mongodb::event::EventHandler::callback(move |event| {
-            let mongodb::event::command::CommandEvent::Started(event) = event else {
-                return;
-            };
-            if event.command_name != "killSessions" {
-                return;
-            }
-            let mut scheduled = scheduled.lock().unwrap();
-            let Some(wait) = scheduled.as_ref() else {
-                return;
-            };
-            let Ok(sessions) = event.command.get_array("killSessions") else {
-                return;
-            };
-            if sessions.first().and_then(mongodb::bson::Bson::as_document) != Some(&wait.session) {
-                return;
-            }
-            let wait = scheduled.take().unwrap();
-            drop(scheduled);
-            let _ = wait.started.send(());
-            wait.release.recv_timeout(Duration::from_secs(5)).unwrap();
-        }));
+        options.command_event_handler =
+            Some(mongodb::event::EventHandler::callback(move |event| {
+                let mongodb::event::command::CommandEvent::Started(event) = event else {
+                    return;
+                };
+                if event.command_name != "killSessions" {
+                    return;
+                }
+                let mut scheduled = scheduled.lock().unwrap();
+                let Some(wait) = scheduled.as_ref() else {
+                    return;
+                };
+                let Ok(sessions) = event.command.get_array("killSessions") else {
+                    return;
+                };
+                if sessions.first().and_then(mongodb::bson::Bson::as_document)
+                    != Some(&wait.session)
+                {
+                    return;
+                }
+                let wait = scheduled.take().unwrap();
+                drop(scheduled);
+                let _ = wait.started.send(());
+                wait.release.recv_timeout(Duration::from_secs(5)).unwrap();
+            }));
         let client = Client::with_options(options).unwrap();
         let fixture = Self {
             admin,
@@ -763,7 +765,10 @@ impl Fixture {
     fn pause_kill(
         &self,
         session: Document,
-    ) -> (tokio::sync::oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
         let (started, reached) = tokio::sync::oneshot::channel();
         let (release, paused) = std::sync::mpsc::channel();
         let previous = self.kill_pause.lock().unwrap().replace(KillPause {

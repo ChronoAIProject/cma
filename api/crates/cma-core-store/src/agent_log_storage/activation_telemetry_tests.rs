@@ -32,8 +32,15 @@ impl Visit for Counter {
 struct Snapshots(Arc<Mutex<Vec<Counter>>>);
 
 impl Layer<Registry> for Snapshots {
-    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, Registry>) {
-        assert_eq!(event.metadata().target(), "cma::store::agent_log_integrity::fleet::telemetry");
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _: tracing_subscriber::layer::Context<'_, Registry>,
+    ) {
+        assert_eq!(
+            event.metadata().target(),
+            "cma::store::agent_log_integrity::fleet::telemetry"
+        );
         assert!(event.is_root());
         let mut counter = Counter::default();
         event.record(&mut counter);
@@ -55,19 +62,27 @@ fn an_activation_snapshot_is_emitted_only_after_a_change() {
     emit();
     {
         let entries = snapshots.0.lock().unwrap();
-        let outcomes: Vec<_> = entries.iter().map(|entry| (entry.outcome.as_str(), entry.value)).collect();
-        assert_eq!(outcomes, [
-            ("prepared", 2),
-            ("reused", 0),
-            ("preparation_failed", 0),
-            ("preparation_busy", 0),
-            ("fallback", 0),
-            ("quarantined", 0),
-            ("quarantine_written", 0),
-            ("write_scan_avoided", 0),
-            ("window_scan_avoided", 1),
-        ]);
-        assert!(entries.iter().all(|entry| entry.metric == "cma_agent_log_activation_total"));
+        let outcomes: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.outcome.as_str(), entry.value))
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("prepared", 2),
+                ("reused", 0),
+                ("preparation_failed", 0),
+                ("preparation_busy", 0),
+                ("fallback", 0),
+                ("quarantined", 0),
+                ("quarantine_written", 0),
+                ("write_scan_avoided", 0),
+                ("window_scan_avoided", 1),
+            ]
+        );
+        assert!(entries
+            .iter()
+            .all(|entry| entry.metric == "cma_agent_log_activation_total"));
     }
     record(Event::Reused);
     emit();
