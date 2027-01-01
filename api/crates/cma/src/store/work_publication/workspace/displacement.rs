@@ -112,24 +112,16 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
     let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
     let home = parent.retained_home_recovery().ok_or_else(conflict)?;
-    let generation = signed(
-        binding.provision_generation.ok_or_else(conflict)?,
-        "Workspace predecessor generation",
-    )
-    .map_err(|error| LifecycleError::Domain(SandboxStoreError::Corrupt(error)))?;
+    let pinned = WorkspaceRuntimePin {
+        sandbox_id: parent.id.as_str(),
+        runtime_id: &binding.runtime_id,
+        generation: binding.provision_generation.ok_or_else(conflict)?,
+        boot_id: binding.boot_id.as_deref().ok_or_else(conflict)?,
+        home_identity: &home.home_identity,
+    };
     Ok(store
         .workspaces
-        .find_one(doc! {
-            "sandbox_id": parent.id.as_str(),
-            "owner": parent.owner.as_str(),
-            "status": "preparing",
-            "op_lease.op_kind": "create_workspace",
-            "workspace_effect_target.runtime": &binding.runtime_id,
-            "workspace_effect_target.generation": generation,
-            "workspace_effect_target.boot": binding.boot_id.as_deref().ok_or_else(conflict)?,
-            "workspace_effect_target.home": &home.home_identity,
-            (STOP): {"$exists": false},
-        })
+        .find_one(waiting_for_stop(parent, pinned)?)
         .projection(doc! {"_id": 1})
         .session(session)
         .await
@@ -186,6 +178,34 @@ pub(in crate::store) async fn retain_runtime_loss(
     .await
 }
 
+// formal: blocked — Render the same exact pinned-Workspace selector for Resume admission and the stop write. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+fn waiting_for_stop(
+    parent: &Sandbox,
+    predecessor: WorkspaceRuntimePin<'_>,
+) -> Result<Document, LifecycleError> {
+    let generation = signed(predecessor.generation, "stopped Runtime generation")
+        .map_err(|error| LifecycleError::Domain(SandboxStoreError::Corrupt(error)))?;
+    Ok(doc! {
+        "sandbox_id": predecessor.sandbox_id,
+        "status": "preparing",
+        (STOP): {"$exists": false},
+        "$expr": {"$and": [
+            {"$eq": ["$sandbox_id", {"$literal": predecessor.sandbox_id}]},
+            {"$eq": ["$record.sandbox_id", "$sandbox_id"]},
+            {"$eq": ["$owner", {"$literal": parent.owner.as_str()}]},
+            {"$eq": ["$record.owner", "$owner"]},
+            {"$eq": ["$status", "preparing"]},
+            {"$eq": ["$op_lease.op_kind", "create_workspace"]},
+            {"$eq": ["$workspace_effect_target.operation", "$op_lease.op_id"]},
+            {"$eq": ["$workspace_effect_target.runtime", {"$literal": predecessor.runtime_id}]},
+            {"$eq": ["$workspace_effect_target.generation", generation]},
+            {"$eq": ["$workspace_effect_target.boot", {"$literal": predecessor.boot_id}]},
+            {"$eq": ["$workspace_effect_target.home", {"$literal": predecessor.home_identity}]},
+            {"$in": [{"$type": "$workspace_operation_claim.originating_fence"}, ["int", "long"]]},
+        ]},
+    })
+}
+
 // formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn retain_stop(
     store: &MongoSandboxStore,
@@ -193,32 +213,12 @@ async fn retain_stop(
     parent: &Sandbox,
     stop: RuntimeStop,
 ) -> Result<(), LifecycleError> {
-    let generation = signed(stop.runtime.generation, "stopped Runtime generation")
-        .map_err(|error| LifecycleError::Domain(SandboxStoreError::Corrupt(error)))?;
     let encoded =
         bson::serialize_to_bson(&stop).map_err(|error| LifecycleError::Domain(corrupt(error)))?;
     store
         .workspaces
         .update_many(
-            doc! {
-                "sandbox_id": parent.id.as_str(),
-                "status": "preparing",
-                (STOP): {"$exists": false},
-                "$expr": {"$and": [
-                    {"$eq": ["$sandbox_id", {"$literal": parent.id.as_str()}]},
-                    {"$eq": ["$record.sandbox_id", "$sandbox_id"]},
-                    {"$eq": ["$owner", {"$literal": parent.owner.as_str()}]},
-                    {"$eq": ["$record.owner", "$owner"]},
-                    {"$eq": ["$status", "preparing"]},
-                    {"$eq": ["$op_lease.op_kind", "create_workspace"]},
-                    {"$eq": ["$workspace_effect_target.operation", "$op_lease.op_id"]},
-                    {"$eq": ["$workspace_effect_target.runtime", {"$literal": &stop.runtime.runtime}]},
-                    {"$eq": ["$workspace_effect_target.generation", generation]},
-                    {"$eq": ["$workspace_effect_target.boot", {"$literal": &stop.runtime.boot}]},
-                    {"$eq": ["$workspace_effect_target.home", {"$literal": &stop.runtime.home}]},
-                    {"$in": [{"$type": "$workspace_operation_claim.originating_fence"}, ["int", "long"]]},
-                ]},
-            },
+            waiting_for_stop(parent, stop.runtime.borrow(&stop.sandbox))?,
             vec![doc! {"$set": {(STOP): {
                 "workspace": "$_id",
                 "owner": "$owner",
