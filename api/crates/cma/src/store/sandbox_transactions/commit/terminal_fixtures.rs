@@ -1,6 +1,7 @@
 //! Whole terminal transactions for tests. Production callers stage companion
 //! writes between the publication and the commit.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::super::MongoSandboxPhases;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{

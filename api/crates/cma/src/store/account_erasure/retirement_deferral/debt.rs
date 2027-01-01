@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::outbox_debts::{OutboxDebtStore, SealedCredentialAuthority, WriterError};
+use crate::store::outbox_debts::{
+    validate_sealed_credential_authority, OutboxDebtStore, SealedCredentialAuthority, WriterError,
+};
 use layer2_core::{SandboxId, SubjectId};
 use std::collections::BTreeSet;
 
@@ -55,7 +57,8 @@ pub(in crate::store) fn supplemental_debt_key(
         bson::deserialize_from_document(row.get_document(AUTHORITY).map_err(invalid)?.clone())
             .map_err(|_| WriterError::Invalid("supplemental retirement credential authority"))?;
     // The general decoder verifies the debt key through this function.
-    authority.validate(
+    validate_sealed_credential_authority(
+        &authority,
         &SubjectId::new(owner),
         &SandboxId(sandbox.to_owned()),
         &[target],

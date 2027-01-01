@@ -459,7 +459,12 @@ impl cma_sandbox_ops::outbox_pass::OutboxPassPort for PassRecorder {
         assert!(current(2));
         assert!(!current(3));
         assert_eq!(limit, 32);
-        assert!(!self.calls.lock().unwrap().iter().any(|call| matches!(call, PassCall::Due(..))));
+        assert!(!self
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, PassCall::Due(..))));
     }
 
     async fn due_candidates(

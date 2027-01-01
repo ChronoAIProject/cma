@@ -359,7 +359,9 @@ impl OutboxDebtStore {
             Some(
                 original
                     .as_ref()
-                    .is_some_and(|old| linked_guard_matches(old, row, verify_stored_identity).unwrap_or(false)),
+                    .is_some_and(|old| {
+                        linked_guard_matches(old, row, verify_stored_identity).unwrap_or(false)
+                    }),
             )
         } else {
             None

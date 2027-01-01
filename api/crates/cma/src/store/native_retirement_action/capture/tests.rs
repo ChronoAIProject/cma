@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
