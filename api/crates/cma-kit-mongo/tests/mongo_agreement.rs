@@ -207,3 +207,49 @@ async fn agreement_control_keeps_the_sixth_reply_unused() {
     assert!(matches!(script.0.pop_front(), Some(Ok(()))));
     assert!(script.0.is_empty());
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for an isolated MongoDB 8.0 replica set"]
+async fn duplicate_insert_many_and_bulk_write_keep_driver_kinds() {
+    use cma_kit_mongo::transactions::{driver_code, is_confirmed_body_retry, is_duplicate_key};
+    use mongodb::error::ErrorKind;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("isolated MongoDB replica set required");
+    let mut options = ClientOptions::parse(&uri).await.expect("invalid MongoDB fixture URI");
+    assert!(
+        options.direct_connection == Some(true) && options.credential.is_none()
+            && matches!(options.hosts.as_slice(), [ServerAddress::Tcp { host, .. }]
+                if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())),
+        "fixture requires a directly connected unauthenticated loopback replica set",
+    );
+    options.server_selection_timeout = Some(Duration::from_secs(5));
+    let client = Client::with_options(options).unwrap();
+    let fixture = format!("batch_duplicate_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&fixture);
+    let rows = database.collection::<Document>("entries");
+    let seeds = [doc! {"_id": 1_i32, "stored": true}, doc! {"_id": 2_i32, "stored": true}];
+    rows.insert_many(seeds).await.unwrap();
+
+    let duplicate_rows = || [doc! {"_id": 1_i32}, doc! {"_id": 2_i32}];
+    let insert = rows.insert_many(duplicate_rows()).ordered(false).await;
+    let models = duplicate_rows().map(|row| rows.insert_one_model(row).unwrap());
+    let bulk = client.bulk_write(models).ordered(false).await;
+    let count = rows.count_documents(doc! {"stored": true}).await;
+    database.drop().await.unwrap();
+
+    let insert = insert.expect_err("InsertMany accepted a duplicate");
+    let bulk = bulk.expect_err("BulkWrite accepted a duplicate");
+    assert!(matches!(
+        insert.kind.as_ref(), ErrorKind::InsertMany(batch)
+            if batch.write_errors.as_ref().is_some_and(|writes| writes.len() == 2)
+    ));
+    assert!(matches!(
+        bulk.kind.as_ref(), ErrorKind::BulkWrite(batch) if batch.write_errors.len() == 2
+    ));
+    for error in [&insert, &bulk] {
+        assert_eq!(driver_code(error), None);
+        assert!(is_duplicate_key(error), "{error}");
+        assert!(is_confirmed_body_retry(error), "{error}");
+    }
+    assert_eq!(count.unwrap(), 2);
+}

@@ -347,6 +347,50 @@ fn driver_codes_keep_error_kind() {
     assert_eq!(driver_code(&other), None);
     assert!(!is_duplicate_key(&other));
     assert!(!is_confirmed_body_retry(&other));
+
+    for (codes, has_concern, duplicate) in [
+        (&[][..], false, false),
+        (&[11_000][..], false, true),
+        (&[11_000, 11_000][..], false, true),
+        (&[11_000, 121][..], false, false),
+        (&[121, 11_000][..], false, false),
+        (&[11_000][..], true, false),
+        (&[][..], true, false),
+    ] {
+        let mut bulk = mongodb::error::BulkWriteError::default();
+        let mut indexed = Vec::new();
+        for (index, &code) in codes.iter().enumerate() {
+            let ErrorKind::Write(WriteFailure::WriteError(write)) = *write_error(code).kind else {
+                unreachable!()
+            };
+            bulk.write_errors.insert(index, write);
+            indexed.push(doc! {"index": index as i32, "code": code, "errmsg": "fixture"});
+        }
+        let mut insert = doc! {"writeErrors": indexed};
+        if has_concern {
+            let ErrorKind::Write(WriteFailure::WriteConcernError(concern)) =
+                *concern_error(64, &[]).kind
+            else {
+                unreachable!()
+            };
+            bulk.write_concern_errors.push(concern);
+            insert.insert("writeConcernError", doc! {
+                "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "fixture",
+            });
+        }
+        let insert = bson::deserialize_from_document(insert).unwrap();
+        for error in [
+            Error::from(ErrorKind::InsertMany(insert)),
+            Error::from(ErrorKind::BulkWrite(bulk)),
+        ] {
+            assert_eq!(driver_code(&error), None);
+            assert_eq!(is_duplicate_key(&error), duplicate);
+            assert_eq!(is_confirmed_body_retry(&error), duplicate);
+        }
+    }
+
+    let missing = bson::deserialize_from_document(doc! {}).unwrap();
+    assert!(!is_duplicate_key(&ErrorKind::InsertMany(missing).into()));
 }
 
 #[test]

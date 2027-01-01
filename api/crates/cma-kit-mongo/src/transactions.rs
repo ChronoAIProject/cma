@@ -71,7 +71,7 @@ pub fn server_selection_failed(error: &Error) -> bool {
     matches!(error.kind.as_ref(), ErrorKind::ServerSelection { .. })
 }
 
-// formal: core — Accept duplicate key code 11000 from command and write errors only. | driver boundary | MongoDB supplies the error kind and code. | transactions::rules::duplicate_key
+// formal: core — Classify command, single write and duplicate-only batch errors from the driver. | driver boundary | MongoDB supplies the original codes and write concern and source error presence. | transactions::rules::duplicate_key
 pub fn is_duplicate_key(error: &Error) -> bool {
     use rules::DuplicateKeySource;
 
@@ -79,6 +79,16 @@ pub fn is_duplicate_key(error: &Error) -> bool {
         ErrorKind::Write(WriteFailure::WriteError(write)) => DuplicateKeySource::Write(write.code),
         ErrorKind::Command(command) => DuplicateKeySource::Command(command.code),
         ErrorKind::Write(WriteFailure::WriteConcernError(_)) => DuplicateKeySource::WriteConcern,
+        ErrorKind::InsertMany(batch) => DuplicateKeySource::Batch {
+            codes: batch.write_errors.iter().flatten().map(|write| write.code).collect(),
+            write_concern_failed: batch.write_concern_error.is_some(),
+            has_source_error: false,
+        },
+        ErrorKind::BulkWrite(batch) => DuplicateKeySource::Batch {
+            codes: batch.write_errors.values().map(|write| write.code).collect(),
+            write_concern_failed: !batch.write_concern_errors.is_empty(),
+            has_source_error: std::error::Error::source(error).is_some(),
+        },
         _ => DuplicateKeySource::Other,
     };
     rules::duplicate_key(source)
