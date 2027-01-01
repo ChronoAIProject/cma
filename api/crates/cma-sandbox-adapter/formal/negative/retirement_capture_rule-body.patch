@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -146,3 +146,3 @@
+ pub fn retirement_capture_allowed(challenge: bool, status: u16) -> bool {
+-    challenge && matches!(status, 404 | 500..=599)
++    challenge && matches!(status, 404 | 500..=600)
+ }

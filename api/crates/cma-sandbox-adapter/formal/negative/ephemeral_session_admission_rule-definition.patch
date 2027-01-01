@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -15,3 +15,3 @@
+         EphemeralAdmission::NeedEvict => busy < class_limit && allocated >= physical_limit,
+-        EphemeralAdmission::Wait => busy >= class_limit,
++        EphemeralAdmission::Wait => true,
+     }

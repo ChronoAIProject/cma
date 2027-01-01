@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy.rs
++++ b/src/hosted/provider_ownership_recovery_policy.rs
+@@ -60,3 +60,3 @@
+         && observed.home == committed.home
+-        && observed.boot == committed.boot
++        && observed.boot != committed.boot
+ }

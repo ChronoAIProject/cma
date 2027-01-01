@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -161,3 +161,3 @@
+     let agent_matches = retained.agent_id == requested;
+-    ready_owners_match(current, retained) && agent_matches
++    ready_owners_match(current, retained)
+ }

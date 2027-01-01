@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -48,3 +48,3 @@
+         && observed.container == expected.container
+-        && observed.restart == expected.restart
++        && observed.restart != expected.restart
+ }

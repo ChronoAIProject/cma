@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn revoked_lease_evictable_rule(expected: u64, observed: u64, evict: bool) -> bool {
+-    evict <==> expected == observed
++    evict ==> expected == observed
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -87,3 +87,3 @@
+     match remaining {
+-        None => Some(6_000_000_000),
++        None => Some(3_000_000_000),
+         Some(0) => None,

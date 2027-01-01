@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy.rs
++++ b/src/hosted/native_session_admission_policy.rs
+@@ -119,3 +119,3 @@
+     }
+-    (total, live, ordinary)
++    (total, live, 0)
+ }

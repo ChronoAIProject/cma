@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -141,3 +141,3 @@
+ pub fn retirement_challenge_seconds(expanded: bool) -> u64 {
+-    if expanded { 2 } else { 3 }
++    if expanded { 3 } else { 2 }
+ }

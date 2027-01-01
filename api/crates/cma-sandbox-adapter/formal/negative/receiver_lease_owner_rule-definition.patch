@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn receiver_lease_owner_rule(current: ReadyOwner, retained: ReadyOwner, requested: &str, exact: bool) -> bool {
+-    exact <==> ready_owners_rule(current, retained, true) && retained.agent_id@ == requested@
++    exact ==> ready_owners_rule(current, retained, true) && retained.agent_id@ == requested@
+ }

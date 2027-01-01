@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -150,3 +150,3 @@
+         Some(current) => ready_owners_match(current, retained),
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn retirement_challenge_seconds_rule(expanded: bool, seconds: u64) -> bool {
+-    seconds == if expanded { 2u64 } else { 3u64 }
++    seconds <= if expanded { 2u64 } else { 3u64 }
+ }

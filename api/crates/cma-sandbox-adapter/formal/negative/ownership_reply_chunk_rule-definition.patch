@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy_spec.rs
++++ b/src/hosted/provider_ownership_recovery_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ownership_reply_chunk_rule(retained: usize, incoming: usize, fits: bool) -> bool {
+-    fits <==> incoming == 0 || retained as int + incoming as int <= 4096
++    fits ==> incoming == 0 || retained as int + incoming as int <= 4096
+ }

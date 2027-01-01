@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -79,3 +79,3 @@
+         (Some(lease), Some(authority)) => ReceiverExchange::Protected(lease, authority),
+-        (None, None) if !names_agent => ReceiverExchange::Unscoped,
++        (None, None) => ReceiverExchange::Unscoped,
+         _ => ReceiverExchange::Refused,

@@ -697,3 +697,13 @@ mod provider_open_policy;
 mod provider_desktop_policy;
 
 mod provider_binding_control;
+
+mod hosted_ownership_retry;
+
+mod hosted_receiver_selection;
+
+mod hosted_ownership_recovery;
+
+mod native_session_admission;
+
+mod stale_turn_transport;

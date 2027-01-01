@@ -520,3 +520,27 @@ async fn native_control_open_reuses_active_lease_for_same_authority_only() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn retry_receiver_refuses_changed_binding_before_dispatch() {
+    let fixture = setup(NativeRuntimeTransport::KubernetesExec).await;
+    let endpoint = fixture.endpoint().await;
+    assert!(fixture
+        .transport
+        .check_retry_receiver(&endpoint)
+        .await
+        .is_ok());
+    fixture.state.restarted.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .transport
+        .check_retry_receiver(&endpoint)
+        .await
+        .is_err());
+    assert_eq!(control_requests(&fixture), 0);
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        0
+    );
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}

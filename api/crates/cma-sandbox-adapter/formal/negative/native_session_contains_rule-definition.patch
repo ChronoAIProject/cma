@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn native_session_contains_rule(rows: Seq<RenewalPod>, expected: RenewalPod, found: bool) -> bool {
+-    found <==> exists |i: int| 0 <= i < rows.len() && renewal_pod_rule(#[trigger] rows[i], expected)
++    found ==> exists |i: int| 0 <= i < rows.len() && renewal_pod_rule(#[trigger] rows[i], expected)
+ }

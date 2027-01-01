@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn retry_control_rule(original: &str, fresh: Option<&str>, original_token: Option<&str>, fresh_token: Option<&str>, exact: bool) -> bool {
+-    exact <==> renewal_optional_text(fresh) == Some(original@) && renewal_optional_text(original_token) == renewal_optional_text(fresh_token)
++    exact ==> renewal_optional_text(fresh) == Some(original@) && renewal_optional_text(original_token) == renewal_optional_text(fresh_token)
+ }

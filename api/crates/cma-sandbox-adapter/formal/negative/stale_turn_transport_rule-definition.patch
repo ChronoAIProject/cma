@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn stale_turn_transport_rule(qualified: bool, native: bool, direct: bool, allowed: bool) -> bool {
+-    allowed <==> qualified && native && !direct
++    allowed ==> qualified && native && !direct
+ }

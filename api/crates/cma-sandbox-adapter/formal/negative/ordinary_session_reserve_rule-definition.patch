@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -5,3 +5,3 @@
+     match route {
+-        ReserveAdmission::Available => live < limit && total < limit,
++        ReserveAdmission::Available => live < limit,
+         ReserveAdmission::WaitExiting => wait_at_live_limit || (live < limit && total >= limit),

@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn stale_turn_owner_rule(agent: &str, writer: u64, requested: &str, epoch: u64, exact: bool) -> bool {
+-    exact <==> (agent@, writer) == (requested@, epoch)
++    exact ==> (agent@, writer) == (requested@, epoch)
+ }

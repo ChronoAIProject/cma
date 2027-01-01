@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -95,3 +95,3 @@
+         }
+-        && match (original.binding, fresh.binding) {
++        || match (original.binding, fresh.binding) {
+             (Some(left), Some(right)) => matches_renewal_pod(left, right),

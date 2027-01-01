@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy.rs
++++ b/src/hosted/provider_ownership_recovery_policy.rs
+@@ -12,3 +12,3 @@
+ pub fn ownership_reply_chunk_fits(retained: usize, incoming: usize) -> bool {
+-    incoming <= OWNERSHIP_RESPONSE_LIMIT.saturating_sub(retained)
++    incoming < OWNERSHIP_RESPONSE_LIMIT.saturating_sub(retained)
+ }

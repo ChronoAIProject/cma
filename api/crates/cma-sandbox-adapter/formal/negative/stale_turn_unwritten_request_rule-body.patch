@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy.rs
++++ b/src/hosted/stale_turn_transport_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn stale_turn_unwritten_request_allowed(operation: &str, stream: Option<&str>) -> bool {
+-    digest(operation) && stream.is_some()
++    digest(operation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy.rs
++++ b/src/hosted/provider_ownership_recovery_policy.rs
+@@ -36,3 +36,3 @@
+         SandboxOwnershipResponse::Accept
+-    } else if path == watermark && status == 404 {
++    } else if status == 404 {
+         SandboxOwnershipResponse::WatermarkUnavailable

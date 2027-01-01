@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn native_session_replaces_rule(rows: Seq<RenewalPod>, expected: RenewalPod, replaces: bool) -> bool {
+-    replaces <==> exists |i: int| 0 <= i < rows.len() && session_replacement(#[trigger] rows[i], expected)
++    replaces ==> exists |i: int| 0 <= i < rows.len() && session_replacement(#[trigger] rows[i], expected)
+ }

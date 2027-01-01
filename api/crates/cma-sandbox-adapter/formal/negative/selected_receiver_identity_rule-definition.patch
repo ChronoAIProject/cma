@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -20,3 +20,3 @@
+     address: RenewalPodIp, host: Option<RenewalPodIp>, exact: bool) -> bool {
+-    exact <==> (observed is Some && retirement_identity_coordinates(observed->Some_0) == retirement_identity_coordinates(expected)) && host == Some(address)
++    exact ==> (observed is Some && retirement_identity_coordinates(observed->Some_0) == retirement_identity_coordinates(expected)) && host == Some(address)
+ }

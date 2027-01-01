@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn stale_turn_unwritten_request_rule(operation: &str, stream: Option<&str>, allowed: bool) -> bool {
+-    allowed <==> provider_finality_digest_rule(operation.spec_bytes()) && stream is Some
++    allowed ==> provider_finality_digest_rule(operation.spec_bytes()) && stream is Some
+ }

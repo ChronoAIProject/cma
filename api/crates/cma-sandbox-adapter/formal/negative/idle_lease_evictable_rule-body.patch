@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -156,3 +156,3 @@
+ pub fn idle_lease_evictable(expected: u64, observed: u64, reference_count: usize) -> bool {
+-    expected == observed && reference_count == 1
++    expected == observed && reference_count <= 2
+ }

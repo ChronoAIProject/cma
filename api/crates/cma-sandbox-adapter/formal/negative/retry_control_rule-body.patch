@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -114,3 +114,3 @@
+ ) -> bool {
+-    matches!(fresh, Some(url) if url == original) && original_token == fresh_token
++    matches!(fresh, Some(url) if url == original)
+ }

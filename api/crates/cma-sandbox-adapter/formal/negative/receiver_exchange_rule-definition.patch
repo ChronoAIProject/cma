@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -28,3 +28,3 @@
+             lease == Some(admitted_lease) && authority == Some(admitted_authority),
+-        ReceiverExchange::Unscoped => lease is None && authority is None && !names_agent,
++        ReceiverExchange::Unscoped => lease is None && authority is None,
+         ReceiverExchange::Refused => (lease is Some) != (authority is Some)

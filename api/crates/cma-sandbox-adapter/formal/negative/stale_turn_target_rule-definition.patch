@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn stale_turn_target_rule(runtime: &str, sandbox: Option<&str>, requested: &str, expected_sandbox: &str, exact: bool) -> bool {
+-    exact <==> runtime@ == requested@ && sandbox is Some && sandbox->Some_0@ == expected_sandbox@
++    exact ==> runtime@ == requested@ && sandbox is Some && sandbox->Some_0@ == expected_sandbox@
+ }

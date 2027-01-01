@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy.rs
++++ b/src/hosted/stale_turn_transport_policy.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    checked_seal && receipt == operation
++    checked_seal
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn retirement_challenge_timeout_rule(expanded: bool, request_started: bool, eligible: bool) -> bool {
+-    eligible <==> expanded && request_started
++    eligible ==> expanded && request_started
+ }

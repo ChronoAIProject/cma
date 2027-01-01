@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy_spec.rs
++++ b/src/hosted/provider_ownership_recovery_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn ownership_reply_success_rule(status: u16, success: bool) -> bool {
+-    success <==> 200 <= status < 300
++    success ==> 200 <= status < 300
+ }

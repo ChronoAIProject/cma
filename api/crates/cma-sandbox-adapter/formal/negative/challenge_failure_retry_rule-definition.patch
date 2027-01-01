@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -9,3 +9,3 @@
+         || (failure is HttpAuthRefused && status == Some(403u16));
+-    retry <==> started && challenge && admissible
++    retry ==> started && challenge && admissible
+ }

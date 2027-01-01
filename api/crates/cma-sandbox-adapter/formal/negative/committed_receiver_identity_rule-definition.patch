@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy_spec.rs
++++ b/src/hosted/provider_ownership_recovery_policy_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn committed_receiver_identity_rule(observed: CommittedReceiverIdentity, committed: CommittedReceiverIdentity, exact: bool) -> bool {
+-    exact <==> (observed.sandbox@, observed.generation, observed.home@, observed.boot@)
++    exact ==> (observed.sandbox@, observed.generation, observed.home@, observed.boot@)
+         == (committed.sandbox@, committed.generation, committed.home@, committed.boot@)

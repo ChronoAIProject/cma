@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy.rs
++++ b/src/hosted/native_session_admission_policy.rs
+@@ -23,3 +23,3 @@
+     if live >= limit {
+-        if total > live && ordinary < limit {
++        if total >= live && ordinary < limit {
+             ReserveAdmission::WaitExiting

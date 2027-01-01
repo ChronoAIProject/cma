@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy.rs
++++ b/src/hosted/provider_ownership_recovery_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn ownership_reply_success(status: u16) -> bool {
+-    matches!(status, 200..=299)
++    matches!(status, 200..=300)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn native_identity_rule(observed: NativeIdentity, expected: NativeIdentity, exact: bool) -> bool {
+-    exact <==> native_identity_coordinates(observed) == native_identity_coordinates(expected)
++    exact ==> native_identity_coordinates(observed) == native_identity_coordinates(expected)
+ }

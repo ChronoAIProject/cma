@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn stale_turn_evidence_bound_rule(requested: usize, cap: usize, result: usize) -> bool {
+-    result <= requested && result <= cap && (result == requested || result == cap)
++    result <= requested && result <= cap
+ }

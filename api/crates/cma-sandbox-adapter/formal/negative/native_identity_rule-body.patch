@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -55,3 +55,3 @@
+         && observed.sandbox == expected.sandbox
+-        && observed.request_digest == expected.request_digest
++        && observed.request_digest != expected.request_digest
+ }

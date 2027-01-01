@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -104,3 +104,3 @@
+ pub fn retry_receiver_matches(original: ReceiverSnapshot<'_>, fresh: ReceiverSnapshot<'_>) -> bool {
+-    original.retirement.is_some() && receiver_snapshot_matches(original, fresh)
++    receiver_snapshot_matches(original, fresh)
+ }

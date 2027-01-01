@@ -1156,3 +1156,18 @@ mod provider_desktop;
 
 #[path = "boundary/provider_binding_control.rs"]
 mod provider_binding_control;
+
+#[path = "boundary/hosted_ownership_retry.rs"]
+mod hosted_ownership_retry;
+
+#[path = "boundary/hosted_receiver_selection.rs"]
+mod hosted_receiver_selection;
+
+#[path = "boundary/hosted_ownership_recovery.rs"]
+mod hosted_ownership_recovery;
+
+#[path = "boundary/native_session_admission.rs"]
+mod native_session_admission;
+
+#[path = "boundary/stale_turn_transport.rs"]
+mod stale_turn_transport;

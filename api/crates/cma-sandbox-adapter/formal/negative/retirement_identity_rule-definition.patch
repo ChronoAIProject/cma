@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn retirement_identity_rule(observed: RetirementIdentity, expected: RetirementIdentity, exact: bool) -> bool {
+-    exact <==> retirement_identity_coordinates(observed) == retirement_identity_coordinates(expected)
++    exact ==> retirement_identity_coordinates(observed) == retirement_identity_coordinates(expected)
+ }

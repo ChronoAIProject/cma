@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy.rs
++++ b/src/hosted/native_session_admission_policy.rs
+@@ -79,3 +79,3 @@
+         ClosingState::Finished,
+-        matches!(previous, ClosingState::Closing),
++        matches!(previous, ClosingState::Active | ClosingState::Closing),
+     )

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy.rs
++++ b/src/hosted/provider_receiver_selection_policy.rs
+@@ -180,3 +180,3 @@
+             generation: Some(generation),
+-        }) if !id.is_empty() && generation > 0 => Ok(Some((id, generation))),
++        }) if !id.is_empty() => Ok(Some((id, generation))),
+         Some(_) => Err(()),

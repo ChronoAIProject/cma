@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -125,3 +125,3 @@
+     match observation.reason {
+-        RetirementFailure::MissingRoute => status == 404,
++        RetirementFailure::MissingRoute => status == 403,
+         RetirementFailure::HttpAuthRefused => expanded && matches!(status, 401 | 403),

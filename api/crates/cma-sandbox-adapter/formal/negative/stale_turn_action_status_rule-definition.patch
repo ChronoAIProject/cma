@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn stale_turn_action_status_rule(stop: bool, status: u16, allowed: bool) -> bool {
+-    allowed <==> (stop && status == 202) || (!stop && status == 200)
++    allowed ==> (stop && status == 202) || (!stop && status == 200)
+ }

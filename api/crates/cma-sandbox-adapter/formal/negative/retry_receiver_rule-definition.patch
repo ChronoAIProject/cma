@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn retry_receiver_rule(original: ReceiverSnapshot, fresh: ReceiverSnapshot, exact: bool) -> bool {
+-    exact <==> original.retirement is Some && receiver_snapshot_equal(original, fresh)
++    exact ==> original.retirement is Some && receiver_snapshot_equal(original, fresh)
+ }

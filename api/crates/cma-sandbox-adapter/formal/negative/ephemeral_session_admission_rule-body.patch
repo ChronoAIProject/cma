@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy.rs
++++ b/src/hosted/native_session_admission_policy.rs
+@@ -50,3 +50,3 @@
+ ) -> EphemeralAdmission {
+-    if busy >= class_limit {
++    if busy > class_limit {
+         EphemeralAdmission::Wait

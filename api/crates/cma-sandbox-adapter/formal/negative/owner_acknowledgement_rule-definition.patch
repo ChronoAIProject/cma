@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -58,3 +58,3 @@
+     match refusal {
+-        Some(AcknowledgementRefusal::ProtocolMismatch) => protocol != required,
++        Some(AcknowledgementRefusal::ProtocolMismatch) => true,
+         Some(AcknowledgementRefusal::AuthorityLost) => protocol == required && !exact,

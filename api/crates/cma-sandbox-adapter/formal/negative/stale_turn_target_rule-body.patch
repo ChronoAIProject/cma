@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy.rs
++++ b/src/hosted/stale_turn_transport_policy.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    runtime == requested && matches!(sandbox, Some(id) if id == expected_sandbox)
++    runtime == requested && sandbox.is_some()
+ }

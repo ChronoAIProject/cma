@@ -366,11 +366,11 @@ impl ProviderHostedControlTransport {
 
 #[path = "provider_control_caller.rs"]
 mod control;
-#[path = "native_http_pool.rs"]
+#[path = "native_http_pool_caller.rs"]
 mod native_pool;
 #[path = "provider_open_caller.rs"]
 mod open;
-#[path = "provider_ownership.rs"]
+#[path = "provider_ownership_caller.rs"]
 mod ownership;
 pub use ownership::{
     arm_prepared_revive_confirm, arm_prepared_revive_send, bind_prepared_revive_placement,
@@ -405,7 +405,7 @@ mod binding;
 
 #[path = "provider_capacity_proof_bridge.rs"]
 mod capacity_proof;
-#[path = "provider_stale_turn.rs"]
+#[path = "provider_stale_turn_caller.rs"]
 mod stale_turn;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "provider_transport_test_support.rs"]

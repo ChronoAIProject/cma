@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -36,3 +36,3 @@
+     match remaining {
+-        None => result == Some(6_000_000_000u64),
++        None => result is Some,
+         Some(nanos) => {

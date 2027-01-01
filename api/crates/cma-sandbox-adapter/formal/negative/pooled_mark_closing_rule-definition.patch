@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn pooled_mark_closing_rule(previous: ClosingState, next: Option<ClosingState>) -> bool {
+-    next == if previous is Active { Some(ClosingState::Closing) } else { None }
++    next is None || (previous is Active && next == Some(ClosingState::Closing))
+ }

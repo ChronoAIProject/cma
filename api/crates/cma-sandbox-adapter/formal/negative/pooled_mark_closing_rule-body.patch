@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy.rs
++++ b/src/hosted/native_session_admission_policy.rs
+@@ -70,3 +70,3 @@
+     match previous {
+-        ClosingState::Active => Some(ClosingState::Closing),
++        ClosingState::Active => None,
+         ClosingState::Closing | ClosingState::Finished => None,

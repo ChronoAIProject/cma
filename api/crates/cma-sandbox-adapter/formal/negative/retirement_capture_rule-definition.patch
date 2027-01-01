@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn retirement_capture_rule(challenge: bool, status: u16, eligible: bool) -> bool {
+-    eligible <==> challenge && (status == 404 || 500 <= status < 600)
++    eligible ==> challenge && (status == 404 || 500 <= status < 600)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn session_busy_counts_rule(observations: Seq<SessionObservation>, exclude: Option<u64>, counts: (usize, usize, usize)) -> bool {
+-    (counts.0 as int, counts.1 as int, counts.2 as int) == busy_prefix(observations, exclude, observations.len() as int)
++    (counts.0 as int, counts.1 as int) == (busy_prefix(observations, exclude, observations.len() as int).0, busy_prefix(observations, exclude, observations.len() as int).1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn current_receiver_owner_rule(current: Option<ReadyOwner>, retained: ReadyOwner, exact: bool) -> bool {
+-    exact <==> match current {
++    exact ==> match current {
+         Some(owner) => ready_owners_rule(owner, retained, true),

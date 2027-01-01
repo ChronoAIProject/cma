@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -136,3 +136,3 @@
+ pub fn retirement_challenge_timeout(expanded: bool, request_started: bool) -> bool {
+-    expanded && request_started
++    expanded || request_started
+ }

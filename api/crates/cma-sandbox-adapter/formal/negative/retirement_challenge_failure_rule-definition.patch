@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -58,3 +58,3 @@
+     let eligible_connection = observation.status is None && expanded && connection_failed;
+-    eligible <==> eligible_http || eligible_connection
++    eligible ==> eligible_http || eligible_connection
+ }

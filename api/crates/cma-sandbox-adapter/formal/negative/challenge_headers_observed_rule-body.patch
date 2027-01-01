@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn challenge_headers_observed(challenge: bool, status: Option<u16>) -> bool {
+-    challenge && matches!(status, Some(200..=299))
++    matches!(status, Some(200..=299))
+ }

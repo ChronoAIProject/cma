@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn pooled_finish_teardown_rule(previous: ClosingState, transition: (ClosingState, bool)) -> bool {
+-    transition.0 is Finished && transition.1 == (previous is Closing)
++    transition.0 is Finished && (transition.1 ==> previous is Closing)
+ }

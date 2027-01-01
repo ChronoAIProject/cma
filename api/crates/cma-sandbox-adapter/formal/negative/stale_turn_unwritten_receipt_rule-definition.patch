@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy_spec.rs
++++ b/src/hosted/stale_turn_transport_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn stale_turn_unwritten_receipt_rule(checked_seal: bool, receipt: &str, operation: &str, allowed: bool) -> bool {
+-    allowed <==> checked_seal && receipt@ == operation@
++    allowed ==> checked_seal && receipt@ == operation@
+ }

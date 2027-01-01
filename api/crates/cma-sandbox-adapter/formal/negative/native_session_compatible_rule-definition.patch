@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn native_session_compatible_rule(rows: Seq<RenewalPod>, captured: Seq<RenewalPod>, current: RenewalPod, compatible: bool) -> bool {
+-    compatible <==> forall |i: int| 0 <= i < rows.len() ==> session_compatible(#[trigger] rows[i], captured, current)
++    compatible ==> forall |i: int| 0 <= i < rows.len() ==> session_compatible(#[trigger] rows[i], captured, current)
+ }

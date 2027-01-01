@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn receiver_snapshot_rule(original: ReceiverSnapshot, fresh: ReceiverSnapshot, exact: bool) -> bool {
+-    exact <==> receiver_snapshot_equal(original, fresh)
++    exact ==> receiver_snapshot_equal(original, fresh)
+ }

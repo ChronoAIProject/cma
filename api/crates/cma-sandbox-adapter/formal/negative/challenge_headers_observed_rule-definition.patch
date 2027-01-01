@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn challenge_headers_observed_rule(challenge: bool, status: Option<u16>, observed: bool) -> bool {
+-    observed <==> challenge && status is Some && 200 <= status->Some_0 < 300
++    observed ==> challenge && status is Some && 200 <= status->Some_0 < 300
+ }

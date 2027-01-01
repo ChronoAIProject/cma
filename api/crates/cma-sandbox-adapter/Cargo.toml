@@ -4276,3 +4276,38 @@ items = [
     "hosted_provider_binding_state",
     "hosted_provider_control",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the original ownership challenge, refusal, receiver scope and retry window."
+items = [
+    "hosted_provider_ownership_retry_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare captured provider receiver identities and observations before reusing an ownership transport."
+items = [
+    "hosted_provider_receiver_selection_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve ownership response limits, typed Sandbox refusal and the committed successor identity."
+items = [
+    "hosted_provider_ownership_recovery_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply the original physical session reserve and teardown decisions to the complete observed roster."
+items = [
+    "hosted_native_session_admission_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind stale-turn transport and evidence to the exact active owner and target."
+items = [
+    "hosted_stale_turn_transport_policy",
+]

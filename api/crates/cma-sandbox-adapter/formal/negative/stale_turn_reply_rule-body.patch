@@ -1,0 +1,7 @@
+--- a/src/hosted/stale_turn_transport_policy.rs
++++ b/src/hosted/stale_turn_transport_policy.rs
+@@ -43,3 +43,3 @@
+         200..=299 => StaleTurnReplyRoute::Read,
+-        404 | 501 => StaleTurnReplyRoute::Unsupported,
++        404 => StaleTurnReplyRoute::Unsupported,
+         _ => StaleTurnReplyRoute::Unconfirmed,

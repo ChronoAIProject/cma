@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy.rs
++++ b/src/hosted/provider_ownership_retry_policy.rs
+@@ -32,3 +32,3 @@
+         RetryFailure::Deadline => matches!(status, None | Some(200..=299)),
+-        RetryFailure::HttpAuthRefused => status == Some(403),
++        RetryFailure::HttpAuthRefused => status == Some(401),
+         RetryFailure::Other => false,

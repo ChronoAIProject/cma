@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_recovery_policy_spec.rs
++++ b/src/hosted/provider_ownership_recovery_policy_spec.rs
+@@ -15,3 +15,3 @@
+         SandboxOwnershipResponse::Accept => successful,
+-        SandboxOwnershipResponse::WatermarkUnavailable => missing_watermark,
++        SandboxOwnershipResponse::WatermarkUnavailable => !successful,
+         SandboxOwnershipResponse::Refuse => !successful && !missing_watermark,

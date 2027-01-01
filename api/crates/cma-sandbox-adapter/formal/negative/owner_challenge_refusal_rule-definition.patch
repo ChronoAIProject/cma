@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_retry_policy_spec.rs
++++ b/src/hosted/provider_ownership_retry_policy_spec.rs
+@@ -19,3 +19,3 @@
+         Some(ChallengeRefusal::LeaseMismatch) => protocol == expected_protocol && lease != expected_lease,
+-        Some(ChallengeRefusal::ProtocolMismatch) => protocol != expected_protocol,
++        Some(ChallengeRefusal::ProtocolMismatch) => true,
+     }
