@@ -6,16 +6,15 @@
 //! references the same connection.
 
 use super::*;
+use cma_core_store::outbox_authority_storage::{self as evidence, HeldDebtClaim};
+use cma_sandbox_ops::outbox_authority_rules::{
+    channel_route_identity, outbox_checkpoint_action, outbox_home_fenced, CleanupCheckpointAction,
+};
+use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
+use cma_sandbox_ops::outbox_debt_write_rules::{home_allocation_record, HomeAllocationRecord};
 
-use futures_util::StreamExt as _;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson;
-
-/// Sandbox states that can never allocate or adopt a home again.
-/// `SandboxStatus::transition` admits no edge from them back to a provisioning
-/// or running state, so the fence lasts after the read.
-const FENCED_SANDBOX_STATUSES: [&str; 3] = ["failed", "retiring", "retired"];
-const CHECKPOINTS: &str = "home_cleanup_checkpoints";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeAllocationFence {
@@ -34,34 +33,38 @@ pub(crate) enum CleanupCheckpoint {
 }
 
 impl OutboxDebtStore {
+    /// A Failed, Retiring or Retired Sandbox can never allocate or adopt a home
+    /// again. `SandboxStatus::transition` admits no edge from them back to a
+    /// provisioning or running state, so the fence lasts after the read.
+    // formal: blocked — Read the record of the owner's Home that outbox_debt_write_rules::home_allocation_record chooses. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn home_allocation_fence(
         &self,
         sandbox_id: &str,
         owner: &SubjectId,
     ) -> Result<HomeAllocationFence, WriterError> {
-        if owner.as_str() == layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID {
-            return self.prepared_home_allocation_fence(sandbox_id).await;
+        let pool = layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
+        match home_allocation_record(owner.as_str(), pool) {
+            HomeAllocationRecord::PreparedHome => {
+                return self.prepared_home_allocation_fence(sandbox_id).await;
+            }
+            HomeAllocationRecord::OwnSandbox => {}
         }
-        let Some(row) = self
-            .sandboxes
-            .find_one(doc! {"_id": sandbox_id, "owner": owner.as_str()})
-            .projection(doc! {"status": 1})
-            .await?
+        let Some(row) =
+            evidence::read_sandbox_status(&self.sandboxes, sandbox_id, owner.as_str()).await?
         else {
             return Ok(HomeAllocationFence::Missing);
         };
-        Ok(
-            if FENCED_SANDBOX_STATUSES.contains(&string(&row, "status")?) {
-                HomeAllocationFence::Fenced
-            } else {
-                HomeAllocationFence::Open
-            },
-        )
+        Ok(if outbox_home_fenced(string(&row, "status")?) {
+            HomeAllocationFence::Fenced
+        } else {
+            HomeAllocationFence::Open
+        })
     }
 
     /// Keep the first durable cleanup plan for an effect across lost replies and
     /// claim handoff. A plan advances only from the exact plan stored before it,
     /// and only while this claim is still the row's current unexpired claim.
+    // formal: blocked — Keep the first stored plan and advance it only as outbox_authority_rules::outbox_checkpoint_action decides. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn checkpoint_home_cleanup(
         &self,
         claim: &ClaimToken,
@@ -71,40 +74,36 @@ impl OutboxDebtStore {
     ) -> Result<CleanupCheckpoint, WriterError> {
         nonempty(effect)?;
         let claimed = claim_filter(claim)?;
-        let Some(row) = self.rows.find_one(claimed.clone()).await? else {
+        let Some(row) = evidence::read_held_debt(&self.rows, claimed.clone()).await? else {
             return Ok(CleanupCheckpoint::ClaimLost);
         };
-        let stored = stored_checkpoint(&row, effect)?;
-        if let Some(stored) = &stored {
-            if stored != prior {
-                return Ok(CleanupCheckpoint::Durable(Box::new(stored.clone())));
+        let stored = evidence::stored_cleanup_plan(
+            &row,
+            effect,
+            |entry| string(entry, "effect"),
+            decode::<NativePoolCleanup>,
+        )?;
+        let action = outbox_checkpoint_action(
+            stored
+                .as_ref()
+                .map(|stored| (stored == prior, stored == observed)),
+        );
+        match action {
+            CleanupCheckpointAction::RetainStored => {
+                return Ok(CleanupCheckpoint::Durable(Box::new(
+                    stored.expect("stored checkpoint"),
+                )));
             }
-            if stored == observed {
+            CleanupCheckpointAction::RetainObserved => {
                 return Ok(CleanupCheckpoint::Durable(Box::new(observed.clone())));
             }
+            CleanupCheckpointAction::Insert | CleanupCheckpointAction::Replace => (),
         }
         let plan = encode(observed)?;
-        let mut filter = claimed;
-        let mut change = Document::new();
-        let operator = match stored {
-            Some(stored) => {
-                filter.insert(
-                    CHECKPOINTS,
-                    doc! {"$elemMatch": {"effect": effect, "plan": encode(&stored)?}},
-                );
-                change.insert(format!("{CHECKPOINTS}.$.plan"), plan);
-                "$set"
-            }
-            None => {
-                filter.insert(format!("{CHECKPOINTS}.effect"), doc! {"$ne": effect});
-                change.insert(CHECKPOINTS, doc! {"effect": effect, "plan": plan});
-                "$push"
-            }
-        };
-        let mut update = Document::new();
-        update.insert(operator, change);
-        let changed = self.rows.update_one(filter, update).await?;
-        Ok(if changed.matched_count == 1 {
+        let stored = stored.as_ref().map(encode).transpose()?;
+        let (filter, update) = evidence::cleanup_plan_write(claimed, effect, stored, plan);
+        let matched = evidence::write_held_debt(&self.rows, filter, update).await?;
+        Ok(if custody_write_matched(matched) {
             CleanupCheckpoint::Durable(Box::new(observed.clone()))
         } else {
             CleanupCheckpoint::ClaimLost
@@ -112,51 +111,20 @@ impl OutboxDebtStore {
     }
 }
 
+// formal: blocked — Encode the exact claim that this member holds. | BSON boundary | The stored document is outside the proof. | store::outbox_debts::authority::tests::the_claim_filter_names_the_whole_acquired_claim
 fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
     let acquired = claim
         .stored_effect
         .get("claim")
         .cloned()
         .ok_or(WriterError::Invalid("missing acquired claim"))?;
-    Ok(doc! {
-        "_id": &claim.debt_key, "status": PENDING.as_str(),
-        "claim_revision": signed(claim.revision)?,
-        "claim.member": &claim.member,
-        "claim.expires_at_ms": claim.expires_at_ms,
-        "$expr": {"$and": [
-            {"$eq": ["$claim", {"$literal": acquired}]},
-            {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
-        ]},
-    })
-}
-
-fn stored_checkpoint(
-    row: &Document,
-    effect: &str,
-) -> Result<Option<NativePoolCleanup>, WriterError> {
-    let Some(entries) = row.get(CHECKPOINTS) else {
-        return Ok(None);
-    };
-    let entries = entries
-        .as_array()
-        .ok_or(WriterError::Invalid("home cleanup checkpoints"))?;
-    let mut found = None;
-    for entry in entries {
-        let entry = entry
-            .as_document()
-            .ok_or(WriterError::Invalid("home cleanup checkpoint"))?;
-        if string(entry, "effect")? != effect {
-            continue;
-        }
-        if found.is_some() {
-            return Err(WriterError::Invalid("duplicate home cleanup checkpoint"));
-        }
-        let plan = entry
-            .get_document("plan")
-            .map_err(|_| WriterError::Invalid("home cleanup plan"))?;
-        found = Some(decode(plan)?);
-    }
-    Ok(found)
+    Ok(evidence::held_claim_filter(HeldDebtClaim {
+        debt_key: &claim.debt_key,
+        revision: signed(claim.revision)?,
+        member: &claim.member,
+        expires_at_ms: claim.expires_at_ms,
+        acquired,
+    }))
 }
 
 /// One stored Bot route that a channel debt names, read without a session.
@@ -174,10 +142,11 @@ pub(crate) struct ChannelRouteStore {
 }
 
 impl MongoSandboxStore {
+    // formal: no decision — Open the Bot rows on the same database with majority reads.
     pub(crate) fn channel_routes(&self) -> ChannelRouteStore {
         let database = self.client.database(&self.agents.namespace().db);
         ChannelRouteStore {
-            bots: cma_am_mongo_primitives::majority_collection(&database, "bots"),
+            bots: crate::store::durability::majority_collection(&database, "bots"),
         }
     }
 }
@@ -185,29 +154,21 @@ impl MongoSandboxStore {
 impl ChannelRouteStore {
     /// Read the single Bot row of this owner whose route names the exact
     /// channel, connection and binding. Deleted Bots keep their owner evidence.
+    // formal: blocked — Read the single Bot row and compare its exact route through outbox_authority_rules::channel_route_identity. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn route(
         &self,
         owner: &SubjectId,
         target: &UnbindTarget,
     ) -> Result<Option<StoredChannelRoute>, WriterError> {
-        let mut rows = self
-            .bots
-            .find(doc! {
-                "owner": owner.as_str(),
-                "bot.request.connection_ref": &target.connection_ref,
-                "bot.resources.channel.channel_id": &target.channel_id,
-                "bot.resources.channel.binding_id": &target.binding_id,
-            })
-            .limit(2)
-            .await?;
-        let mut found = None;
-        while let Some(row) = rows.next().await.transpose()? {
-            if found.is_some() {
-                return Err(WriterError::Invalid("duplicate stored channel route"));
-            }
-            found = Some(row);
-        }
-        let Some(row) = found else {
+        let Some(row) = evidence::read_channel_bot(
+            &self.bots,
+            owner.as_str(),
+            &target.connection_ref,
+            &target.channel_id,
+            &target.binding_id,
+        )
+        .await?
+        else {
             return Ok(None);
         };
         let bot: layer2_core::bots::Bot = bson::deserialize_from_bson(
@@ -221,12 +182,13 @@ impl ChannelRouteStore {
             .channel
             .as_ref()
             .ok_or(WriterError::Invalid("stored Bot channel"))?;
-        if row.get_str("owner").ok() != Some(owner.as_str())
-            || bot.owner != *owner
-            || bot.request.connection_ref.as_deref() != Some(target.connection_ref.as_str())
-            || channel.channel_id != target.channel_id
-            || channel.binding_id != target.binding_id
-        {
+        if !channel_route_identity(
+            row.get_str("owner").ok() == Some(owner.as_str()),
+            bot.owner == *owner,
+            bot.request.connection_ref.as_deref() == Some(target.connection_ref.as_str()),
+            channel.channel_id == target.channel_id,
+            channel.binding_id == target.binding_id,
+        ) {
             return Err(WriterError::Invalid("stored channel route identity"));
         }
         let current = UnbindTarget {
@@ -238,23 +200,23 @@ impl ChannelRouteStore {
 
     /// A connection is shared while any live Bot of the same owner outside the
     /// retiring bindings still references it, including one still being created.
+    // formal: no decision — Forward the read of any other live Bot on the connection.
     pub(crate) async fn connection_shared(
         &self,
         owner: &SubjectId,
         connection_ref: &str,
         retiring_bindings: &[String],
     ) -> Result<bool, WriterError> {
-        Ok(self
-            .bots
-            .find_one(doc! {
-                "owner": owner.as_str(),
-                "deleted": false,
-                "bot.state": {"$ne": "deleted"},
-                "bot.request.connection_ref": connection_ref,
-                "bot.resources.channel.binding_id": {"$nin": retiring_bindings.to_vec()},
-            })
-            .projection(doc! {"_id": 1})
-            .await?
-            .is_some())
+        evidence::connection_shared(
+            &self.bots,
+            owner.as_str(),
+            connection_ref,
+            retiring_bindings,
+        )
+        .await
     }
 }
+
+#[cfg(test)]
+#[path = "authority_tests.rs"]
+mod tests;

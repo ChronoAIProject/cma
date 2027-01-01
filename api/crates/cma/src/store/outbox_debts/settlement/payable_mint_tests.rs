@@ -2,7 +2,14 @@
 //! is pending in a valid phase or canonically settled under that retirement.
 
 use super::*;
+use cma_sandbox_ops::outbox_payable_mint_rules::{payable_payload, payable_request};
 use mongodb::bson::{doc, serialize_to_bson};
+
+fn names_mint(row: &Document, mint: &CredentialTarget) -> Result<bool, WriterError> {
+    let payload = payable_mint::decode_payable_payload(row)?;
+    Ok(payable_request(payable_mint::mint_request(mint))
+        .is_some_and(|mint| payable_payload(payload, &mint)))
+}
 
 const OWNER: &str = "fixture-owner";
 const SANDBOX: &str = "sandbox-payable-mint";
