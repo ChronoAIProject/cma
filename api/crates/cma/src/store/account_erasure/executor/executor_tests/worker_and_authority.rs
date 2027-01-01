@@ -363,7 +363,13 @@ async fn a_mint_without_a_returned_key_id_is_never_proved_absent_by_known_ids() 
         )
         .await
         .unwrap();
+    let reads_before_missing_proof = provider.reads.load(Ordering::SeqCst);
     assert_eq!(read().await, Ok(false));
+    assert_eq!(
+        provider.reads.load(Ordering::SeqCst),
+        reads_before_missing_proof,
+        "a missing Mint never authorizes a provider inventory read",
+    );
     db.collection::<Document>("sandboxes")
         .update_one(
             doc! {"_id": "sbx_owned"},
