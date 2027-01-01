@@ -131,7 +131,7 @@ impl AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Admit this exact owned request to the supported transport. | Ingress ownership witness and Runtime Wire frame | Check the supplied policy and refuse both native status variants until their reads have admitted ports. | agent_sandbox::native::pool::backend_tests::prepared_status_requires_assignment_even_without_native_home_annotation
+    // formal: blocked — Admit this exact owned request to the supported transport. | Ingress ownership witness and Runtime Wire frame | Check the supplied policy and refuse both native status variants until their reads have admitted ports. | hosted::live::agent_sandbox_backend::ingress_tests::b6_ingress_native_status_refuses_before_wire_or_native_reads_under_pressure
     pub(super) fn exchange_admitted_frame<'a>(
         &'a self,
         handle: &'a RuntimeHandle,

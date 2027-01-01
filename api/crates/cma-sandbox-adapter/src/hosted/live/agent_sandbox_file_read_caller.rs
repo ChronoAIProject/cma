@@ -266,6 +266,15 @@ mod tests {
         };
         assert_eq!(proof.current("boot", now).unwrap().expires, expires);
         assert!(proof.current("replacement", now).is_none());
-        assert!(proof.current("boot", expires - DISPATCH_MARGIN).is_none());
+        let cutoff = expires - DISPATCH_MARGIN;
+        let tick = Duration::from_nanos(1);
+        assert!(proof.current("boot", cutoff).is_none());
+        assert_eq!(dispatch_deadline(expires, cutoff - tick).unwrap(), expires);
+        for now in [cutoff, cutoff + tick, expires + tick] {
+            assert!(matches!(
+                dispatch_deadline(expires, now),
+                Err(AdapterError::Unavailable(detail)) if detail == "file read binding expired"
+            ));
+        }
     }
 }
