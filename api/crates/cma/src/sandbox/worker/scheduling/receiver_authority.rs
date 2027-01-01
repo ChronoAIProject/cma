@@ -204,7 +204,7 @@ impl ReceiverScope {
         ) && self.accepts_placement()
     }
 
-    // formal: blocked — Read Mongo custody with the current scoped placement. | MongoSandboxStore and DispatchRouting | read_scoped_receiver | sandbox::worker::scheduling::receiver_authority::tests::in_flight_renewal_keeps_receiver_effect_alive_past_single_lease
+    // formal: blocked — Read Mongo custody with the current scoped placement. | MongoSandboxStore and DispatchRouting | read_scoped_receiver | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
