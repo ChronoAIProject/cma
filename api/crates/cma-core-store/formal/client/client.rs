@@ -34,7 +34,6 @@ mod agent_log_segment_source_client;
 mod agent_log_segment_range_client;
 mod agent_log_segment_scan_client;
 mod agent_log_segment_routing_client;
-mod agent_log_capture_budget_client;
 mod agent_log_capture_legacy_client;
 mod agent_log_capture_points_client;
 mod agent_log_capture_tail_client;

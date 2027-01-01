@@ -1216,9 +1216,6 @@ mod agent_log_segment_routing;
 #[path = "boundary/recovery_carrier_replace.rs"]
 mod recovery_carrier_replace;
 
-#[path = "boundary/agent_log_capture_budget.rs"]
-mod agent_log_capture_budget;
-
 #[path = "boundary/agent_log_capture_points.rs"]
 mod agent_log_capture_points;
 
@@ -1734,6 +1731,8 @@ mod skill_claim;
 mod skill_claim_effects;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
+#[path = "boundary/stale_turn_visits.rs"]
+mod stale_turn_visits;
 #[path = "boundary/startup_claim.rs"]
 mod startup_claim;
 #[path = "boundary/startup_containment.rs"]

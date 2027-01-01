@@ -1,7 +1,0 @@
---- a/src/stale_turns/settlement/rules.rs
-+++ b/src/stale_turns/settlement/rules.rs
-@@ -181,3 +181,3 @@
-     }
--    answered
-+    events.len() == 0 || !matches!(events[events.len() - 1].step, ApprovalStep::Open)
- }

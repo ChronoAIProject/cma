@@ -85,8 +85,7 @@ pub(in crate::store) mod capture {
     #[cfg(test)]
     pub(in crate::store) use source::CapturedFormat;
     pub(in crate::store) use source::{
-        capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
-        CaptureMode,
+        capture, capture_transaction, points, points_transaction, CaptureMode,
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;

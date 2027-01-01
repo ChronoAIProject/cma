@@ -16,7 +16,7 @@ use mongodb::{
 use super::{collection, corrupt, named_binding, read_binding, unavailable, BindingRows};
 use crate::{
     agent_commands::records::read as read_command, agent_stop_evidence::rules::required_value,
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 
 #[doc(hidden)]
@@ -131,14 +131,14 @@ async fn required(
     required_value(row, SandboxStoreError::Conflict)
 }
 
-// formal: no decision — Read a row within the proof budget of a running publication.
+// formal: no decision — Read a row on the session of the caller.
 async fn find(
     rows: &Collection<Document>,
     filter: Document,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Document>, SandboxStoreError> {
-    find_with_proof_budget(rows, filter, session, snapshot)
+    find_in_session(rows, filter, session, snapshot)
         .await
         .map_err(unavailable)
 }

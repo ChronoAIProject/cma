@@ -9,28 +9,23 @@ use super::{
     preview_budget::PreviewBudget,
     projection, read_format,
     read_observation::ReadPort,
-    reads::{self, metadata},
+    reads::metadata,
     snapshot, Head, TransactionLogError,
 };
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
-    agent_log_storage::{
-        legacy_proof::{
-            read::{legacy_proof_for_context, preview_legacy_proof},
-            rules::{agent_unchanged, reads_legacy},
-        },
-        ACTIVE_PROOFS,
+    agent_log_storage::legacy_proof::{
+        read::{legacy_proof_for_context, preview_legacy_proof},
+        rules::{agent_unchanged, reads_legacy},
     },
     agent_stop_evidence::rules::required_value,
     segment_response::IndexedCapture,
 };
-use cma_kit_mongo::majority_collection;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     dependency_diagnostics::response_integrity::Branch,
-    ids::AgentId,
     sandbox::{
         store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
     },
@@ -383,31 +378,6 @@ pub async fn capture_transaction_row<A: Sync, P: ReadPort>(
         CaptureMode::Transaction,
         false,
         caller,
-    )
-    .await
-}
-
-/// Size the exact segment that the conversation writer will hash. Keep the
-/// source rows on the server until their total fits the caller's proof budget.
-// formal: core — Measure the original segment, with its certificate only when certificates are enabled. | MongoDB driver | Read the Head in the same transaction before the size plan. | agent_log_segments::capture_budget::rules::sizing_start
-pub async fn stale_turn_segment_bytes<A: Sync, P: ReadPort>(
-    store: AgentLogs<'_, A, P>,
-    id: &AgentId,
-    row: &Document,
-    remaining: i64,
-    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
-) -> Result<i64, TransactionLogError> {
-    let head = reads::certified::read_head(store, row, scope.session(), false).await?;
-    let proofs = store
-        .active_log_proofs
-        .then(|| majority_collection(&agent_database(store), ACTIVE_PROOFS));
-    super::capture_budget::stale_turn_segment_bytes(
-        store.agent_log,
-        proofs.as_ref().map(|proofs| (proofs, row)),
-        id,
-        &head,
-        remaining,
-        scope.session(),
     )
     .await
 }
