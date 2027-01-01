@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("profile_discovery_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const PROFILE_PAGE_SIZE: usize = 500;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
