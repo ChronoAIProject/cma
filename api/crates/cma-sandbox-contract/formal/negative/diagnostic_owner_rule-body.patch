@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -79,3 +79,3 @@
+ ) -> Result<T, AdmissionRefusal> {
+-    if admitted { Ok(value) } else { Err(refusal) }
++    if admitted { Ok(value) } else { Err(AdmissionRefusal::InvalidPlan { phase: "diagnostic operation ownership" }) }
+ }

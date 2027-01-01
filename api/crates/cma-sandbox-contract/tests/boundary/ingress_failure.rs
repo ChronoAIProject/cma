@@ -136,3 +136,49 @@ async fn composed_source_keeps_its_exact_result_or_refuses_foreign_custody() {
     assert_eq!(root.available_bytes(), baseline);
     assert_eq!(outside.available_bytes(), foreign_baseline);
 }
+
+#[tokio::test]
+async fn diagnostic_ownership_refusals_keep_the_selected_phase() {
+    use cma_sandbox_contract::ingress_budget::{
+        diagnostic::OperationError, AdmittedOperation, AllocationPlan, ClassBounds, IngressBudget,
+        IngressClass, IngressOwnershipPolicy, IngressWorkScope,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let root = IngressBudget::new(32 * 1024);
+    let separate = IngressBudget::new(32 * 1024);
+    let plan = AllocationPlan::checked("diagnostic fixture", &[2048]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), plan, plan).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let foreign = IngressOwnershipPolicy::new_admitted(separate.clone(), bounds).unwrap();
+    let baseline = root.available_bytes();
+    let foreign_baseline = separate.available_bytes();
+    let polled = AtomicBool::new(false);
+    let owned = IngressWorkScope::new(foreign.admit(IngressClass::Data, plan).unwrap());
+    let invalid = owned.initialize_owned(|| async {
+        polled.store(true, Ordering::Relaxed);
+        true
+    });
+    drop(owned);
+    let error = invalid.resolve_diagnostic_bool(&policy, IngressClass::Data).await.unwrap_err();
+    assert_eq!(error, AdmissionRefusal::InvalidPlan { phase: "diagnostic operation ownership" });
+    assert!(!polled.load(Ordering::Relaxed));
+    assert_eq!(separate.available_bytes(), foreign_baseline);
+
+    let outside_error = AdmittedOperation::<()>::new(&foreign, IngressClass::Data, plan, |_| async {
+        Err(cma_sandbox_contract::error::AdapterError::Unavailable(String::new()))
+    })
+    .unwrap()
+    .await
+    .unwrap_err();
+    let source = IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap());
+    let work = source.initialize_owned(|| async { Err::<(), _>(OperationError::Source(outside_error)) });
+    drop(source);
+    let error = work.resolve_source_result(&policy, IngressClass::Data).await.unwrap_err();
+    assert_eq!(
+        error.refusal(),
+        Some(AdmissionRefusal::InvalidPlan { phase: "diagnostic source error ownership" }),
+    );
+    assert_eq!(root.available_bytes(), baseline);
+    assert_eq!(separate.available_bytes(), foreign_baseline);
+}

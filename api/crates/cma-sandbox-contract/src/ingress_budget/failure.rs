@@ -70,6 +70,16 @@ pub fn source_result_custody<T, E>(
     }
 }
 
+// Rule — Retain the original value only when its actual owner is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_owner_rule(value, admitted, refusal, result)))]
+pub fn diagnostic_owner<T>(
+    value: T,
+    admitted: bool,
+    refusal: AdmissionRefusal,
+) -> Result<T, AdmissionRefusal> {
+    if admitted { Ok(value) } else { Err(refusal) }
+}
+
 impl fmt::Display for AdmissionRefusal {
     // formal: core — Write the exact refusal text and original phase through the formatter. | ingress_budget::failure::AdmissionRefusal::display_parts
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

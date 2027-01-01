@@ -47,4 +47,10 @@ pub open spec fn source_result_custody_rule<T, E>(
     }
 }
 
+pub open spec fn diagnostic_owner_rule<T>(
+    value: T, admitted: bool, refusal: AdmissionRefusal, result: Result<T, AdmissionRefusal>,
+) -> bool {
+    if admitted { result == Ok(value) } else { result == Err(refusal) }
+}
+
 }

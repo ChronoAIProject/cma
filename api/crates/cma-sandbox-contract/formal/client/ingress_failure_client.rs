@@ -1,4 +1,4 @@
-use cma_sandbox_contract::ingress_budget::failure::{initialized_reservation, reservation_result, source_result_custody, AdmissionRefusal};
+use cma_sandbox_contract::ingress_budget::failure::{diagnostic_owner, initialized_reservation, reservation_result, source_result_custody, AdmissionRefusal};
 use vstd::prelude::*;
 
 verus! {
@@ -49,6 +49,17 @@ pub fn check_source_result_custody() {
     let owned_error = source_result_custody(Err::<u16, u8>(17u8), Err(true));
     let owned_value = source_result_custody(Ok::<u16, u8>(29u16), Ok(true));
     assert(owned_error == Ok(Err(17u8)) && owned_value == Ok(Ok(29u16)));
+}
+
+pub fn check_diagnostic_owner() {
+    let operation = AdmissionRefusal::InvalidPlan { phase: "diagnostic operation ownership" };
+    let source = AdmissionRefusal::InvalidPlan { phase: "diagnostic source error ownership" };
+    let refused = diagnostic_owner(31u8, false, source);
+    assert(refused == Err(source)); // checks diagnostic_owner_rule with ingress_failure_client::check_diagnostic_owner in ingress_failure::diagnostic_ownership_refusals_keep_the_selected_phase
+    let unowned_operation = diagnostic_owner(41u8, false, operation);
+    assert(unowned_operation == Err(operation));
+    let owned = diagnostic_owner(47u8, true, operation);
+    assert(owned == Ok(47u8));
 }
 
 }
