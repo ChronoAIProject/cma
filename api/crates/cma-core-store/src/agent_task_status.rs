@@ -112,16 +112,17 @@ async fn last_entry(
         .session(session)
         .await
         .map_err(unavailable)?;
-    let entry = row.as_ref().map(read_entry).transpose()?;
-    Ok(entry.filter(|entry| {
-        selected_task_entry(
-            agent.as_str(),
-            entry.agent_id.as_str(),
-            entry.seq,
-            task_kind(&entry.kind),
-            gap,
-        )
-    }))
+    let Some(entry) = row.as_ref().map(read_entry).transpose()? else {
+        return Ok(None);
+    };
+    let selected = selected_task_entry(
+        agent.as_str(),
+        entry.agent_id.as_str(),
+        entry.seq,
+        task_kind(&entry.kind),
+        gap,
+    );
+    Ok(selected.then_some(entry))
 }
 
 // formal: blocked — Name each task-evidence event and group the other event kinds. | Layer 2 event variants | selected_task_entry judges the names. | agent_task_status::every_event_keeps_its_own_turn
