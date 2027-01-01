@@ -1,0 +1,7 @@
+--- a/src/external_event_read_policy.rs
++++ b/src/external_event_read_policy.rs
+@@ -9,3 +9,3 @@
+     match proof_binding {
+-        Some((binding, proof)) if binding == expected => Some(proof),
++        Some((binding, proof)) if binding != expected => Some(proof),
+         _ => None,

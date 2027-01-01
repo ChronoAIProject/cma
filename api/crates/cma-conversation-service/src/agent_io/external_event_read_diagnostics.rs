@@ -1,5 +1,6 @@
 use super::{CommandAdmissionError, CommandLedgerError};
-use crate::diagnostic_context::DiagnosticContext;
+use crate::external_event_diagnostic_policy::{event_phase_emitted, event_phase_reason};
+use layer2_core::diagnostic_context::DiagnosticContext;
 use std::{future::Future, sync::Arc};
 use tokio::time::Instant;
 
@@ -10,12 +11,9 @@ tokio::task_local! { static OBSERVATION: ExternalContextObservation; }
 pub struct ExternalContextObservation(Arc<str>);
 
 impl ExternalContextObservation {
+    // formal: core — Admit only the exact lowercase hexadecimal diagnostic digest. | cma_types::resource_access::digest_valid
     pub fn from_hash(hash: Arc<str>) -> Option<Self> {
-        (hash.len() == 64
-            && hash
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-        .then_some(Self(hash))
+        cma_types::resource_access::digest_valid(&hash).then_some(Self(hash))
     }
 
     pub fn current() -> Option<Self> {
@@ -40,7 +38,7 @@ struct BaselinePhase {
 }
 impl Drop for BaselinePhase {
     fn drop(&mut self) {
-        if self.completed || self.phase == "total" {
+        if event_phase_emitted(self.phase, self.completed) {
             let span = tracing::info_span!(target: "cma::responses::event_context", parent: None, "retained_context_diagnostic");
             let _entered = span.enter();
             tracing::info!(
@@ -73,7 +71,7 @@ impl Phase {
             attempt_hash = self.hash.as_ref(),
             phase = self.phase,
             outcome,
-            reason = if outcome == "started" { "none" } else { self.reason },
+            reason = event_phase_reason(outcome, self.reason),
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             "retained event context phase"
         );
@@ -123,10 +121,10 @@ pub(super) async fn observe<T>(
                 }
                 CommandAdmissionError::Ledger(_) => "ledger_refusal",
                 CommandAdmissionError::Access(error) => {
-                    crate::sandbox::agent_io::command_access_error_kind(error)
+                    layer2_core::sandbox::agent_io::command_access_error_kind(error)
                 }
                 CommandAdmissionError::Authority(
-                    crate::sandbox::agent_io::CommandAuthorizationError::Unavailable,
+                    layer2_core::sandbox::agent_io::CommandAuthorizationError::Unavailable,
                 ) => "authority_unavailable",
                 CommandAdmissionError::Authority(_) => "authority_refusal",
                 CommandAdmissionError::Input(_) => "invalid_input",

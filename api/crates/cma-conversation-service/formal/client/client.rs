@@ -127,3 +127,5 @@ mod observation_refresh_rules_client;
 mod observation_release_rules_client;
 mod observation_renewal_rules_client;
 mod observation_subscription_rules_client;
+mod external_event_read_policy_client;
+mod external_event_diagnostic_policy_client;

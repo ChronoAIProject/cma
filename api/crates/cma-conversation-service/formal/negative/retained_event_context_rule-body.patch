@@ -1,0 +1,7 @@
+--- a/src/external_event_read_policy.rs
++++ b/src/external_event_read_policy.rs
+@@ -34,3 +34,3 @@
+     };
+-    if key != expected {
++    if key == expected {
+         return EventContext::Corrupt;

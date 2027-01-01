@@ -1,0 +1,7 @@
+--- a/src/external_event_diagnostic_policy.rs
++++ b/src/external_event_diagnostic_policy.rs
+@@ -15,3 +15,3 @@
+     if outcome == "started" {
+-        "none"
++        reason
+     } else {

@@ -235,7 +235,7 @@ async fn reset_preserves_exact_predecessor_replay_and_continuation_lifecycle() {
     let access =
         ResourceAccessService::new(f.store.clone(), authority).with_bindings(bindings.clone());
     let mut original = request(&f, &bindings, &access, "original-before-reset").await;
-    super::event_tests::attach(&mut original);
+    super::attach(&mut original);
     let CommandReservationResult::Created(parent) =
         f.store.reserve_command(original.clone()).await.unwrap()
     else {

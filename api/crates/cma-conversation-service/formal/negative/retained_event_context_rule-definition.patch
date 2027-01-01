@@ -1,0 +1,7 @@
+--- a/src/external_event_read_policy_spec.rs
++++ b/src/external_event_read_policy_spec.rs
+@@ -20,3 +20,3 @@
+         EventContext::Corrupt => !exact || context == Some(None),
+-        EventContext::Retain(value) => exact && context == Some(Some(value)),
++        EventContext::Retain(_value) => exact && (context matches Some(Some(_))),
+     }

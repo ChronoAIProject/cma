@@ -1,0 +1,7 @@
+--- a/src/external_event_diagnostic_policy_spec.rs
++++ b/src/external_event_diagnostic_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn event_phase_emitted_rule(phase: &str, completed: bool, emit: bool) -> bool {
+-    !emit <==> !completed && phase@ != "total"@
++    !emit ==> !completed && phase@ != "total"@
+ }

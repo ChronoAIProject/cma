@@ -1,0 +1,7 @@
+--- a/src/external_event_read_policy_spec.rs
++++ b/src/external_event_read_policy_spec.rs
+@@ -10,3 +10,3 @@
+             && binding@ == expected@ && proof == original,
+-        None => !(proof_binding matches Some((binding, _)) && binding@ == expected@),
++        None => true,
+     }

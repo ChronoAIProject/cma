@@ -1,8 +1,7 @@
 //! A route-scoped clock starts before authentication and survives cancellation.
 use axum::{extract::Request, http::Method};
-use layer2_core::{
-    diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
-};
+use cma_conversation_service::ExternalContextObservation;
+use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use tokio::time::Instant;

@@ -35,8 +35,8 @@ pub use execution_authority::operation_error as resource_operation_error;
 pub(in crate::sandbox) mod execution_dispatch;
 #[doc(hidden)]
 pub use execution_dispatch::{command_dispatch_guard, trigger_dispatch_guard};
-mod external_event_read;
-pub use external_event_read::ExternalContextObservation;
+mod external_event_read_effects;
+pub use external_event_read_effects::ExternalEventReadEffects;
 #[path = "input_policy.rs"]
 mod input;
 mod interruption;

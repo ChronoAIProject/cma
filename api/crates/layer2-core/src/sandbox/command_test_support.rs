@@ -572,3 +572,6 @@ pub fn retained_agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
         revision: 5,
     }
 }
+
+#[path = "command_test_support/binding_fixture.rs"]
+pub mod binding_fixture;

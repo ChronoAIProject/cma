@@ -3,6 +3,11 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod agent_io;
+pub use agent_io::external_event_read::{ExternalContextObservation, ExternalEventReader};
+#[doc(hidden)]
+pub mod external_event_diagnostic_policy;
+#[doc(hidden)]
+pub mod external_event_read_policy;
 mod agent_managed_context;
 pub mod agent_observation;
 mod agent_operation_dispatch;

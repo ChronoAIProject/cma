@@ -146,9 +146,9 @@ async fn retrieve_inner(
         }
     }
     let credential = auth.credential.as_ref().map(|value| value.value());
+    let events = cma_conversation_service::ExternalEventReader::new(&state.commands);
     let result = if state.retained_context_lookup {
-        state
-            .commands
+        events
             .external_event_context_for_source_buffered(
                 &auth.context,
                 credential,
@@ -158,8 +158,7 @@ async fn retrieve_inner(
             )
             .await
     } else {
-        state
-            .commands
+        events
             .external_event_context_for_source(
                 &auth.context,
                 credential,

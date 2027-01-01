@@ -1,7 +1,6 @@
 use super::*;
-use layer2_core::{
-    diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
-};
+use cma_conversation_service::ExternalContextObservation;
+use layer2_core::diagnostic_context::DiagnosticContext;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, OnceLock},

@@ -1,0 +1,7 @@
+--- a/src/external_event_diagnostic_policy_spec.rs
++++ b/src/external_event_diagnostic_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn event_phase_reason_rule(outcome: &str, reason: &str, label: &str) -> bool {
+-    &&& outcome@ == "started"@ ==> label@ == "none"@
++    &&& outcome@ == "started"@ ==> (label@ == "none"@ || label@ == reason@)
+     &&& outcome@ != "started"@ ==> label@ == reason@

@@ -37,7 +37,7 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
     );
     let commands = AgentCommandService::new(f.store.clone(), access.clone(), authority);
     let mut request = request(&f, &bindings, &access, "original-event").await;
-    super::event_tests::attach(&mut request);
+    super::attach(&mut request);
     let CommandReservationResult::Created(parent) = f.store.reserve_command(request).await.unwrap()
     else {
         panic!()

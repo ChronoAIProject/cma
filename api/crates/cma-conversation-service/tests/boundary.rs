@@ -3320,3 +3320,7 @@ mod outbound_wake_admission;
 
 #[path = "boundary/live_attachment_rules.rs"]
 mod live_attachment_rules;
+#[path = "boundary/external_event_read_policy.rs"]
+mod external_event_read_policy;
+#[path = "boundary/external_event_diagnostic_policy.rs"]
+mod external_event_diagnostic_policy;

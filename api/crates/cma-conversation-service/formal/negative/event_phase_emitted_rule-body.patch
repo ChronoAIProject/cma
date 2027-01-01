@@ -1,0 +1,7 @@
+--- a/src/external_event_diagnostic_policy.rs
++++ b/src/external_event_diagnostic_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn event_phase_emitted(phase: &str, completed: bool) -> bool {
+-    completed || phase == "total"
++    completed && phase == "total"
+ }
