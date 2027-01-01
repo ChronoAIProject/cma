@@ -1073,3 +1073,89 @@ async fn withdrawn_candidate_drain_keeps_the_exact_target_and_fence() {
     assert_eq!(targets.count_documents(doc! {}).await.unwrap(), 4);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn writable_shape_cursor_preserves_its_selection_and_refusal_order() {
+    use cma_pools::{warm_pool::pool_shard_id, PoolWritableShapeError};
+
+    let (_, db) = replica_database(&["lane_releases", "warm_pool_targets_v2"]).await;
+    let lanes = cma_kit_mongo::majority_collection::<Document>(&db, "lane_releases");
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "warm_pool_targets_v2");
+    let store = PoolsStore::new(db.clone());
+    lanes
+        .insert_one(doc! {
+            "_id": "agent", "status": "active", "shard_id": 157_i64, "release_seq": 4_i64,
+            "active_default_pool_id": "pool-a", "active_image": "runtime-a",
+        })
+        .await
+        .unwrap();
+
+    let (selected, mut empty) = store
+        .native_writable_shape_targets(WarmPoolLane::Machine, "runtime-missing")
+        .await
+        .unwrap();
+    assert_eq!(selected, None);
+    assert!(empty
+        .next_target::<Document, Document>()
+        .await
+        .unwrap()
+        .is_none());
+
+    let raw = doc! {
+        "_id": "pool-a", "shard_id": i64::from(pool_shard_id("pool-a")),
+        "lane_machine": false, "mode": "lane_default", "status": "active",
+        "target_replicas": 3_i64, "active_claims": 0_i64, "release_seq": 4_i64,
+        "image": "runtime-a", "isolation_profile_sha256": "0".repeat(64),
+        "configuration": {"generation": 7_i64}, "binding": {"generation": 9_i64},
+    };
+    targets
+        .insert_many([raw, doc! {"_id": "other-image", "image": "runtime-b"}])
+        .await
+        .unwrap();
+    let (selected, mut matching) = store
+        .native_writable_shape_targets(WarmPoolLane::Agent, "runtime-a")
+        .await
+        .unwrap();
+    assert_eq!(selected.as_deref(), Some("pool-a"));
+    let row = matching
+        .next_target::<Document, Document>()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.target.pool_id, "pool-a");
+    assert_eq!(row.target.target_replicas, 3);
+    assert_eq!(row.target.release_seq, 4);
+    assert_eq!(row.configuration, Some(doc! {"generation": 7_i64}));
+    assert_eq!(row.binding, Some(doc! {"generation": 9_i64}));
+    assert!(matching
+        .next_target::<Document, Document>()
+        .await
+        .unwrap()
+        .is_none());
+
+    targets
+        .update_one(doc! {"_id": "pool-a"}, doc! {"$set": {"status": "damaged"}})
+        .await
+        .unwrap();
+    let (_, mut damaged) = store
+        .native_writable_shape_targets(WarmPoolLane::Agent, "runtime-a")
+        .await
+        .unwrap();
+    assert!(matches!(
+        damaged.next_target::<Document, Document>().await,
+        Err(PoolWritableShapeError::Invalid("status"))
+    ));
+
+    lanes
+        .update_one(doc! {"_id": "agent"}, doc! {"$set": {"status": "retired"}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .native_writable_shape_targets(WarmPoolLane::Agent, "runtime-a")
+            .await,
+        Err(PoolWritableShapeError::Invalid("lane_release.status"))
+    ));
+    db.drop().await.unwrap();
+}

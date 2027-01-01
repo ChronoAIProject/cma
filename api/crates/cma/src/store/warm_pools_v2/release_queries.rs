@@ -6,7 +6,7 @@ use cma_pools::{
     claim_cleanup_policy::pool_write_matched,
     lane_default::retarget_request_valid,
     writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
-    WritablePoolShape,
+    PoolWritableShapeError, WritablePoolShape,
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
@@ -16,7 +16,7 @@ use layer3_adapter::agent_sandbox::{
 use mongodb::bson::{doc, Bson};
 
 use super::{
-    documents::{decode_lane_release, decode_target, signed_u64},
+    documents::{decode_lane_release, signed_u64},
     LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
 };
 
@@ -245,25 +245,20 @@ impl MongoWarmPoolV2Store {
         lane: WarmPoolLane,
         plan: &NativePoolConfiguration,
     ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
-        let lane_release = self
-            .get_lane_release_impl(lane)
-            .await?
-            .map(|doc| doc.release);
-        let selected_id = lane_release
-            .as_ref()
-            .and_then(|r| r.active_default_pool_id.as_deref());
-        let mut cursor = self
-            .targets
-            .find(doc! { "image": &plan.spec.image.uri })
+        let (selected_id, mut cursor) = self
+            .pools
+            .native_writable_shape_targets(lane, &plan.spec.image.uri)
             .await?;
         let fit = |spec: &NativePoolSpec, policy: &NativePoolPodPolicy| ShapeFit {
             generation: spec.generation,
             same_shape: spec.same_logical_shape(&plan.spec),
             same_policy: policy == &plan.pod_policy,
         };
-        let mut scan = WritableShapeScan::start(lane, selected_id);
-        while let Some(raw) = cursor.try_next().await? {
-            let row = decode_target(&raw)?;
+        let mut scan = WritableShapeScan::start(lane, selected_id.as_deref());
+        while let Some(row) = cursor
+            .next_target::<NativePoolConfiguration, NativePoolBinding>()
+            .await?
+        {
             scan = match scan.read(StoredShape {
                 configuration: row
                     .configuration
@@ -284,5 +279,15 @@ impl MongoWarmPoolV2Store {
             };
         }
         Ok(scan.finish())
+    }
+}
+
+impl From<PoolWritableShapeError> for WarmPoolV2StoreError {
+    // formal: blocked — Keep the typed driver error or original invalid field. | mongodb::error::Error and PoolWritableShapeError | Each Pools variant maps to the corresponding CMA variant. | warm_pools_v2::tests::selectable_pool_tests::an_active_cold_pool_serves_before_a_newer_one
+    fn from(error: PoolWritableShapeError) -> Self {
+        match error {
+            PoolWritableShapeError::Mongo(error) => Self::Mongo(error),
+            PoolWritableShapeError::Invalid(field) => Self::Invalid(field),
+        }
     }
 }

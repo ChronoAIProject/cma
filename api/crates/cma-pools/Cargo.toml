@@ -1460,6 +1460,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read the selected lane pointer and stream the typed targets for the requested image."
+items = [
+    "PoolsStore::native_writable_shape_targets", "NativeWritableShapeTargets",
+    "NativeWritableShapeTargets::next_target", "PoolWritableShapeError",
+    "PoolWritableShapeError::Mongo", "PoolWritableShapeError::Mongo::0",
+    "PoolWritableShapeError::Invalid", "PoolWritableShapeError::Invalid::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Drain a withdrawn lane candidate under the caller's snapshot transaction."
 items = [
     "drain_withdrawn_native_candidate", "PoolCandidateDrainError",

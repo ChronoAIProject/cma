@@ -345,7 +345,10 @@ async fn an_active_cold_pool_serves_before_a_newer_one() {
         if serves {
             assert_eq!(answer.unwrap(), live("cold-1", true));
         } else {
-            assert!(answer.is_err());
+            assert!(matches!(
+                answer,
+                Err(crate::store::warm_pools_v2::WarmPoolV2StoreError::Invalid("status"))
+            ));
         }
     }
     f.db.drop().await.unwrap();

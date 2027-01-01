@@ -31,6 +31,7 @@ pub(crate) mod selected_lane;
 pub(crate) mod selected_lane_policy;
 pub(crate) mod target_bson;
 pub(crate) mod target_bson_policy;
+pub(crate) mod writable_shape_queries;
 
 pub use claim_cleanup::PoolClaimDetachError;
 
