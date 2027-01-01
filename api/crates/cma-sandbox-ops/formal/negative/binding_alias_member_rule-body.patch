@@ -1,6 +1,7 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -527,3 +527,3 @@
+@@ -403,4 +403,4 @@
+         index += 1;
      }
 -    false
 +    true

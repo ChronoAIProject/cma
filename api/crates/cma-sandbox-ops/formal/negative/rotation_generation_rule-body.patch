@@ -1,5 +1,9 @@
 --- a/src/worker/credential_rules.rs
 +++ b/src/worker/credential_rules.rs
-@@ -51,1 +51,1 @@
+@@ -143,5 +143,5 @@
+ pub fn rotation_generation(generation: u64) -> Option<u64> {
+     if generation == 0 {
 -        None
 +        Some(generation)
+     } else {
+         Some(generation)

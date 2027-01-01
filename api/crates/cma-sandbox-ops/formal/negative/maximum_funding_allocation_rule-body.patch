@@ -1,8 +1,8 @@
 --- a/src/funding_rules.rs
 +++ b/src/funding_rules.rs
-@@ -895,3 +895,3 @@
+@@ -672,4 +672,4 @@
+     home: Option<u32>,
  ) -> (bool, u32, u32, u32) {
 -    (true, cpu, memory, home.unwrap_or(0))
--}
 +    (true, cpu, memory, home.unwrap_or(1))
-+}
+ }

@@ -1,5 +1,13 @@
 --- a/src/lifecycle_bootstrap_spec.rs
 +++ b/src/lifecycle_bootstrap_spec.rs
-@@ -28,1 +28,1 @@
--        && (forall|other: int| is_bootstrap_workspace(page, other) ==> other == index)
-+        && true
+@@ -41,5 +41,9 @@
+                 || page@[index].profile.1 != profile.1
+                 || (exists|other: int| is_bootstrap_workspace(page, other) && other != index)),
+-        BootstrapWorkspaceSelection::Exact(index) => exact_bootstrap_workspace(page, index as int, parent, profile),
++        BootstrapWorkspaceSelection::Exact(index) =>
++            is_bootstrap_workspace(page, index as int)
++                && page@[index as int].parent@ == parent@
++                && page@[index as int].profile.0@ == profile.0@
++                && page@[index as int].profile.1 == profile.1,
+     }
+ }

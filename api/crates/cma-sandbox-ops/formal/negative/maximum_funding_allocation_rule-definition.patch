@@ -1,10 +1,9 @@
 --- a/src/funding_rules_spec.rs
 +++ b/src/funding_rules_spec.rs
-@@ -360,4 +360,4 @@
+@@ -248,5 +248,5 @@
+ ) -> bool {
      result.0 && result.1 == cpu && result.2 == memory
 -    && match home { Some(size) => result.3 == size, None => result.3 == 0 }
--}
--}
 +    && match home { Some(size) => result.3 == size, None => result.3 <= 1 }
-+}
-+}
+ }
+ }

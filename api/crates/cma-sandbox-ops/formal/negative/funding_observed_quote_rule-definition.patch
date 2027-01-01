@@ -1,11 +1,9 @@
 --- a/src/funding_rules_spec.rs
 +++ b/src/funding_rules_spec.rs
-@@ -274,4 +274,6 @@
+@@ -294,4 +294,6 @@
      result == (request.owner@ == quoted.owner@ && request.sandbox@ == quoted.sandbox@
          && request.allocation == quoted.allocation && now < accept_before)
--}
--}
 +        || (request.owner@ == quoted.owner@ && request.sandbox@ == quoted.sandbox@
 +            && request.allocation.0 != quoted.allocation.0 && now < accept_before)
-+}
-+}
+ }
+ }

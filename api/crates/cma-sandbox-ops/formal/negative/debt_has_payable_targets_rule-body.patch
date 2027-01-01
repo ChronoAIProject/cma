@@ -3,6 +3,5 @@
 @@ -216,3 +216,3 @@
  pub fn debt_has_payable_targets(count: usize) -> bool {
 -    count != 0
--}
 +    count == 0
-+}
+ }

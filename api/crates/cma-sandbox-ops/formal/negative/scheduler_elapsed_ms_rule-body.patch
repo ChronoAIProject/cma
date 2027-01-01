@@ -1,8 +1,7 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -364,3 +364,3 @@
+@@ -1303,3 +1303,3 @@
  pub fn scheduler_elapsed_ms(milliseconds: u128) -> u64 {
 -    (milliseconds % (u64::MAX as u128 + 1)) as u64
--}
 +    if milliseconds > u64::MAX as u128 { u64::MAX } else { milliseconds as u64 }
-+}
+ }

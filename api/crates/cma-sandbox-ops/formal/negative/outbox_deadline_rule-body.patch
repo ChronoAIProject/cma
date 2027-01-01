@@ -1,5 +1,9 @@
 --- a/src/outbox_rules.rs
 +++ b/src/outbox_rules.rs
-@@ -12,1 +12,1 @@
+@@ -48,5 +48,5 @@
+     let sum = at_ms as i128 + duration as i128;
+     if sum > i64::MAX as i128 {
 -        i64::MAX
 +        i64::MAX - 1
+     } else {
+         sum as i64

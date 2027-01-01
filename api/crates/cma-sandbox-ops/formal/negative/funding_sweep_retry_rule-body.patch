@@ -1,8 +1,8 @@
 --- a/src/funding_rules.rs
 +++ b/src/funding_rules.rs
-@@ -793,3 +793,3 @@
+@@ -1099,4 +1099,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_sweep_retry_rule(now, result)))]
  pub fn funding_sweep_retry(now: u64) -> u64 {
 -    now.saturating_add(5)
--}
 +    now.saturating_add(6)
-+}
+ }
