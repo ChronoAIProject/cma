@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_resource_fences/rules_spec.rs
++++ b/src/agent_commands/queued_resource_fences/rules_spec.rs
+@@ -15,3 +15,3 @@
+         &&& first.prepared_update == agent_update
+-        &&& last.prepared_update.is_none()
++        &&& (agent_update.is_none() ==> last.prepared_update.is_none())
+     }

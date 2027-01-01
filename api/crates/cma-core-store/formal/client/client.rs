@@ -1015,3 +1015,4 @@ mod agent_worktree_recovery_client;
 mod lifecycle_agent_list_client;
 
 mod command_ledger_client;
+mod queued_resource_fences_client;

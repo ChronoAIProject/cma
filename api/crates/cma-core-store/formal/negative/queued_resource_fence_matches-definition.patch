@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_resource_fences/rules_spec.rs
++++ b/src/agent_commands/queued_resource_fences/rules_spec.rs
+@@ -19,3 +19,3 @@
+     pub open spec fn queued_resource_fence_matches(matched: u64, proceed: bool) -> bool {
+-        proceed <==> (0 < matched < 2)
++        proceed ==> (0 < matched < 2)
+     }

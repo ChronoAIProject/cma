@@ -1543,3 +1543,6 @@ mod stored_enum;
 
 #[path = "boundary/agent_log_encoding.rs"]
 mod agent_log_encoding;
+
+#[path = "boundary/queued_resource_fences.rs"]
+mod queued_resource_fences;

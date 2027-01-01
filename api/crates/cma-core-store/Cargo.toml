@@ -6308,3 +6308,29 @@ items = [
 check = "exports"
 text = "Confirm an exact recorded reconciliation park on the causal client."
 items = ["agent_commands::reconciliation_park::confirmation::CoreStore::confirmed_reconciliation_block"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply the queued cancellation and edit resource fences in order on the caller's session."
+items = [
+    "agent_commands::queued_resource_fences",
+    "agent_commands::queued_resource_fences::resources",
+    "agent_commands::queued_resource_fences::rules",
+    "agent_commands::queued_resource_fences::rules::FenceStep",
+    "agent_commands::queued_resource_fences::rules::FenceStep::prepared_update",
+    "agent_commands::queued_resource_fences::rules::FenceStep::resource",
+    "agent_commands::queued_resource_fences::rules::FenceStep::row",
+    "agent_commands::queued_resource_fences::rules::FenceStep::schema",
+    "agent_commands::queued_resource_fences::rules::Resource",
+    "agent_commands::queued_resource_fences::rules::Resource::created_at",
+    "agent_commands::queued_resource_fences::rules::Resource::id",
+    "agent_commands::queued_resource_fences::rules::Resource::revision",
+    "agent_commands::queued_resource_fences::rules::RowKind",
+    "agent_commands::queued_resource_fences::rules::RowKind::Agent",
+    "agent_commands::queued_resource_fences::rules::RowKind::Sandbox",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion::Either",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion::Exact",
+    "agent_commands::queued_resource_fences::rules::fence_plan",
+    "agent_commands::queued_resource_fences::rules::matched_resource",
+]

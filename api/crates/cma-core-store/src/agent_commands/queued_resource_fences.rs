@@ -10,6 +10,12 @@ use mongodb::{
 use super::ApplyError;
 use crate::DOCUMENT_SCHEMA_VERSION;
 
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{fence_plan, matched_resource, Resource, RowKind, SchemaVersion};
+
+// formal: core — Apply the Agent and Sandbox fences in order on the caller's session. | MongoDB BSON | Render each planned schema and reject an invalid revision, driver failure or non-single match at that step. | agent_commands::queued_resource_fences::rules::fence_plan
 pub async fn resources(
     agents: &Collection<Document>,
     sandboxes: &Collection<Document>,
@@ -21,41 +27,48 @@ pub async fn resources(
 ) -> Result<(), ApplyError> {
     // Both supported Agent envelopes were decoded in this same transaction.
     // The Sandbox retains its own format; adoption must not disable cancellation.
-    let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
-    for (collection, id, revision, created_at, version_filter, update) in [
-        (
-            agents,
-            agent.id.as_str(),
-            agent.revision,
-            &agent.created_at,
-            Bson::Document(doc! { "$in": [1_i64, 2_i64] }),
-            agent_update.unwrap_or_else(fence),
-        ),
-        (
-            sandboxes,
-            parent.id.as_str(),
-            parent.revision,
-            &parent.created_at,
-            Bson::Int64(DOCUMENT_SCHEMA_VERSION),
-            fence(),
-        ),
-    ] {
-        let revision =
-            signed(revision, "resource revision").map_err(|_| CommandLedgerError::Corrupt)?;
+    let steps = fence_plan(
+        Resource {
+            id: agent.id.as_str(),
+            revision: agent.revision,
+            created_at: &agent.created_at,
+        },
+        Resource {
+            id: parent.id.as_str(),
+            revision: parent.revision,
+            created_at: &parent.created_at,
+        },
+        agent_update,
+        DOCUMENT_SCHEMA_VERSION,
+    );
+    for step in steps {
+        let collection = match step.row {
+            RowKind::Agent => agents,
+            RowKind::Sandbox => sandboxes,
+        };
+        let version = match step.schema {
+            SchemaVersion::Either(versions) => Bson::Document(doc! { "$in": versions.to_vec() }),
+            SchemaVersion::Exact(version) => Bson::Int64(version),
+        };
+        let update = step
+            .prepared_update
+            .unwrap_or_else(|| doc! { "$inc": { "agent_command_admission_fence": 1_i64 } });
+        let revision = signed(step.resource.revision, "resource revision")
+            .map_err(|_| CommandLedgerError::Corrupt)?;
         let filter = render_filter(
             collection,
             doc! {
-                "_id": id,
-                "document_schema_version": version_filter,
+                "_id": step.resource.id,
+                "document_schema_version": version,
                 "revision": revision,
-                "record.created_at": created_at,
+                "record.created_at": step.resource.created_at,
             },
         );
         let changed = collection
             .update_one(filter, update)
             .session(&mut *session)
             .await?;
-        if changed.matched_count != 1 {
+        if !matched_resource(changed.matched_count) {
             return Err(CommandLedgerError::Conflict.into());
         }
     }
