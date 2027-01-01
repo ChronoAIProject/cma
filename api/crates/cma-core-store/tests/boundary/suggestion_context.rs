@@ -19,7 +19,7 @@ use layer2_core::{
     AgentId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Document, Timestamp},
     ClientSession,
 };
 
@@ -253,6 +253,10 @@ async fn a_current_suggestion_reads_its_whole_lineage() {
     let (current, commands) = is_current(&segmented, &work, with(vec![none()]), false).await;
     assert!(current);
     assert_eq!(targets(&commands), read);
+    for command in &commands {
+        let concern = command.get_document("readConcern").unwrap();
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
+    }
     let filter = |index: usize| commands[index].get_document("filter").unwrap();
     assert_eq!(filter(0), &doc! {"_id": "agt_fixture"});
     assert_eq!(filter(1), &doc! {"_id": "sbx_lifecycle"});
@@ -479,12 +483,34 @@ async fn plain_rows_are_read_only_for_a_log_without_segments() {
     }
 }
 
-/// Every command reads from the same snapshot.
+const SNAPSHOT_TIME: Timestamp = Timestamp {
+    time: 47,
+    increment: 2,
+};
+
+fn first_snapshot_reply(mut response: Document) -> Document {
+    response
+        .get_document_mut("cursor")
+        .unwrap()
+        .insert("atClusterTime", SNAPSHOT_TIME);
+    response
+}
+
+/// Every command uses the initial session and the snapshot time selected by the server.
 fn one_snapshot(commands: &[Document]) {
-    for command in commands {
-        assert_eq!(command.get("lsid"), commands[0].get("lsid"));
+    let session = commands[0].get_document("lsid").unwrap();
+    for (index, command) in commands.iter().enumerate() {
+        assert_eq!(command.get_document("lsid").unwrap(), session);
         let concern = command.get_document("readConcern").unwrap();
         assert_eq!(concern.get_str("level").unwrap(), "snapshot");
+        if index == 0 {
+            assert!(!concern.contains_key("atClusterTime"));
+        } else {
+            assert_eq!(
+                concern.get_timestamp("atClusterTime").unwrap(),
+                SNAPSHOT_TIME
+            );
+        }
     }
 }
 
@@ -494,7 +520,8 @@ async fn a_reader_sees_one_snapshot() {
     let work = work_from_turn(&agent, &sandbox, &rows).unwrap();
     let source = source(Ok(Some(vec![])));
     let stored = || batch("agent_suggestions", [document(&work).unwrap()]);
-    let read = async |replies: Vec<Document>| {
+    let read = async |mut replies: Vec<Document>| {
+        replies[0] = first_snapshot_reply(std::mem::take(&mut replies[0]));
         let peer = Peer::start(replies).await;
         let store = CoreStore::new(peer.client.database("peer"));
         let reading = store.read_suggestion(&source, &work.owner, &work.agent_id, &work.scope);
@@ -505,6 +532,7 @@ async fn a_reader_sees_one_snapshot() {
     assert_eq!(missing.status, SuggestionStatus::Unavailable);
     assert!(missing.set.is_none() && missing.observation.is_none());
     assert_eq!(targets(&commands), ["agent_suggestions"]);
+    one_snapshot(&commands);
 
     let (current, commands) = read(vec![
         stored(),
@@ -522,6 +550,7 @@ async fn a_reader_sees_one_snapshot() {
     assert_eq!(past, work.reading(false));
     assert_ne!(past, current);
     assert_eq!(targets(&commands), all[..2]);
+    one_snapshot(&commands);
 }
 
 #[tokio::test]
@@ -533,7 +562,7 @@ async fn only_a_ready_result_names_its_sandbox() {
     let claim = work_from_turn(&agent, &sandbox, &rows).unwrap();
     let source = source(Ok(Some(vec![])));
     let peer = Peer::start(vec![
-        found("agents", "agent"),
+        first_snapshot_reply(found("agents", "agent")),
         found("sandboxes", "sandbox"),
         batch("agent_commands", []),
     ])
