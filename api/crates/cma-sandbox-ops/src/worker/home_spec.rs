@@ -106,4 +106,39 @@ pub open spec fn cold_home_release_guard_rule<'a, Source, Release>(
         _ => selected is None,
     }
 }
+
+pub open spec fn cold_home_machine_lane_rule(machine: Option<&str>, image: &str, machine_lane: bool) -> bool {
+    &&& (machine is None ==> !machine_lane)
+    &&& (machine matches Some(released) ==> (machine_lane <==> released@ == image@))
+}
+
+pub open spec fn cold_home_next_rule<'a, Scope>(
+    home: Option<ColdHomePreparation<'a, Scope>>, next: ColdHomeNext<'a, Scope>,
+) -> bool {
+    match home {
+        Some(home) if !home.has_pool && !home.has_receipt && !home.released =>
+            match home.scope {
+                Some(original) => next == ColdHomeNext::PrepareOriginal(original),
+                None => next is MissingScope,
+            },
+        _ => next is Advance,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn cold_home_recheck_lease_rule<'a, 'home, Home, Lease, Equal: FnOnce(&'home Home, &'home Home) -> bool>(
+    has_runtime: bool, observed: &'home Home, expected: &'home Home, lease: Option<&'a Lease>,
+    equal: Equal, selected: Result<&'a Lease, ColdHomeWriteRefusal>,
+) -> bool {
+    let admitted = match lease {
+        Some(lease) => Ok(lease),
+        None => Err(ColdHomeWriteRefusal::CustodyLost),
+    };
+    if has_runtime {
+        selected == Err(ColdHomeWriteRefusal::Retry)
+    } else {
+        (selected == admitted && equal.ensures((observed, expected), true))
+            || (selected == Err(ColdHomeWriteRefusal::Retry) && equal.ensures((observed, expected), false))
+    }
+}
 }

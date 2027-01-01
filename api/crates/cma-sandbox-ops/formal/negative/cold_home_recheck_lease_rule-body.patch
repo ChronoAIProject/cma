@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -344,3 +344,3 @@
+ {
+-    if has_runtime || !equal(observed, expected) {
++    if has_runtime || equal(observed, expected) {
+         return Err(ColdHomeWriteRefusal::Retry);

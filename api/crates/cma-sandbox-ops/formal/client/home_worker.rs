@@ -2,6 +2,57 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_machine_lane_rule(machine: Option<&str>, image: &str) {
+    proof { reveal_strlit("machine"); reveal_strlit("machine-other"); }
+    let matched = cold_home_machine_lane(Some("machine"), "machine");
+    let foreign = cold_home_machine_lane(Some("machine"), "machine-other");
+    let unconfigured = cold_home_machine_lane(None, "machine");
+    assert(matched && !foreign && !unconfigured); // checks cold_home_machine_lane_rule with check_cold_home_machine_lane_rule in home_worker::cold_home_routes_exact_machine_image
+    let selected = cold_home_machine_lane(machine, image);
+    assert(selected <==> (machine matches Some(released) && released@ == image@));
+}
+
+pub fn check_cold_home_next_rule(
+    home: Option<ColdHomePreparation<'_, u64>>,
+) {
+    let original = 73u64;
+    let prepare = cold_home_next(Some(ColdHomePreparation {
+        has_pool: false, has_receipt: false, released: false, scope: Some(&original),
+    }));
+    let missing = cold_home_next(Some(ColdHomePreparation {
+        has_pool: false, has_receipt: false, released: false, scope: None::<&u64>,
+    }));
+    let released = cold_home_next(Some(ColdHomePreparation {
+        has_pool: false, has_receipt: false, released: true, scope: Some(&original),
+    }));
+    assert(prepare == ColdHomeNext::PrepareOriginal(&original) && missing is MissingScope && released is Advance); // checks cold_home_next_rule with check_cold_home_next_rule in home_worker::cold_home_preparation_keeps_original_scope
+    let ghost input = home;
+    let selected = cold_home_next(home);
+    assert(selected is Advance <==> input is None || (input matches Some(home)
+        && (home.has_pool || home.has_receipt || home.released)));
+    assert(selected matches ColdHomeNext::PrepareOriginal(scope)
+        ==> (input matches Some(home) && home.scope == Some(scope)));
+}
+
+pub fn check_cold_home_recheck_lease_rule<'a, 'home, Lease, Home, Equal: FnOnce(&'home Home, &'home Home) -> bool>(
+    has_runtime: bool, observed: &'home Home, expected: &'home Home, lease: Option<&'a Lease>, equal: Equal,
+)
+    requires !has_runtime ==> equal.requires((observed, expected)),
+{
+    let selected = cold_home_recheck_lease(has_runtime, observed, expected, lease, equal);
+    let ghost valid =
+        if has_runtime {
+            selected == Err(ColdHomeWriteRefusal::Retry)
+        } else {
+            match selected {
+                Ok(original) => lease == Some(original) && equal.ensures((observed, expected), true),
+                Err(ColdHomeWriteRefusal::CustodyLost) => lease.is_none() && equal.ensures((observed, expected), true),
+                Err(ColdHomeWriteRefusal::Retry) => equal.ensures((observed, expected), false),
+            }
+        };
+    assert(valid); // checks cold_home_recheck_lease_rule with check_cold_home_recheck_lease_rule in home_worker::cold_home_recheck_uses_exact_typed_preimage
+}
+
 pub fn check_cold_home_execution_rule(current: Option<&u64>, has_home: bool, configured: u64) {
     let keep = cold_home_execution(Some(&7u64), true, 91u64);
     let defer = cold_home_execution(None, false, 91u64);

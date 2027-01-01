@@ -287,3 +287,66 @@ pub fn cold_home_release_guard<'a, Source, Release>(
         _ => None,
     }
 }
+
+// Rule — Select the Machine lane only for the exact released machine image.
+#[cfg_attr(verus_keep_ghost, verus_spec(machine_lane => ensures cold_home_machine_lane_rule(machine, image, machine_lane)))]
+pub fn cold_home_machine_lane(machine: Option<&str>, image: &str) -> bool {
+    match machine {
+        Some(released) => released == image,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ColdHomePreparation<'a, Scope> {
+    pub has_pool: bool,
+    pub has_receipt: bool,
+    pub released: bool,
+    pub scope: Option<&'a Scope>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeNext<'a, Scope> {
+    Advance,
+    PrepareOriginal(&'a Scope),
+    MissingScope,
+}
+
+// Rule — Prepare the exact original scope only for a persisted, unprepared and unreleased Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures cold_home_next_rule(home, next)))]
+pub fn cold_home_next<Scope>(home: Option<ColdHomePreparation<'_, Scope>>) -> ColdHomeNext<'_, Scope> {
+    match home {
+        Some(home) if !home.has_pool && !home.has_receipt && !home.released => {
+            match home.scope {
+                Some(scope) => ColdHomeNext::PrepareOriginal(scope),
+                None => ColdHomeNext::MissingScope,
+            }
+        }
+        _ => ColdHomeNext::Advance,
+    }
+}
+
+// Rule — Retry on an existing runtime or different typed Home, and use only the readback's own lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    requires !has_runtime ==> equal.requires((observed, expected)),
+    ensures cold_home_recheck_lease_rule(has_runtime, observed, expected, lease, equal, selected),
+))]
+pub fn cold_home_recheck_lease<'a, 'home, Home, Lease, Equal>(
+    has_runtime: bool,
+    observed: &'home Home,
+    expected: &'home Home,
+    lease: Option<&'a Lease>,
+    equal: Equal,
+) -> Result<&'a Lease, ColdHomeWriteRefusal>
+where
+    Equal: FnOnce(&'home Home, &'home Home) -> bool,
+{
+    if has_runtime || !equal(observed, expected) {
+        return Err(ColdHomeWriteRefusal::Retry);
+    }
+    match lease {
+        Some(lease) => Ok(lease),
+        None => Err(ColdHomeWriteRefusal::CustodyLost),
+    }
+}

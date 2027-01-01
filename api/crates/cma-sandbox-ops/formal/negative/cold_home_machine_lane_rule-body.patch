@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -294,3 +294,3 @@
+     match machine {
+-        Some(released) => released == image,
++        Some(released) => released != image,
+         None => false,

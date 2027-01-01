@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -111,3 +111,3 @@
+     &&& (machine is None ==> !machine_lane)
+-    &&& (machine matches Some(released) ==> (machine_lane <==> released@ == image@))
++    &&& (machine matches Some(released) ==> (machine_lane ==> released@ == image@))
+ }

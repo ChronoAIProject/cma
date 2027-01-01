@@ -1,11 +1,12 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
 use cma_sandbox_ops::worker::home::{
-    cold_home_entry, cold_home_execution, cold_home_publish_result, cold_home_recheck_budget,
+    cold_home_entry, cold_home_execution, cold_home_machine_lane, cold_home_next,
+    cold_home_publish_result, cold_home_recheck_budget, cold_home_recheck_lease,
     cold_home_recover_pool, cold_home_release_guard, cold_home_warm_pool,
     confirm_cold_home_dispatch, retain_home_observation, select_cold_home_journal,
-    write_cold_home_progress, ColdHomeExecution, ColdHomeReleaseStage, ColdHomeWrite,
-    ColdHomeWriteRefusal,
+    write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePreparation,
+    ColdHomeReleaseStage, ColdHomeWrite, ColdHomeWriteRefusal,
 };
 use std::time::{Duration, SystemTime};
 
@@ -237,12 +238,11 @@ impl SandboxWorker {
                         .runtime_image
                         .clone()
                         .ok_or(PhaseBError::Fatal)?;
-                    let lane = if request
+                    let machine = request
                         .released
                         .as_ref()
-                        .and_then(|released| released.machine.as_deref())
-                        .is_some_and(|machine_img| machine_img == image)
-                    {
+                        .and_then(|released| released.machine.as_deref());
+                    let lane = if cold_home_machine_lane(machine, &image) {
                         layer2_core::warm_pool::WarmPoolLane::Machine
                     } else {
                         layer2_core::warm_pool::WarmPoolLane::Agent
@@ -348,21 +348,28 @@ impl SandboxWorker {
             }
         }
         while !home_bound {
-            if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
-                home.native_pool.is_none() && home.receipt.is_none() && !home.released
-            }) {
-                // Rollback must be able to find the exact allocation even if prepare's
-                // reply never reaches a worker. Recheck the persisted route on takeover.
-                let scope = home.request.scope.as_ref().ok_or(PhaseBError::Fatal)?;
-                if !adapter
-                    .home_volumes()
-                    .is_some_and(|storage| storage.accepts_scope(scope))
-                {
-                    return Err(PhaseBError::Fatal);
+            let home = parent.lifecycle.home.as_deref().map(|home| ColdHomePreparation {
+                has_pool: home.native_pool.is_some(),
+                has_receipt: home.receipt.is_some(),
+                released: home.released,
+                scope: home.request.scope.as_ref(),
+            });
+            match cold_home_next(home) {
+                ColdHomeNext::PrepareOriginal(scope) => {
+                    // Rollback must be able to find the exact allocation even if prepare's
+                    // reply never reaches a worker. Recheck the persisted route on takeover.
+                    if !adapter
+                        .home_volumes()
+                        .is_some_and(|storage| storage.accepts_scope(scope))
+                    {
+                        return Err(PhaseBError::Fatal);
+                    }
+                    self.prepare_original_home(store, ctx, &mut parent, started)
+                        .await?;
+                    break;
                 }
-                self.prepare_original_home(store, ctx, &mut parent, started)
-                    .await?;
-                break;
+                ColdHomeNext::MissingScope => return Err(PhaseBError::Fatal),
+                ColdHomeNext::Advance => {}
             }
             let recheck_deadline = if self.initial_home_recheck_enabled(&parent, ctx.attempt) {
                 cold_home_recheck_deadline(store, ctx, &parent).await?
@@ -514,10 +521,14 @@ async fn cold_home_recheck_deadline(
         .await
         .map_err(|_| retry(ctx))?
         .ok_or(PhaseBError::CustodyLost)?;
-    if current.runtime.is_some() || current.lifecycle.home != parent.lifecycle.home {
-        return Err(retry(ctx));
-    }
-    let lease = current.operation_lease().ok_or(PhaseBError::CustodyLost)?;
+    let lease = cold_home_recheck_lease(
+        current.runtime.is_some(),
+        &current.lifecycle.home,
+        &parent.lifecycle.home,
+        current.operation_lease(),
+        PartialEq::eq,
+    )
+    .map_err(|refusal| cold_home_refusal(ctx, refusal))?;
     Ok(cold_home_recheck_budget(lease.lease_until_ms, lease.deadline_at_ms, now_ms)
         .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
 }

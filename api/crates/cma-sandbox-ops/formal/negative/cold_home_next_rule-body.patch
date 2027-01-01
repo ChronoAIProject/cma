@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -319,3 +319,3 @@
+     match home {
+-        Some(home) if !home.has_pool && !home.has_receipt && !home.released => {
++        Some(home) if !home.has_pool && !home.has_receipt => {
+             match home.scope {

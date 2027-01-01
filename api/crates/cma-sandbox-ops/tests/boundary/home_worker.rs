@@ -455,3 +455,76 @@ fn cold_home_release_keeps_the_original_source_and_value() {
         }
     }
 }
+
+#[test]
+fn cold_home_routes_exact_machine_image() {
+    use cma_sandbox_ops::worker::home::cold_home_machine_lane;
+
+    assert!(cold_home_machine_lane(Some("machine"), "machine"));
+    assert!(!cold_home_machine_lane(Some("machine"), "machine-other"));
+    assert!(!cold_home_machine_lane(Some("machine"), "Machine"));
+    assert!(!cold_home_machine_lane(None, "machine"));
+}
+
+#[test]
+fn cold_home_preparation_keeps_original_scope() {
+    use cma_sandbox_ops::worker::home::{
+        cold_home_next, ColdHomeNext, ColdHomePreparation,
+    };
+
+    let original = String::from("original scope");
+    assert_eq!(cold_home_next::<String>(None), ColdHomeNext::Advance);
+    for has_pool in [false, true] {
+        for has_receipt in [false, true] {
+            for released in [false, true] {
+                for scope in [None, Some(&original)] {
+                    let next = cold_home_next(Some(ColdHomePreparation {
+                        has_pool,
+                        has_receipt,
+                        released,
+                        scope,
+                    }));
+                    if has_pool || has_receipt || released {
+                        assert_eq!(next, ColdHomeNext::Advance);
+                    } else if let ColdHomeNext::PrepareOriginal(scope) = next {
+                        assert!(std::ptr::eq(scope, &original));
+                        assert_eq!(*scope, original);
+                    } else {
+                        assert!(scope.is_none());
+                        assert_eq!(next, ColdHomeNext::MissingScope);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cold_home_recheck_uses_exact_typed_preimage() {
+    use cma_sandbox_ops::worker::home::{cold_home_recheck_lease, ColdHomeWriteRefusal};
+
+    let expected = Some(Box::new(("same volume", "current storage generation")));
+    let equal = Some(Box::new(("same volume", "current storage generation")));
+    let replaced = Some(Box::new(("same volume", "foreign storage generation")));
+    let lease = String::from("readback lease");
+    let accepted = cold_home_recheck_lease(false, &equal, &expected, Some(&lease), PartialEq::eq);
+    assert!(std::ptr::eq(accepted.unwrap(), &lease));
+    assert_eq!(
+        cold_home_recheck_lease(false, &replaced, &expected, Some(&lease), PartialEq::eq),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+    assert_eq!(
+        cold_home_recheck_lease(false, &replaced, &expected, None::<&String>, PartialEq::eq),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+    assert_eq!(
+        cold_home_recheck_lease(false, &equal, &expected, None::<&String>, PartialEq::eq),
+        Err(ColdHomeWriteRefusal::CustodyLost)
+    );
+    assert_eq!(
+        cold_home_recheck_lease(true, &equal, &expected, Some(&lease), |_, _| {
+            panic!("a bound runtime must skip the Home comparison");
+        }),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+}

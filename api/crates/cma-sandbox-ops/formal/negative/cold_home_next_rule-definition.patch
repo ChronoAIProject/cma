@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -120,3 +120,3 @@
+             match home.scope {
+-                Some(original) => next == ColdHomeNext::PrepareOriginal(original),
++                Some(original) => next is PrepareOriginal,
+                 None => next is MissingScope,
