@@ -28,4 +28,12 @@ pub fn check_historical_policy_order() {
     let ordered = historical_policy_order();
     assert(ordered[0] is None && ordered[1] == Some("false") && ordered[2] == Some("true")); // checks historical_policy_order_rule with check_historical_policy_order in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
 }
+
+pub fn check_retained_journal_home() {
+    let no_policy = retained_journal_home_allowed(None, None);
+    let legacy = retained_journal_home_allowed(Some(false), Some((JournalHomeMode::LegacySnapshot, true)));
+    let native = retained_journal_home_allowed(Some(false), Some((JournalHomeMode::NativeVctFullHomeV2, true)));
+    let unowned = retained_journal_home_allowed(Some(true), Some((JournalHomeMode::NativeVctEmptyV1, false)));
+    assert(no_policy && !legacy && native && !unowned); // checks retained_journal_home_rule with check_retained_journal_home in retained_deployment_policy::retained_journal_flag_requires_original_native_home
+}
 }

@@ -42,4 +42,8 @@ pub open spec fn historical_policy_order_rule(result: [Option<&'static str>; 3])
     &&& result@[1] is Some && result@[1]->0@ == "false"@
     &&& result@[2] is Some && result@[2]->0@ == "true"@
 }
+
+pub open spec fn retained_journal_home_rule(policy: Option<bool>, home: Option<(JournalHomeMode, bool)>, allowed: bool) -> bool {
+    allowed <==> policy is None || (home is Some && home->0.0 != JournalHomeMode::LegacySnapshot && home->0.1)
+}
 }

@@ -72,3 +72,23 @@ pub fn released_image_to_apply<'a>(recorded: Option<&str>, released: Option<&'a 
 pub fn historical_policy_order() -> [Option<&'static str>; 3] {
     [None, Some("false"), Some("true")]
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalHomeMode {
+    LegacySnapshot,
+    NativeVctEmptyV1,
+    NativeVctFullHomeV2,
+}
+
+/// Only a retained request with original native Home authority may mention the old journal flag.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_journal_home_rule(policy, home, allowed)))]
+pub fn retained_journal_home_allowed(policy: Option<bool>, home: Option<(JournalHomeMode, bool)>) -> bool {
+    if policy.is_none() {
+        return true;
+    }
+    match home {
+        Some((JournalHomeMode::NativeVctEmptyV1 | JournalHomeMode::NativeVctFullHomeV2, authority)) => authority,
+        _ => false,
+    }
+}

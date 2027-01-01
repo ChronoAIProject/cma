@@ -15,3 +15,16 @@ fn retained_route_and_upgrade_keep_exact_observations() {
     assert_eq!(released_image_to_apply(Some("recorded"), Some("release")), None);
     assert_eq!(historical_policy_order(), [None, Some("false"), Some("true")]);
 }
+
+#[test]
+fn retained_journal_flag_requires_original_native_home() {
+    assert!(retained_journal_home_allowed(None, None));
+    for policy in [Some(false), Some(true)] {
+        assert!(!retained_journal_home_allowed(policy, None));
+        assert!(!retained_journal_home_allowed(policy, Some((JournalHomeMode::LegacySnapshot, true))));
+        for mode in [JournalHomeMode::NativeVctEmptyV1, JournalHomeMode::NativeVctFullHomeV2] {
+            assert!(!retained_journal_home_allowed(policy, Some((mode, false))));
+            assert!(retained_journal_home_allowed(policy, Some((mode, true))));
+        }
+    }
+}

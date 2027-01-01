@@ -201,15 +201,22 @@ impl RetainedStartupPolicyRequest for ProviderSandboxRequest {
     }
 }
 
+// formal: core — Check the original retained journal flag against the actual Home mode and native authority before removing the old setting. | hosted::retained_deployment_policy::retained_journal_home_allowed
 pub(super) fn apply_retained_journal_policy(
     spec: &crate::SandboxSpec,
     env: &mut std::collections::BTreeMap<String, String>,
 ) -> crate::Result<()> {
-    if spec.retained_journal_recovery.is_some()
-        && spec.home_volume.as_ref().is_none_or(|home| {
-            !home.request.policy.is_native_vct() || home.receipt.native_authority.is_none()
-        })
-    {
+    use cma_sandbox_adapter::retained_deployment_policy::{retained_journal_home_allowed, JournalHomeMode};
+    use cma_runtime_wire::home_volume::HomeVolumeMode;
+    let home = spec.retained_journal_recovery.and_then(|_| spec.home_volume.as_ref()).map(|home| {
+        let mode = match home.request.policy.mode {
+            HomeVolumeMode::LegacySnapshot => JournalHomeMode::LegacySnapshot,
+            HomeVolumeMode::NativeVctEmptyV1 => JournalHomeMode::NativeVctEmptyV1,
+            HomeVolumeMode::NativeVctFullHomeV2 => JournalHomeMode::NativeVctFullHomeV2,
+        };
+        (mode, home.receipt.native_authority.is_some())
+    });
+    if !retained_journal_home_allowed(spec.retained_journal_recovery, home) {
         return Err(AdapterError::Rejected(
             "retained startup policy requires an original home attachment".into(),
         ));

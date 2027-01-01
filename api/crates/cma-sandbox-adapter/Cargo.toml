@@ -1328,6 +1328,11 @@ items = [
     "retained_deployment_policy::retained_upgrade_ready",
     "retained_deployment_policy::released_image_to_apply",
     "retained_deployment_policy::historical_policy_order",
+    "retained_deployment_policy::retained_journal_home_allowed",
+    "retained_deployment_policy::JournalHomeMode",
+    "retained_deployment_policy::JournalHomeMode::LegacySnapshot",
+    "retained_deployment_policy::JournalHomeMode::NativeVctEmptyV1",
+    "retained_deployment_policy::JournalHomeMode::NativeVctFullHomeV2",
 ]
 
 [[package.metadata.cma.does]]
