@@ -49,6 +49,7 @@ pub mod release_step;
 pub mod released_runtime;
 mod released_snapshot;
 mod runtime_image;
+pub mod runtime_activity_collection_policy;
 pub mod runtime_pointer;
 pub mod runtime_pointer_source;
 pub mod selection;

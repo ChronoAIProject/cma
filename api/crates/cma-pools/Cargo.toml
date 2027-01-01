@@ -1769,6 +1769,21 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check the complete writable runtime activity collection inventory and its unique identities."
+items = [
+    "runtime_activity_collection_policy",
+    "runtime_activity_collection_policy::ObservedCollectionIdentity",
+    "runtime_activity_collection_policy::ObservedCollectionIdentity::name",
+    "runtime_activity_collection_policy::ObservedCollectionIdentity::kind",
+    "runtime_activity_collection_policy::ObservedCollectionIdentity::read_only",
+    "runtime_activity_collection_policy::ObservedCollectionIdentity::uuid",
+    "runtime_activity_collection_policy::contains_runtime_activity_collection",
+    "runtime_activity_collection_policy::other_runtime_activity_collections_are_distinct",
+    "runtime_activity_collection_policy::valid_runtime_activity_collection_inventory",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Fence an observed runtime activity row in the caller's admission transaction."
 items = [
     "fence_runtime_activity", "RuntimeActivityFenceError", "RuntimeActivityFenceError::Invalid",

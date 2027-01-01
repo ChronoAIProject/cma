@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_collection_policy_spec.rs
++++ b/src/runtime_activity_collection_policy_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    distinct <==> (index < rows.len() && distinct_collection_prefix(rows@, index as int))
++    (index < rows.len() && distinct_collection_prefix(rows@, index as int)) ==> distinct
+ }

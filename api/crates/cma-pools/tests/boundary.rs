@@ -54,6 +54,8 @@ mod op_lease;
 mod prepared_ready_health;
 #[path = "cases/released_runtime.rs"]
 mod released_runtime;
+#[path = "cases/runtime_activity_identity.rs"]
+mod runtime_activity_identity;
 #[path = "cases/runtime_activity_projection.rs"]
 mod runtime_activity_projection;
 #[path = "cases/selected_lane.rs"]

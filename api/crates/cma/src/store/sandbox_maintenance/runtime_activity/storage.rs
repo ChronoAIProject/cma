@@ -1,5 +1,9 @@
 //! Bind every observed collection generation; a server process alone is not a DB incarnation.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+
+use cma_pools::runtime_activity_collection_policy::{
+    valid_runtime_activity_collection_inventory, ObservedCollectionIdentity,
+};
 
 use mongodb::bson::{spec::BinarySubtype, Binary};
 use serde::Deserialize;
@@ -77,26 +81,49 @@ pub(super) async fn incarnation(store: &MongoSandboxStore) -> Result<String, App
     .map_err(|_| invalid())
 }
 
-fn identities(rows: Vec<CollectionIdentity>) -> Result<BTreeMap<String, Vec<u8>>, ApplyError> {
-    if rows.len() != COLLECTIONS.len() {
+struct CheckedCollectionIdentity {
+    name: String,
+    kind: String,
+    read_only: bool,
+    uuid: [u8; 16],
+}
+
+// formal: blocked — Decode the exact UUID subtype and width from MongoDB metadata. | BSON binary subtype and byte conversion | A missing, non-UUID or non-16-byte identity returns the original invalid source error. | store::sandbox_maintenance::runtime_activity::storage::tests::missing_duplicate_unknown_or_unsupported_collection_identity_refuses
+fn checked_identity(row: CollectionIdentity) -> Result<CheckedCollectionIdentity, ApplyError> {
+    let uuid = row.info.uuid.ok_or_else(invalid)?;
+    if uuid.subtype != BinarySubtype::Uuid {
         return Err(invalid());
     }
-    let mut inventory = BTreeMap::new();
-    let mut uuids = BTreeSet::new();
-    for row in rows {
-        let uuid = row.info.uuid.ok_or_else(invalid)?;
-        if !COLLECTIONS.contains(&row.name.as_str())
-            || row.kind != "collection"
-            || row.info.read_only
-            || uuid.subtype != BinarySubtype::Uuid
-            || uuid.bytes.len() != 16
-            || !uuids.insert(uuid.bytes.clone())
-            || inventory.insert(row.name, uuid.bytes).is_some()
-        {
-            return Err(invalid());
-        }
+    Ok(CheckedCollectionIdentity {
+        name: row.name,
+        kind: row.kind,
+        read_only: row.info.read_only,
+        uuid: uuid.bytes.try_into().map_err(|_| invalid())?,
+    })
+}
+
+// formal: blocked — Render the complete validated collection set in sorted key order. | BSON conversion and BTreeMap | valid_runtime_activity_collection_inventory checks all actual rows. The retained map uses the same UUID bytes supplied to that rule. | store::sandbox_maintenance::runtime_activity::storage::tests::complete_uuid_inventory_is_order_independent_and_generation_sensitive
+fn identities(rows: Vec<CollectionIdentity>) -> Result<BTreeMap<String, Vec<u8>>, ApplyError> {
+    let checked = rows
+        .into_iter()
+        .map(checked_identity)
+        .collect::<Result<Vec<_>, _>>()?;
+    let observed = checked
+        .iter()
+        .map(|row| ObservedCollectionIdentity {
+            name: &row.name,
+            kind: &row.kind,
+            read_only: row.read_only,
+            uuid: u128::from_be_bytes(row.uuid),
+        })
+        .collect::<Vec<_>>();
+    if !valid_runtime_activity_collection_inventory(&COLLECTIONS, &observed) {
+        return Err(invalid());
     }
-    Ok(inventory)
+    Ok(checked
+        .into_iter()
+        .map(|row| (row.name, row.uuid.into()))
+        .collect())
 }
 
 #[cfg(test)]

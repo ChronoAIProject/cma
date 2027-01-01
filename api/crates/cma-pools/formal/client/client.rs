@@ -129,6 +129,11 @@ use cma_pools::canary_grant::{
 use cma_pools::startup_policy::{initial_sync_outcome, lane_seed_outcome, InitialSync};
 use cma_pools::ready_probe_policy::{should_retry_ready_probe, ReadyProbeErrorKind, ReadyProbeStage};
 
+use cma_pools::runtime_activity_collection_policy::{
+    contains_runtime_activity_collection, other_runtime_activity_collections_are_distinct,
+    valid_runtime_activity_collection_inventory, ObservedCollectionIdentity,
+};
+
 verus! {
 
 pub fn check_ready_probe_retry(stage: ReadyProbeStage, error: ReadyProbeErrorKind) {
@@ -2997,5 +3002,48 @@ pub fn check_retarget_keeps_operator(chosen: u32, other: u32)
     let changed = retarget_keeps_operator(Some(chosen), other);
     assert(free && same && !changed); // checks retarget_keeps_operator_rule as retarget-keeps-operator with check_retarget_keeps_operator in lane_default::the_size_of_an_operator_stays
 }
+
+pub fn check_runtime_activity_collection_contains(expected: &[&str], name: &str) {
+    let listed = contains_runtime_activity_collection(&["sandboxes", "agents"], "agents");
+    let absent = contains_runtime_activity_collection(&["sandboxes", "agents"], "sessions");
+    proof! { reveal_strlit("sandboxes"); reveal_strlit("agents"); reveal_strlit("sessions"); }
+    assert(listed && !absent); // checks runtime_activity_collection_contains_rule as runtime-activity-collection-contains with check_runtime_activity_collection_contains in runtime_activity_identity::runtime_activity_collection_inventory_matches_the_entire_set
+    if expected.len() > 0 {
+        let first = contains_runtime_activity_collection(expected, expected[0]);
+        assert(first);
+    }
+    let empty = contains_runtime_activity_collection(&[], name);
+    assert(!empty);
+}
+
+pub fn check_runtime_activity_collection_distinct() {
+    let sandbox = ObservedCollectionIdentity { name: "sandboxes", kind: "collection", read_only: false, uuid: 10 };
+    let agent = ObservedCollectionIdentity { name: "agents", kind: "collection", read_only: false, uuid: 11 };
+    let duplicate_uuid = ObservedCollectionIdentity { name: "sessions", kind: "collection", read_only: false, uuid: 10 };
+    let duplicate_name = ObservedCollectionIdentity { name: "sandboxes", kind: "collection", read_only: false, uuid: 12 };
+    let distinct = other_runtime_activity_collections_are_distinct(&[sandbox, agent], 1);
+    let reused_uuid = other_runtime_activity_collections_are_distinct(&[sandbox, agent, duplicate_uuid], 2);
+    let reused_name = other_runtime_activity_collections_are_distinct(&[sandbox, agent, duplicate_name], 2);
+    let first = other_runtime_activity_collections_are_distinct(&[sandbox], 0);
+    let invalid_index = other_runtime_activity_collections_are_distinct(&[sandbox], 1);
+    proof! { reveal_strlit("sandboxes"); reveal_strlit("agents"); reveal_strlit("sessions"); }
+    assert(distinct && first && !invalid_index && !reused_uuid && !reused_name); // checks runtime_activity_collection_distinct_rule as runtime-activity-collection-distinct with check_runtime_activity_collection_distinct in runtime_activity_identity::runtime_activity_collection_inventory_matches_the_entire_set
+}
+
+pub fn check_runtime_activity_collection_inventory(expected: &[&str]) {
+    let sandbox = ObservedCollectionIdentity { name: "sandboxes", kind: "collection", read_only: false, uuid: 10 };
+    let read_only = ObservedCollectionIdentity { name: "sandboxes", kind: "collection", read_only: true, uuid: 10 };
+    let view = ObservedCollectionIdentity { name: "sandboxes", kind: "view", read_only: false, uuid: 10 };
+    let wrong_name = ObservedCollectionIdentity { name: "sessions", kind: "collection", read_only: false, uuid: 10 };
+    let exact = valid_runtime_activity_collection_inventory(&["sandboxes"], &[sandbox]);
+    let wrong_kind = valid_runtime_activity_collection_inventory(&["sandboxes"], &[view]);
+    let wrong_access = valid_runtime_activity_collection_inventory(&["sandboxes"], &[read_only]);
+    let unrequested = valid_runtime_activity_collection_inventory(&["sandboxes"], &[wrong_name]);
+    proof! { reveal_strlit("sandboxes"); reveal_strlit("sessions"); reveal_strlit("view"); reveal_strlit("collection"); }
+    assert(exact && !wrong_kind && !wrong_access && !unrequested); // checks runtime_activity_collection_inventory_rule as runtime-activity-collection-inventory with check_runtime_activity_collection_inventory in runtime_activity_identity::runtime_activity_collection_inventory_matches_the_entire_set
+    let empty = valid_runtime_activity_collection_inventory(expected, &[]);
+    assert(empty == (expected.len() == 0));
+}
+
 
 }
