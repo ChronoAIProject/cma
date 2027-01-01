@@ -137,7 +137,8 @@ proof fn original_slice_selects_exactly_one_first<'a, T, F: Fn(&'a T) -> bool>(
 
 
 pub fn session_observation<T>(retained: Option<T>, counted: bool) {
-    let ghost expected = match retained {
+    let ghost original = retained;
+    let ghost expected = match original {
         Some(update) => SessionObservationRoute::Retained(update),
         None if !counted => SessionObservationRoute::InspectLegacy,
         None => SessionObservationRoute::Skip,
@@ -150,7 +151,8 @@ pub fn session_observation<T>(retained: Option<T>, counted: bool) {
 }
 
 pub fn session_decode<T>(admitted: bool, typed: Option<T>) {
-    let ghost expected = match (admitted, typed) {
+    let ghost original = typed;
+    let ghost expected = match (admitted, original) {
         (false, input) => SessionDecodeRoute::Legacy(input),
         (true, Some(input)) => SessionDecodeRoute::Admitted(input),
         (true, None) => SessionDecodeRoute::MissingOwner,
@@ -171,7 +173,8 @@ pub fn orphan_consumption(previous: Option<bool>) {
 }
 
 pub fn locator_message(refusal: LocatorRefusal) {
-    let ghost expected = match refusal {
+    let ghost original = refusal;
+    let ghost expected = match original {
         LocatorRefusal::Request => "permission locator does not belong to this request"@,
         LocatorRefusal::Encoding => "permission locator is not readable"@,
         LocatorRefusal::Scope => "permission locator belongs to another conversation or version"@,
