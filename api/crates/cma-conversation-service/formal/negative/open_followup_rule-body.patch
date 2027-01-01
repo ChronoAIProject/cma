@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -29,3 +29,2 @@
+@@ -27,3 +27,2 @@
          && claimable(work, now)
 -        && !queue_ended(work.deadline, now)
  }

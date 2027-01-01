@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -201,3 +201,3 @@
+@@ -199,3 +199,3 @@
  pub fn funding_due(work: Waiting) -> bool {
 -    matches!(work.state, WorkState::Ended) || work.dispatched
 +    matches!(work.state, WorkState::Ended) && work.dispatched

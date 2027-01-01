@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules_spec.rs
 +++ b/src/agent_command_worker/claim_rules_spec.rs
-@@ -7,3 +7,3 @@
+@@ -9,3 +9,3 @@
              LeaseEnd::QueueEnded => stop && ended,
 -            LeaseEnd::AtDeadline => stop && !ended && capped,
 +            LeaseEnd::AtDeadline => stop && capped,

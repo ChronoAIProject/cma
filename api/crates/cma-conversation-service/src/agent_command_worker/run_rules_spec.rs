@@ -1,3 +1,5 @@
+use super::waiting_rules::{claimable_rule, queue_ended_rule};
+
 verus! {
     pub open spec fn found_command_rule(asked: &str, found: &str, same: bool) -> bool {
         same <==> asked@ == found@

@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -46,3 +46,3 @@
+@@ -48,3 +48,3 @@
              ProofUse::Without => held is Absent,
 -            ProofUse::Use => held == (Proof::Revive { same_command: true }),
 +            ProofUse::Use => held is Revive,

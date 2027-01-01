@@ -1,3 +1,5 @@
+use super::waiting_rules::{claimable_rule, queue_ended_rule};
+
 verus! {
     pub open spec fn discovery_limit_rule(limit: u16, most: usize, allowed: bool) -> bool {
         allowed <==> limit as int <= most as int

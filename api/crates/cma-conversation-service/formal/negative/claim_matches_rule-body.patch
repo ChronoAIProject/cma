@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules.rs
 +++ b/src/agent_command_worker/claim_rules.rs
-@@ -67,3 +67,2 @@
+@@ -65,3 +65,2 @@
          && same_receipt
 -        && claimed.key == observed.key
          && same_turn

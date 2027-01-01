@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -193,3 +193,3 @@
+@@ -191,3 +191,3 @@
      match answer {
 -        FundingAnswer::Settled => 0,
 +        FundingAnswer::Settled => pause,

@@ -7,8 +7,6 @@ use vstd::prelude::*;
 include!("discovery_rules_spec.rs");
 
 use super::waiting_rules::{claimable, queue_ended, Waiting, WorkKind};
-#[cfg(verus_keep_ghost)]
-use super::waiting_rules::{claimable_rule, queue_ended_rule};
 
 // Rule — One discovery page asks for no more Agents than one read of their heads allows.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures discovery_limit_rule(limit, most, allowed)))]

@@ -1,3 +1,5 @@
+use super::waiting_rules::{claimable_rule, queue_ended_rule};
+
 verus! {
     pub open spec fn unclaimed_settlement_rule<Code>(unchanged: bool, work: Waiting, now: Option<u64>, attempt: &Attempt<Code>, settled: &Settlement<Code>) -> bool {
         let ended = queue_ended_rule(work.deadline, now, true);

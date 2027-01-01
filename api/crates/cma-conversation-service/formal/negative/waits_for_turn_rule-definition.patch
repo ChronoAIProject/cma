@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules_spec.rs
 +++ b/src/agent_command_worker/discovery_rules_spec.rs
-@@ -22,3 +22,3 @@
+@@ -24,3 +24,3 @@
      pub open spec fn waits_for_turn_rule(work: Waiting, first_message: bool, waits: bool) -> bool {
 -        waits <==> !work.dispatched && (work.kind is Followup || work.kind is Interrupt || first_message)
 +        waits <==> !work.dispatched && (work.kind is Followup || work.kind is Interrupt)

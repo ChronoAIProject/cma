@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -27,3 +27,3 @@
+@@ -29,3 +29,3 @@
              OwnerStep::AskLocal => looks && available,
 -            OwnerStep::Defer => looks && !available,
 +            OwnerStep::Defer => looks,

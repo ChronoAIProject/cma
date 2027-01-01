@@ -89,7 +89,7 @@ fn every_caller_has_its_name() {
         (
             AgentActor::Trigger {
                 subject,
-                launch_id: "launch".into(),
+                launch_id: layer2_core::LaunchId("launch".into()),
             },
             CallerKind::Other,
         ),

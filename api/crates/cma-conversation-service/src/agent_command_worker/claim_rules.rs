@@ -6,8 +6,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("claim_rules_spec.rs");
 
-#[cfg(verus_keep_ghost)]
-use super::waiting_rules::queue_ended_rule;
 use super::waiting_rules::{queue_ended, Waiting, WorkKind};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

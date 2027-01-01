@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -14,3 +14,3 @@
+@@ -16,3 +16,3 @@
              RunStep::Ended => work.state is Ended,
 -            RunStep::Reconcile => !(work.state is Ended) && work.dispatched,
 +            RunStep::Reconcile => work.dispatched,

@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -60,3 +60,3 @@
+@@ -58,3 +58,3 @@
  pub fn reads_heads(agents: usize, recheck: u128, owned: bool) -> bool {
 -    agents != 0 && (recheck != 0 || owned)
 +    agents != 0 && recheck != 0

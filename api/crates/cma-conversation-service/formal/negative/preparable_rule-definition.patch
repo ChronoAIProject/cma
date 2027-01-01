@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -52,3 +52,3 @@
+@@ -54,3 +54,3 @@
      pub open spec fn preparable_rule(work: Waiting, now: Option<u64>, open: bool) -> bool {
 -        open <==> queue_ended_rule(work.deadline, now, false) && claimable_rule(work, now, true)
 +        open <==> claimable_rule(work, now, true)

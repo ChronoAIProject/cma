@@ -1,3 +1,5 @@
+use super::waiting_rules::queue_ended_rule;
+
 verus! {
     pub open spec fn lease_end_rule(work: Waiting, requested: Option<u64>, proposed: Option<u64>, end: LeaseEnd) -> bool {
         let stop = work.kind is Interrupt;

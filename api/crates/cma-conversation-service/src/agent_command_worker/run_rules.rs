@@ -8,8 +8,6 @@ include!("run_rules_spec.rs");
 
 use super::pacing_rules::Sender;
 use super::waiting_rules::{claimable, queue_ended, Waiting, WorkKind, WorkState};
-#[cfg(verus_keep_ghost)]
-use super::waiting_rules::{claimable_rule, queue_ended_rule};
 
 // Rule — The record that was read must be the command that was asked for.
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures found_command_rule(asked, found, same)))]

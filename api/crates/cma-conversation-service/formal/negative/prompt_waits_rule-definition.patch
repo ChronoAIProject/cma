@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -32,3 +32,3 @@
+@@ -34,3 +34,3 @@
      pub open spec fn prompt_waits_rule(sender: Sender, can_start: Option<bool>, waits: bool) -> bool {
 -        waits <==> sender.message && can_start == Some(false)
 +        waits ==> sender.message && can_start == Some(false)

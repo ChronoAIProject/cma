@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -6,3 +6,3 @@
+@@ -8,3 +8,3 @@
      pub open spec fn scanned_stop_rule(work: Waiting, now: Option<u64>, usable: bool) -> bool {
 -        usable <==> work.kind is Interrupt && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, false)
 +        usable <==> work.kind is Interrupt && claimable_rule(work, now, true)

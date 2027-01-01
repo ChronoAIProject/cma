@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -221,3 +221,3 @@
+@@ -219,3 +219,3 @@
  pub fn reconcile_again(end: ReconcileEnd, owned: bool, continued: bool) -> bool {
 -    matches!(end, ReconcileEnd::StaleClaim) && owned && continued
 +    !matches!(end, ReconcileEnd::Done) && owned && continued

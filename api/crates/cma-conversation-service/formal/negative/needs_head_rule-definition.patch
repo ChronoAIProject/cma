@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules_spec.rs
 +++ b/src/agent_command_worker/discovery_rules_spec.rs
-@@ -26,3 +26,3 @@
+@@ -28,3 +28,3 @@
      pub open spec fn needs_head_rule(work: Waiting, recheck: u128, now: Option<u64>, read: bool) -> bool {
 -        read <==> (work.dispatched && 0 < recheck) || (work.kind is Followup && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, false))
 +        read <==> (work.dispatched) || (work.kind is Followup && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, false))

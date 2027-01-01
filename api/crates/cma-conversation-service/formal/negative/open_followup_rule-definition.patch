@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules_spec.rs
 +++ b/src/agent_command_worker/discovery_rules_spec.rs
-@@ -10,3 +10,3 @@
+@@ -12,3 +12,3 @@
      pub open spec fn open_followup_rule(work: Waiting, now: Option<u64>, open: bool) -> bool {
 -        open <==> work.kind is Followup && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, false)
 +        open <==> work.kind is Followup && claimable_rule(work, now, true)

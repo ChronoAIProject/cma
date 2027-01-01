@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -15,3 +15,3 @@
+@@ -13,3 +13,3 @@
  pub fn discovery_limit(limit: u16, most: usize) -> bool {
 -    limit as usize <= most
 +    limit as usize == most

@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules_spec.rs
 +++ b/src/agent_command_worker/claim_rules_spec.rs
-@@ -36,3 +36,3 @@
+@@ -38,3 +38,3 @@
              LaneWait::Operation => held,
 -            LaneWait::Timeout => !held && timeout_blocks,
 +            LaneWait::Timeout => timeout_blocks,

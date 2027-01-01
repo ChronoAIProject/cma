@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/settle_rules_spec.rs
 +++ b/src/agent_command_worker/settle_rules_spec.rs
-@@ -30,3 +30,3 @@
+@@ -32,3 +32,3 @@
      pub open spec fn release_pause_rule<Code>(attempt: &Attempt<Code>, append: bool, paces: ReleasePaces, pause: u128) -> bool {
 -        pause as int == if !(attempt is RetryAttachment) { 0 } else if append { vstd::math::max(paces.message as int, paces.least as int) } else { paces.control as int }
 +        pause as int == if !(attempt is RetryAttachment) { 0 } else if append { vstd::math::min(paces.message as int, paces.least as int) } else { paces.control as int }

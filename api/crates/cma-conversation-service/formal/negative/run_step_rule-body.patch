@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -48,3 +48,3 @@
+@@ -46,3 +46,3 @@
      if let (Some(until), Some(at)) = (retry_after, now) {
 -        if at < until && !queue_ended(work.deadline, now) {
 +        if at <= until && !queue_ended(work.deadline, now) {

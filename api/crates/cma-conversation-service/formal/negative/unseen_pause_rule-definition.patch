@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -64,3 +64,3 @@
+@@ -66,3 +66,3 @@
      pub open spec fn unseen_pause_rule(funded: bool, pause: u128, wait: u128) -> bool {
 -        wait == (if funded { pause as int } else { 0 })
 +        wait <= (if funded { pause as int } else { 0 })

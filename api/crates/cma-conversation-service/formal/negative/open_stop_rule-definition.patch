@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules_spec.rs
 +++ b/src/agent_command_worker/discovery_rules_spec.rs
-@@ -6,3 +6,3 @@
+@@ -8,3 +8,3 @@
      pub open spec fn open_stop_rule(work: Waiting, open: bool) -> bool {
 -        open <==> work.kind is Interrupt && !work.dispatched
 +        open <==> work.kind is Interrupt

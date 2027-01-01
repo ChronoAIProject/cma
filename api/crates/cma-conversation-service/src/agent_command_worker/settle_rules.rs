@@ -7,8 +7,6 @@ use vstd::prelude::*;
 include!("settle_rules_spec.rs");
 
 use super::waiting_rules::{claimable, queue_ended, Waiting, WorkKind};
-#[cfg(verus_keep_ghost)]
-use super::waiting_rules::{claimable_rule, queue_ended_rule};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/settle_rules_spec.rs
 +++ b/src/agent_command_worker/settle_rules_spec.rs
-@@ -22,3 +22,3 @@
+@@ -24,3 +24,3 @@
              Settlement::Leave => false,
 -            Settlement::TimedOut => repeats && ended,
 +            Settlement::TimedOut => ended,

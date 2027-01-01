@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -40,3 +40,3 @@
+@@ -38,3 +38,3 @@
          WorkKind::Followup => open_followup(work, now),
 -        WorkKind::Interrupt => target_turn.is_some() && claimable(work, now),
 +        WorkKind::Interrupt => claimable(work, now),

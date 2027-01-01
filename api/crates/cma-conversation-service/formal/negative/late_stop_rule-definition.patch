@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules_spec.rs
 +++ b/src/agent_command_worker/claim_rules_spec.rs
-@@ -43,3 +43,3 @@
+@@ -45,3 +45,3 @@
      pub open spec fn late_stop_rule(work: Waiting, recheck_at: Option<u64>, late: bool) -> bool {
 -        late <==> work.kind is Interrupt && queue_ended_rule(work.deadline, recheck_at, true)
 +        late <==> queue_ended_rule(work.deadline, recheck_at, true)

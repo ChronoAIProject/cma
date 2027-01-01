@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -21,3 +21,3 @@
+@@ -19,3 +19,3 @@
  pub fn open_stop(work: Waiting) -> bool {
 -    !work.dispatched && matches!(work.kind, WorkKind::Interrupt)
 +    matches!(work.kind, WorkKind::Interrupt)

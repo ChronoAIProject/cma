@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -48,3 +48,3 @@
+@@ -46,3 +46,3 @@
  pub fn waits_for_turn(work: Waiting, first_message: bool) -> bool {
 -    !work.dispatched && (first_message || !matches!(work.kind, WorkKind::Other))
 +    (first_message || !matches!(work.kind, WorkKind::Other))

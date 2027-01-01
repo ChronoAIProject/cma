@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -132,3 +132,3 @@
+@@ -130,3 +130,3 @@
          }
 -        | Proof::Execute => ProofUse::Refuse,
 +        | Proof::Execute => ProofUse::Use,

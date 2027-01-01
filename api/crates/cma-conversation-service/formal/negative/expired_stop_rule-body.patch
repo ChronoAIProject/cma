@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/settle_rules.rs
 +++ b/src/agent_command_worker/settle_rules.rs
-@@ -75,3 +75,2 @@
+@@ -73,3 +73,2 @@
      let same_claim = leased.agent == own.agent
 -        && leased.command == own.command
          && leased.holder == own.holder

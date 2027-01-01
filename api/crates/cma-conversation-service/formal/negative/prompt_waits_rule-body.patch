@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -92,3 +92,3 @@
+@@ -90,3 +90,3 @@
      match can_start {
 -        Some(can_start) => sender.message && !can_start,
 +        Some(can_start) => !can_start,

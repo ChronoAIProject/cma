@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules.rs
 +++ b/src/agent_command_worker/claim_rules.rs
-@@ -26,3 +26,3 @@
+@@ -24,3 +24,3 @@
          LeaseEnd::Full
 -    } else if queue_ended(work.deadline, requested) {
 +    } else if queue_ended(work.deadline, proposed) {

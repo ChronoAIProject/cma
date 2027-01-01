@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/settle_rules.rs
 +++ b/src/agent_command_worker/settle_rules.rs
-@@ -48,3 +48,3 @@
+@@ -46,3 +46,3 @@
          Attempt::Reject(code) => Settlement::Reject(code),
 -        Attempt::Finished => Settlement::Corrupt,
 +        Attempt::Finished => Settlement::Retry,

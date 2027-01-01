@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/claim_rules_spec.rs
 +++ b/src/agent_command_worker/claim_rules_spec.rs
-@@ -18,3 +18,2 @@
+@@ -20,3 +20,2 @@
          exact <==> {
 -            &&& claimed.holder@ == observed.holder@
              &&& claimed.agent@ == observed.agent@

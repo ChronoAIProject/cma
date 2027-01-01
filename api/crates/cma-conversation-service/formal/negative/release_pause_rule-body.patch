@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/settle_rules.rs
 +++ b/src/agent_command_worker/settle_rules.rs
-@@ -120,3 +120,3 @@
+@@ -118,3 +118,3 @@
      } else if paces.message < paces.least {
 -        paces.least
 +        paces.message

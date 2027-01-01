@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/discovery_rules.rs
 +++ b/src/agent_command_worker/discovery_rules.rs
-@@ -99,3 +99,2 @@
+@@ -97,3 +97,2 @@
          && head.active_turn.is_none()
 -        && unowned
          && matches!(other_member, Some(true))
