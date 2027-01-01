@@ -42,6 +42,7 @@ use super::{
     restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_remaining_ms},
     restart_runtime::runtime_is_pinned,
+    support::AgentContext,
 };
 use crate::runtime_mapping::runtime_options;
 
