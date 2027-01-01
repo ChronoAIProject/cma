@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::{
     receiver_challenge_admission, receiver_owner_echo_matches, receiver_readback_plan,
-    receiver_window_live, ChallengeAdmission, ReceiverChallenge, ReceiverGrantObservation,
+    receiver_refresh_may_start, receiver_window_live, ChallengeAdmission, ReceiverChallenge, ReceiverGrantObservation,
     ReceiverIdentityEvidence, ReceiverReadbackPlan,
 };
 use crate::receiver_renewal::{
@@ -367,7 +367,7 @@ where
 /// `grant.until`. The Store supplies a fresh grant deadline for the extension
 /// and for the final readback. The runtime starts its lease between the
 /// dispatch of the challenge and its reply.
-// formal: core — Extend the live grant before the pinned challenge, then sample the window only after both exchanges and the connection proof. | receiver::receiver_readback_plan
+// formal: core — Extend the live grant before the pinned challenge, then sample the window only after both exchanges and the connection proof. | store and transport ports | The Store extends the grant before the challenge and reads it again after the acknowledgement. The grant is compared only before the deadline; otherwise a no is passed forward and the rule decides from both parts. Also decided by receiver::receiver_refresh_may_start. | receiver::receiver_readback_plan
 pub async fn refresh_receiver<P, R>(
     port: &P,
     scope: &WorkScope<'_>,
@@ -381,12 +381,10 @@ where
 {
     let target = &grant.target;
     let previous = grant.until;
-    if !receiver_window_live(
-        previous
-            .saturating_duration_since(Instant::now())
-            .as_nanos(),
-    ) || !port.grant_matches(scope, request, grant)
-    {
+    let remaining = previous.saturating_duration_since(Instant::now()).as_nanos();
+    // At its previous deadline the grant is not even compared again.
+    let granted = receiver_window_live(remaining) && port.grant_matches(scope, request, grant);
+    if !receiver_refresh_may_start(remaining, granted) {
         return Ok(None);
     }
     let owner = target.owner();

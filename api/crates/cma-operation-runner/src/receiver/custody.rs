@@ -16,7 +16,7 @@ use super::{
         confirm_receiver, ReceiverConfirmation, ReceiverConfirmationPort, ReceiverGrant,
         SandboxOperationAuthority,
     },
-    image_update_grant_generation_matches, operation_grant_route, receiver_grant_matches,
+    image_update_grant_generation_matches, operation_grant_route, receiver_grant_names_target,
     receiver_identity_evidence_matches, receiver_window_live,
     targets::{ReceiverTarget, ReceiverTargetParent},
     undispatched_create_scope, OperationGrantRoute, ReceiverGrantCustody, ReceiverIdentityEvidence,
@@ -139,7 +139,7 @@ where
 
 /// Whether `grant` is the one that `request` names, on its exact target.
 /// `observe` views the parent of an Active request for the target rules.
-// formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_identity_evidence_matches
+// formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_grant_names_target
 pub fn request_matches<'a, Parent, Observed: ReceiverTargetParent>(
     request: CustodyRequest<'a, Parent>,
     scope: &WorkScope<'_>,
@@ -153,12 +153,13 @@ pub fn request_matches<'a, Parent, Observed: ReceiverTargetParent>(
                 epoch: ctx.owner_epoch,
                 fence: ctx.lease.op_fence,
             };
-            receiver_grant_matches(
+            receiver_grant_names_target(
                 ctx.sandbox_id.as_str(),
                 scope.member_instance_id,
                 custody,
                 grant.observation(),
-            ) && operation_grant_matches(ctx, grant)
+                operation_grant_matches(ctx, grant),
+            )
         }
         CustodyRequest::Active {
             sandbox,
@@ -166,16 +167,14 @@ pub fn request_matches<'a, Parent, Observed: ReceiverTargetParent>(
             ..
         } => {
             let parent = observe(sandbox);
-            if !receiver_grant_matches(
+            let target = ReceiverTarget::active(&parent, &grant.target.member, grant.target.epoch);
+            receiver_grant_names_target(
                 parent.record().id.as_str(),
                 scope.member_instance_id,
                 ReceiverGrantCustody::Active { observed_epoch },
                 grant.observation(),
-            ) {
-                return false;
-            }
-            let target = ReceiverTarget::active(&parent, &grant.target.member, grant.target.epoch);
-            same_target(target.as_ref(), grant)
+                same_target(target.as_ref(), grant),
+            )
         }
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -2339,1 +2339,1 @@
+-        None => suspended && matches!(recovery, Some(true)),
++        None => suspended,

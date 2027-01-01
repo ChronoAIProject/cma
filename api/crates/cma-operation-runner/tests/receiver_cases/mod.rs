@@ -1,5 +1,11 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
-use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
+use cma_operation_runner::receiver::{
+    active_grant_numbers_match, active_image_update_source_matches, allocated_home_route,
+    claimed_receiver_may_renew, cold_binding_names_receiver, installed_receiver_may_renew,
+    receiver_grant_names_target, receiver_refresh_may_start, receiver_send_is_admitted,
+    replacement_source_matches, takeover_operation_scope, undispatched_create_scope,
+    AllocatedHomeRoute,
+};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
 use cma_operation_runner::receiver::renewing_send::{
     receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
@@ -2986,4 +2992,85 @@ fn renewing_send_keeps_a_reply_behind_renewal() {
         receiver_renewal_completion(Some(u64::MAX), false),
         Reschedule(u64::MAX)
     );
+}
+
+#[test]
+fn a_refresh_needs_a_live_window_and_its_exact_grant() {
+    assert!(receiver_refresh_may_start(1, true));
+    assert!(!receiver_refresh_may_start(0, true));
+    assert!(!receiver_refresh_may_start(1, false));
+}
+
+#[test]
+fn a_grant_is_named_by_its_custody_and_its_target() {
+    let grant = ReceiverGrantObservation {
+        sandbox: "sandbox",
+        member: "member",
+        epoch: 5,
+        fence: 9,
+        generation: 1,
+        boot: "boot",
+        home: "home",
+    };
+    let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
+    let operation = |fence| ReceiverGrantCustody::Operation {
+        member: "member",
+        epoch: 5,
+        fence,
+    };
+    let names = |member, custody, target| {
+        receiver_grant_names_target("sandbox", member, custody, grant, target)
+    };
+    assert!(names("member", active(), true));
+    assert!(names("member", operation(9), true));
+    assert!(!names("member", active(), false));
+    assert!(!names("member", operation(9), false));
+    assert!(!names("foreign", active(), true));
+    assert!(!names("member", operation(8), true));
+}
+
+#[test]
+fn an_installed_receiver_keeps_its_owner_handle_and_placement() {
+    let owner = wire_owner();
+    let foreign = SandboxOwnerToken {
+        boot: "other",
+        ..owner
+    };
+    assert!(installed_receiver_may_renew(owner, owner, "pin", "pin", true));
+    assert!(!installed_receiver_may_renew(owner, foreign, "pin", "pin", true));
+    assert!(!installed_receiver_may_renew(owner, owner, "pin", "other", true));
+    assert!(!installed_receiver_may_renew(owner, owner, "pin", "pin", false));
+}
+
+#[test]
+fn a_claimed_receiver_needs_its_scope_a_valid_owner_and_a_handle() {
+    assert!(claimed_receiver_may_renew(true, true, "pin"));
+    assert!(!claimed_receiver_may_renew(false, true, "pin"));
+    assert!(!claimed_receiver_may_renew(true, false, "pin"));
+    assert!(!claimed_receiver_may_renew(true, true, ""));
+}
+
+#[test]
+fn a_send_needs_the_exact_handle_and_a_live_lease() {
+    assert!(receiver_send_is_admitted("pin", "pin", 1));
+    assert!(!receiver_send_is_admitted("pin", "other", 1));
+    assert!(!receiver_send_is_admitted("pin", "pin", 0));
+}
+
+#[test]
+fn a_cold_binding_needs_its_generation_and_a_valid_boot() {
+    assert!(cold_binding_names_receiver(7, 7, true));
+    assert!(!cold_binding_names_receiver(6, 7, true));
+    assert!(!cold_binding_names_receiver(8, 7, true));
+    assert!(!cold_binding_names_receiver(7, 7, false));
+}
+
+#[test]
+fn a_suspended_source_needs_its_binding_and_a_valid_receipt() {
+    assert!(replacement_source_matches(Some(true), false, None));
+    assert!(!replacement_source_matches(Some(false), true, Some(true)));
+    assert!(replacement_source_matches(None, true, Some(true)));
+    assert!(!replacement_source_matches(None, true, Some(false)));
+    assert!(!replacement_source_matches(None, true, None));
+    assert!(!replacement_source_matches(None, false, Some(true)));
 }

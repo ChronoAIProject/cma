@@ -2275,3 +2275,67 @@ pub fn drain_outcome_to_publish<T>(retained: &Option<T>, proposed: T) -> Option<
     }
     Some(proposed)
 }
+
+/// Rule — The refresh of an installed lease starts only while its previous deadline is ahead and the request names the exact grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receiver_refresh_start_result(remaining, granted, holds)))]
+pub fn receiver_refresh_may_start(remaining: u128, granted: bool) -> bool {
+    receiver_window_live(remaining) && granted
+}
+
+/// Rule — A request names a grant only with its exact custody and its exact target.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receiver_grant_target_result(sandbox, scope_member, custody, grant, target, holds)))]
+pub fn receiver_grant_names_target(
+    sandbox: &str,
+    scope_member: &str,
+    custody: ReceiverGrantCustody<'_>,
+    grant: ReceiverGrantObservation<'_>,
+    target: bool,
+) -> bool {
+    receiver_grant_matches(sandbox, scope_member, custody, grant) && target
+}
+
+/// Rule — An installed receiver renews only for the exact acknowledged owner, on the exact pinned handle and under its original placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures installed_receiver_renewal_result(owner, echoed, pinned, requested, placed, holds)))]
+pub fn installed_receiver_may_renew(
+    owner: SandboxOwnerToken<'_>,
+    echoed: SandboxOwnerToken<'_>,
+    pinned: &str,
+    requested: &str,
+    placed: bool,
+) -> bool {
+    receiver_owner_echo_matches(owner, echoed)
+        && matches!(receiver_send_action(ReceiverSendObservation::Handle { pinned, requested }), ReceiverSendAction::ReadPlacement)
+        && placed
+}
+
+/// Rule — The receiver of a claimed operation renews only in the scope of its Sandbox, for a valid owner and with a named handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures claimed_receiver_renewal_result(scoped, valid_owner, handle, holds)))]
+pub fn claimed_receiver_may_renew(scoped: bool, valid_owner: bool, handle: &str) -> bool {
+    scoped && valid_owner && !handle.is_empty()
+}
+
+/// Rule — A confirmed receiver sends only on its exact handle and only while its lease is live.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receiver_send_admission_result(pinned, requested, remaining, holds)))]
+pub fn receiver_send_is_admitted(pinned: &str, requested: &str, remaining: u128) -> bool {
+    matches!(receiver_send_action(ReceiverSendObservation::Handle { pinned, requested }), ReceiverSendAction::ReadPlacement)
+        && receiver_window_live(remaining)
+}
+
+/// Rule — A cold binding names a receiver only at the exact admitted generation and with a valid boot identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures cold_receiver_binding_result(generation, anchor, valid_boot, holds)))]
+pub fn cold_binding_names_receiver(generation: u64, anchor: u64, valid_boot: bool) -> bool {
+    anchored_receiver_generation_matches(generation, anchor) && valid_boot
+}
+
+/// Rule — An active binding alone decides the source of a replacement. Without one, the exact suspended binding counts only with a valid recovery receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures replacement_source_result(active, suspended, recovery, holds)))]
+pub fn replacement_source_matches(
+    active: Option<bool>,
+    suspended: bool,
+    recovery: Option<bool>,
+) -> bool {
+    match active {
+        Some(same) => same,
+        None => suspended && matches!(recovery, Some(true)),
+    }
+}

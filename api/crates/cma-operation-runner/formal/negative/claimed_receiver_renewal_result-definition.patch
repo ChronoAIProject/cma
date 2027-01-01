@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -996,1 +996,1 @@
+-    holds <==> scoped && valid_owner && handle@.len() > 0
++    holds ==> scoped && valid_owner && handle@.len() > 0

@@ -972,4 +972,46 @@ pub open spec fn drain_publish_result<T>(retained: &Option<T>, proposed: T, publ
     (publish is Some <==> retained is None) && (publish is Some ==> publish->Some_0 == proposed)
 }
 
+pub open spec fn receiver_refresh_start_result(
+    remaining: u128, granted: bool, holds: bool,
+) -> bool {
+    holds <==> remaining > 0 && granted
+}
+
+pub open spec fn receiver_grant_target_result(
+    sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>, target: bool, holds: bool,
+) -> bool {
+    holds <==> receiver_grant_matches_result(sandbox, scope_member, custody, grant, true) && target
+}
+
+pub open spec fn installed_receiver_renewal_result(
+    owner: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>, pinned: &str, requested: &str, placed: bool, holds: bool,
+) -> bool {
+    holds <==> receiver_wire_owner_coordinates(owner) == receiver_wire_owner_coordinates(echoed) && pinned@ == requested@ && placed
+}
+
+pub open spec fn claimed_receiver_renewal_result(
+    scoped: bool, valid_owner: bool, handle: &str, holds: bool,
+) -> bool {
+    holds <==> scoped && valid_owner && handle@.len() > 0
+}
+
+pub open spec fn receiver_send_admission_result(
+    pinned: &str, requested: &str, remaining: u128, holds: bool,
+) -> bool {
+    holds <==> pinned@ == requested@ && remaining > 0
+}
+
+pub open spec fn cold_receiver_binding_result(
+    generation: u64, anchor: u64, valid_boot: bool, holds: bool,
+) -> bool {
+    holds <==> generation == anchor && valid_boot
+}
+
+pub open spec fn replacement_source_result(
+    active: Option<bool>, suspended: bool, recovery: Option<bool>, holds: bool,
+) -> bool {
+    holds <==> match active { Some(same) => same, None => suspended && recovery == Some(true) }
+}
+
 }

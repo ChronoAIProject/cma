@@ -32,12 +32,11 @@ use crate::{
             confirm_receiver, owner_token, refresh_receiver, ReceiverConfirmationPort,
             ReceiverGrant,
         },
-        provisioning_create, provisioning_readback, receiver_owner_echo_matches,
-        receiver_send_action,
+        claimed_receiver_may_renew, installed_receiver_may_renew, provisioning_create,
+        provisioning_readback,
         renewing_send::ConfirmedSandboxReceiver,
         targets::{ReceiverTarget, ReceiverTargetParent},
-        workspace_receiver_route, ReceiverSendAction, ReceiverSendObservation,
-        WorkspaceReceiverRoute,
+        workspace_receiver_route, WorkspaceReceiverRoute,
     },
     routing::renewal_scope_matches,
     shard_router::DispatchRouting,
@@ -114,7 +113,7 @@ impl<Parent> RenewableReceiver<Parent> {
     /// is the one this receiver was confirmed under. Each renewal checks the
     /// placement before it starts and again after its postproof; another
     /// placement, like a lost grant, ends the attempt at once.
-    // formal: core — Renew the pinned receiver of the exact handle through the renewing send. | receiver::receiver_send_action
+    // formal: core — Renew the pinned receiver of the exact handle through the renewing send. | receiver::receiver_send_is_admitted
     pub async fn send_placed<Custody, F>(
         &self,
         custody: &Custody,
@@ -339,7 +338,7 @@ where
 /// deadline already acknowledged. Returns the new deadline only when the
 /// grant was proved both before the confirmation and after its
 /// acknowledgement. Nothing here reserves a grant or advances an epoch.
-// formal: core — Keep the original placement around the Runner refresh of the installed lease. | receiver::receiver_owner_echo_matches
+// formal: core — Keep the original placement around the Runner refresh of the installed lease. | receiver::installed_receiver_may_renew
 pub async fn renew<Port, Parent, Failure>(
     port: &Port,
     scope: &WorkScope<'_>,
@@ -351,15 +350,13 @@ where
     Parent: Sync,
 {
     let pin = &renewable.pin;
-    if !receiver_owner_echo_matches(
+    if !installed_receiver_may_renew(
         pin.target.borrowed_owner(),
         owner_token(&renewable.receiver.acknowledgement.owner),
-    ) || receiver_send_action(ReceiverSendObservation::Handle {
-        pinned: pin.target.handle.as_str(),
-        requested: renewable.receiver.handle.as_str(),
-    }) != ReceiverSendAction::ReadPlacement
-        || !renewable.placed(scope)
-    {
+        pin.target.handle.as_str(),
+        renewable.receiver.handle.as_str(),
+        renewable.placed(scope),
+    ) {
         return Ok(None);
     }
     let grant = ReceiverGrant {
@@ -382,7 +379,7 @@ where
 
 /// The initial confirmation already fixed this receiver's identity. Reprove
 /// that exact binding on the live operation row before and after the exchange.
-// formal: core — Require the claim's shard and a valid acknowledged owner before the Runner refresh. | routing::takeover_scope_contains
+// formal: core — Require the claim's shard and a valid acknowledged owner before the Runner refresh. | receiver::claimed_receiver_may_renew
 pub async fn renew_operation<Port, Parent, Failure>(
     port: &Port,
     scope: &WorkScope<'_>,
@@ -395,10 +392,9 @@ where
     Parent: Sync,
 {
     let owner = &receiver.acknowledgement.owner;
-    if !scope_contains(scope, &claim.sandbox_id)
-        || owner.validate().is_err()
-        || receiver.handle.as_str().is_empty()
-    {
+    let scoped = scope_contains(scope, &claim.sandbox_id);
+    let valid_owner = owner.validate().is_ok();
+    if !claimed_receiver_may_renew(scoped, valid_owner, receiver.handle.as_str()) {
         return Ok(None);
     }
     let grant = ReceiverGrant {
