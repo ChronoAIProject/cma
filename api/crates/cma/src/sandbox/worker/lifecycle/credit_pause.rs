@@ -1,6 +1,7 @@
 //! Drain the current Sandbox incarnation before the guarded credit Pause.
 
 use cma_core_store::credit_standing::owner_pause::drain::credit_drain_completion;
+use cma_core_store::credit_standing::owner_pause::pause_admission::credit_pause_action_allowed;
 use cma_core_store::credit_standing::owner_pause::{
     credit_active_turns, credit_drain_step, credit_pause_episode_matches,
     credit_pause_target_matches, CreditDrainState, CreditDrainStep, CreditPauseCoordinates,
@@ -20,16 +21,16 @@ use crate::store::{
 use super::SandboxWorker;
 
 impl SandboxWorker {
-    // formal: blocked — Recheck the exact MongoDB target before deriving Interrupts from its bounded Agent roster. | Async MongoDB target and roster reads | Pass the supplied payer, birth and generation and the actual stored coordinates to credit_pause_target_matches before reading the roster. | sandbox::worker_tests::lifecycle_queue_tests::credit_pause_worker_checks_the_original_payer_and_generation
+    // formal: blocked — Recheck the exact MongoDB target before deriving Interrupts from its bounded Agent roster. | Async MongoDB target and roster reads | Check the original action and target before reading the roster. Pass every Agent's original turn and generation to credit_active_turns before issuing an Interrupt. | sandbox::worker_tests::lifecycle_queue_tests::credit_pause_worker_checks_the_original_payer_and_generation
     pub(crate) async fn drain_and_admit_credit_pause(
         &self,
         store: &MongoSandboxStore,
         payer: &SubjectId,
         target: &CreditStopTarget,
     ) -> Result<CreditPauseProgress, SandboxStoreError> {
-        let CreditStopAction::Pause = target.action else {
+        if !credit_pause_action_allowed(&target.action) {
             return Ok(CreditPauseProgress::TargetChanged);
-        };
+        }
         let Some(current) = store.get_sandbox(&target.sandbox).await? else {
             return Ok(CreditPauseProgress::TargetChanged);
         };
@@ -57,25 +58,32 @@ impl SandboxWorker {
             return Ok(CreditPauseProgress::TargetChanged);
         }
         let roster = self.lifecycle_agents(&current).await?;
-        let observed_turns = roster
+        let observations = roster
             .iter()
-            .map(|agent| agent.conversation.active_turn)
+            .map(|agent| {
+                (
+                    agent.conversation.active_turn,
+                    agent.conversation.runtime_generation,
+                )
+            })
             .collect::<Vec<_>>();
-        let mut turns = Vec::new();
-        for (index, turn) in credit_active_turns(&observed_turns) {
-            let agent = &roster[index];
-            let Some(agent_runtime_generation) = agent.conversation.runtime_generation else {
-                return Err(SandboxStoreError::Corrupt(
-                    "credit Pause observed an active turn without an Agent generation".into(),
-                ));
-            };
-            turns.push(CreditStopAction::Interrupt {
-                agent: agent.id.clone(),
-                agent_created_at: agent.created_at.clone(),
-                agent_runtime_generation,
-                turn,
-            });
-        }
+        let selected = credit_active_turns(&observations).ok_or_else(|| {
+            SandboxStoreError::Corrupt(
+                "credit Pause observed an active turn without an Agent generation".into(),
+            )
+        })?;
+        let turns = selected
+            .into_iter()
+            .map(|(index, turn, agent_runtime_generation)| {
+                let agent = &roster[index];
+                CreditStopAction::Interrupt {
+                    agent: agent.id.clone(),
+                    agent_created_at: agent.created_at.clone(),
+                    agent_runtime_generation,
+                    turn,
+                }
+            })
+            .collect();
         drain_credit_turns(&CreditPauseStore { store, payer }, target, turns).await
     }
 }

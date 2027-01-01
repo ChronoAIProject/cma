@@ -317,11 +317,27 @@ fn credit_pause_drain_keeps_one_restriction_episode() {
 fn credit_pause_drain_selects_all_observed_active_turns() {
     use cma_sandbox_domain::owner_pause::credit_active_turns;
     assert_eq!(
-        credit_active_turns(&[Some(9), None, Some(23), Some(9)]),
-        [(0, 9), (2, 23), (3, 9)]
+        credit_active_turns(&[
+            (Some(9), Some(31)),
+            (None, None),
+            (Some(23), Some(18)),
+            (Some(9), Some(45)),
+        ]),
+        Some(vec![(0, 9, 31), (2, 23, 18), (3, 9, 45)])
     );
-    assert!(credit_active_turns(&[None, None]).is_empty());
-    assert!(credit_active_turns(&[]).is_empty());
+    assert_eq!(
+        credit_active_turns(&[(Some(9), Some(31)), (Some(23), None)]),
+        None
+    );
+    assert_eq!(
+        credit_active_turns(&[(Some(23), None), (Some(9), Some(31))]),
+        None
+    );
+    assert_eq!(
+        credit_active_turns(&[(None, None), (None, Some(31))]),
+        Some(vec![])
+    );
+    assert_eq!(credit_active_turns(&[]), Some(vec![]));
 }
 
 #[test]
