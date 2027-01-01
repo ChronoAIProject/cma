@@ -951,3 +951,81 @@ async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() 
     claim.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
     assert!(!authorizes_operation(&claim, &cold));
 }
+
+#[tokio::test(start_paused = true)]
+async fn raw_receiver_handoffs_keep_claim_deadline_and_witness() {
+    use super::acquisition_ports::receiver_dispatch_source;
+    use crate::store::OwnedLeaseRenewal;
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::{
+        operation_grant_readback, receiver_dispatch, OperationGrantRenewal,
+    };
+
+    let owner = fixture_owner(3);
+    let claim = OperationContext {
+        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "replacement-operation".into(),
+            MajorOpKind::PauseSandbox,
+            owner.instance_id.clone(),
+            9_000,
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 6,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: "replacement-runtime".into(),
+            boot_id: owner.runtime.boot_id.clone(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    for (raw, expected) in [
+        (
+            OwnedLeaseRenewal::Renewed(Box::new(claim.clone())),
+            Some(Some(claim)),
+        ),
+        (OwnedLeaseRenewal::AtDeadline, Some(None)),
+        (OwnedLeaseRenewal::Mismatch, None),
+    ] {
+        let observed = OperationGrantRenewal::<OperationContext>::from(raw);
+        assert_eq!(operation_grant_readback(observed), expected);
+    }
+
+    let now = Instant::now();
+    let receiver_deadline = now + Duration::from_secs(1);
+    let create_deadline = now + Duration::from_secs(2);
+    let handle = RuntimeHandle::new("replacement-runtime");
+    let acknowledgement = SandboxOwnerAcknowledgement { owner };
+    let bound = receiver_dispatch(
+        receiver_dispatch_source::<()>(SandboxOperationAuthority::Receiver(
+            ConfirmedSandboxReceiver {
+                handle: handle.clone(),
+                acknowledgement: acknowledgement.clone(),
+                valid_until: receiver_deadline,
+            },
+        )),
+        MajorOpKind::PauseSandbox,
+        OpExecPhase::Executing,
+    );
+    assert_eq!(bound.deadline, receiver_deadline);
+    assert_eq!(bound.witness, Some("custody_confirmed"));
+    assert!(bound.stopped.is_none());
+    let receiver = bound.receiver.expect("the Pause receiver");
+    assert_eq!(receiver.handle, handle);
+    assert_eq!(receiver.acknowledgement, acknowledgement);
+    assert_eq!(receiver.valid_until, receiver_deadline);
+
+    let cold = receiver_dispatch(
+        receiver_dispatch_source::<()>(SandboxOperationAuthority::UndispatchedCreate {
+            valid_until: create_deadline,
+        }),
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::Executing,
+    );
+    assert_eq!(cold.deadline, create_deadline);
+    assert_eq!(cold.witness, Some("undispatched_create_confirmed"));
+    assert!(cold.receiver.is_none());
+    assert!(cold.stopped.is_none());
+}

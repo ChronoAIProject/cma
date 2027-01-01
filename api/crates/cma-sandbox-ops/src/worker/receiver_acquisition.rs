@@ -685,8 +685,11 @@ where
     Renewal: Future<Output = Result<OperationGrantRenewal<Claim>, Error>>,
     Placement: Future<Output = Option<bool>>,
 {
-    let mut progress = ReceiverRefreshProgress::KeepClock;
-    for refresh in refreshes.into_iter().flatten() {
+    let mut observed = [None; 2];
+    for (position, refresh) in refreshes.into_iter().enumerate() {
+        let Some(refresh) = refresh else {
+            continue;
+        };
         let advanced = match refresh {
             ReceiverGrantRefresh::RenewOperation => {
                 let Some(updated) = operation_grant_readback(renew(claim.clone()).await?) else {
@@ -707,9 +710,10 @@ where
                 advanced
             }
         };
-        progress = receiver_refresh_progress(progress, advanced);
+        observed[position] = Some(advanced);
     }
-    Ok(Some(progress))
+    let [first, second] = observed;
+    Ok(Some(receiver_refresh_progress((first, second))))
 }
 
 // formal: blocked — Observe server elapsed time before the placement interval and pass the exact lease. | Tokio Instant | receiver_grant_clock_window | receiver_incarnation::receiver_challenge_window_keeps_lease_and_clock_observations

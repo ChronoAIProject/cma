@@ -845,16 +845,13 @@ pub enum ReceiverRefreshProgress {
     Readback,
 }
 
-// Rule — Any completed refresh drops the prior clock. An advance requires readback even if a later refresh did not advance.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_refresh_progress_rule(prior, advanced, result)))]
-pub fn receiver_refresh_progress(
-    prior: ReceiverRefreshProgress,
-    advanced: bool,
-) -> ReceiverRefreshProgress {
-    if advanced || matches!(prior, ReceiverRefreshProgress::Readback) {
-        ReceiverRefreshProgress::Readback
-    } else {
-        ReceiverRefreshProgress::ResampleClock
+// Rule — Keep the clock when neither refresh ran, resample after attempts without progress, and read back after either advance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_refresh_progress_rule(observed, result)))]
+pub fn receiver_refresh_progress(observed: (Option<bool>, Option<bool>)) -> ReceiverRefreshProgress {
+    match observed {
+        (Some(true), _) | (_, Some(true)) => ReceiverRefreshProgress::Readback,
+        (None, None) => ReceiverRefreshProgress::KeepClock,
+        _ => ReceiverRefreshProgress::ResampleClock,
     }
 }
 

@@ -433,10 +433,10 @@ pub open spec fn provider_entry_outcome_rule<Deadline, Proof>(
 }
 
 pub open spec fn receiver_refresh_progress_rule(
-    prior: ReceiverRefreshProgress, advanced: bool, result: ReceiverRefreshProgress,
+    observed: (Option<bool>, Option<bool>), result: ReceiverRefreshProgress,
 ) -> bool {
-    &&& !(result is KeepClock)
-    &&& (result is Readback <==> (advanced || prior is Readback))
+    &&& (result is KeepClock <==> observed.0 is None && observed.1 is None)
+    &&& (result is Readback <==> observed.0 == Some(true) || observed.1 == Some(true))
 }
 
 pub open spec fn operation_grant_readback_rule<Claim>(

@@ -618,6 +618,22 @@ async fn receiver_refresh_keeps_effect_order_and_readback() {
         ),
         (
             [Some(RenewOperation), Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::AtDeadline),
+            Some(true),
+            Ok(Some(Readback)),
+            7,
+            &["renew", "placement"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::AtDeadline),
+            Some(false),
+            Ok(Some(ResampleClock)),
+            7,
+            &["renew", "placement"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
             Ok(OperationGrantRenewal::Renewed(19)),
             Some(false),
             Ok(Some(Readback)),

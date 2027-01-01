@@ -22,12 +22,29 @@ use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
 impl From<OwnedLeaseRenewal> for OperationGrantRenewal<OperationContext> {
-    // formal: no decision — Carry each Store variant and its original claim to Sandbox Ops.
+    // formal: blocked — Carry each Store renewal and its exact replacement claim. | MongoSandboxPhases renewal receipt | operation_grant_readback | sandbox::worker::scheduling::receiver_authority::tests::raw_receiver_handoffs_keep_claim_deadline_and_witness
     fn from(renewal: OwnedLeaseRenewal) -> Self {
         match renewal {
             OwnedLeaseRenewal::Renewed(updated) => Self::Renewed(*updated),
             OwnedLeaseRenewal::AtDeadline => Self::AtDeadline,
             OwnedLeaseRenewal::Mismatch => Self::Mismatch,
+        }
+    }
+}
+
+// formal: blocked — Pass the exact Agent Manager authority and its original deadline to dispatch. | Agent Manager receiver authority and Tokio Instant | receiver_dispatch | sandbox::worker::scheduling::receiver_authority::tests::raw_receiver_handoffs_keep_claim_deadline_and_witness
+pub(super) fn receiver_dispatch_source<Stopped>(
+    authority: SandboxOperationAuthority,
+) -> ReceiverDispatchSource<Instant, Stopped, ConfirmedSandboxReceiver> {
+    match authority {
+        SandboxOperationAuthority::Receiver(receiver) => ReceiverDispatchSource::Bound {
+            deadline: receiver.valid_until,
+            receiver,
+        },
+        SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
+            ReceiverDispatchSource::UndispatchedCreate {
+                deadline: valid_until,
+            }
         }
     }
 }
@@ -279,21 +296,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     },
                 )
                 .await;
-                let result = authority.map(|authority| {
-                    authority.map(|authority| match authority {
-                        SandboxOperationAuthority::Receiver(receiver) => {
-                            ReceiverDispatchSource::Bound {
-                                deadline: receiver.valid_until,
-                                receiver,
-                            }
-                        }
-                        SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-                            ReceiverDispatchSource::UndispatchedCreate {
-                                deadline: valid_until,
-                            }
-                        }
-                    })
-                });
+                let result = authority.map(|authority| authority.map(receiver_dispatch_source));
                 ReceiverChallengeResult {
                     claim,
                     clock,

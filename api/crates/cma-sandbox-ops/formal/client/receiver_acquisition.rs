@@ -289,14 +289,19 @@ pub fn check_receiver_grant_clock_window_rule(lease: &ActiveOpLease, sampled: i6
     assert(remaining <= i64::MAX as u128 ==> window.placement_remaining_ms as u128 == remaining);
 }
 
-pub fn check_receiver_refresh_progress_rule(prior: ReceiverRefreshProgress, advanced: bool) {
-    let unchanged = receiver_refresh_progress(ReceiverRefreshProgress::KeepClock, false);
-    let changed = receiver_refresh_progress(ReceiverRefreshProgress::ResampleClock, true);
-    let previous = receiver_refresh_progress(ReceiverRefreshProgress::Readback, false);
-    assert(unchanged is ResampleClock && changed is Readback && previous is Readback); // checks receiver_refresh_progress_rule with receiver_acquisition::check_receiver_refresh_progress_rule in receiver_placement::receiver_refresh_keeps_effect_order_and_readback
-    let result = receiver_refresh_progress(prior, advanced);
-    assert(result is Readback <==> (advanced || prior is Readback));
-    assert(result is ResampleClock <==> (!advanced && !(prior is Readback)));
+pub fn check_receiver_refresh_progress_rule(observed: (Option<bool>, Option<bool>)) {
+    let skipped = receiver_refresh_progress((None, None));
+    let attempted = receiver_refresh_progress((None, Some(false)));
+    let first_advance = receiver_refresh_progress((Some(true), Some(false)));
+    let second_advance = receiver_refresh_progress((Some(false), Some(true)));
+    assert(skipped is KeepClock && attempted is ResampleClock && first_advance is Readback && second_advance is Readback); // checks receiver_refresh_progress_rule with receiver_acquisition::check_receiver_refresh_progress_rule in receiver_placement::receiver_refresh_keeps_effect_order_and_readback
+    let result = receiver_refresh_progress(observed);
+    assert(result is KeepClock <==> observed.0 == None && observed.1 == None);
+    assert(observed.0 == Some(true) ==> result is Readback);
+    assert(observed.1 == Some(true) ==> result is Readback);
+    assert(result is ResampleClock <==>
+        !(observed.0 == None && observed.1 == None) &&
+        observed.0 != Some(true) && observed.1 != Some(true));
 }
 
 pub fn check_operation_grant_readback_rule(renewal: OperationGrantRenewal<u64>) {

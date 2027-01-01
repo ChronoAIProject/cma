@@ -1,7 +1,7 @@
 --- a/src/worker/receiver_acquisition_rules.rs
 +++ b/src/worker/receiver_acquisition_rules.rs
-@@ -250,3 +250,3 @@
- ) -> ReceiverRefreshProgress {
--    if advanced || matches!(prior, ReceiverRefreshProgress::Readback) {
-+    if advanced && matches!(prior, ReceiverRefreshProgress::Readback) {
-         ReceiverRefreshProgress::Readback
+@@ -851,3 +851,3 @@
+     match observed {
+-        (Some(true), _) | (_, Some(true)) => ReceiverRefreshProgress::Readback,
++        (_, Some(true)) => ReceiverRefreshProgress::Readback,
+         (None, None) => ReceiverRefreshProgress::KeepClock,
