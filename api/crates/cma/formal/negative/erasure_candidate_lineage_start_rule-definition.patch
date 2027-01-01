@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -122,3 +122,2 @@
+     &&& candidate_lineage_valid(&lineage)
+-    &&& lineage.sandboxes.deep_view() =~= Set::<Seq<char>>::empty()
+     &&& lineage.workspaces.deep_view() =~= Set::<Seq<char>>::empty()

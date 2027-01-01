@@ -1,11 +1,12 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
-    candidate_lineage_read, empty_carrier_custody, empty_snapshot_fold, finish_snapshot_fold,
-    inventory_root_protection, inventory_root_reads, live_owner_read, live_refresh_lineage,
-    observe_snapshot, owner_protection, protect_candidates_in_order, refresh_sources,
-    remember_carrier, root_protection, row_protection, sidecar_owner_read, sidecar_refresh_lineage,
-    snapshot_owner, unprotected_root_ids, CandidateProtection, LiveRefreshLineage, ProtectionSeed,
-    RootId, RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure,
+    candidate_lineage_read, empty_candidate_lineage, empty_carrier_custody, empty_snapshot_fold,
+    finish_snapshot_fold, inventory_root_protection, inventory_root_reads, live_owner_read,
+    live_refresh_lineage, observe_snapshot, owner_protection, protect_candidates_in_order,
+    refresh_sources, remember_carrier, retain_candidate_lineage, root_protection, row_protection,
+    sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
+    CandidateLineageKind, CandidateProtection, LiveRefreshLineage, ProtectionSeed, RootId,
+    RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure,
     SnapshotObservation, SnapshotOwner,
 };
 
@@ -63,6 +64,7 @@ fn sidecar_read_retains_missing_agents_and_both_binding_paths() {
     ];
     let agents = sidecar_owner_read(InventorySet::Agents, &observations).unwrap();
     assert_eq!(agents.owner_path, "record.owner.subject");
+    assert_eq!(agents.kind_path, "record.owner.kind");
     assert!(
         matches!(agents.ids, SidecarIds::Missing { field: "_id", ids }
         if ids == [Some("agent-a"), None, Some("agent-c")])
@@ -70,6 +72,7 @@ fn sidecar_read_retains_missing_agents_and_both_binding_paths() {
     assert!(sidecar_owner_read(InventorySet::Agents, &[observations[1]]).is_none());
     assert!(sidecar_owner_read(InventorySet::Agents, &[]).is_none());
     let bindings = sidecar_owner_read(InventorySet::Bindings, &[]).unwrap();
+    assert_eq!(bindings.kind_path, "record.owner.kind");
     assert!(matches!(
         bindings.ids,
         SidecarIds::Either {
@@ -78,6 +81,7 @@ fn sidecar_read_retains_missing_agents_and_both_binding_paths() {
         }
     ));
     let launch = sidecar_owner_read(InventorySet::Launches, &[]).unwrap();
+    assert_eq!(launch.kind_path, "record.owner.kind");
     assert!(matches!(launch.ids, SidecarIds::Requested { field: "_id" }));
     assert!(sidecar_owner_read(InventorySet::Documents, &observations).is_none());
 }
@@ -188,10 +192,21 @@ fn carrier_custody_preserves_earlier_foreign_and_later_organization() {
 
 #[test]
 fn candidate_lineage_keeps_seed_and_every_sandbox_path() {
-    use InventorySet::*;
+    use CandidateLineageKind::*;
+    use InventorySet::{Agents, Sandboxes};
     assert!(candidate_lineage_read(Sandboxes).seed_sandbox_root);
     let read = candidate_lineage_read(Agents);
     assert!(!read.seed_sandbox_root);
+    assert_eq!(
+        read.owner_fields,
+        [
+            "owner",
+            "owner_subject",
+            "audit_owner_subject",
+            "record.owner"
+        ]
+    );
+    assert_eq!(read.binding_fields, ["binding_id", "record.binding_id"]);
     assert_eq!(
         read.sandbox_paths,
         [
@@ -204,12 +219,12 @@ fn candidate_lineage_keeps_seed_and_every_sandbox_path() {
     assert_eq!(
         read.related_paths,
         [
-            (Workspaces, "workspace_id"),
-            (Workspaces, "record.workspace_id"),
-            (Worktrees, "worktree_id"),
-            (Worktrees, "record.worktree_id"),
-            (Agents, "agent_id"),
-            (Agents, "record.agent_id"),
+            (Workspace, "workspace_id"),
+            (Workspace, "record.workspace_id"),
+            (Worktree, "worktree_id"),
+            (Worktree, "record.worktree_id"),
+            (Agent, "agent_id"),
+            (Agent, "record.agent_id"),
         ]
     );
 }
@@ -430,5 +445,48 @@ fn candidate_order_does_not_revisit_earlier_rows() {
     assert_eq!(
         protect_candidates_in_order(vec![false, false], &candidates),
         [false, true, true, true],
+    );
+}
+
+#[test]
+fn lineage_starts_empty_for_each_resource_family() {
+    let lineage = empty_candidate_lineage();
+    assert!(lineage.sandboxes.is_empty());
+    assert!(lineage.workspaces.is_empty());
+    assert!(lineage.worktrees.is_empty());
+    assert!(lineage.agents.is_empty());
+}
+
+#[test]
+fn lineage_accumulates_every_distinct_id_in_its_resource_family() {
+    use CandidateLineageKind::*;
+
+    let mut lineage = empty_candidate_lineage();
+    retain_candidate_lineage(&mut lineage, Sandbox, &["first", "shared"]);
+    retain_candidate_lineage(&mut lineage, Agent, &["agent-a", "agent-z"]);
+    retain_candidate_lineage(&mut lineage, Sandbox, &["shared", "last"]);
+    retain_candidate_lineage(&mut lineage, Workspace, &["shared"]);
+    retain_candidate_lineage(&mut lineage, Worktree, &["worktree-b"]);
+    assert_eq!(
+        lineage.sandboxes,
+        ["first", "shared", "last"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    );
+    assert_eq!(
+        lineage.workspaces,
+        ["shared"].map(str::to_owned).into_iter().collect()
+    );
+    assert_eq!(
+        lineage.worktrees,
+        ["worktree-b"].map(str::to_owned).into_iter().collect()
+    );
+    assert_eq!(
+        lineage.agents,
+        ["agent-a", "agent-z"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
     );
 }

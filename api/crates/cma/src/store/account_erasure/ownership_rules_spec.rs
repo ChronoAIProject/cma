@@ -48,6 +48,7 @@ pub open spec fn erasure_sidecar_owner_read_rule<'a>(
                     &&& missing
                     &&& plan.collection == "agent_creation_provenance"
                     &&& plan.owner_path == "record.owner.subject"
+                    &&& plan.kind_path == "record.owner.kind"
                     &&& (plan.ids matches SidecarIds::Missing { field, ids }
                         && field == "_id" && ids@.len() == candidates.len()
                         && forall |i: int| 0 <= i < candidates.len() ==> #[trigger] ids@[i] == missing_sidecar_id(candidates[i]))
@@ -56,9 +57,11 @@ pub open spec fn erasure_sidecar_owner_read_rule<'a>(
         }
         InventorySet::Launches => read matches Some(plan)
             && plan.collection == "trigger_launch_input_protocols" && plan.owner_path == "owner"
+            && plan.kind_path == "record.owner.kind"
             && (plan.ids matches SidecarIds::Requested { field } && field == "_id"),
         InventorySet::Bindings => read matches Some(plan)
             && plan.collection == "binding_conversations" && plan.owner_path == "record.owner"
+            && plan.kind_path == "record.owner.kind"
             && (plan.ids matches SidecarIds::Either { primary, secondary }
                 && primary == "binding_id" && secondary == "record.binding_id"),
         _ => read is None,
@@ -89,18 +92,67 @@ pub open spec fn erasure_carrier_custody_rule(
 pub open spec fn erasure_candidate_lineage_read_rule(
     set: InventorySet, read: CandidateLineageRead,
 ) -> bool {
+    use CandidateLineageKind::*;
+
     &&& read.seed_sandbox_root == (set is Sandboxes)
+    &&& read.owner_fields@ =~= seq!["owner", "owner_subject", "audit_owner_subject", "record.owner"]
     &&& read.sandbox_paths@ =~= seq![
         "sandbox_id", "record.sandbox_id", "record.resolution.sandbox.id", "record.previous.sandbox_id",
     ]
     &&& read.related_paths@ =~= seq![
-        (InventorySet::Workspaces, "workspace_id"),
-        (InventorySet::Workspaces, "record.workspace_id"),
-        (InventorySet::Worktrees, "worktree_id"),
-        (InventorySet::Worktrees, "record.worktree_id"),
-        (InventorySet::Agents, "agent_id"),
-        (InventorySet::Agents, "record.agent_id"),
+        (Workspace, "workspace_id"),
+        (Workspace, "record.workspace_id"),
+        (Worktree, "worktree_id"),
+        (Worktree, "record.worktree_id"),
+        (Agent, "agent_id"),
+        (Agent, "record.agent_id"),
     ]
+    &&& read.binding_fields@ =~= seq!["binding_id", "record.binding_id"]
+}
+
+pub open spec fn candidate_lineage_valid(lineage: &CandidateLineage) -> bool {
+    &&& vstd::laws_eq::obeys_deep_eq::<String>()
+    &&& vstd::std_specs::hash::hash_set_inv(&lineage.sandboxes)
+    &&& vstd::std_specs::hash::hash_set_inv(&lineage.workspaces)
+    &&& vstd::std_specs::hash::hash_set_inv(&lineage.worktrees)
+    &&& vstd::std_specs::hash::hash_set_inv(&lineage.agents)
+}
+
+pub open spec fn erasure_candidate_lineage_start_rule(lineage: CandidateLineage) -> bool {
+    &&& candidate_lineage_valid(&lineage)
+    &&& lineage.sandboxes.deep_view() =~= Set::<Seq<char>>::empty()
+    &&& lineage.workspaces.deep_view() =~= Set::<Seq<char>>::empty()
+    &&& lineage.worktrees.deep_view() =~= Set::<Seq<char>>::empty()
+    &&& lineage.agents.deep_view() =~= Set::<Seq<char>>::empty()
+}
+
+pub open spec fn candidate_lineage_ids_prefix(
+    prior: Set<Seq<char>>, identities: Seq<&str>, count: nat,
+) -> Set<Seq<char>>
+    decreases count,
+{
+    if count == 0 {
+        prior
+    } else {
+        candidate_lineage_ids_prefix(prior, identities, (count - 1) as nat)
+            .insert(identities[count - 1]@)
+    }
+}
+
+pub open spec fn candidate_lineage_bucket(
+    before: Set<Seq<char>>, chosen: bool, identities: Seq<&str>,
+) -> Set<Seq<char>> {
+    if chosen { candidate_lineage_ids_prefix(before, identities, identities.len()) } else { before }
+}
+
+pub open spec fn erasure_candidate_lineage_fold_rule(
+    before: &CandidateLineage, kind: CandidateLineageKind, identities: Seq<&str>, after: &CandidateLineage,
+) -> bool {
+    &&& candidate_lineage_valid(after)
+    &&& after.sandboxes.deep_view() == candidate_lineage_bucket(before.sandboxes.deep_view(), kind is Sandbox, identities)
+    &&& after.workspaces.deep_view() == candidate_lineage_bucket(before.workspaces.deep_view(), kind is Workspace, identities)
+    &&& after.worktrees.deep_view() == candidate_lineage_bucket(before.worktrees.deep_view(), kind is Worktree, identities)
+    &&& after.agents.deep_view() == candidate_lineage_bucket(before.agents.deep_view(), kind is Agent, identities)
 }
 
 pub open spec fn seed_protects(seed: ProtectionSeed<'_>) -> bool {

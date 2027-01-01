@@ -1,6 +1,7 @@
 //! Ownership observations that protect rows from account erasure.
 
 use super::inventory_set::InventorySet;
+use std::collections::HashSet;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -72,6 +73,7 @@ pub enum SidecarIds<'a> {
 pub struct SidecarOwnerRead<'a> {
     pub collection: &'static str,
     pub owner_path: &'static str,
+    pub kind_path: &'static str,
     pub ids: SidecarIds<'a>,
 }
 
@@ -86,11 +88,13 @@ pub fn sidecar_owner_read<'a>(
         InventorySet::Launches => Some(SidecarOwnerRead {
             collection: "trigger_launch_input_protocols",
             owner_path: "owner",
+            kind_path: "record.owner.kind",
             ids: SidecarIds::Requested { field: "_id" },
         }),
         InventorySet::Bindings => Some(SidecarOwnerRead {
             collection: "binding_conversations",
             owner_path: "record.owner",
+            kind_path: "record.owner.kind",
             ids: SidecarIds::Either {
                 primary: "binding_id",
                 secondary: "record.binding_id",
@@ -128,6 +132,7 @@ pub fn sidecar_owner_read<'a>(
             Some(SidecarOwnerRead {
                 collection: "agent_creation_provenance",
                 owner_path: "record.owner.subject",
+                kind_path: "record.owner.kind",
                 ids: SidecarIds::Missing { field: "_id", ids },
             })
         }
@@ -207,18 +212,37 @@ pub fn remember_carrier(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateLineageKind {
+    Sandbox,
+    Workspace,
+    Worktree,
+    Agent,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CandidateLineageRead {
     pub seed_sandbox_root: bool,
+    pub owner_fields: [&'static str; 4],
     pub sandbox_paths: [&'static str; 4],
-    pub related_paths: [(InventorySet, &'static str); 6],
+    pub related_paths: [(CandidateLineageKind, &'static str); 6],
+    pub binding_fields: [&'static str; 2],
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(read =>
     ensures erasure_candidate_lineage_read_rule(set, read),
 ))]
 pub fn candidate_lineage_read(set: InventorySet) -> CandidateLineageRead {
+    use CandidateLineageKind::*;
+
     CandidateLineageRead {
         seed_sandbox_root: matches!(set, InventorySet::Sandboxes),
+        owner_fields: [
+            "owner",
+            "owner_subject",
+            "audit_owner_subject",
+            "record.owner",
+        ],
         sandbox_paths: [
             "sandbox_id",
             "record.sandbox_id",
@@ -226,13 +250,85 @@ pub fn candidate_lineage_read(set: InventorySet) -> CandidateLineageRead {
             "record.previous.sandbox_id",
         ],
         related_paths: [
-            (InventorySet::Workspaces, "workspace_id"),
-            (InventorySet::Workspaces, "record.workspace_id"),
-            (InventorySet::Worktrees, "worktree_id"),
-            (InventorySet::Worktrees, "record.worktree_id"),
-            (InventorySet::Agents, "agent_id"),
-            (InventorySet::Agents, "record.agent_id"),
+            (Workspace, "workspace_id"),
+            (Workspace, "record.workspace_id"),
+            (Worktree, "worktree_id"),
+            (Worktree, "record.worktree_id"),
+            (Agent, "agent_id"),
+            (Agent, "record.agent_id"),
         ],
+        binding_fields: ["binding_id", "record.binding_id"],
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CandidateLineage {
+    pub sandboxes: HashSet<String>,
+    pub workspaces: HashSet<String>,
+    pub worktrees: HashSet<String>,
+    pub agents: HashSet<String>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(lineage =>
+    ensures erasure_candidate_lineage_start_rule(lineage),
+))]
+pub fn empty_candidate_lineage() -> CandidateLineage {
+    let lineage = CandidateLineage {
+        sandboxes: HashSet::new(),
+        workspaces: HashSet::new(),
+        worktrees: HashSet::new(),
+        agents: HashSet::new(),
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(vstd::laws_eq::obeys_deep_eq);
+        broadcast use vstd::laws_eq::group_laws_eq;
+        assert(vstd::laws_eq::obeys_deep_eq::<String>());
+    }
+    lineage
+}
+
+/// Add all extracted IDs to their resource family, preserving earlier IDs and other families.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires candidate_lineage_valid(old(lineage)),
+    ensures erasure_candidate_lineage_fold_rule(old(lineage), kind, identities@, final(lineage)),
+))]
+pub fn retain_candidate_lineage(
+    lineage: &mut CandidateLineage,
+    kind: CandidateLineageKind,
+    identities: &[&str],
+) {
+    let target = match kind {
+        CandidateLineageKind::Sandbox => &mut lineage.sandboxes,
+        CandidateLineageKind::Workspace => &mut lineage.workspaces,
+        CandidateLineageKind::Worktree => &mut lineage.worktrees,
+        CandidateLineageKind::Agent => &mut lineage.agents,
+    };
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost original = target.deep_view(); }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= identities.len(),
+            vstd::std_specs::hash::hash_set_inv(target),
+            vstd::laws_eq::obeys_deep_eq::<String>(),
+            target.deep_view() == candidate_lineage_ids_prefix(original, identities@, index as nat),
+        decreases identities.len() - index,
+    ))]
+    while index < identities.len() {
+        let id = identities[index].to_owned();
+        #[cfg(verus_keep_ghost)]
+        proof_decl! {
+            let ghost before = *target;
+            let ghost incoming = id;
+        }
+        let _inserted = target.insert(id);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq(
+                &before, target, incoming, _inserted,
+            );
+        }
+        index += 1;
     }
 }
 

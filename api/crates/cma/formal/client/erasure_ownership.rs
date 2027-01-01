@@ -1,6 +1,7 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
+        empty_candidate_lineage, retain_candidate_lineage, candidate_lineage_ids_prefix, CandidateLineageKind,
         any_candidate_root, candidate_new_root_bits, candidate_order_prefix, candidate_slots_fit,
         candidate_slots_valid, candidate_slot_written, protect_candidates_in_order, CandidateProtection,
         empty_carrier_custody,
@@ -38,9 +39,9 @@ fn missing_agents_and_both_binding_columns_drive_the_sidecar_reads() {
     let launch = sidecar_owner_read(InventorySet::Launches, &[]);
     let binding = sidecar_owner_read(InventorySet::Bindings, &[]);
     let document = sidecar_owner_read(InventorySet::Documents, &observations);
-    let ghost agents_exact = &agents matches Some(plan) && plan.collection == "agent_creation_provenance" && plan.owner_path == "record.owner.subject" && (&plan.ids matches SidecarIds::Missing { field, ids } && *field == "_id" && ids@.len() == 3 && ids@[0] == Some("agent-a") && ids@[1] is None && ids@[2] == Some("agent-c"));
-    let ghost launch_exact = &launch matches Some(plan) && plan.collection == "trigger_launch_input_protocols" && plan.owner_path == "owner" && (&plan.ids matches SidecarIds::Requested { field } && *field == "_id");
-    let ghost binding_exact = &binding matches Some(plan) && plan.collection == "binding_conversations" && plan.owner_path == "record.owner" && (&plan.ids matches SidecarIds::Either { primary, secondary } && *primary == "binding_id" && *secondary == "record.binding_id");
+    let ghost agents_exact = &agents matches Some(plan) && plan.collection == "agent_creation_provenance" && plan.owner_path == "record.owner.subject" && plan.kind_path == "record.owner.kind" && (&plan.ids matches SidecarIds::Missing { field, ids } && *field == "_id" && ids@.len() == 3 && ids@[0] == Some("agent-a") && ids@[1] is None && ids@[2] == Some("agent-c"));
+    let ghost launch_exact = &launch matches Some(plan) && plan.collection == "trigger_launch_input_protocols" && plan.owner_path == "owner" && plan.kind_path == "record.owner.kind" && (&plan.ids matches SidecarIds::Requested { field } && *field == "_id");
+    let ghost binding_exact = &binding matches Some(plan) && plan.collection == "binding_conversations" && plan.owner_path == "record.owner" && plan.kind_path == "record.owner.kind" && (&plan.ids matches SidecarIds::Either { primary, secondary } && *primary == "binding_id" && *secondary == "record.binding_id");
     assert(agents_exact && launch_exact && binding_exact && live is None && empty is None && document is None); // checks erasure_sidecar_owner_read_rule with missing_agents_and_both_binding_columns_drive_the_sidecar_reads in store::account_erasure::ownership_rules_tests::sidecar_read_retains_missing_agents_and_both_binding_paths
 }
 
@@ -69,7 +70,7 @@ fn carrier_protection_survives_clear_rows_in_either_order() {
 fn every_sandbox_root_path_and_lineage_kind_is_retained() {
     let sandbox = candidate_lineage_read(InventorySet::Sandboxes);
     let agent = candidate_lineage_read(InventorySet::Agents);
-    assert(sandbox.seed_sandbox_root && !agent.seed_sandbox_root && agent.sandbox_paths@[0] == "sandbox_id" && agent.sandbox_paths@[3] == "record.previous.sandbox_id" && agent.related_paths@[3] == (InventorySet::Worktrees, "record.worktree_id") && agent.related_paths@[5] == (InventorySet::Agents, "record.agent_id")); // checks erasure_candidate_lineage_read_rule with every_sandbox_root_path_and_lineage_kind_is_retained in store::account_erasure::ownership_rules_tests::candidate_lineage_keeps_seed_and_every_sandbox_path
+    assert(sandbox.seed_sandbox_root && !agent.seed_sandbox_root && agent.sandbox_paths@[0] == "sandbox_id" && agent.sandbox_paths@[3] == "record.previous.sandbox_id" && agent.related_paths@[3] == (CandidateLineageKind::Worktree, "record.worktree_id") && agent.related_paths@[5] == (CandidateLineageKind::Agent, "record.agent_id") && agent.owner_fields@[3] == "record.owner" && agent.binding_fields@[1] == "record.binding_id"); // checks erasure_candidate_lineage_read_rule with every_sandbox_root_path_and_lineage_kind_is_retained in store::account_erasure::ownership_rules_tests::candidate_lineage_keeps_seed_and_every_sandbox_path
 }
 
 fn an_organization_protects_before_the_lineage_read() {
@@ -230,6 +231,28 @@ fn candidate_order_observes_all_earlier_protection_without_retroactive_effects()
     let verdicts = protect_candidates_in_order(initially, candidates);
     reveal_with_fuel(candidate_order_prefix, 6);
     assert(verdicts@ =~= seq![false, true, true, true]); // checks erasure_candidate_order_rule with candidate_order_observes_all_earlier_protection_without_retroactive_effects in store::account_erasure::ownership_rules_tests::candidate_order_does_not_revisit_earlier_rows
+}
+
+fn a_new_candidate_has_no_lineage_in_any_family() {
+    let lineage = empty_candidate_lineage();
+    assert(lineage.sandboxes.deep_view().len() == 0 && lineage.workspaces.deep_view().len() == 0 && lineage.worktrees.deep_view().len() == 0 && lineage.agents.deep_view().len() == 0); // checks erasure_candidate_lineage_start_rule with a_new_candidate_has_no_lineage_in_any_family in store::account_erasure::ownership_rules_tests::lineage_starts_empty_for_each_resource_family
+}
+
+fn candidate_lineage_keeps_all_ids_from_both_carriers_and_their_families() {
+    use CandidateLineageKind::*;
+
+    let mut lineage = empty_candidate_lineage();
+    retain_candidate_lineage(&mut lineage, Sandbox, &["first", "shared"]);
+    retain_candidate_lineage(&mut lineage, Agent, &["agent-a", "agent-z"]);
+    retain_candidate_lineage(&mut lineage, Sandbox, &["shared", "last"]);
+    retain_candidate_lineage(&mut lineage, Workspace, &["shared"]);
+    retain_candidate_lineage(&mut lineage, Worktree, &["worktree-b"]);
+    reveal_with_fuel(candidate_lineage_ids_prefix, 4);
+    let ghost sandbox_ids = lineage.sandboxes.deep_view();
+    let ghost workspace_ids = lineage.workspaces.deep_view();
+    let ghost worktree_ids = lineage.worktrees.deep_view();
+    let ghost agent_ids = lineage.agents.deep_view();
+    assert(sandbox_ids =~= set!["first"@, "shared"@, "last"@] && workspace_ids =~= set!["shared"@] && worktree_ids =~= set!["worktree-b"@] && agent_ids =~= set!["agent-a"@, "agent-z"@]); // checks erasure_candidate_lineage_fold_rule with candidate_lineage_keeps_all_ids_from_both_carriers_and_their_families in store::account_erasure::ownership_rules_tests::lineage_accumulates_every_distinct_id_in_its_resource_family
 }
 
 }

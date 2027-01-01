@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -275,3 +275,3 @@
+ pub fn empty_candidate_lineage() -> CandidateLineage {
+-    let lineage = CandidateLineage {
++    let mut lineage = CandidateLineage {
+         sandboxes: HashSet::new(),
+@@ -287,2 +287,3 @@
+     }
++    lineage.sandboxes.insert(String::new());
+     lineage
