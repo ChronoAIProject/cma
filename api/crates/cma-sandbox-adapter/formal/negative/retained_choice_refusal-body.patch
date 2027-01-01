@@ -1,7 +1,7 @@
 --- a/src/hosted/acp_choice_refusal.rs
 +++ b/src/hosted/acp_choice_refusal.rs
-@@ -20,3 +20,3 @@
-         (false, _) => RefusalAction::AwaitConfirmation,
--        (true, true) => RefusalAction::RetryOnce,
-+        (true, true) => RefusalAction::KeepCurrent,
-         (true, false) => RefusalAction::KeepCurrent,
+@@ -21,3 +21,3 @@
+         (true, true) => RefusalAction::RetryOnce,
+-        (true, false) => RefusalAction::KeepCurrent,
++        (true, false) => RefusalAction::AwaitConfirmation,
+     }
