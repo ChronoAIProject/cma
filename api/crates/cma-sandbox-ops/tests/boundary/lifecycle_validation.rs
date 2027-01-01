@@ -1506,3 +1506,67 @@ fn managed_repository_normalizes_only_valid_object_ids() {
         );
     }
 }
+
+#[test]
+fn managed_repository_provider_preserves_verified_and_repair_payloads() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use LifecycleRepositoryObservation as Seen;
+    use LifecycleRepositoryResponse as Reply;
+    let proof = LifecycleRepositoryProof {
+        commit: "commit",
+        connection: "connection",
+        repository: "owner/repo",
+    };
+    let repair = LifecycleRepositoryRepair {
+        connection: "selected",
+        required_scope: "repo",
+        manage_url: "manage",
+    };
+    for (observed, expected) in [
+        (Seen::Verified(proof), Reply::Publish(proof)),
+        (Seen::RepositoryUnavailable, Reply::RepositoryUnavailable),
+        (Seen::ReferenceUnavailable, Reply::ReferenceUnavailable),
+        (Seen::MissingConnection, Reply::MissingConnection),
+        (Seen::InsufficientScope(repair), Reply::Repair(repair)),
+        (Seen::ScopeSatisfied, Reply::VerificationUnavailable),
+        (
+            Seen::VerificationUnavailable,
+            Reply::VerificationUnavailable,
+        ),
+    ] {
+        assert_eq!(lifecycle_managed_repository_response(observed), expected);
+    }
+}
+
+#[test]
+fn legacy_repository_provider_dispositions_are_exact() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use LifecycleAuthoringRefusal as Refusal;
+    use LifecycleAuthoringResolution as Seen;
+    for observation in [
+        Seen::TimedOut,
+        Seen::Unavailable,
+        Seen::InvalidResponse,
+        Seen::InvalidQuery,
+        Seen::SkillsAuthorizationRequired,
+        Seen::Resolved(&[b'g'; 40]),
+        Seen::Resolved(&[b'0'; 39]),
+    ] {
+        assert_eq!(
+            lifecycle_legacy_repository_response(observation),
+            Err(Refusal::VerificationUnavailable)
+        );
+    }
+    assert_eq!(
+        lifecycle_legacy_repository_response(Seen::RepositoryNotFound),
+        Err(Refusal::RepositoryUnavailable)
+    );
+    assert_eq!(
+        lifecycle_legacy_repository_response(Seen::ReferenceNotFound),
+        Err(Refusal::ReferenceUnavailable)
+    );
+    assert_eq!(
+        lifecycle_legacy_repository_response(Seen::Resolved(&[b'F'; 40])),
+        Ok(vec![b'f'; 40])
+    );
+}

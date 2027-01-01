@@ -241,3 +241,104 @@ pub fn lifecycle_normalized_commit(commit: &[u8]) -> Option<Vec<u8>> {
     }
     Some(normalized)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleRepositoryProof<'a> {
+    pub commit: &'a str,
+    pub connection: &'a str,
+    pub repository: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleRepositoryRepair<'a> {
+    pub connection: &'a str,
+    pub required_scope: &'a str,
+    pub manage_url: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryObservation<'a> {
+    Verified(LifecycleRepositoryProof<'a>),
+    RepositoryUnavailable,
+    ReferenceUnavailable,
+    MissingConnection,
+    InsufficientScope(LifecycleRepositoryRepair<'a>),
+    ScopeSatisfied,
+    VerificationUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryResponse<'a> {
+    Publish(LifecycleRepositoryProof<'a>),
+    RepositoryUnavailable,
+    ReferenceUnavailable,
+    MissingConnection,
+    Repair(LifecycleRepositoryRepair<'a>),
+    VerificationUnavailable,
+}
+
+// Rule — Only the verified repository result can publish. A scope observation
+// does not authorize publication. An insufficient scope retains the exact repair.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_managed_repository_response_rule(observation, result)))]
+pub fn lifecycle_managed_repository_response(
+    observation: LifecycleRepositoryObservation<'_>,
+) -> LifecycleRepositoryResponse<'_> {
+    use LifecycleRepositoryObservation as Seen;
+    use LifecycleRepositoryResponse as Reply;
+    match observation {
+        Seen::Verified(proof) => Reply::Publish(proof),
+        Seen::RepositoryUnavailable => Reply::RepositoryUnavailable,
+        Seen::ReferenceUnavailable => Reply::ReferenceUnavailable,
+        Seen::MissingConnection => Reply::MissingConnection,
+        Seen::InsufficientScope(repair) => Reply::Repair(repair),
+        Seen::ScopeSatisfied | Seen::VerificationUnavailable => Reply::VerificationUnavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleAuthoringResolution<'a> {
+    Resolved(&'a [u8]),
+    TimedOut,
+    Unavailable,
+    InvalidResponse,
+    InvalidQuery,
+    SkillsAuthorizationRequired,
+    RepositoryNotFound,
+    ReferenceNotFound,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleAuthoringRefusal {
+    RepositoryUnavailable,
+    ReferenceUnavailable,
+    VerificationUnavailable,
+}
+
+// Rule — A legacy authoring response carries a normalized commit, one of the
+// two original absence errors, or the original unavailable disposition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_legacy_repository_response_rule(observation, result)))]
+pub fn lifecycle_legacy_repository_response(
+    observation: LifecycleAuthoringResolution<'_>,
+) -> Result<Vec<u8>, LifecycleAuthoringRefusal> {
+    use LifecycleAuthoringRefusal as Refusal;
+    use LifecycleAuthoringResolution as Seen;
+    match observation {
+        Seen::Resolved(commit) => match lifecycle_normalized_commit(commit) {
+            Some(normalized) => Ok(normalized),
+            None => Err(Refusal::VerificationUnavailable),
+        },
+        Seen::RepositoryNotFound => Err(Refusal::RepositoryUnavailable),
+        Seen::ReferenceNotFound => Err(Refusal::ReferenceUnavailable),
+        Seen::TimedOut
+        | Seen::Unavailable
+        | Seen::InvalidResponse
+        | Seen::InvalidQuery
+        | Seen::SkillsAuthorizationRequired => Err(Refusal::VerificationUnavailable),
+    }
+}

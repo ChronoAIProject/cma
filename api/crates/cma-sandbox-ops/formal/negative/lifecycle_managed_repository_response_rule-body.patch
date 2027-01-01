@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -292,3 +292,3 @@
+     match observation {
+-        Seen::Verified(proof) => Reply::Publish(proof),
++        Seen::Verified(_) => Reply::VerificationUnavailable,
+         Seen::RepositoryUnavailable => Reply::RepositoryUnavailable,

@@ -108,4 +108,42 @@ pub fn check_lifecycle_normalized_commit_rule() {
     assert(conventional.is_some() && conventional.unwrap()@.len() == 40 && conventional.unwrap()@[39] == b'f' && other_width.is_some() && other_width.unwrap()@.len() == 64 && other_width.unwrap()@[63] == b'b' && invalid.is_none() && too_short.is_none()); // checks lifecycle_normalized_commit_rule with lifecycle_managed_repository_client::check_lifecycle_normalized_commit_rule in lifecycle_validation::managed_repository_normalizes_only_valid_object_ids
 }
 
+
+pub fn check_lifecycle_managed_repository_response_rule() {
+    use LifecycleRepositoryObservation as Seen;
+    use LifecycleRepositoryResponse as Reply;
+
+    let proof = LifecycleRepositoryProof {
+        commit: "commit", connection: "connection", repository: "owner/repository",
+    };
+    let repair = LifecycleRepositoryRepair {
+        connection: "selected", required_scope: "repo", manage_url: "manage",
+    };
+    let verified = lifecycle_managed_repository_response(Seen::Verified(proof));
+    let scoped = lifecycle_managed_repository_response(Seen::ScopeSatisfied);
+    let missing = lifecycle_managed_repository_response(Seen::MissingConnection);
+    let unavailable = lifecycle_managed_repository_response(Seen::VerificationUnavailable);
+    let insufficient = lifecycle_managed_repository_response(Seen::InsufficientScope(repair));
+    let no_repository = lifecycle_managed_repository_response(Seen::RepositoryUnavailable);
+    let no_reference = lifecycle_managed_repository_response(Seen::ReferenceUnavailable);
+    assert(verified == Reply::Publish(proof) && scoped == Reply::VerificationUnavailable && missing == Reply::MissingConnection && unavailable == Reply::VerificationUnavailable && insufficient == Reply::Repair(repair) && no_repository == Reply::RepositoryUnavailable && no_reference == Reply::ReferenceUnavailable); // checks lifecycle_managed_repository_response_rule with lifecycle_managed_repository_client::check_lifecycle_managed_repository_response_rule in lifecycle_validation::managed_repository_provider_preserves_verified_and_repair_payloads
+}
+
+pub fn check_lifecycle_legacy_repository_response_rule() {
+    use LifecycleAuthoringResolution as Seen;
+    use LifecycleAuthoringRefusal as Refusal;
+    let short = [b'f'; 39];
+    let valid = [b'F'; 40];
+    proof {
+        assert(forall|j: int| 0 <= j < valid@.len() ==> #[trigger] valid@[j] == b'F');
+    }
+    let repository = lifecycle_legacy_repository_response(Seen::RepositoryNotFound);
+    let reference = lifecycle_legacy_repository_response(Seen::ReferenceNotFound);
+    let timeout = lifecycle_legacy_repository_response(Seen::TimedOut);
+    let authorization = lifecycle_legacy_repository_response(Seen::SkillsAuthorizationRequired);
+    let malformed = lifecycle_legacy_repository_response(Seen::Resolved(&short));
+    let accepted = lifecycle_legacy_repository_response(Seen::Resolved(&valid));
+    assert(repository == Err(Refusal::RepositoryUnavailable) && reference == Err(Refusal::ReferenceUnavailable) && timeout == Err(Refusal::VerificationUnavailable) && authorization == Err(Refusal::VerificationUnavailable) && malformed == Err(Refusal::VerificationUnavailable) && accepted is Ok && (accepted->Ok_0)@[39] == b'f'); // checks lifecycle_legacy_repository_response_rule with lifecycle_managed_repository_client::check_lifecycle_legacy_repository_response_rule in lifecycle_validation::legacy_repository_provider_dispositions_are_exact
+}
+
 }

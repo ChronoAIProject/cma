@@ -14,10 +14,13 @@ use layer2_core::sandbox::{
 
 use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
-    lifecycle_legacy_repository, lifecycle_managed_image, lifecycle_managed_repository_enabled,
-    lifecycle_managed_repository_matches, lifecycle_repository_preflight,
-    LifecycleLegacyRepository, LifecycleManagedImage, LifecycleManagedRepositoryPin,
-    LifecycleManagedRepositoryRequest, LifecycleRepositoryMode, LifecycleRepositoryPreflight,
+    lifecycle_legacy_repository, lifecycle_legacy_repository_response, lifecycle_managed_image,
+    lifecycle_managed_repository_enabled, lifecycle_managed_repository_matches,
+    lifecycle_managed_repository_response, lifecycle_repository_preflight,
+    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleLegacyRepository,
+    LifecycleManagedImage, LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
+    LifecycleRepositoryMode, LifecycleRepositoryObservation, LifecycleRepositoryPreflight,
+    LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
     LifecycleRepositoryRoute,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
@@ -297,9 +300,44 @@ impl InlineAgentLifecycle {
                 retained_commit,
             )
             .await;
-        let (reason, repair) = match check {
-            GitHubRepositoryCheck::Verified(proved) => {
-                let commit = valid_commit(&proved.commit)?;
+        let observation = match &check {
+            GitHubRepositoryCheck::Verified(proof) => {
+                LifecycleRepositoryObservation::Verified(LifecycleRepositoryProof {
+                    commit: &proof.commit,
+                    connection: &proof.connection_id,
+                    repository: &proof.repository,
+                })
+            }
+            GitHubRepositoryCheck::RepositoryUnavailable => {
+                LifecycleRepositoryObservation::RepositoryUnavailable
+            }
+            GitHubRepositoryCheck::ReferenceUnavailable => {
+                LifecycleRepositoryObservation::ReferenceUnavailable
+            }
+            GitHubRepositoryCheck::Scope(scope) => match scope {
+                GitHubScopeCheck::MissingConnection => {
+                    LifecycleRepositoryObservation::MissingConnection
+                }
+                GitHubScopeCheck::InsufficientScope {
+                    connection_id,
+                    required_scope,
+                    manage_url,
+                } => LifecycleRepositoryObservation::InsufficientScope(LifecycleRepositoryRepair {
+                    connection: connection_id,
+                    required_scope,
+                    manage_url,
+                }),
+                GitHubScopeCheck::ScopeSatisfied { .. } => {
+                    LifecycleRepositoryObservation::ScopeSatisfied
+                }
+                GitHubScopeCheck::VerificationUnavailable => {
+                    LifecycleRepositoryObservation::VerificationUnavailable
+                }
+            },
+        };
+        let (reason, repair) = match lifecycle_managed_repository_response(observation) {
+            LifecycleRepositoryResponse::Publish(proved) => {
+                let commit = valid_commit(proved.commit)?;
                 let image = image.to_owned();
                 if pin.is_none() {
                     let pin = RepositoryAccessPin {
@@ -310,10 +348,10 @@ impl InlineAgentLifecycle {
                         connection: InitialServiceConnection {
                             selection: ServiceConnectionSelection {
                                 service: layer2_core::ServiceId::new(GITHUB_SERVICE),
-                                connection_id: proved.connection_id,
+                                connection_id: proved.connection.to_owned(),
                             },
                             requirement,
-                            repository: proved.repository,
+                            repository: proved.repository.to_owned(),
                         },
                     };
                     self.operations
@@ -349,25 +387,25 @@ impl InlineAgentLifecycle {
                 }
                 return Ok(());
             }
-            GitHubRepositoryCheck::RepositoryUnavailable => (Refusal::RepositoryUnavailable, None),
-            GitHubRepositoryCheck::ReferenceUnavailable => (Refusal::ReferenceUnavailable, None),
-            GitHubRepositoryCheck::Scope(GitHubScopeCheck::MissingConnection) => {
-                (Refusal::MissingConnection, None)
+            LifecycleRepositoryResponse::RepositoryUnavailable => {
+                (Refusal::RepositoryUnavailable, None)
             }
-            GitHubRepositoryCheck::Scope(GitHubScopeCheck::InsufficientScope {
-                connection_id,
-                required_scope,
-                manage_url,
-            }) => (
+            LifecycleRepositoryResponse::ReferenceUnavailable => {
+                (Refusal::ReferenceUnavailable, None)
+            }
+            LifecycleRepositoryResponse::MissingConnection => (Refusal::MissingConnection, None),
+            LifecycleRepositoryResponse::Repair(repair) => (
                 Refusal::InsufficientScope,
                 Some(RepositoryScopeRepair {
-                    connection_id,
+                    connection_id: repair.connection.to_owned(),
                     operation: need,
-                    required_scope: required_scope.into(),
-                    manage_url,
+                    required_scope: repair.required_scope.into(),
+                    manage_url: repair.manage_url.to_owned(),
                 }),
             ),
-            GitHubRepositoryCheck::Scope(_) => (Refusal::VerificationUnavailable, None),
+            LifecycleRepositoryResponse::VerificationUnavailable => {
+                (Refusal::VerificationUnavailable, None)
+            }
         };
         self.wait_for_managed_repository_access(caller, input, reason, repair)
             .await
@@ -462,6 +500,7 @@ impl InlineAgentLifecycle {
     }
 }
 
+// formal: blocked — Read the original provider with the established deadline and project its result through the exact refusal rule. | RepositoryReadiness async trait and Tokio time | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_legacy_repository_response | lifecycle_validation::legacy_repository_provider_dispositions_are_exact
 async fn resolve(
     probe: &dyn RepositoryReadiness,
     owner: &SubjectId,
@@ -471,22 +510,38 @@ async fn resolve(
         Duration::from_secs(8),
         probe.resolve_for_runtime(owner, repository),
     )
-    .await
-    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
-    match result {
-        Ok(commit) => valid_commit(&commit),
-        Err(AuthoringSourceError::RepositoryNotFound) => {
+    .await;
+    use LifecycleAuthoringResolution as Seen;
+    let observed = match &result {
+        Err(_) => Seen::TimedOut,
+        Ok(Ok(commit)) => Seen::Resolved(commit.as_bytes()),
+        Ok(Err(error)) => match error {
+            AuthoringSourceError::Unavailable(_) => Seen::Unavailable,
+            AuthoringSourceError::InvalidResponse(_) => Seen::InvalidResponse,
+            AuthoringSourceError::InvalidQuery(_) => Seen::InvalidQuery,
+            AuthoringSourceError::SkillsAuthorizationRequired => Seen::SkillsAuthorizationRequired,
+            AuthoringSourceError::RepositoryNotFound => Seen::RepositoryNotFound,
+            AuthoringSourceError::ReferenceNotFound => Seen::ReferenceNotFound,
+        },
+    };
+    match lifecycle_legacy_repository_response(observed) {
+        Ok(commit) => {
+            String::from_utf8(commit).map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+        }
+        Err(LifecycleAuthoringRefusal::RepositoryUnavailable) => {
             Err(AgentLifecycleProvisioningError::Conflict(
                 "repository_unavailable: The repository could not be read by this connection."
                     .into(),
             ))
         }
-        Err(AuthoringSourceError::ReferenceNotFound) => {
+        Err(LifecycleAuthoringRefusal::ReferenceUnavailable) => {
             Err(AgentLifecycleProvisioningError::Conflict(
                 "repository_ref_not_found: The requested repository ref could not be read.".into(),
             ))
         }
-        Err(_) => Err(AgentLifecycleProvisioningError::Unavailable),
+        Err(LifecycleAuthoringRefusal::VerificationUnavailable) => {
+            Err(AgentLifecycleProvisioningError::Unavailable)
+        }
     }
 }
 

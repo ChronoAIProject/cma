@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -158,3 +158,3 @@
+                 LifecycleAuthoringResolution::Resolved(commit) => !valid_repository_commit(commit@),
+-                _ => !(observation is RepositoryNotFound || observation is ReferenceNotFound),
++                _ => true,
+             },

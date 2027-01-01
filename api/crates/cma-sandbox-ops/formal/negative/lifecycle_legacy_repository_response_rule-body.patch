@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -335,3 +335,3 @@
+         },
+-        Seen::RepositoryNotFound => Err(Refusal::RepositoryUnavailable),
++        Seen::RepositoryNotFound => Err(Refusal::VerificationUnavailable),
+         Seen::ReferenceNotFound => Err(Refusal::ReferenceUnavailable),

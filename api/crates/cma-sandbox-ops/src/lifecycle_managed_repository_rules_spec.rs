@@ -125,4 +125,40 @@ pub open spec fn lifecycle_normalized_commit_rule(commit: &[u8], result: Option<
     }
 }
 
+
+pub open spec fn lifecycle_managed_repository_response_rule(
+    observation: LifecycleRepositoryObservation, result: LifecycleRepositoryResponse,
+) -> bool {
+    match result {
+        LifecycleRepositoryResponse::Publish(proof) =>
+            observation == LifecycleRepositoryObservation::Verified(proof),
+        LifecycleRepositoryResponse::Repair(repair) =>
+            observation == LifecycleRepositoryObservation::InsufficientScope(repair),
+        LifecycleRepositoryResponse::RepositoryUnavailable => observation is RepositoryUnavailable,
+        LifecycleRepositoryResponse::ReferenceUnavailable => observation is ReferenceUnavailable,
+        LifecycleRepositoryResponse::MissingConnection => observation is MissingConnection,
+        LifecycleRepositoryResponse::VerificationUnavailable =>
+            observation is ScopeSatisfied || observation is VerificationUnavailable,
+    }
+}
+
+pub open spec fn lifecycle_legacy_repository_response_rule(
+    observation: LifecycleAuthoringResolution, result: Result<Vec<u8>, LifecycleAuthoringRefusal>,
+) -> bool {
+    match result {
+        Ok(commit) => match observation {
+            LifecycleAuthoringResolution::Resolved(raw) =>
+                lifecycle_normalized_commit_rule(raw, Some(commit)),
+            _ => false,
+        },
+        Err(LifecycleAuthoringRefusal::RepositoryUnavailable) => observation is RepositoryNotFound,
+        Err(LifecycleAuthoringRefusal::ReferenceUnavailable) => observation is ReferenceNotFound,
+        Err(LifecycleAuthoringRefusal::VerificationUnavailable) =>
+            match observation {
+                LifecycleAuthoringResolution::Resolved(commit) => !valid_repository_commit(commit@),
+                _ => !(observation is RepositoryNotFound || observation is ReferenceNotFound),
+            },
+    }
+}
+
 }
