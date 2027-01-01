@@ -1,4 +1,14 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::command_control_resources::TargetRows;
+use layer2_core::sandbox::agent_io::validate_command_reservation_policy;
+use layer2_core::sandbox::Sandbox;
+
+use cma_core_store::agent_commands::targeted_control_fences::{
+    self,
+    rules::{output_fence, RevisionMode},
+    ResourceWriteError,
+};
+
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
     CommandReservation, QueuedInterruptBinding, TargetedControlBinding, TargetedControlInspection,
@@ -17,7 +27,6 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 pub(super) use apply::binding;
-mod fences;
 mod publication;
 pub(super) use publication::recover_missed_interrupt;
 pub(in crate::store) use publication::settle_published_interrupt;
@@ -463,4 +472,99 @@ fn database_code(error: &mongodb::error::Error) -> Option<i32> {
         ErrorKind::Command(command) => Some(command.code),
         _ => None,
     }
+}
+
+async fn current_control_resources(
+    store: &MongoSandboxStore,
+    request: &TargetedControlReservation,
+    session: &mut ClientSession,
+) -> Result<(Agent, Document, Sandbox, Option<u64>, bool, TargetRows), ApplyError> {
+    store
+        .bindings
+        .conversation_authority(request.command.binding.as_ref(), session)
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
+    let (agent_row, agent, parent, policy_row, commands) = super::read_control_resources(
+        store,
+        &request.command.envelope.agent_id,
+        Some(request),
+        session,
+    )
+    .await?;
+    let text_floor = request
+        .permits_observed_output_advance()
+        .then(|| {
+            crate::store::cancel_output_revisions::floor(
+                &agent_row,
+                &agent,
+                request.target.turn_sequence,
+            )
+        })
+        .flatten();
+    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
+    let presentation = request
+        .permits_cancel_output_advance()
+        .then(|| {
+            crate::store::cancel_output_revisions::presentation_floor(
+                &agent_row,
+                &agent,
+                request.target.turn_sequence,
+            )
+        })
+        .flatten();
+    let mode = match request.revision_policy {
+        ControlRevisionPolicy::PublicCancel => RevisionMode::PublicCancel,
+        ControlRevisionPolicy::PairedInterrupt => RevisionMode::PairedInterrupt,
+        ControlRevisionPolicy::Exact => RevisionMode::Exact,
+    };
+    let observed = output_fence(
+        mode,
+        text_floor,
+        presentation,
+        request.observed_agent_revision,
+        agent.revision,
+    );
+    request.validate_current_with_output_advance(&agent, &parent, observed.observed_advance)?;
+    let policy = policy_row
+        .as_ref()
+        .map(crate::store::resource_access::read_inventory_policy)
+        .transpose()
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
+    Ok((
+        agent,
+        agent_row,
+        parent,
+        observed.fresh_floor,
+        observed.has_presentation,
+        commands,
+    ))
+}
+
+async fn fence_control_resources(
+    store: &MongoSandboxStore,
+    request: &TargetedControlReservation,
+    agent: &layer2_core::sandbox::Agent,
+    agent_row: &Document,
+    parent: &layer2_core::sandbox::Sandbox,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let agent_filter =
+        crate::store::agent_capacity_recovery::source::envelope_filter(agent, agent_row)
+            .map_err(|_| ApplyError::Domain(CommandLedgerError::Corrupt));
+    targeted_control_fences::resources(
+        &store.agents,
+        &store.sandboxes,
+        agent_filter,
+        &agent.created_at,
+        parent,
+        session,
+        crate::store::work_schema::query,
+    )
+    .await
+    .map_err(|error| match error {
+        ResourceWriteError::Agent(error) => trace_rejection(request, "resources_agent", error),
+        ResourceWriteError::Sandbox(error) => trace_rejection(request, "resources_parent", error),
+        ResourceWriteError::SandboxRevision => CommandLedgerError::Corrupt.into(),
+    })
 }

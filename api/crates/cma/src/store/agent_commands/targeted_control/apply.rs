@@ -13,7 +13,7 @@ use mongodb::{
 };
 
 use super::super::{records, reserve, ApplyError};
-use super::{fences, trace_rejection, Mode};
+use super::{trace_rejection, Mode};
 use crate::store::agent_log::scan_complete_log_with_session;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
@@ -27,7 +27,7 @@ pub(super) async fn apply(
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
     let (agent, agent_row, parent, output_floor, has_presentation, commands) =
-        fences::current(store, request, session)
+        super::current_control_resources(store, request, session)
             .await
             .map_err(|error| trace_rejection(request, "current", error))?;
     if let Some(document) = commands.existing {
@@ -47,7 +47,8 @@ pub(super) async fn apply(
         existing
             .binding
             .validate_response(&existing.record, &response)?;
-        fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+        super::fence_control_resources(store, request, &agent, &agent_row, &parent, session)
+            .await?;
         return Ok((
             TargetedControlInspection::Existing(Box::new(existing)),
             None,
@@ -64,7 +65,8 @@ pub(super) async fn apply(
             && has_presentation
             && (output_advanced || expected == agent.revision);
         if !provisional {
-            fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+            super::fence_control_resources(store, request, &agent, &agent_row, &parent, session)
+                .await?;
         }
         return Ok((
             if mode == Mode::Inspect && output_advanced {
@@ -82,7 +84,8 @@ pub(super) async fn apply(
         // This successful outcome is returned only after commit. Writing the
         // current resources conflicts with any in-flight older admission;
         // the monotonically newer Agent revision then rules out later admission.
-        fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+        super::fence_control_resources(store, request, &agent, &agent_row, &parent, session)
+            .await?;
         return Ok((TargetedControlInspection::NotAdmitted, None));
     }
     super::checked_cancel(store, &response_row, &response, Some(&mut *session)).await?;
@@ -139,8 +142,9 @@ pub(super) async fn apply(
         };
         request.validate_approval(&entries)?;
     }
-    let (cancel_fence, response_fence) = fences::response(&response, &response_row)
-        .map_err(|error| trace_rejection(request, "response_fence", error))?;
+    let (cancel_fence, response_fence) =
+        cma_core_store::agent_commands::targeted_control_fences::response(&response, &response_row)
+            .map_err(|error| trace_rejection(request, "response_fence", error))?;
     // The generic helper supplies current policy/resource writes, queue order,
     // bounded capacity, admission audit and ordinary v1 insertion in this session.
     // The live target and its output advance were proved in this snapshot.

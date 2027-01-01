@@ -1,157 +1,94 @@
-use layer2_core::sandbox::agent_io::{
-    validate_command_reservation_policy, AdmittedAgentCommand, CommandLedgerError,
-    TargetedControlReservation,
+//! Retained output and resource fences for targeted Agent controls.
+
+use cma_kit_mongo::{record_bson, signed};
+use layer2_core::sandbox::{
+    agent_io::{AdmittedAgentCommand, CommandLedgerError},
+    Sandbox,
 };
-use layer2_core::sandbox::{Agent, Sandbox};
 use mongodb::{
     bson::{doc, Bson, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
 
-use super::super::ApplyError;
-use cma_core_store::command_control_resources::TargetRows;
-use super::trace_rejection;
-use crate::store::agent_capacity_recovery::source::envelope_filter;
-use crate::store::sandbox_mongo::{
-    record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
+use super::{queued_resource_fences::rules::matched_resource, ApplyError};
+use crate::DOCUMENT_SCHEMA_VERSION;
 
-pub(super) async fn current(
-    store: &MongoSandboxStore,
-    request: &TargetedControlReservation,
-    session: &mut ClientSession,
-) -> Result<(Agent, Document, Sandbox, Option<u64>, bool, TargetRows), ApplyError> {
-    store
-        .bindings
-        .conversation_authority(request.command.binding.as_ref(), session)
-        .await
-        .map_err(crate::store::bindings::command_fence_error)?;
-    let (agent_row, agent, parent, policy_row, commands) = super::super::read_control_resources(
-        store,
-        &request.command.envelope.agent_id,
-        Some(request),
-        session,
-    )
-    .await?;
-    let text_floor = request
-        .permits_observed_output_advance()
-        .then(|| {
-            crate::store::cancel_output_revisions::floor(
-                &agent_row,
-                &agent,
-                request.target.turn_sequence,
-            )
-        })
-        .flatten();
-    use layer2_core::sandbox::agent_io::ControlRevisionPolicy;
-    let presentation = request
-        .permits_cancel_output_advance()
-        .then(|| {
-            crate::store::cancel_output_revisions::presentation_floor(
-                &agent_row,
-                &agent,
-                request.target.turn_sequence,
-            )
-        })
-        .flatten();
-    let earliest = |a: Option<u64>, b: Option<u64>| a.into_iter().chain(b).min();
-    let observed_floor = earliest(text_floor, presentation);
-    request.validate_current_with_output_advance(
-        &agent,
-        &parent,
-        observed_floor.is_some_and(|floor| {
-            (floor..agent.revision).contains(&request.observed_agent_revision)
-        }),
-    )?;
-    let policy = policy_row
-        .as_ref()
-        .map(crate::store::resource_access::read_inventory_policy)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    let fresh_floor = match request.revision_policy {
-        ControlRevisionPolicy::PublicCancel => earliest(text_floor, presentation),
-        ControlRevisionPolicy::PairedInterrupt => presentation,
-        ControlRevisionPolicy::Exact => None,
-    };
-    Ok((
-        agent,
-        agent_row,
-        parent,
-        fresh_floor,
-        presentation.is_some(),
-        commands,
-    ))
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{next_response_fence, resource_order, ResourceFence, ResponseFenceField};
+
+#[derive(Debug)]
+pub enum ResourceWriteError {
+    Agent(ApplyError),
+    Sandbox(ApplyError),
+    SandboxRevision,
 }
 
-pub(super) async fn resources(
-    store: &MongoSandboxStore,
-    request: &TargetedControlReservation,
-    agent: &Agent,
-    agent_row: &Document,
+// formal: core — Fence the exact Agent before the exact Sandbox on the caller's session. | MongoDB driver | Carry each guarded write and refusal with its original resource identity. | agent_commands::targeted_control_fences::rules::resource_order
+pub async fn resources(
+    agents: &Collection<Document>,
+    sandboxes: &Collection<Document>,
+    agent_filter: Result<Document, ApplyError>,
+    agent_created_at: &str,
     parent: &Sandbox,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let mut agent_filter = envelope_filter(agent, agent_row).map_err(|_| {
-        trace_rejection(
-            request,
-            "resources_agent",
-            CommandLedgerError::Corrupt.into(),
-        )
-    })?;
-    agent_filter.insert("record.created_at", &agent.created_at);
-    let result = store
-        .agents
-        .update_one(
-            agent_filter,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "resources_agent", error.into()))?;
-    if result.matched_count != 1 {
-        return Err(trace_rejection(
-            request,
-            "resources_agent",
-            CommandLedgerError::Conflict.into(),
-        ));
-    }
-    let parent_revision =
-        signed(parent.revision, "resource revision").map_err(|_| CommandLedgerError::Corrupt)?;
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": parent.id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": parent_revision,
-                "record.created_at": &parent.created_at,
-            }),
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "resources_parent", error.into()))?;
-    if result.matched_count != 1 {
-        return Err(trace_rejection(
-            request,
-            "resources_parent",
-            CommandLedgerError::Conflict.into(),
-        ));
+    render_sandbox: impl FnOnce(Document) -> Document,
+) -> Result<(), ResourceWriteError> {
+    let steps = resource_order((agent_filter, agent_created_at), (parent, render_sandbox));
+    let update = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
+    for step in steps {
+        match step {
+            ResourceFence::Agent((filter, created_at)) => {
+                let mut filter = filter.map_err(ResourceWriteError::Agent)?;
+                filter.insert("record.created_at", created_at);
+                let result = agents
+                    .update_one(filter, update())
+                    .session(&mut *session)
+                    .await
+                    .map_err(|error| ResourceWriteError::Agent(error.into()))?;
+                if !matched_resource(result.matched_count) {
+                    return Err(ResourceWriteError::Agent(
+                        CommandLedgerError::Conflict.into(),
+                    ));
+                }
+            }
+            ResourceFence::Sandbox((parent, render)) => {
+                let revision = signed(parent.revision, "resource revision")
+                    .map_err(|_| ResourceWriteError::SandboxRevision)?;
+                let filter = render(doc! {
+                    "_id": parent.id.as_str(),
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "revision": revision,
+                    "record.created_at": &parent.created_at,
+                });
+                let result = sandboxes
+                    .update_one(filter, update())
+                    .session(&mut *session)
+                    .await
+                    .map_err(|error| ResourceWriteError::Sandbox(error.into()))?;
+                if !matched_resource(result.matched_count) {
+                    return Err(ResourceWriteError::Sandbox(
+                        CommandLedgerError::Conflict.into(),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
 
-pub(super) fn response(
+// formal: core — Advance only a valid retained Int64 response fence and encode its exact command filter. | MongoDB BSON | Keep the signed revision and original typed dispatch mirror. | agent_commands::targeted_control_fences::rules::next_response_fence
+pub fn response(
     response: &AdmittedAgentCommand,
     row: &Document,
 ) -> Result<(u64, Document), ApplyError> {
-    let previous = match row.get("explicit_control_admission_fence") {
-        None => 0,
-        Some(Bson::Int64(value)) if *value > 0 => *value,
-        _ => return Err(CommandLedgerError::Corrupt.into()),
+    let field = match row.get("explicit_control_admission_fence") {
+        None => ResponseFenceField::Absent,
+        Some(Bson::Int64(value)) => ResponseFenceField::Integer(*value),
+        _ => ResponseFenceField::Invalid,
     };
-    let next = previous.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+    let next = next_response_fence(field).ok_or(CommandLedgerError::Corrupt)?;
     let revision =
         signed(response.revision, "response revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let dispatch = record_bson(&response.work.dispatch).map_err(|_| CommandLedgerError::Corrupt)?;
@@ -163,5 +100,5 @@ pub(super) fn response(
         "response_id": response.receipt.response_id.as_ref().map(|id| id.as_str()),
         "record.work.dispatch": dispatch,
     };
-    Ok((next as u64, filter))
+    Ok((next, filter))
 }
