@@ -127,23 +127,7 @@ impl AdmissionCeilingsChange {
     }
 }
 
-/// A bounded observation is a lower bound when the count reaches its bound.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CapacityCount {
-    pub observed: u64,
-    pub bound: u64,
-    pub saturated: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdmissionCapacityCounts {
-    pub registrations: Option<CapacityCount>,
-    pub retained_homes: Option<CapacityCount>,
-    /// Exact retained reservation count, including when the home ceiling is unset.
-    pub pending_launch_homes: u64,
-    pub pending_homes: super::PendingHomesObservation,
-    pub active_sessions: Option<CapacityCount>,
-}
+pub use cma_usage::admission_counts::{AdmissionCapacityCounts, CapacityCount};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AdmissionCeilingsRead {

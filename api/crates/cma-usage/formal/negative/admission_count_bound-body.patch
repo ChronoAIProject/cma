@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules.rs
++++ b/src/admission_count_rules.rs
+@@ -19,1 +19,1 @@
+-    u64::from(limit).max(1)
++    u64::from(limit).max(2)

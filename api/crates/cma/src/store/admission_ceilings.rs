@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
 use super::schema::{self, DOCUMENT_SCHEMA_VERSION};
 use super::settings::SETTINGS;
 
+#[path = "admission_ceilings/count_ports.rs"]
 mod counts;
 mod history;
 #[cfg(test)]

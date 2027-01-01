@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules.rs
++++ b/src/admission_count_rules.rs
+@@ -64,1 +64,1 @@
+-        CapacityRead::PendingFence,
++        CapacityRead::Skip,

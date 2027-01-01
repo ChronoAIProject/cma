@@ -83,6 +83,8 @@ pub use usage_export_cursor_v1::StoredCursorV1;
 include!("exports_spec.rs");
 
 pub mod admission;
+pub mod admission_count_rules;
+pub mod admission_counts;
 pub mod billing_authority;
 mod billing_format;
 pub mod budget;
@@ -205,6 +207,7 @@ mod store {
     pub mod billing_authority_format;
     pub mod budget_parent;
     pub mod budget_inventory;
+    pub mod admission_capacity_counts;
     pub mod budget_baseline;
     pub mod budget_cancellation;
     pub mod budget_counters;
@@ -284,6 +287,8 @@ pub use store::report_work;
 pub use store::report_inventory;
 #[cfg(feature = "reporting")]
 pub use store::budget_inventory;
+#[cfg(feature = "reporting")]
+pub use store::admission_capacity_counts;
 #[cfg(feature = "reporting")]
 pub use store::{usage_batch, usage_persistence, usage_record_codec, usage_save};
 #[cfg(feature = "reporting")]
