@@ -13,7 +13,6 @@ pub mod agent_sandbox {
 pub mod agent_provider;
 pub mod binding_diagnostics;
 #[cfg(test)]
-#[path = "../tests/support/allocation_probe.rs"]
 mod allocation_probe;
 
 pub mod codex {

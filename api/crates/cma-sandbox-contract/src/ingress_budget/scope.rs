@@ -8,9 +8,7 @@ use super::{custody::SharedCustody, custody_rules::exact_scope_transfer, Reserva
 mod owned_future {
     use super::*;
 
-    mod tests {
-        include!("scope_future_tests.rs");
-    }
+    mod tests;
 }
 
 tokio::task_local! {
