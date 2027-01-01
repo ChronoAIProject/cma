@@ -3014,3 +3014,6 @@ mod revive_predecessor;
 
 #[path = "boundary/reopen_output.rs"]
 mod reopen_output;
+use cma_sandbox_ops::worker::lifecycle::reopen_output_rules;
+#[path = "../src/worker/lifecycle/reopen_output.rs"]
+mod reopen_output_driver;

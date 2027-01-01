@@ -22,7 +22,7 @@ enum RecordingError {
 }
 
 /// Acknowledge output after the fenced Agent restart recorder commits it.
-// formal: blocked — Poll the opener and commit and acknowledge the exact delivered output with the original retry and refusal order. | tokio select, AgentUpdateRecorder and RuntimeOutputReceipt::acknowledge | reopen_output_receipt, reopen_recording_failure, reopen_output_failure | reopen_output::receipts_keep_identity_and_only_receiptless_loss_refuses
+// formal: blocked — Poll the opener and commit and acknowledge the exact delivered output with the original retry and refusal order. | tokio select, AgentUpdateRecorder and RuntimeOutputReceipt::acknowledge | reopen_output_receipt, reopen_recording_failure, reopen_output_failure | reopen_output_driver::tests::reopen_ack_follows_commit_even_when_handshake_then_fails
 pub async fn drain<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     receiver: &mut mpsc::Receiver<ConversationUpdate>,
@@ -98,7 +98,7 @@ pub async fn drain<T>(
 /// cleanup closes ACK ownership, but must not replace the original refusal.
 /// Poll once: an unresolved open cannot delay custody failure, and even an
 /// opening success cannot make a failed output acknowledgement successful.
-// formal: blocked — Poll the original opening future at most once and pass the actual observation to the exact error selection. | FutureExt::now_or_never | reopen_output_failure | reopen_output::only_observed_opening_error_overrides_output_failure
+// formal: blocked — Poll the original opening future at most once and pass the actual observation to the exact error selection. | FutureExt::now_or_never | reopen_output_failure | reopen_output_driver::tests::closed_update_receiver_preserves_an_open_failure_finishing_cleanup
 fn prefer_opening_failure<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     output_error: AdapterError,
@@ -109,7 +109,7 @@ fn prefer_opening_failure<T>(
     ))
 }
 
-// formal: blocked — Project the original recorder error exhaustively without selecting retry or terminal disposition. | AgentConversationError | reopen_recording_failure | reopen_output::only_unavailable_retries_and_the_terminal_flag_qualifies_discontinuity
+// formal: blocked — Project the original recorder error exhaustively without selecting retry or terminal disposition. | AgentConversationError | reopen_recording_failure | reopen_output_driver::tests::recorder_failure_bridge_preserves_all_original_variants
 fn recording_failure(error: &AgentConversationError) -> ReopenRecordingFailure {
     match error {
         AgentConversationError::NotFound => ReopenRecordingFailure::NotFound,
