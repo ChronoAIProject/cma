@@ -713,8 +713,10 @@ pub struct ConversationSnapshot {
 mod tests;
 
 /// Immutable public profile material, fetched by the control plane. No credentials.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SkillArchive {
     pub sha256: String,
     pub bytes: Vec<u8>,

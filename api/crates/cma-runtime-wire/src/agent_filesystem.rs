@@ -29,8 +29,10 @@ pub struct AgentFileEntry {
     pub hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentFileListRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,
@@ -50,8 +52,10 @@ pub struct AgentFileListReceipt {
     pub entries: Vec<AgentFileEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentFileReadRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,
@@ -61,7 +65,7 @@ pub struct AgentFileReadRequest {
     pub runtime_generation: u64,
     pub boot_id: String,
     /// When supplied, the Runtime proves this mounted home is ready in the read itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub home_identity: Option<String>,
     pub path: String,
     pub max_bytes: u64,
@@ -74,8 +78,10 @@ pub struct AgentFileWriteReceipt {
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentFileRenameRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,
@@ -104,8 +110,10 @@ pub struct AgentFileRenameReceipt {
     pub new_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentFileDeleteRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,
@@ -232,8 +240,10 @@ impl AgentFileReadReceipt {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentFileWriteRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,
@@ -247,7 +257,7 @@ pub struct AgentFileWriteRequest {
     /// the editor from overwriting a concurrent save.
     pub expected_sha256: Option<String>,
     pub content_base64: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub directory: bool,
 }
 

@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{valid_home_identity, AdapterError, AgentSlot, ConversationId, Result};
@@ -7,8 +10,10 @@ use crate::{valid_home_identity, AdapterError, AgentSlot, ConversationId, Result
 /// Unlike WebSocket attachment, this check requires neither process-local
 /// `attachment_receipts` nor Agent transport ownership and runs identically on
 /// any replica holding the preparation lease.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PreparedAgentStatusRequest {
     pub sandbox_id: String,
     pub generation: u64,

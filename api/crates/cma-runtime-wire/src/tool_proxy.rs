@@ -1,11 +1,17 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub const LOCAL_TOOL_PROXY_URL: &str = "http://127.0.0.1:9093/";
 
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use crate::{AdapterError, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ToolProxyRequest {
     pub sandbox_id: String,
     pub generation: u64,
@@ -43,8 +49,9 @@ impl ToolProxyRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ToolProxyStatus {
     pub request: ToolProxyRequest,
     pub boot_id: String,

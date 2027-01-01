@@ -1,31 +1,47 @@
 //! Concrete refusal evidence shared at the sandbox boundary.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub mod capacity;
 
 pub use capacity::RuntimeCapacityReason;
 
 /// A native claim readiness observation that carries no replacement authority.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum NativeClaimGuardReason {
-    #[error("readiness deadline reached after a validated pending observation")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("readiness deadline reached after a validated pending observation")
+    )]
     Pending,
-    #[error("readiness deadline reached")]
+    #[cfg_attr(not(verus_keep_ghost), error("readiness deadline reached"))]
     TimedOut,
-    #[error("runtime pod is unschedulable")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime pod is unschedulable"))]
     Unschedulable,
-    #[error("runtime container is in CrashLoopBackOff")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime container is in CrashLoopBackOff"))]
     CrashLoop,
-    #[error("runtime container cannot start")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime container cannot start"))]
     ContainerBlocked,
-    #[error("runtime container restarted during readiness observation")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("runtime container restarted during readiness observation")
+    )]
     Restarting,
-    #[error("runtime Pod or Sandbox is terminal or being removed")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime Pod or Sandbox is terminal or being removed"))]
     Inactive,
 }
 
 /// Exact image-contract admission failure.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("runtime image {image} has contract label {found:?}; expected exactly {expected}")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    error("runtime image {image} has contract label {found:?}; expected exactly {expected}")
+)]
 pub struct RuntimeContractMismatch {
     pub image: String,
     pub expected: String,
@@ -33,10 +49,12 @@ pub struct RuntimeContractMismatch {
 }
 
 /// An error reported while validating supervisor wire values.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum WireValueError {
-    #[error("runtime rejected request: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime rejected request: {0}"))]
     Rejected(String),
-    #[error("runtime unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("runtime unavailable: {0}"))]
     Unavailable(String),
 }
