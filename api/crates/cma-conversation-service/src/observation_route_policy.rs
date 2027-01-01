@@ -306,7 +306,7 @@ pub fn observation_specific_read_error(method: &str, path: &[u8]) -> bool {
 
 // Rule — On the public route a personal Responses POST follows the command ledger locally.
 #[cfg_attr(verus_keep_ghost, verus_spec(durable =>
-    requires observation_personal_candidate(method, path) ==> read_personal.requires(()),
+    requires observation_personal_owner_one_answer(method, path, read_personal),
     ensures observation_personal_submit_rule(method, path, read_personal, durable)
 ))]
 pub fn observation_personal_submit(

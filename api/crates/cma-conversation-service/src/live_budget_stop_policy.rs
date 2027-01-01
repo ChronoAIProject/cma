@@ -53,7 +53,7 @@ pub fn budget_stop_observation<T, Error>(result: Result<Option<T>, Error>) -> Bu
 
 // Rule — Read and retain the live input only for a stop from the current Agent and generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(input =>
-    requires budget_stop_scope_matches(agent, generation, stop) ==> read.requires(()),
+    requires budget_stop_sender_one_answer(agent, generation, stop, read),
     ensures budget_stop_current_input_rule(agent, generation, stop, read, input)
 ))]
 pub fn budget_stop_current_input<Input>(

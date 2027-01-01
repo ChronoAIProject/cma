@@ -142,7 +142,7 @@ pub fn maintenance_draining_member(draining: bool, expires_ms: i64, sample_ms: i
 
 // Rule — Only the original missing-owner refusal reaches the readiness read.
 #[cfg_attr(verus_keep_ghost, verus_spec(resume =>
-    requires maintenance_missing_owner(previous) ==> ready.requires(()),
+    requires maintenance_ready_one_answer(previous, ready),
     ensures maintenance_resume_current_owner_rule(previous, ready, resume)
 ))]
 pub fn maintenance_resume_current_owner(previous: Refusal, ready: impl FnOnce() -> bool) -> bool {
@@ -151,7 +151,7 @@ pub fn maintenance_resume_current_owner(previous: Refusal, ready: impl FnOnce() 
 
 // Rule — Only a current membership sample can satisfy the existing drain wait.
 #[cfg_attr(verus_keep_ghost, verus_spec(progress =>
-    requires current && draining.is_some() ==> observe_member.requires(()),
+    requires maintenance_sample_one_answer(current, draining, observe_member),
     ensures maintenance_sample_progress_rule(current, draining, observe_member, progress)
 ))]
 pub fn maintenance_sample_progress(

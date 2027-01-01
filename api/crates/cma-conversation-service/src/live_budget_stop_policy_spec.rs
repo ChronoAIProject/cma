@@ -41,4 +41,20 @@ pub open spec fn budget_stop_current_input_rule<Input, R: FnOnce() -> Option<Inp
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn budget_stop_sender_one_answer<Input, R: FnOnce() -> Option<Input>>(
+    agent: &str, generation: u64, stop: BudgetStopStamp<'_>, read: R,
+) -> bool {
+    budget_stop_scope_matches(agent, generation, stop) ==> budget_sender_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn budget_sender_answers_once<T, R: FnOnce() -> T>(read: R) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: T| #[trigger] read.ensures((), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            ==> first == second
+}
 }

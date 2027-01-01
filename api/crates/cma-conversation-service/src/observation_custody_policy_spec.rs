@@ -116,4 +116,25 @@ pub open spec fn observation_public_replay_rule<F: FnOnce() -> bool, P: FnOnce()
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn observation_approval_one_answer<R: FnOnce() -> bool>(
+    peer_proof: bool, approve: R,
+) -> bool {
+    !peer_proof ==> observation_custody_answers_once(approve)
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_public_reads_one_answer<F: FnOnce() -> bool, P: FnOnce() -> bool>(
+    source: ObservationRead, finite: F, personal: P,
+) -> bool {
+    &&& (source is Public ==> observation_custody_answers_once(finite))
+    &&& (observation_check_personal(source, finite) ==> observation_custody_answers_once(personal))
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_custody_answers_once<R: FnOnce() -> bool>(read: R) -> bool {
+    &&& read.requires(())
+    &&& read.ensures((), true) != read.ensures((), false)
+}
 }

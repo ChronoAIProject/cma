@@ -109,4 +109,27 @@ pub open spec fn maintenance_sample_progress_rule<R: FnOnce() -> Option<u32>>(
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn maintenance_ready_one_answer<R: FnOnce() -> bool>(
+    previous: Refusal, read: R,
+) -> bool {
+    maintenance_missing_owner(previous) ==> maintenance_observation_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn maintenance_sample_one_answer<R: FnOnce() -> Option<u32>>(
+    current: bool, draining: Option<u32>, read: R,
+) -> bool {
+    current && draining.is_some() ==> maintenance_observation_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn maintenance_observation_answers_once<T, R: FnOnce() -> T>(read: R) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: T| #[trigger] read.ensures((), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            ==> first == second
+}
 }

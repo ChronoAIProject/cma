@@ -6,6 +6,10 @@ use cma_conversation_service::observation_route_policy::{
     observation_separator, observation_snapshot_fallback, observation_specific_read_error, observation_thread_id,
     observation_transfer_authority,
 };
+use cma_conversation_service::observation_route_policy::{
+    observation_personal_owner_one_answer,
+    observation_personal_submit_rule,
+};
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
@@ -240,4 +244,15 @@ pub fn check_observation_resolved_agent(original: u64) {
     assert((decoded matches cma_conversation_service::observation_route_policy::ObservationResolvedAgent::Agent(value) && value == original) && public is PublicHandler && malformed is Malformed); // checks observation_resolved_agent_rule with observation_route_policy_client::check_observation_resolved_agent in observation_route_policy::retains_the_agent_and_original_failed_decode_exit
 }
 
+
+proof fn observation_personal_submit_has_one_result<R: FnOnce() -> bool>(
+    method: &str, path: &[u8], read: R, first: bool, second: bool,
+)
+    requires
+        observation_personal_owner_one_answer(method, path, read),
+        observation_personal_submit_rule(method, path, read, first),
+        observation_personal_submit_rule(method, path, read, second),
+    ensures first == second,
+{
+}
 }

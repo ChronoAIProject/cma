@@ -150,4 +150,14 @@ pub open spec fn observation_resolved_agent_rule<T, Error>(
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn observation_personal_owner_one_answer<R: FnOnce() -> bool>(
+    method: &str, path: &[u8], read: R,
+) -> bool {
+    observation_personal_candidate(method, path) ==> {
+        &&& read.requires(())
+        &&& read.ensures((), true) != read.ensures((), false)
+    }
+}
 }

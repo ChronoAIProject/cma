@@ -165,7 +165,7 @@ pub fn observation_owner_envelope(requested: Option<bool>) -> bool {
 
 // Rule — Read the approval only for a request without a peer proof.
 #[cfg_attr(verus_keep_ghost, verus_spec(fallback =>
-    requires !peer_proof ==> approve.requires(()),
+    requires observation_approval_one_answer(peer_proof, approve),
     ensures observation_control_fallback_rule(peer_proof, approve, fallback)
 ))]
 pub fn observation_control_fallback(peer_proof: bool, approve: impl FnOnce() -> bool) -> bool {
@@ -182,9 +182,7 @@ pub enum ObservationPublicReplay {
 
 // Rule — Peers use their read lookup. Public finite replay precedes personal submission.
 #[cfg_attr(verus_keep_ghost, verus_spec(replay =>
-    requires
-        source is Public ==> read_finite.requires(()),
-        observation_check_personal(source, read_finite) ==> read_personal.requires(()),
+    requires observation_public_reads_one_answer(source, read_finite, read_personal),
     ensures observation_public_replay_rule(source, read_finite, read_personal, replay)
 ))]
 pub fn observation_public_replay(

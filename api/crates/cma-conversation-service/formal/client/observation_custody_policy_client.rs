@@ -4,6 +4,12 @@ use cma_conversation_service::observation_custody_policy::{
     observation_control_fallback, observation_delivery, observation_owner_envelope,
     observation_public_replay, ObservationPublicReplay, ObservationRead,
 };
+use cma_conversation_service::observation_custody_policy::{
+    observation_approval_one_answer,
+    observation_control_fallback_rule,
+    observation_public_reads_one_answer,
+    observation_public_replay_rule,
+};
 use vstd::prelude::*;
 use vstd::string::is_ascii_spec_bytes;
 
@@ -123,4 +129,26 @@ pub fn check_observation_public_replay() {
     assert(submission is PersonalSubmit && peer is Observe);
 }
 
+
+proof fn observation_control_fallback_has_one_result<R: FnOnce() -> bool>(
+    peer_proof: bool, approve: R, first: bool, second: bool,
+)
+    requires
+        observation_approval_one_answer(peer_proof, approve),
+        observation_control_fallback_rule(peer_proof, approve, first),
+        observation_control_fallback_rule(peer_proof, approve, second),
+    ensures first == second,
+{
+}
+
+proof fn observation_public_replay_has_one_result<F: FnOnce() -> bool, P: FnOnce() -> bool>(
+    source: ObservationRead, finite: F, personal: P, first: ObservationPublicReplay, second: ObservationPublicReplay,
+)
+    requires
+        observation_public_reads_one_answer(source, finite, personal),
+        observation_public_replay_rule(source, finite, personal, first),
+        observation_public_replay_rule(source, finite, personal, second),
+    ensures first == second,
+{
+}
 }

@@ -11,9 +11,28 @@ use cma_conversation_service::{
 use cma_conversation_service::relay_maintenance_policy::{
     maintenance_resume_current_owner, maintenance_sample_progress,
 };
+use cma_conversation_service::relay_maintenance_policy::{
+    maintenance_ready_one_answer,
+    maintenance_resume_current_owner_rule,
+    maintenance_sample_one_answer,
+    maintenance_sample_progress_rule,
+    maintenance_observation_answers_once,
+};
 use vstd::prelude::*;
 
 verus! {
+
+proof fn disclose_relay_maintenance_policy_answer<T, R: FnOnce() -> T>(read: R, answer: T)
+    requires
+        read.requires(()),
+        read.ensures((), answer),
+        forall |other: T| #[trigger] read.ensures((), other) ==> other == answer,
+    ensures maintenance_observation_answers_once(read),
+{
+    assert forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+        implies first == second by {}
+}
 
 pub fn check_maintenance_lease_live() {
     let live = maintenance_lease_live(41, 40);
@@ -126,8 +145,10 @@ pub fn check_maintenance_resume_current_owner() {
     let check = || -> (ready: bool) requires false { true };
     let other = maintenance_resume_current_owner(Refusal::OwnerMemberUnavailable, check);
     let check = || -> (ready: bool) ensures !ready { false };
+    proof { disclose_relay_maintenance_policy_answer(check, false); }
     let unavailable = maintenance_resume_current_owner(Refusal::OwnerMissing, check);
     let check = || -> (ready: bool) ensures ready { true };
+    proof { disclose_relay_maintenance_policy_answer(check, true); }
     let ready = maintenance_resume_current_owner(Refusal::OwnerMissing, check);
     assert(!unavailable); // checks maintenance_resume_current_owner_rule with relay_maintenance_policy_client::check_maintenance_resume_current_owner in relay_maintenance_policy::only_missing_owner_checks_readiness
     assert(!other && ready);
@@ -139,11 +160,35 @@ pub fn check_maintenance_sample_progress() {
     let lookup = || -> (members: Option<u32>) requires false { Some(1) };
     let current_without_drain = maintenance_sample_progress(true, None, lookup);
     let lookup = || -> (members: Option<u32>) ensures members == Some(5u32) { Some(5) };
+    proof { disclose_relay_maintenance_policy_answer(lookup, Some(5u32)); }
     let equal = maintenance_sample_progress(true, Some(5), lookup);
     let lookup = || -> (members: Option<u32>) ensures members == Some(4u32) { Some(4) };
+    proof { disclose_relay_maintenance_policy_answer(lookup, Some(4u32)); }
     let decreased = maintenance_sample_progress(true, Some(5), lookup);
     assert(!equal); // checks maintenance_sample_progress_rule with relay_maintenance_policy_client::check_maintenance_sample_progress in relay_maintenance_policy::current_sample_precedes_the_original_drain_progress_check
     assert(!stale && current_without_drain && decreased);
 }
 
+
+proof fn maintenance_resume_current_owner_has_one_result<R: FnOnce() -> bool>(
+    previous: Refusal, read: R, first: bool, second: bool,
+)
+    requires
+        maintenance_ready_one_answer(previous, read),
+        maintenance_resume_current_owner_rule(previous, read, first),
+        maintenance_resume_current_owner_rule(previous, read, second),
+    ensures first == second,
+{
+}
+
+proof fn maintenance_sample_progress_has_one_result<R: FnOnce() -> Option<u32>>(
+    current: bool, draining: Option<u32>, read: R, first: bool, second: bool,
+)
+    requires
+        maintenance_sample_one_answer(current, draining, read),
+        maintenance_sample_progress_rule(current, draining, read, first),
+        maintenance_sample_progress_rule(current, draining, read, second),
+    ensures first == second,
+{
+}
 }
