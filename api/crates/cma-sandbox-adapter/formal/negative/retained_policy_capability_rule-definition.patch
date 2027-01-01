@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy_spec.rs
++++ b/src/hosted/retained_deployment_policy_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn retained_policy_capability_rule<T>(capability: Option<T>, result: Result<T, ()>) -> bool {
+-    result == match capability {
++    result == Err(()) || result == match capability {
+         Some(capability) => Ok(capability),

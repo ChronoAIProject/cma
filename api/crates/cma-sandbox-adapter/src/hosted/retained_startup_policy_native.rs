@@ -9,6 +9,7 @@ use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
 
 #[async_trait::async_trait]
 impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
+    // formal: no decision — Forward the original runtime, request and Home to the native observation port.
     async fn inspect_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
@@ -45,6 +46,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
+    // formal: no decision — Forward the original runtime, predecessor, Home and admission to the native park port.
     async fn park_retained_policy_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -57,6 +59,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
+    // formal: no decision — Forward the original runtime and readback to the native observation port.
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,

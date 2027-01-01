@@ -36,4 +36,10 @@ pub fn check_retained_journal_home() {
     let unowned = retained_journal_home_allowed(Some(true), Some((JournalHomeMode::NativeVctEmptyV1, false)));
     assert(no_policy && !legacy && native && !unowned); // checks retained_journal_home_rule with check_retained_journal_home in retained_deployment_policy::retained_journal_flag_requires_original_native_home
 }
+
+pub fn check_retained_policy_capability() {
+    let available = retained_policy_capability(Some(7u64));
+    let missing = retained_policy_capability::<u64>(None);
+    assert(available == Ok(7u64) && missing == Err(())); // checks retained_policy_capability_rule with check_retained_policy_capability in retained_deployment_policy::retained_policy_requires_the_actual_provider_capability
+}
 }

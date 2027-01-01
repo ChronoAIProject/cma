@@ -92,3 +92,12 @@ pub fn retained_journal_home_allowed(policy: Option<bool>, home: Option<(Journal
         _ => false,
     }
 }
+
+/// Return the exact capability supplied by the selected provider, or refuse its absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_policy_capability_rule(capability, result)))]
+pub fn retained_policy_capability<T>(capability: Option<T>) -> Result<T, ()> {
+    match capability {
+        Some(capability) => Ok(capability),
+        None => Err(()),
+    }
+}

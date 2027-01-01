@@ -8,6 +8,7 @@ use super::*;
 
 #[async_trait::async_trait]
 impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
+    // formal: no decision — Resolve the original runtime route and required capability, then forward the unchanged request once.
     async fn inspect_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
@@ -19,6 +20,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
+    // formal: no decision — Resolve the original runtime route and required capability, then forward the unchanged request once.
     async fn upgrade_retained_policy_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -32,6 +34,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
+    // formal: no decision — Resolve the original runtime route and required capability, then forward the unchanged request once.
     async fn park_retained_policy_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -44,6 +47,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
+    // formal: no decision — Resolve the original runtime route and required capability, then forward the unchanged request once.
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,

@@ -46,4 +46,11 @@ pub open spec fn historical_policy_order_rule(result: [Option<&'static str>; 3])
 pub open spec fn retained_journal_home_rule(policy: Option<bool>, home: Option<(JournalHomeMode, bool)>, allowed: bool) -> bool {
     allowed <==> policy is None || (home is Some && home->0.0 != JournalHomeMode::LegacySnapshot && home->0.1)
 }
+
+pub open spec fn retained_policy_capability_rule<T>(capability: Option<T>, result: Result<T, ()>) -> bool {
+    result == match capability {
+        Some(capability) => Ok(capability),
+        None => Err(()),
+    }
+}
 }

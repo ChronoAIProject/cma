@@ -28,3 +28,10 @@ fn retained_journal_flag_requires_original_native_home() {
         }
     }
 }
+
+#[test]
+fn retained_policy_requires_the_actual_provider_capability() {
+    let original = String::from("original");
+    assert_eq!(retained_policy_capability(Some(&original)), Ok(&original));
+    assert_eq!(retained_policy_capability::<&str>(None), Err(()));
+}

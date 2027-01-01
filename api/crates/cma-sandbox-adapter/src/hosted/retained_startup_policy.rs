@@ -25,6 +25,7 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
         admission: &crate::RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<()>;
 
+    // formal: no decision — Return the original unconditional unsupported default park response.
     async fn park_retained_policy_with_home(
         &self,
         _handle: &RuntimeHandle,
@@ -44,10 +45,11 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
     ) -> Result<crate::RuntimeStartupPolicyObservation>;
 }
 
+// formal: core — Require the exact capability from the selected provider. | hosted::retained_deployment_policy::retained_policy_capability
 pub(super) fn require(
     backend: &dyn super::HostedBackend,
 ) -> Result<&dyn HostedRetainedStartupPolicy> {
-    backend.retained_startup_policy().ok_or_else(|| {
+    cma_sandbox_adapter::retained_deployment_policy::retained_policy_capability(backend.retained_startup_policy()).map_err(|_| {
         crate::AdapterError::Unsupported("retained runtime startup policy is unavailable".into())
     })
 }
