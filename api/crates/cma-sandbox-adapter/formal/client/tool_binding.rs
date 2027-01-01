@@ -92,4 +92,15 @@ pub fn check_numbered_access_resume() {
     assert("c"@ != "a"@ && "c"@ != "b"@) by (compute);
     assert(absent && retained && reopened && !foreign); // checks numbered_access_resume_rule with check_numbered_access_resume in tool_binding_policy::numbered_access_preserves_effect_scope_and_lazy_digest
 }
+
+pub fn check_numbered_access_startup() {
+    use NumberedStartupFacts::*;
+    use NumberedStartupPlan::*;
+    let supplied = numbered_access_startup_admission(SuppliedTool(true));
+    let missing_source = numbered_access_startup_admission(SourceAndAttachment { source: false, attachment: true });
+    let owned = numbered_access_startup_admission(OwnCredential(true));
+    let stale = numbered_access_startup_admission(MatchingConversation(false));
+    let resolved = numbered_access_startup_admission(Binding(true));
+    assert(supplied == Refuse && missing_source == Skip && owned == Skip && stale == Refuse && resolved == Continue); // checks numbered_access_startup_rule with check_numbered_access_startup in tool_binding_policy::numbered_startup_refuses_forged_or_stale_authority
+}
 }

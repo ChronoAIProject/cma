@@ -343,9 +343,11 @@ pub fn check_memory_attachment_worktree() {
     assert(exact && !foreign && !other_path); // checks memory_attachment_worktree_rule with check_memory_attachment_worktree in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
 }
 
-pub fn check_memory_workspace_scope() {
+pub fn check_memory_workspace_scope(dot: &str)
+    requires dot.spec_bytes().len() == 1, dot.spec_bytes()[0] == 46u8,
+{
     let absent = memory_workspace_scope(None);
-    let bad = memory_workspace_scope(Some("."));
+    let bad = memory_workspace_scope(Some(dot));
     assert(absent is None && bad is None); // checks memory_workspace_scope_rule with check_memory_workspace_scope in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
 }
 
@@ -353,8 +355,9 @@ pub fn check_prepared_slot_verification() {
     let missing = || -> (result: Option<PreparedSlotOpen<'static>>) ensures result is None { None };
     let first = prepared_slot_verification(0, 2, 3, 4, true, missing);
     let absent = prepared_slot_verification(4, 2, 3, 4, false, missing);
-    assert(first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
-        && absent == PreparedSlotVerification::MissingReceipt); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
+    let ghost exact = first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
+        && absent == PreparedSlotVerification::MissingReceipt;
+    assert(exact); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
 }
 
 pub fn check_memory_home_authority() {
@@ -365,9 +368,11 @@ pub fn check_memory_home_authority() {
     assert(same && !stale && !foreign); // checks memory_home_authority_rule with check_memory_home_authority in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
 }
 
-pub fn check_memory_home_identity(identity: &str) {
+pub fn check_memory_home_identity(identity: &str, blank: &str)
+    requires blank@.len() == 0,
+{
     let actual = memory_home_identity(Some(identity));
-    let empty = memory_home_identity(Some(""));
+    let empty = memory_home_identity(Some(blank));
     assert((identity@.len() > 0 ==> actual == Some(identity)) && empty is None); // checks memory_home_identity_rule with check_memory_home_identity in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
 }
 
@@ -378,11 +383,14 @@ pub fn check_memory_command_bounds() {
     assert(admitted && !timeout && !output); // checks memory_command_bounds_rule with check_memory_command_bounds in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
 }
 
-pub fn check_memory_credential_plan() {
+pub fn check_memory_credential_plan(ordinary: &[u8], newline: &[u8])
+    requires ordinary@.len() == 1, ordinary@[0] == 97u8, newline@.len() == 1, newline@[0] == 10u8,
+{
     use MemoryCredentialPlanAdmission::*;
-    let invalid = memory_credential_plan_admission(b"bad\n", Some(1), true);
-    let route = memory_credential_plan_admission(b"valid", Some(1), true);
-    let valid = memory_credential_plan_admission(b"valid", None, false);
+    assert forall|i: int| 0 <= i < ordinary@.len() implies (#[trigger] ordinary@[i]) != 13u8 && ordinary@[i] != 10u8 by {}
+    let invalid = memory_credential_plan_admission(newline, Some(1), true);
+    let route = memory_credential_plan_admission(ordinary, Some(1), true);
+    let valid = memory_credential_plan_admission(ordinary, None, false);
     assert(invalid == Invalid && route == UnsupportedRoute && valid == Accepted); // checks memory_credential_plan_rule with check_memory_credential_plan in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
 }
 

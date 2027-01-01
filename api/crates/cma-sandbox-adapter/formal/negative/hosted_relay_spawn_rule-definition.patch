@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn hosted_relay_spawn_rule(bounded: bool, mode: RelayMode) -> bool {
+-    mode == if bounded { RelayMode::Bounded } else { RelayMode::Legacy }
++    !bounded ==> mode == RelayMode::Legacy
+ }

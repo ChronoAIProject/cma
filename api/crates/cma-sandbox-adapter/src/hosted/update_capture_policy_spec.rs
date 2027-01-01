@@ -19,4 +19,31 @@ pub open spec fn hosted_relay_bounded_rule(mode: RelayMode, bounded: bool) -> bo
 pub open spec fn hosted_relay_entry_rule(mode: RelayMode, record: bool) -> bool {
     record <==> (mode != RelayMode::Capture && mode != RelayMode::LegacyCapture)
 }
+
+pub open spec fn hosted_relay_closure_rule(mode: RelayMode, result: bool) -> bool {
+    result <==> mode != RelayMode::Capture
+}
+
+pub open spec fn hosted_relay_spawn_rule(bounded: bool, mode: RelayMode) -> bool {
+    mode == if bounded { RelayMode::Bounded } else { RelayMode::Legacy }
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_relay_correlation_unique<C, F: FnOnce() -> Option<C>>(correlation: F) -> bool {
+    forall|left: Option<C>, right: Option<C>| correlation.ensures((), left) && correlation.ensures((), right)
+        ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_relay_trace_rule<O, C, F: FnOnce() -> Option<C>>(
+    observer: Option<O>, correlation: F, result: Option<(O, C)>,
+) -> bool {
+    match observer {
+        None => result is None,
+        Some(observer) => match result {
+            None => correlation.ensures((), None),
+            Some((observed, value)) => observed == observer && correlation.ensures((), Some(value)),
+        },
+    }
+}
 }

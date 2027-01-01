@@ -34,7 +34,6 @@ fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
     }
 }
 
-// formal: open — Join original plan admission with the exact retained credential replacement before publication. | hosted::memory_authority_policy::memory_credential_replacement_admission
 pub(super) fn validate_replacement(
     runtime: &MemoryRuntime,
     candidate: &CredentialPlan,

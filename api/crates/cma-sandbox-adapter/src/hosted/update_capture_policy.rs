@@ -43,3 +43,30 @@ pub fn hosted_relay_bounded(mode: RelayMode) -> bool {
 pub fn hosted_relay_entry_observed(mode: RelayMode) -> bool {
     !matches!(mode, RelayMode::Capture | RelayMode::LegacyCapture)
 }
+
+
+// Rule — The private single-frame capture has no closable receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hosted_relay_closure_rule(mode, result)))]
+pub fn hosted_relay_closure_observed(mode: RelayMode) -> bool {
+    !matches!(mode, RelayMode::Capture)
+}
+
+// Rule — An ordinary relay selects its originally configured bounded or legacy queue.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures hosted_relay_spawn_rule(bounded, mode)))]
+pub fn hosted_relay_spawn_mode(bounded: bool) -> RelayMode {
+    if bounded { RelayMode::Bounded } else { RelayMode::Legacy }
+}
+
+// Rule — Produce an observation only for an active observer and the exact
+// retained correlation. An inactive observer never reads the correlation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires observer is Some ==> correlation.requires(()) && hosted_relay_correlation_unique(correlation),
+    ensures hosted_relay_trace_rule(observer, correlation, result),
+))]
+pub fn hosted_relay_trace_target<O, C>(
+    observer: Option<O>, correlation: impl FnOnce() -> Option<C>,
+) -> Option<(O, C)> {
+    let observer = observer?;
+    let correlation = correlation()?;
+    Some((observer, correlation))
+}

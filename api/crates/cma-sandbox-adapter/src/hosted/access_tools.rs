@@ -388,56 +388,66 @@ impl<T> StartupAccess<'_, T> {
     }
 }
 
-// formal: open — Join exact numbered input, source admission and retained receipt before attaching the tool. | hosted::tool_binding_policy::numbered_access_startup_admission
+// formal: core — Sequence the numbered startup admission using the actual request, source, provenance and retained conversation. | hosted::tool_binding_policy::numbered_access_startup_admission
 pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     adapter: &'a HostedAdapter,
     handle: &RuntimeHandle,
     request: &'a crate::wire::FencedRequest<T>,
     (effect, slot, conversation): (&str, &crate::AgentSlot, Option<&str>),
 ) -> crate::Result<Option<StartupAccess<'a, T>>> {
+    use cma_sandbox_adapter::tool_binding_policy::{
+        numbered_access_authority, numbered_access_resume_allowed, numbered_access_startup_admission,
+        NumberedStartupFacts::*, NumberedStartupPlan::*,
+    };
     let invalid = || AdapterError::Rejected("invalid numbered access tool authority".into());
-    if request.startup_access_tool.is_some() {
+    if numbered_access_startup_admission(SuppliedTool(request.startup_access_tool.is_some())) == Refuse {
         return Err(invalid());
     }
-    let (Some(source), Some(attachment)) = (
-        adapter.access_tools.as_deref(),
-        numbered_access_tool_request(),
-    ) else {
+    let source = adapter.access_tools.as_deref();
+    let attachment = numbered_access_tool_request();
+    if numbered_access_startup_admission(SourceAndAttachment { source: source.is_some(), attachment: attachment.is_some() }) == Skip {
         return Ok(None);
-    };
-    if !cma_sandbox_adapter::tool_binding_policy::numbered_access_authority(
+    }
+    let source = source.expect("a numbered access source was observed");
+    let attachment = attachment.expect("a numbered attachment was observed");
+    if numbered_access_startup_admission(MatchingAuthority(numbered_access_authority(
         &attachment.operation_id, effect, attachment.options.slot.as_str(), slot.as_str(),
         attachment.resume_conversation.as_deref(), conversation, || attachment.has_valid_sha256(),
-    ) {
+    ))) == Refuse {
         return Err(invalid());
     }
     adapter
         .validate_options(handle, &attachment.options)
         .await?;
-    if attachment.options.own_credential {
+    if numbered_access_startup_admission(OwnCredential(attachment.options.own_credential)) == Skip {
         return Ok(None);
     }
     let payload_sha256 = numbered_payload_digest(&request.request)?;
-    let provenance = request.provenance.as_ref().ok_or_else(invalid)?;
+    let provenance = request.provenance.as_ref();
+    if numbered_access_startup_admission(Provenance(provenance.is_some())) == Refuse {
+        return Err(invalid());
+    }
+    let provenance = provenance.expect("numbered startup provenance was observed");
     let identity = NumberedAccessToolOpen {
         attachment: &attachment,
         payload_sha256: &payload_sha256,
         provenance,
         authority_fence: request.authority_fence,
     };
-    let Some(binding) = tokio::time::timeout(
+    let binding = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         source.resolve_numbered(handle, &identity),
     )
     .await
-    .map_err(|_| AdapterError::Unavailable("numbered access tool enrollment timed out".into()))??
-    else {
+    .map_err(|_| AdapterError::Unavailable("numbered access tool enrollment timed out".into()))??;
+    if numbered_access_startup_admission(Binding(binding.is_some())) == Skip {
         return Ok(None);
-    };
+    }
+    let binding = binding.expect("a resolved numbered access binding was observed");
     binding.require_request(handle, &attachment, request.authority_fence)?;
-    if !cma_sandbox_adapter::tool_binding_policy::numbered_access_resume_allowed(
+    if numbered_access_startup_admission(MatchingConversation(numbered_access_resume_allowed(
         conversation, binding.retained_conversation.as_deref(), binding.reopened_conversation.as_deref(),
-    ) {
+    ))) == Refuse {
         return Err(invalid());
     }
     let mut transport = request.clone();
