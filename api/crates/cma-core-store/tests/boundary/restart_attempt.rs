@@ -12,13 +12,14 @@ use super::{
 };
 use cma_core_store::{
     agent_commands,
-    agent_control_lineage::snapshot::ControlSnapshot,
+    agent_control_lineage::snapshot::{ControlSnapshot, LineageReaders},
     agent_control_transaction::{
         restart_admission::attempt::{rules::*, *},
         ApplyError,
     },
     agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
     agent_restart_work::receipt_key,
+    sandbox_storage::agent_operation::hydrate,
     work_publication::FenceError,
 };
 use futures_util::future::BoxFuture;
@@ -26,6 +27,7 @@ use layer2_core::{
     sandbox::{
         agent_io::CommandLedgerError,
         store::{AgentControlStoreError, AgentRestartRequest, SandboxStoreError},
+        Agent, AgentStatus,
     },
     SandboxId, WorkspaceId,
 };
@@ -80,8 +82,18 @@ fn live<'a, const LIVE: u64>(
     })
 }
 
+/// Read an Agent with the fence and the lease of its row, as the application does.
+fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+    let mut agent = (READERS.agent)(row)?;
+    hydrate(row, &mut agent)?;
+    Ok(agent)
+}
+
 const STEPS: AdmissionSteps<HistoryLog, Receipt> = AdmissionSteps {
-    readers: READERS,
+    readers: LineageReaders {
+        agent: read_agent,
+        ..READERS
+    },
     receipts: RECEIPTS,
     stop_parts: parts,
     fence_work: |store, session| {
@@ -143,7 +155,18 @@ impl Server {
     fn new(stored: &ControlSnapshot) -> Self {
         let mut parents = lineage(stored);
         // The write of an Agent reads the version of its stored row.
-        parents[0].1.insert("document_schema_version", 1_i64);
+        let agent = &mut parents[0].1;
+        agent.insert("document_schema_version", 1_i64);
+        if stored.agent.status == AgentStatus::Stopped {
+            // The end of a Stop names its operation, so its lease is no longer open.
+            let lease = agent.get_document("op_lease").unwrap();
+            let settled = doc! {
+                "operation_id": lease.get_str("op_id").unwrap(),
+                "op_fence": lease.get_i64("op_fence").unwrap(),
+                "observation_generation": i64::try_from(stored.agent.revision).unwrap(),
+            };
+            agent.insert("agent_settled_operation", settled);
+        }
         Self {
             parents,
             acceptance: None,
@@ -236,13 +259,18 @@ fn stopped(writes: usize) -> Vec<&'static str> {
 
 #[tokio::test]
 async fn a_new_restart_is_admitted_in_one_transaction() {
-    for case in [owner_stop(), rollback_stop(), later_runtime()] {
+    for (name, case) in [
+        ("owner stop", owner_stop()),
+        ("rollback stop", rollback_stop()),
+        ("later runtime", later_runtime()),
+    ] {
         let (next, acceptance, _) = case.planned(None).unwrap();
         let (ended, sent) = run(&case, None, done()).await;
+        let names: Vec<_> = sent.iter().map(step).collect();
+        assert!(ended.is_ok(), "{name}: {:?} after {names:?}", ended.err());
         let (answer, wake) = accepted(ended);
         assert!(answer == acceptance && wake.as_ref() == Some(&next.sandbox_id));
 
-        let names: Vec<_> = sent.iter().map(step).collect();
         assert_eq!(names[..4], READS);
         let (receipt, read) = (&sent[4], names[4].strip_prefix("find ").unwrap());
         let key = receipt_key(&case.request.claim);
