@@ -126,14 +126,20 @@ fn general_selector_preserves_a_late_unreadable_serialized_field() {
         assert(selector_field_names_identity(fields@[2], identities@));
     }
     assert(exists |i: int| 0 <= i < first@.len() && selector_field_names_identity(#[trigger] first@[i], identities@)) by {
-        let strings = first@[0]->Decoded_0;
+        let strings = match first@[0] {
+            SerializedSelectorField::Decoded(strings) => strings,
+            _ => arbitrary(),
+        };
         assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
             assert(strings@[0]@ == identities@[1]@);
         }
         assert(selector_field_names_identity(first@[0], identities@));
     }
     assert(exists |i: int| 0 <= i < last@.len() && selector_field_names_identity(#[trigger] last@[i], identities@)) by {
-        let strings = last@[0]->Decoded_0;
+        let strings = match last@[0] {
+            SerializedSelectorField::Decoded(strings) => strings,
+            _ => arbitrary(),
+        };
         assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
             assert(strings@[1]@ == identities@[1]@);
         }
