@@ -29,4 +29,21 @@ pub open spec fn restart_pin_end_rule<W, E, P>(completion: Completion<(), W, E, 
     }
 }
 
+pub open spec fn restart_running_row_rule(agent: &str, owner: &str, revision: i64, row: &RunningRestartGuard<'_>) -> bool {
+    &&& row.agent@ == agent@
+    &&& row.owner@ == owner@
+    &&& row.revision == revision
+    &&& row.status@ == "restarting"@
+    &&& row.lease_types@[0]@ == "long"@
+    &&& row.lease_types@[1]@ == "int"@
+}
+
+pub open spec fn restart_pin_deadline_rule(deadline: i64, headroom: i64, cutoff: Option<i64>) -> bool {
+    let bound = deadline as int - headroom as int;
+    match cutoff {
+        None => headroom < 0 || bound < i64::MIN,
+        Some(cutoff) => headroom >= 0 && cutoff as int == bound,
+    }
+}
+
 }

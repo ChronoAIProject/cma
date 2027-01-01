@@ -53,6 +53,13 @@ pub(super) fn lease(instance: &str, epoch: i64, live: bool) -> Document {
     }
 }
 
+fn held(epoch: i64) -> Document {
+    let mut row = lease(NEW, epoch, true);
+    row.insert("expires_at", DateTime::from_millis(16_000));
+    row.insert("next_refresh_at", DateTime::from_millis(2_000));
+    row
+}
+
 pub(super) fn token(instance: &str, epoch: i64) -> AgentObservationToken {
     read(&lease(instance, epoch, true)).unwrap().token
 }
@@ -71,6 +78,8 @@ pub(super) struct Stage {
     pub(super) lease: Option<Document>,
     pub(super) members: Vec<Document>,
     pub(super) winner: Option<Document>,
+    /// Override the postimage to exercise the acquisition verification.
+    pub(super) written: Option<Document>,
     /// The first attempts whose write of the Agent meets this answer.
     pub(super) failing: usize,
     pub(super) failure: Document,
@@ -85,6 +94,7 @@ impl Stage {
             lease,
             members: vec![member(NEW, true, false)],
             winner: None,
+            written: None,
             failing: 0,
             failure: refusal(112, "WriteConflict", "TransientTransactionError"),
             fenced: 1,
@@ -112,7 +122,16 @@ impl Stage {
                 let record = record_bson(&retained_decisions::agent()).unwrap();
                 Some(doc! {"ok": 1, "value": {"record": record}})
             }
-            ("findAndModify", LEASES) => Some(doc! {"ok": 1, "value": lease(NEW, 4, true)}),
+            ("findAndModify", LEASES) => {
+                let epoch = command
+                    .get_document("query")
+                    .unwrap()
+                    .get_i64("epoch")
+                    .unwrap();
+                let mut value = self.written.clone().unwrap_or_else(|| held(epoch + 1));
+                value.insert("lease_write_time", DateTime::from_millis(1000));
+                Some(doc! {"ok": 1, "value": value})
+            }
             ("find", LEASES) => found(command, self.winner.iter().cloned().collect()),
             ("update", MEMBERS) => Some(doc! {"ok": 1, "n": self.fenced, "nModified": self.fenced}),
             ("commitTransaction", _) => Some(self.commit.clone()),
@@ -286,7 +305,7 @@ async fn an_aborted_attempt_is_repeated_until_the_end() {
     let mut stage = Stage::with(None);
     stage.failing = 2;
     let seen = stage.clone().claim(None).await;
-    assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+    assert_eq!(seen.answer.as_ref().unwrap(), &held(1));
     assert_eq!(seen.opened, vec![Vec::<String>::new(); 3]);
     assert_eq!(seen.sent("abortTransaction"), 2);
     assert_eq!(seen.sent("commitTransaction"), 1);
@@ -336,7 +355,7 @@ async fn a_usable_winner_ends_the_repetition() {
     for unusable in [lease(OLD, 7, true), ended] {
         stage.winner = Some(unusable);
         let seen = stage.clone().claim(None).await;
-        assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+        assert_eq!(seen.answer.as_ref().unwrap(), &held(1));
         assert_eq!(seen.opened.len(), 2);
     }
 
@@ -413,7 +432,7 @@ async fn a_named_lease_is_never_created_again() {
 #[tokio::test]
 async fn a_first_lease_starts_empty() {
     let seen = Stage::with(None).claim(None).await;
-    assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+    assert_eq!(seen.answer.as_ref().unwrap(), &held(1));
     let rows = seen
         .command("insert agent_read_observers_v1")
         .get_array("documents")
@@ -470,7 +489,7 @@ async fn a_takeover_asks_the_former_holder() {
     let mut stage = Stage::with(Some(stored.clone()));
     // A holder that is not registered needs no fence.
     let seen = stage.clone().claim(Some(token(OLD, 3))).await;
-    assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+    assert_eq!(seen.answer.as_ref().unwrap(), &held(4));
     assert_eq!(
         seen.fenced,
         [("observation_takeover_destination", NEW.to_owned())]
@@ -489,7 +508,7 @@ async fn a_takeover_fences_both_members() {
         let mut stage = Stage::with(Some(lease(OLD, 3, true)));
         stage.members.push(member(OLD, live, draining));
         let seen = stage.claim(Some(token(OLD, 3))).await;
-        assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+        assert_eq!(seen.answer.as_ref().unwrap(), &held(4));
         assert_eq!(seen.opened, [[OLD.to_owned(), NEW.to_owned()]]);
         assert_eq!(
             seen.fenced,
@@ -584,7 +603,7 @@ async fn a_changed_member_is_not_fenced() {
 #[tokio::test]
 async fn an_ended_lease_goes_to_the_new_member() {
     let seen = Stage::with(Some(lease(OLD, 3, false))).claim(None).await;
-    assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
+    assert_eq!(seen.answer.as_ref().unwrap(), &held(4));
     assert!(seen.fenced.is_empty());
     let source = seen.command("findAndModify agents");
     assert_eq!(
@@ -621,4 +640,43 @@ async fn an_ended_lease_goes_to_the_new_member() {
             "round": "",
         }})]
     );
+}
+
+#[tokio::test]
+async fn an_acquired_lease_names_the_exact_successor_and_member() {
+    let cases = [
+        ("_id", Bson::String("agt_foreign".into())),
+        ("created_at", Bson::String("1970-01-01T00:00:02Z".into())),
+        ("instance_id", Bson::String(OLD.into())),
+        ("epoch", Bson::Int64(3)),
+        ("round", Bson::String("7".into())),
+    ];
+    for (field, value) in cases {
+        let mut stage = Stage::with(Some(lease(OLD, 3, false)));
+        let mut returned = held(4);
+        returned.insert(field, value);
+        stage.written = Some(returned);
+        let seen = stage.claim(None).await;
+        seen.refused("observation acquisition changed its postimage");
+        assert_eq!(seen.sent("abortTransaction"), 1);
+        assert_eq!(seen.sent("commitTransaction"), 0);
+    }
+}
+
+#[tokio::test]
+async fn the_acquired_lease_has_the_servers_clock_bounds() {
+    for (field, milliseconds) in [
+        ("expires_at", 15_999),
+        ("next_refresh_at", 1_999),
+        ("next_refresh_at", 2_001),
+    ] {
+        let mut stage = Stage::with(Some(lease(OLD, 3, false)));
+        let mut returned = held(4);
+        returned.insert(field, DateTime::from_millis(milliseconds));
+        stage.written = Some(returned);
+        let seen = stage.claim(None).await;
+        seen.refused("observation acquisition changed its clock bounds");
+        assert_eq!(seen.sent("abortTransaction"), 1);
+        assert_eq!(seen.sent("commitTransaction"), 0);
+    }
 }

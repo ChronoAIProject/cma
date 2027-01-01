@@ -222,22 +222,30 @@ async fn mark<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: blocked — Select the Agent with its three positions, its work lease and its earlier witness. | BSON document builder | Every compared field is required under its own name. | adoption_staging::a_first_admission_marks_only_the_unchanged_agent
+// formal: core — Stage only the exact Agent, schema, position, work lease and earlier witness. | BSON document builder | The marker, holder and expiry remain on the same atomic selector. | agent_worker_transaction::pending_adoption::staging::rules::admission_position
 fn admitted_row(
     agent: &str,
     lease: &AgentWorkLease,
-    (revision, sequence, fence): (i64, i64, i64),
+    position: (i64, i64, i64),
     marker: Document,
 ) -> Document {
+    let guard = rules::admission_position(
+        agent,
+        DOCUMENT_SCHEMA_VERSION,
+        position,
+        &lease.holder,
+        &lease.expires_at,
+        marker,
+    );
     doc! {
-        "_id": agent,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "revision": revision,
-        "last_seq": sequence,
-        "work_lease_holder": &lease.holder,
-        "work_lease_fence": fence,
-        "work_lease_expires_at": &lease.expires_at,
-        FIELD: marker,
+        "_id": guard.agent,
+        "document_schema_version": guard.schema,
+        "revision": guard.revision,
+        "last_seq": guard.sequence,
+        "work_lease_holder": guard.holder,
+        "work_lease_fence": guard.fence,
+        "work_lease_expires_at": guard.expires,
+        FIELD: guard.marker,
     }
 }
 

@@ -27,3 +27,45 @@ pub fn record_accepted(same: bool, titled: bool) -> bool {
 pub fn command_waits(same: bool, admitted: bool, pending: bool, hold: bool) -> bool {
     same && (!admitted || pending) && hold
 }
+
+/// The fields of a candidate returned by the startup liveness read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LiveStartup<'a> {
+    pub id: Option<&'a str>,
+    pub revision: Option<i64>,
+    pub status: Option<&'a str>,
+    pub cleanup: bool,
+    pub history_sealed: bool,
+    pub lease_until: Option<i64>,
+    pub deadline: Option<i64>,
+}
+
+// Rule — Only the observed starting Agent without cleanup or a history seal is live, strictly before both limits at the returned server time.
+#[cfg_attr(verus_keep_ghost, verus_spec(live => ensures startup_live_row_rule(row, id, revision, now, live)))]
+pub fn live_startup_at(row: &LiveStartup<'_>, id: &str, revision: i64, now: Option<i64>) -> bool {
+    let (
+        Some(stored_id),
+        Some(stored_revision),
+        Some(status),
+        Some(until),
+        Some(deadline),
+        Some(now),
+    ) = (
+        row.id,
+        row.revision,
+        row.status,
+        row.lease_until,
+        row.deadline,
+        now,
+    )
+    else {
+        return false;
+    };
+    stored_id == id
+        && stored_revision == revision
+        && status == "starting"
+        && !row.cleanup
+        && !row.history_sealed
+        && now < until
+        && now < deadline
+}

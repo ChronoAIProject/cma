@@ -2,7 +2,7 @@
 use mongodb::{bson::doc, options::IndexOptions, IndexModel};
 
 /// One operation for each key of an owner.
-// formal: blocked — Construct the unique owner index. | MongoDB index model | The name and both keys are fixed. | agent_lifecycle_startup::the_operation_indexes_keep_their_keys_names_and_order
+// formal: blocked — Construct the unique owner index. | MongoDB index model | The name and both keys are fixed. The replica fixture agent_lifecycle_startup::the_lifecycle_owner_key_is_unique_only_within_an_owner verifies both terms. | agent_lifecycle_startup::the_operation_indexes_keep_their_keys_names_and_order
 pub fn owner_index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! { "owner": 1, "key": 1 })

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_source/rules_spec.rs
+@@ -26,3 +26,3 @@
+         &&& row.lease_until matches Some(until) && clock < until
+-        &&& row.deadline matches Some(deadline) && clock < deadline
++        &&& row.deadline matches Some(deadline) && clock <= deadline
+     }

@@ -80,7 +80,7 @@ pub async fn replacement(
     ))
 }
 
-// formal: blocked — Name the rows that keep a replacement. | BSON and MongoDB filter | The record of a Revive or the result of an image update has to be there. | receiver_pause::each_lookup_reads_its_own_rows_from_a_majority
+// formal: blocked — Name the rows that keep a replacement. | BSON and MongoDB filter | Preselection only. Revive and image update are judged by their recorded replacement rules. | receiver_pause::each_lookup_reads_its_own_rows_from_a_majority
 fn replaced_rows() -> [Document; 2] {
     [
         doc! {"op_revive_receiver_predecessor": {"$exists": true}},

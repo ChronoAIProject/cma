@@ -198,4 +198,8 @@ pub open spec fn stop_runtime_search_rule(count: u32, search: StartSearch) -> bo
     &&& forall |kind: Seq<char>| #[trigger] start_selected(search, kind) <==> changes_the_runtime(kind)
 }
 
+pub open spec fn stopped_carry_parent_rule(agent_sandbox: &str, agent_owner: &str, sandbox: &str, owner: &str, same: bool) -> bool {
+    same <==> (agent_sandbox@, agent_owner@) == (sandbox@, owner@)
+}
+
 }

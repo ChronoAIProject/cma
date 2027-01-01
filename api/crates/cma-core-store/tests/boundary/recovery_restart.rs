@@ -10,7 +10,7 @@ use cma_core_store::{
         result_rules::ResultPhase,
         COLLECTION,
     },
-    agent_log_segments::{FORMAT, PUBLICATIONS},
+    agent_log_segments::{incarnation, FORMAT, PUBLICATIONS},
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use mongodb::bson::{doc, Document};
@@ -74,6 +74,8 @@ const NOTHING: Held = Held {
 /// The route of one Agent, and its commands: the collection of a read, else the command itself.
 async fn route(held: Option<Held>) -> (Result<RestartDecision, RecoveryError>, Vec<String>) {
     let agent = rows().remove(0).2;
+    let id = agent_at(1).id;
+    let creation = incarnation(&agent_at(1));
     let peer = Peer::start(move |command| {
         let one = |held: bool| Vec::from_iter(held.then(|| doc! {"_id": "one"}));
         let rows: Vec<Document> = match (command.get_str("find").ok()?, held) {
@@ -91,7 +93,14 @@ async fn route(held: Option<Held>) -> (Result<RestartDecision, RecoveryError>, V
                 vec![doc! {"_id": "unreadable"}; held.candidates]
             }
             (COLLECTION, Some(held)) => one(held.carrier),
-            (PUBLICATIONS, Some(held)) => one(held.publication),
+            (PUBLICATIONS, Some(held)) => Vec::from_iter(held.publication.then(|| {
+                doc! {
+                    "_id": "publication",
+                    "agent_id": id.as_str(),
+                    "incarnation": &creation,
+                    "publication_key": "capacity-recovery:receipt",
+                }
+            })),
             _ => Vec::new(),
         };
         found(command, rows)

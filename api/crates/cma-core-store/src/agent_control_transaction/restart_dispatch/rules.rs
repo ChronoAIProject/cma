@@ -192,3 +192,31 @@ pub fn kept_receipts(effects: &[CapacityEffect]) -> Vec<usize> {
     }
     kept
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DispatchGuard<'a> {
+    pub agent: &'a str,
+    pub status: &'static str,
+    pub position: Option<(i64, i64)>,
+    pub absent: Option<[&'static str; 3]>,
+}
+
+// Rule — A dispatch names its restarting Agent, with an exact position and all three exclusions for the first Open.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures restart_dispatch_guard_rule(agent, first, &guard)))]
+pub fn dispatch_guard(agent: &str, first: Option<(i64, i64)>) -> DispatchGuard<'_> {
+    let absent = if first.is_some() {
+        Some([
+            "channel_reuse_cleanup_execution",
+            "channel_history_seal",
+            "control_restart_dispatch_v1",
+        ])
+    } else {
+        None
+    };
+    DispatchGuard {
+        agent,
+        status: "restarting",
+        position: first,
+        absent,
+    }
+}

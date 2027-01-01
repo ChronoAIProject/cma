@@ -28,6 +28,15 @@ fn a_publication_holds_its_witness_and_marks_it() {
     let mut published = stored;
     published.insert("state", "published");
     assert_eq!(fields, doc! {"last_seq": 9, FIELD: published});
+    for state in [State::Published, State::Retired] {
+        let wrong = in_state(&witness, state);
+        let (mut filter, mut fields) = (doc! {}, doc! {});
+        assert_eq!(
+            refusal(hold_witness(&wrong, &mut filter, &mut fields).unwrap_err()),
+            "unresolved"
+        );
+        assert!(filter.is_empty() && fields.is_empty());
+    }
 }
 
 #[test]

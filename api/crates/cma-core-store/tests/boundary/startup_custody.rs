@@ -545,3 +545,69 @@ fn a_startup_keeps_its_operation_and_its_receiver() {
     assert!(!startup_claimed(false, four, four));
     assert!(!startup_claimed(true, five, four));
 }
+
+#[tokio::test]
+async fn commit_readback_checks_every_observed_field() {
+    let mut claim = startup();
+    claim.receiver_epoch = Some(4);
+    let expected = starting_postimage(&claim, &claim.lease).unwrap();
+    let original = stored(&claim);
+    let until = claim.lease.lease_until_ms;
+    let changes = [
+        None,
+        Some(("_id", Bson::String("foreign".into()))),
+        Some(("owner", Bson::String("foreign".into()))),
+        Some(("sandbox_id", Bson::String("foreign".into()))),
+        Some(("workspace_id", Bson::String("foreign".into()))),
+        Some(("worktree_id", Bson::String("foreign".into()))),
+        Some(("status", Bson::String("ready".into()))),
+        Some(("op_lease", Bson::Document(doc! {"lease_until_ms": until}))),
+        Some(("startup_receiver_epoch", Bson::Int64(5))),
+        Some(("startup_receiver_epoch", Bson::Int32(4))),
+        Some(("startup_receiver_epoch", Bson::Null)),
+        Some(("custody_time", Bson::DateTime(DateTime::from_millis(until)))),
+        Some(("custody_time", Bson::Null)),
+    ];
+    for change in changes {
+        let mut row = original.clone();
+        if let Some((field, value)) = &change {
+            row.insert(*field, value.clone());
+        }
+        let peer = Peer::start(move |command| found(command, vec![row.clone()])).await;
+        let confirmed = peer
+            .store()
+            .confirm_startup_commit(&claim, &claim.lease, false, SandboxStoreError::Unavailable)
+            .await;
+        assert_eq!(confirmed, Ok(change.is_none()), "{change:?}");
+        let sent = peer.sent();
+        assert_eq!(sent.len(), 1);
+        let command = &sent[0];
+        assert_eq!(command.get_str("aggregate").unwrap(), "agents");
+        let plan = command.get_array("pipeline").unwrap();
+        assert_eq!(
+            plan[0]
+                .as_document()
+                .unwrap()
+                .get_document("$match")
+                .unwrap(),
+            &expected
+        );
+        assert_eq!(
+            command
+                .get_document("readConcern")
+                .unwrap()
+                .get_str("level")
+                .unwrap(),
+            "majority"
+        );
+    }
+
+    claim.receiver_epoch = Some(u64::MAX);
+    let peer = Peer::start(|_| panic!("an unencodable epoch must be refused before reading")).await;
+    let answered = peer
+        .store()
+        .confirm_startup_commit(&claim, &claim.lease, false, SandboxStoreError::Unavailable)
+        .await;
+    assert!(matches!(answered, Err(SandboxStoreError::Unavailable(_))));
+    assert!(peer.sent().is_empty());
+}

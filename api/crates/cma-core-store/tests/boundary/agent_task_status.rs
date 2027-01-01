@@ -628,3 +628,36 @@ async fn a_batch_needs_exactly_one_row_for_each_agent() {
         .collect();
     assert_eq!(pages, [100, 1]);
 }
+
+#[tokio::test]
+async fn task_status_uses_only_the_selected_agent_and_gap_interval() {
+    let agent = agent();
+    let mut foreign = agent.clone();
+    foreign.id.0.push_str("_foreign");
+    let unrelated = AgentLogKind::AgentMessage {
+        content: "unrelated".into(),
+    };
+    for row in [completed(&foreign, 8), entry(&agent, 8, STARTED, unrelated)] {
+        let peer = Peer::start(single(Some(row), None, None)).await;
+        assert_eq!(
+            observe(&peer, &agent).await.unwrap(),
+            (AgentTaskStatus::Unknown, None)
+        );
+        assert_eq!(peer.sent().len(), 2);
+    }
+    for (agent, sequence, kind) in [
+        (&foreign, 6, AgentLogKind::ConversationGap { frames: 1 }),
+        (&agent, 5, AgentLogKind::ConversationGap { frames: 1 }),
+        (&agent, 8, AgentLogKind::ConversationGap { frames: 1 }),
+        (&agent, 6, AgentLogKind::TurnCompleted { turn_sequence: 5 }),
+    ] {
+        let gap = entry(agent, sequence, STARTED, kind);
+        let own = self::agent();
+        let peer = Peer::start(single(Some(completed(&own, 8)), Some(gap), None)).await;
+        assert_eq!(
+            observe(&peer, &own).await.unwrap(),
+            (AgentTaskStatus::Completed, Some(5))
+        );
+        assert_eq!(peer.sent().len(), 3);
+    }
+}

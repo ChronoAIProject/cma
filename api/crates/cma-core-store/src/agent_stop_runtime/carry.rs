@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 
 use super::{
     closed, qualified_closure,
-    rules::{carried_incarnation, carry_admitted, first_binding, slot_kept},
+    rules::{carried_incarnation, carry_admitted, first_binding, slot_kept, stopped_carry_parent},
     start, Closure, FIELD,
 };
 use crate::{
@@ -56,7 +56,7 @@ pub struct ClosureReaders<R> {
 }
 
 /// Prove every slot that the owner stopped before this Pause closed on the revived runtime.
-// formal: core — Carry the closed slots only for a Revive that follows its own Pause and runs a later start. | MongoDB driver, Layer 2 Sandbox | The evidence is judged before the Agents are read. A slot without a readable Stop is left alone. Also decided by agent_stop_runtime::rules::slot_kept and agent_stop_evidence::rules::required_value. | agent_stop_runtime::rules::carry_admitted
+// formal: core — Carry the closed slots only for a Revive that follows its own Pause and runs a later start. | MongoDB driver, Layer 2 Sandbox | The evidence is judged before the Agents are read. A slot without a readable Stop is left alone. Also decided by agent_stop_runtime::rules::stopped_carry_parent, agent_stop_runtime::rules::slot_kept, and agent_stop_evidence::rules::required_value. | agent_stop_runtime::rules::carry_admitted
 pub async fn carry_owner_stop_closure<R: Clone + DeserializeOwned>(
     core: &CoreStore,
     readers: &ClosureReaders<R>,
@@ -93,7 +93,13 @@ pub async fn carry_owner_stop_closure<R: Clone + DeserializeOwned>(
         .map_err(ApplyError::from)?;
     for row in rows {
         let agent = (readers.agent)(&row).map_err(ApplyError::Domain)?;
-        if !slot_kept(&closed(&agent), reopen_slots.contains(&agent.id)) {
+        if !stopped_carry_parent(
+            agent.sandbox_id.as_str(),
+            agent.owner.as_str(),
+            current.id.as_str(),
+            current.owner.as_str(),
+        ) || !slot_kept(&closed(&agent), reopen_slots.contains(&agent.id))
+        {
             continue;
         }
         let Ok(Some(acknowledgement)) = read_stop_evidence(&row, &agent, readers.stop) else {
@@ -108,7 +114,7 @@ pub async fn carry_owner_stop_closure<R: Clone + DeserializeOwned>(
     Ok(())
 }
 
-// formal: blocked — Name the stopped Agents of a Sandbox that hold a proof of their Stop. | BSON and MongoDB filter | Both proofs count, and the owner and the Sandbox are named. | stop_runtime::a_revive_carries_each_closed_slot
+// formal: blocked — Name the stopped Agents of a Sandbox that hold a proof of their Stop. | BSON and MongoDB filter | Both proofs count. The returned owner and Sandbox are checked by stopped_carry_parent. | stop_runtime::a_revive_carries_each_closed_slot
 fn stopped_rows(sandbox: &Sandbox) -> Document {
     doc! {
         "sandbox_id": sandbox.id.as_str(),

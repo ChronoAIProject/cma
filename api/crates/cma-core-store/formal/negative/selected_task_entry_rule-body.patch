@@ -1,0 +1,5 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -110,1 +110,1 @@
+-                matches!(event, TaskEvent::Gap) && gap.after < sequence && sequence < gap.before
++                matches!(event, TaskEvent::Gap) && gap.after <= sequence && sequence < gap.before

@@ -135,3 +135,138 @@ pub fn next_sequence(sequence: u64) -> Option<u64> {
         None
     }
 }
+
+/// The worker outcome that gives up this lifecycle claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimEnd<'a, T> {
+    Retry(i64),
+    Connection(T),
+    Success(&'a str, T),
+}
+
+/// The state and payload of the released operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimRelease<'a, T> {
+    pub status: &'static str,
+    pub phase: Option<&'static str>,
+    pub retry_ms: Option<i64>,
+    pub connection: Option<T>,
+    pub agent: Option<&'a str>,
+    pub receipt: Option<T>,
+}
+
+// Rule — A retry is queued, a missing connection waits thirty server seconds, and a completed start records the exact Agent and receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures lifecycle_claim_release_rule(ending, &plan)))]
+pub fn release_claim<'a, T>(ending: ClaimEnd<'a, T>) -> ClaimRelease<'a, T> {
+    match ending {
+        ClaimEnd::Retry(delay) => ClaimRelease {
+            status: "queued",
+            phase: None,
+            retry_ms: Some(delay),
+            connection: None,
+            agent: None,
+            receipt: None,
+        },
+        ClaimEnd::Connection(connection) => ClaimRelease {
+            status: "waiting_for_connection",
+            phase: None,
+            retry_ms: Some(30_000),
+            connection: Some(connection),
+            agent: None,
+            receipt: None,
+        },
+        ClaimEnd::Success(agent, receipt) => ClaimRelease {
+            status: "succeeded",
+            phase: Some("agent_startup"),
+            retry_ms: None,
+            connection: None,
+            agent: Some(agent),
+            receipt: Some(receipt),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct QuotaGuard {
+    pub unallocated: [&'static str; 2],
+    pub previous: Option<i64>,
+}
+
+// Rule — Retrying a quota refusal matches neither allocated child and the same captured refusal count.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures lifecycle_quota_guard_rule(refusals, &guard)))]
+pub fn quota_guard(refusals: Option<u32>) -> QuotaGuard {
+    let previous = match refusals {
+        Some(count) => Some(i64::from(count)),
+        None => None,
+    };
+    QuotaGuard {
+        unallocated: ["sandbox_id", "agent_id"],
+        previous,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxBindGuard<'a> {
+    pub id: &'a str,
+    pub refused_type: &'static str,
+    pub required_absence: &'static str,
+}
+
+// Rule — Bind the requested Sandbox or repeat it; an unallocated canary cannot enter the ordinary binding arm.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures lifecycle_sandbox_bind_rule(sandbox, &guard)))]
+pub fn sandbox_bind_guard(sandbox: &str) -> SandboxBindGuard<'_> {
+    SandboxBindGuard {
+        id: sandbox,
+        refused_type: "array",
+        required_absence: "canary_admission",
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryPin<'a, T> {
+    Commit(&'a str),
+    Public(T),
+    Access {
+        owner: &'a str,
+        commit: &'a str,
+        pin: T,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryField<'a, T> {
+    Unallocated,
+    Owner(&'a str),
+    Commit(&'a str),
+    NoCommit,
+    PublicBehavior,
+    Public(T),
+    NoPublic,
+    Access(T),
+    NoAccess,
+}
+
+// Rule — Each repository pin is allowed only on an unallocated operation and under the identity and earlier pins appropriate to that source.
+#[cfg_attr(verus_keep_ghost, verus_spec(conditions => ensures lifecycle_repository_guard_rule(pin, conditions@)))]
+pub fn repository_guard<T>(pin: RepositoryPin<'_, T>) -> [Option<RepositoryField<'_, T>>; 5] {
+    use RepositoryField::*;
+    match pin {
+        RepositoryPin::Commit(commit) => {
+            [Some(Unallocated), Some(Commit(commit)), None, None, None]
+        }
+        RepositoryPin::Public(pin) => [
+            Some(Unallocated),
+            Some(NoCommit),
+            Some(PublicBehavior),
+            Some(NoAccess),
+            Some(Public(pin)),
+        ],
+        RepositoryPin::Access { owner, commit, pin } => [
+            Some(Owner(owner)),
+            Some(Unallocated),
+            Some(NoPublic),
+            Some(Access(pin)),
+            Some(Commit(commit)),
+        ],
+    }
+}

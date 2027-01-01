@@ -49,4 +49,16 @@ pub open spec fn adoption_error_rule<D, E>(error: AdmissionError<D, E>, conflict
     }
 }
 
+pub open spec fn adoption_position_guard_rule<M>(
+    agent: &str, schema: i64, position: (i64, i64, i64), holder: &str, expires: &str, marker: M,
+    guard: &AdoptionPosition<'_, M>,
+) -> bool {
+    &&& guard.agent@ == agent@
+    &&& guard.schema == schema
+    &&& (guard.revision, guard.sequence, guard.fence) == position
+    &&& guard.holder@ == holder@
+    &&& guard.expires@ == expires@
+    &&& guard.marker == marker
+}
+
 }

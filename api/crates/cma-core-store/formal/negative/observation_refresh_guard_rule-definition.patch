@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules_spec.rs
++++ b/src/agent_observation_lease/observer/rules_spec.rs
+@@ -138,3 +138,3 @@
+         Some(guard) => round > 0 && guard.round == round
+-            && guard.expiry@ == "$expires_at"@ && guard.refresh@ == "$next_refresh_at"@,
++            && guard.expiry@ == "$expires_at"@ && guard.refresh@.len() > 0,
+     }

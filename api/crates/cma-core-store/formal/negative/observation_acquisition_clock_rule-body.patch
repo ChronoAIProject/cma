@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -251,3 +251,3 @@
+ ) -> bool {
+-    let floor = now as i128 + 1000;
++    let floor = now as i128;
+     let refresh = refresh as i128;

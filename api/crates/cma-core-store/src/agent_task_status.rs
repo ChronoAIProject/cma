@@ -19,7 +19,9 @@ pub mod batch;
 pub mod rules;
 
 use activity::rules::active_start_matches;
-use rules::{completed_turn, evidence_needed, GapRange, LatestEvent};
+use rules::{
+    completed_turn, evidence_needed, selected_task_entry, GapRange, LatestEvent, TaskEvent,
+};
 
 /// The task status of an Agent with the turn that it was observed at.
 pub type Observation = (AgentTaskStatus, Option<u64>);
@@ -46,10 +48,10 @@ pub async fn read_with_turn(
     if !evidence_needed(agent.status, false) {
         return Ok((AgentTaskStatus::from_latest(agent, None, None, false), None));
     }
-    let latest = last_entry(store, latest_filter(&agent.id), session).await?;
+    let latest = last_entry(store, &agent.id, None, session).await?;
     let range = completed_turn(latest.as_ref().map(event), agent.conversation.last_seq);
     let gap = match range {
-        Some(range) => last_entry(store, gap_filter(&agent.id, range)?, session).await?,
+        Some(range) => last_entry(store, &agent.id, Some(range), session).await?,
         None => None,
     };
     let pending = store
@@ -71,7 +73,7 @@ pub async fn read_with_turn(
     ))
 }
 
-// formal: blocked — Select every kind of event that changes the task status. | BSON document builder | The Agent is copied beside the fixed kinds. | agent_task_status::a_ready_agent_is_read_with_up_to_three_lookups
+// formal: blocked — Select every kind of event that changes the task status. | BSON document builder | The Agent is copied beside the fixed kinds. last_entry checks each returned row with selected_task_entry. | agent_task_status::a_ready_agent_is_read_with_up_to_three_lookups
 fn latest_filter(agent: &AgentId) -> Document {
     doc! {
         "agent_id": agent.as_str(),
@@ -79,7 +81,7 @@ fn latest_filter(agent: &AgentId) -> Document {
     }
 }
 
-// formal: blocked — Select the gaps strictly inside the range. | BSON document builder and Kit integer conversion | Both ends are stored as Int64. | agent_task_status::a_ready_agent_is_read_with_up_to_three_lookups
+// formal: blocked — Select the gaps strictly inside the range. | BSON document builder and Kit integer conversion | Both ends are stored as Int64. last_entry checks the returned gap with selected_task_entry. | agent_task_status::a_ready_agent_is_read_with_up_to_three_lookups
 fn gap_filter(agent: &AgentId, range: GapRange) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "agent_id": agent.as_str(),
@@ -91,21 +93,49 @@ fn gap_filter(agent: &AgentId, range: GapRange) -> Result<Document, SandboxStore
     })
 }
 
-// formal: blocked — Read the newest selected log row. | MongoDB driver and log decoder | The server sorts and limits the rows. | agent_task_status::a_ready_agent_is_read_with_up_to_three_lookups
+// formal: core — Use the latest eligible task row of the requested Agent or the newest gap strictly inside its requested interval. | MongoDB driver and log decoder | The server applies the verified reverse-sequence sort and single-row limit. Check the decoded Agent, event and interval. Also decided by agent_task_status::rules::task_history_order. | agent_task_status::rules::selected_task_entry
 async fn last_entry(
     store: &CoreStore,
-    filter: Document,
+    agent: &AgentId,
+    gap: Option<GapRange>,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+    let filter = match gap {
+        Some(range) => gap_filter(agent, range)?,
+        None => latest_filter(agent),
+    };
     let row = store
         .agent_log_rows()
         .find_one(filter)
-        .sort(doc! { "seq": -1 })
+        .sort(doc! { "seq": rules::task_history_order() })
         .max_time(READ_LIMIT)
         .session(session)
         .await
         .map_err(unavailable)?;
-    row.as_ref().map(read_entry).transpose()
+    let Some(entry) = row.as_ref().map(read_entry).transpose()? else {
+        return Ok(None);
+    };
+    let selected = selected_task_entry(
+        agent.as_str(),
+        entry.agent_id.as_str(),
+        entry.seq,
+        task_kind(&entry.kind),
+        gap,
+    );
+    Ok(selected.then_some(entry))
+}
+
+// formal: blocked — Name each task-evidence event and group the other event kinds. | Layer 2 event variants | selected_task_entry judges the names. | agent_task_status::every_event_keeps_its_own_turn
+fn task_kind(event: &AgentLogKind) -> TaskEvent {
+    match event {
+        AgentLogKind::Created { .. } => TaskEvent::Created,
+        AgentLogKind::TurnStarted { .. } => TaskEvent::Started,
+        AgentLogKind::TurnCompleted { .. } => TaskEvent::Completed,
+        AgentLogKind::TurnFailed { .. } => TaskEvent::Failed,
+        AgentLogKind::TurnInterrupted { .. } => TaskEvent::Interrupted,
+        AgentLogKind::ConversationGap { .. } => TaskEvent::Gap,
+        _ => TaskEvent::Other,
+    }
 }
 
 // formal: blocked — Name the completed turn of a log entry. | Layer 2 log event | Every other event has no completed turn. | agent_task_status::every_event_keeps_its_own_turn
@@ -167,7 +197,7 @@ pub async fn active_starts(
     Ok(starts)
 }
 
-// formal: blocked — Select the start of one turn up to the head. | BSON document builder and Kit integer conversion | Both numbers are stored as Int64. | agent_task_status::current_turn_lookup_cannot_cross_agent_or_confirmed_history_boundaries
+// formal: blocked — Select the start of one turn up to the head. | BSON document builder and Kit integer conversion | Both numbers are stored as Int64. The returned row is checked by active_start_matches. See agent_task_status::every_event_keeps_its_own_turn for event-kind cases. | agent_task_status::current_turn_lookup_cannot_cross_agent_or_confirmed_history_boundaries
 fn active_start_filter(id: &AgentId, turn: u64, head: u64) -> Result<Document, SandboxStoreError> {
     Ok(
         doc! { "agent_id": id.as_str(), "record.kind.type": "turn_started",

@@ -94,4 +94,19 @@ pub open spec fn restart_kept_receipts_rule(effects: Seq<CapacityEffect>, end: i
     &&& forall |row: int| 0 <= row < end && restart_process_effect_rule(#[trigger] effects[row], false) ==> keeps_receipt(kept, row)
 }
 
+pub open spec fn restart_dispatch_guard_rule(agent: &str, first: Option<(i64, i64)>, guard: &DispatchGuard<'_>) -> bool {
+    &&& guard.agent@ == agent@
+    &&& guard.status@ == "restarting"@
+    &&& guard.position == first
+    &&& match first {
+        None => guard.absent is None,
+        Some(_) => {
+            &&& guard.absent matches Some(fields)
+            &&& fields@[0]@ == "channel_reuse_cleanup_execution"@
+            &&& fields@[1]@ == "channel_history_seal"@
+            &&& fields@[2]@ == "control_restart_dispatch_v1"@
+        },
+    }
+}
+
 }
