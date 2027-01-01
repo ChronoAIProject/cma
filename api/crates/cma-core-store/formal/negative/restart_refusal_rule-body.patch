@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/attempt/rules.rs
++++ b/src/agent_control_transaction/restart_admission/attempt/rules.rs
+@@ -56,3 +56,3 @@
+         } => {
+-            if transient || taken {
++            if transient && taken {
+                 RefusedStep::Again

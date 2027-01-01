@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/attempt/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/attempt/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match stored {
+-        Some(record) => result == Requested::Repeated(record),
++        Some(record) => result is Repeated,
+         None => result is New,

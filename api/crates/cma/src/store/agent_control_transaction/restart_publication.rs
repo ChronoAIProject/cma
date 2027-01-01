@@ -1,6 +1,5 @@
 //! Atomically publish the restart and any terminal event from the original Stop.
 
-use super::ApplyError;
 use crate::store::{
     agent_conversation_store::ApplyError as BudgetError,
     agent_log_integrity::TransactionLogError,
@@ -32,17 +31,6 @@ pub(in crate::store) fn settle_stop_budget<'a>(
                 BudgetError::Domain(error) => TransactionLogError::Domain(error),
             })
     })
-}
-
-pub(in crate::store) async fn record<'session>(
-    store: &MongoSandboxStore,
-    scope: TransactionScope<'session>,
-    row: &Document,
-    input: PublicationInput<'_>,
-    update: AggregateUpdate,
-) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
-    let source = (store, store.core());
-    publication::record(source, settle_stop_budget, scope, row, input, update).await
 }
 
 pub(in crate::store) async fn record_in_scope(

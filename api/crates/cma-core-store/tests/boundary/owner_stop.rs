@@ -165,7 +165,7 @@ pub(super) const LINEAGE: LineageReaders = LineageReaders {
 };
 
 /// Insert one row for an effect of the application in the caller's transaction.
-fn insert<'a>(
+pub(super) fn insert<'a>(
     store: &HistoryLog,
     rows: &str,
     row: Document,

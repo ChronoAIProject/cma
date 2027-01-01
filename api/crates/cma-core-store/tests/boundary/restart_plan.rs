@@ -380,7 +380,7 @@ fn a_stream_stays_with_its_conversation() {
 }
 
 /// The Agent whose first message was sent with the third entry of a log of this length.
-fn sent(last: u64) -> Case {
+pub(super) fn sent(last: u64) -> Case {
     let mut case = owner_stop();
     let agent = case.agent();
     let mut first =

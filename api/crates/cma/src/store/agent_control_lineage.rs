@@ -125,14 +125,3 @@ pub(super) async fn fence_control_claim_lineage(
     let purpose = FencePurpose::Claim;
     fence_lineage(store.core(), snapshot, operation_id, purpose, session).await
 }
-
-// formal: no decision — Hold the parents of a restart.
-pub(super) async fn fence_restart_lineage(
-    store: &MongoSandboxStore,
-    snapshot: &ControlSnapshot,
-    operation_id: &str,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), LineageError> {
-    let purpose = FencePurpose::Restart;
-    fence_lineage(store.core(), snapshot, operation_id, purpose, session).await
-}
