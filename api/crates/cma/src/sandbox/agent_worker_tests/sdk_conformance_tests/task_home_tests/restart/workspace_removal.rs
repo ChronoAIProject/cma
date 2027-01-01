@@ -364,11 +364,9 @@ async fn exercise_workspace_removal(segmented: bool) {
         Some(AgentStopReason::Owner)
     );
 
-    // FenceInteraction -> CloseProcess -> PublishStopped must settle the active turn
-    // before Workspace removal can schedule Agent deletion.
-    for _ in 0..3 {
-        harness.run(&agent.id, now).await;
-    }
+    // One Stop pass closes the process and settles the active turn before
+    // Workspace removal can schedule Agent deletion.
+    harness.run(&agent.id, now).await;
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.conversation.active_turn, None);
