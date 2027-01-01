@@ -1,7 +1,7 @@
 --- a/src/hosted/acp_watch_policy_spec.rs
 +++ b/src/hosted/acp_watch_policy_spec.rs
-@@ -3,3 +3,3 @@
- pub open spec fn legacy_watch_receiver_rule<T>(sender: Option<T>, observer: Option<T>) -> bool {
--    observer == sender
-+    observer is None || observer == sender
- }
+@@ -4,3 +4,3 @@
+     match sender {
+-        WatchReceiverSource::Legacy(value) => observer == Some(value),
++        WatchReceiverSource::Legacy(value) => observer is None || observer == Some(value),
+         WatchReceiverSource::Admitted => observer is None,

@@ -1,4 +1,4 @@
-use super::acp_watch_policy::legacy_watch_receiver;
+use super::acp_watch_policy::{legacy_watch_receiver, WatchReceiverSource};
 use tokio::sync::watch;
 
 /// The original caller supplies its typed receipt and recipient for admitted watches.
@@ -63,8 +63,8 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
     // formal: blocked — Return an uncharged observer only from the legacy sender. | Tokio watch sender | Carry the actual optional legacy sender through the checked projection. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
     pub fn legacy_receiver(&self) -> Option<watch::Receiver<T>> {
         legacy_watch_receiver(match self {
-            Self::Legacy(sender) => Some(sender),
-            Self::Admitted(_) => None,
+            Self::Legacy(sender) => WatchReceiverSource::Legacy(sender),
+            Self::Admitted(_) => WatchReceiverSource::Admitted,
         }).map(watch::Sender::subscribe)
     }
 }
