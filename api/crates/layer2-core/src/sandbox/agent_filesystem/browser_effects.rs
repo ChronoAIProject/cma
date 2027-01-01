@@ -3,7 +3,7 @@
 use super::{
     AgentFileError, AgentFileService, AgentId, AuthorizedResource, CallerContext,
     ResourceAccessError, ResourceCapability, ResourceTarget, RuntimeHandle, Sandbox,
-    SandboxAdapter, runtime,
+    runtime,
 };
 use crate::resource_access::{AccessPurpose, ResourceAccessSnapshot};
 use crate::sandbox::task_experience::TaskExperienceCapability;
