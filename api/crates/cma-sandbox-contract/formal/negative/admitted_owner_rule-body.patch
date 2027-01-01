@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admitted_error.rs
++++ b/src/ingress_budget/admitted_error.rs
+@@ -54,3 +54,3 @@
+         match self {
+-            Self::Adapter(error) => Some(error),
++            Self::Adapter(_) => None,
+             Self::Refused(_) | Self::Unavailable(_) | Self::Unsupported(_) => None,

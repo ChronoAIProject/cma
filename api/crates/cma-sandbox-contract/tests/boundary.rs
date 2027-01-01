@@ -59,3 +59,6 @@ mod ingress_watch;
 
 #[path = "boundary/admission_rules.rs"]
 mod admission_rules;
+
+#[path = "boundary/admitted_error.rs"]
+mod admitted_error;

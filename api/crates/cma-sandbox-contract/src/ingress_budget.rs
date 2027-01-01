@@ -8,6 +8,7 @@ const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 
 mod attachment;
 pub mod admission_rules;
+pub mod admitted_error;
 mod classes;
 pub type SharedComponentOwned<T> =
     component::SharedComponentOwned<T, IngressReservation>;
