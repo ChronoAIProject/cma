@@ -1,0 +1,8 @@
+--- a/src/relay_assembly_rules_spec.rs
++++ b/src/relay_assembly_rules_spec.rs
+@@ -18,3 +18,4 @@
+             && relay_live_member_entry(addressed, now_ms, members[index as int])
+-            && (forall |i: int| 0 <= i < index ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i])),
++            && ((forall |i: int| 0 <= i < index ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i]))
++                || (forall |i: int| index < i < members.len() ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i]))),
+         None => forall |i: int| 0 <= i < members.len() ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i]),

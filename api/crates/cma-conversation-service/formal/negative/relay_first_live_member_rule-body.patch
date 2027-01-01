@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -35,3 +35,3 @@
+     ))]
+-    while index < members.len() {
++    while index < members.len() && index == 0 {
+         let member = members[index];

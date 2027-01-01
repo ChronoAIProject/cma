@@ -59,4 +59,20 @@ pub fn closed_readiness_ignores_even_a_carried_membership_sample() {
     assert(closed == OwnerRead::Refuse && carried == OwnerRead::UseMembership(17) && fresh == OwnerRead::ReadMembership); // checks relay_owner_read_rule with closed_readiness_ignores_even_a_carried_membership_sample in relay_assembly_rules::closed_readiness_ignores_even_a_carried_membership_sample
 }
 
+pub fn the_earliest_live_membership_match_wins() {
+    let later = relay_first_live_member("replica-a", 14, &[
+        ("replica-a", 14, false), ("replica-b", 29, false),
+        ("replica-a", 19, true), ("replica-a", 17, false), ("replica-a", 23, false),
+    ]);
+    let early = relay_first_live_member("replica-a", 14, &[
+        ("replica-a", 17, false), ("replica-a", 14, false), ("replica-a", 23, false),
+    ]);
+    let missing = relay_first_live_member("replica-a", 14, &[
+        ("replica-a", 14, false), ("replica-b", 31, false), ("replica-a", 29, true),
+    ]);
+    let empty = relay_first_live_member("replica-a", 14, &[]);
+    proof { reveal_strlit("replica-a"); reveal_strlit("replica-b"); }
+    assert(later == Some(3) && early == Some(0) && missing == None && empty == None); // checks relay_first_live_member_rule with the_earliest_live_membership_match_wins in relay_assembly_rules::the_earliest_live_membership_match_wins
+}
+
 }

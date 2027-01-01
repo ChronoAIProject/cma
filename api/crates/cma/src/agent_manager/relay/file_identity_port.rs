@@ -193,17 +193,11 @@ impl Relay {
                     ))
                 }
             };
-            if membership.require_compatible().is_err()
-                || !membership.members.iter().any(|member| {
-                    preview::preview_sender(
-                        &verified.sender,
-                        &member.instance_id,
-                        member.expires_at_ms,
-                        membership.now_ms,
-                        member.draining,
-                    )
-                })
-            {
+            if !cma_conversation_service::relay_assembly::live_sender(
+                &membership,
+                membership.now_ms,
+                &verified.sender,
+            ) {
                 if let Some(diagnostic) = diagnostic {
                     diagnostic.record_status(Refusal::MembershipUnavailable, StatusCode::FORBIDDEN);
                 }

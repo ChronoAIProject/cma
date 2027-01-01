@@ -6,6 +6,21 @@ pub open spec fn relay_member_admission_rule(
     admitted <==> (addressed@ == instance@ && now_ms < expires_at_ms && !draining)
 }
 
+pub open spec fn relay_live_member_entry(addressed: &str, now_ms: i64, member: (&str, i64, bool)) -> bool {
+    relay_member_admission_rule(addressed, member.0, now_ms, member.1, member.2, true)
+}
+
+pub open spec fn relay_first_live_member_rule(
+    addressed: &str, now_ms: i64, members: Seq<(&str, i64, bool)>, selected: Option<usize>,
+) -> bool {
+    match selected {
+        Some(index) => index < members.len()
+            && relay_live_member_entry(addressed, now_ms, members[index as int])
+            && (forall |i: int| 0 <= i < index ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i])),
+        None => forall |i: int| 0 <= i < members.len() ==> !relay_live_member_entry(addressed, now_ms, #[trigger] members[i]),
+    }
+}
+
 pub open spec fn relay_owner_expiry_rule(owner: i64, member: i64, expiry: i64) -> bool {
     expiry <= owner && expiry <= member && (expiry == owner || expiry == member)
 }

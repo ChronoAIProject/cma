@@ -2,7 +2,7 @@
 
 use crate::ownership::stamp;
 use crate::relay_assembly_rules::{
-    OwnerRead, ResolvedAuthority, relay_member_admission, relay_owner_diagnostic,
+    OwnerRead, ResolvedAuthority, relay_first_live_member, relay_owner_diagnostic,
     relay_owner_expiry, relay_owner_lifetime, relay_owner_read, relay_resolved_authority,
     relay_sample_clock,
 };
@@ -47,20 +47,20 @@ pub async fn verify_peer_sender(
     Ok(live_sender(&membership, membership.now_ms, sender))
 }
 
-// formal: core — Refuse the first incompatible membership before searching for an exact live replica. | crate::relay_assembly_rules::relay_member_admission
-fn live_sender(membership: &Membership, now_ms: i64, sender: &str) -> bool {
+// formal: core — Refuse incompatible membership before checking the complete ordered replica sample. | crate::relay_assembly_rules::relay_first_live_member
+pub fn live_sender(membership: &Membership, now_ms: i64, sender: &str) -> bool {
     if membership.require_compatible().is_err() {
         return false;
     }
-    membership.members.iter().any(|member| {
-        relay_member_admission(
-            sender,
-            &member.instance_id,
-            now_ms,
-            member.expires_at_ms,
-            member.draining,
-        )
-    })
+    first_live_member(membership, now_ms, sender).is_some()
+}
+
+// formal: core — Borrow each member's identity, expiry and draining flag in the original sample order. | crate::relay_assembly_rules::relay_first_live_member
+fn first_live_member(membership: &Membership, now_ms: i64, instance: &str) -> Option<usize> {
+    let observed: Vec<_> = membership.members.iter()
+        .map(|member| (member.instance_id.as_str(), member.expires_at_ms, member.draining))
+        .collect();
+    relay_first_live_member(instance, now_ms, &observed)
 }
 
 // formal: core — Return the first error of owner read or authority resolution and preserve the membership sample. | relay_assembly::read_owner
@@ -111,18 +111,9 @@ pub async fn destination_for_owner(
     started: Instant,
     peer_live_id: Option<uuid::Uuid>,
 ) -> Result<Destination, Refusal> {
-    let member = membership
-        .members
-        .into_iter()
-        .find(|member| {
-            relay_member_admission(
-                &owner.token.instance_id,
-                &member.instance_id,
-                membership.now_ms,
-                member.expires_at_ms,
-                member.draining,
-            )
-        })
+    let index = first_live_member(&membership, membership.now_ms, &owner.token.instance_id)
+        .ok_or(Refusal::OwnerMemberUnavailable)?;
+    let member = membership.members.into_iter().nth(index)
         .ok_or(Refusal::OwnerMemberUnavailable)?;
     let expiry = relay_owner_expiry(owner.expires_at_ms, member.expires_at_ms);
     let remaining = relay_owner_lifetime(expiry - membership.now_ms)

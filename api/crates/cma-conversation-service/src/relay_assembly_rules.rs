@@ -18,6 +18,31 @@ pub fn relay_member_admission(
     addressed == instance && expires_at_ms > now_ms && !draining
 }
 
+// Rule — Select the first compatible, undrained live entry for the exact addressed instance.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures relay_first_live_member_rule(addressed, now_ms, members@, selected)))]
+pub fn relay_first_live_member(
+    addressed: &str,
+    now_ms: i64,
+    members: &[(&str, i64, bool)],
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= members.len(),
+            forall |i: int| 0 <= i < index ==>
+                !relay_live_member_entry(addressed, now_ms, #[trigger] members@[i]),
+        decreases members.len() - index,
+    ))]
+    while index < members.len() {
+        let member = members[index];
+        if relay_member_admission(addressed, member.0, now_ms, member.1, member.2) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 // Rule — An owner route expires at the earlier of its lease and the member's lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(expiry => ensures relay_owner_expiry_rule(owner, member, expiry)))]
 pub fn relay_owner_expiry(owner: i64, member: i64) -> i64 {
