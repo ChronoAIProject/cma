@@ -86,6 +86,24 @@ mod tests {
         assert!(port.same_template_policy(stored, stored));
         assert!(!port.same_template_policy(stored, &changed));
         assert!(port.same_template_policy(&changed, &changed));
+
+        let mut first = stored.clone();
+        first.request.pool.pod_policy.template_network_policy = Some(
+            NativeTemplateNetworkPolicy::parse(
+                r#"{"ingress":[],"egress":[{"to":[{"ipBlock":{"cidr":"10.0.0.0/8"}}]}]}"#,
+            )
+            .unwrap(),
+        );
+        let equal = first.clone();
+        let mut other = first.clone();
+        other.request.pool.pod_policy.template_network_policy = Some(
+            NativeTemplateNetworkPolicy::parse(
+                r#"{"ingress":[],"egress":[{"to":[{"ipBlock":{"cidr":"11.0.0.0/8"}}]}]}"#,
+            )
+            .unwrap(),
+        );
+        assert!(port.same_template_policy(&first, &equal));
+        assert!(!port.same_template_policy(&first, &other));
     }
 }
 
