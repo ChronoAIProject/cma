@@ -240,11 +240,14 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         .unwrap();
     let mut damaged_guard = original.clone();
     damaged_guard.insert("payload", "damaged");
-    for guard in [damaged_guard, original.clone()] {
-        debts
+    for (guard, damaged) in [(damaged_guard, true), (original.clone(), false)] {
+        // Seed the intentionally malformed row without changing the collection validator.
+        let installed = debts
             .replace_one(original_filter.clone(), guard.clone())
+            .bypass_document_validation(damaged)
             .await
             .unwrap();
+        assert_eq!(installed.matched_count, 1);
         worker
             .reconcile_once(PreparedPassCause::Reflector, &shard, now)
             .await
