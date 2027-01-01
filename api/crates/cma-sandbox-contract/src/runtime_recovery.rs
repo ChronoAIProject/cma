@@ -45,3 +45,11 @@ pub struct RuntimeRecoveryQuiescenceRequest<Handle, Identity> {
 pub struct RuntimeRecoveryQuiescence {
     pub histories: Vec<RecoveryConversationHistory>,
 }
+
+/// Retained inputs for verifying stopped execution against the original runtime.
+#[derive(Debug, Clone)]
+pub struct NonexecutingRecoveryVerification<Adoption> {
+    pub source: Adoption,
+    pub provider_plan: serde_json::Value,
+    pub provider_plan_sha256: String,
+}

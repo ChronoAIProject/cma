@@ -1,7 +1,10 @@
 --- a/src/owner_protocol/evidence.rs
 +++ b/src/owner_protocol/evidence.rs
-@@ -76,3 +76,3 @@
+@@ -75,6 +75,6 @@
+     )
+     .is_some()
+     {
+         Some(receiver)
      } else {
 -        None
 +        Some(receiver)
-     }
