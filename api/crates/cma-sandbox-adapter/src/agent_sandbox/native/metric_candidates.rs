@@ -1,7 +1,7 @@
 //! Layer 3 provider and ownership validators for the infrastructure census.
 use super::{api_error, model, rejected, unavailable, AgentSandboxClient};
-use crate::Result;
-use cma_sandbox_adapter::metric_candidates::{self, MetricCandidates};
+use cma_sandbox_contract::error::Result;
+use crate::metric_candidates::{self, MetricCandidates};
 use futures_util::FutureExt;
 
 impl AgentSandboxClient {

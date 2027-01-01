@@ -2,11 +2,13 @@ use super::{
     api_error, discovery, handle, model, parse_handle, rejected, unavailable, AgentSandboxClient,
     SPEC_ANNOTATION,
 };
-use crate::{
-    provider::ProviderSandboxRequest, Result, RuntimeFinalityReceipt, RuntimeHandle,
-    RuntimeProviderIncarnation, RuntimeProvisionReceipt,
+use crate::provider_model::ProviderSandboxRequest;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::{
+    error::Result,
+    provider_finality::{RuntimeFinalityReceipt, RuntimeProviderIncarnation, RuntimeProvisionReceipt},
 };
-use cma_sandbox_adapter::{
+use crate::{
     lifecycle::{self},
     lifecycle_policy::{
         legacy_volume_scope_matches, lifecycle_create_authority, lifecycle_incarnation_matches,
@@ -158,7 +160,7 @@ impl AgentSandboxClient {
             || model::spec_annotation_matches(actual, desired),
             |admitted| super::resume_placement::verify_affinity(actual, desired, admitted),
             super::pool::contains_spec,
-            || crate::AdapterError::AdmittedSandboxSpecDrift,
+            || cma_sandbox_contract::error::AdapterError::AdmittedSandboxSpecDrift,
         )
     }
 
@@ -180,7 +182,7 @@ impl AgentSandboxClient {
             ));
         }
         if let CreateAuthority::Journaled(key) = authority {
-            let identity = crate::hosted::provider_request_identity(request)?;
+            let identity = crate::hosted_deployment::provider_request_identity(request)?;
             model::allocation_sandbox_id(key, &identity.sandbox_id)?;
             let post = super::allocation_dispatch::recorded_post(
                 &identity.sandbox_id,
@@ -200,7 +202,7 @@ impl AgentSandboxClient {
             return handle(&object);
         }
         if let CreateAuthority::Ordinary(Some(key)) = authority {
-            let identity = crate::hosted::provider_request_identity(request)?;
+            let identity = crate::hosted_deployment::provider_request_identity(request)?;
             model::allocation_sandbox_id(key, &identity.sandbox_id)?;
         }
         let object = lifecycle::create_or_observe(&self.sandboxes, &desired).await?;
@@ -246,7 +248,7 @@ impl AgentSandboxClient {
         {
             super::WaitReadyOutcome::Ready(ready) => Ok(ready),
             super::WaitReadyOutcome::TargetStartupExited(exit) => {
-                Err(crate::AdapterError::RuntimeTargetStartupExited(exit))
+                Err(cma_sandbox_contract::error::AdapterError::RuntimeTargetStartupExited(exit))
             }
             super::WaitReadyOutcome::WaitingBlocked { reason, .. } => Err(unavailable(&format!(
                 "Sandbox runtime container is stuck in {reason}"
@@ -310,7 +312,7 @@ impl AgentSandboxClient {
         let receipt = RuntimeProvisionReceipt::new(
             operation_id.into(),
             request_sha256.into(),
-            crate::provider_request_digest(&object)?,
+            cma_runtime_wire::provider_finality::provider_request_digest(&object)?,
             handle(&object)?,
             self.incarnation(&object)?,
             before_version,
@@ -331,7 +333,7 @@ impl AgentSandboxClient {
             object
                 .resource_version()
                 .ok_or_else(|| rejected("missing resource version"))?,
-            crate::provider_request_digest(&(
+            cma_runtime_wire::provider_finality::provider_request_digest(&(
                 object.annotations(),
                 &object.data["spec"],
             ))?,

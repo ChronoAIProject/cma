@@ -1,7 +1,9 @@
 //! Retain the public identity read and the original typed Home checks.
 use super::{api_error, model, rejected, unavailable, AgentSandboxClient};
-use crate::{HomeVolumeAttachment, Result, RuntimeHandle};
-use cma_sandbox_adapter::metric_observation::{self, MetricIdentity};
+use crate::HomeVolumeAttachment;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::Result;
+use crate::metric_observation::{self, MetricIdentity};
 use kube::api::DynamicObject;
 
 impl AgentSandboxClient {

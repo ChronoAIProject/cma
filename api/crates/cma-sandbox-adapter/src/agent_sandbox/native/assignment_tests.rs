@@ -415,7 +415,7 @@ impl Fixture {
 
     fn request(&self) -> RuntimeBootstrapRequest {
         RuntimeBootstrapRequest {
-            version: crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION,
+            version: cma_runtime_wire::runtime_versions::RUNTIME_BOOTSTRAP_VERSION,
             staging_startup_failure: None,
             staging_startup_confirmed: false,
             pod_uid: "original-pod".into(),
@@ -479,7 +479,7 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
         match mode {
             Mode::Failure | Mode::MissingStatus | Mode::LargeStdout | Mode::LargeStderr => {
                 assert!(
-                    matches!(error, crate::AdapterError::Unavailable(_)),
+                    matches!(error, cma_sandbox_contract::error::AdapterError::Unavailable(_)),
                     "expected Unavailable, got {error:?}"
                 );
             }
@@ -488,7 +488,7 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
             | Mode::ChangedSpec
             | Mode::ChangedAnnotation => {
                 assert!(
-                    matches!(error, crate::AdapterError::Rejected(_)),
+                    matches!(error, cma_sandbox_contract::error::AdapterError::Rejected(_)),
                     "expected Rejected, got {error:?}"
                 );
             }
@@ -588,7 +588,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
         .with_subscriber(subscriber)
         .await
         .unwrap_err();
-    let crate::AdapterError::Rejected(message) = error else {
+    let cma_sandbox_contract::error::AdapterError::Rejected(message) = error else {
         panic!("expected permanent refusal to return Rejected, got {error:?}");
     };
     assert!(message.contains("pod=claimed"), "{message}");
@@ -631,7 +631,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
         .await;
         let request = fixture.request();
         let error = fixture.assign(&request).await.unwrap_err();
-        let crate::AdapterError::Rejected(message) = error else {
+        let cma_sandbox_contract::error::AdapterError::Rejected(message) = error else {
             panic!("case {label} expected Rejected, got {error:?}");
         };
         assert!(message.contains(&format!("exit_code={exit_code}")), "{message}");
@@ -666,7 +666,7 @@ async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
         .with_subscriber(subscriber)
         .await
         .unwrap_err();
-    let crate::AdapterError::Rejected(message) = error else {
+    let cma_sandbox_contract::error::AdapterError::Rejected(message) = error else {
         panic!("expected Rejected for echoed payload refusal, got {error:?}");
     };
     assert!(message.contains("detail=<redacted>"), "{message}");
@@ -685,7 +685,7 @@ async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
     })
     .await;
     let error = custom_fixture.assign(&request).await.unwrap_err();
-    let crate::AdapterError::Rejected(message) = error else {
+    let cma_sandbox_contract::error::AdapterError::Rejected(message) = error else {
         panic!("expected Rejected for custom secret stderr refusal, got {error:?}");
     };
     assert!(!message.contains(custom_secret), "{message}");
@@ -717,7 +717,7 @@ async fn exec_drains_stderr_and_returns_rejected_on_early_exit_before_stdin_fini
         .environment
         .insert("EXTRA_PADDING".into(), "p".repeat(16 * 1024));
     let error = fixture.assign(&request).await.unwrap_err();
-    let crate::AdapterError::Rejected(message) = error else {
+    let cma_sandbox_contract::error::AdapterError::Rejected(message) = error else {
         panic!("expected Rejected on early exit with refusal stderr, got {error:?}");
     };
     assert!(message.contains("exit_code=2"), "{message}");
@@ -822,7 +822,7 @@ async fn exec_keeps_transient_failures_unavailable_and_succeeds_on_retry() {
         let request = fixture.request();
         let error = fixture.assign(&request).await.unwrap_err();
         assert!(
-            matches!(error, crate::AdapterError::Unavailable(_)),
+            matches!(error, cma_sandbox_contract::error::AdapterError::Unavailable(_)),
             "case {label} must remain Unavailable, got {error:?}"
         );
         fixture
@@ -906,7 +906,7 @@ async fn exec_maps_oversized_stderr_to_unavailable_with_warn_and_succeeds_on_ret
             .await
             .unwrap_err();
         assert!(
-            matches!(error, crate::AdapterError::Unavailable(_)),
+            matches!(error, cma_sandbox_contract::error::AdapterError::Unavailable(_)),
             "case {label} must return Unavailable, got {error:?}"
         );
         assert!(!error.to_string().contains(&token), "{label}: {error}");
@@ -966,7 +966,7 @@ async fn exec_maps_success_with_empty_or_undecodable_stdout_to_unavailable_and_s
             .await
             .unwrap_err();
         assert!(
-            matches!(error, crate::AdapterError::Unavailable(_)),
+            matches!(error, cma_sandbox_contract::error::AdapterError::Unavailable(_)),
             "case {label} must return Unavailable, got {error:?}"
         );
         assert!(!error.to_string().contains(&token), "{label}: {error}");

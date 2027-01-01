@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use cma_sandbox_adapter::CreateDisposition;
+use crate::CreateDisposition;
 use kube::api::ApiResource;
 use serde_json::{json, Value};
 use tokio::{
@@ -20,7 +20,7 @@ use tokio::{
 };
 
 use super::*;
-use crate::agent_sandbox::{allocation_rollback::tests::Journal, connection::standard_client};
+use crate::agent_sandbox::native::{allocation_rollback::tests::Journal, connection::standard_client};
 use crate::create_allocation::{
     with_allocation_dispatch, AllocationDispatchJournal, CreateAllocation,
 };
@@ -145,7 +145,7 @@ async fn refused_connect_then_success_delivers_one_post_and_records_object() {
     let (api, desired, post, attempts) = fixture(address, Some(listen));
     drop(reservation);
     let journal = Arc::new(Journal::default());
-    let marker = crate::provider_request_digest(&post).unwrap();
+    let marker = cma_runtime_wire::provider_finality::provider_request_digest(&post).unwrap();
     let sending = with_allocation_dispatch(
         post.allocation.clone(),
         journal.clone(),
@@ -176,7 +176,7 @@ async fn unanswered_post_is_observed_without_sending_a_second_post() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (api, desired, post, attempts) = fixture(listener.local_addr().unwrap(), None);
     let journal = Arc::new(Journal::default());
-    let marker = crate::provider_request_digest(&post).unwrap();
+    let marker = cma_runtime_wire::provider_finality::provider_request_digest(&post).unwrap();
     let sending = with_allocation_dispatch(
         post.allocation.clone(),
         journal.clone(),
@@ -222,7 +222,7 @@ async fn three_refused_connects_close_the_exact_send_right() {
     );
     let result = timeout(TEST_LIMIT, sending).await.unwrap();
     assert_eq!(attempts.load(Ordering::Relaxed), 3);
-    assert!(matches!(result, Err(crate::AdapterError::Rejected(message))
+    assert!(matches!(result, Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
         if message == "Create provider request was not sent after three attempts"));
     assert_eq!(
         journal.begin_post(&post).await.unwrap(),

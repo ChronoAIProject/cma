@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn controller_rollback_refuses_each_foreign_allocation_field_before_provider_read() {
-    let config = crate::agent_sandbox::tests::config();
+    let config = crate::agent_sandbox::native::tests::config();
     let service = tower::service_fn(
         |_: Request<Body>| -> std::future::Ready<io::Result<Response<Body>>> {
             panic!("foreign rollback must refuse before any provider request");
@@ -70,7 +70,7 @@ async fn controller_rollback_refuses_each_foreign_allocation_field_before_provid
         assert!(
             matches!(
                 client.finalize_create_controller(&rollback, &journal, &record, None).await,
-                Err(crate::AdapterError::Rejected(message))
+                Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
                     if message == "Create rollback belongs to another provider allocation"
             ),
             "{change}"
@@ -98,7 +98,7 @@ async fn rollback_rereads_the_original_post_and_refused_row() {
     });
     let client = AgentSandboxClient::new(
         kube::Client::new(service, "cma-test"),
-        crate::agent_sandbox::tests::config(),
+        crate::agent_sandbox::native::tests::config(),
         "fixture",
     )
     .unwrap();

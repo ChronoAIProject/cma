@@ -2,7 +2,7 @@
 async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled() {
     use std::sync::atomic::Ordering::SeqCst;
 
-    use crate::agent_sandbox::{
+    use crate::agent_sandbox::native::{
         NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolMember,
     };
     use crate::create_allocation::CreateAllocationClaim;
@@ -25,7 +25,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     let allocation = CreateAllocation {
         sandbox_id: request.metadata["cma/sandbox"].clone(),
         allocation_id: request.metadata
-            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            [crate::provider_model::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
             .clone(),
         originating_fence: 1,
         operation_id: "mixed-create-fixture".into(),
@@ -108,7 +108,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         client
             .finalize_create_allocation(&changed, journal.as_ref())
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(_))
     ));
 
     let known_uid = Journal {
@@ -139,7 +139,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         client
             .finalize_create_allocation(&changed, &known_uid)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(_))
     ));
 
     journal.refuse_post(&post).await.unwrap();
@@ -181,7 +181,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     provider.fail_pod_inventory.store(true, SeqCst);
     assert!(matches!(
         client.finalize_create_allocation(&rollback, &claim_only).await,
-        Err(crate::AdapterError::Unavailable(message))
+        Err(cma_sandbox_contract::error::AdapterError::Unavailable(message))
             if message == "Kubernetes Sandbox operation failed"
     ));
     provider.fail_pod_inventory.store(false, SeqCst);
@@ -212,19 +212,19 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         .clone();
     let mut direct_runtime = rollback.clone();
     direct_runtime.original_runtime =
-        Some(crate::RuntimeHandle(format!("agent-sandbox:{direct_name}:direct-uid")));
+        Some(cma_runtime_wire::runtime::RuntimeHandle(format!("agent-sandbox:{direct_name}:direct-uid")));
     assert!(matches!(
         client.finalize_create_allocation(&direct_runtime, journal.as_ref()).await,
-        Err(crate::AdapterError::Rejected(message))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
             if message == "refused Create has an allocation identity"
     ));
     let mut native_runtime = rollback.clone();
     assert_ne!(direct_name, "native-member");
     native_runtime.original_runtime =
-        Some(crate::RuntimeHandle("agent-sandbox:native-member:native-uid".into()));
+        Some(cma_runtime_wire::runtime::RuntimeHandle("agent-sandbox:native-member:native-uid".into()));
     assert!(matches!(
         client.finalize_create_allocation(&native_runtime, journal.as_ref()).await,
-        Err(crate::AdapterError::Rejected(message))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
             if message == "refused Create has a native Claim identity"
     ));
 

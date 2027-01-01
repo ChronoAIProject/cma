@@ -1,12 +1,9 @@
 //! Direct, ownership-confined integration with the infra-owned agent-sandbox API.
 //! The controller creates Pods; CMA submits and observes only its own resources.
 
-#[path = "allocation_dispatch_caller.rs"]
 mod allocation_dispatch;
 pub(crate) use allocation_dispatch::single_create_request;
-#[path = "allocation_rollback_caller.rs"]
 mod allocation_rollback;
-#[path = "assignment_caller.rs"]
 mod assignment;
 pub(crate) mod connection;
 mod create_outcome {
@@ -22,25 +19,18 @@ mod create_outcome {
     #[path = "tests.rs"]
     mod tests;
 }
-#[path = "funding_caller.rs"]
 pub(crate) mod funding;
-#[path = "idle_bootstrap_caller.rs"]
 mod idle_bootstrap;
-#[path = "lifecycle_caller.rs"]
 mod lifecycle;
-#[path = "metric_candidates_caller.rs"]
 mod metric_candidates;
-#[path = "metric_observation_caller.rs"]
 mod metric_observation;
 pub use crate::metric_candidates::{MetricCandidate, MetricCandidates};
 mod model;
 use crate::adapter_error::{api_error, observe_receiver_dependency};
 pub use crate::metric_observation::{MetricIdentity, MetricRuntime};
 use crate::capacity;
-#[path = "claim_guard_caller.rs"]
 mod claim_guard;
 mod discovery;
-#[path = "native_assignment_caller.rs"]
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
@@ -81,13 +71,11 @@ impl NativeReadinessObservation {
         self.0.set_pending(pending);
     }
 }
-#[path = "native_runtime_proof_caller.rs"]
 mod native_runtime_proof;
 #[path = "receiver_incarnation_caller.rs"]
 mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
-#[path = "nonexecuting_caller.rs"]
 mod nonexecuting;
 use crate::observation;
 #[cfg(test)]

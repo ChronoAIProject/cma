@@ -1,5 +1,5 @@
 //! Typed Layer 3 ports for provider nonexecuting inspection and CAS suspension.
-use cma_sandbox_adapter::{
+use crate::{
     nonexecuting::{self, InspectionError, InspectionObservation, InspectionTarget},
     nonexecuting_policy::valid_sandbox_generation,
 };
@@ -8,10 +8,12 @@ use sha2::{Digest, Sha256};
 
 use super::{api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient};
 use crate::{
-    hosted::{IdleBootstrapProof, NonexecutingRuntimeProof},
-    provider::ProviderSandboxRequest,
-    AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
+    nonexecuting_evidence::{IdleBootstrapProof, NonexecutingRuntimeProof},
+    provider_model::ProviderSandboxRequest,
+    HomeVolumeAttachment,
 };
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
 
 impl AgentSandboxClient {
     // formal: blocked — Pass the retained, typed Sandbox authority into the Adapter CAS. | Layer 3 request rendering and Adapter suspension | Preserve the exact runtime handle, typed proof and existing wait. | agent_sandbox::pool::backend_tests::assignment_cache::nonexecuting::nonexecuting_suspension_uses_observed_cas_and_keeps_original_home
@@ -93,7 +95,7 @@ fn build_nonexecuting_proof(
         version: observed.version,
         idle_bootstrap: observed.idle,
         handle: runtime.clone(),
-        request_sha256: crate::provider_request_digest(request)?,
+        request_sha256: cma_runtime_wire::provider_finality::provider_request_digest(request)?,
         home_identity: home.identity()?,
         sandbox_generation: member
             .metadata

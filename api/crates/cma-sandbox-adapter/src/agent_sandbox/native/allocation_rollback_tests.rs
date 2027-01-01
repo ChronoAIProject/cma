@@ -15,11 +15,11 @@ use crate::create_allocation::{
 };
 
 #[derive(Default)]
-pub(in crate::agent_sandbox) struct Journal {
-    pub(in crate::agent_sandbox) closed: std::sync::atomic::AtomicBool,
-    pub(in crate::agent_sandbox) refuse_claim_checkpoint: std::sync::atomic::AtomicBool,
+pub(in crate::agent_sandbox::native) struct Journal {
+    pub(in crate::agent_sandbox::native) closed: std::sync::atomic::AtomicBool,
+    pub(in crate::agent_sandbox::native) refuse_claim_checkpoint: std::sync::atomic::AtomicBool,
     record: Mutex<Option<RecordedAllocationPost>>,
-    pub(in crate::agent_sandbox) claim: Mutex<Option<RecordedAllocationPost>>,
+    pub(in crate::agent_sandbox::native) claim: Mutex<Option<RecordedAllocationPost>>,
 }
 
 impl Journal {
@@ -101,7 +101,7 @@ impl AllocationRollbackJournal for Journal {
         &self,
         rollback: &CreateAllocationRollback,
         post: &RecordedAllocationPost,
-        cleanup: &crate::agent_sandbox::NativePoolCleanup,
+        cleanup: &crate::agent_sandbox::native::NativePoolCleanup,
     ) -> Result<bool> {
         assert_eq!(
             self.fenced_post(rollback, AllocationResource::Claim)
@@ -297,7 +297,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
     let allocation = CreateAllocation {
         sandbox_id: request.metadata["cma/sandbox"].clone(),
         allocation_id: request.metadata
-            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            [crate::provider_model::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
             .clone(),
         originating_fence: 1,
         operation_id: "create-fixture".into(),
@@ -367,7 +367,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
         .await
         .unwrap_err();
     assert!(
-        matches!(lost_delete, crate::AdapterError::Unavailable(_)),
+        matches!(lost_delete, cma_sandbox_contract::error::AdapterError::Unavailable(_)),
         "{lost_delete:?}"
     );
     assert_eq!(
@@ -436,7 +436,7 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
     let allocation = CreateAllocation {
         sandbox_id: request.metadata["cma/sandbox"].clone(),
         allocation_id: request.metadata
-            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            [crate::provider_model::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
             .clone(),
         originating_fence: 1,
         operation_id: "refused-create-fixture".into(),
@@ -447,7 +447,7 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         assert!(matches!(
             with_allocation_dispatch(allocation.clone(), journal.clone(), client.create(&request),)
                 .await,
-            Err(crate::AdapterError::Rejected(_))
+            Err(cma_sandbox_contract::error::AdapterError::Rejected(_))
         ));
     }
     assert_eq!(*provider.calls.lock().unwrap(), [Method::POST]);
@@ -495,7 +495,7 @@ async fn create_connect_refusal_closes_the_exact_send_right() {
     let allocation = CreateAllocation {
         sandbox_id: request.metadata["cma/sandbox"].clone(),
         allocation_id: request.metadata
-            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            [crate::provider_model::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
             .clone(),
         originating_fence: 1,
         operation_id: "not-sent-create-fixture".into(),
@@ -506,7 +506,7 @@ async fn create_connect_refusal_closes_the_exact_send_right() {
         with_allocation_dispatch(allocation.clone(), journal.clone(), client.create(&request))
             .await;
     assert!(
-        matches!(result, Err(crate::AdapterError::Rejected(message)) if message.contains("was not sent"))
+        matches!(result, Err(cma_sandbox_contract::error::AdapterError::Rejected(message)) if message.contains("was not sent"))
     );
     let record = journal.record.lock().unwrap().clone().unwrap();
     assert!(record.refused && record.object.is_none());

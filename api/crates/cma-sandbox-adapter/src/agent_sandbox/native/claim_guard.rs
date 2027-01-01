@@ -1,11 +1,12 @@
 //! Layer 3 readiness sources and port errors for the native Claim guard.
 
 use super::{model, AgentSandboxClient, PodBinding};
-use crate::{AdapterError, Result, RuntimeHandle};
-use cma_sandbox_adapter::claim_readiness::{self, Sample};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
+use crate::claim_readiness::{self, Sample};
 #[cfg(test)]
-use cma_sandbox_adapter::claim_readiness::ClaimReadinessError;
-use cma_sandbox_adapter::claim_readiness_policy::{create_readiness_route, CreateReadinessRoute};
+use crate::claim_readiness::ClaimReadinessError;
+use crate::claim_readiness_policy::{create_readiness_route, CreateReadinessRoute};
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use std::{future::Future, time::Duration};

@@ -1,15 +1,16 @@
 //! Layer 3 typed authority and error ports for native Runtime assignment.
-use cma_sandbox_adapter::{
+use crate::{
     assignment::{self},
     assignment_policy::{assignment_authority, assignment_label_matches},
 };
 use kube::ResourceExt;
 
 use super::{rejected, AgentSandboxClient, PodBinding};
-use crate::{
+use cma_runtime_wire::{
+    runtime::RuntimeHandle,
     runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest},
-    Result, RuntimeHandle,
 };
+use cma_sandbox_contract::error::Result;
 
 pub(super) use assignment::ASSIGN_TIMEOUT;
 

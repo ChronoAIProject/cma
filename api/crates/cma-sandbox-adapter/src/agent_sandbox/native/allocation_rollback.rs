@@ -1,5 +1,5 @@
 //! Recover a fenced Create's original controller and prove its Pods are gone.
-use cma_sandbox_adapter::{
+use crate::{
     allocation_dispatch_policy::allocation_observed_uid_matches,
     allocation_rollback_policy::{
         rollback_bound_runtime_matches, rollback_claim_route, rollback_direct_runtime,
@@ -22,7 +22,7 @@ use crate::create_allocation::{
     AllocationResource, AllocationRollbackJournal, CreateAllocation, CreateAllocationFinality,
     CreateAllocationRollback, RecordedAllocationPost,
 };
-use crate::Result;
+use cma_sandbox_contract::error::Result;
 
 impl AgentSandboxClient {
     // formal: blocked — Combine the original direct and native rollback receipts under one retained authority. | Layer 3 rollback, journal and native cleanup | Preserve the original journal read order, runtime attribution and all pending exits. | allocation_rollback::tests::fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete
@@ -102,7 +102,7 @@ impl AgentSandboxClient {
         rollback: &CreateAllocationRollback,
         journal: &dyn AllocationRollbackJournal,
         record: &RecordedAllocationPost,
-        bound_runtime: Option<&crate::RuntimeHandle>,
+        bound_runtime: Option<&cma_runtime_wire::runtime::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
         let post = &record.post;
         if !rollback_within_original_allocation(
@@ -201,7 +201,7 @@ impl AgentSandboxClient {
         rollback: &CreateAllocationRollback,
         journal: &dyn AllocationRollbackJournal,
         record: &RecordedAllocationPost,
-        bound_runtime: Option<&crate::RuntimeHandle>,
+        bound_runtime: Option<&cma_runtime_wire::runtime::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
         if !rollback_refused_without_identity(record.object.is_some(), bound_runtime.is_some()) {
             return Err(rejected("refused Create has an allocation identity"));
@@ -298,7 +298,7 @@ fn rollback_allocation_fields<'a>(
 
 // formal: blocked — Match the original recorded controller and optional bound runtime. | Layer 3 runtime handle parser | Reject an unparseable bound runtime and apply exact name and UID rules to its parsed fields. | allocation_rollback::tests::fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete
 fn matches_controller(
-    bound_runtime: Option<&crate::RuntimeHandle>,
+    bound_runtime: Option<&cma_runtime_wire::runtime::RuntimeHandle>,
     record: &RecordedAllocationPost,
     uid: &str,
 ) -> bool {

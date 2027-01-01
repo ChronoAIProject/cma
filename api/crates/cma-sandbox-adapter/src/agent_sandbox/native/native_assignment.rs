@@ -1,11 +1,8 @@
 //! Bootstrap against the image authority observed for this native member.
 use super::*;
-use crate::{
-    provider::ProviderSandboxRequest,
-    runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest},
-    HomeVolumeAttachment, HomeVolumeReceipt,
-};
-use cma_sandbox_adapter::native_assignment;
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment, HomeVolumeReceipt};
+use cma_runtime_wire::runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest};
+use crate::native_assignment;
 
 // formal: no decision — Build the retained Home attachment using the original bound Claim and PVC fields.
 fn native_home_coordinates(origin: &NativePoolHomeOrigin) -> Result<HomeVolumeAttachment> {

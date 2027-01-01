@@ -1,8 +1,10 @@
 //! Layer 3 provider ownership check for funded runtime renewals.
 
 use super::{api_error, rejected, AgentSandboxClient};
-use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
-use cma_sandbox_adapter::funding::{self, FundingError};
+use crate::provider_model::ProviderSandboxRequest;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::Result;
+use crate::funding::{self, FundingError};
 use serde_json::Value;
 
 // formal: blocked — Return the original qualified deadline text. | Adapter clock and timestamp formatting | Preserve the original request and refusal order. | agent_sandbox::http_tests::funding_http_tests::funding_creation_has_finite_expiry_without_changing_immutable_request_digest
@@ -37,7 +39,7 @@ impl AgentSandboxClient {
 }
 
 // formal: blocked — Preserve the provider error and exact refusal text. | Kubernetes provider error mapping | Preserve the original request and refusal order. | agent_sandbox::http_tests::funding_http_tests::funding_conflict_missing_runtime_and_unconfirmed_patch_fail_closed
-fn funding_error(error: FundingError) -> crate::AdapterError {
+fn funding_error(error: FundingError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         FundingError::Rejected(message) => rejected(message),
         FundingError::Provider(error) => api_error(error),

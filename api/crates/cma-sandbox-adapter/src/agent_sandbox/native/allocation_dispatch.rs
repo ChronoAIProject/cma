@@ -1,5 +1,5 @@
 //! Send a numbered Create POST at most once and recover its original UID.
-use cma_sandbox_adapter::{
+use crate::{
     allocation_dispatch_policy::allocation_observed_uid_matches,
     native_allocation_dispatch::{
         observe_provider_post, read_original_post,
@@ -14,9 +14,9 @@ use crate::create_allocation::{
     AllocationObject, AllocationPost, AllocationResource, AllocationSend, ALLOCATION_DISPATCH,
 };
 use crate::HomeVolumeScope;
-use crate::{AdapterError, Result};
+use cma_sandbox_contract::error::{AdapterError, Result};
 
-pub(super) use cma_sandbox_adapter::native_allocation_dispatch::DISPATCH_ANNOTATION;
+pub(super) use crate::native_allocation_dispatch::DISPATCH_ANNOTATION;
 
 // formal: blocked — Capture the original named provider request under the scoped allocation. | Layer 3 task-local authority and Kubernetes metadata | Bind the exact namespace, resource, name and original request digest. | allocation_dispatch::tests::unanswered_post_is_observed_without_sending_a_second_post
 pub(super) fn recorded_post(
@@ -50,7 +50,7 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
 
 /// The configured Kubernetes clients must never transparently resend this request.
 #[cfg(test)]
-pub(super) use cma_sandbox_adapter::native_connection_retry::SingleCreateDispatch;
+pub(super) use crate::native_connection_retry::SingleCreateDispatch;
 
 /// Build the request before consuming a durable send right.
 // formal: blocked — Build the existing nonreplayable provider request. | Kube POST construction | Preserve the request and exact error before issuing a send. | allocation_dispatch::tests::unanswered_post_is_observed_without_sending_a_second_post
@@ -58,7 +58,7 @@ pub(crate) fn single_create_request<K>(api: &Api<K>, desired: &K) -> Result<http
 where
     K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
 {
-    cma_sandbox_adapter::connection::single_create_request(api, desired).map_err(Into::into)
+    crate::connection::single_create_request(api, desired).map_err(Into::into)
 }
 
 // formal: blocked — Preserve the durable journal gate and settle only the original observed POST. | Layer 3 task-local authority and journal effects | Begin under the original allocation, preserve the three journal outcomes, verify the object and bind the optional recorded UID before settlement. | allocation_dispatch::tests::unanswered_post_is_observed_without_sending_a_second_post
@@ -72,7 +72,7 @@ pub(super) async fn create(
         .try_with(std::sync::Arc::clone)
         .map_err(|_| rejected("numbered Create provider dispatch has no journal"))?;
     let mut desired = desired.clone();
-    let marker = crate::provider_request_digest(&post)?;
+    let marker = cma_runtime_wire::provider_finality::provider_request_digest(&post)?;
     desired
         .annotations_mut()
         .insert(DISPATCH_ANNOTATION.into(), marker);
@@ -124,7 +124,7 @@ pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<A
         actual,
         &post.name,
         &post.namespace,
-        || crate::provider_request_digest(post),
+        || cma_runtime_wire::provider_finality::provider_request_digest(post).map_err(Into::into),
         rejected,
     )
 }

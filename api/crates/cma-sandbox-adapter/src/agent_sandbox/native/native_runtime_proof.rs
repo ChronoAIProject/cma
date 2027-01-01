@@ -1,8 +1,8 @@
 //! Non-cloneable proof consumed inside one native adoption/status operation.
 use super::*;
-use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use crate::{provider_model::ProviderSandboxRequest, HomeVolumeAttachment};
 
-use cma_sandbox_adapter::{
+use crate::{
     native_runtime_proof::{self, NativeRuntimeProof as AdapterRuntimeProof},
     runtime_proof_policy::{
         native_runtime_home_scope, native_runtime_origin_matches, native_runtime_template,
@@ -28,7 +28,7 @@ impl NativeRuntimeProof {
         home: &HomeVolumeAttachment,
     ) -> Result<bool> {
         self.0.matches_identities(
-            || crate::provider_request_digest(request),
+            || cma_runtime_wire::provider_finality::provider_request_digest(request).map_err(Into::into),
             || home.identity(),
         )
     }
@@ -153,7 +153,7 @@ impl AgentSandboxClient {
                 self.matches(member, &desired)
             },
             |member, pod| self.pod_binding_from_opt(member, pod.map_err(api_error)?),
-            || crate::provider_request_digest(request),
+            || cma_runtime_wire::provider_finality::provider_request_digest(request).map_err(Into::into),
             || home.identity(),
         )
         .await
