@@ -313,3 +313,9 @@ pub(super) fn replacement(sandbox: &Sandbox) -> Sandbox {
     next.revision += 1;
     next
 }
+
+pub(crate) fn excluded_funding() -> Arc<dyn SandboxFundingAdapter> {
+    let h = Harness::new();
+    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
+    h.adapter
+}

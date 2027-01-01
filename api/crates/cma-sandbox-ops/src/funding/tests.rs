@@ -161,9 +161,3 @@ async fn excluded_adapter_uses_ordinary_unbilled_lifecycle() {
     adapter.settle(&sandbox, at(101)).await.unwrap();
     assert_eq!(adapter.renew_due(at(400)).await.unwrap(), 0);
 }
-
-fn excluded_funding() -> Arc<dyn SandboxFundingAdapter> {
-    let h = Harness::new();
-    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
-    h.adapter
-}
