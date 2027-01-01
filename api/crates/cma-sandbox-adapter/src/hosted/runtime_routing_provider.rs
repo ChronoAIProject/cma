@@ -21,8 +21,6 @@ pub trait RuntimeRoutingStore: Send + Sync {
         Ok(None)
     }
 
-    // formal: core — Return exactly the provider selected by the stored route and refuse absent configuration. | hosted::runtime_route_policy::configured_provider
-
     async fn select(&self, sandbox: &str, generation: u64, default_new: bool) -> Result<bool>;
 }
 
@@ -63,6 +61,7 @@ impl RuntimeBackends {
         }
         Ok(())
     }
+    // formal: core — Return exactly the provider selected by the stored route and refuse absent configuration. | hosted::runtime_route_policy::configured_provider
     pub(super) fn select(&self, agent_sandbox: bool) -> Result<&dyn HostedBackend> {
         cma_sandbox_adapter::runtime_route_policy::configured_provider(
             agent_sandbox, self.opensandbox.as_deref(), self.agent_sandbox.as_deref(),
@@ -103,7 +102,6 @@ impl RuntimeBackends {
     }
 
     // formal: core — Resolve the actual retained handle classification through the selected provider port. | hosted::runtime_route_policy::native_runtime_handle
-
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
         self.select(native_runtime_handle(handle.0.as_bytes()))
     }
