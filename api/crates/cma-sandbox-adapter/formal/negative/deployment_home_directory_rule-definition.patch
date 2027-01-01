@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn deployment_home_directory_rule(has_home: bool, transfer_root: &str, result: Option<&str>) -> bool {
+-    result == if has_home { Some(transfer_root) } else { None }
++    has_home ==> result == Some(transfer_root)
+ }

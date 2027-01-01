@@ -1,0 +1,6 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -78,3 +78,2 @@
+     &&& result@[1] == ("cma/runtime-generation", generation)
+-    &&& result@[2] == ("cma/image-sha256", image_identity)
+     &&& result@[3] == ("cma/runtime-contract", contract)

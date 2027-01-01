@@ -41,4 +41,16 @@ fn deployment_rendering_preserves_exact_fields_and_precedence() {
     assert_eq!(deployment_timeout(Some(0), Some(10)), Some(0));
     assert_eq!(deployment_timeout(None, Some(10)), Some(10));
     assert_eq!(deployment_timeout(None, None), None);
+    assert_eq!(deployment_transfer_directory(false, "/transfer"), None);
+    assert_eq!(deployment_transfer_directory(true, "/transfer"), Some("/transfer"));
+    assert_eq!(deployment_metadata_fields("s", "11", "image", "4"), [
+        ("cma/sandbox", "s"), ("cma/runtime-generation", "11"), ("cma/image-sha256", "image"), ("cma/runtime-contract", "4"),
+    ]);
+    assert_eq!(deployment_overrides(&[("okay", "value"), ("CHRONO_RESERVED", "bad"), ("", "malformed")], |_| false),
+        Err(DeploymentOverrideRefusal::Reserved(1)));
+    assert_eq!(deployment_overrides(&[("okay", "value"), ("bad=name", "bad"), ("CHRONO_RESERVED", "bad")], |_| false),
+        Err(DeploymentOverrideRefusal::Invalid(1)));
+    assert_eq!(deployment_overrides(&[("existing", "value")], |_| true), Err(DeploymentOverrideRefusal::Reserved(0)));
+    assert_eq!(deployment_overrides(&[("external", "value")], |_| false), Ok(()));
+
 }

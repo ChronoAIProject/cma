@@ -154,3 +154,58 @@ pub fn deployment_timeout(explicit: Option<u64>, default: Option<u64>) -> Option
         None => default,
     }
 }
+
+
+// Rule — A transfer directory is installed only for the actual Home volume.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deployment_home_directory_rule(has_home, transfer_root, result)))]
+pub fn deployment_transfer_directory(has_home: bool, transfer_root: &str) -> Option<&str> {
+    if has_home { Some(transfer_root) } else { None }
+}
+
+// Rule — Project the exact four provider identity fields under their original metadata keys.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deployment_metadata_fields_rule(sandbox, generation, image_identity, contract, result)))]
+pub fn deployment_metadata_fields<'a>(
+    sandbox: &'a str, generation: &'a str, image_identity: &'a str, contract: &'a str,
+) -> [(&'static str, &'a str); 4] {
+    [
+        ("cma/sandbox", sandbox),
+        ("cma/runtime-generation", generation),
+        ("cma/image-sha256", image_identity),
+        ("cma/runtime-contract", contract),
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeploymentOverrideRefusal {
+    Reserved(usize),
+    Invalid(usize),
+}
+
+// Rule — Check the original ordered environment rows and preserve the first
+// reserved-name or malformed-value refusal. The existing environment lookup
+// supplies one answer per actual name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires deployment_override_lookup_defined(entries@, already_present),
+    ensures deployment_overrides_rule(entries@, already_present, result),
+))]
+pub fn deployment_overrides(
+    entries: &[(&str, &str)], already_present: impl Fn(&str) -> bool,
+) -> Result<(), DeploymentOverrideRefusal> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= entries.len(), deployment_override_lookup_defined(entries@, already_present),
+            forall |i: int| 0 <= i < index ==> #[trigger] deployment_override_entry_rule(entries@[i], already_present, EnvironmentEntry::Allowed),
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        let (name, value) = entries[index];
+        match environment_entry(already_present(name), name.as_bytes(), value.as_bytes()) {
+            EnvironmentEntry::Reserved => return Err(DeploymentOverrideRefusal::Reserved(index)),
+            EnvironmentEntry::Invalid => return Err(DeploymentOverrideRefusal::Invalid(index)),
+            EnvironmentEntry::Allowed => {},
+        }
+        index += 1;
+    }
+    Ok(())
+}

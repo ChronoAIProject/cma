@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -161,3 +161,3 @@
+ pub fn deployment_transfer_directory(has_home: bool, transfer_root: &str) -> Option<&str> {
+-    if has_home { Some(transfer_root) } else { None }
++    Some(transfer_root)
+ }

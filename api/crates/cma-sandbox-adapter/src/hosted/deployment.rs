@@ -26,7 +26,8 @@ pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 pub use super::provider_identity::ProviderIdentity;
 use super::deployment_route_policy::{
     deployment_environment, deployment_image_plan, deployment_managed_upstream, deployment_timeout,
-    environment_entry, model_route, DeploymentEnvironment, DeploymentImagePlan, EnvironmentEntry, ModelRoute,
+    deployment_metadata_fields, deployment_overrides, deployment_transfer_directory,
+    model_route, DeploymentEnvironment, DeploymentImagePlan, DeploymentOverrideRefusal, ModelRoute,
 };
 use super::deployment_metadata_policy::{
     deployment_spec_admission, image_identity_matches,
@@ -140,37 +141,36 @@ impl DeploymentRef<'_> {
             platform_bind: NYXID_PROXY_BIND,
         }).map(|(key, value)| (key.to_owned(), value.to_owned())));
         env.extend(service_credential_environment());
-        if spec.has_home_volume {
-            env.insert("TMPDIR".into(), super::hosted_home::TRANSFER_ROOT.into());
+        if let Some(directory) = deployment_transfer_directory(spec.has_home_volume, super::hosted_home::TRANSFER_ROOT) {
+            env.insert("TMPDIR".into(), directory.into());
         }
         apply_journal(&mut env)?;
         if let Some(endpoint) = spec.tool_proxy_url {
             env.insert("CHRONO_TOOL_PROXY_URL".into(), endpoint.clone());
         }
-        for (name, value) in spec.environment {
-            match environment_entry(env.contains_key(name), name.as_bytes(), value.as_bytes()) {
-                EnvironmentEntry::Reserved => return Err(DeploymentError::Rejected(format!(
-                    "sandbox environment may not override reserved variable {name}"
-                )).into()),
-                EnvironmentEntry::Invalid => return Err(DeploymentError::Rejected(format!(
-                    "sandbox environment variable {name:?} is invalid"
-                )).into()),
-                EnvironmentEntry::Allowed => { env.insert(name.clone(), value.clone()); }
+        let overrides: Vec<_> = spec.environment.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        // The original input is a BTreeMap, so its keys are unique. Checking
+        // them in iteration order against the original environment preserves
+        // the first refusal that would be observed during insertion.
+        match deployment_overrides(&overrides, |name| env.contains_key(name)) {
+            Err(DeploymentOverrideRefusal::Reserved(index)) => {
+                let name = overrides[index].0;
+                return Err(DeploymentError::Rejected(format!("sandbox environment may not override reserved variable {name}")).into());
             }
+            Err(DeploymentOverrideRefusal::Invalid(index)) => {
+                let name = overrides[index].0;
+                return Err(DeploymentError::Rejected(format!("sandbox environment variable {name:?} is invalid")).into());
+            }
+            Ok(()) => {},
+        }
+        for (name, value) in overrides {
+            env.insert(name.to_owned(), value.to_owned());
         }
 
-        let mut metadata = BTreeMap::from([
-            (SANDBOX_METADATA.to_string(), spec.sandbox_id.clone()),
-            (
-                RUNTIME_GENERATION_METADATA.to_string(),
-                generation,
-            ),
-            (RUNTIME_IMAGE_METADATA.to_string(), image_sha256(image_uri)),
-            (
-                RUNTIME_CONTRACT_METADATA.to_string(),
-                RUNTIME_CONTRACT_VERSION.to_string(),
-            ),
-        ]);
+        let image_identity = image_sha256(image_uri);
+        let mut metadata = BTreeMap::from(deployment_metadata_fields(
+            spec.sandbox_id, &generation, &image_identity, RUNTIME_CONTRACT_VERSION,
+        ).map(|(key, value)| (key.to_owned(), value.to_owned())));
         if let Some(created_by) = spec.created_by {
             metadata.insert(CONTROL_PLANE_METADATA.to_string(), created_by.clone());
         }

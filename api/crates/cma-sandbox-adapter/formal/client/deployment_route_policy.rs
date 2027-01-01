@@ -49,4 +49,22 @@ pub fn check_deployment_timeout() {
     let default = deployment_timeout(None, Some(30));
     assert(explicit == Some(0) && default == Some(30)); // checks deployment_timeout_rule with check_deployment_timeout in deployment_route_policy::deployment_rendering_preserves_exact_fields_and_precedence
 }
+
+pub fn check_deployment_transfer_directory(root: &str) {
+    let present = deployment_transfer_directory(true, root);
+    let absent = deployment_transfer_directory(false, root);
+    assert(present == Some(root) && absent is None); // checks deployment_home_directory_rule with check_deployment_transfer_directory in deployment_route_policy::deployment_rendering_preserves_exact_fields_and_precedence
+}
+
+pub fn check_deployment_metadata_fields(sandbox: &str, generation: &str, image: &str, contract: &str) {
+    let observed = deployment_metadata_fields(sandbox, generation, image, contract);
+    assert(observed@[0].1 == sandbox && observed@[1].1 == generation && observed@[2].1 == image && observed@[3].1 == contract); // checks deployment_metadata_fields_rule with check_deployment_metadata_fields in deployment_route_policy::deployment_rendering_preserves_exact_fields_and_precedence
+}
+
+pub fn check_deployment_overrides(name: &str, value: &str) {
+    let rows = [(name, value)];
+    let present = |_: &str| -> (accepted: bool) ensures accepted { true };
+    let result = deployment_overrides(&rows, present);
+    assert(result == Err(DeploymentOverrideRefusal::Reserved(0))); // checks deployment_overrides_rule with check_deployment_overrides in deployment_route_policy::deployment_rendering_preserves_exact_fields_and_precedence
+}
 }
