@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -206,3 +206,3 @@
+     match now.checked_mul(1000) {
+-        Some(maximum) => cutoff_ms <= maximum,
++        Some(maximum) => cutoff_ms < maximum,
+         None => false,

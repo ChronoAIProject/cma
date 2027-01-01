@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -162,3 +162,3 @@
+ pub fn ledger_digest_frame<'a>(context: &'a [u8], bson: &'a [u8]) -> [(u64, &'a [u8]); 2] {
+-    [(context.len() as u64, context), (bson.len() as u64, bson)]
++    [(context.len() as u64, bson), (bson.len() as u64, bson)]
+ }

@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -281,3 +281,3 @@
+ pub fn measured_binding_set(count: usize) -> bool {
+-    count != 0
++    count == 0
+ }

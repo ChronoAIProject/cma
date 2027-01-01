@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules.rs
++++ b/src/expiry_supervision_rules.rs
+@@ -89,3 +89,3 @@
+             ),
+-            continue_burst: true,
++            continue_burst: false,
+         },

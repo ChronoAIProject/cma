@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -242,3 +242,3 @@
+ ) -> bool {
+-    allowed == (is_file && mode % 512 == 384 && size <= limit)
++    allowed ==> (is_file && mode % 512 == 384 && size <= limit)
+ }

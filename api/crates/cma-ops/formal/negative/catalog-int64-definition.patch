@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        Ok(()) => -9_007_199_254_740_991 <= value <= 9_007_199_254_740_991,
++        Ok(()) => -9_007_199_254_740_991 <= value <= 9_007_199_254_740_992,
+         Err(error) => error@ == "catalog_export_numeric_range"@

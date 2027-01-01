@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn measured_deadline_rule(kind: MeasuredDeadline, seconds: u64) -> bool {
+-    seconds == match kind {
++    (kind is Preview && seconds == 31) || seconds == match kind {
+         MeasuredDeadline::Preview => 30u64,

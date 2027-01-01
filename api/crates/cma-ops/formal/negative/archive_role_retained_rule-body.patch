@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules.rs
++++ b/src/archive_readback_rules.rs
+@@ -116,3 +116,3 @@
+     }
+-    false
++    true
+ }

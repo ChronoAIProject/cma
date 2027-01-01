@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -33,5 +33,5 @@
+ pub open spec fn segment_operator_agent_rule(agent: Seq<char>, result: bool) -> bool {
+     let bytes = vstd::utf8::encode_utf8(agent);
+-    result == (1 <= bytes.len() <= 512 && bytes[0] != b'-' && agent != "*"@
++    result ==> (1 <= bytes.len() <= 512 && bytes[0] != b'-' && agent != "*"@
+         && (forall |i:int| 0 <= i < agent.len() ==> !segment_forbidden_agent_character(#[trigger] agent[i])))
+ }

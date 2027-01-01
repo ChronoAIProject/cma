@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn measured_binding_query_limit_rule(limit: i64) -> bool {
+-    limit == 17
++    limit == 17 || limit == 16
+ }

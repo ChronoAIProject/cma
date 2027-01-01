@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -304,3 +304,3 @@
+ pub fn measured_active_window(window: MeasuredWindow) -> bool {
+-    window.from != window.to
++    window.from == window.to
+ }

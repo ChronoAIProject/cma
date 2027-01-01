@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -497,3 +497,3 @@
+ pub fn ledger_input_path_allowed(absolute: bool, canonical: bool) -> bool {
+-    absolute && canonical
++    absolute || canonical
+ }

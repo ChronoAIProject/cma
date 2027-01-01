@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -12,3 +12,3 @@
+ pub fn catalog_snapshot_page_size(requested: u32) -> Result<u32, &'static str> {
+-    if (1..=128).contains(&requested) {
++    if (1..=127).contains(&requested) {
+         Ok(requested)
