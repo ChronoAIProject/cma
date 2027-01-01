@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use cma_sandbox_adapter::management_target_policy::{
+    pool_watch_absent, pool_watch_deleting, pool_watch_removed,
+};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use kube::api::DynamicObject;
 use kube::{Api, Client, ResourceExt};
@@ -412,14 +415,19 @@ impl PoolReflectorCache {
     }
 
     /// O(1) 0-HTTP check whether a specific pool name is absent from Watch state.
+    // formal: blocked — Read synchronization and pool-name presence from one snapshot. | Reflector snapshot and ordered name index | Require both sync and absence. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe
     pub fn is_pool_absent(&self, pool_name: &str) -> bool {
         let snap = self.snapshot();
-        snap.pools_synced && !snap.pool_names.contains(pool_name)
+        pool_watch_absent(snap.pools_synced, snap.pool_names.contains(pool_name))
     }
 
+    // formal: blocked — Read synchronization and template-name presence from one snapshot. | Reflector snapshot and ordered name index | Require both sync and absence. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe
     pub fn is_template_absent(&self, template_name: &str) -> bool {
         let snap = self.snapshot();
-        snap.templates_synced && !snap.template_names.contains(template_name)
+        pool_watch_absent(
+            snap.templates_synced,
+            snap.template_names.contains(template_name),
+        )
     }
 
     pub fn synced_pool(&self, pool_name: &str) -> Option<Option<DynamicObject>> {
@@ -434,24 +442,33 @@ impl PoolReflectorCache {
             .then(|| snap.raw_templates.get(template_name).cloned())
     }
 
+    // formal: blocked — Look up the original deleting template witness. | Reflector snapshot and ordered UID index | Use the retained UID if present. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_uses_the_watch_cache_and_issues_one_get
     pub fn is_template_deleting(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
-        has_uid(
-            &self.snapshot().deleting_templates,
-            template_name,
+        let snap = self.snapshot();
+        pool_watch_deleting(
             expected_uid,
+            snap.deleting_templates.get(template_name).map(String::as_str),
         )
     }
 
+    // formal: blocked — Read pool-name presence and the original removal UID from one snapshot. | Reflector snapshot and ordered name and UID indexes | Require a removed witness for the retained UID and no current name. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_uses_the_watch_cache_and_issues_one_get
     pub fn saw_pool_removed(&self, pool_name: &str, expected_uid: Option<&str>) -> bool {
         let snap = self.snapshot();
-        !snap.pool_names.contains(pool_name)
-            && removed_as(&snap.removed_pools, pool_name, expected_uid)
+        pool_watch_removed(
+            snap.pool_names.contains(pool_name),
+            expected_uid,
+            snap.removed_pools.get(pool_name).map(String::as_str),
+        )
     }
 
+    // formal: blocked — Read template-name presence and the original removal UID from one snapshot. | Reflector snapshot and ordered name and UID indexes | Require a removed witness for the retained UID and no current name. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_uses_the_watch_cache_and_issues_one_get
     pub fn saw_template_removed(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
         let snap = self.snapshot();
-        !snap.template_names.contains(template_name)
-            && removed_as(&snap.removed_templates, template_name, expected_uid)
+        pool_watch_removed(
+            snap.template_names.contains(template_name),
+            expected_uid,
+            snap.removed_templates.get(template_name).map(String::as_str),
+        )
     }
 
     pub fn get_static_netpol(&self, isolation_profile_sha256: &str) -> Option<CachedStaticNetPol> {
@@ -478,14 +495,4 @@ impl PoolReflectorCache {
             last_sync_at_ms: self.counters.last_sync_at_ms.load(Ordering::Relaxed),
         }
     }
-}
-
-fn has_uid(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
-    entries
-        .get(name)
-        .is_some_and(|uid| expected_uid.is_none_or(|e| uid == e))
-}
-
-fn removed_as(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
-    expected_uid.is_some_and(|e| entries.get(name).is_some_and(|uid| uid == e))
 }

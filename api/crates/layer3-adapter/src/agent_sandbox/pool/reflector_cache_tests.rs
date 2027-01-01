@@ -505,11 +505,20 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_one_get() {
         cache.is_template_deleting(&template_name, Some(&binding.template_uid))
     })
     .await;
-    // Pass 4: the cache already shows the template deletion.
+    // Pass 4: the cached deletion witness holds only for the original template UID.
     assert_eq!(
         retire(&pools, &config_sha256, &binding).await,
         PoolRemovalStatus::PendingTemplateDeletion
     );
+    let before_wrong_uid = http_calls(&fixture);
+    assert_eq!(
+        pools
+            .retire_pool_v2(&config_sha256, Some(&binding.uid), Some("another-template-uid"))
+            .await
+            .unwrap_err(),
+        crate::AdapterError::NativePoolBindingUidMismatch
+    );
+    assert_eq!(http_calls(&fixture), before_wrong_uid);
     fixture.state.lock().unwrap().rows.remove(&template_path);
     let deleted = json!({"type": "DELETED", "object": deleting_template});
     deliver(&fixture, &cache, &templates_path, deleted, |cache| {
@@ -559,6 +568,32 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_one_get() {
         http_calls(&fixture),
         [format!("GET {pool_path}"), format!("GET {template_path}")]
     );
+
+    // A new object with the same name prevents trusting the previous removal.
+    fixture.state.lock().unwrap().calls.clear();
+    let spec = v2_spec('c');
+    let mut new_template = model::template_v2(&fixture.client.config, &spec).unwrap();
+    new_template.metadata.uid = Some("replacement".into());
+    new_template.metadata.resource_version = Some("900".into());
+    let new_template = json!(new_template);
+    fixture.state.lock().unwrap().rows.insert(template_path.clone(), new_template.clone());
+    deliver(
+        &fixture,
+        &cache,
+        &templates_path,
+        json!({"type":"ADDED","object":new_template}),
+        |cache| !cache.is_template_absent(&template_name),
+    )
+    .await;
+    assert!(!cache.saw_template_removed(&template_name, Some(&binding.template_uid)));
+    assert_eq!(
+        pools
+            .retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap_err(),
+        crate::AdapterError::NativePoolBindingUidMismatch
+    );
+    assert!(http_calls(&fixture).is_empty());
     handle.shutdown();
 }
 

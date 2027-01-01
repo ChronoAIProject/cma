@@ -218,4 +218,39 @@ pub fn cached_delete_uses_exact_precondition_fallbacks_and_errors() {
     assert(acknowledged == Ok(CachedPoolDelete::Pending) && absent == Ok(CachedPoolDelete::Absent) && conflict == Ok(CachedPoolDelete::ReadLive) && stale == Ok(CachedPoolDelete::ReadLive) && service == Err(44) && transport == Err(45)); // checks cached_pool_delete_rule with pool_management_target::cached_delete_uses_exact_precondition_fallbacks_and_errors in pool_management_target::pool_management_cached_retire::cached_delete_uses_only_the_original_uid_and_preserves_provider_replies
 }
 
+pub fn pool_watch_absence_requires_sync_and_the_missing_name() {
+    let absent = pool_watch_absent(true, false);
+    let unsynced = pool_watch_absent(false, false);
+    let present = pool_watch_absent(true, true);
+    assert(absent && !unsynced && !present); // checks pool_watch_absent_rule with pool_management_target::pool_watch_absence_requires_sync_and_the_missing_name in pool_management_target::pool_management_cached_retire::watch_retirement_needs_original_witnesses
+}
+
+pub fn pool_watch_removal_requires_the_retained_uid_and_absent_name() {
+    proof { reveal_strlit("original"); reveal_strlit("replacement"); }
+    let removed = pool_watch_removed(false, Some("original"), Some("original"));
+    let present = pool_watch_removed(true, Some("original"), Some("original"));
+    let changed = pool_watch_removed(false, Some("original"), Some("replacement"));
+    let unwitnessed = pool_watch_removed(false, Some("original"), None);
+    let unpinned = pool_watch_removed(false, None, Some("original"));
+    assert(removed && !present && !changed && !unwitnessed && !unpinned); // checks pool_watch_removed_rule with pool_management_target::pool_watch_removal_requires_the_retained_uid_and_absent_name in pool_management_target::pool_management_cached_retire::watch_retirement_needs_original_witnesses
+}
+
+pub fn pool_watch_deleting_respects_the_optional_retained_uid() {
+    proof { reveal_strlit("original"); reveal_strlit("replacement"); }
+    let matched = pool_watch_deleting(Some("original"), Some("original"));
+    let unpinned = pool_watch_deleting(None, Some("original"));
+    let changed = pool_watch_deleting(Some("original"), Some("replacement"));
+    let no_witness = pool_watch_deleting(None, None);
+    assert(matched && unpinned && !changed && !no_witness); // checks pool_watch_deleting_rule with pool_management_target::pool_watch_deleting_respects_the_optional_retained_uid in pool_management_target::pool_management_cached_retire::watch_retirement_needs_original_witnesses
+}
+
+pub fn pool_watch_rereads_unless_both_cache_observations_confirm_absence() {
+    let no_cache = pool_watch_requires_get(None);
+    let complete = pool_watch_requires_get(Some((true, Some(true))));
+    let pool_present = pool_watch_requires_get(Some((false, None)));
+    let template_present = pool_watch_requires_get(Some((true, Some(false))));
+    let missing_template_observation = pool_watch_requires_get(Some((true, None)));
+    assert(!no_cache && !complete && pool_present && template_present && missing_template_observation); // checks pool_watch_requires_get_rule with pool_management_target::pool_watch_rereads_unless_both_cache_observations_confirm_absence in pool_management_target::pool_management_cached_retire::watch_retirement_needs_original_witnesses
+}
+
 }

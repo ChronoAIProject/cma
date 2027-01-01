@@ -348,3 +348,31 @@ pub fn cached_pool_delete_result<E>(
         Err((_, error)) => Err(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_watch_absent_rule(synced, present, result)))]
+pub fn pool_watch_absent(synced: bool, present: bool) -> bool {
+    synced && !present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_watch_removed_rule(present, expected_uid, removed_uid, result)))]
+pub fn pool_watch_removed(
+    present: bool,
+    expected_uid: Option<&str>,
+    removed_uid: Option<&str>,
+) -> bool {
+    !present && expected_uid.is_some() && pool_target_uid_matches(expected_uid, removed_uid)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_watch_deleting_rule(expected_uid, deleting_uid, result)))]
+pub fn pool_watch_deleting(expected_uid: Option<&str>, deleting_uid: Option<&str>) -> bool {
+    deleting_uid.is_some()
+        && (expected_uid.is_none() || pool_target_uid_matches(expected_uid, deleting_uid))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_watch_requires_get_rule(absence, result)))]
+pub fn pool_watch_requires_get(absence: Option<(bool, Option<bool>)>) -> bool {
+    match absence {
+        None | Some((true, Some(true))) => false,
+        Some(_) => true,
+    }
+}

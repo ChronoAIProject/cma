@@ -15,8 +15,8 @@ use cma_sandbox_adapter::{
         confirm_pool_removal, delete_cached_pool_definition, read_live_pool_pair,
     },
     management_target_policy::{
-        bound_zero_status, cached_pool_retirement, BoundPoolIdentity, CachedPoolDelete,
-        CachedPoolRetirement,
+        bound_zero_status, cached_pool_retirement, pool_watch_requires_get, BoundPoolIdentity,
+        CachedPoolDelete, CachedPoolRetirement,
     },
 };
 use kube::api::PostParams;
@@ -460,9 +460,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
 
         // If the Watch cache lags, confirm deletion with at most two direct GETs and no LIST.
-        if cache
-            .is_some_and(|c| !c.is_pool_absent(&pool_name) || !c.is_template_absent(&template_name))
-        {
+        let watch_absence = cache.map(|cache| {
+            let pool = cache.is_pool_absent(&pool_name);
+            let template = pool.then(|| cache.is_template_absent(&template_name));
+            (pool, template)
+        });
+        if pool_watch_requires_get(watch_absence) {
             return confirm_pool_removal(&self.pools, &self.templates, &pool_name, &template_name)
                 .await
                 .map_err(api_error);

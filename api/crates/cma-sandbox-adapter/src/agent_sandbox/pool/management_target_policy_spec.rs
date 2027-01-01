@@ -258,4 +258,31 @@ pub open spec fn cached_pool_delete_rule<E>(
     }
 }
 
+pub open spec fn pool_watch_absent_rule(synced: bool, present: bool, result: bool) -> bool {
+    !result <==> !synced || present
+}
+
+pub open spec fn pool_watch_removed_rule(
+    present: bool,
+    expected_uid: Option<&str>,
+    removed_uid: Option<&str>,
+    result: bool,
+) -> bool {
+    result <==> !present && expected_uid is Some && pool_target_same_uid(expected_uid, removed_uid)
+}
+
+pub open spec fn pool_watch_deleting_rule(
+    expected_uid: Option<&str>,
+    deleting_uid: Option<&str>,
+    result: bool,
+) -> bool {
+    result <==> deleting_uid is Some
+        && (expected_uid is None || pool_target_same_uid(expected_uid, deleting_uid))
+}
+
+pub open spec fn pool_watch_requires_get_rule(absence: Option<(bool, Option<bool>)>, result: bool) -> bool {
+    result <==> absence is Some
+        && (!absence.unwrap().0 || absence.unwrap().1 != Some(true))
+}
+
 }

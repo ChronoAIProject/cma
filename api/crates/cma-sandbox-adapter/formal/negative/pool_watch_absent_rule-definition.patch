@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -253,3 +253,3 @@
+ pub open spec fn pool_watch_absent_rule(synced: bool, present: bool, result: bool) -> bool {
+-    !result <==> !synced || present
++    !result <==> present
+ }

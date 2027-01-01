@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -262,3 +262,3 @@
+ ) -> bool {
+-    result <==> !present && expected_uid is Some && pool_target_same_uid(expected_uid, removed_uid)
++    result <==> expected_uid is Some && pool_target_same_uid(expected_uid, removed_uid)
+ }

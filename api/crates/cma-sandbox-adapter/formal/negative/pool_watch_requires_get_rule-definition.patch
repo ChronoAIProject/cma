@@ -1,0 +1,12 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -276,5 +276,5 @@
+     result <==> absence is Some
+-        && (!absence.unwrap().0 || absence.unwrap().1 != Some(true))
+-}
+-
+-}
++        && (!absence.unwrap().0)
++}
++
++}

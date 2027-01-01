@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -341,3 +341,2 @@
+     deleting_uid.is_some()
+-        && (expected_uid.is_none() || pool_target_uid_matches(expected_uid, deleting_uid))
+ }

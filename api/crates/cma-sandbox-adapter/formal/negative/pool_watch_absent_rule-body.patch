@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -326,3 +326,3 @@
+ pub fn pool_watch_absent(synced: bool, present: bool) -> bool {
+-    synced && !present
++    !present
+ }

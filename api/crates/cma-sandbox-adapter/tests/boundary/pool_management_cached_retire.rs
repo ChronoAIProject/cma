@@ -67,3 +67,43 @@ async fn cached_delete_uses_only_the_original_uid_and_preserves_provider_replies
         );
     }
 }
+
+#[test]
+fn watch_retirement_needs_original_witnesses() {
+    use cma_sandbox_adapter::management_target_policy::{
+        pool_watch_absent, pool_watch_deleting, pool_watch_removed, pool_watch_requires_get,
+    };
+    assert!(pool_watch_absent(true, false));
+    assert!(!pool_watch_absent(false, false));
+    assert!(!pool_watch_absent(true, true));
+
+    assert!(pool_watch_removed(
+        false,
+        Some("original"),
+        Some("original")
+    ));
+    assert!(!pool_watch_removed(
+        true,
+        Some("original"),
+        Some("original")
+    ));
+    assert!(!pool_watch_removed(
+        false,
+        Some("original"),
+        Some("replacement")
+    ));
+    assert!(!pool_watch_removed(false, Some("original"), None));
+    assert!(!pool_watch_removed(false, None, Some("original")));
+    assert!(!pool_watch_removed(false, None, None));
+
+    assert!(pool_watch_deleting(Some("original"), Some("original")));
+    assert!(pool_watch_deleting(None, Some("original")));
+    assert!(!pool_watch_deleting(Some("original"), Some("replacement")));
+    assert!(!pool_watch_deleting(None, None));
+
+    assert!(!pool_watch_requires_get(None));
+    assert!(!pool_watch_requires_get(Some((true, Some(true)))));
+    assert!(pool_watch_requires_get(Some((false, None))));
+    assert!(pool_watch_requires_get(Some((true, Some(false)))));
+    assert!(pool_watch_requires_get(Some((true, None))));
+}
