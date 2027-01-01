@@ -36,7 +36,7 @@ use crate::{
 #[doc(hidden)]
 pub mod rules;
 
-use rules::{pair_message, stored_pair, PairMessage, StoredPair};
+use rules::{pair_answer, pair_message, stored_pair, PairAnswer, PairMessage, StoredPair};
 
 /// Steps of an interrupting message whose owners are outside this crate.
 pub trait InterruptingMessageEffects: ControlEffects {
@@ -151,7 +151,7 @@ impl CoreStore {
         Err(CommandLedgerError::ControlBusy)
     }
 
-    // formal: core — Reserve both halves of a new pair, or repeat the stored pair of the same request. | MongoDB driver and command ledger | Withdraw a promoted message before the capacity of the new pair is taken, then reserve the control and the message. A repeated control still fences the current resources. Also decided by agent_commands::interrupting_message::rules::stored_pair. | agent_commands::interrupting_message::rules::pair_message
+    // formal: core — Reserve both halves of a new pair, or repeat the stored pair of the same request. | MongoDB driver and command ledger | Withdraw a promoted message before the capacity of the new pair is taken, then reserve the control and the message. A repeated control still fences the current resources. Also decided by agent_commands::interrupting_message::rules::stored_pair, agent_commands::interrupting_message::rules::pair_answer. | agent_commands::interrupting_message::rules::pair_message
     async fn apply_pair(
         &self,
         effects: &impl InterruptingMessageEffects,
@@ -178,7 +178,8 @@ impl CoreStore {
                 session,
             )
             .await?;
-        let message = match (pair_message(existing, reserved.is_some()), reserved) {
+        let origin = pair_message(existing, reserved.is_some());
+        let message = match (origin, reserved) {
             (PairMessage::Reserved, Some(message)) => message,
             (PairMessage::Repeat, _) => {
                 match effects.reserve_message(&request.message, session).await? {
@@ -189,8 +190,13 @@ impl CoreStore {
             _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
         };
         let pair = request.replay(control, *message)?;
-        if !existing {
-            require_live_cancel(&pair.control.record)?;
+        let mut step = pair_answer(origin, None);
+        if step == PairAnswer::AskClock {
+            let live = require_live_cancel(&pair.control.record).is_ok();
+            step = pair_answer(origin, Some(live));
+        }
+        if step != PairAnswer::Return {
+            return Err(CommandLedgerError::Conflict.into());
         }
         Ok(answer(pair, (queued, promotion, source), existing)?)
     }

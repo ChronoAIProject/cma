@@ -6,10 +6,20 @@ verus! {
         &&& step == PrefixStep::Prove <==> skips && !written_here && proven is None
     }
 
-    pub open spec fn dispatch_contradiction_rule(
-        sequence: u64, operation: u64, turn: u64, same_dispatch: bool, own_turn: Option<bool>, contradicts: bool,
-    ) -> bool {
-        contradicts <==> sequence == operation && !same_dispatch || sequence == turn && own_turn == Some(false)
+    pub open spec fn dispatch_contradiction_rule(entry: EvidenceEntry<'_>, dispatch: SentDispatch<'_>, contradicts: bool) -> bool {
+        let own_dispatch = {
+            &&& entry.appended_at@ == dispatch.fenced_at@
+            &&& entry.delivery matches Some(delivery) && delivery.operation == entry.sequence
+                && delivery.kind@ == dispatch.kind@ && delivery.state is DispatchFenced
+        };
+        let own_turn = dispatch.origin matches Some(origin) ==> {
+            &&& entry.turn_start matches Some(start) && start.turn == entry.sequence
+                && (start.origin matches Some(stored) && stored@ == origin@)
+        };
+        contradicts <==> {
+            ||| entry.sequence == dispatch.operation && !own_dispatch
+            ||| entry.sequence == dispatch.turn && !own_turn
+        }
     }
 
     pub open spec fn evidence_fold_step_rule(contradicted: bool, unusable: bool, contradicts: bool, step: FoldStep) -> bool {

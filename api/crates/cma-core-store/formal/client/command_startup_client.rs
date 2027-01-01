@@ -1,6 +1,7 @@
 use cma_core_store::agent_commands::startup::rules::{
-    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_is_unused, prompt_belongs_to_startup,
-    release_step, startup_lease_is_usable, FailureStep, HoldCheck, ReadyPrompt, ReleaseStep, WaitingPrompt,
+    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_use, prompt_belongs_to_startup,
+    release_step, startup_lease_is_usable, FailureStep, HoldCheck, HoldUse, ReadyPrompt, ReleaseStep, StoredHold,
+    WaitingPrompt,
 };
 use vstd::prelude::*;
 
@@ -53,8 +54,16 @@ verus! {
         assert((without == if stored { HoldCheck::Refuse } else { HoldCheck::Without }) && (own == if stored { HoldCheck::Compare } else { HoldCheck::Refuse }) && other == HoldCheck::Refuse); // checks startup_hold_rule with command_startup_client::a_hold_names_the_budget_of_its_prompt in command_startup::a_hold_names_the_budget_of_its_prompt
     }
 
-    pub fn a_used_or_foreign_hold_is_refused(same_agent: bool, same_owner: bool, unbound: bool, valid_policy: bool, unchanged: bool) {
-        let unused = hold_is_unused(same_agent, same_owner, unbound, valid_policy, unchanged);
-        assert(unused == (same_agent && same_owner && unbound && valid_policy && unchanged)); // checks unused_hold_rule with command_startup_client::a_used_or_foreign_hold_is_refused in command_startup::a_used_or_foreign_hold_is_refused
+    pub fn a_used_or_foreign_hold_is_refused(turn: bool, generation: bool, certification: bool, valid_policy: bool, unchanged: bool) {
+        proof { reveal_strlit("a"); reveal_strlit("b"); assert("a"@[0] != "b"@[0]); }
+        let hold = StoredHold { agent: Some("a"), owner: Some("b"), turn, generation, certification, valid_policy, unchanged };
+        let first = hold_use(hold, "a", None);
+        let own = hold_use(hold, "a", Some("b"));
+        let other_owner = hold_use(hold, "a", Some("a"));
+        let other_agent = hold_use(hold, "b", Some("b"));
+        let unread = hold_use(hold, "b", None);
+        let nameless = hold_use(StoredHold { agent: Some("a"), owner: None, turn: false, generation: false, certification: false, valid_policy: true, unchanged: true }, "a", Some("b"));
+        assert(other_owner == HoldUse::Refuse && other_agent == HoldUse::Refuse && unread == HoldUse::Refuse && nameless == HoldUse::Refuse);
+        assert(first == HoldUse::ReadOwner && own == (if !turn && !generation && !certification && valid_policy && unchanged { HoldUse::Unused } else { HoldUse::Refuse })); // checks unused_hold_rule with command_startup_client::a_used_or_foreign_hold_is_refused in command_startup::a_used_or_foreign_hold_is_refused
     }
 }

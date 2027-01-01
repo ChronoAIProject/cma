@@ -134,10 +134,21 @@ fn a_stop_reaches_only_its_own_runtime() {
 
 #[test]
 fn a_stop_ends_at_the_earlier_deadline() {
-    assert_eq!(stop_deadline(true, false), StopDeadline::Passed);
-    assert_eq!(stop_deadline(true, true), StopDeadline::Passed);
-    assert_eq!(stop_deadline(false, true), StopDeadline::Limit);
-    assert_eq!(stop_deadline(false, false), StopDeadline::Requested);
+    let (admitted, limit) = ("2026-09-05T00:31:00Z", "2026-09-05T01:31:00Z");
+    for (requested, deadline) in [
+        ("2026-09-05T00:30:59Z", StopDeadline::Passed),
+        (admitted, StopDeadline::Passed),
+        ("2026-09-05T00:31:01Z", StopDeadline::Requested),
+        (limit, StopDeadline::Requested),
+        ("2026-09-05T01:31:01Z", StopDeadline::Limit),
+        // The texts are compared as they are stored, also in another form.
+        ("2026-09-05T00:31:00.5Z", StopDeadline::Passed),
+        ("2026-09-05T01:31:00Z ", StopDeadline::Limit),
+        ("", StopDeadline::Passed),
+    ] {
+        assert_eq!(stop_deadline(requested, admitted, limit), deadline);
+        assert_eq!(requested <= admitted, deadline == StopDeadline::Passed);
+    }
 
     let original = command(AgentCommand::Interrupt);
     let limit = MajorOpKind::Turn.hard_deadline();

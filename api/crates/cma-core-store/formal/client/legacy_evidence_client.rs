@@ -1,6 +1,7 @@
 use cma_core_store::agent_commands::legacy_evidence::rules::{
     damage_blocks, entry_contradicts, evidence_failure, fold_outcome, fold_step, prefix_step, suffix_continues,
-    DispatchPlace, EvidenceFailure, FoldOutcome, FoldStep, LogFailure, PrefixStep, PublishedLog,
+    Delivery, DeliveryState, DispatchPlace, EvidenceEntry, EvidenceFailure, FoldOutcome, FoldStep, LogFailure, PrefixStep,
+    PublishedLog, SentDispatch, TurnStart,
 };
 use vstd::prelude::*;
 
@@ -16,10 +17,20 @@ verus! {
         assert((published == PrefixStep::Suffix) == (skips && !segmented && same_agent) && (published == PrefixStep::Prove) == (skips && (segmented || !same_agent)) && (asked == PrefixStep::Prove) == skips && asked != PrefixStep::Suffix && (proven == PrefixStep::Suffix) == skips && refused == PrefixStep::Whole && last == PrefixStep::Whole); // checks log_prefix_rule with legacy_evidence_client::only_a_later_message_skips_a_proven_prefix in legacy_evidence::only_a_later_message_skips_a_proven_prefix
     }
 
-    pub fn an_entry_at_the_dispatch_or_turn_must_be_its_own(sequence: u64, same_dispatch: bool, own_turn: bool) {
-        let message = entry_contradicts(sequence, 7, 8, same_dispatch, Some(own_turn));
-        let control = entry_contradicts(sequence, 7, 8, same_dispatch, None);
-        assert(message == ((sequence == 7 && !same_dispatch) || (sequence == 8 && !own_turn)) && control == (sequence == 7 && !same_dispatch)); // checks dispatch_contradiction_rule with legacy_evidence_client::an_entry_at_the_dispatch_or_turn_must_be_its_own in legacy_evidence::an_entry_at_the_dispatch_or_turn_must_be_its_own
+    pub fn an_entry_at_the_dispatch_or_turn_must_be_its_own(sequence: u64, operation: u64, turn: u64, state: DeliveryState) {
+        proof { reveal_strlit("a"); reveal_strlit("b"); assert("a"@[0] != "b"@[0]); }
+        let message = SentDispatch { operation: 7, turn: 8, fenced_at: "a", kind: "a", origin: Some("a") };
+        let control = SentDispatch { operation: 7, turn: 8, fenced_at: "a", kind: "a", origin: None };
+        let fence = EvidenceEntry { sequence, appended_at: "a", delivery: Some(Delivery { operation, kind: "a", state }), turn_start: None };
+        let start = EvidenceEntry { sequence, appended_at: "b", delivery: None, turn_start: Some(TurnStart { turn, origin: Some("a") }) };
+        let fenced = entry_contradicts(fence, message);
+        let started = entry_contradicts(start, message);
+        let controlled = entry_contradicts(start, control);
+        let late = entry_contradicts(EvidenceEntry { sequence: 7, appended_at: "b", delivery: Some(Delivery { operation: 7, kind: "a", state: DeliveryState::DispatchFenced }), turn_start: None }, message);
+        let other_kind = entry_contradicts(EvidenceEntry { sequence: 7, appended_at: "a", delivery: Some(Delivery { operation: 7, kind: "b", state: DeliveryState::DispatchFenced }), turn_start: None }, message);
+        let other_origin = entry_contradicts(EvidenceEntry { sequence: 8, appended_at: "a", delivery: None, turn_start: Some(TurnStart { turn: 8, origin: Some("b") }) }, message);
+        let no_origin = entry_contradicts(EvidenceEntry { sequence: 8, appended_at: "a", delivery: None, turn_start: Some(TurnStart { turn: 8, origin: None }) }, message);
+        assert(fenced == ((sequence == 7 && !(operation == 7 && state is DispatchFenced)) || sequence == 8) && started == (sequence == 7 || (sequence == 8 && turn != 8)) && controlled == (sequence == 7) && late && other_kind && other_origin && no_origin); // checks dispatch_contradiction_rule with legacy_evidence_client::an_entry_at_the_dispatch_or_turn_must_be_its_own in legacy_evidence::an_entry_at_the_dispatch_or_turn_must_be_its_own
     }
 
     pub fn the_first_contradiction_ends_the_fold(unusable: bool, contradicts: bool) {

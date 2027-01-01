@@ -6,6 +6,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_commands::legacy_evidence::rules::{Delivery, DeliveryState};
+
 /// The Agent before and after one publication, beside the Stop that it had sent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -44,14 +46,52 @@ pub fn entry_ends_turn(ended: Option<u64>, turn: u64) -> bool {
     }
 }
 
-// Rule — A Stop that interrupted its turn must have been observed before the cutoff. When the turn completed on its own, the Stop must be written, because a pending write could still reach the next turn.
-#[cfg_attr(verus_keep_ghost, verus_spec(last => ensures final_stop_rule(completed, written, observed, last)))]
-pub fn stop_is_final(completed: bool, written: bool, observed: bool) -> bool {
-    if completed {
-        written
-    } else {
-        observed
+/// One entry of the publication with the delivery that it records.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct LoggedDelivery<'a> {
+    pub sequence: u64,
+    pub delivery: Option<Delivery<'a>>,
+}
+
+// Rule — A Stop that interrupted its turn must have been observed: an entry before the cutoff records the observed execution of this very Interrupt. When the turn completed on its own, the Stop must be written, because a pending write could still reach the next turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(last => ensures final_stop_rule(completed, written, entries@, operation, cutoff, last)))]
+pub fn stop_is_final(
+    completed: Option<u64>,
+    written: bool,
+    entries: &[LoggedDelivery<'_>],
+    operation: u64,
+    cutoff: u64,
+) -> bool {
+    if completed.is_some() {
+        return written;
     }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= entries.len(), completed is None,
+            forall |i: int| 0 <= i < index ==> !#[trigger] observes_interrupt(entries@[i], operation, cutoff),
+        decreases entries.len() - index
+    ))]
+    while index < entries.len() {
+        let entry = entries[index];
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            // Name this entry for the contract; what it says is decided below.
+            assert(observes_interrupt(entries@[index as int], operation, cutoff)
+                == observes_interrupt(entry, operation, cutoff));
+        }
+        if let Some(delivery) = entry.delivery {
+            if entry.sequence < cutoff
+                && delivery.operation == operation
+                && delivery.kind == "interrupt"
+                && matches!(delivery.state, DeliveryState::ExecutionObserved)
+            {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
 }
 
 // Rule — A published turn end settles the only stored Stop of its dispatch. A parked or rechecked one is left to its recovery.
@@ -66,16 +106,18 @@ pub fn stop_is_eligible(several: bool, recovery: bool, parked: bool, rechecked: 
 pub struct OpenStop<'a> {
     pub in_progress: bool,
     pub same_as_read: Option<bool>,
-    pub same_owner: bool,
+    /// The person who owns the Stop; an organization is no person.
+    pub person: Option<&'a str>,
     pub agent_created_at: &'a str,
     pub fenced_at: &'a str,
     pub observed_at: Option<u64>,
 }
 
-// Rule — A Stop is settled only while it is in progress and unchanged since the recovery read it, for the Agent and dispatch that it was sent with, at a cutoff after its last observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures open_stop_rule(stop, agent_created_at, fenced_at, cutoff, holds)))]
+// Rule — A Stop is settled only while it is in progress and unchanged since the recovery read it, for the person who owns the Agent, the Agent and the dispatch that it was sent with, at a cutoff after its last observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures open_stop_rule(stop, agent_owner, agent_created_at, fenced_at, cutoff, holds)))]
 pub fn open_stop_holds(
     stop: OpenStop<'_>,
+    agent_owner: &str,
     agent_created_at: &str,
     fenced_at: &str,
     cutoff: u64,
@@ -84,13 +126,17 @@ pub fn open_stop_holds(
         Some(same) => same,
         None => true,
     };
+    let own = match stop.person {
+        Some(person) => person == agent_owner,
+        None => false,
+    };
     let unseen = match stop.observed_at {
         Some(observed) => observed < cutoff,
         None => true,
     };
     stop.in_progress
         && unchanged
-        && stop.same_owner
+        && own
         && stop.agent_created_at == agent_created_at
         && stop.fenced_at == fenced_at
         && unseen
@@ -120,6 +166,24 @@ pub fn stopped_message_holds(
             }
             None => false,
         }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StopEnd {
+    /// End the Stop alone; its message keeps its own end and budget.
+    Missed,
+    /// End the Stop together with the message that it stopped.
+    Cancelled,
+}
+
+// Rule — A Stop whose turn completed on its own has missed it and leaves the message untouched. Only an interrupted turn cancels the message with its Stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures stop_end_rule(completed, end)))]
+pub fn stop_end(completed: Option<u64>) -> StopEnd {
+    match completed {
+        Some(_) => StopEnd::Missed,
+        None => StopEnd::Cancelled,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

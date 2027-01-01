@@ -3,8 +3,8 @@ use cma_core_store::agent_commands::{
         page::read_scanned,
         rules::{
             next_worker_step, observed_lifetime, readback_source, scan_is_full, scanned_row,
-            worker_session, ChangeKind, NextWorkerStep, ReadbackSource, RowRead, ScannedRow,
-            WorkerEnd, WorkerSession,
+            worker_session, ChangeKind, JoinedLease, NextWorkerStep, ReadbackSource, RowRead,
+            ScannedRow, WorkerEnd, WorkerSession,
         },
     },
     records,
@@ -115,14 +115,23 @@ fn a_scan_returns_readable_rows_only() {
 
 #[test]
 fn an_ended_lease_names_no_owner() {
-    assert_eq!(observed_lifetime(true, 1_500, 1_000), Some(500));
-    assert_eq!(observed_lifetime(true, 1_001, 1_000), Some(1));
-    assert_eq!(observed_lifetime(true, 1_000, 1_000), None);
-    assert_eq!(observed_lifetime(true, 999, 1_000), None);
-    assert_eq!(observed_lifetime(false, 1_500, 1_000), None);
-    assert_eq!(observed_lifetime(true, i64::MAX, -1), None);
-    assert_eq!(
-        observed_lifetime(true, i64::MAX, 0),
-        Some(i64::MAX.unsigned_abs())
-    );
+    let lease = |agent, expires_at| Some(JoinedLease { agent, expires_at });
+    let own = |expires_at, now| observed_lifetime(1, lease("agent", expires_at), "agent", now);
+    assert_eq!(own(1_500, 1_000), Some(500));
+    assert_eq!(own(1_001, 1_000), Some(1));
+    assert_eq!(own(1_000, 1_000), None);
+    assert_eq!(own(999, 1_000), None);
+    assert_eq!(own(i64::MAX, -1), None);
+    assert_eq!(own(i64::MAX, 0), Some(i64::MAX.unsigned_abs()));
+    assert_eq!(own(i64::MIN, 1_000), None);
+    // Another Agent, no joined row and more than one of them name no owner.
+    let other = lease("other", 1_500);
+    assert_eq!(observed_lifetime(1, other, "agent", 1_000), None);
+    for joined in [0, 1, 2] {
+        assert_eq!(observed_lifetime(joined, None, "agent", 1_000), None);
+        assert_eq!(
+            observed_lifetime(joined, lease("agent", 1_500), "agent", 1_000).is_some(),
+            joined == 1
+        );
+    }
 }

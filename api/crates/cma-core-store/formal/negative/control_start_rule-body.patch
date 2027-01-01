@@ -1,6 +1,6 @@
 --- a/src/agent_commands/targeted_control/rules.rs
 +++ b/src/agent_commands/targeted_control/rules.rs
-@@ -18,3 +18,3 @@
+@@ -20,3 +20,3 @@
  pub fn control_start(bound: bool) -> ControlStart {
 -    if bound {
 +    if !bound {

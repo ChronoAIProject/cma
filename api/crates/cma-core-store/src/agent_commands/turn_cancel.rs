@@ -233,7 +233,7 @@ pub fn matches_requested_stop(
         agent_created_at: &binding.agent_created_at,
         in_progress: control.status == AgentResponseStatus::InProgress,
         own_response: binding.validate_response(&control, source).is_ok(),
-        same_owner: owns_control(&control, agent),
+        person: control_person(&control),
         settled: row.contains_key(OUTCOME),
         parked: parked(row),
         rechecked: stop_response_recheck(row).is_some(),
@@ -245,6 +245,7 @@ pub fn matches_requested_stop(
     };
     let last = AgentOperation {
         requested_id: id.as_str(),
+        agent_owner: agent.owner.as_str(),
         agent_created_at: &agent.created_at,
         interrupt: operation.intent.kind() == AgentOperationKind::Interrupt,
         confirmed: operation.state == AgentOperationDelivery::WriteConfirmed,
@@ -256,12 +257,12 @@ pub fn matches_requested_stop(
     stop_was_requested(stop, last)
 }
 
-// formal: no decision — Compare the owner of the control with the owner of the Agent.
-pub(super) fn owns_control(control: &AdmittedAgentCommand, agent: &Agent) -> bool {
-    control.receipt.envelope.owner
-        == (AgentOwner::Person {
-            subject: agent.owner.clone(),
-        })
+// formal: no decision — Name the person who owns this control; an organization is no person.
+pub(super) fn control_person(control: &AdmittedAgentCommand) -> Option<&str> {
+    match &control.receipt.envelope.owner {
+        AgentOwner::Person { subject } => Some(subject.as_str()),
+        AgentOwner::Organization { .. } => None,
+    }
 }
 
 impl CoreStore {

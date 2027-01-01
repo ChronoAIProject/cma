@@ -34,10 +34,15 @@ verus! {
         held <==> (stop ==> sent_to == running)
     }
 
-    pub open spec fn stop_deadline_rule(passed: bool, limit_first: bool, deadline: StopDeadline) -> bool {
-        deadline == if passed {
+    pub open spec fn time_precedes(earlier: &str, later: &str) -> bool {
+        crate::agent_access_requests::collections::byte_order_matches(
+            vstd::utf8::encode_utf8(earlier@), vstd::utf8::encode_utf8(later@), true)
+    }
+
+    pub open spec fn stop_deadline_rule(requested: &str, admitted: &str, limit: &str, deadline: StopDeadline) -> bool {
+        deadline == if !time_precedes(admitted, requested) {
             StopDeadline::Passed
-        } else if limit_first {
+        } else if time_precedes(limit, requested) {
             StopDeadline::Limit
         } else {
             StopDeadline::Requested

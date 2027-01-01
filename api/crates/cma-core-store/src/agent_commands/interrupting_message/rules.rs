@@ -47,3 +47,22 @@ pub fn pair_message(existing: bool, reserved: bool) -> PairMessage {
         _ => PairMessage::Conflict,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PairAnswer {
+    Return,
+    /// Compare the deadline of the Stop with the current time.
+    AskClock,
+    Conflict,
+}
+
+// Rule — A repeated pair is returned without asking the clock, however long ago it expired. A new one is returned only when its Stop is still live after the last write.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures pair_answer_rule(message, live, answer)))]
+pub fn pair_answer(message: PairMessage, live: Option<bool>) -> PairAnswer {
+    match (message, live) {
+        (PairMessage::Repeat, _) | (PairMessage::Reserved, Some(true)) => PairAnswer::Return,
+        (PairMessage::Reserved, None) => PairAnswer::AskClock,
+        (PairMessage::Reserved, Some(false)) | (PairMessage::Conflict, _) => PairAnswer::Conflict,
+    }
+}

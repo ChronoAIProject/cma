@@ -33,9 +33,12 @@ verus! {
         }
     }
 
-    pub open spec fn observed_lifetime_rule(same_agent: bool, expires_at: i64, now: i64, lifetime: Option<u64>) -> bool {
-        lifetime == if same_agent && now < expires_at && expires_at - now <= i64::MAX {
-            Some((expires_at - now) as u64)
+    pub open spec fn observed_lifetime_rule(
+        joined: usize, lease: Option<JoinedLease<'_>>, agent: &str, now: i64, lifetime: Option<u64>,
+    ) -> bool {
+        lifetime == if joined == 1 && lease is Some && lease->0.agent@ == agent@
+            && 0 < lease->0.expires_at - now <= i64::MAX {
+            Some((lease->0.expires_at - now) as u64)
         } else {
             None
         }

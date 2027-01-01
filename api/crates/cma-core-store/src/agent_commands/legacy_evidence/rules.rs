@@ -56,20 +56,79 @@ pub fn prefix_step(
     }
 }
 
-// Rule — An entry contradicts a dispatch when the place of the dispatch holds another record, or when the place of the turn of a message holds anything but the start of its own turn.
-#[cfg_attr(verus_keep_ghost, verus_spec(contradicts => ensures dispatch_contradiction_rule(sequence, operation, turn, same_dispatch, own_turn, contradicts)))]
-pub fn entry_contradicts(
-    sequence: u64,
-    operation: u64,
-    turn: u64,
-    same_dispatch: bool,
-    own_turn: Option<bool>,
-) -> bool {
-    let wrong_turn = match own_turn {
-        Some(own_turn) => !own_turn,
+/// The delivery states that decide about a dispatch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryState {
+    DispatchFenced,
+    ExecutionObserved,
+    Other,
+}
+
+/// The change of a delivery that one log entry records.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct Delivery<'a> {
+    pub operation: u64,
+    /// The wire tag of the operation kind.
+    pub kind: &'a str,
+    pub state: DeliveryState,
+}
+
+/// The turn that one log entry starts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct TurnStart<'a> {
+    pub turn: u64,
+    pub origin: Option<&'a str>,
+}
+
+/// One log entry as it is compared with a dispatch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct EvidenceEntry<'a> {
+    pub sequence: u64,
+    pub appended_at: &'a str,
+    pub delivery: Option<Delivery<'a>>,
+    pub turn_start: Option<TurnStart<'a>>,
+}
+
+/// What the entries of one dispatch must name. Only a message has an origin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct SentDispatch<'a> {
+    pub operation: u64,
+    pub turn: u64,
+    pub fenced_at: &'a str,
+    pub kind: &'a str,
+    pub origin: Option<&'a str>,
+}
+
+// Rule — An entry contradicts a dispatch when the place of the dispatch holds anything but its own fence, with the same operation, kind and time. The place of the turn of a message must hold the start of that turn from its own origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(contradicts => ensures dispatch_contradiction_rule(entry, dispatch, contradicts)))]
+pub fn entry_contradicts(entry: EvidenceEntry<'_>, dispatch: SentDispatch<'_>) -> bool {
+    let own_dispatch = match entry.delivery {
+        Some(delivery) => {
+            entry.appended_at == dispatch.fenced_at
+                && delivery.operation == entry.sequence
+                && delivery.kind == dispatch.kind
+                && matches!(delivery.state, DeliveryState::DispatchFenced)
+        }
         None => false,
     };
-    (sequence == operation && !same_dispatch) || (sequence == turn && wrong_turn)
+    let own_turn = match (dispatch.origin, entry.turn_start) {
+        (None, _) => true,
+        (Some(origin), Some(start)) => {
+            start.turn == entry.sequence
+                && match start.origin {
+                    Some(stored) => stored == origin,
+                    None => false,
+                }
+        }
+        (Some(_), None) => false,
+    };
+    (entry.sequence == dispatch.operation && !own_dispatch)
+        || (entry.sequence == dispatch.turn && !own_turn)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

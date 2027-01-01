@@ -13,7 +13,7 @@ use mongodb::{
 };
 
 use super::{
-    rules::{observed_lifetime, scan_is_full, scanned_row, RowRead, ScannedRow},
+    rules::{observed_lifetime, scan_is_full, scanned_row, JoinedLease, RowRead, ScannedRow},
     CommandWorkerEffects,
 };
 use crate::{
@@ -187,16 +187,20 @@ fn observed_owner(
     row: &Document,
     command: &AdmittedAgentCommand,
 ) -> Option<ReconciliationOwner> {
-    let [owner] = row.get_array("scan_owner").ok()?.as_slice() else {
-        return None;
-    };
-    let lease = effects.read_owner_lease(owner.as_document()?)?;
+    let owners = row.get_array("scan_owner").ok()?;
+    let lease = owners
+        .first()
+        .and_then(Bson::as_document)
+        .and_then(|owner| effects.read_owner_lease(owner));
+    let joined = lease.as_ref().map(|lease| JoinedLease {
+        agent: lease.token.agent_id.as_str(),
+        expires_at: lease.expires_at_ms,
+    });
     let now = row.get_datetime("scan_time").ok()?.timestamp_millis();
-    let same_agent = lease.token.agent_id == command.receipt.envelope.agent_id;
-    let remaining_ms = observed_lifetime(same_agent, lease.expires_at_ms, now)?;
-    let token = lease.token;
+    let agent = command.receipt.envelope.agent_id.as_str();
+    let remaining_ms = observed_lifetime(owners.len(), joined, agent, now)?;
     Some(ReconciliationOwner {
-        token,
+        token: lease?.token,
         remaining_ms,
     })
 }

@@ -18,4 +18,16 @@ verus! {
             PairMessage::Reserved
         }
     }
+
+    pub open spec fn pair_answer_rule(message: PairMessage, live: Option<bool>, answer: PairAnswer) -> bool {
+        answer == if message is Repeat {
+            PairAnswer::Return
+        } else if message is Reserved && live is None {
+            PairAnswer::AskClock
+        } else if message is Reserved && live == Some(true) {
+            PairAnswer::Return
+        } else {
+            PairAnswer::Conflict
+        }
+    }
 }

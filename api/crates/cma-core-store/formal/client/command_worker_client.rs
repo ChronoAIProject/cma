@@ -1,7 +1,7 @@
 use cma_core_store::agent_commands::command_worker::rules::{
     next_worker_step, observed_lifetime, readback_source, scan_is_full, scanned_row,
-    worker_session, ChangeKind, NextWorkerStep, ReadbackSource, RowRead, ScannedRow, WorkerEnd,
-    WorkerSession,
+    worker_session, ChangeKind, JoinedLease, NextWorkerStep, ReadbackSource, RowRead, ScannedRow,
+    WorkerEnd, WorkerSession,
 };
 use vstd::prelude::*;
 
@@ -42,9 +42,13 @@ verus! {
         assert(plain == ScannedRow::Return && (lost == ScannedRow::Return) == valid && (lost == ScannedRow::Record) == !valid && damaged == ScannedRow::Record && refused == ScannedRow::Refuse); // checks scanned_row_rule with command_worker_client::a_loss_without_a_receipt_is_recorded in command_worker::a_loss_without_a_receipt_is_recorded
     }
 
-    pub fn an_ended_lease_names_no_owner(expires_at: i64) {
-        let live = observed_lifetime(true, expires_at, 1_000);
-        let other = observed_lifetime(false, expires_at, 1_000);
-        assert(other is None && (expires_at <= 1_000 ==> live is None) && (expires_at > 1_000 ==> live == Some((expires_at - 1_000) as u64))); // checks observed_lifetime_rule with command_worker_client::an_ended_lease_names_no_owner in command_worker::an_ended_lease_names_no_owner
+    pub fn an_ended_lease_names_no_owner(expires_at: i64, joined: usize) {
+        proof { reveal_strlit("a"); reveal_strlit("b"); assert("a"@[0] != "b"@[0]); }
+        let live = observed_lifetime(1, Some(JoinedLease { agent: "a", expires_at }), "a", 1_000);
+        let other = observed_lifetime(1, Some(JoinedLease { agent: "b", expires_at }), "a", 1_000);
+        let several = observed_lifetime(joined, Some(JoinedLease { agent: "a", expires_at: 1_500 }), "a", 1_000);
+        let missing = observed_lifetime(joined, None, "a", 1_000);
+        let too_long = observed_lifetime(1, Some(JoinedLease { agent: "a", expires_at: i64::MAX }), "a", -1);
+        assert(other is None && missing is None && too_long is None && several == (if joined == 1 { Some(500u64) } else { None }) && (expires_at <= 1_000 ==> live is None) && (expires_at > 1_000 ==> live == Some((expires_at - 1_000) as u64))); // checks observed_lifetime_rule with command_worker_client::an_ended_lease_names_no_owner in command_worker::an_ended_lease_names_no_owner
     }
 }

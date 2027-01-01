@@ -44,7 +44,8 @@ verus! {
     pub open spec fn requested_stop_rule(stop: StoredStop<'_>, operation: AgentOperation<'_>, requested: bool) -> bool {
         requested <==> {
             &&& stop.in_progress && !stop.settled && !stop.parked && !stop.rechecked
-            &&& stop.own_response && stop.same_owner
+            &&& stop.own_response
+            &&& stop.person matches Some(person) && person@ == operation.agent_owner@
             &&& stop.agent_created_at@ == operation.agent_created_at@
             &&& stop.command_id@ == operation.requested_id@
             &&& operation.interrupt && operation.confirmed

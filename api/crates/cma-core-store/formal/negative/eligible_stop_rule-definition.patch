@@ -1,6 +1,6 @@
 --- a/src/agent_commands/turn_cancel_publication/rules_spec.rs
 +++ b/src/agent_commands/turn_cancel_publication/rules_spec.rs
-@@ -19,3 +19,3 @@
+@@ -32,3 +32,3 @@
      pub open spec fn eligible_stop_rule(several: bool, recovery: bool, parked: bool, rechecked: bool, eligible: bool) -> bool {
 -        eligible <==> !several && (!recovery ==> !parked && !rechecked)
 +        eligible <==> !several && !parked && !rechecked

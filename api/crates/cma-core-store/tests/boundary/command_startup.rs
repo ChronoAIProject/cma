@@ -1,7 +1,7 @@
 use cma_core_store::agent_commands::startup::rules::{
-    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_is_unused,
+    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_use,
     prompt_belongs_to_startup, release_step, startup_lease_is_usable, FailureStep, HoldCheck,
-    ReadyPrompt, ReleaseStep, WaitingPrompt,
+    HoldUse, ReadyPrompt, ReleaseStep, StoredHold, WaitingPrompt,
 };
 
 #[test]
@@ -142,9 +142,59 @@ fn a_hold_names_the_budget_of_its_prompt() {
 
 #[test]
 fn a_used_or_foreign_hold_is_refused() {
-    assert!(hold_is_unused(true, true, true, true, true));
-    for missing in 0..5 {
-        let fact = |place| place != missing;
-        assert!(!hold_is_unused(fact(0), fact(1), fact(2), fact(3), fact(4)));
+    let hold = StoredHold {
+        agent: Some("agent"),
+        owner: Some("owner"),
+        turn: false,
+        generation: false,
+        certification: false,
+        valid_policy: true,
+        unchanged: true,
+    };
+    let own = |hold| hold_use(hold, "agent", Some("owner"));
+    assert_eq!(own(hold), HoldUse::Unused);
+    for other in [
+        StoredHold {
+            agent: Some("other"),
+            ..hold
+        },
+        StoredHold {
+            agent: None,
+            ..hold
+        },
+    ] {
+        // The owner of another Agent is never read.
+        assert_eq!(hold_use(other, "agent", None), HoldUse::Refuse);
+        assert_eq!(own(other), HoldUse::Refuse);
+    }
+    for other in [
+        StoredHold {
+            owner: Some("other"),
+            ..hold
+        },
+        StoredHold {
+            owner: None,
+            ..hold
+        },
+        StoredHold { turn: true, ..hold },
+        StoredHold {
+            generation: true,
+            ..hold
+        },
+        StoredHold {
+            certification: true,
+            ..hold
+        },
+        StoredHold {
+            valid_policy: false,
+            ..hold
+        },
+        StoredHold {
+            unchanged: false,
+            ..hold
+        },
+    ] {
+        assert_eq!(hold_use(other, "agent", None), HoldUse::ReadOwner);
+        assert_eq!(own(other), HoldUse::Refuse);
     }
 }

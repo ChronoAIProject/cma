@@ -27,9 +27,9 @@ use crate::{
 pub mod rules;
 
 use rules::{
-    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_is_unused,
+    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_use,
     prompt_belongs_to_startup, release_step, startup_lease_is_usable, FailureStep, HoldCheck,
-    ReadyPrompt, ReleaseStep, WaitingPrompt,
+    HoldUse, ReadyPrompt, ReleaseStep, StoredHold, WaitingPrompt,
 };
 
 // formal: core — Derive the startup identity of a first prompt from the Agent's own start operation. | BSON Document and deterministic operation key | Decode the lease first; a missing lease is a stale claim and an unreadable one corruption. | agent_commands::startup::rules::startup_lease_is_usable
@@ -368,7 +368,7 @@ fn stored_failure_fence(row: &Document) -> Option<i64> {
     row.get("startup_failure_fence").and_then(records::integer)
 }
 
-// formal: core — Require that a prompt has no budget hold, or exactly its own unused one. | MongoDB driver, BSON and budget policy | Read the row once and decode it only for a comparison; the owner is read only for the same Agent. An unreadable row is corruption and a foreign or used one a stale claim. Also decided by agent_commands::startup::rules::hold_is_unused. | agent_commands::startup::rules::hold_check
+// formal: core — Require that a prompt has no budget hold, or exactly its own unused one. | MongoDB driver, BSON and budget policy | Read the row once and decode it only for a comparison; the owner is read only for the same Agent. An unreadable row is corruption and a foreign or used one a stale claim. Also decided by agent_commands::startup::rules::hold_use. | agent_commands::startup::rules::hold_check
 async fn require_startup_hold(
     effects: &impl CommandSettlementEffects,
     agent: &Document,
@@ -402,21 +402,22 @@ async fn require_startup_hold(
             .map(str::to_owned)
             .map_err(|_| CommandLedgerError::Corrupt)
     };
-    let same_agent = record.get_str("agent_id").ok() == Some(text(agent, "_id")?.as_str());
-    let same_owner = match same_agent {
-        true => record.get_str("owner").ok() == Some(text(agent, "owner")?.as_str()),
-        false => false,
+    let agent_id = text(agent, "_id")?;
+    let bound = |field| record.get(field).is_some_and(|value| value != &Bson::Null);
+    let hold = StoredHold {
+        agent: record.get_str("agent_id").ok(),
+        owner: record.get_str("owner").ok(),
+        turn: bound("turn_sequence"),
+        generation: bound("runtime_generation"),
+        certification: bound("certification"),
+        valid_policy: reservation.policy.validate().is_ok(),
+        unchanged: reservation == unused,
     };
-    let bound = ["turn_sequence", "runtime_generation", "certification"]
-        .into_iter()
-        .any(|field| record.get(field).is_some_and(|value| value != &Bson::Null));
-    if !hold_is_unused(
-        same_agent,
-        same_owner,
-        !bound,
-        reservation.policy.validate().is_ok(),
-        reservation == unused,
-    ) {
+    let mut state = hold_use(hold, &agent_id, None);
+    if state == HoldUse::ReadOwner {
+        state = hold_use(hold, &agent_id, Some(&text(agent, "owner")?));
+    }
+    if state != HoldUse::Unused {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     Ok(())

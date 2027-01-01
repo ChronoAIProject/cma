@@ -1,0 +1,8 @@
+--- a/src/agent_commands/interrupting_message/rules.rs
++++ b/src/agent_commands/interrupting_message/rules.rs
+@@ -63,4 +63,3 @@
+     match (message, live) {
+-        (PairMessage::Repeat, _) | (PairMessage::Reserved, Some(true)) => PairAnswer::Return,
+-        (PairMessage::Reserved, None) => PairAnswer::AskClock,
++        (PairMessage::Repeat, _) | (PairMessage::Reserved, _) => PairAnswer::Return,
+         (PairMessage::Reserved, Some(false)) | (PairMessage::Conflict, _) => PairAnswer::Conflict,

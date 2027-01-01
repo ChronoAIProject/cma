@@ -1,6 +1,6 @@
 --- a/src/agent_commands/turn_cancel/rules.rs
 +++ b/src/agent_commands/turn_cancel/rules.rs
-@@ -248,3 +248,3 @@
+@@ -254,3 +254,3 @@
      match sent_to {
 -        Some(sent_to) if sent_to == generation => {
 +        Some(_) => {

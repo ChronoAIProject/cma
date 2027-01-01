@@ -1,6 +1,6 @@
 --- a/src/agent_commands/targeted_control/rules.rs
 +++ b/src/agent_commands/targeted_control/rules.rs
-@@ -112,3 +112,3 @@
+@@ -114,3 +114,3 @@
                  }
 -            } else if seen.expected < seen.current {
 +            } else if seen.expected < seen.current && !seen.has_presentation {

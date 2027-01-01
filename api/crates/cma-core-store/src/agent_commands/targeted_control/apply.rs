@@ -239,10 +239,7 @@ pub fn limit_stop(command: &mut CommandReservation) -> Result<(), CommandLedgerE
     let admitted = std::time::SystemTime::now();
     command.admitted_at = layer2_core::rfc3339_at(admitted);
     let limit = layer2_core::rfc3339_at(admitted + MajorOpKind::Turn.hard_deadline());
-    match stop_deadline(
-        command.queue_deadline <= command.admitted_at,
-        limit < command.queue_deadline,
-    ) {
+    match stop_deadline(&command.queue_deadline, &command.admitted_at, &limit) {
         StopDeadline::Passed => return Err(CommandLedgerError::Conflict),
         StopDeadline::Limit => command.queue_deadline = limit,
         StopDeadline::Requested => {}

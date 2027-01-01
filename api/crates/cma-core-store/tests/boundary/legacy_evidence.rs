@@ -1,11 +1,11 @@
 use cma_core_store::{
     agent_commands::{
         legacy_evidence::{
-            evidence_error,
+            evidence_entry, evidence_error,
             rules::{
                 damage_blocks, entry_contradicts, evidence_failure, fold_outcome, fold_step,
-                prefix_step, suffix_continues, DispatchPlace, EvidenceFailure, FoldOutcome,
-                FoldStep, LogFailure, PrefixStep, PublishedLog,
+                prefix_step, suffix_continues, DeliveryState, DispatchPlace, EvidenceFailure,
+                FoldOutcome, FoldStep, LogFailure, PrefixStep, PublishedLog, SentDispatch,
             },
             EvidenceError,
         },
@@ -14,7 +14,13 @@ use cma_core_store::{
     },
     agent_log_segments::TransactionLogError,
 };
-use layer2_core::sandbox::{agent_io::CommandLedgerError, store::SandboxStoreError};
+use layer2_core::{
+    ids::AgentId,
+    sandbox::{
+        agent_io::CommandLedgerError, store::SandboxStoreError, AgentLogEntry, AgentLogKind,
+        AgentOperationDelivery, AgentOperationKind,
+    },
+};
 
 const LATER_MESSAGE: DispatchPlace = DispatchPlace {
     message: true,
@@ -91,14 +97,111 @@ fn only_a_later_message_skips_a_proven_prefix() {
 
 #[test]
 fn an_entry_at_the_dispatch_or_turn_must_be_its_own() {
-    assert!(!entry_contradicts(7, 7, 8, true, Some(false)));
-    assert!(entry_contradicts(7, 7, 8, false, Some(false)));
-    assert!(!entry_contradicts(8, 7, 8, false, Some(true)));
-    assert!(entry_contradicts(8, 7, 8, false, Some(false)));
+    const SENT: &str = "2026-09-05T00:31:00Z";
+    const LATER: &str = "2026-09-05T00:31:01Z";
+    let message = SentDispatch {
+        operation: 7,
+        turn: 8,
+        fenced_at: SENT,
+        kind: AgentOperationKind::SendMessage.wire_tag(),
+        origin: Some("command:message"),
+    };
     // A control keeps the turn that is already running.
-    assert!(!entry_contradicts(8, 7, 8, false, None));
-    assert!(entry_contradicts(7, 7, 8, false, None));
-    assert!(!entry_contradicts(9, 7, 8, false, Some(false)));
+    let control = SentDispatch {
+        origin: None,
+        ..message
+    };
+    let entry = |seq, appended_at: &str, kind| AgentLogEntry {
+        agent_id: AgentId::from("agent"),
+        seq,
+        appended_at: appended_at.to_owned(),
+        kind,
+    };
+    let fence = |operation_sequence, operation, state| AgentLogKind::OperationDeliveryChanged {
+        operation_sequence,
+        operation,
+        state,
+    };
+    let start = |turn_sequence, origin: Option<&str>| AgentLogKind::TurnStarted {
+        turn_sequence,
+        model: None,
+        origin_key: origin.map(str::to_owned),
+    };
+    let contradicts = |entry: &AgentLogEntry, sent| entry_contradicts(evidence_entry(entry), sent);
+    let (send, fenced) = (
+        AgentOperationKind::SendMessage,
+        AgentOperationDelivery::DispatchFenced,
+    );
+
+    let own = entry(7, SENT, fence(7, send, fenced));
+    assert!(!contradicts(&own, message));
+    assert!(!contradicts(&own, control));
+    for other in [
+        entry(7, LATER, fence(7, send, fenced)),
+        entry(7, SENT, fence(6, send, fenced)),
+        entry(7, SENT, fence(7, AgentOperationKind::Steer, fenced)),
+        entry(
+            7,
+            SENT,
+            fence(7, send, AgentOperationDelivery::WriteConfirmed),
+        ),
+        entry(7, SENT, start(7, Some("command:message"))),
+    ] {
+        assert!(contradicts(&other, message), "{other:?}");
+        assert!(contradicts(&other, control), "{other:?}");
+    }
+
+    let own = entry(8, LATER, start(8, Some("command:message")));
+    assert!(!contradicts(&own, message));
+    for other in [
+        entry(8, LATER, start(7, Some("command:message"))),
+        entry(8, LATER, start(8, Some("command:other"))),
+        entry(8, LATER, start(8, None)),
+        entry(8, SENT, fence(8, send, fenced)),
+    ] {
+        assert!(contradicts(&other, message), "{other:?}");
+        assert!(!contradicts(&other, control), "{other:?}");
+        // The same entry after the turn belongs to nobody here.
+        let later = AgentLogEntry { seq: 9, ..other };
+        assert!(!contradicts(&later, message), "{later:?}");
+    }
+}
+
+#[test]
+fn every_delivery_keeps_its_name() {
+    for (state, named) in [
+        (
+            AgentOperationDelivery::DispatchFenced,
+            DeliveryState::DispatchFenced,
+        ),
+        (AgentOperationDelivery::WriteConfirmed, DeliveryState::Other),
+        (
+            AgentOperationDelivery::ExecutionObserved,
+            DeliveryState::ExecutionObserved,
+        ),
+        (AgentOperationDelivery::PreWriteFailed, DeliveryState::Other),
+        (
+            AgentOperationDelivery::RecoveryRequired,
+            DeliveryState::Other,
+        ),
+        (AgentOperationDelivery::RuntimeLost, DeliveryState::Other),
+    ] {
+        let entry = AgentLogEntry {
+            agent_id: AgentId::from("agent"),
+            seq: 7,
+            appended_at: "2026-09-05T00:31:00Z".to_owned(),
+            kind: AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: 6,
+                operation: AgentOperationKind::Interrupt,
+                state,
+            },
+        };
+        let delivery = evidence_entry(&entry).delivery.unwrap();
+        assert_eq!(
+            (delivery.operation, delivery.kind, delivery.state),
+            (6, "interrupt", named)
+        );
+    }
 }
 
 #[test]

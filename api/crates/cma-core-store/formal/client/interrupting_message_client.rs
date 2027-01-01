@@ -1,5 +1,5 @@
 use cma_core_store::agent_commands::interrupting_message::rules::{
-    pair_message, stored_pair, PairMessage, StoredPair,
+    pair_answer, pair_message, stored_pair, PairAnswer, PairMessage, StoredPair,
 };
 use vstd::prelude::*;
 
@@ -18,5 +18,13 @@ verus! {
         let lost = pair_message(false, false);
         let second = pair_message(true, true);
         assert(created == PairMessage::Reserved && repeated == PairMessage::Repeat && lost == PairMessage::Conflict && second == PairMessage::Conflict); // checks pair_message_rule with interrupting_message_client::a_repeated_pair_reads_its_stored_message in interrupting_message::a_repeated_pair_reads_its_stored_message
+    }
+
+    pub fn only_a_new_pair_asks_the_clock(live: bool, asked: Option<bool>) {
+        let first = pair_answer(PairMessage::Reserved, None);
+        let last = pair_answer(PairMessage::Reserved, Some(live));
+        let repeated = pair_answer(PairMessage::Repeat, asked);
+        let conflict = pair_answer(PairMessage::Conflict, asked);
+        assert(first == PairAnswer::AskClock && last == (if live { PairAnswer::Return } else { PairAnswer::Conflict }) && repeated == PairAnswer::Return && conflict == PairAnswer::Conflict); // checks pair_answer_rule with interrupting_message_client::only_a_new_pair_asks_the_clock in interrupting_message::only_a_new_pair_asks_the_clock
     }
 }

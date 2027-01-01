@@ -47,9 +47,16 @@ verus! {
         }
     }
 
-    pub open spec fn unused_hold_rule(
-        same_agent: bool, same_owner: bool, unbound: bool, valid_policy: bool, unchanged: bool, unused: bool,
-    ) -> bool {
-        unused <==> same_agent && same_owner && unbound && valid_policy && unchanged
+    pub open spec fn unused_hold_rule(hold: StoredHold<'_>, agent: &str, owner: Option<&str>, result: HoldUse) -> bool {
+        let same_agent = hold.agent matches Some(stored) && stored@ == agent@;
+        let same_owner = hold.owner matches Some(stored) && owner matches Some(owner) && stored@ == owner@;
+        result == if same_agent && owner is None {
+            HoldUse::ReadOwner
+        } else if same_agent && same_owner && !hold.turn && !hold.generation && !hold.certification
+            && hold.valid_policy && hold.unchanged {
+            HoldUse::Unused
+        } else {
+            HoldUse::Refuse
+        }
     }
 }

@@ -1,7 +1,7 @@
 --- a/src/agent_commands/turn_cancel/rules.rs
 +++ b/src/agent_commands/turn_cancel/rules.rs
-@@ -176,3 +176,3 @@
-     let open =
--        stop.in_progress && !stop.settled && !stop.parked && !stop.rechecked && stop.own_response;
-+        stop.in_progress && !stop.settled && !stop.parked && stop.own_response;
-     let same_agent = stop.same_owner && stop.agent_created_at == operation.agent_created_at;
+@@ -180,3 +180,3 @@
+     let own = match stop.person {
+-        Some(person) => person == operation.agent_owner,
++        Some(_) => true,
+         None => false,

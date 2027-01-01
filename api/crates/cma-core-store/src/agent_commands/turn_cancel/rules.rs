@@ -145,7 +145,8 @@ pub struct StoredStop<'a> {
     pub agent_created_at: &'a str,
     pub in_progress: bool,
     pub own_response: bool,
-    pub same_owner: bool,
+    /// The person who owns the Stop; an organization is no person.
+    pub person: Option<&'a str>,
     pub settled: bool,
     pub parked: bool,
     pub rechecked: bool,
@@ -161,6 +162,7 @@ pub struct StoredStop<'a> {
 #[derive(Clone, Copy)]
 pub struct AgentOperation<'a> {
     pub requested_id: &'a str,
+    pub agent_owner: &'a str,
     pub agent_created_at: &'a str,
     pub interrupt: bool,
     pub confirmed: bool,
@@ -170,12 +172,16 @@ pub struct AgentOperation<'a> {
     pub generation: u64,
 }
 
-// Rule — A Stop requested the end of a turn only when it is the open Stop of this owner and Agent, and the last operation of the Agent is the confirmed write of this very Stop.
+// Rule — A Stop requested the end of a turn only when it is the open Stop of the person who owns this Agent, and the last operation of the Agent is the confirmed write of this very Stop.
 #[cfg_attr(verus_keep_ghost, verus_spec(requested => ensures requested_stop_rule(stop, operation, requested)))]
 pub fn stop_was_requested(stop: StoredStop<'_>, operation: AgentOperation<'_>) -> bool {
     let open =
         stop.in_progress && !stop.settled && !stop.parked && !stop.rechecked && stop.own_response;
-    let same_agent = stop.same_owner && stop.agent_created_at == operation.agent_created_at;
+    let own = match stop.person {
+        Some(person) => person == operation.agent_owner,
+        None => false,
+    };
+    let same_agent = own && stop.agent_created_at == operation.agent_created_at;
     let same_runtime =
         stop.generation == operation.generation && stop.receipt_generation == operation.generation;
     open && same_agent

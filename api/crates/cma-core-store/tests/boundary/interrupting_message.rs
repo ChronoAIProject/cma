@@ -1,6 +1,6 @@
 use cma_core_store::agent_commands::interrupting_message::{
     row_of_scope,
-    rules::{pair_message, stored_pair, PairMessage, StoredPair},
+    rules::{pair_answer, pair_message, stored_pair, PairAnswer, PairMessage, StoredPair},
 };
 use mongodb::bson::{doc, Bson};
 
@@ -21,6 +21,29 @@ fn a_repeated_pair_reads_its_stored_message() {
     assert_eq!(pair_message(true, false), PairMessage::Repeat);
     assert_eq!(pair_message(false, false), PairMessage::Conflict);
     assert_eq!(pair_message(true, true), PairMessage::Conflict);
+}
+
+#[test]
+fn only_a_new_pair_asks_the_clock() {
+    assert_eq!(
+        pair_answer(PairMessage::Reserved, None),
+        PairAnswer::AskClock
+    );
+    assert_eq!(
+        pair_answer(PairMessage::Reserved, Some(true)),
+        PairAnswer::Return
+    );
+    assert_eq!(
+        pair_answer(PairMessage::Reserved, Some(false)),
+        PairAnswer::Conflict
+    );
+    for live in [None, Some(true), Some(false)] {
+        assert_eq!(pair_answer(PairMessage::Repeat, live), PairAnswer::Return);
+        assert_eq!(
+            pair_answer(PairMessage::Conflict, live),
+            PairAnswer::Conflict
+        );
+    }
 }
 
 #[test]

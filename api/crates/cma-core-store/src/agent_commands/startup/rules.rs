@@ -151,14 +151,49 @@ pub fn hold_check(hold: Option<&str>, stored: bool, key: &str) -> HoldCheck {
     }
 }
 
-// Rule — A hold is unused only for the same Agent and owner, without any turn, runtime or certification, with a valid policy and with an unchanged reservation.
-#[cfg_attr(verus_keep_ghost, verus_spec(unused => ensures unused_hold_rule(same_agent, same_owner, unbound, valid_policy, unchanged, unused)))]
-pub fn hold_is_unused(
-    same_agent: bool,
-    same_owner: bool,
-    unbound: bool,
-    valid_policy: bool,
-    unchanged: bool,
-) -> bool {
-    same_agent && same_owner && unbound && valid_policy && unchanged
+/// The stored budget hold of a prompt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StoredHold<'a> {
+    pub agent: Option<&'a str>,
+    pub owner: Option<&'a str>,
+    pub turn: bool,
+    pub generation: bool,
+    pub certification: bool,
+    pub valid_policy: bool,
+    pub unchanged: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HoldUse {
+    /// The hold names this Agent; read the owner of the Agent next.
+    ReadOwner,
+    Unused,
+    Refuse,
+}
+
+// Rule — A hold is unused only for the same Agent and the owner of that Agent, without a turn, a runtime generation or a certification, with a valid policy and with an unchanged reservation. The owner is read only for the same Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unused_hold_rule(hold, agent, owner, result)))]
+pub fn hold_use(hold: StoredHold<'_>, agent: &str, owner: Option<&str>) -> HoldUse {
+    let same_agent = match hold.agent {
+        Some(stored) => stored == agent,
+        None => false,
+    };
+    if !same_agent {
+        return HoldUse::Refuse;
+    }
+    let Some(owner) = owner else {
+        return HoldUse::ReadOwner;
+    };
+    let same_owner = match hold.owner {
+        Some(stored) => stored == owner,
+        None => false,
+    };
+    let bound = hold.turn || hold.generation || hold.certification;
+    if same_owner && !bound && hold.valid_policy && hold.unchanged {
+        HoldUse::Unused
+    } else {
+        HoldUse::Refuse
+    }
 }

@@ -1,7 +1,7 @@
 --- a/src/agent_commands/legacy_evidence/rules_spec.rs
 +++ b/src/agent_commands/legacy_evidence/rules_spec.rs
-@@ -11,3 +11,3 @@
-     ) -> bool {
--        contradicts <==> sequence == operation && !same_dispatch || sequence == turn && own_turn == Some(false)
-+        contradicts <==> !same_dispatch || sequence == turn && own_turn == Some(false)
-     }
+@@ -16,3 +16,3 @@
+             &&& entry.turn_start matches Some(start) && start.turn == entry.sequence
+-                && (start.origin matches Some(stored) && stored@ == origin@)
++                && start.origin is Some
+         };

@@ -1,6 +1,6 @@
 --- a/src/agent_commands/targeted_control/rules.rs
 +++ b/src/agent_commands/targeted_control/rules.rs
-@@ -72,3 +72,3 @@
+@@ -74,3 +74,3 @@
      match mode {
 -        ControlMode::Reserve => promotes == promoted,
 +        ControlMode::Reserve => promotes || !promoted,

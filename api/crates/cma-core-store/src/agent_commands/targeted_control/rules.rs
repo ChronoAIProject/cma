@@ -6,6 +6,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_access_requests::collections::bytes_precede;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlStart {
@@ -140,12 +142,13 @@ pub enum StopDeadline {
     Limit,
 }
 
-// Rule — A Stop is refused when its deadline has passed at admission. Otherwise it ends at the earlier one of its own deadline and the limit of a turn.
-#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures stop_deadline_rule(passed, limit_first, deadline)))]
-pub fn stop_deadline(passed: bool, limit_first: bool) -> StopDeadline {
-    if passed {
+// Rule — A Stop is refused unless its deadline comes after its admission. Otherwise it ends at the earlier one of its own deadline and the limit of a turn. The times are compared in the order of their stored texts.
+#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures stop_deadline_rule(requested, admitted, limit, deadline)))]
+pub fn stop_deadline(requested: &str, admitted: &str, limit: &str) -> StopDeadline {
+    let requested = requested.as_bytes();
+    if !bytes_precede(admitted.as_bytes(), requested) {
         StopDeadline::Passed
-    } else if limit_first {
+    } else if bytes_precede(limit.as_bytes(), requested) {
         StopDeadline::Limit
     } else {
         StopDeadline::Requested

@@ -157,12 +157,26 @@ pub fn scanned_row(read: RowRead, valid_receipt: Option<bool>) -> ScannedRow {
     }
 }
 
-// Rule — An owner is observed only for its own Agent and only while its lease outlives the time of the scan. The rest of that lease is its lifetime.
-#[cfg_attr(verus_keep_ghost, verus_spec(lifetime => ensures observed_lifetime_rule(same_agent, expires_at, now, lifetime)))]
-pub fn observed_lifetime(same_agent: bool, expires_at: i64, now: i64) -> Option<u64> {
-    if !same_agent || expires_at <= now {
+/// The ownership lease that a scan joined to one command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct JoinedLease<'a> {
+    pub agent: &'a str,
+    pub expires_at: i64,
+}
+
+// Rule — An owner is observed only when exactly one row was joined, for the Agent of the command, and only while its lease outlives the time of the scan. The rest of that lease is its lifetime.
+#[cfg_attr(verus_keep_ghost, verus_spec(lifetime => ensures observed_lifetime_rule(joined, lease, agent, now, lifetime)))]
+pub fn observed_lifetime(
+    joined: usize,
+    lease: Option<JoinedLease<'_>>,
+    agent: &str,
+    now: i64,
+) -> Option<u64> {
+    let lease = lease?;
+    if joined != 1 || lease.agent != agent || lease.expires_at <= now {
         return None;
     }
-    let lifetime = expires_at.checked_sub(now)?;
+    let lifetime = lease.expires_at.checked_sub(now)?;
     Some(lifetime as u64)
 }

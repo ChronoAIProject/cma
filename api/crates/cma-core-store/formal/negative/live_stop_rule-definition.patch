@@ -1,6 +1,6 @@
 --- a/src/agent_commands/targeted_control/rules_spec.rs
 +++ b/src/agent_commands/targeted_control/rules_spec.rs
-@@ -47,3 +47,3 @@
+@@ -52,3 +52,3 @@
      pub open spec fn live_stop_rule(stop: bool, expired: bool, live: bool) -> bool {
 -        live <==> (stop ==> !expired)
 +        live <==> (stop ==> expired)

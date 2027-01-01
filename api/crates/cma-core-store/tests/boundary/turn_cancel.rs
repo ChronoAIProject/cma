@@ -364,7 +364,7 @@ fn only_the_confirmed_open_stop_requested_the_end() {
         agent_created_at: SENT_AT,
         in_progress: true,
         own_response: true,
-        same_owner: true,
+        person: Some("owner"),
         settled: false,
         parked: false,
         rechecked: false,
@@ -376,6 +376,7 @@ fn only_the_confirmed_open_stop_requested_the_end() {
     };
     let last = AgentOperation {
         requested_id: "stop",
+        agent_owner: "owner",
         agent_created_at: SENT_AT,
         interrupt: true,
         confirmed: true,
@@ -400,6 +401,15 @@ fn only_the_confirmed_open_stop_requested_the_end() {
         },
         StoredStop {
             receipt_generation: 5,
+            ..stored
+        },
+        // Another person, and an organization, for the otherwise identical Stop.
+        StoredStop {
+            person: Some("other"),
+            ..stored
+        },
+        StoredStop {
+            person: None,
             ..stored
         },
     ] {

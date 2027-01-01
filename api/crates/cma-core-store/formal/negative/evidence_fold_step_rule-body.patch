@@ -1,6 +1,6 @@
 --- a/src/agent_commands/legacy_evidence/rules.rs
 +++ b/src/agent_commands/legacy_evidence/rules.rs
-@@ -86,3 +86,3 @@
+@@ -145,3 +145,3 @@
      if contradicted {
 -        FoldStep::Skip
 +        FoldStep::Observe

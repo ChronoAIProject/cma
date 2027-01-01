@@ -1,6 +1,6 @@
 --- a/src/agent_commands/turn_cancel_publication/rules.rs
 +++ b/src/agent_commands/turn_cancel_publication/rules.rs
-@@ -32,3 +32,3 @@
+@@ -34,3 +34,3 @@
          && match end.generation_before {
 -            Some(generation) => generation == end.generation,
 +            Some(_) => true,

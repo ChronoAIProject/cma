@@ -1,9 +1,12 @@
-use cma_core_store::agent_commands::turn_cancel_publication::{
-    cancel_proof,
-    rules::{
-        entry_ends_turn, missed_stop_step, open_stop_holds, publication_closes_stop,
-        stop_is_eligible, stop_is_final, stopped_message_holds, MissedStop, OpenStop, PublishedEnd,
-        SentCommand,
+use cma_core_store::agent_commands::{
+    legacy_evidence::rules::{Delivery, DeliveryState},
+    turn_cancel_publication::{
+        cancel_proof,
+        rules::{
+            entry_ends_turn, missed_stop_step, open_stop_holds, publication_closes_stop, stop_end,
+            stop_is_eligible, stop_is_final, stopped_message_holds, LoggedDelivery, MissedStop,
+            OpenStop, PublishedEnd, SentCommand, StopEnd,
+        },
     },
 };
 use layer2_core::sandbox::{agent_io::CommandLedgerError, AgentLogEntry, AgentLogKind};
@@ -69,12 +72,70 @@ fn only_the_end_of_this_turn_is_its_cutoff() {
 
 #[test]
 fn a_pending_write_keeps_the_stop_open() {
-    for other in [false, true] {
-        assert!(stop_is_final(true, true, other));
-        assert!(!stop_is_final(true, false, other));
-        assert!(stop_is_final(false, other, true));
-        assert!(!stop_is_final(false, other, false));
+    let observed = Delivery {
+        operation: 9,
+        kind: "interrupt",
+        state: DeliveryState::ExecutionObserved,
+    };
+    let entry = |sequence, delivery| LoggedDelivery {
+        sequence,
+        delivery: Some(delivery),
+    };
+    let own = [
+        LoggedDelivery {
+            sequence: 9,
+            delivery: None,
+        },
+        entry(10, observed),
+    ];
+    for written in [false, true] {
+        assert!(stop_is_final(None, written, &own, 9, 11));
+        assert!(!stop_is_final(None, written, &[], 9, 11));
+        for other in [
+            // The observation at the cutoff itself, or after it.
+            entry(11, observed),
+            entry(12, observed),
+            entry(
+                10,
+                Delivery {
+                    operation: 8,
+                    ..observed
+                },
+            ),
+            entry(
+                10,
+                Delivery {
+                    kind: "steer",
+                    ..observed
+                },
+            ),
+            entry(
+                10,
+                Delivery {
+                    state: DeliveryState::DispatchFenced,
+                    ..observed
+                },
+            ),
+            entry(
+                10,
+                Delivery {
+                    state: DeliveryState::Other,
+                    ..observed
+                },
+            ),
+        ] {
+            assert!(!stop_is_final(None, written, &[other], 9, 11), "{other:?}");
+            // A completed turn asks only for the write.
+            assert_eq!(stop_is_final(Some(7), written, &[other], 9, 11), written);
+        }
+        assert_eq!(stop_is_final(Some(7), written, &own, 9, 11), written);
     }
+}
+
+#[test]
+fn a_completed_turn_keeps_its_message() {
+    assert_eq!(stop_end(Some(7)), StopEnd::Missed);
+    assert_eq!(stop_end(None), StopEnd::Cancelled);
 }
 
 #[test]
@@ -95,12 +156,12 @@ fn only_an_unchanged_open_stop_is_settled() {
     let stop = OpenStop {
         in_progress: true,
         same_as_read: Some(true),
-        same_owner: true,
+        person: Some("owner"),
         agent_created_at: CREATED,
         fenced_at: SENT,
         observed_at: Some(10),
     };
-    let holds = |stop| open_stop_holds(stop, CREATED, SENT, 11);
+    let holds = |stop| open_stop_holds(stop, "owner", CREATED, SENT, 11);
     assert!(holds(stop));
     assert!(holds(OpenStop {
         same_as_read: None,
@@ -117,7 +178,11 @@ fn only_an_unchanged_open_stop_is_settled() {
             ..stop
         },
         OpenStop {
-            same_owner: false,
+            person: Some("other"),
+            ..stop
+        },
+        OpenStop {
+            person: None,
             ..stop
         },
         OpenStop {

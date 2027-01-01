@@ -1,0 +1,7 @@
+--- a/src/agent_commands/interrupting_message/rules_spec.rs
++++ b/src/agent_commands/interrupting_message/rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn pair_answer_rule(message: PairMessage, live: Option<bool>, answer: PairAnswer) -> bool {
+-        answer == if message is Repeat {
++        answer == if message is Repeat && !(live == Some(false)) {
+             PairAnswer::Return

@@ -37,8 +37,8 @@ pub mod rules;
 
 use rules::{
     damage_blocks, entry_contradicts, evidence_failure, fold_outcome, fold_step, prefix_step,
-    suffix_continues, DispatchPlace, EvidenceFailure, FoldOutcome, FoldStep, LogFailure,
-    PrefixStep, PublishedLog,
+    suffix_continues, Delivery, DeliveryState, DispatchPlace, EvidenceEntry, EvidenceFailure,
+    FoldOutcome, FoldStep, LogFailure, PrefixStep, PublishedLog, SentDispatch, TurnStart,
 };
 
 /// Why the evidence of a command could not be read.
@@ -95,6 +95,51 @@ pub(super) fn log_failure(error: &SandboxStoreError) -> LogFailure {
     }
 }
 
+// formal: no decision — Name the delivery that this entry records, with the wire tag of its operation.
+pub(super) fn logged_delivery(entry: &AgentLogEntry) -> Option<Delivery<'static>> {
+    let AgentLogKind::OperationDeliveryChanged {
+        operation_sequence,
+        operation,
+        state,
+    } = &entry.kind
+    else {
+        return None;
+    };
+    Some(Delivery {
+        operation: *operation_sequence,
+        kind: operation.wire_tag(),
+        state: match state {
+            AgentOperationDelivery::DispatchFenced => DeliveryState::DispatchFenced,
+            AgentOperationDelivery::ExecutionObserved => DeliveryState::ExecutionObserved,
+            AgentOperationDelivery::WriteConfirmed
+            | AgentOperationDelivery::PreWriteFailed
+            | AgentOperationDelivery::RecoveryRequired
+            | AgentOperationDelivery::RuntimeLost => DeliveryState::Other,
+        },
+    })
+}
+
+// formal: no decision — Name what this entry says about a delivery or the start of a turn.
+#[doc(hidden)]
+pub fn evidence_entry(entry: &AgentLogEntry) -> EvidenceEntry<'_> {
+    EvidenceEntry {
+        sequence: entry.seq,
+        appended_at: &entry.appended_at,
+        delivery: logged_delivery(entry),
+        turn_start: match &entry.kind {
+            AgentLogKind::TurnStarted {
+                turn_sequence,
+                origin_key,
+                ..
+            } => Some(TurnStart {
+                turn: *turn_sequence,
+                origin: origin_key.as_deref(),
+            }),
+            _ => None,
+        },
+    }
+}
+
 struct Fold<'a> {
     dispatch: &'a CommandDispatch,
     operation: AgentOperationKind,
@@ -127,31 +172,19 @@ impl<'a> Fold<'a> {
     /// result. Only an intrinsically contradictory point supports a row fence.
     // formal: core — Fold one entry, or keep the first one that contradicts the dispatch. | Layer 2 command evidence | Compare the entry with the dispatch and the turn of this command. Also decided by agent_commands::legacy_evidence::rules::entry_contradicts. | agent_commands::legacy_evidence::rules::fold_step
     fn observe(&mut self, entry: &AgentLogEntry) {
-        let contradicts = entry_contradicts(
-            entry.seq,
-            self.dispatch.operation_sequence,
-            self.dispatch.turn_sequence,
-            self.is_dispatch(entry),
-            self.message_origin
-                .as_deref()
-                .map(|origin| starts_turn(entry, origin)),
-        );
+        let sent = SentDispatch {
+            operation: self.dispatch.operation_sequence,
+            turn: self.dispatch.turn_sequence,
+            fenced_at: &self.dispatch.fenced_at,
+            kind: self.operation.wire_tag(),
+            origin: self.message_origin.as_deref(),
+        };
+        let contradicts = entry_contradicts(evidence_entry(entry), sent);
         match fold_step(self.contradiction.is_some(), self.unusable, contradicts) {
             FoldStep::Skip => {}
             FoldStep::Contradict => self.contradiction = Some(entry.seq),
             FoldStep::Observe => self.unusable = self.evidence.observe(entry).is_err(),
         }
-    }
-
-    // formal: no decision — Compare the entry with the record that this dispatch wrote.
-    fn is_dispatch(&self, entry: &AgentLogEntry) -> bool {
-        entry.appended_at == self.dispatch.fenced_at
-            && entry.kind
-                == (AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: entry.seq,
-                    operation: self.operation,
-                    state: AgentOperationDelivery::DispatchFenced,
-                })
     }
 
     // formal: core — Return the evidence, or why this log cannot give any. | Rust | The complete interval was read before this call. | agent_commands::legacy_evidence::rules::fold_outcome
@@ -164,13 +197,6 @@ impl<'a> Fold<'a> {
             FoldOutcome::Evidence => Ok(self.evidence),
         }
     }
-}
-
-// formal: no decision — Compare the entry with the start of its own turn from this origin.
-fn starts_turn(entry: &AgentLogEntry, origin: &str) -> bool {
-    matches!(&entry.kind,
-        AgentLogKind::TurnStarted { turn_sequence, origin_key, .. }
-        if *turn_sequence == entry.seq && origin_key.as_deref() == Some(origin))
 }
 
 /// Read the evidence of a dispatched command on the caller's session.

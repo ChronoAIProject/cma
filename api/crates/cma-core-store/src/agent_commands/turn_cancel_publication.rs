@@ -14,9 +14,10 @@ use mongodb::{
 };
 
 use super::{
+    legacy_evidence::logged_delivery,
     reconciliation_park::{parked, stop_response_recheck},
     records,
-    turn_cancel::{owns_control, read_turn_cancel, TurnCancelEffects},
+    turn_cancel::{control_person, read_turn_cancel, TurnCancelEffects},
     ApplyError,
 };
 use crate::{agent_log_segments::conversation::ConversationReceipt, CoreStore};
@@ -25,8 +26,9 @@ use crate::{agent_log_segments::conversation::ConversationReceipt, CoreStore};
 pub mod rules;
 
 use rules::{
-    entry_ends_turn, missed_stop_step, open_stop_holds, publication_closes_stop, stop_is_eligible,
-    stop_is_final, stopped_message_holds, MissedStop, OpenStop, PublishedEnd, SentCommand,
+    entry_ends_turn, missed_stop_step, open_stop_holds, publication_closes_stop, stop_end,
+    stop_is_eligible, stop_is_final, stopped_message_holds, LoggedDelivery, MissedStop, OpenStop,
+    PublishedEnd, SentCommand, StopEnd,
 };
 
 struct InterruptDispatch<'a> {
@@ -84,16 +86,20 @@ impl CoreStore {
         else {
             return Ok(());
         };
-        let observed = AgentLogKind::OperationDeliveryChanged {
-            operation_sequence: operation.sequence,
-            operation: AgentOperationKind::Interrupt,
-            state: AgentOperationDelivery::ExecutionObserved,
-        };
-        let observed = |entry: &AgentLogEntry| entry.seq < cutoff.seq && entry.kind == observed;
+        let entries: Vec<LoggedDelivery<'_>> = receipt
+            .logs
+            .iter()
+            .map(|entry| LoggedDelivery {
+                sequence: entry.seq,
+                delivery: logged_delivery(entry),
+            })
+            .collect();
         if !stop_is_final(
-            completed_turn(cutoff).is_some(),
+            completed_turn(cutoff),
             operation.state == AgentOperationDelivery::WriteConfirmed,
-            receipt.logs.iter().any(observed),
+            &entries,
+            operation.sequence,
+            cutoff.seq,
         ) {
             return Ok(());
         }
@@ -136,7 +142,7 @@ impl CoreStore {
             .await
     }
 
-    // formal: core — Find the one open Stop of this dispatch and end it with its message. | MongoDB driver, command ledger and Layer 2 target contract | Check the Stop, then the message that it stopped. A Stop that does not fit is left unchanged, and an unreadable one is corruption. Also decided by agent_commands::turn_cancel_publication::rules::stop_is_eligible, agent_commands::turn_cancel_publication::rules::stopped_message_holds. | agent_commands::turn_cancel_publication::rules::open_stop_holds
+    // formal: core — Find the one open Stop of this dispatch and end it with its message. | MongoDB driver, command ledger and Layer 2 target contract | Check the Stop, then the message that it stopped. A Stop that does not fit is left unchanged, and an unreadable one is corruption. Also decided by agent_commands::turn_cancel_publication::rules::stop_is_eligible, agent_commands::turn_cancel_publication::rules::stopped_message_holds, agent_commands::turn_cancel_publication::rules::stop_end. | agent_commands::turn_cancel_publication::rules::open_stop_holds
     async fn settle_interrupt(
         &self,
         effects: &impl TurnCancelEffects,
@@ -181,12 +187,18 @@ impl CoreStore {
         let stop = OpenStop {
             in_progress: control.status == AgentResponseStatus::InProgress,
             same_as_read: expected.map(|saved| saved == &control),
-            same_owner: owns_control(&control, previous),
+            person: control_person(&control),
             agent_created_at: &binding.agent_created_at,
             fenced_at: &dispatch.fenced_at,
             observed_at: observation.map(|seen| seen.event_cursor),
         };
-        if !open_stop_holds(stop, &previous.created_at, operation.fenced_at, cutoff.seq) {
+        if !open_stop_holds(
+            stop,
+            previous.owner.as_str(),
+            &previous.created_at,
+            operation.fenced_at,
+            cutoff.seq,
+        ) {
             return Ok(None);
         }
         let mut response = self
@@ -210,7 +222,7 @@ impl CoreStore {
         ) {
             return Ok(None);
         }
-        if completed_turn(cutoff).is_some() {
+        if stop_end(completed_turn(cutoff)) == StopEnd::Missed {
             self.fail_missed_stop(
                 effects,
                 &mut control,

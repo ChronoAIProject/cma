@@ -1,6 +1,6 @@
 --- a/src/agent_commands/legacy_evidence/rules_spec.rs
 +++ b/src/agent_commands/legacy_evidence/rules_spec.rs
-@@ -16,3 +16,3 @@
+@@ -26,3 +26,3 @@
          &&& step == FoldStep::Contradict <==> contradicts && !contradicted
 -        &&& step == FoldStep::Observe <==> !contradicts && !contradicted && !unusable
 +        &&& step == FoldStep::Observe <==> !contradicts && !contradicted

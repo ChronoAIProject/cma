@@ -1,7 +1,7 @@
 --- a/src/agent_commands/targeted_control/rules.rs
 +++ b/src/agent_commands/targeted_control/rules.rs
-@@ -147,3 +147,3 @@
+@@ -148,3 +148,3 @@
+     let requested = requested.as_bytes();
+-    if !bytes_precede(admitted.as_bytes(), requested) {
++    if bytes_precede(requested, admitted.as_bytes()) {
          StopDeadline::Passed
--    } else if limit_first {
-+    } else if !limit_first {
-         StopDeadline::Limit
