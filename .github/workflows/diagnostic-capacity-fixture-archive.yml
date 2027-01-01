@@ -1,0 +1,9 @@
+name: "Capacity recovery fixture archive"
+on:
+  push:
+    branches: ["proof-diagnostic/7052-capacity-fixtures-r001"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
