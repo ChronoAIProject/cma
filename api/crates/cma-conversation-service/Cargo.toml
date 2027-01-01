@@ -3543,6 +3543,7 @@ items = [
     "observation_refresh_rules::ObservationToken",
     "observation_refresh_rules::ObservationRefresh",
     "observation_refresh_rules::observation_refresh",
+    "observation_refresh_rules::observation_refresh_lane",
     "observation_refresh_rules::ObservationRefresh::Revoke",
     "observation_refresh_rules::ObservationRefresh::Renew",
     "observation_refresh_rules::ObservationRefresh::InspectSnapshot",

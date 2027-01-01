@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules_spec.rs
++++ b/src/observation_refresh_rules_spec.rs
+@@ -71,3 +71,3 @@
+     } else {
+-        !has_live_subscriber(subscribers, active) || (hint_only && hinted.ensures((), false))
++        !hint_only || !has_live_subscriber(subscribers, active) || hinted.ensures((), false)
+     }

@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -124,3 +124,3 @@
+         }
+-        remaining -= 1;
++        return false;
+     }

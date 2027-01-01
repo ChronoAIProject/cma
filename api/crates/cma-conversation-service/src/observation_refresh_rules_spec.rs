@@ -35,4 +35,42 @@ pub open spec fn observation_retained_lane_rule(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn refresh_input_remaining<I: Iterator>(input: &I) -> Seq<I::Item> {
+    vstd::std_specs::iter::IteratorSpec::remaining(input)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_subscriber_answers<'a, Subscriber: 'a, F: Fn(&'a Subscriber) -> bool>(
+    subscribers: Seq<&'a Subscriber>, active: F,
+) -> bool {
+    &&& forall |i: int| 0 <= i < subscribers.len() ==> #[trigger] active.requires((subscribers[i],))
+    &&& forall |i: int| 0 <= i < subscribers.len() ==>
+        (#[trigger] active.ensures((subscribers[i],), true) <==> !active.ensures((subscribers[i],), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn has_live_subscriber<'a, Subscriber: 'a, F: Fn(&'a Subscriber) -> bool>(
+    subscribers: Seq<&'a Subscriber>, active: F,
+) -> bool {
+    exists |i: int| 0 <= i < subscribers.len() && #[trigger] active.ensures((subscribers[i],), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_hint_answer<H: FnOnce() -> bool>(hinted: H) -> bool {
+    &&& hinted.requires(())
+    &&& (hinted.ensures((), true) <==> !hinted.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_refresh_lane_rule<'a, Subscriber: 'a, F: Fn(&'a Subscriber) -> bool, H: FnOnce() -> bool>(
+    subscribers: Seq<&'a Subscriber>, active: F, hint_only: bool, hinted: H, selected: bool,
+) -> bool {
+    if selected {
+        has_live_subscriber(subscribers, active) && (!hint_only || hinted.ensures((), true))
+    } else {
+        !has_live_subscriber(subscribers, active) || (hint_only && hinted.ensures((), false))
+    }
+}
+
 }

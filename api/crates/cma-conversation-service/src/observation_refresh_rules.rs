@@ -70,3 +70,67 @@ pub fn observation_retained_lane(
         Some(false) => ObservationLaneAdmission::Refused,
     }
 }
+
+// Rule — Refresh a lane with a live subscriber, and consult its hint only on a hinted refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    requires
+        vstd::std_specs::iter::IteratorSpec::obeys_prophetic_iter_laws(&input),
+        refresh_subscriber_answers(refresh_input_remaining(&input), active),
+        hint_only && has_live_subscriber(refresh_input_remaining(&input), active)
+            ==> refresh_hint_answer(hinted),
+    ensures observation_refresh_lane_rule(refresh_input_remaining(&input), active, hint_only, hinted, selected),
+))]
+pub fn observation_refresh_lane<'a, Subscriber: 'a>(
+    input: impl ExactSizeIterator<Item = &'a Subscriber>,
+    active: impl Fn(&'a Subscriber) -> bool,
+    hint_only: bool,
+    hinted: impl FnOnce() -> bool,
+) -> bool {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost original = refresh_input_remaining(&input);
+    }
+    let mut subscribers = input;
+    let mut remaining = subscribers.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            vstd::std_specs::iter::IteratorSpec::obeys_prophetic_iter_laws(&subscribers),
+            original == refresh_input_remaining(&input),
+            remaining == refresh_input_remaining(&subscribers).len(),
+            original.len() >= refresh_input_remaining(&subscribers).len(),
+            refresh_input_remaining(&subscribers) == original.skip(original.len() - refresh_input_remaining(&subscribers).len()),
+            refresh_subscriber_answers(original, active),
+            hint_only && has_live_subscriber(original, active) ==> refresh_hint_answer(hinted),
+            forall |i: int| 0 <= i < original.len() - refresh_input_remaining(&subscribers).len() ==>
+                #[trigger] active.ensures((original[i],), false),
+        decreases remaining,
+    ))]
+    while remaining > 0 {
+        let Some(subscriber) = subscribers.next() else {
+            return false;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(subscriber == original[original.len() - refresh_input_remaining(&subscribers).len() - 1]);
+        }
+        if active(subscriber) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let position = original.len() - refresh_input_remaining(&subscribers).len() - 1;
+                assert(active.ensures((original[position],), true));
+                assert(has_live_subscriber(original, active));
+            }
+            return !hint_only || hinted();
+        }
+        remaining -= 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        if has_live_subscriber(original, active) {
+            let position = choose |i: int| 0 <= i < original.len()
+                && #[trigger] active.ensures((original[i],), true);
+            assert(active.ensures((original[position],), false));
+        }
+    }
+    false
+}

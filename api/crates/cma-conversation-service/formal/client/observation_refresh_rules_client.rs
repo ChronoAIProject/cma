@@ -1,6 +1,6 @@
 use cma_conversation_service::observation_refresh_rules::*;
 use std::cmp::Ordering;
-use vstd::prelude::*;
+use vstd::{prelude::*, std_specs::iter::IteratorSpec};
 
 verus! {
 
@@ -29,6 +29,51 @@ pub fn retained_observation_lane_keeps_the_exact_identity_and_live_result() {
     let owner = observation_retained_lane(token, ("agent-a", "start-1", "owner-b", 9u64), Some(true));
     let epoch = observation_retained_lane(token, ("agent-a", "start-1", "owner-a", 10u64), None);
     assert(inspect is InspectCurrent && current is Current && stale is Refused && agent is Refused && created is Refused && owner is Refused && epoch is Refused); // checks observation_retained_lane_rule with observation_refresh_rules_client::retained_observation_lane_keeps_the_exact_identity_and_live_result in observation_refresh_rules::retained_observation_lane_keeps_the_exact_identity_and_live_result
+}
+
+pub fn observation_refresh_uses_the_whole_lane_and_reads_the_reached_hint() {
+    let states = [false, true];
+    let terminal = [false, false];
+    let active = |value: &bool| -> (out: bool) ensures out == *value, { *value };
+    let pending = || -> (out: bool) ensures out, { true };
+    let off = || -> (out: bool) ensures !out, { false };
+    let states_iter = states.iter();
+    let terminal_iter = terminal.iter();
+    assert(states_iter.remaining().len() == 2 && terminal_iter.remaining().len() == 2);
+    assert(*states_iter.remaining()[1]);
+    assert(!*terminal_iter.remaining()[0] && !*terminal_iter.remaining()[1]);
+    assert(active.ensures((states_iter.remaining()[1],), true));
+    assert forall |i: int| 0 <= i < terminal_iter.remaining().len()
+        implies !active.ensures((terminal_iter.remaining()[i],), true) by {
+        assert(i == 0 || i == 1);
+    }
+    let regular = observation_refresh_lane(states.iter(), active, false, off);
+    let hint_present = observation_refresh_lane(states.iter(), active, true, pending);
+    let hint_missing = observation_refresh_lane(states.iter(), active, true, off);
+    let nobody_live = observation_refresh_lane(terminal.iter(), active, true, pending);
+    assert(regular && hint_present && !hint_missing && !nobody_live); // checks observation_refresh_lane_rule with observation_refresh_rules_client::observation_refresh_uses_the_whole_lane_and_reads_the_reached_hint in observation_refresh_rules::observation_refresh_uses_the_whole_lane_and_reads_the_reached_hint
+}
+
+pub proof fn one_refresh_subscriber_answer<'a, T: 'a, F: Fn(&'a T) -> bool>(
+    subscribers: Seq<&'a T>, active: F, index: int, a: bool, b: bool,
+)
+    requires
+        refresh_subscriber_answers(subscribers, active),
+        0 <= index < subscribers.len(),
+        active.ensures((subscribers[index],), a),
+        active.ensures((subscribers[index],), b),
+    ensures a == b,
+{
+    if a != b {
+        assert(active.ensures((subscribers[index],), true));
+        assert(active.ensures((subscribers[index],), false));
+    }
+}
+
+pub proof fn one_refresh_hint_answer<H: FnOnce() -> bool>(hinted: H, a: bool, b: bool)
+    requires refresh_hint_answer(hinted), hinted.ensures((), a), hinted.ensures((), b),
+    ensures a == b,
+{
 }
 
 }

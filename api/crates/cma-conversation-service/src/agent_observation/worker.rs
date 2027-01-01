@@ -1,6 +1,8 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
-use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh};
+use crate::observation_refresh_rules::{
+    observation_refresh, observation_refresh_lane, ObservationRefresh,
+};
 use crate::observation_release_rules::{
     observation_release_failure, observation_release_subscriber, observation_release_wait,
     observation_snapshot_incarnation, ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
@@ -210,10 +212,12 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
         .lanes
         .values()
         .filter(|lane| {
-            lane.subscribers
-                .values()
-                .any(|subscriber| !subscriber.terminal)
-                && (!hint || hinted.contains(lane.authority.token.agent_id.as_str()))
+            observation_refresh_lane(
+                lane.subscribers.values(),
+                |subscriber| !subscriber.terminal,
+                hint,
+                || hinted.contains(lane.authority.token.agent_id.as_str()),
+            )
         })
         .map(|lane| lane.authority.clone())
         .collect();
@@ -329,7 +333,7 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                 };
                 let result = async {
                     membership?;
-                    if !service.store.ready() || !authority.current() {
+                    if !observation_reads_ready(service.store.ready(), || authority.current()) {
                         return Err(unavailable());
                     }
                     let snapshot = snapshot.as_ref().map_err(Clone::clone)?;
