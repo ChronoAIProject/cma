@@ -1,44 +1,80 @@
-use crate::ingress_budget::{diagnostic::text, AdmissionRefusal};
-use crate::AdapterError;
+//! Allocation-free failures from the counted runtime acknowledgement queue.
 
-/// Fixed ACK failures can be retained outside the initiating work scope.
+use std::{error::Error, fmt};
+
+use crate::ingress_budget::failure::AdmissionRefusal;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("runtime_output_ack_error_spec.rs");
+
 /// No variant contains a heap allocation or implies durable consumption.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmittedAckError {
-    #[error("runtime acknowledgement identity exceeds its bound")]
     IdentityTooLarge,
-    #[error("runtime acknowledgement queue is poisoned")]
     Poisoned,
-    #[error("runtime acknowledgement queue is full")]
     Full,
-    #[error("runtime acknowledgement link ended")]
     Closed,
-    #[error("acknowledgement capacity must be positive")]
     InvalidCapacity,
-    #[error("runtime acknowledgement has no admitted queue")]
     OwnershipRequired,
-    #[error(transparent)]
-    Admission(#[from] AdmissionRefusal),
+    Admission(AdmissionRefusal),
+}
+
+/// Fixed outcomes used by the legacy adapter translation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AckErrorDisposition {
+    Rejected(&'static str),
+    Unavailable(&'static str),
+    AtCapacity(&'static str),
+    Unsupported(&'static str),
+    Admission(AdmissionRefusal),
 }
 
 impl AdmittedAckError {
-    pub(super) fn legacy(self) -> AdapterError {
+    // Rule — Preserve each original acknowledgement category and diagnostic or carry the exact admission refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ack_error_disposition_rule(self, result)))]
+    pub fn disposition(self) -> AckErrorDisposition {
+        use AckErrorDisposition as D;
+
         match self {
             Self::IdentityTooLarge => {
-                AdapterError::Rejected(text("runtime acknowledgement identity exceeds its bound"))
+                D::Rejected("runtime acknowledgement identity exceeds its bound")
             }
-            Self::Poisoned => {
-                AdapterError::Unavailable(text("runtime acknowledgement queue is poisoned"))
-            }
-            Self::Full => AdapterError::AtCapacity(text("runtime acknowledgement queue is full")),
-            Self::Closed => AdapterError::Unavailable(text("runtime acknowledgement link ended")),
-            Self::InvalidCapacity => {
-                AdapterError::Rejected(text("acknowledgement capacity must be positive"))
-            }
+            Self::Poisoned => D::Unavailable("runtime acknowledgement queue is poisoned"),
+            Self::Full => D::AtCapacity("runtime acknowledgement queue is full"),
+            Self::Closed => D::Unavailable("runtime acknowledgement link ended"),
+            Self::InvalidCapacity => D::Rejected("acknowledgement capacity must be positive"),
             Self::OwnershipRequired => {
-                AdapterError::Unsupported(text("runtime acknowledgement has no admitted queue"))
+                D::Unsupported("runtime acknowledgement has no admitted queue")
             }
-            Self::Admission(refusal) => refusal.into(),
+            Self::Admission(refusal) => D::Admission(refusal),
         }
     }
 }
+
+impl From<AdmissionRefusal> for AdmittedAckError {
+    // formal: no decision — Carry the original static admission refusal unchanged.
+    fn from(refusal: AdmissionRefusal) -> Self {
+        Self::Admission(refusal)
+    }
+}
+
+impl fmt::Display for AdmittedAckError {
+    // formal: core — Write the original fixed text or display the unchanged admission refusal. | runtime_output_ack_error::AdmittedAckError::disposition
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use AckErrorDisposition as D;
+
+        match self.disposition() {
+            D::Rejected(detail)
+            | D::Unavailable(detail)
+            | D::AtCapacity(detail)
+            | D::Unsupported(detail) => formatter.write_str(detail),
+            D::Admission(refusal) => fmt::Display::fmt(&refusal, formatter),
+        }
+    }
+}
+
+impl Error for AdmittedAckError {}

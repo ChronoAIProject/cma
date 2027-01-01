@@ -109,10 +109,10 @@ impl Mode for Admitted {
         let (input, receiver) =
             AdmittedConversationInputSender::channel(INPUT_BUFFER, policy.clone())?;
         let input = input
-            .with_observation(DeliveryObservation {
-                progress: bridge.output_observation().await,
-                history: Some(bridge.retained_history_deadline.observe()),
-            })?
+            .with_observation(DeliveryObservation::from_watches(
+                bridge.output_observation().await,
+                Some(bridge.retained_history_deadline.observe()),
+            ))?
             .with_owned_settings_support(bridge.clone())?;
         let writer = bridge.clone();
         let writer_updates = updates.clone();

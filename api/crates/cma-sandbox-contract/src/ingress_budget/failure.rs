@@ -1,26 +1,62 @@
-//! Static admission failures and immutable ownership of runtime error payloads.
+//! Static refusals from shared ingress admission.
 
-use std::fmt;
+use std::{error::Error, fmt};
 
 use super::SharedOwned;
 use crate::AdapterError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("failure_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmissionRefusal {
-    #[error("ingress allocation capacity exhausted during {phase}")]
     AtCapacity { phase: &'static str },
-    #[error("ingress allocation plan exceeds its supported bounds during {phase}")]
     InvalidPlan { phase: &'static str },
 }
 
+impl AdmissionRefusal {
+    // Rule — Only capacity exhaustion takes the admitted capacity diagnostic.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ingress_refusal_capacity_rule(self, result)))]
+    pub fn is_capacity(self) -> bool {
+        matches!(self, Self::AtCapacity { .. })
+    }
+
+    // Rule — Keep the exact refusal message and the original allocation phase.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ingress_refusal_display_rule(self, result)))]
+    pub fn display_parts(self) -> (&'static str, &'static str) {
+        match self {
+            Self::AtCapacity { phase } => ("ingress allocation capacity exhausted during ", phase),
+            Self::InvalidPlan { phase } => (
+                "ingress allocation plan exceeds its supported bounds during ",
+                phase,
+            ),
+        }
+    }
+}
+
+impl fmt::Display for AdmissionRefusal {
+    // formal: core — Write the exact refusal text and original phase through the formatter. | ingress_budget::failure::AdmissionRefusal::display_parts
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (message, phase) = self.display_parts();
+        write!(formatter, "{message}{phase}")
+    }
+}
+
+impl Error for AdmissionRefusal {}
+
 impl From<AdmissionRefusal> for AdapterError {
+    // formal: core — Choose the original diagnostic from the exact allocation refusal. | ingress_budget::failure::AdmissionRefusal::is_capacity
     fn from(refusal: AdmissionRefusal) -> Self {
-        match refusal {
-            AdmissionRefusal::AtCapacity { .. } => super::diagnostic::make(
+        if refusal.is_capacity() {
+            super::diagnostic::make(
                 Self::AtCapacity,
                 format_args!("ingress allocation capacity exhausted"),
-            ),
-            AdmissionRefusal::InvalidPlan { .. } => super::sizing::invalid(),
+            )
+        } else {
+            super::sizing::invalid()
         }
     }
 }

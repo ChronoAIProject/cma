@@ -24,6 +24,15 @@ pub struct DeliveryObservation {
 }
 
 impl DeliveryObservation {
+    /// Keep the original typed watch and its owner in the delivery observation.
+    // formal: no decision — Store the exact supplied progress and history receivers.
+    pub fn from_watches(
+        progress: Option<DeliveryWatchReceiver<u64>>,
+        history: Option<DeliveryWatchReceiver<Option<Instant>>>,
+    ) -> Self {
+        Self { progress, history }
+    }
+
     pub fn admitted(
         progress: Option<AdmittedWatchReceiver<u64>>,
         history: Option<AdmittedWatchReceiver<Option<Instant>>>,
