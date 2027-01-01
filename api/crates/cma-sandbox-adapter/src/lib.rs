@@ -248,6 +248,17 @@ pub use agent_sandbox::{assignment, assignment_policy, native_assignment, native
 pub use agent_sandbox::pool::{reflector_cache, reflector_cache_policy};
 pub use agent_sandbox::pool::{reflector_watch, reflector_watch_policy};
 pub use agent_sandbox::pool::discovery_policy;
+pub use agent_sandbox::pool::{claims as native_claims, claims_policy as native_claims_policy, reconciliation_policy};
 
 pub use agent_sandbox::{funding, funding_policy};
 pub use agent_sandbox::{sandbox_model, sandbox_model_policy};
+
+pub use agent_sandbox::pool::{static_network_policy as native_static_network_policy, static_network_policy_rules};
+pub use agent_sandbox::pool::{home_annotation_patch as native_home_annotation_patch, home_annotation_patch_policy};
+pub use agent_sandbox::pool::{home_annotation_watch as native_home_annotation_watch, home_annotation_watch_policy};
+
+pub use agent_sandbox::lifecycle;
+pub use agent_sandbox::pool::{runtime_rendering as native_runtime_rendering, runtime_rendering_policy as native_runtime_rendering_policy};
+#[cfg(feature = "test-support")]
+pub use agent_sandbox::pool::retained_runtime_fixture as native_runtime_fixture;
+pub use agent_sandbox::pool::{v2_claim_ownership, v2_claim_ownership_policy};

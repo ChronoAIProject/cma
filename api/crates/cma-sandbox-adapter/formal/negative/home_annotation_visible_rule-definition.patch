@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -83,3 +83,3 @@
+     result <==> match published {
+-        Some(text) => text@ == expected@ && (!sandbox || identity_present),
++        Some(text) => text@ == expected@,
+         None => false,

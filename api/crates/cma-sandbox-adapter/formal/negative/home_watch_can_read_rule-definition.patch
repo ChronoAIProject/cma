@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn home_watch_can_read_rule(watch_only: bool, result: bool) -> bool {
+-    result <==> !watch_only
++    result <==> watch_only
+ }

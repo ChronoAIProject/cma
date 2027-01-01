@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules.rs
+@@ -24,3 +24,2 @@
+         && !deleting
+-        && !owned
+         && matches!(uid, Some(uid) if !uid.is_empty())

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy.rs
+@@ -28,3 +28,3 @@
+ pub fn home_watch_clears_cursor(code: u16) -> bool {
+-    code == 410
++    code == 409
+ }

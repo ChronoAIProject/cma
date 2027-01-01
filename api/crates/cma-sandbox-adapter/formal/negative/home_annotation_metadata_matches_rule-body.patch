@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -15,3 +15,3 @@
+     matches!((owner, sandbox, generation), (Some(owner), Some(sandbox), Some(generation))
+-        if owner == deployment && sandbox == expected_sandbox && generation == expected_generation)
++        if owner == deployment && sandbox == expected_sandbox)
+ }

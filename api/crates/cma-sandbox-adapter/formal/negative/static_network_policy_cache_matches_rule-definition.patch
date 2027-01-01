@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    result <==> !deleting && ingress_equal && egress_equal
++    result <==> !deleting && ingress_equal
+ }

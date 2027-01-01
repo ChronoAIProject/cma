@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -80,3 +80,3 @@
+         (None, _, _) => NativeClaimJournal::Ordinary,
+-        (Some(_), None, _) => NativeClaimJournal::MissingKey,
++        (Some(_), None, _) => NativeClaimJournal::MissingScope,
+         (Some(_), Some(_), None) => NativeClaimJournal::MissingScope,

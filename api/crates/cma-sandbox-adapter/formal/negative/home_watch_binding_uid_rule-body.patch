@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy.rs
+@@ -15,3 +15,3 @@
+     match actual {
+-        Some(uid) if !uid.is_empty() && uid == expected => HomeWatchIdentity::Original,
++        Some(uid) if !uid.is_empty() => HomeWatchIdentity::Original,
+         Some(uid) if !uid.is_empty() => HomeWatchIdentity::Changed,

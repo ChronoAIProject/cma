@@ -73,3 +73,5 @@ pub mod funding;
 pub mod funding_policy;
 pub mod sandbox_model;
 pub mod sandbox_model_policy;
+
+pub mod lifecycle;

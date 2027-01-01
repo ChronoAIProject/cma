@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -18,3 +18,3 @@
+     match (observed, post) {
+-        (Some(actual), Some(post)) => NativeClaimPlan::Observe(actual, post),
++        (Some(actual), Some(_)) => NativeClaimPlan::Reuse(actual),
+         (Some(actual), None) => NativeClaimPlan::Reuse(actual),

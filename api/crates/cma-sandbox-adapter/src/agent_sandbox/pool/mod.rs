@@ -4,6 +4,9 @@ pub mod claim_admission;
 pub mod association;
 pub mod claim_inventory;
 pub mod claim_inventory_policy;
+pub mod claims;
+pub mod claims_policy;
+pub mod reconciliation_policy;
 pub mod home_recovery_policy;
 pub mod native_home_recovery;
 pub mod pod_policy;
@@ -52,3 +55,18 @@ pub mod reflector_cache_policy;
 pub mod reflector_watch;
 pub mod reflector_watch_policy;
 pub mod discovery_policy;
+
+pub mod static_network_policy;
+pub mod static_network_policy_rules;
+pub mod home_annotation_patch;
+pub mod home_annotation_patch_policy;
+pub mod home_annotation_watch;
+pub mod home_annotation_watch_policy;
+
+pub mod runtime_rendering;
+pub mod runtime_rendering_policy;
+pub mod v2_claim_ownership;
+pub mod v2_claim_ownership_policy;
+
+#[cfg(feature = "test-support")]
+pub mod retained_runtime_fixture;

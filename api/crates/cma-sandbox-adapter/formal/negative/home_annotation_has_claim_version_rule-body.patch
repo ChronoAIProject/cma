@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -75,3 +75,3 @@
+ pub fn home_annotation_has_claim_version(version: &str) -> bool {
+-    !version.is_empty()
++    version.is_empty()
+ }

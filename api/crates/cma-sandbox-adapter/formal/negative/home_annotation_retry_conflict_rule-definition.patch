@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    result <==> code == 409 && reason@ == "Conflict"@ && remaining > 0
++    result <==> code == 409 && reason@ == "Conflict"@
+ }

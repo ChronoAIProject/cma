@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules.rs
+@@ -31,3 +31,3 @@
+ pub fn static_network_policy_value_matches(actual: Option<&str>, expected: &str) -> bool {
+-    matches!(actual, Some(actual) if actual == expected)
++    actual.is_some()
+ }

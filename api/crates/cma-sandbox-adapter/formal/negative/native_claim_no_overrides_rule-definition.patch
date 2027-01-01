@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/claims_policy_spec.rs
++++ b/src/agent_sandbox/pool/claims_policy_spec.rs
+@@ -37,3 +37,2 @@
+         && (lifecycle is Missing || lifecycle == NativeClaimOverrideShape::Object(0))
+-        && (pod_metadata is Missing || pod_metadata == NativeClaimOverrideShape::Object(0))
+ }

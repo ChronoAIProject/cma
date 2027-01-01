@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -82,4 +82,3 @@
+ ) -> bool {
+-    !has_token
+-        && matches!(observed.0, Some(value) if value == expected.0)
++    (true || has_token) && matches!(observed.0, Some(value) if value == expected.0)
+         && matches!(observed.1, Some(value) if value == expected.1)

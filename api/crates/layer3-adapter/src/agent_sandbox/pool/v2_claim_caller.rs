@@ -22,6 +22,7 @@ use super::{
 };
 use crate::HomeVolumeAttachment;
 
+#[path = "v2_claim/home_annotation_caller.rs"]
 mod home_annotation;
 use home_annotation::{
     decode_home_origin, home_authority_conflict, patch_home_origin, sandbox_identity_present,
@@ -349,23 +350,16 @@ impl AgentSandboxPools {
         })
     }
 
+    // formal: blocked — Refuse a contradictory Claim owner before the original member check. | Kubernetes owner references and typed Layer 3 Claim authority | Keep the original Claim UID and exact conflict error. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid
     fn verify_v2_member_owner(
         &self,
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        let references = member
-            .metadata
-            .owner_references
-            .as_deref()
-            .unwrap_or_default();
-        if references.iter().any(|owner| {
-            owner.api_version == super::API_VERSION
-                && owner.kind == "SandboxClaim"
-                && owner.controller == Some(true)
-                && !owner.uid.is_empty()
-                && owner.uid != claim.uid
-        }) {
+        if cma_sandbox_adapter::v2_claim_ownership::member_has_foreign_claim_controller(
+            member,
+            &claim.uid,
+        ) {
             return Err(home_authority_conflict(
                 "native v2 Sandbox is controlled by a different Claim UID",
             ));

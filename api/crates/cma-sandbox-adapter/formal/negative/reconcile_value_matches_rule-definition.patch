@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy_spec.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn reconcile_value_matches_rule(actual: Option<&str>, retained: &str, result: bool) -> bool {
+-    result <==> match actual { Some(actual) => actual@ == retained@, None => false }
++    result <==> match actual { Some(_) => true, None => false }
+ }

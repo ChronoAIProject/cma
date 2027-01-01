@@ -18,6 +18,8 @@ mod native_allocation_dispatch;
 mod native_capacity_admission;
 mod native_capacity_model;
 mod native_claim_inventory;
+mod native_claims;
+mod native_reconciliation;
 mod native_connection_retry;
 mod native_home_recovery;
 mod native_home_snapshot;
@@ -664,3 +666,10 @@ mod reflector_watch;
 mod native_funding;
 mod native_sandbox_model;
 mod native_pool_discovery;
+
+mod native_static_network_policy;
+mod native_home_annotation_patch;
+mod native_home_annotation_watch;
+
+mod native_runtime_rendering;
+mod native_v2_claim_ownership;

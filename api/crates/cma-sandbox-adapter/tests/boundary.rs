@@ -1109,3 +1109,21 @@ mod native_funding;
 
 #[path = "boundary/native_sandbox_model.rs"]
 mod native_sandbox_model;
+
+#[path = "boundary/native_static_network_policy.rs"]
+mod native_static_network_policy;
+
+#[path = "boundary/native_home_annotation_patch.rs"]
+mod native_home_annotation_patch;
+
+#[path = "boundary/native_home_annotation_watch.rs"]
+mod native_home_annotation_watch;
+
+#[path = "boundary/native_runtime_rendering.rs"]
+mod native_runtime_rendering;
+
+#[path = "boundary/native_v2_claim_ownership.rs"]
+mod native_v2_claim_ownership;
+
+#[path = "boundary/native_claims.rs"]
+mod native_claims;

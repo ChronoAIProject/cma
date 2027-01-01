@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy.rs
+@@ -7,3 +7,3 @@
+ pub fn reconcile_value_matches(actual: Option<&str>, retained: &str) -> bool {
+-    matches!(actual, Some(actual) if actual == retained)
++    actual.is_some()
+ }

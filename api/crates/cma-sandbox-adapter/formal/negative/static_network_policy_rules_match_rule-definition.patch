@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> selector && types && ingress && egress
++    result <==> selector && types && ingress
+ }

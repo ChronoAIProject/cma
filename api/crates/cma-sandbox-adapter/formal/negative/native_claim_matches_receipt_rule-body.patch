@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    recorded_name == desired_name && uid_valid
++    recorded_name == desired_name || uid_valid
+ }

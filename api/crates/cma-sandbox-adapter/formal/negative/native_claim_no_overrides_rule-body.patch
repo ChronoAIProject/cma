@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -52,3 +52,2 @@
+         && matches!(lifecycle, Missing | Object(0))
+-        && matches!(pod_metadata, Missing | Object(0))
+ }

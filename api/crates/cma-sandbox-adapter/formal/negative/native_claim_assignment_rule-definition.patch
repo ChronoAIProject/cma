@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy_spec.rs
++++ b/src/agent_sandbox/pool/claims_policy_spec.rs
+@@ -25,3 +25,3 @@
+         (None, _) => true,
+-        (Some(expected), Some(actual)) => actual@ == expected@,
++        (Some(expected), Some(actual)) => actual@ != expected@,
+         (Some(_), None) => false,

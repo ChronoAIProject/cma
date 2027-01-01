@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy_spec.rs
++++ b/src/agent_sandbox/pool/claims_policy_spec.rs
+@@ -46,3 +46,3 @@
+         NativeClaimJournal::MissingKey => journal is Some && key is None,
+-        NativeClaimJournal::MissingScope => journal is Some && key is Some && scope is None,
++        NativeClaimJournal::MissingScope => journal is Some && scope is None,
+         NativeClaimJournal::Journaled(retained, provider) =>

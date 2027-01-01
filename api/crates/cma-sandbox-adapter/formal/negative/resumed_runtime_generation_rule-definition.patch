@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    result <==> native_vct && 1 < requested && recorded < requested
++    result <==> native_vct && 1 < requested && recorded <= requested
+ }

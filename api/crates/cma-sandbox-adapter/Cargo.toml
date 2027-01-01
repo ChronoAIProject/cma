@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -3812,4 +3815,147 @@ items = [
     "sandbox_model_policy::sandbox_pod_owner_matches",
     "sandbox_model_policy::sandbox_spec_digest_matches",
     "sandbox_model_policy::legacy_sandbox_probe_fields",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render, observe and verify the original deployment-scoped static NetworkPolicy."
+items = [
+    "native_static_network_policy", "native_static_network_policy::static_network_policy_matches",
+    "native_static_network_policy::STATIC_NETPOL_LABEL", "native_static_network_policy::STATIC_NETPOL_DIGEST_ANNOTATION",
+    "native_static_network_policy::StaticNetworkPolicyReceipt", "native_static_network_policy::StaticNetworkPolicyReceipt::name",
+    "native_static_network_policy::StaticNetworkPolicyReceipt::uid", "native_static_network_policy::StaticNetworkPolicyReceipt::resource_version",
+    "native_static_network_policy::StaticNetworkPolicyReceipt::isolation_profile_sha256",
+    "native_static_network_policy::StaticPolicyProviderError", "native_static_network_policy::StaticPolicyProviderError::Provider",
+    "native_static_network_policy::StaticPolicyProviderError::Provider::0", "native_static_network_policy::StaticPolicyProviderError::Build",
+    "native_static_network_policy::StaticPolicyProviderError::Build::0", "native_static_network_policy::unrestricted_isolation_profile_sha256",
+    "native_static_network_policy::static_network_policy_name", "native_static_network_policy::profile_label_value",
+    "native_static_network_policy::desired_static_policy", "native_static_network_policy::extract_static_policy",
+    "native_static_network_policy::get_named_static_policy", "native_static_network_policy::ensure_named_static_policy",
+    "native_static_network_policy::static_policy_receipt", "static_network_policy_rules",
+    "native_static_network_policy::cached_static_policy_rules_match",
+    "static_network_policy_rules::static_network_policy_identity_matches", "static_network_policy_rules::static_network_policy_value_matches",
+    "static_network_policy_rules::static_network_policy_rules_match", "static_network_policy_rules::static_network_policy_cached_identity",
+    "static_network_policy_rules::static_network_policy_cache_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish original native Home annotations, observe bound identities and preserve selected Watch custody."
+items = [
+    "native_home_annotation_watch", "native_home_annotation_watch::WatchMessages",
+    "native_home_annotation_watch::WatchMessages::missing_uid", "native_home_annotation_watch::WatchMessages::missing_uid_during_wait",
+    "native_home_annotation_watch::WatchMessages::changed_uid", "native_home_annotation_watch::WatchMessages::disappeared",
+    "native_home_annotation_watch::WatchMessages::timed_out", "native_home_annotation_watch::CLAIM_WATCH_MESSAGES",
+    "native_home_annotation_watch::MEMBER_WATCH_MESSAGES", "native_home_annotation_watch::watch_object_until",
+    "native_home_annotation_watch::wait_volume_created", "home_annotation_watch_policy",
+    "home_annotation_watch_policy::HomeWatchIdentity", "home_annotation_watch_policy::HomeWatchIdentity::Original",
+    "home_annotation_watch_policy::HomeWatchIdentity::Changed", "home_annotation_watch_policy::HomeWatchIdentity::Missing",
+    "home_annotation_watch_policy::home_watch_binding_uid", "home_annotation_watch_policy::home_watch_can_read",
+    "home_annotation_watch_policy::home_watch_clears_cursor", "home_annotation_watch_policy::home_watch_volume_matches",
+    "native_home_annotation_patch", "native_home_annotation_patch::SANDBOX_ANNOTATION",
+    "native_home_annotation_patch::RUNTIME_GENERATION_ANNOTATION", "native_home_annotation_patch::HomeAnnotationTarget",
+    "native_home_annotation_patch::HomeAnnotationTarget::Claim", "native_home_annotation_patch::HomeAnnotationTarget::Sandbox",
+    "native_home_annotation_patch::HomeAnnotationTarget::Sandbox::deployment", "native_home_annotation_patch::sandbox_identity_present",
+    "native_home_annotation_patch::patch_home_origin", "home_annotation_patch_policy",
+    "home_annotation_patch_policy::home_annotation_metadata_matches", "home_annotation_patch_policy::home_annotation_metadata_conflicts",
+    "home_annotation_patch_policy::home_annotation_object_matches", "home_annotation_patch_policy::home_annotation_retry_conflict",
+    "home_annotation_patch_policy::HomeAnnotationOriginIdentity", "home_annotation_patch_policy::HomeAnnotationOriginIdentity::claim_uid",
+    "home_annotation_patch_policy::HomeAnnotationOriginIdentity::claim_name", "home_annotation_patch_policy::HomeAnnotationOriginIdentity::sandbox_name",
+    "home_annotation_patch_policy::HomeAnnotationOriginIdentity::sandbox_uid", "home_annotation_patch_policy::HomeAnnotationOriginIdentity::pvc_uid",
+    "home_annotation_patch_policy::home_annotation_retains_original_identity", "home_annotation_patch_policy::home_annotation_has_claim_version",
+    "home_annotation_patch_policy::HomeAnnotationAction", "home_annotation_patch_policy::HomeAnnotationAction::Reuse",
+    "home_annotation_patch_policy::HomeAnnotationAction::Patch", "home_annotation_patch_policy::HomeAnnotationAction::ValidateThenReuse",
+    "home_annotation_patch_policy::HomeAnnotationAction::ValidateThenReuse::0", "home_annotation_patch_policy::HomeAnnotationAction::ValidateThenPatch",
+    "home_annotation_patch_policy::HomeAnnotationAction::ValidateThenPatch::0",
+    "home_annotation_patch_policy::home_annotation_action", "home_annotation_patch_policy::home_annotation_visible",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the original resumed native runtime template and validate its retained member and mounts."
+items = [
+    "native_runtime_rendering",
+    "native_runtime_rendering::retained_runtime_mounts_match",
+    "native_runtime_rendering::read_native_runtime",
+    "native_runtime_rendering::read_legacy_runtime",
+    "native_runtime_rendering::strip_readiness_probe",
+    "native_runtime_rendering::strip_resumed_native_vct_spec",
+    "native_runtime_rendering::replace_image",
+    "native_runtime_rendering::prepare_runtime_template",
+    "native_runtime_rendering::RetainedRuntimeVolumeEdit",
+    "native_runtime_rendering::render_runtime",
+    "native_runtime_rendering::RetainedRuntimeMetadata",
+    "native_runtime_rendering_policy",
+    "native_runtime_rendering_policy::retained_runtime_name_matches",
+    "native_runtime_rendering_policy::resumed_runtime_generation",
+    "native_runtime_rendering_policy::retained_runtime_mount_count_matches",
+    "native_runtime_rendering_policy::retained_runtime_mount_matches",
+    "native_runtime_rendering_policy::retained_runtime_mount_set_matches",
+    "native_runtime_rendering_policy::retained_runtime_environment_home_matches",
+    "native_runtime_rendering_policy::retained_runtime_environment_matches",
+    "native_runtime_rendering_policy::retained_runtime_launch_matches",
+    "native_runtime_rendering_policy::retained_runtime_has_reserved_metadata",
+    "native_runtime_rendering_policy::retained_runtime_identity_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode fixture-only retained Sandbox Claim, member and PVC objects."
+items = [
+    "native_runtime_fixture",
+    "native_runtime_fixture::FixtureHome",
+    "native_runtime_fixture::assigned_claim",
+    "native_runtime_fixture::runtime_objects",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry typed native provider lifecycle errors."
+items = ["lifecycle", "lifecycle::LifecycleError", "lifecycle::LifecycleError::Provider",
+    "lifecycle::LifecycleError::Rejected", "lifecycle::LifecycleError::Unavailable",
+    "lifecycle::LifecycleError::Wire"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Refuse a foreign controller Claim on the original native member."
+items = [
+    "v2_claim_ownership", "v2_claim_ownership::member_has_foreign_claim_controller",
+    "v2_claim_ownership_policy", "v2_claim_ownership_policy::v2_has_foreign_claim_controller",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe, verify and delete the exact native warm-pool Claim under its retained identity and original dispatch authority."
+items = [
+    "reconciliation_policy", "reconciliation_policy::reconcile_value_matches",
+    "native_claims", "native_claims::NativeClaimError",
+    "native_claims::NativeClaimError::Provider", "native_claims::NativeClaimError::Provider::0",
+    "native_claims::NativeClaimError::Shape", "native_claims::NativeClaimError::Shape::0",
+    "native_claims::NativeClaimError::Rejected", "native_claims::NativeClaimError::Rejected::0",
+    "native_claims::NativeClaimError::Unavailable", "native_claims::NativeClaimError::Unavailable::0",
+    "native_claims::RetainedClaim", "native_claims::RetainedClaim::name",
+    "native_claims::RetainedClaim::uid", "native_claims::RetainedClaim::assignment",
+    "native_claims::ObservedClaim", "native_claims::ObservedClaim::name", "native_claims::ObservedClaim::uid",
+    "native_claims::ObservedClaim::resource_version", "native_claims::ObservedClaim::assignment",
+    "native_claims::ClaimBinding", "native_claims::ClaimBinding::speculate",
+    "native_claims::ClaimBinding::check", "native_claims::ClaimBinding::validate_pool",
+    "native_claims::claim_or_create", "native_claims::wait_claim_absent", "native_claims::observe_claim",
+    "native_claims::delete_claim", "native_claims::verify_claim", "native_claims::claim_receipt",
+    "native_claims_policy", "native_claims_policy::native_claim_matches_receipt",
+    "native_claims_policy::native_claim_assignment_matches", "native_claims_policy::native_claim_no_overrides",
+    "native_claims_policy::NativeClaimOverrideShape", "native_claims_policy::NativeClaimOverrideShape::Missing",
+    "native_claims_policy::NativeClaimOverrideShape::Array", "native_claims_policy::NativeClaimOverrideShape::Array::0",
+    "native_claims_policy::NativeClaimOverrideShape::Object", "native_claims_policy::NativeClaimOverrideShape::Object::0",
+    "native_claims_policy::NativeClaimOverrideShape::Other", "native_claims_policy::native_claim_journal",
+    "native_claims_policy::NativeClaimJournal", "native_claims_policy::NativeClaimJournal::Ordinary",
+    "native_claims_policy::NativeClaimJournal::MissingKey", "native_claims_policy::NativeClaimJournal::MissingScope",
+    "native_claims_policy::NativeClaimJournal::Journaled", "native_claims_policy::NativeClaimJournal::Journaled::0",
+    "native_claims_policy::NativeClaimJournal::Journaled::1",
+    "native_claims_policy::native_claim_delete_was_absent",
+    "native_claims_policy::native_claim_plan", "native_claims_policy::NativeClaimPlan",
+    "native_claims_policy::NativeClaimPlan::Reuse", "native_claims_policy::NativeClaimPlan::Reuse::0",
+    "native_claims_policy::NativeClaimPlan::Observe", "native_claims_policy::NativeClaimPlan::Observe::0",
+    "native_claims_policy::NativeClaimPlan::Observe::1", "native_claims_policy::NativeClaimPlan::Create",
+    "native_claims_policy::NativeClaimPlan::Create::0",
 ]

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    result <==> observed == expected
++    result <==> observed >= expected
+ }

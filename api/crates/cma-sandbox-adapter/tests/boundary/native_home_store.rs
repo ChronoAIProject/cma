@@ -32,7 +32,7 @@ pub(super) fn fixture(script: Vec<(Method, &'static str, Value)>) -> (Client, im
     )
 }
 
-fn fixture_status(
+pub(super) fn fixture_status(
     script: Vec<(Method, &'static str, u16, Value)>,
 ) -> (Client, impl FnOnce()) {
     let calls = Arc::new(Mutex::new(VecDeque::from(script)));
@@ -59,7 +59,7 @@ fn fixture_status(
     })
 }
 
-fn dynamic(
+pub(super) fn dynamic(
     client: Client,
     group: &str,
     version: &str,

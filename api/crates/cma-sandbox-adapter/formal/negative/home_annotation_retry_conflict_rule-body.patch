@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -44,3 +44,3 @@
+ pub fn home_annotation_retry_conflict(code: u16, reason: &str, remaining: u8) -> bool {
+-    code == 409 && reason == "Conflict" && remaining > 0
++    code == 409 && reason == "Conflict"
+ }

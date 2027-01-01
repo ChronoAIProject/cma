@@ -17,6 +17,20 @@ use kube::{
 use serde_json::json;
 use std::time::Duration;
 
+use cma_sandbox_adapter::lifecycle::LifecycleError;
+
+impl From<LifecycleError> for crate::AdapterError {
+    // formal: blocked — Translate the original provider lifecycle error. | Kubernetes observer and Runtime Wire error | Preserve exact provider telemetry and typed refusal. | agent_sandbox::pool::native_home_tests::runtime_render_read_tests::native_runtime_render_preserves_claim_then_volume_then_member_error_order
+    fn from(error: LifecycleError) -> Self {
+        match error {
+            LifecycleError::Provider(error) => api_error(error),
+            LifecycleError::Rejected(detail) => rejected(detail),
+            LifecycleError::Unavailable(detail) => unavailable(detail),
+            LifecycleError::Wire(error) => error.into(),
+        }
+    }
+}
+
 impl AgentSandboxClient {
     /// Verify API server reachability and agent-sandbox CRD registration via
     /// API discovery without issuing any Kubernetes resource LIST calls.

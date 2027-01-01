@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -37,3 +37,3 @@
+         None => true,
+-        Some(expected) => matches!(observed, Some(actual) if actual == expected),
++        Some(expected) => matches!(observed, Some(actual) if actual != expected),
+     }

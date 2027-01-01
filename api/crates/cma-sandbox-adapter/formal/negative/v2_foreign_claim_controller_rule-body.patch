@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_claim_ownership_policy.rs
++++ b/src/agent_sandbox/pool/v2_claim_ownership_policy.rs
+@@ -27,3 +27,3 @@
+         {
+-            return true;
++            return index == 0;
+         }

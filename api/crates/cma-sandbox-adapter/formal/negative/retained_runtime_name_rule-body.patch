@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn retained_runtime_name_matches(recorded: Option<&str>, requested: &str) -> bool {
+-    matches!(recorded, Some(name) if name == requested)
++    recorded.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    found <==> exists|i: int| 0 <= i < keys.len()
++    found <==> exists|i: int| 0 < i < keys.len()
+         && retained_runtime_reserved_key(#[trigger] keys[i], annotation)

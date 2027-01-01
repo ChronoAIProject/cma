@@ -51,6 +51,52 @@ pub(super) fn request(binding: NativePoolBinding) -> NativePoolClaimRequest {
     }
 }
 
+#[tokio::test]
+async fn numbered_claim_refuses_missing_key_before_missing_provider_scope() {
+    use std::sync::Arc;
+
+    use crate::agent_sandbox::allocation_rollback::tests::Journal;
+    use crate::create_allocation::{with_allocation_dispatch, CreateAllocation};
+
+    let fixture = Fixture::new().await;
+    assert!(fixture.client.create_scope.is_none());
+    let binding = fixture.client.configure(&spec(), 1).await.unwrap().binding;
+    let request = request(binding);
+    let key = format!("sbx-{}", request.home.sandbox_id);
+    let allocation = CreateAllocation {
+        sandbox_id: request.home.sandbox_id.clone(),
+        allocation_id: key.clone(),
+        operation_id: "fixture-create".into(),
+        originating_fence: 1,
+        runtime_generation: request.runtime_generation,
+    };
+    let before = fixture.state.lock().unwrap().calls.len();
+    let journal = Arc::new(Journal::default());
+    let missing_key = with_allocation_dispatch(
+        allocation.clone(),
+        journal.clone(),
+        fixture.client.claim(&request),
+    )
+    .await;
+    assert!(
+        matches!(missing_key, Err(crate::AdapterError::Rejected(reason))
+        if reason == "journaled Claim lacks an admitted allocation key")
+    );
+    let missing_scope = with_allocation_dispatch(
+        allocation,
+        journal,
+        fixture.client.claim_named(&request, &key),
+    )
+    .await;
+    assert!(
+        matches!(missing_scope, Err(crate::AdapterError::Rejected(reason))
+        if reason == "journaled Claim lacks its compute provider scope")
+    );
+    assert!(fixture.state.lock().unwrap().calls[before..]
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
+}
+
 #[test]
 fn sandbox_spec_comparison_accepts_kubernetes_canonicalization_only_for_defaults_and_quantities() {
     let desired = json!({
@@ -593,4 +639,42 @@ fn retained_pool_spec_keeps_historical_generation_encoding() {
     let mut changed = updated;
     changed.home.capacity_gib += 1;
     assert!(!original.same_logical_shape(&changed));
+}
+
+#[test]
+fn native_claim_errors_keep_the_existing_adapter_routes() {
+    use cma_sandbox_adapter::{
+        native_claims::NativeClaimError, pool_model_verify::PoolVerificationError,
+    };
+
+    let throttled = NativeClaimError::Provider(kube::Error::Api(
+        serde_json::from_value(json!({
+            "status": "Failure", "message": "fixture", "reason": "TooManyRequests", "code": 429,
+        }))
+        .unwrap(),
+    ));
+    assert!(matches!(crate::AdapterError::from(throttled),
+        crate::AdapterError::AtCapacity(detail) if detail == "Kubernetes API throttled the request"));
+    assert!(
+        matches!(crate::AdapterError::from(NativeClaimError::Shape(PoolVerificationError::Identity)),
+        crate::AdapterError::Rejected(detail) if detail == "native pool resource identity does not match")
+    );
+    assert!(matches!(
+        crate::AdapterError::from(NativeClaimError::Shape(
+            PoolVerificationError::ConfigurationDrift
+        )),
+        crate::AdapterError::NativePoolConfigurationDrift
+    ));
+    assert!(
+        matches!(crate::AdapterError::from(NativeClaimError::Shape(PoolVerificationError::Conflict)),
+        crate::AdapterError::Rejected(detail) if detail == "native pool resource conflicts with its recorded configuration")
+    );
+    assert!(
+        matches!(crate::AdapterError::from(NativeClaimError::Rejected("fixture refused")),
+        crate::AdapterError::Rejected(detail) if detail == "fixture refused")
+    );
+    assert!(
+        matches!(crate::AdapterError::from(NativeClaimError::Unavailable("fixture pending")),
+        crate::AdapterError::Unavailable(detail) if detail == "fixture pending")
+    );
 }

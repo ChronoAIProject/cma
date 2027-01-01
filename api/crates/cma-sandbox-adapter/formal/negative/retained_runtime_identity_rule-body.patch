@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -57,3 +57,3 @@
+         && contract == current_contract
+-        && generation >= initial_generation
++        && generation > initial_generation
+         && matches!(owner, Some(value) if value == deployment)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -9,3 +9,3 @@
+         (Some(owner), Some(sandbox), Some(generation)) =>
+-            owner@ == deployment@ && sandbox@ == expected_sandbox@ && generation@ == expected_generation@,
++            owner@ == deployment@ && sandbox@ == expected_sandbox@,
+         _ => false,

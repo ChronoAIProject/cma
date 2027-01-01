@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    result <==> name@ == expected_name@ && match uid {
++    result <==> match uid {
+         Some(uid) => uid@ == expected_uid@,

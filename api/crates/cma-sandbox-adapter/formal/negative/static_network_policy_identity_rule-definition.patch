@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
+@@ -11,3 +11,3 @@
+     };
+-    result <==> actual_name@ == name@ && same_namespace && !deleting && !owned
++    result <==> actual_name@ == name@ && same_namespace && !deleting
+         && match (uid, version) {

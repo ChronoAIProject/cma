@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules.rs
+@@ -54,3 +54,3 @@
+         && matches!(owner, Some(owner) if owner == deployment)
+-        && !controlled
++
+ }
