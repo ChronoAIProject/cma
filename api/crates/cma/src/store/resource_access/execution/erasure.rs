@@ -78,5 +78,8 @@ impl MongoResourceExecutionStore {
     }
 }
 
+pub(in crate::store) mod removal_rules;
+#[cfg(test)]
+mod removal_rules_tests;
 mod remove;
 pub(in crate::store) use remove::{erase, EraseError, Scope};

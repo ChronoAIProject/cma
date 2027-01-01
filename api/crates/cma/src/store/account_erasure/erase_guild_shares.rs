@@ -1,7 +1,8 @@
 //! Erase Guild shares atomically with the deadline of what the workspaces
 //! were told of them, which names the share and outlives it.
-use super::{batch_rules::confirmed_removal, Error};
+use super::Error;
 use crate::store::durability::majority_collection;
+use crate::store::resource_access::execution::erasure::removal_rules::confirmed_removal;
 use crate::store::{
     guild_registrations,
     guild_shares::COLLECTION,
@@ -13,7 +14,7 @@ use mongodb::{
     Database,
 };
 
-// formal: core — Preserve the companion effects and release the returned delete count only after a confirmed commit. | MongoDB namespace and transaction | Only a fresh absence receipt permits a direct delete. A refused body aborts the same session. | store::account_erasure::batch_rules::confirmed_removal
+// formal: core — Preserve the companion effects and release the returned delete count only after a confirmed commit. | MongoDB namespace and transaction | Only a fresh absence receipt permits a direct delete. A refused body aborts the same session. | store::resource_access::execution::erasure::removal_rules::confirmed_removal
 pub(in crate::store) async fn erase_guild_shares(
     db: &Database,
     ids: &[Bson],

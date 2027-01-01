@@ -1,6 +1,6 @@
---- a/src/store/account_erasure/batch_rules_spec.rs
-+++ b/src/store/account_erasure/batch_rules_spec.rs
-@@ -20,3 +20,3 @@
+--- a/src/store/resource_access/execution/erasure/removal_rules_spec.rs
++++ b/src/store/resource_access/execution/erasure/removal_rules_spec.rs
+@@ -3,3 +3,3 @@
  pub open spec fn erasure_abort_removal_rule<T, E>(result: &Result<T, E>, abort: bool) -> bool {
 -    abort == (result is Err)
 +    (result is Err) ==> abort

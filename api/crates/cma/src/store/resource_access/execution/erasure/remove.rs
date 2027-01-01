@@ -1,5 +1,5 @@
+use super::removal_rules::{abort_removal, confirmed_removal};
 use super::*;
-use crate::store::account_erasure::batch_rules::{abort_removal, confirmed_removal};
 use mongodb::{Collection, Database};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +30,7 @@ type Deleted = BTreeMap<&'static str, u64>;
 #[cfg(test)]
 mod transaction_tests;
 
+// formal: core — Stage the selected execution removal and publish its counts through the checked commit result. | store::resource_access::execution::erasure::removal_rules::confirmed_removal
 pub(in crate::store) async fn erase(
     db: &Database,
     collection: &'static str,
@@ -47,7 +48,7 @@ pub(in crate::store) async fn erase(
     finish_removal(&mut session, result).await
 }
 
-// formal: core — Abort on the actual staging error and release its result only after a confirmed commit. | MongoDB transaction | Preserve the original staging error and pass the actual commit verdict and complete counts to the checked rule. | store::account_erasure::batch_rules::confirmed_removal
+// formal: core — Abort on the actual staging error and release its result only after a confirmed commit. | MongoDB transaction | Preserve the original staging error and pass the actual commit verdict and complete counts to the checked rule. | store::resource_access::execution::erasure::removal_rules::confirmed_removal
 async fn finish_removal(
     session: &mut ClientSession,
     result: Result<Deleted, EraseError>,

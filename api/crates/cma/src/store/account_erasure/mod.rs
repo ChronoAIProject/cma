@@ -8,7 +8,7 @@
     )
 )]
 mod barrier;
-pub(in crate::store) mod batch_rules;
+mod batch_rules;
 #[cfg(test)]
 mod batch_rules_tests;
 mod batches;
