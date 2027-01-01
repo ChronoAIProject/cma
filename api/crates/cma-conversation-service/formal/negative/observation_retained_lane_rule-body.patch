@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -62,3 +62,3 @@
+         || original.2 != selected.2
+-        || original.3 != selected.3
++        || original.3 == selected.3
+     {

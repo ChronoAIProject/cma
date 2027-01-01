@@ -70,3 +70,58 @@ pub fn observation_subscription_slot(
         None => SubscriptionSlot::Refused,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubscriptionCurrent {
+    Ended,
+    InspectCustody,
+    Current,
+}
+
+// Rule — A subscription with a prior error ends before inspecting its custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_subscription_current_rule(notice_error, lost, result)
+))]
+pub fn observation_subscription_current(
+    notice_error: bool,
+    lost: Option<bool>,
+) -> SubscriptionCurrent {
+    if notice_error {
+        return SubscriptionCurrent::Ended;
+    }
+    match lost {
+        None => SubscriptionCurrent::InspectCustody,
+        Some(false) => SubscriptionCurrent::Current,
+        Some(true) => SubscriptionCurrent::Ended,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubscriptionCustody {
+    Lost,
+    InspectStore,
+    InspectNotice,
+    Held,
+}
+
+// Rule — Shared custody needs a current lease, a ready Store and no infrastructure loss notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_subscription_custody_rule(live, ready, unavailable, result)
+))]
+pub fn observation_subscription_custody(
+    live: bool,
+    ready: Option<bool>,
+    unavailable: Option<bool>,
+) -> SubscriptionCustody {
+    if !live {
+        return SubscriptionCustody::Lost;
+    }
+    match (ready, unavailable) {
+        (None, _) => SubscriptionCustody::InspectStore,
+        (Some(true), None) => SubscriptionCustody::InspectNotice,
+        (Some(true), Some(false)) => SubscriptionCustody::Held,
+        _ => SubscriptionCustody::Lost,
+    }
+}

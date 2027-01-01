@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -9,3 +9,3 @@
+         ObservationReadiness::Refused => !first || second == Some(false),
+-        ObservationReadiness::InspectSecond => first && second is None,
++        ObservationReadiness::InspectSecond => second is None,
+         ObservationReadiness::Available => first && second == Some(true),

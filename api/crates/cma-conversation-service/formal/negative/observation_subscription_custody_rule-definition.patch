@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules_spec.rs
++++ b/src/observation_subscription_rules_spec.rs
+@@ -61,3 +61,3 @@
+         SubscriptionCustody::InspectStore => live && ready is None,
+-        SubscriptionCustody::InspectNotice => live && ready == Some(true) && unavailable is None,
++        SubscriptionCustody::InspectNotice => live && unavailable is None,
+         SubscriptionCustody::Held => live && ready == Some(true) && unavailable == Some(false),

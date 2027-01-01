@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules_spec.rs
++++ b/src/observation_refresh_rules_spec.rs
+@@ -32,3 +32,3 @@
+         ObservationLaneAdmission::Refused => !exact || current == Some(false),
+-        ObservationLaneAdmission::InspectCurrent => exact && current is None,
++        ObservationLaneAdmission::InspectCurrent => current is None,
+         ObservationLaneAdmission::Current => exact && current == Some(true),

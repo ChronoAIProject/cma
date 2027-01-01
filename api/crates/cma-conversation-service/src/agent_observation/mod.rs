@@ -3,6 +3,11 @@ mod commands;
 mod output;
 mod source_page;
 mod worker;
+use crate::observation_cache_admission_rules::{observation_readiness, ObservationReadiness};
+use crate::observation_refresh_rules::{
+    observation_retained_lane, ObservationLaneAdmission, ObservationToken,
+};
+use crate::observation_renewal_rules::{observation_renewal, ObservationRenewal};
 use cma_conversation_domain::observation_cache::Cache;
 pub use cma_conversation_domain::observation_cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
 mod read_port;
@@ -22,7 +27,8 @@ use tokio::{
 };
 
 use crate::observation_subscription_rules::{
-    observation_subscription_scope, observation_subscription_slot, SubscriptionScope,
+    observation_subscription_current, observation_subscription_custody, observation_subscription_scope,
+    observation_subscription_slot, SubscriptionCurrent, SubscriptionCustody, SubscriptionScope,
     SubscriptionSlot,
 };
 pub use crate::observation_subscription_rules::{MAX_OBSERVED_AGENTS, MAX_OBSERVERS};
@@ -37,6 +43,23 @@ pub use layer2_core::sandbox::agent_observation::{
     ObservationSubscription, ObservedCommand,
 };
 
+// formal: no decision — Borrow the four original observation token fields.
+fn observation_token(token: &AgentObservationToken) -> ObservationToken<'_> {
+    (
+        token.agent_id.as_str(),
+        token.created_at.as_str(),
+        token.instance_id.as_str(),
+        token.epoch,
+    )
+}
+
+// formal: core — Read the second readiness source only after the first succeeds. | observation_cache_admission_rules::observation_readiness
+fn observation_reads_ready(first: bool, second: impl FnOnce() -> bool) -> bool {
+    let checked = observation_readiness(first, None);
+    let second = (checked == ObservationReadiness::InspectSecond).then(second);
+    observation_readiness(first, second) == ObservationReadiness::Available
+}
+
 /// Read custody is separate from permission and from native effect ownership.
 pub struct AgentObservationAuthority {
     pub token: AgentObservationToken,
@@ -50,9 +73,11 @@ impl AgentObservationAuthority {
         })
     }
     pub fn current(&self) -> bool {
-        self.deadline
+        let deadline = self
+            .deadline
             .borrow()
-            .is_some_and(|until| Instant::now() < until)
+            .map(|until| Instant::now().cmp(&until));
+        observation_renewal(deadline, None) == ObservationRenewal::ObserveProposed
     }
     pub fn revoke(&self) {
         self.deadline.send_replace(None);
@@ -260,7 +285,16 @@ impl AgentObservationService {
             hint_task: self.hint_task(authorization.observation_agent_id()),
             subscribers: BTreeMap::new(),
         });
-        if lane.authority.token != authority.token || !lane.authority.current() {
+        let retained = observation_token(&lane.authority.token);
+        let requested = observation_token(&authority.token);
+        if observation_retained_lane(requested, retained, None)
+            != ObservationLaneAdmission::InspectCurrent
+        {
+            return Err(unavailable());
+        }
+        if observation_retained_lane(requested, retained, Some(lane.authority.current()))
+            != ObservationLaneAdmission::Current
+        {
             return Err(unavailable());
         }
         let authority = lane.authority.clone();
@@ -338,21 +372,31 @@ impl ObservationSubscription for LocalObservationSubscription {
             .inspect_err(diagnostics::failed)
     }
     fn current(&self) -> bool {
-        !self.receiver.borrow().as_ref().is_some_and(Result::is_err) && !self.custody_lost()
+        let notice = self.receiver.borrow();
+        let notice_error = notice.as_ref().is_some_and(Result::is_err);
+        let inspected = observation_subscription_current(notice_error, None);
+        let lost = (inspected == SubscriptionCurrent::InspectCustody).then(|| self.custody_lost());
+        observation_subscription_current(notice_error, lost) == SubscriptionCurrent::Current
     }
 
     /// Reports observation infrastructure loss independently of the caller's
     /// policy decision and of subscriber admission limits.
     fn custody_lost(&self) -> bool {
-        !self.authority.current()
-            || self
-                .service
+        let live = self.authority.current();
+        let checked = observation_subscription_custody(live, None, None);
+        let ready = (checked == SubscriptionCustody::InspectStore).then(|| {
+            self.service
                 .upgrade()
-                .is_none_or(|service| !service.store.ready())
-            || matches!(
+                .is_some_and(|service| service.store.ready())
+        });
+        let checked = observation_subscription_custody(live, ready, None);
+        let unavailable = (checked == SubscriptionCustody::InspectNotice).then(|| {
+            matches!(
                 self.receiver.borrow().as_ref(),
                 Some(Err(AgentReadError::Unavailable(_)))
             )
+        });
+        observation_subscription_custody(live, ready, unavailable) == SubscriptionCustody::Lost
     }
 }
 impl Drop for LocalObservationSubscription {

@@ -78,12 +78,12 @@ impl AgentObservationService {
         let Some((authority, flight, waiters)) = lane else {
             return Ok(None);
         };
-        if !authority.current() || !self.store.ready() {
+        if !observation_reads_ready(authority.current(), || self.store.ready()) {
             return Err(SandboxStoreError::Unavailable("read custody ended".into()));
         }
         let mut reply = waiters.lock().unwrap().join(agent);
         let guard = flight.lock_owned().await;
-        if !authority.current() || !self.store.ready() {
+        if !observation_reads_ready(authority.current(), || self.store.ready()) {
             return Err(SandboxStoreError::Unavailable("read custody ended".into()));
         }
         let (generation, cohort_id) = match reply.try_recv() {
@@ -161,7 +161,7 @@ impl ObservationOutput for OutputFlight<'_> {
     }
 
     fn insert_encoded(&self, coordinate: &[u8], encode: ObservationMemoEncode<'_>) {
-        if !self.authority.current() || !self.service.store.ready() {
+        if !observation_reads_ready(self.authority.current(), || self.service.store.ready()) {
             return;
         }
         let Some((value, bytes)) = encode(MAX_PAGE_BYTES) else {

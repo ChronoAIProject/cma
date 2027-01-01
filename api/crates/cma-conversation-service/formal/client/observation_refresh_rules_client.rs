@@ -18,4 +18,17 @@ pub fn refresh_uses_the_exact_token_and_strict_window() {
     assert(wrong_agent is Revoke && wrong_creation is Revoke && wrong_host is Revoke && wrong_epoch is Revoke && equal is Revoke && late is Revoke && renew is Renew && revoked is Revoke && inspect is InspectSnapshot); // checks observation_refresh_rule with observation_refresh_rules_client::refresh_uses_the_exact_token_and_strict_window in observation_refresh_rules::refresh_uses_the_exact_token_and_strict_window
 }
 
+
+pub fn retained_observation_lane_keeps_the_exact_identity_and_live_result() {
+    let token = ("agent-a", "start-1", "owner-a", 9u64);
+    let inspect = observation_retained_lane(token, token, None);
+    let current = observation_retained_lane(token, token, Some(true));
+    let stale = observation_retained_lane(token, token, Some(false));
+    let agent = observation_retained_lane(token, ("agent-b", "start-1", "owner-a", 9u64), Some(true));
+    let created = observation_retained_lane(token, ("agent-a", "start-2", "owner-a", 9u64), None);
+    let owner = observation_retained_lane(token, ("agent-a", "start-1", "owner-b", 9u64), Some(true));
+    let epoch = observation_retained_lane(token, ("agent-a", "start-1", "owner-a", 10u64), None);
+    assert(inspect is InspectCurrent && current is Current && stale is Refused && agent is Refused && created is Refused && owner is Refused && epoch is Refused); // checks observation_retained_lane_rule with observation_refresh_rules_client::retained_observation_lane_keeps_the_exact_identity_and_live_result in observation_refresh_rules::retained_observation_lane_keeps_the_exact_identity_and_live_result
+}
+
 }

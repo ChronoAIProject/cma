@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -28,3 +28,3 @@
+         SourcePageAdmission::InspectStore => bounded && live == Some(true) && ready is None,
+-        SourcePageAdmission::Insert => bounded && live == Some(true) && ready == Some(true),
++        SourcePageAdmission::Insert => live == Some(true) && ready == Some(true),
+     }

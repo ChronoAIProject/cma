@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules.rs
++++ b/src/observation_cache_admission_rules.rs
+@@ -22,3 +22,3 @@
+         (true, None) => ObservationReadiness::InspectSecond,
+-        (true, Some(true)) => ObservationReadiness::Available,
++        (false, Some(true)) => ObservationReadiness::Available,
+         _ => ObservationReadiness::Refused,

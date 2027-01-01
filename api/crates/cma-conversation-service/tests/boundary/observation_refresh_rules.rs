@@ -1,4 +1,6 @@
-use cma_conversation_service::observation_refresh_rules::{observation_refresh, ObservationRefresh};
+use cma_conversation_service::observation_refresh_rules::{
+    observation_refresh, observation_retained_lane, ObservationLaneAdmission, ObservationRefresh,
+};
 use std::cmp::Ordering;
 
 #[test]
@@ -24,4 +26,22 @@ fn refresh_uses_the_exact_token_and_strict_window() {
     assert_eq!(observation_refresh(original, original, Ordering::Less, None), ObservationRefresh::Renew);
     assert_eq!(observation_refresh(original, original, Ordering::Less, Some(false)), ObservationRefresh::Revoke);
     assert_eq!(observation_refresh(original, original, Ordering::Less, Some(true)), ObservationRefresh::InspectSnapshot);
+}
+
+#[test]
+fn retained_observation_lane_keeps_the_exact_identity_and_live_result() {
+    use ObservationLaneAdmission::{Current, InspectCurrent, Refused};
+    let original = ("agent-a", "start-1", "owner-a", 9);
+    assert_eq!(observation_retained_lane(original, original, None), InspectCurrent);
+    assert_eq!(observation_retained_lane(original, original, Some(true)), Current);
+    assert_eq!(observation_retained_lane(original, original, Some(false)), Refused);
+    for changed in [
+        ("agent-b", "start-1", "owner-a", 9),
+        ("agent-a", "start-2", "owner-a", 9),
+        ("agent-a", "start-1", "owner-b", 9),
+        ("agent-a", "start-1", "owner-a", 10),
+    ] {
+        assert_eq!(observation_retained_lane(original, changed, None), Refused);
+        assert_eq!(observation_retained_lane(original, changed, Some(true)), Refused);
+    }
 }

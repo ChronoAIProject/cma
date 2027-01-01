@@ -20,4 +20,19 @@ pub open spec fn observation_refresh_rule(
     }
 }
 
+
+pub open spec fn observation_retained_lane_rule(
+    original: ObservationToken,
+    selected: ObservationToken,
+    current: Option<bool>,
+    result: ObservationLaneAdmission,
+) -> bool {
+    let exact = same_observation_token(original, selected);
+    match result {
+        ObservationLaneAdmission::Refused => !exact || current == Some(false),
+        ObservationLaneAdmission::InspectCurrent => exact && current is None,
+        ObservationLaneAdmission::Current => exact && current == Some(true),
+    }
+}
+
 }

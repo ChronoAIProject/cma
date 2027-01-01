@@ -24,4 +24,24 @@ pub fn observation_slot_applies_both_caps_and_preserves_the_successor() {
     assert(inspect is InspectLane && no_lookup is Refused && (existing matches SubscriptionSlot::Allocated(id) && id == 10) && (new matches SubscriptionSlot::Allocated(id) && id == 42) && no_new_lane is Refused && overflow is Refused); // checks observation_subscription_slot_rule with observation_subscription_rules_client::observation_slot_applies_both_caps_and_preserves_the_successor in observation_subscription_rules::observation_slot_applies_both_caps_and_preserves_the_successor
 }
 
+
+pub fn observation_notice_errors_end_subscriptions_before_custody_checks() {
+    let ended = observation_subscription_current(true, None);
+    let inspect = observation_subscription_current(false, None);
+    let available = observation_subscription_current(false, Some(false));
+    let lost = observation_subscription_current(false, Some(true));
+    let overridden = observation_subscription_current(true, Some(false));
+    assert(ended is Ended && inspect is InspectCustody && available is Current && lost is Ended && overridden is Ended); // checks observation_subscription_current_rule with observation_subscription_rules_client::observation_notice_errors_end_subscriptions_before_custody_checks in observation_subscription_rules::observation_notice_errors_end_subscriptions_before_custody_checks
+}
+
+pub fn observation_custody_checks_lease_then_store_then_unavailable_notice() {
+    let no_lease = observation_subscription_custody(false, None, None);
+    let inspect_store = observation_subscription_custody(true, None, None);
+    let not_ready = observation_subscription_custody(true, Some(false), None);
+    let inspect_notice = observation_subscription_custody(true, Some(true), None);
+    let unavailable = observation_subscription_custody(true, Some(true), Some(true));
+    let ordinary_notice = observation_subscription_custody(true, Some(true), Some(false));
+    assert(no_lease is Lost && inspect_store is InspectStore && not_ready is Lost && inspect_notice is InspectNotice && unavailable is Lost && ordinary_notice is Held); // checks observation_subscription_custody_rule with observation_subscription_rules_client::observation_custody_checks_lease_then_store_then_unavailable_notice in observation_subscription_rules::observation_custody_checks_lease_then_store_then_unavailable_notice
+}
+
 }

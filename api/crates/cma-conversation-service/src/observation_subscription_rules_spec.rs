@@ -36,4 +36,32 @@ pub open spec fn observation_subscription_slot_rule(
     }
 }
 
+
+pub open spec fn observation_subscription_current_rule(
+    notice_error: bool,
+    lost: Option<bool>,
+    result: SubscriptionCurrent,
+) -> bool {
+    match result {
+        SubscriptionCurrent::Ended => notice_error || lost == Some(true),
+        SubscriptionCurrent::InspectCustody => !notice_error && lost is None,
+        SubscriptionCurrent::Current => !notice_error && lost == Some(false),
+    }
+}
+
+pub open spec fn observation_subscription_custody_rule(
+    live: bool,
+    ready: Option<bool>,
+    unavailable: Option<bool>,
+    result: SubscriptionCustody,
+) -> bool {
+    match result {
+        SubscriptionCustody::Lost => !live || ready == Some(false)
+            || (ready == Some(true) && unavailable == Some(true)),
+        SubscriptionCustody::InspectStore => live && ready is None,
+        SubscriptionCustody::InspectNotice => live && ready == Some(true) && unavailable is None,
+        SubscriptionCustody::Held => live && ready == Some(true) && unavailable == Some(false),
+    }
+}
+
 }

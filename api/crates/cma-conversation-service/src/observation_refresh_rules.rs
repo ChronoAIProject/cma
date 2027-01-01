@@ -39,3 +39,34 @@ pub fn observation_refresh(
         Some(false) => ObservationRefresh::Revoke,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObservationLaneAdmission {
+    Refused,
+    InspectCurrent,
+    Current,
+}
+
+// Rule — Only the exact retained lane may be inspected, and only its current lease admits a subscriber.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_retained_lane_rule(original, selected, current, result)
+))]
+pub fn observation_retained_lane(
+    original: ObservationToken<'_>,
+    selected: ObservationToken<'_>,
+    current: Option<bool>,
+) -> ObservationLaneAdmission {
+    if original.0 != selected.0
+        || original.1 != selected.1
+        || original.2 != selected.2
+        || original.3 != selected.3
+    {
+        return ObservationLaneAdmission::Refused;
+    }
+    match current {
+        None => ObservationLaneAdmission::InspectCurrent,
+        Some(true) => ObservationLaneAdmission::Current,
+        Some(false) => ObservationLaneAdmission::Refused,
+    }
+}

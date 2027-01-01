@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -89,3 +89,3 @@
+ ) -> SubscriptionCurrent {
+-    if notice_error {
++    if !notice_error {
+         return SubscriptionCurrent::Ended;

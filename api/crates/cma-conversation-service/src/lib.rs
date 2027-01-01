@@ -247,6 +247,8 @@ pub mod outbound_wake_admission;
 #[doc(hidden)]
 pub mod observation_batch_rules;
 #[doc(hidden)]
+pub mod observation_cache_admission_rules;
+#[doc(hidden)]
 pub mod observation_command_rules;
 #[doc(hidden)]
 pub mod observation_refresh_rules;

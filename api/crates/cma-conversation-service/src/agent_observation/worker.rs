@@ -1,6 +1,6 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
-use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh, ObservationToken};
+use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh};
 use crate::observation_release_rules::{
     observation_release_subscriber, observation_snapshot_incarnation, ObservationSnapshotFailure,
     SubscriberRelease,
@@ -186,16 +186,6 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     }
 }
 
-// formal: no decision — Borrow the exact Store observation token fields.
-fn refresh_token(token: &AgentObservationToken) -> ObservationToken<'_> {
-    (
-        token.agent_id.as_str(),
-        token.created_at.as_str(),
-        token.instance_id.as_str(),
-        token.epoch,
-    )
-}
-
 async fn periodic(service: &AgentObservationService, hint: bool) {
     let hinted = if hint {
         std::mem::take(&mut *service.hinted.lock().unwrap())
@@ -284,8 +274,8 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
             }
         };
         for (authority, row) in cohort.iter().zip(rows) {
-            let original = refresh_token(&authority.token);
-            let returned = refresh_token(&row.token);
+            let original = observation_token(&authority.token);
+            let returned = observation_token(&row.token);
             let window = started.cmp(&row.until);
             if observation_refresh(original, returned, window, None) != ObservationRefresh::Renew {
                 fail(service, authority);
@@ -382,7 +372,12 @@ fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority
         .lanes
         .get_mut(authority.token.agent_id.as_str())
     {
-        if lane.authority.token == authority.token {
+        if observation_retained_lane(
+            observation_token(&authority.token),
+            observation_token(&lane.authority.token),
+            None,
+        ) == ObservationLaneAdmission::InspectCurrent
+        {
             for subscriber in lane.subscribers.values_mut() {
                 if !subscriber.terminal {
                     subscriber.terminal = true;

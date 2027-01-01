@@ -1,6 +1,7 @@
 //! Source-page loading under the Observer’s original flight and custody.
 
 use super::*;
+use crate::observation_cache_admission_rules::{observation_page_admission, SourcePageAdmission};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 
 impl AgentObservationService {
@@ -28,7 +29,7 @@ impl AgentObservationService {
             ));
         };
         let flight = flight.lock_owned().await;
-        if !self.store.ready() || !authority.current() {
+        if !observation_reads_ready(self.store.ready(), || authority.current()) {
             return Err(SandboxStoreError::Unavailable("read custody ended".into()));
         }
         let generation = self.store.source_generation(agent).await?;
@@ -61,10 +62,13 @@ impl AgentObservationService {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let page = Arc::new(page);
         if let Some(key) = key {
-            if bytes <= MAX_PAGE_BYTES
-                && page.len() <= 201
-                && authority.current()
-                && self.store.ready()
+            let entries = page.len();
+            let checked = observation_page_admission(bytes, MAX_PAGE_BYTES, entries, None, None);
+            let live = (checked == SourcePageAdmission::InspectLease).then(|| authority.current());
+            let checked = observation_page_admission(bytes, MAX_PAGE_BYTES, entries, live, None);
+            let ready = (checked == SourcePageAdmission::InspectStore).then(|| self.store.ready());
+            if observation_page_admission(bytes, MAX_PAGE_BYTES, entries, live, ready)
+                == SourcePageAdmission::Insert
             {
                 self.cache.lock().unwrap().insert(key, page.clone(), bytes);
             }

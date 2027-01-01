@@ -31,3 +31,24 @@ fn observation_slot_applies_both_caps_and_preserves_the_successor() {
     assert_eq!(observation_subscription_slot(1023, Some((false, 256)), 9), Refused);
     assert_eq!(observation_subscription_slot(0, Some((true, 1)), u64::MAX), Refused);
 }
+
+#[test]
+fn observation_notice_errors_end_subscriptions_before_custody_checks() {
+    use SubscriptionCurrent::{Current, Ended, InspectCustody};
+    assert_eq!(observation_subscription_current(true, None), Ended);
+    assert_eq!(observation_subscription_current(false, None), InspectCustody);
+    assert_eq!(observation_subscription_current(false, Some(false)), Current);
+    assert_eq!(observation_subscription_current(false, Some(true)), Ended);
+    assert_eq!(observation_subscription_current(true, Some(false)), Ended);
+}
+
+#[test]
+fn observation_custody_checks_lease_then_store_then_unavailable_notice() {
+    use SubscriptionCustody::{Held, InspectNotice, InspectStore, Lost};
+    assert_eq!(observation_subscription_custody(false, None, None), Lost);
+    assert_eq!(observation_subscription_custody(true, None, None), InspectStore);
+    assert_eq!(observation_subscription_custody(true, Some(false), None), Lost);
+    assert_eq!(observation_subscription_custody(true, Some(true), None), InspectNotice);
+    assert_eq!(observation_subscription_custody(true, Some(true), Some(true)), Lost);
+    assert_eq!(observation_subscription_custody(true, Some(true), Some(false)), Held);
+}
