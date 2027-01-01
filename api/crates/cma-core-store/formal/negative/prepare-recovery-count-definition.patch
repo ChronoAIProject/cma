@@ -1,7 +1,7 @@
 --- a/src/workspace_prepare_recovery/rules_spec.rs
 +++ b/src/workspace_prepare_recovery/rules_spec.rs
 @@ -37,3 +37,3 @@
- pub open spec fn recovery_count_rule(removed_at: StoredField, counted: bool) -> bool {
+ pub open spec fn prepare_recovery_count_rule(removed_at: StoredField, counted: bool) -> bool {
 -    !counted <==> removed_at is Missing || removed_at is Null
 +    !counted ==> removed_at is Missing || removed_at is Null
  }

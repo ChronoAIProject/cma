@@ -41,8 +41,8 @@ use rules::{
     PrefixLimits, PrefixOutcome, ProofResult, ProofStart, ScanNote, StoredPrefix, TailRow,
 };
 
-// formal: blocked — Name the result of a prefix check. | MongoDB driver error and Layer 2 store error | Decided by rules::audits_corruption, rules::quarantines and rules::disclosure from this view. | agent_log_legacy_proof::a_prefix_check_has_four_results
 #[doc(hidden)]
+// formal: blocked — Name the result of a prefix check. | MongoDB driver error and Layer 2 store error | Decided by rules::audits_corruption, rules::quarantines and rules::disclosure from this view. | agent_log_legacy_proof::a_prefix_check_has_four_results
 pub fn proof_result<T>(result: &Result<Option<T>, TransactionLogError>) -> ProofResult {
     match result {
         Ok(Some(_)) => ProofResult::Proved,
@@ -199,8 +199,8 @@ async fn read_only_summary_and_tail<A: Sync, P: ReadPort>(
     }
 }
 
-// formal: core — Decode the stored tail and bind its Agent, sequence and raw digest to the proof. | BSON and SHA-256 | Hash the original bytes with the caller's head digest. | agent_log_storage::legacy_proof::rules::tail_proved
 #[doc(hidden)]
+// formal: core — Decode the stored tail and bind its Agent, sequence and raw digest to the proof. | BSON and SHA-256 | Hash the original bytes with the caller's head digest. | agent_log_storage::legacy_proof::rules::tail_proved
 pub fn authenticated_tail(
     agent: &Agent,
     integrity: &LogIntegrity,

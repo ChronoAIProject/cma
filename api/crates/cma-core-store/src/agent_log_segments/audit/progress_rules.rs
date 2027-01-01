@@ -180,7 +180,7 @@ pub struct StoredCheckpoint {
 #[cfg_attr(verus_keep_ghost, verus_spec(within => ensures
     within == audit_checkpoint_within(checkpoint, captured),
 ))]
-fn checkpoint_within(checkpoint: StoredCheckpoint, captured: &CapturedLog<'_>) -> bool {
+pub fn checkpoint_within(checkpoint: StoredCheckpoint, captured: &CapturedLog<'_>) -> bool {
     checkpoint.next_ordinal >= 0
         && match captured.ordinal.checked_add(1) {
             Some(end) => checkpoint.next_ordinal <= end,
@@ -230,7 +230,7 @@ pub fn progress_admitted(
 #[cfg_attr(verus_keep_ghost, verus_spec(bounded => ensures
     bounded == audit_generation_bounded(generation),
 ))]
-fn generation_bounded(generation: &str) -> bool {
+pub fn generation_bounded(generation: &str) -> bool {
     let bytes = generation.as_bytes().len();
     bytes != 0 && bytes <= GENERATION_BYTES
 }

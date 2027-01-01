@@ -104,8 +104,8 @@ fn require_turn_coordinates(
     Ok(())
 }
 
-// formal: blocked — Name the stored ordinal by its BSON type. | BSON value type | Decided by stored_turn_read and row_membership from this view. | agent_log_bson_views::a_stored_ordinal_keeps_its_type_and_value
 #[doc(hidden)]
+// formal: blocked — Name the stored ordinal by its BSON type. | BSON value type | Decided by stored_turn_read and row_membership from this view. | agent_log_bson_views::a_stored_ordinal_keeps_its_type_and_value
 pub fn stored_ordinal(stored: Option<&Bson>) -> turn::StoredOrdinal {
     match stored {
         None => turn::StoredOrdinal::Missing,

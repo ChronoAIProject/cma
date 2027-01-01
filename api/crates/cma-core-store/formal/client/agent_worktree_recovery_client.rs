@@ -80,7 +80,7 @@ verus! {
             other@ != read@(LockTerm::Id), other@ != read@(LockTerm::Version), other@ != read@(LockTerm::Revision),
     {
         let terms = parent_lock_terms();
-        assert(five_selected(terms, exact(read@, kept@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Id, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Version, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Revision, other@), read@) && !five_selected(terms, marked(read@, kept@, "channel_reuse_cleanup_execution"@), read@) && !five_selected(terms, marked(read@, kept@, "owned_workspace_cleanup_admission_v1"@), read@)); // checks recovery_parent_rule as worktree-recovery-parent with agent_worktree_recovery_client::a_cleaned_parent_is_not_fenced in agent_worktree_recovery::each_row_is_selected_as_it_was_read
+        assert(five_selected(terms, exact(read@, kept@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Id, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Version, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Revision, other@), read@) && !five_selected(terms, marked(read@, kept@, "channel_reuse_cleanup_execution"@), read@) && !five_selected(terms, marked(read@, kept@, "owned_workspace_cleanup_admission_v1"@), read@)); // checks worktree_recovery_parent_rule as worktree-recovery-parent with agent_worktree_recovery_client::a_cleaned_parent_is_not_fenced in agent_worktree_recovery::each_row_is_selected_as_it_was_read
     }
 
     pub fn the_worktree_of_another_agent_stays(read: Ghost<spec_fn(LockTerm) -> int>, other: Ghost<int>, kept: &str)

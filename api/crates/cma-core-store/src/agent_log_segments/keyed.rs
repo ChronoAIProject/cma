@@ -21,8 +21,8 @@ fn driver(_: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable("keyed Agent log publication storage is unavailable".into())
 }
 
-// formal: blocked — Keep a domain refusal and hide the details of a driver error. | MongoDB driver error | The driver's text is not disclosed. | agent_log_keyed_append::a_keyed_append_keeps_every_domain_refusal
 #[doc(hidden)]
+// formal: blocked — Keep a domain refusal and hide the details of a driver error. | MongoDB driver error | The driver's text is not disclosed. | agent_log_keyed_append::a_keyed_append_keeps_every_domain_refusal
 pub fn domain(error: TransactionLogError) -> SandboxStoreError {
     match error {
         TransactionLogError::Domain(error) => error,

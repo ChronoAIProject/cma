@@ -18,7 +18,7 @@ pub open spec fn inventory_policy_rule(
     &&& (policies <= 1 && first == Some(PolicyOwner::Organization) ==> refusal == Some(PolicyRefusal::Organization))
 }
 
-pub open spec fn archive_identity_rule(
+pub open spec fn owner_archive_identity_rule(
     completed: ArchiveIdentity<'_>, downloaded: ArchiveIdentity<'_>, matches: bool,
 ) -> bool {
     matches <==> (downloaded.object_reference@, downloaded.sha256@) == (completed.object_reference@, completed.sha256@)

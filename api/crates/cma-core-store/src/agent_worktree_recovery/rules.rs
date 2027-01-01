@@ -134,7 +134,7 @@ pub fn lock_path(term: LockTerm) -> &'static str {
 }
 
 // Rule — Sandbox and Workspace are fenced as they were read, and never while one of the two cleanups holds them.
-#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures recovery_parent_rule(terms)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures worktree_recovery_parent_rule(terms)))]
 pub fn parent_lock_terms() -> [LockTerm; 5] {
     [
         LockTerm::Id,

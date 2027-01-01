@@ -54,7 +54,7 @@ pub open spec fn checkpoint_work_rule<'a, C, A, E: Fn(&'a C, &'a A) -> bool>(wor
     }
 }
 
-pub open spec fn checkpoint_write_rule(mutation: bool, writes_after: bool, write: CheckpointWrite) -> bool {
+pub open spec fn log_checkpoint_write_rule(mutation: bool, writes_after: bool, write: CheckpointWrite) -> bool {
     &&& (write is OnReadRow <==> !mutation)
     &&& (write is AfterPublication <==> mutation && writes_after)
 }

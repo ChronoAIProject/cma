@@ -125,8 +125,8 @@ pub async fn output_source<A: Sync, P: ReadPort>(
     Ok((current, segmented))
 }
 
-// formal: blocked — Tell a full read from every other refusal. | Layer 2 store error | Decided by rules::preview_end and rules::shorter_point_window from this view. | agent_log_segment_reads::only_a_full_read_is_a_capacity_refusal
 #[doc(hidden)]
+// formal: blocked — Tell a full read from every other refusal. | Layer 2 store error | Decided by rules::preview_end and rules::shorter_point_window from this view. | agent_log_segment_reads::only_a_full_read_is_a_capacity_refusal
 pub fn is_capacity_refusal(error: &SandboxStoreError) -> bool {
     matches!(error, SandboxStoreError::AgentLogCapacityExceeded)
 }
