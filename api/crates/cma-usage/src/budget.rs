@@ -19,6 +19,7 @@ include!("budget/ledger_exports_spec.rs");
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
 pub mod parent_certification;
+pub mod parent_view_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 pub(crate) mod stored_applied;
 #[allow(dead_code, reason = "used by reporting storage")]

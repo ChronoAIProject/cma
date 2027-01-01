@@ -4913,3 +4913,14 @@ items = [
     "measured_preview_rules::measured_preview_status",
     "measured_preview_rules::measured_preview_window",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "budget::parent_view_rules",
+    "budget::parent_view_rules::ParentKey",
+    "budget::parent_view_rules::ParentKey::agent",
+    "budget::parent_view_rules::ParentKey::turn",
+    "budget::parent_view_rules::stored_parent_view_is_valid",
+]

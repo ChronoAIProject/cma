@@ -971,3 +971,5 @@ mod budget_stop_source_rules;
 mod budget_cancellation_rules;
 mod budget_spend_ledger_rules;
 mod budget_request_rules;
+
+mod parent_view_rules_client;
