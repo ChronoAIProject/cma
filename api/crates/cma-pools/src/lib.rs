@@ -94,6 +94,8 @@ pub use pools_store::lease_ops::{
     PoolLeaseCasOutcome, PoolLeaseFilter, PoolLeaseReadFence, PoolLeaseReadback, PoolLeaseTarget,
     PoolLeaseUpdate,
 };
+pub use pools_store::lane_retarget::{retarget_native_lane_default, PoolLaneRetargetError};
+pub use pools_store::lane_retarget_policy::{plan_lane_retarget_update, LaneRetargetObservation, LaneRetargetUpdate};
 pub use pools_store::mutation_permits::{PoolMutationPermitError, MUTATION_PERMIT_FIELD};
 pub use pools_store::op_lease_bson::{
     decode_pool_op_lease, encode_pool_op_lease, encode_pool_preempt_lease_template,

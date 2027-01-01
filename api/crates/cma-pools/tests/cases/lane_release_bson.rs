@@ -225,3 +225,33 @@ fn native_lane_bootstrap_keeps_the_original_pins_and_order() {
         [(WarmPoolLane::Agent, None), (WarmPoolLane::Machine, None)],
     );
 }
+
+#[test]
+fn lane_retarget_keeps_the_exact_pool_size_and_time() {
+    use cma_pools::{plan_lane_retarget_update, LaneRetargetObservation, LaneRetargetUpdate};
+
+    assert_eq!(
+        plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected(None)),
+        Some(LaneRetargetUpdate {
+            pool_id: "pool-a",
+            replicas: 7,
+            now_ms: -4,
+        }),
+    );
+    assert_eq!(
+        plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected(Some(0))),
+        Some(LaneRetargetUpdate {
+            pool_id: "pool-b",
+            replicas: 0,
+            now_ms: 8,
+        }),
+    );
+    assert_eq!(
+        plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected(Some(3))),
+        None,
+    );
+    assert_eq!(
+        plan_lane_retarget_update("pool-a", 3, 1, LaneRetargetObservation::Missing),
+        None,
+    );
+}

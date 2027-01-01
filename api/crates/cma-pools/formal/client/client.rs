@@ -23,6 +23,7 @@ use cma_pools::{plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, Po
 use cma_pools::{mutation_permit_replicas, pending_mutation_permit, plan_mutation_permit_admission};
 use cma_pools::{pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label};
 use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, plan_lane_bootstrap, LaneActivationSelection};
+use cma_pools::{plan_lane_retarget_update, LaneRetargetObservation};
 use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_active};
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
 use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind};
@@ -2545,6 +2546,16 @@ pub fn check_lane_bootstrap_plan() {
     let blank = plan_lane_bootstrap(Some(" "), Some("machine"));
     let absent = plan_lane_bootstrap(None, None);
     assert(full@[0] == (WarmPoolLane::Agent, Some("agent")) && full@[1] == (WarmPoolLane::Machine, Some("machine")) && blank@[0].1 is None && blank@[1].1 == Some("machine") && absent@[0].1 is None && absent@[1].1 is None); // checks lane_bootstrap_plan_rule as lane-bootstrap-plan with check_lane_bootstrap_plan in lane_release_bson::native_lane_bootstrap_keeps_the_original_pins_and_order
+}
+
+pub fn check_lane_retarget_update() {
+    let open = plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected(None));
+    let zero = plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected(Some(0)));
+    let wrong_size = plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected(Some(3)));
+    let absent = plan_lane_retarget_update("pool-a", 3, 1, LaneRetargetObservation::Missing);
+    assert(open matches Some(write) && write.pool_id == "pool-a" && write.replicas == 7 && write.now_ms == -4); // checks lane_retarget_update_rule as lane-retarget-update with check_lane_retarget_update in lane_release_bson::lane_retarget_keeps_the_exact_pool_size_and_time
+    assert(zero matches Some(write) && write.pool_id == "pool-b" && write.replicas == 0 && write.now_ms == 8);
+    assert(wrong_size is None && absent is None);
 }
 
 pub fn check_first_image(image: &str, blank: &str)

@@ -1460,6 +1460,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Resize an active lane default in the caller's transaction."
+items = [
+    "retarget_native_lane_default", "plan_lane_retarget_update", "PoolLaneRetargetError",
+    "PoolLaneRetargetError::Mongo", "PoolLaneRetargetError::Mongo::0",
+    "PoolLaneRetargetError::Invalid", "PoolLaneRetargetError::Invalid::0",
+    "LaneRetargetObservation", "LaneRetargetObservation::Missing",
+    "LaneRetargetObservation::Selected", "LaneRetargetObservation::Selected::0",
+    "LaneRetargetUpdate", "LaneRetargetUpdate::pool_id", "LaneRetargetUpdate::replicas",
+    "LaneRetargetUpdate::now_ms",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and replace the operator's lane pointer under the caller's current transaction."
 items = [
     "publish_operator_lane", "read_operator_lane", "PoolOperatorLaneError",

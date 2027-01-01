@@ -811,3 +811,151 @@ async fn lane_bootstrap_preserves_the_stored_pointer_and_the_read_order() {
     assert_eq!(lanes.count_documents(doc! {}).await.unwrap(), 2);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn lane_retarget_writes_only_the_selected_active_default() {
+    use cma_pools::retarget_native_lane_default;
+
+    let (client, db) = replica_database(&["lane_releases", "targets"]).await;
+    let lanes = cma_kit_mongo::majority_collection::<Document>(&db, "lane_releases");
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "targets");
+    lanes
+        .insert_one(doc! {
+            "_id": "agent", "status": "active", "shard_id": 157_i64, "release_seq": 4_i64,
+            "active_default_pool_id": "pool-current", "active_operator_replicas": 0_i64,
+        })
+        .await
+        .unwrap();
+    let mut previous = doc! {
+        "_id": "pool-current", "status": "preparing", "target_replicas": 3_i64,
+        "revision": 11_i64, "updated_at_ms": 120_i64, "unrelated": "keep",
+    };
+    let stale = doc! {
+        "_id": "pool-stale", "status": "active", "target_replicas": 7_i64,
+        "revision": 31_i64, "updated_at_ms": 116_i64,
+    };
+    targets.insert_one(previous.clone()).await.unwrap();
+    targets.insert_one(stale.clone()).await.unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    assert!(!retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Agent,
+        "pool-current",
+        0,
+        170,
+    )
+    .await
+    .unwrap());
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        targets
+            .find_one(doc! {"_id": "pool-current"})
+            .await
+            .unwrap(),
+        Some(previous.clone())
+    );
+
+    targets
+        .update_one(
+            doc! {"_id": "pool-current"},
+            doc! {"$set": {"status": "active"}},
+        )
+        .await
+        .unwrap();
+    previous.insert("status", "active");
+    session.start_transaction().await.unwrap();
+    assert!(!retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Machine,
+        "pool-current",
+        0,
+        170,
+    )
+    .await
+    .unwrap());
+    assert!(!retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Agent,
+        "pool-stale",
+        0,
+        170,
+    )
+    .await
+    .unwrap());
+    assert!(!retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Agent,
+        "pool-current",
+        1,
+        170,
+    )
+    .await
+    .unwrap());
+    assert!(retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Agent,
+        "pool-current",
+        0,
+        170,
+    )
+    .await
+    .unwrap());
+    let mut expected = previous.clone();
+    expected.insert("target_replicas", 0_i64);
+    expected.insert("revision", 12_i64);
+    expected.insert("updated_at_ms", 170_i64);
+    assert_eq!(
+        targets
+            .find_one(doc! {"_id": "pool-current"})
+            .session(&mut session)
+            .await
+            .unwrap(),
+        Some(expected.clone()),
+    );
+    session.abort_transaction().await.unwrap();
+    assert_eq!(
+        targets
+            .find_one(doc! {"_id": "pool-current"})
+            .await
+            .unwrap(),
+        Some(previous)
+    );
+
+    session.start_transaction().await.unwrap();
+    assert!(retarget_native_lane_default(
+        &lanes,
+        &targets,
+        &mut session,
+        WarmPoolLane::Agent,
+        "pool-current",
+        0,
+        170,
+    )
+    .await
+    .unwrap());
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        targets
+            .find_one(doc! {"_id": "pool-current"})
+            .await
+            .unwrap(),
+        Some(expected)
+    );
+    assert_eq!(
+        targets.find_one(doc! {"_id": "pool-stale"}).await.unwrap(),
+        Some(stale)
+    );
+    db.drop().await.unwrap();
+}

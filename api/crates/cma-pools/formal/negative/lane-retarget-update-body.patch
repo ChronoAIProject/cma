@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_retarget_policy.rs
++++ b/src/pools_store/lane_retarget_policy.rs
+@@ -46,3 +46,3 @@
+         replicas,
+-        now_ms,
++        now_ms: 0,
+     })

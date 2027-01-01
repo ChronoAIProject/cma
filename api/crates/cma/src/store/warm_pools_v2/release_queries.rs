@@ -6,7 +6,7 @@ use cma_pools::reconcile_pool_policy::{
 };
 use cma_pools::{
     claim_cleanup_policy::pool_write_matched,
-    lane_default::{retarget_keeps_operator, retarget_request_valid},
+    lane_default::retarget_request_valid,
     writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
     WritablePoolShape,
 };
@@ -212,7 +212,7 @@ impl MongoWarmPoolV2Store {
     }
 
     /// Update an active lane default pool's `target_replicas` in place.
-    // formal: blocked — Set the size of the active default pool in one transaction. | mongodb::ClientSession | cma_pools::lane_default::retarget_request_valid and retarget_keeps_operator decide. The filter names the lane, its default pool and the active status. | store::warm_pools_v2::tests::release_admin_txn_tests::the_size_of_an_operator_stays_when_the_default_is_retargeted
+    // formal: blocked — Set the size of the active default pool in one transaction. | mongodb::ClientSession | retarget_request_valid preserves the early refusal and retarget_native_lane_default carries the original lane and target collections through the snapshot. | store::warm_pools_v2::tests::release_admin_txn_tests::the_size_of_an_operator_stays_when_the_default_is_retargeted
     pub(super) async fn tx_retarget_lane_default_impl(
         &self,
         lane: WarmPoolLane,
@@ -225,39 +225,14 @@ impl MongoWarmPoolV2Store {
         }
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                let Some(raw_lane) = self
-                    .lane_releases
-                    .find_one(doc! {
-                        "_id": lane.as_str(),
-                        "active_default_pool_id": pool_id,
-                    })
-                    .session(&mut *tx)
-                    .await?
-                else {
-                    return Ok(false);
-                };
-                let release = decode_lane_release(&raw_lane)?.release;
-                if !retarget_keeps_operator(release.active_operator_replicas, target_replicas) {
-                    return Ok(false);
-                }
-                let updated = self
-                    .targets
-                    .update_one(
-                        doc! {
-                            "_id": pool_id,
-                            "status": WarmPoolStatus::Active.as_str(),
-                        },
-                        doc! {
-                            "$set": {
-                                "target_replicas": i64::from(target_replicas),
-                                "updated_at_ms": now_ms,
-                            },
-                            "$inc": { "revision": 1_i64 },
-                        },
-                    )
-                    .session(&mut *tx)
-                    .await?;
-                Ok(pool_write_matched(updated.matched_count))
+                cma_pools::retarget_native_lane_default(
+                    &self.lane_releases, &self.targets, tx, lane, pool_id, target_replicas, now_ms,
+                )
+                .await
+                .map_err(|error| match error {
+                    cma_pools::PoolLaneRetargetError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                    cma_pools::PoolLaneRetargetError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+                })
             })
         })
         .await

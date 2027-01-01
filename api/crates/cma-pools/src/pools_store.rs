@@ -14,6 +14,8 @@ pub(crate) mod lane_bootstrap;
 pub(crate) mod lane_bootstrap_policy;
 pub(crate) mod lane_release_bson;
 pub(crate) mod lane_release_bson_policy;
+pub(crate) mod lane_retarget;
+pub(crate) mod lane_retarget_policy;
 pub(crate) mod lease_ops;
 pub(crate) mod mutation_permit_policy;
 pub(crate) mod mutation_permits;

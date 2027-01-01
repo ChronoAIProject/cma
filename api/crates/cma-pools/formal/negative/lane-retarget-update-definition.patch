@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_retarget_policy_spec.rs
++++ b/src/pools_store/lane_retarget_policy_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (updated matches Some(write) ==> write.pool_id == pool_id
+-        && write.replicas == replicas && write.now_ms == now_ms)
++        && write.replicas == replicas)
+ }
