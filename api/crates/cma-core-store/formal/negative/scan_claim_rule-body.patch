@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -515,3 +515,3 @@
+@@ -524,3 +524,3 @@
      match stored {
 -        Some(stored) if stored == token => ScanClaim::Held,
 +        Some(_) => ScanClaim::Held,

@@ -4,10 +4,10 @@ use cma_core_store::stale_turns::{
     positive,
     progress::{fields, TurnReading},
     rules::{
-        check_rest, history_page, history_settles, lane_page, lane_status, last_page, open_after,
-        other_lane, owned_after, owned_page, owned_step, owned_wraps, same_turn, scan_claim,
-        scan_lease, scan_move, stored_lane, work_after, Lane, OpenWork, OwnedStep, OwnedWraps,
-        ProgressHold, ProgressState, RowChange, ScanClaim, TurnKey,
+        check_rest, history_page, history_settles, holding_work, lane_page, lane_status, last_page,
+        open_after, other_lane, owned_after, owned_page, owned_step, owned_wraps, same_turn,
+        scan_claim, scan_lease, scan_move, stored_lane, work_after, Lane, OpenWork, OwnedStep,
+        OwnedWraps, ProgressHold, ProgressState, RowChange, ScanClaim, TurnKey,
     },
     scan::{OwnedPosition, Page, Position, ScanStore},
     ScanError,
@@ -53,7 +53,7 @@ fn read(rows: &[Document]) -> Result<TurnReading, ScanError> {
 fn quiet(rows: &[Document], head: u64) -> Result<u64, &'static str> {
     read(rows)
         .unwrap()
-        .finish(head, seconds_from_rfc3339(NOW).unwrap())
+        .finish(head, seconds_from_rfc3339(NOW).unwrap(), false)
 }
 
 #[test]
@@ -203,6 +203,33 @@ fn only_a_later_answer_closes_an_approval() {
 }
 
 #[test]
+fn a_requested_stop_ends_the_wait_for_a_tool() {
+    let tool = doc! {
+        "seq": 3_i64, "at": START, "kind": "tool_call_started", "call": "a", "status": "pending",
+    };
+    let now = seconds_from_rfc3339(NOW).unwrap();
+    let running = read(&[started(), tool.clone()]).unwrap();
+    assert_eq!(running.finish(3, now, false), Err("tool_active"));
+    assert_eq!(running.finish(3, now, true), Ok(960));
+    // The Stop changes nothing for a row that is missing, an approval or an end.
+    assert_eq!(running.finish(4, now, true), Err("history_unavailable"));
+    for (kind, hold) in [
+        ("approval_requested", "approval_pending"),
+        ("conversation_gap", "output_gap"),
+    ] {
+        let row = doc! {"seq": 4_i64, "at": START, "kind": kind, "approval": "one"};
+        let held = read(&[started(), tool.clone(), row]).unwrap();
+        assert_eq!(held.finish(4, now, true), Err(hold), "{kind}");
+    }
+    let open = OpenWork {
+        tools: 2,
+        approvals: 3,
+    };
+    assert_eq!(holding_work(open, false), open);
+    assert_eq!(holding_work(open, true), OpenWork { tools: 0, ..open });
+}
+
+#[test]
 fn a_turn_is_quiet_only_after_its_whole_history() {
     let tool = |seq: i64, status: &str| {
         doc! {"seq": seq, "at": START, "kind": "tool_call_updated", "call": "a", "status": status}
@@ -239,7 +266,7 @@ fn a_turn_is_quiet_only_after_its_whole_history() {
         Err("canonical_result")
     );
     let ahead = read(&[started()]).unwrap();
-    assert_eq!(ahead.finish(2, 0), Err("clock_mismatch"));
+    assert_eq!(ahead.finish(2, 0, false), Err("clock_mismatch"));
 }
 
 /// The turn ends only on its own rows, all of them read, and not while an approval is open.
@@ -329,13 +356,13 @@ fn a_page_goes_on_after_the_last_row_that_was_read() {
     for (number, row) in rows.iter().enumerate() {
         let page = reading.next_page(Some(2), 299).unwrap();
         assert_eq!((page.first, page.last), (number as i64 + 3, 299));
-        assert_eq!(reading.finish(299, now), Err("history_unavailable"));
+        assert_eq!(reading.finish(299, now, false), Err("history_unavailable"));
         reading.observe(row).unwrap();
         // The same row never counts twice.
         assert!(matches!(reading.observe(row), Err(ScanError::Invalid)));
     }
     assert_eq!(reading.next_page(Some(2), 299), None);
-    assert_eq!(reading.finish(299, now), Ok(120));
+    assert_eq!(reading.finish(299, now, false), Ok(120));
     assert!(reading.settles(TURN, 299));
 }
 

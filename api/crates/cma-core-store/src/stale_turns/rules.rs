@@ -374,6 +374,15 @@ pub fn progress_quiet(
     Ok(now - state.latest_at)
 }
 
+// Rule — A running tool holds a turn only until its owner asks for a Stop. An open approval holds it in every case.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures holding_work_rule(open, stop_requested, holds)))]
+pub fn holding_work(open: OpenWork, stop_requested: bool) -> OpenWork {
+    OpenWork {
+        tools: if stop_requested { 0 } else { open.tools },
+        approvals: open.approvals,
+    }
+}
+
 // Rule — Rows belong to a turn only when the Agent, the command and the number of the turn are the same.
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_turn_rule(read, asked, same)))]
 pub fn same_turn(read: TurnKey<'_>, asked: TurnKey<'_>) -> bool {

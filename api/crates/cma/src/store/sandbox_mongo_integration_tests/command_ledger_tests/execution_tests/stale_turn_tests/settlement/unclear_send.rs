@@ -423,7 +423,11 @@ async fn ends_on_proof(automatic_stops: bool) {
     case.finish().await;
 }
 
-async fn reserve_stop(case: &Owned, message: &AdmittedAgentCommand, turn: u64) -> AgentCommandId {
+pub(super) async fn reserve_stop(
+    case: &Owned,
+    message: &AdmittedAgentCommand,
+    turn: u64,
+) -> AgentCommandId {
     let current = case.agent().await;
     let mut command = live_request(&current, &case.parent, "unclear-stop");
     command.envelope.command = AgentCommand::Interrupt;

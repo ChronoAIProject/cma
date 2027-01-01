@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -290,3 +290,3 @@
+@@ -295,3 +295,3 @@
      match step {
 -        OwnedStep::Restart => eof && examined == rows,
 +        OwnedStep::Restart => true,

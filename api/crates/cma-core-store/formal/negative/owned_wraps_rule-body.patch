@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -625,3 +625,3 @@
+@@ -634,3 +634,3 @@
      let waiting_action = waiting_action || (restarted && matches!(lane, Lane::WaitingAction));
 -    let complete = in_progress && waiting_action;
 +    let complete = in_progress || waiting_action;

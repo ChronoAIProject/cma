@@ -1,9 +1,10 @@
 //! A silent turn ends whatever its log, its answer or its Sandbox holds.
-use super::unclear_send::{counted_writes, History, Owned};
+use super::unclear_send::{counted_writes, reserve_stop, History, Owned};
 use super::*;
 use crate::sandbox::UnclearSendCheck;
 use layer2_core::sandbox::{
-    agent_io::AdmittedAgentCommand, AgentLogEntry, MAX_DURABLE_AGENT_MESSAGE_BYTES,
+    agent_io::AdmittedAgentCommand, AgentLogEntry, AgentOperationKind,
+    MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
 use layer3_adapter::{ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields};
 use std::time::Instant;
@@ -52,20 +53,33 @@ impl Silent {
     async fn call_tools(&mut self, calls: usize) {
         for call in 0..calls {
             let id = format!("call-{call}");
-            self.report(SessionUpdate::ToolCall(ToolCall::new(
-                id.clone(),
-                "Read file",
-            )))
-            .await;
-            for status in [ToolCallStatus::InProgress, ToolCallStatus::Completed] {
-                let fields = ToolCallUpdateFields::new().status(status);
-                self.report(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-                    id.clone(),
-                    fields,
-                )))
-                .await;
-            }
+            self.start_tool(&id).await;
+            self.update_tool(&id, ToolCallStatus::Completed).await;
         }
+    }
+
+    async fn start_tool(&mut self, id: &str) {
+        let call = ToolCall::new(id.to_owned(), "Read file");
+        self.report(SessionUpdate::ToolCall(call)).await;
+        self.update_tool(id, ToolCallStatus::InProgress).await;
+    }
+
+    async fn update_tool(&mut self, id: &str, status: ToolCallStatus) {
+        let fields = ToolCallUpdateFields::new().status(status);
+        let update = ToolCallUpdate::new(id.to_owned(), fields);
+        self.report(SessionUpdate::ToolCallUpdate(update)).await;
+    }
+
+    /// The owner asks for a Stop, and the runtime has received it.
+    async fn stop(&self) -> AdmittedAgentCommand {
+        let id = reserve_stop(&self.case, &self.message, self.turn).await;
+        let worker = self.case.worker(&self.check);
+        self.case.run(&worker, &id).await;
+        assert_eq!(
+            self.case.delivery().await,
+            AgentOperationDelivery::WriteConfirmed
+        );
+        self.case.command(&id).await
     }
 
     /// The longest answer that an Agent may store.
@@ -215,32 +229,38 @@ async fn stale_turn_with_the_longest_unfinished_answer_ends() {
     longest_answer_ends(false).await;
 }
 
-/// A check that could not read the whole log keeps what it has. The next one
-/// goes on from there, so every check comes closer to the end.
-#[tokio::test]
-#[ignore = "requires the failpoint URI of a disposable MongoDB replica set"]
-async fn stale_turn_reading_goes_on_in_the_next_check() {
-    let application = format!("stale-turn-pages-{}", uuid::Uuid::new_v4().simple());
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let mut options = ClientOptions::parse(uri).await.unwrap();
-    options.app_name = Some(application.clone());
-    let client = Client::with_options(options).unwrap();
-    let name = format!("stale_turn_pages_{}", uuid::Uuid::new_v4().simple());
-    let case = Owned::prepare_in(client.clone(), name, History::Rows, vec![]).await;
-    let mut silent = Silent::begin(case).await;
-    silent.call_tools(90).await;
-    assert!(silent.rows().await > 2 * PAGE);
-    silent.end_in_the_runtime();
-    let before = silent.case.agent().await;
-    let admin = client.database("admin");
-    let log = format!("{}.agent_log", silent.case.database().name());
-    for pages in [1, 2] {
-        // The first page of this check is read, and the next one fails.
+/// Lets a check read only some pages of the log.
+struct PageLimit {
+    client: Client,
+    application: String,
+}
+
+impl PageLimit {
+    async fn prepare(name: &str) -> (Owned, Self) {
+        let run = uuid::Uuid::new_v4().simple();
+        let application = format!("{name}-{run}");
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+        let mut options = ClientOptions::parse(uri).await.unwrap();
+        options.app_name = Some(application.clone());
+        let client = Client::with_options(options).unwrap();
+        let database = application.replace('-', "_");
+        let case = Owned::prepare_in(client.clone(), database, History::Rows, vec![]).await;
+        let limit = Self {
+            client,
+            application,
+        };
+        (case, limit)
+    }
+
+    /// One check that reads this many pages. The next page fails.
+    async fn check(&self, silent: &mut Silent, pages: i32) {
+        let admin = self.client.database("admin");
+        let log = format!("{}.agent_log", silent.case.database().name());
         admin
             .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"skip": 1_i32},
+                "configureFailPoint": "failCommand", "mode": {"skip": pages},
                 "data": {"failCommands": ["find"], "namespace": &log,
-                "appName": &application, "errorCode": 50_i32}
+                "appName": &self.application, "errorCode": 50_i32}
             })
             .await
             .unwrap();
@@ -250,13 +270,122 @@ async fn stale_turn_reading_goes_on_in_the_next_check() {
             .await
             .unwrap();
         assert_eq!(silent.check.holds(), ["database_unavailable"]);
+        assert_eq!(silent.check.calls(), (0, 0));
+    }
+}
+
+/// A check that could not read the whole log keeps what it has. The next one
+/// goes on from there, so every check comes closer to the end.
+#[tokio::test]
+#[ignore = "requires the failpoint URI of a disposable MongoDB replica set"]
+async fn stale_turn_reading_goes_on_in_the_next_check() {
+    let (case, limit) = PageLimit::prepare("stale-turn-pages").await;
+    let mut silent = Silent::begin(case).await;
+    silent.call_tools(90).await;
+    assert!(silent.rows().await > 2 * PAGE);
+    silent.end_in_the_runtime();
+    let before = silent.case.agent().await;
+    for pages in [1, 2] {
+        limit.check(&mut silent, 1).await;
         let next = silent.turn + pages * PAGE;
         assert_eq!(silent.check.reads_on_from(), Some(next));
-        assert_eq!(silent.check.calls(), (0, 0));
         assert_eq!(silent.case.agent().await, before);
     }
     silent.check.check_at(after_the_quiet_time()).await;
     assert_eq!(silent.check.reads_on_from(), None);
     let last = before.conversation.last_seq;
     Box::pin(silent.ended("read in three checks", last)).await;
+}
+
+/// Another worker goes on with the turn. It has read nothing, so it starts at
+/// the first row and comes to the same end.
+#[tokio::test]
+#[ignore = "requires the failpoint URI of a disposable MongoDB replica set"]
+async fn stale_turn_reading_starts_again_in_another_worker() {
+    let (case, limit) = PageLimit::prepare("stale-turn-worker").await;
+    let mut silent = Silent::begin(case).await;
+    silent.call_tools(90).await;
+    let before = silent.case.agent().await;
+    let first_page = Some(silent.turn + PAGE);
+    for reads_on_from in [first_page, Some(silent.turn + 2 * PAGE)] {
+        limit.check(&mut silent, 1).await;
+        assert_eq!(silent.check.reads_on_from(), reads_on_from);
+    }
+    let (input, writes) = counted_writes(None);
+    silent.check = silent.case.check(input, true).await;
+    assert_eq!(silent.check.reads_on_from(), None);
+    limit.check(&mut silent, 1).await;
+    assert_eq!(silent.check.reads_on_from(), first_page);
+    assert_eq!(silent.case.agent().await, before);
+    silent.end_in_the_runtime();
+    silent.check.check_at(after_the_quiet_time()).await;
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    let last = before.conversation.last_seq;
+    Box::pin(silent.ended("another worker", last)).await;
+}
+
+/// The last update of a tool never arrives. Without a Stop the tool holds the
+/// turn. With one the proof of the runtime decides, and nothing else does.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_with_an_open_tool_ends_after_a_stop() {
+    let case = Owned::prepare_with("stale_turn_open_tool", History::Rows).await;
+    let mut silent = Silent::begin(case).await;
+    silent.start_tool("call-open").await;
+    silent.check.check_at(after_the_quiet_time()).await;
+    assert_eq!(silent.check.holds(), ["tool_active"]);
+    assert_eq!(silent.check.calls(), (0, 0));
+
+    // The runtime still works on the tool. It is asked, and the turn stays.
+    let stop = silent.stop().await;
+    for asked in [2, 4] {
+        let before = silent.case.agent().await;
+        silent.check.check_at(after_the_quiet_time()).await;
+        let mut holds = silent.check.holds();
+        holds.sort_unstable();
+        // The message waits for the Stop, and the Stop for the runtime.
+        assert_eq!(holds, ["agent_control_pending", "producer_stop_pending"]);
+        assert_eq!(silent.check.calls(), (0, asked));
+        assert_eq!(silent.case.agent().await, before);
+        // Its output is still stored while the Stop waits.
+        silent.start_tool(&format!("call-{asked}")).await;
+    }
+
+    silent.end_in_the_runtime();
+    let before = silent.case.agent().await.conversation.last_seq;
+    silent.check.check_at(after_the_quiet_time()).await;
+    let agent = silent.case.agent().await;
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert!(agent.conversation.active_turn.is_none());
+    let store = &silent.case.store;
+    let written = store.agent_log(&agent.id, before, 100).await.unwrap();
+    let [stopped, end, ready] = &written[..] else {
+        let kinds: Vec<_> = written.iter().map(|row| &row.kind).collect();
+        panic!("rows after the last output: {kinds:?}");
+    };
+    // First the Stop is observed, then the turn ends.
+    let observed = AgentLogKind::OperationDeliveryChanged {
+        operation_sequence: agent.conversation.operation.as_ref().unwrap().sequence,
+        operation: AgentOperationKind::Interrupt,
+        state: AgentOperationDelivery::ExecutionObserved,
+    };
+    assert_eq!(stopped.kind, observed);
+    assert_ready(ready);
+    assert!(
+        matches!(&end.kind, AgentLogKind::TurnInterrupted { turn_sequence } if *turn_sequence == silent.turn),
+        "{:?}",
+        end.kind
+    );
+    for (command, status) in [
+        (&silent.message, AgentResponseStatus::Cancelled),
+        (&stop, AgentResponseStatus::Completed),
+    ] {
+        let id = &command.receipt.envelope.command_id;
+        store.reconcile_command(id).await.unwrap();
+        assert_eq!(silent.case.command(id).await.status, status);
+    }
+    // A later check finds nothing left.
+    silent.check.check_at(after_the_quiet_time()).await;
+    assert_eq!(silent.case.agent().await, agent);
+    silent.case.finish().await;
 }

@@ -556,6 +556,18 @@ fn sweeps_take_turns(turns: usize, Ghost(visits): Ghost<Seq<Seq<Visit>>>, Ghost(
     assert(second == 1 && again == 0 && exists|r: int| 0 <= r < turns && #[trigger] gives_visit(start, turns as int, visits, behind, r, turn)); // checks left_behind_rule with stale_turn_client::sweeps_take_turns in stale_turn_visits::the_next_sweep_starts_with_the_first_turn_that_had_no_whole_visit
 }
 
+/// With a Stop a running tool no longer holds the turn, and an approval still does.
+fn stopped_work(turn: u64, tools: usize, approvals: usize)
+    requires 1 < turn < u64::MAX, tools > 0,
+{
+    let read = ProgressState { turn, next: (turn + 1) as u64, latest_at: 10, hold: None };
+    let open = OpenWork { tools, approvals: 0 };
+    let running = progress_quiet(read, turn, holding_work(open, false), 25);
+    let stopped = progress_quiet(read, turn, holding_work(open, true), 25);
+    let asked = holding_work(OpenWork { tools, approvals }, true);
+    assert(running == Err::<u64, ProgressHold>(ProgressHold::ToolActive) && stopped == Ok::<u64, ProgressHold>(15) && asked.approvals == approvals); // checks holding_work_rule with stale_turn_client::stopped_work in stale_turns::a_requested_stop_ends_the_wait_for_a_tool
+}
+
 fn same_turns(agent: &str, command: &str, other: &str, turn: u64)
     requires other@ != agent@, other@ != command@, turn < u64::MAX,
 {

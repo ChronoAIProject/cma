@@ -183,6 +183,11 @@ pub open spec fn progress_quiet_rule(
     }
 }
 
+pub open spec fn holding_work_rule(open: OpenWork, stop_requested: bool, holds: OpenWork) -> bool {
+    &&& holds.tools == if stop_requested { 0 } else { open.tools }
+    &&& holds.approvals == open.approvals
+}
+
 pub open spec fn same_turn_rule(read: TurnKey<'_>, asked: TurnKey<'_>, same: bool) -> bool {
     same <==> read.agent@ == asked.agent@ && read.command@ == asked.command@ && read.turn == asked.turn
 }

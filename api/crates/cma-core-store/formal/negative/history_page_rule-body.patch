@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -410,3 +410,3 @@
+@@ -419,3 +419,3 @@
      match before {
 -        Some(before) if before == first => None,
 +        Some(before) if before > first => None,

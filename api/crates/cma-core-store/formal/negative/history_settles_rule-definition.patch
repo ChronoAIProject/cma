@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -199,3 +199,3 @@
+@@ -204,3 +204,3 @@
  ) -> bool {
 -    settles <==> same_turn_rule(read, asked, true) && history_is_complete(state, open, asked.turn, head)
 +    settles ==> same_turn_rule(read, asked, true) && history_is_complete(state, open, asked.turn, head)

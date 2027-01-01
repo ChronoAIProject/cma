@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -279,3 +279,3 @@
+@@ -284,3 +284,3 @@
  pub open spec fn last_page_rule(rows: usize, last: bool) -> bool {
 -    last == (rows < 128)
 +    rows < 128 ==> last

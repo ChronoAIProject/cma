@@ -433,6 +433,7 @@ items = [
     "stale_turns::rules::check_rest",
     "stale_turns::rules::history_page",
     "stale_turns::rules::history_settles",
+    "stale_turns::rules::holding_work",
     "stale_turns::rules::lane_page",
     "stale_turns::rules::lane_status",
     "stale_turns::rules::last_page",

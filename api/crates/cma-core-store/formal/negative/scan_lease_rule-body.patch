@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -497,3 +497,3 @@
+@@ -506,3 +506,3 @@
          take: "$lte",
 -        keep: "$gt",
 +        keep: "$gte",

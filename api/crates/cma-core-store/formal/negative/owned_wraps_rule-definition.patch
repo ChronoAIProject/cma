@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -301,3 +301,2 @@
+@@ -306,3 +306,2 @@
      let second = waiting_action || (step is Restart && lane is WaitingAction);
 -    &&& result.complete == (first && second)
      &&& result.in_progress == (first && !second)

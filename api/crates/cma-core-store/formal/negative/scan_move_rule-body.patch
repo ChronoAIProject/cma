@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -533,3 +533,3 @@
+@@ -542,3 +542,3 @@
              after: None,
 -            wrapped: matches!(lane, Lane::WaitingAction),
 +            wrapped: matches!(lane, Lane::InProgress),

@@ -6,9 +6,9 @@ use mongodb::bson::{doc, Document, RawDocumentBuf};
 use super::{
     positive,
     rules::{
-        check_rest, history_page, history_settles, progress_hold_name, progress_quiet,
-        progress_start, progress_step, progress_text, same_turn, work_after, HistoryPage, OpenWork,
-        ProgressRow, ProgressState, ProgressText, TurnKey,
+        check_rest, history_page, history_settles, holding_work, progress_hold_name,
+        progress_quiet, progress_start, progress_step, progress_text, same_turn, work_after,
+        HistoryPage, OpenWork, ProgressRow, ProgressState, ProgressText, TurnKey,
     },
     ScanError,
 };
@@ -141,9 +141,10 @@ impl TurnReading {
         Ok(())
     }
 
-    // formal: core — Return the quiet time of a completely read turn, or the public name of what holds it. | standard list | Pass the number of running tools and open approvals. Also decided by stale_turns::rules::progress_hold_name. | stale_turns::rules::progress_quiet
-    pub fn finish(&self, head: u64, now: u64) -> Result<u64, &'static str> {
-        progress_quiet(self.state, head, self.open(), now).map_err(progress_hold_name)
+    // formal: core — Return the quiet time of a completely read turn, or the public name of what holds it. | standard list | Pass the number of running tools and open approvals. Also decided by stale_turns::rules::holding_work, stale_turns::rules::progress_hold_name. | stale_turns::rules::progress_quiet
+    pub fn finish(&self, head: u64, now: u64, stop_requested: bool) -> Result<u64, &'static str> {
+        let holds = holding_work(self.open(), stop_requested);
+        progress_quiet(self.state, head, holds, now).map_err(progress_hold_name)
     }
 }
 
@@ -177,12 +178,12 @@ mod tests {
         progress
             .observe(&doc! {"seq": 3, "at": LATER, "kind": "usage_updated"})
             .unwrap();
-        assert_eq!(progress.finish(3, now), Ok(960));
+        assert_eq!(progress.finish(3, now, false), Ok(960));
         let mut progress = self::progress();
         progress
             .observe(&doc! {"seq": 3, "at": LATER, "kind": "agent_message"})
             .unwrap();
-        assert_eq!(progress.finish(3, now), Ok(120));
+        assert_eq!(progress.finish(3, now, false), Ok(120));
     }
 
     #[test]
@@ -194,7 +195,9 @@ mod tests {
         };
         let mut waiting = progress();
         waiting.observe(&started).unwrap();
-        assert_eq!(waiting.finish(3, now), Err("tool_active"));
+        assert_eq!(waiting.finish(3, now, false), Err("tool_active"));
+        // The owner has asked for a Stop, so the proof of the runtime decides.
+        assert_eq!(waiting.finish(3, now, true), Ok(960));
         let mut completed = progress();
         completed.observe(&started).unwrap();
         completed
@@ -202,12 +205,12 @@ mod tests {
                 "seq": 4, "at": LATER, "kind": "turn_failed", "turn": 2,
             })
             .unwrap();
-        assert_eq!(completed.finish(4, now), Err("canonical_result"));
+        assert_eq!(completed.finish(4, now, true), Err("canonical_result"));
     }
 
     #[test]
     fn stale_turn_progress_holds_incomplete_history() {
         let now = seconds_from_rfc3339(NOW).unwrap();
-        assert_eq!(progress().finish(3, now), Err("history_unavailable"));
+        assert_eq!(progress().finish(3, now, true), Err("history_unavailable"));
     }
 }

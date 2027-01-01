@@ -381,7 +381,8 @@ impl<Target> EvidenceStore<'_, Target> {
             }
             page = reading.next_page(Some(rows.first), head);
         }
-        let age = match reading.finish(head, clock_seconds(now)) {
+        let stop_requested = candidate.interrupt.is_some();
+        let age = match reading.finish(head, clock_seconds(now), stop_requested) {
             Ok(age) => age,
             Err(reason) => return Ok(Observation::Hold(reason)),
         };
@@ -391,7 +392,7 @@ impl<Target> EvidenceStore<'_, Target> {
             .map(|operation| open_send(operation.state.send_state()));
         let quiet = quiet_turn(
             age,
-            candidate.interrupt.is_some(),
+            stop_requested,
             read_existing_seal,
             awaiting_input,
             operation,

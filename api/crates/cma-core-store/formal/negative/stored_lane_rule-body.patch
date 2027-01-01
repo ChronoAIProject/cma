@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -476,3 +476,3 @@
+@@ -485,3 +485,3 @@
      } else if name == "waiting_action" {
 -        Some(Lane::WaitingAction)
 +        Some(Lane::InProgress)

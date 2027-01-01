@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -379,3 +379,3 @@
+@@ -388,3 +388,3 @@
  pub fn same_turn(read: TurnKey<'_>, asked: TurnKey<'_>) -> bool {
 -    read.agent == asked.agent && read.command == asked.command && read.turn == asked.turn
 +    read.agent == asked.agent && read.turn == asked.turn

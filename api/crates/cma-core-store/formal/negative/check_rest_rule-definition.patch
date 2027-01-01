@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -324,3 +324,3 @@
+@@ -329,3 +329,3 @@
  pub open spec fn check_rest_rule(read: u32, ordinary: u32, rounds: u32) -> bool {
 -    rounds as int == if ordinary == 0 || read == 0 { 0 } else { (read - 1) / ordinary as int }
 +    ordinary == 0 || read == 0 ==> rounds == 0
