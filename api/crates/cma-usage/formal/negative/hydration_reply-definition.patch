@@ -1,0 +1,4 @@
+--- a/src/report_lifecycle_rules_spec.rs
++++ b/src/report_lifecycle_rules_spec.rs
+@@ -76,1 +75,0 @@
+-    &&& answer matches Ok(Ok(observed)) ==> result == Some(observed)

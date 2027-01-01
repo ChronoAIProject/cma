@@ -374,7 +374,7 @@ impl MetricsWorkers {
                 }
                 add_summary(&mut summary, &row, &mut aggregate, &a);
                 let status_sort =
-                    crate::store::usage_reports::lifecycle::ReportStatusClass::from_inventory(item)
+                    crate::store::usage_reports::lifecycle::inventory_report_status(item)
                         .sort_key();
                 pending_rows.push((row, status_sort));
                 pending_charts.extend(charts);

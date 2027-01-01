@@ -150,7 +150,7 @@ impl Inventory {
 
     pub(crate) fn matches(&self, query: &ReportQuery) -> bool {
         let filters = &query.filters;
-        let status_class = super::lifecycle::ReportStatusClass::from_inventory(self);
+        let status_class = super::lifecycle::inventory_report_status(self);
         (filters.statuses.is_empty()
             || filters.statuses.iter().any(|s| {
                 serde_json::to_value(s)

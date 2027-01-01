@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -34,1 +34,1 @@
+-        if live.owner == owner {
++        if !owner.is_empty() {

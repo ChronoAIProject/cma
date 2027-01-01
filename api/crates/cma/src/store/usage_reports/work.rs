@@ -390,7 +390,7 @@ pub(super) fn row_sort_keys_with_status(
             Sort::Owner => Some(row.owner.subject.clone().into()),
             Sort::Status => Some(
                 status_sort
-                    .unwrap_or_else(|| super::lifecycle::ReportStatusClass::fallback_sort_key(row))
+                    .unwrap_or_else(|| cma_usage::report_lifecycle::fallback_sort_key(row))
                     .to_owned()
                     .into(),
             ),

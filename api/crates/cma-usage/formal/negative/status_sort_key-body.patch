@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -56,1 +56,1 @@
+-            Self::Unavailable => "unavailable",
++            Self::Unavailable => "failed",

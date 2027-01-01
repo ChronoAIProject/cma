@@ -23,6 +23,7 @@ pub mod allocation_maintenance_rules;
 pub mod on_demand_view_rules;
 pub mod report_warmer_rules;
 pub mod report_schema_rules;
+pub mod report_lifecycle_rules;
 pub mod report_trace_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
@@ -158,6 +159,7 @@ mod store {
     pub mod usage_snapshot_store;
     pub mod on_demand_views;
     pub mod report_schema;
+    pub mod report_lifecycle;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
@@ -248,6 +250,8 @@ pub use store::usage_snapshot_store;
 pub use store::on_demand_views;
 #[cfg(feature = "reporting")]
 pub use store::report_schema;
+#[cfg(feature = "reporting")]
+pub use store::report_lifecycle;
 #[cfg(feature = "reporting")]
 pub mod report_warmer;
 #[cfg(feature = "reporting")]

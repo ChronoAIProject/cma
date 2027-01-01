@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -143,1 +143,1 @@
+-        Ok(Ok(observed)) => Some(observed),
++        Ok(Ok(_)) => None,

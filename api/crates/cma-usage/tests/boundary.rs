@@ -1255,3 +1255,5 @@ mod on_demand_view_boundary;
 mod report_warmer_boundary;
 #[cfg(feature = "reporting")]
 mod report_schema_boundary;
+#[cfg(feature = "reporting")]
+mod report_lifecycle_boundary;

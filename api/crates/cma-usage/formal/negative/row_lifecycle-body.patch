@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -106,1 +106,1 @@
+-        LiveObservation::Read(live, kind) if live.owner == owner => RowLifecycle::Current {
++        LiveObservation::Read(live, kind) => RowLifecycle::Current {
