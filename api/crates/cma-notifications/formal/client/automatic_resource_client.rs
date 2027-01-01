@@ -40,7 +40,6 @@ fn check_sandbox_copy_snapshot() {
 }
 
 fn check_pending_publication_requests() {
-    proof { reveal_with_fuel(cma_notifications::triggers::pending_publication_prefix, 11); }
     let changes = [
         ApprovalChange::Request("reset-away"), ApprovalChange::Reset,
         ApprovalChange::Request("z"), ApprovalChange::Request("gone"),
@@ -48,6 +47,28 @@ fn check_pending_publication_requests() {
         ApprovalChange::Resolved("gone"), ApprovalChange::Other, ApprovalChange::Request("b"),
     ];
     let requests = pending_publication_requests(&changes);
-    assert(requests@.to_multiset() == seq![("a", 4usize), ("z", 5usize), ("b", 8usize)].to_multiset() && ordered_entries(requests@)); // checks pending_publication_requests_rule with automatic_resource_client::check_pending_publication_requests in automatic_publication_retains_the_exact_pending_batch
+    proof {
+        reveal_with_fuel(pending_publication_prefix, 11);
+        assert(changes@.len() == 9);
+        assert(approval_change_supersedes("reset-away", changes@[1]));
+        assert(approval_change_supersedes("z", changes@[5]));
+        assert(approval_change_supersedes("gone", changes@[6]));
+        assert(!outstanding_publication_request(changes@, 0));
+        assert(!outstanding_publication_request(changes@, 2));
+        assert(!outstanding_publication_request(changes@, 3));
+        assert forall |j: int| 4 < j < changes@.len() implies
+            !approval_change_supersedes("a", #[trigger] changes@[j]) by {
+            assert(j == 5 || j == 6 || j == 7 || j == 8);
+        }
+        assert forall |j: int| 5 < j < changes@.len() implies
+            !approval_change_supersedes("z", #[trigger] changes@[j]) by {
+            assert(j == 6 || j == 7 || j == 8);
+        }
+        assert(outstanding_publication_request(changes@, 4));
+        assert(outstanding_publication_request(changes@, 5));
+        assert(outstanding_publication_request(changes@, 8));
+        assert(pending_publication_prefix(changes@, 9) =~= seq![("a", 4usize), ("z", 5usize), ("b", 8usize)]);
+    }
+    assert(requests@.to_multiset() == pending_publication_prefix(changes@, 9).to_multiset() && ordered_entries(requests@)); // checks pending_publication_requests_rule with automatic_resource_client::check_pending_publication_requests in automatic_publication_retains_the_exact_pending_batch
 }
 }

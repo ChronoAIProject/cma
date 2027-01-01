@@ -6,7 +6,9 @@ mod resource_copy;
 mod approval_publication;
 pub use approval_publication::{pending_publication_requests, ApprovalChange};
 #[cfg(verus_keep_ghost)]
-pub use approval_publication::pending_publication_prefix;
+pub use approval_publication::{
+    approval_change_supersedes, outstanding_publication_request, pending_publication_prefix,
+};
 pub use resource_copy::{
     approval_copy_matches, approval_copy_owned, automatic_copy_source, sandbox_copy_snapshot,
     AutomaticCopySource,
