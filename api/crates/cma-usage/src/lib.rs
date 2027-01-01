@@ -33,6 +33,8 @@ pub mod report_pressure_rules;
 pub mod usage_store_rules;
 #[cfg(feature = "reporting")]
 pub mod usage_lifecycle_fold;
+#[cfg(feature = "reporting")]
+pub mod usage_save_custody_rules;
 pub mod report_trace_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;

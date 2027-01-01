@@ -1,0 +1,5 @@
+--- a/src/usage_save_custody_rules_spec.rs
++++ b/src/usage_save_custody_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& (dispatch is Rebaseline) <==> diverged
++    &&& (dispatch is Rebaseline) ==> diverged

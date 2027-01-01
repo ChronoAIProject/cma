@@ -8,9 +8,10 @@ use crate::store::sandbox_mongo::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
     usage_save::{self, SavedUsageError, SavedUsageSource, UsageSaveFailure, UsageSavePort},
+    usage_save_custody_rules::{usage_save_custody, usage_save_image_fence, UsageSaveWrite},
     usage_store_rules::{usage_replace_applied, usage_save_expected_revision},
 };
-use layer2_core::released_runtime::ReleasedLane;
+use layer2_core::{released_runtime::ReleasedLane, sandbox::SandboxRuntimeImageOrigin};
 use layer3_adapter::ReleasedRuntime;
 use mongodb::error::Error;
 
@@ -27,17 +28,17 @@ struct ApplicationSave<'a> {
 impl UsageSavePort for ApplicationSave<'_> {
     type DomainError = SandboxStoreError;
 
-    // formal: blocked — Start the original MongoDB session for Usage's save disposition. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Start the original MongoDB session for Usage's save disposition. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_2
     async fn open(&self) -> Result<ClientSession, Error> {
         self.store.client.start_session().await
     }
 
-    // formal: blocked — Start the MongoDB transaction with the established flags. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Start the MongoDB transaction with the established flags. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_6
     async fn start(&self, session: &mut ClientSession) -> Result<(), Error> {
         start_transaction(session).await
     }
 
-    // formal: blocked — Invoke the existing application custody effects on the same MongoDB session, keeping the exact error variant. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Invoke the existing application custody effects on the same MongoDB session, keeping the exact error variant. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_8
     async fn apply(
         &self,
         session: &mut ClientSession,
@@ -58,17 +59,17 @@ impl UsageSavePort for ApplicationSave<'_> {
         })
     }
 
-    // formal: blocked — Use the original MongoDB guarded abort at the proved apply-failure boundary. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Use the original MongoDB guarded abort at the proved apply-failure boundary. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_5
     async fn abort(&self, session: &mut ClientSession) {
         let _ = session.abort_guarded().await;
     }
 
-    // formal: blocked — Supply the actual MongoDB CommitResolution directly to the proved usage_save_commit rule. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Supply the actual MongoDB CommitResolution directly to the proved usage_save_commit rule. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_7
     async fn commit(&self, session: &mut ClientSession) -> CommitOutcome {
         commit_transaction(session).await
     }
 
-    // formal: blocked — Interpret the original MongoDB transaction labels for the proved retry decision. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+    // formal: blocked — Interpret the original MongoDB transaction labels for the proved retry decision. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_2
     fn transient(&self, error: &Error) -> bool {
         is_transient(error)
     }
@@ -84,7 +85,7 @@ impl UsageSavePort for ApplicationSave<'_> {
     }
 }
 
-// formal: blocked — Run the proved retry decisions through the original MongoDB transaction and Sandbox custody ports. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+// formal: blocked — Run the proved retry decisions through the original MongoDB transaction and Sandbox custody ports. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_7
 pub(in crate::store) async fn save(
     store: &MongoSandboxStore,
     expected: u64,
@@ -106,7 +107,16 @@ pub(in crate::store) async fn save(
     .await
 }
 
-// formal: blocked — Apply the original Sandbox aggregate, custody, origin and credential ports in the MongoDB transaction before metering. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_case
+// formal: blocked — Project the actual Layer 2 image-origin discriminant into the proved usage_save_image_fence comparison. | sandbox_save_projection_preserves_an_image_only_change
+fn runtime_image_origin_tag(origin: Option<SandboxRuntimeImageOrigin>) -> Option<u8> {
+    origin.map(|origin| match origin {
+        SandboxRuntimeImageOrigin::ManagedDesktop => 0,
+        SandboxRuntimeImageOrigin::ManagedMachine => 1,
+        SandboxRuntimeImageOrigin::UserSelected => 2,
+    })
+}
+
+// formal: blocked — Apply the original Sandbox aggregate, custody, origin and credential ports in the MongoDB transaction before metering. | usage_save_retries_known_aborts_without_refreshing_revision_or_replaying_unknown_variant_5
 async fn apply(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -123,7 +133,8 @@ async fn apply(
             crate::store::work_publication::FenceError::Domain(error) => Domain(error),
             crate::store::work_publication::FenceError::Driver(error) => Driver(error),
         })?;
-    if acquisition.is_some() && sandbox.work.authority_protocol.is_some() {
+    let plan = usage_save_custody(acquisition, sandbox.work.authority_protocol.is_some());
+    if plan.retain_authority_floor {
         crate::store::work_schema::floor::retain(store, session)
             .await
             .map_err(Driver)?;
@@ -136,9 +147,12 @@ async fn apply(
         .map_err(Driver)?
         .ok_or(Domain(SandboxStoreError::NotFound))?;
     let parent = crate::store::sandboxes::read_sandbox(&current).map_err(Domain)?;
-    if parent.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin
-        || parent.lifecycle.trigger_machine_image != sandbox.lifecycle.trigger_machine_image
-    {
+    if usage_save_image_fence(
+        runtime_image_origin_tag(parent.lifecycle.runtime_image_origin),
+        runtime_image_origin_tag(sandbox.lifecycle.runtime_image_origin),
+        parent.lifecycle.trigger_machine_image.as_deref(),
+        sandbox.lifecycle.trigger_machine_image.as_deref(),
+    ) {
         super::super::managed_machine_origin::fence(store, &parent, sandbox, session).await?;
     }
     crate::store::native_retirement_action::preserve_custody(&current, &parent, sandbox)
@@ -146,7 +160,7 @@ async fn apply(
     parent
         .validate_retirement_archive_successor(sandbox)
         .map_err(|_| Domain(SandboxStoreError::Conflict))?;
-    if acquisition.is_some() {
+    if matches!(&plan.write, UsageSaveWrite::Acquisition(_)) {
         crate::store::sandbox_credentials::issuance::legacy::preserve(
             store, &parent, sandbox, session,
         )
@@ -179,16 +193,16 @@ async fn apply(
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_retirement_finalization": { "$exists": false },
     };
-    if let Some(acquisition) = acquisition {
+    if let UsageSaveWrite::Acquisition(acquisition) = &plan.write {
         // The authority predicate and metering remain in this exact write's
         // transaction. A pre-read cannot authorize delayed claim delivery.
-        filter = doc! {"$and":[filter, acquisition.clone()]};
+        filter = doc! {"$and":[filter, (*acquisition).clone()]};
     }
     let filter =
         crate::store::work_publication::sandbox(filter, sandbox.id.as_str()).map_err(Domain)?;
     let mut replacement =
         crate::store::sandboxes::sandbox_replacement_fields(sandbox).map_err(Domain)?;
-    if acquisition.is_some() {
+    if matches!(&plan.write, UsageSaveWrite::Acquisition(_)) {
         crate::store::released_runtimes::pin_first_dispatch(
             store,
             &current,
@@ -209,7 +223,7 @@ async fn apply(
         .sandboxes
         .update_one(
             crate::store::work_schema::query(filter),
-            if acquisition.is_some() {
+            if matches!(&plan.write, UsageSaveWrite::Acquisition(_)) {
                 crate::store::work_lease_update::acquisition(replacement)
             } else {
                 crate::store::work_lease_update::replacement(replacement)
@@ -272,7 +286,7 @@ pub(in crate::store) async fn record_saved(
     .await
 }
 
-// formal: blocked — Use the original MongoDB access-grant decoder for Usage's proved saved-parent check. | sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_interval
+// formal: blocked — Use the original MongoDB access-grant decoder for Usage's proved saved-parent check. | mongo_hot_scope_requires_matching_restart_attachment_and_meters_settled_fence
 pub(in crate::store) async fn record_saved_for_access_grant(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -331,5 +345,23 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
         SandboxStoreError::Duplicate
     } else {
         SandboxStoreError::Unavailable(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_save_projection_preserves_an_image_only_change() {
+        use SandboxRuntimeImageOrigin::{ManagedDesktop, ManagedMachine, UserSelected};
+        assert_eq!(runtime_image_origin_tag(None), None);
+        assert_eq!(runtime_image_origin_tag(Some(ManagedDesktop)), Some(0));
+        assert_eq!(runtime_image_origin_tag(Some(ManagedMachine)), Some(1));
+        assert_eq!(runtime_image_origin_tag(Some(UserSelected)), Some(2));
+        let machine = runtime_image_origin_tag(Some(ManagedMachine));
+        assert!(usage_save_image_fence(machine, machine, Some("old-image"), Some("new-image")));
+        assert!(usage_save_image_fence(machine, runtime_image_origin_tag(Some(ManagedDesktop)), Some("same"), Some("same")));
+        assert!(!usage_save_image_fence(machine, machine, Some("same"), Some("same")));
     }
 }

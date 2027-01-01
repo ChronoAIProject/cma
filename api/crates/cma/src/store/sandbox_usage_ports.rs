@@ -113,22 +113,17 @@ fn usage_event_source(event: &SandboxEvent) -> UsageSourceEvent<'_> {
     }
 }
 
-// formal: blocked — Match the canonical event type and use the original MongoDB access-grant decoder only for Usage's proved admission. | sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_interval
+// formal: blocked — Project the actual Layer 2 event tag for Usage's proved lifecycle decoder admission. | lifecycle_decoder_projects_actual_layer2_access_tags
 fn lifecycle_decoder(
     event: &SandboxEvent,
     access_only: bool,
-) -> Result<fn(&Document) -> Result<Sandbox, SandboxStoreError>, TransactionEventError> {
+) -> Result<LifecycleDecoder, TransactionEventError> {
     let tag = match &event.kind {
         SandboxEventKind::ServiceAccessRevised { .. } => UsageEventTag::AccessRevision,
         _ => UsageEventTag::Other,
     };
-    match usage_lifecycle_admission(access_only, tag) {
-        Some(LifecycleDecoder::Ordinary) => Ok(super::sandboxes::read_sandbox),
-        Some(LifecycleDecoder::AccessGrant) => {
-            Ok(super::agent_access_requests::grant::read_sandbox_for_access_grant)
-        }
-        None => Err(TransactionEventError::Domain(SandboxStoreError::Conflict)),
-    }
+    usage_lifecycle_admission(access_only, tag)
+        .ok_or(TransactionEventError::Domain(SandboxStoreError::Conflict))
 }
 
 // formal: blocked — Read the exact retained Sandbox through the original MongoDB session before calling the proved lifecycle observation. | sandbox_usage_checkpoint_and_multi_event_phase_preserve_watermarks
@@ -161,7 +156,7 @@ pub(super) async fn lifecycle_event_for_document(
     lifecycle_event_from_document(store, session, document, event, expected_revision, false).await
 }
 
-// formal: blocked — Apply Usage's proved access revision admission before the special MongoDB decoder and ledger write. | sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_interval
+// formal: blocked — Apply Usage's proved access revision admission before the special MongoDB decoder and ledger write. | mongo_hot_scope_requires_matching_restart_attachment_and_meters_settled_fence
 pub(super) async fn lifecycle_event_for_access_grant_document(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -183,8 +178,13 @@ async fn lifecycle_event_from_document(
     expected_revision: Option<u64>,
     access_only: bool,
 ) -> Result<Sandbox, TransactionEventError> {
-    let decoder = lifecycle_decoder(event, access_only)?;
-    let sandbox = decoder(document).map_err(TransactionEventError::Domain)?;
+    let sandbox = match lifecycle_decoder(event, access_only)? {
+        LifecycleDecoder::Ordinary => super::sandboxes::read_sandbox(document),
+        LifecycleDecoder::AccessGrant => {
+            super::agent_access_requests::grant::read_sandbox_for_access_grant(document)
+        }
+    }
+    .map_err(TransactionEventError::Domain)?;
     let recorded = usage_persistence(store)
         .record_lifecycle(
             session,
@@ -296,4 +296,57 @@ pub(super) async fn record_collections(
         )
         .await
         .map_err(usage_write_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_types::{SandboxId, SubjectId};
+    use layer2_core::sandbox::{RuntimeBinding, SandboxServiceGrant, SandboxServiceScopeRevision};
+
+    #[test]
+    fn lifecycle_decoder_projects_actual_layer2_access_tags() {
+        let at = "2023-11-14T22:13:20Z";
+        let event = |kind| SandboxEvent {
+            sandbox_id: SandboxId("sbx_fixture".into()),
+            seq: 2,
+            appended_at: at.into(),
+            kind,
+        };
+        let revised = event(SandboxEventKind::ServiceAccessRevised {
+            scope: Box::new(SandboxServiceScopeRevision {
+                revision: 2,
+                services: vec![],
+                connection: None,
+                authorized_by: SubjectId::new("owner-fixture"),
+                authorized_at: at.into(),
+                credential_generation_floor: 1,
+                runtime: RuntimeBinding {
+                    boot_id: Some("boot-fixture".into()),
+                    runtime_id: "runtime-fixture".into(),
+                    runtime_version: "version-fixture".into(),
+                    provision_generation: Some(1),
+                    bound_at: at.into(),
+                },
+                runtime_services: vec![],
+            }),
+        });
+        let granted = event(SandboxEventKind::ServiceAccessGranted {
+            grant: SandboxServiceGrant {
+                services: vec![],
+                authorized_by: SubjectId::new("owner-fixture"),
+                authorized_at: at.into(),
+                credential_generation_floor: 1,
+            },
+        });
+        let ordinary = event(SandboxEventKind::CredentialChanged { key_generation: 2 });
+
+        assert!(matches!(lifecycle_decoder(&revised, true), Ok(LifecycleDecoder::AccessGrant)));
+        for event in [&granted, &ordinary] {
+            assert!(matches!(lifecycle_decoder(event, true), Err(TransactionEventError::Domain(SandboxStoreError::Conflict))));
+        }
+        for event in [&revised, &granted, &ordinary] {
+            assert!(matches!(lifecycle_decoder(event, false), Ok(LifecycleDecoder::Ordinary)));
+        }
+    }
 }

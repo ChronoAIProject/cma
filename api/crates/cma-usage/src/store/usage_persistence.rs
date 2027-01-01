@@ -5,8 +5,9 @@ use crate::{
         Observation, SandboxUsage, UsageEvent,
     },
     usage_record_codec::{event_document, read_state, state_document},
+    usage_save_custody_rules::{usage_source_dispatch, UsageSourceDispatch},
     usage_store_rules::{
-        usage_expected_source, usage_index_layout, usage_needs_rebaseline,
+        usage_expected_source, usage_index_layout,
         usage_observation_action, usage_parent_matches, usage_prior, usage_replace_applied,
         usage_state_fence, UsageObservationAction, UsagePrior, UsageRecordMode, UsageStateFence,
     },
@@ -115,7 +116,7 @@ impl UsagePersistence<'_> {
         Ok(previous)
     }
 
-    // formal: core — Select rebaseline for the actual diverged source, then persist state before its ledger event on the unchanged session. | usage_store_rules::usage_needs_rebaseline
+    // formal: core — Select rebaseline for the actual diverged source, then persist state before its ledger event on the unchanged session. | usage_save_custody_rules::usage_source_dispatch
     pub async fn record(
         &self,
         session: &mut ClientSession,
@@ -222,7 +223,7 @@ impl UsagePersistence<'_> {
     }
 }
 
-// formal: core — Rebaseline only the actual diverged source coordinates, otherwise call the selected observation mode. | usage_store_rules::usage_needs_rebaseline
+// formal: core — Rebaseline the actual diverged prior state before evaluating the observation mode. | usage_save_custody_rules::usage_source_dispatch
 pub(super) fn observe_source(
     previous: Option<&SandboxUsage>,
     sandbox: &Observation<'_>,
@@ -231,10 +232,9 @@ pub(super) fn observe_source(
     expected_source: (u64, u64),
     mode: impl FnOnce() -> UsageRecordMode,
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageWriteError> {
-    let source = previous.map(|state| (state.source_seq, state.source_revision));
-    let observation = match (previous, usage_needs_rebaseline(source, expected_source)) {
-        (Some(previous), true) => rebaseline(previous, sandbox, source_seq, at),
-        _ => match usage_observation_action(mode()) {
+    let observation = match usage_source_dispatch(previous, expected_source) {
+        UsageSourceDispatch::Rebaseline(previous) => rebaseline(previous, sandbox, source_seq, at),
+        UsageSourceDispatch::ReadMode(previous) => match usage_observation_action(mode()) {
             UsageObservationAction::Funded => {
                 observe_funded_checkpoint(previous, sandbox, source_seq, at)
             }
@@ -247,4 +247,53 @@ pub(super) fn observe_source(
         },
     };
     observation.map_err(|error| UsageWriteError::Corrupt(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{sandbox_metrics::Status, sandbox_usage::UsageEventKind};
+    use cma_types::{SandboxId, SubjectId};
+
+    #[test]
+    fn revision_only_divergence_rebaselines_without_reading_funded_mode() {
+        let id = SandboxId("sbx_fixture".into());
+        let owner = SubjectId::new("owner-fixture");
+        let input = Observation {
+            id: &id,
+            owner: &owner,
+            name: "fixture",
+            status: Status::Active,
+            created_at: "2023-11-14T22:13:20Z",
+            revision: 7,
+            has_runtime: true,
+            cpu_millis: 250,
+            memory_mib: 512,
+            home: None,
+        };
+        let prior = observe(None, &input, 1, input.created_at, false).unwrap().unwrap().0;
+        let mut mode_reads = 0;
+        let observed = observe_source(
+            Some(&prior), &input, 2, "2023-11-14T22:13:25Z", (prior.source_seq, 8),
+            || {
+                mode_reads += 1;
+                UsageRecordMode::FundedCheckpoint
+            },
+        );
+        let Ok(Some(observed)) = observed else {
+            panic!("revision-only mismatch should produce a rebaseline");
+        };
+        assert_eq!(mode_reads, 0);
+        assert_eq!(observed.0.source_seq, 2);
+        assert_eq!(observed.0.source_revision, 7);
+        assert_eq!(observed.1.kind, UsageEventKind::Baseline);
+        let _ = observe_source(
+            Some(&prior), &input, 2, "2023-11-14T22:13:25Z", (prior.source_seq, prior.source_revision),
+            || {
+                mode_reads += 1;
+                UsageRecordMode::FundedCheckpoint
+            },
+        );
+        assert_eq!(mode_reads, 1);
+    }
 }

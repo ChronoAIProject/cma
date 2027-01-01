@@ -1,0 +1,5 @@
+--- a/src/usage_save_custody_rules.rs
++++ b/src/usage_save_custody_rules.rs
+@@ -70,1 +70,1 @@
+-        if usage_needs_rebaseline(source, expected) {
++        if usage_needs_rebaseline(source, expected) && retained.source_seq != expected.0 {

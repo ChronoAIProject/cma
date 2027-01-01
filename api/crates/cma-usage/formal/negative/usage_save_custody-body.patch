@@ -1,0 +1,5 @@
+--- a/src/usage_save_custody_rules.rs
++++ b/src/usage_save_custody_rules.rs
+@@ -33,1 +33,1 @@
+-        retain_authority_floor: acquisition.is_some() && protocol_present,
++        retain_authority_floor: protocol_present,

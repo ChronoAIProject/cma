@@ -1265,6 +1265,8 @@ mod report_inventory_boundary;
 mod usage_store_boundary;
 #[cfg(feature = "reporting")]
 mod usage_lifecycle_fold_boundary;
+#[cfg(feature = "reporting")]
+mod usage_save_custody_boundary;
 mod report_projection_writer_boundary;
 mod retained_report_view_boundary;
 mod scoped_report_reads_boundary;

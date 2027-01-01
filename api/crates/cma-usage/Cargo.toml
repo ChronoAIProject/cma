@@ -6505,3 +6505,21 @@ items = [
     "report_pressure_rules::report_pressure_refuses",
     "report_pressure_rules::report_track_checkout",
 ]
+
+[[package.metadata.cma.does]]
+description = "Bind Sandbox save custody and first observation to the actual inputs."
+items = [
+    "usage_save_custody_rules",
+    "usage_save_custody_rules::UsageSaveCustody",
+    "usage_save_custody_rules::UsageSaveCustody::retain_authority_floor",
+    "usage_save_custody_rules::UsageSaveCustody::write",
+    "usage_save_custody_rules::UsageSaveWrite",
+    "usage_save_custody_rules::UsageSaveWrite::Acquisition",
+    "usage_save_custody_rules::UsageSaveWrite::Replacement",
+    "usage_save_custody_rules::UsageSourceDispatch",
+    "usage_save_custody_rules::UsageSourceDispatch::ReadMode",
+    "usage_save_custody_rules::UsageSourceDispatch::Rebaseline",
+    "usage_save_custody_rules::usage_save_custody",
+    "usage_save_custody_rules::usage_save_image_fence",
+    "usage_save_custody_rules::usage_source_dispatch",
+]
