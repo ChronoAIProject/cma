@@ -156,6 +156,43 @@ fn capacity_recovery_receipt_rejects_carrier_and_publication_tampering() {
 }
 
 #[test]
+fn capacity_recovery_compares_the_subtype_and_every_byte_of_a_retained_digest() {
+    let (current, stored, admitted, latest, log) = completed();
+    verify_binding(&current, &stored, &admitted, &latest).unwrap();
+    stored
+        .result
+        .require_logs(&stored.work, std::slice::from_ref(&log))
+        .unwrap();
+    let changed_byte: [fn(&mut Binary); 2] = [
+        |digest| digest.bytes[0] ^= 1,
+        |digest| digest.bytes[31] ^= 1,
+    ];
+    let changed_subtype: fn(&mut Binary) =
+        |digest| digest.subtype = BinarySubtype::UserDefined(0x80);
+    for change in changed_byte.into_iter().chain([changed_subtype]) {
+        let mut changed = stored.clone();
+        change(&mut changed.result.logs_digest);
+        assert!(changed
+            .result
+            .require_logs(&changed.work, std::slice::from_ref(&log))
+            .is_err());
+    }
+    for change in changed_byte {
+        let mut changed = stored.clone();
+        change(&mut changed.result.agent_digest);
+        // The publication names the changed result, so only the retained Agent digest can refuse it.
+        let published = receipt(&current, &changed);
+        assert!(matches!(
+            verify_binding(&current, &changed, &admitted, &published),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    let mut changed = stored;
+    changed_subtype(&mut changed.result.agent_digest);
+    assert!(verify_binding(&current, &changed, &admitted, &latest).is_err());
+}
+
+#[test]
 fn capacity_recovery_completion_requires_exact_retained_status_event() {
     let (_, stored, _, _, log) = completed();
     assert!(stored.result.require_logs(&stored.work, &[]).is_err());
