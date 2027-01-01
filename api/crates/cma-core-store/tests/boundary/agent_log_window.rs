@@ -194,7 +194,7 @@ async fn a_public_window_refuses_before_its_snapshot() {
     assert_eq!(read, Ok(Some(vec![])), "an empty interval needs no read");
     let read = read_bounded(store.logs(), &agent.id, 2, 4, &head, &mut session, 1, true).await;
     assert_eq!(refusal(read), "unavailable");
-    let read = read_head(store.logs(), &agent.id, &mut session, Some(&agent)).await;
+    let read = read_head(store.logs(), &agent.id, &mut session, Some(&agent), true).await;
     assert_eq!(refusal(read), "unavailable");
     assert_eq!(
         refusal(read_response_head(store.logs(), &agent.id, &mut session).await),
@@ -209,7 +209,7 @@ async fn an_absent_agent_is_not_found_by_its_response_reader() {
     let mut session = store.session().await;
     let read = read_response_head(store.logs(), &agent.id, &mut session).await;
     assert!(matches!(read, Err(SandboxStoreError::NotFound)));
-    let read = read_head(store.logs(), &agent.id, &mut session, None).await;
+    let read = read_head(store.logs(), &agent.id, &mut session, None, true).await;
     assert!(
         matches!(read, Ok(None)),
         "the shared reader only reports it"
