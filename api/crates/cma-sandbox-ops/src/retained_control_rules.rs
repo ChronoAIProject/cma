@@ -1,4 +1,7 @@
 //! Admission of retained Agent control and explicit runtime changes.
+
+use crate::close_proof_purpose::CloseProofPurpose;
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -11,15 +14,14 @@ pub struct CloseParents<'a> {
     pub agent_workspace: &'a str,
     pub sandbox: &'a str,
     pub sandbox_owner: &'a str,
-    pub sandbox_active: bool,
+    pub sandbox_status: SandboxStatus,
     pub operation_pending: bool,
     pub runtime_present: bool,
     pub workspace: &'a str,
     pub workspace_sandbox: &'a str,
     pub workspace_owner: &'a str,
-    pub workspace_ready: bool,
-    pub workspace_removing: bool,
-    pub settle_stop: bool,
+    pub workspace_status: WorkspaceStatus,
+    pub purpose: CloseProofPurpose,
 }
 
 // Rule — Retained control requires the same owned parents and an active Sandbox without an in-flight operation. Only Stop settlement permits a removing Workspace.
@@ -27,10 +29,14 @@ pub struct CloseParents<'a> {
 pub fn close_parent_authority(facts: CloseParents<'_>) -> bool {
     facts.agent_sandbox == facts.sandbox
         && facts.agent_owner == facts.sandbox_owner
-        && facts.sandbox_active
+        && facts.sandbox_status == SandboxStatus::Active
         && !facts.operation_pending
         && facts.runtime_present
-        && (facts.workspace_ready || facts.settle_stop && facts.workspace_removing)
+        && matches!(
+            (facts.workspace_status, facts.purpose),
+            (WorkspaceStatus::Ready, _)
+                | (WorkspaceStatus::Removing, CloseProofPurpose::SettleStop)
+        )
         && facts.workspace == facts.agent_workspace
         && facts.workspace_sandbox == facts.sandbox
         && facts.workspace_owner == facts.agent_owner

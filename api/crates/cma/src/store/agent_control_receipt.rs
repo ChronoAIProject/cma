@@ -19,6 +19,7 @@ pub(super) const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 const CONTROL_OPERATION_PREFIX: &str = "ctl_";
 
 mod owner_stop;
+pub(crate) use owner_stop::RestartObservation;
 pub(super) use owner_stop::{
     matches_stop_effect, observe_owner_stop_receipt, read_owner_stop_acknowledgement,
     read_stop_evidence, settlement_predicate, OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,

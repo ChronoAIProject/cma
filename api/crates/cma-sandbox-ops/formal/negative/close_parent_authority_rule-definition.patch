@@ -1,5 +1,7 @@
 --- a/src/retained_control_rules_spec.rs
 +++ b/src/retained_control_rules_spec.rs
-@@ -6,1 +6,1 @@
--    let workspace_available = f.workspace_ready || (f.settle_stop && f.workspace_removing);
-+    let workspace_available = f.workspace_ready || (f.workspace_removing && (f.settle_stop || result));
+@@ -6,3 +6,3 @@
+     let workspace_available = f.workspace_status == WorkspaceStatus::Ready
+-        || (f.workspace_status == WorkspaceStatus::Removing && f.purpose == CloseProofPurpose::SettleStop);
++        || (f.workspace_status == WorkspaceStatus::Removing && (f.purpose == CloseProofPurpose::SettleStop || result));
+     result == (same_parents && sandbox_available && workspace_available)

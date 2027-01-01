@@ -52,6 +52,7 @@ pub mod agent_worker {
 pub mod capacity_scheduler;
 pub mod capacity_scheduler_commit;
 pub mod capacity_scheduler_rules;
+pub mod close_proof_purpose;
 pub mod credential_create;
 pub mod credential_delivery;
 pub mod credential_delivery_rules;

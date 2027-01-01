@@ -1,25 +1,26 @@
-use cma_sandbox_ops::retained_control_rules::*;
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
+use cma_sandbox_ops::{close_proof_purpose::CloseProofPurpose, retained_control_rules::*};
 use vstd::prelude::*;
 
 verus! {
 pub fn check_close_parent_authority_rule(facts: CloseParents<'_>) {
     let ghost pending = facts.operation_pending;
-    let ghost active = facts.sandbox_active;
+    let ghost active = facts.sandbox_status == SandboxStatus::Active;
     let ghost runtime = facts.runtime_present;
     let admitted = close_parent_authority(facts);
     assert(admitted ==> active && !pending && runtime);
     let stop = close_parent_authority(CloseParents {
         agent_sandbox: "sandbox", agent_owner: "owner", agent_workspace: "workspace",
-        sandbox: "sandbox", sandbox_owner: "owner", sandbox_active: true, operation_pending: false,
+        sandbox: "sandbox", sandbox_owner: "owner", sandbox_status: SandboxStatus::Active, operation_pending: false,
         runtime_present: true, workspace: "workspace", workspace_sandbox: "sandbox", workspace_owner: "owner",
-        workspace_ready: false, workspace_removing: true, settle_stop: true,
+        workspace_status: WorkspaceStatus::Removing, purpose: CloseProofPurpose::SettleStop,
     });
     assert(stop);
     let restart = close_parent_authority(CloseParents {
         agent_sandbox: "sandbox", agent_owner: "owner", agent_workspace: "workspace",
-        sandbox: "sandbox", sandbox_owner: "owner", sandbox_active: true, operation_pending: false,
+        sandbox: "sandbox", sandbox_owner: "owner", sandbox_status: SandboxStatus::Active, operation_pending: false,
         runtime_present: true, workspace: "workspace", workspace_sandbox: "sandbox", workspace_owner: "owner",
-        workspace_ready: false, workspace_removing: true, settle_stop: false,
+        workspace_status: WorkspaceStatus::Removing, purpose: CloseProofPurpose::AdmitRestart,
     });
     assert(!restart); // checks close_parent_authority_rule with retained_control::check_close_parent_authority_rule in retained_control::close_parent_authority_rule
 }

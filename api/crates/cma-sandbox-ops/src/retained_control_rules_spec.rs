@@ -2,8 +2,9 @@ verus! {
 pub open spec fn close_parent_authority_rule(f: CloseParents, result: bool) -> bool {
     let same_parents = f.agent_sandbox@ == f.sandbox@ && f.workspace_sandbox@ == f.sandbox@
         && f.agent_workspace@ == f.workspace@ && f.sandbox_owner@ == f.agent_owner@ && f.workspace_owner@ == f.agent_owner@;
-    let sandbox_available = f.sandbox_active && f.runtime_present && !f.operation_pending;
-    let workspace_available = f.workspace_ready || (f.settle_stop && f.workspace_removing);
+    let sandbox_available = f.sandbox_status == SandboxStatus::Active && f.runtime_present && !f.operation_pending;
+    let workspace_available = f.workspace_status == WorkspaceStatus::Ready
+        || (f.workspace_status == WorkspaceStatus::Removing && f.purpose == CloseProofPurpose::SettleStop);
     result == (same_parents && sandbox_available && workspace_available)
 }
 pub open spec fn stop_runtime_binding_rule(sandbox: &str, receipt_sandbox: &str, generation: Option<u64>, receipt_generation: u64, boot: Option<&str>, receipt_boot: &str, result: bool) -> bool {

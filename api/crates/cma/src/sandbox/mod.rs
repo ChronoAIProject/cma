@@ -1,6 +1,14 @@
 //! Sandbox lifecycle orchestration below the public API boundary.
 
-pub(crate) mod agent_process_proof;
+pub(crate) mod agent_process_proof {
+    pub(crate) use super::live_agent_stopper::DurableAgentControlReceipt;
+    pub(crate) use crate::store::RestartObservation;
+    #[cfg(test)]
+    pub(super) use cma_sandbox_ops::agent_process_proof::parents_permit_close_proof;
+    pub(crate) use cma_sandbox_ops::agent_process_proof::stop_matches_runtime;
+    #[cfg(test)]
+    pub(super) use cma_sandbox_ops::close_proof_purpose::CloseProofPurpose;
+}
 mod agent_scheduler;
 mod agent_skills;
 pub(crate) use agent_skills::validate_skill_selection;

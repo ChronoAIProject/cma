@@ -514,3 +514,36 @@ mod tests {
         assert_eq!(read.conversation_id, conversation);
     }
 }
+
+pub(crate) struct RestartObservation {
+    pub store: std::sync::Arc<MongoSandboxStore>,
+}
+
+#[async_trait::async_trait]
+impl layer2_core::sandbox::AgentRestartObservation for RestartObservation {
+    // formal: blocked — Supply the original MongoDB Stop receipt to the Restart admission driver. | MongoSandboxStore receipt read | close_parent_authority, restart_stop_evidence | retained_control::restart_observation_refuses_before_read_and_preserves_store_error
+    async fn prove_closed(
+        &self,
+        agent: &Agent,
+        sandbox: &Sandbox,
+        workspace: &layer2_core::sandbox::Workspace,
+        worktree: &layer2_core::sandbox::Worktree,
+    ) -> Result<
+        layer2_core::sandbox::store::AgentRestartSource,
+        layer2_core::sandbox::AgentServiceError,
+    > {
+        use cma_sandbox_ops::retained_restart_observation::{self, RestartStopEvidence};
+
+        let read_stop = async {
+            Ok(self.store.read_restart_stop(agent, sandbox).await?.map(
+                |(acknowledgement, qualified_runtime)| RestartStopEvidence {
+                    conversation_id: acknowledgement.conversation_id,
+                    stop: acknowledgement.stop,
+                    qualified_runtime,
+                },
+            ))
+        };
+        retained_restart_observation::prove_closed(agent, sandbox, workspace, worktree, read_stop)
+            .await
+    }
+}

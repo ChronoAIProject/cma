@@ -1,6 +1,7 @@
 //! Qualify the recorded Stop of the retained Agent before accepting Restart.
 
 use crate::agent_process_proof::parents_permit_close_proof;
+use crate::close_proof_purpose::CloseProofPurpose;
 use crate::retained_control_rules::{restart_stop_evidence, MissingRestartStop};
 use layer2_core::sandbox::store::{
     AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt, SandboxStoreError,
@@ -22,7 +23,7 @@ pub async fn prove_closed(
     worktree: &Worktree,
     read_stop: impl Future<Output = Result<Option<RestartStopEvidence>, SandboxStoreError>> + Send,
 ) -> Result<AgentRestartSource, AgentServiceError> {
-    if !parents_permit_close_proof(agent, sandbox, workspace, worktree, false) {
+    if !parents_permit_close_proof(agent, sandbox, workspace, worktree, CloseProofPurpose::AdmitRestart) {
         return Err(AgentServiceError::ControlConflict);
     }
     let active_turn = agent.conversation.active_turn.is_some();

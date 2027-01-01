@@ -3359,6 +3359,10 @@ items = [
 check = "exports"
 text = "Qualify retained Agent Stop and Restart evidence and explicit retained runtime grant admission."
 items = [
+    "close_proof_purpose",
+    "close_proof_purpose::CloseProofPurpose",
+    "close_proof_purpose::CloseProofPurpose::AdmitRestart",
+    "close_proof_purpose::CloseProofPurpose::SettleStop",
     "agent_process_proof",
     "agent_process_proof::parents_permit_close_proof",
     "agent_process_proof::stop_matches_runtime",
@@ -3370,13 +3374,12 @@ items = [
     "retained_control_rules::CloseParents::operation_pending",
     "retained_control_rules::CloseParents::runtime_present",
     "retained_control_rules::CloseParents::sandbox",
-    "retained_control_rules::CloseParents::sandbox_active",
+    "retained_control_rules::CloseParents::sandbox_status",
     "retained_control_rules::CloseParents::sandbox_owner",
-    "retained_control_rules::CloseParents::settle_stop",
+    "retained_control_rules::CloseParents::purpose",
     "retained_control_rules::CloseParents::workspace",
     "retained_control_rules::CloseParents::workspace_owner",
-    "retained_control_rules::CloseParents::workspace_ready",
-    "retained_control_rules::CloseParents::workspace_removing",
+    "retained_control_rules::CloseParents::workspace_status",
     "retained_control_rules::CloseParents::workspace_sandbox",
     "retained_control_rules::MissingRestartStop",
     "retained_control_rules::MissingRestartStop::ControlConflict",

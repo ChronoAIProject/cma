@@ -1,3 +1,5 @@
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
+use cma_sandbox_ops::close_proof_purpose::CloseProofPurpose;
 use cma_sandbox_ops::{agent_process_proof::stop_matches_runtime, retained_control_rules::*};
 use layer2_core::{
     sandbox::store::{AgentRuntimeLineage, AgentStopReceipt},
@@ -218,22 +220,48 @@ fn restart_uses_original_stop_or_exact_missing_evidence_refusal() {
 #[test]
 fn parent_projection_preserves_stop_and_restart_admission() {
     use cma_sandbox_ops::agent_process_proof::parents_permit_close_proof;
-    use layer2_core::{sandbox::WorkspaceStatus, SubjectId};
+    use layer2_core::SubjectId;
 
-    let (agent, sandbox, mut workspace, mut worktree) = close_proof_parents();
-    assert!(parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, false
+    let (agent, mut sandbox, mut workspace, mut worktree) = close_proof_parents();
+    for purpose in [
+        CloseProofPurpose::AdmitRestart,
+        CloseProofPurpose::SettleStop,
+    ] {
+        assert!(parents_permit_close_proof(
+            &agent, &sandbox, &workspace, &worktree, purpose
+        ));
+    }
+    sandbox.status = SandboxStatus::Paused;
+    assert!(!parents_permit_close_proof(
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        CloseProofPurpose::SettleStop
     ));
+    sandbox.status = SandboxStatus::Active;
     workspace.status = WorkspaceStatus::Removing;
     assert!(parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, true
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        CloseProofPurpose::SettleStop
     ));
     assert!(!parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, false
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        CloseProofPurpose::AdmitRestart
     ));
     worktree.owner = SubjectId("replacement".into());
     assert!(!parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, true
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        CloseProofPurpose::SettleStop
     ));
 }
 
@@ -311,27 +339,24 @@ fn close_parent_authority_rule() {
         agent_workspace: "workspace",
         sandbox: "sandbox",
         sandbox_owner: "owner",
-        sandbox_active: true,
+        sandbox_status: SandboxStatus::Active,
         operation_pending: false,
         runtime_present: true,
         workspace: "workspace",
         workspace_sandbox: "sandbox",
         workspace_owner: "owner",
-        workspace_ready: true,
-        workspace_removing: false,
-        settle_stop: false,
+        workspace_status: WorkspaceStatus::Ready,
+        purpose: CloseProofPurpose::AdmitRestart,
     };
     assert!(close_parent_authority(facts()));
     assert!(close_parent_authority(CloseParents {
-        workspace_ready: false,
-        workspace_removing: true,
-        settle_stop: true,
+        workspace_status: WorkspaceStatus::Removing,
+        purpose: CloseProofPurpose::SettleStop,
         ..facts()
     }));
     for refused in [
         CloseParents {
-            workspace_ready: false,
-            workspace_removing: true,
+            workspace_status: WorkspaceStatus::Removing,
             ..facts()
         },
         CloseParents {
@@ -339,7 +364,7 @@ fn close_parent_authority_rule() {
             ..facts()
         },
         CloseParents {
-            sandbox_active: false,
+            sandbox_status: SandboxStatus::Paused,
             ..facts()
         },
         CloseParents {
