@@ -15,6 +15,7 @@ pub mod allocated_transport_rules;
 pub mod nyxid_cursor_page_rules;
 pub mod raw_allocation_rules;
 pub mod allocation_read_rules;
+pub mod allocation_rollup_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
@@ -139,6 +140,7 @@ use cma_types::{SandboxId, SubjectId};
 mod store {
     pub mod allocation_buckets;
     pub mod allocation_cold_range;
+    mod allocation_daily_rollup;
     pub mod allocation_rollup_source;
     pub mod completeness_outcome;
     pub mod measured_delivery;

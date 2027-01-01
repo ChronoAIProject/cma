@@ -983,3 +983,4 @@ mod budget_request_rules;
 
 mod parent_view_rules_client;
 mod cold_allocation_rules;
+mod allocation_rollup_rules;

@@ -435,6 +435,7 @@ pub(crate) mod warm_pools_v2;
 pub(crate) mod allocation_buckets;
 pub(crate) mod sandbox_metric_bindings;
 pub(crate) use cma_usage::metric_rollups as sandbox_metric_rollups;
+#[path = "sandbox_usage_rollups/ports.rs"]
 pub(crate) mod sandbox_usage_rollups;
 pub(crate) mod usage_reports;
 

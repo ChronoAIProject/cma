@@ -22,6 +22,7 @@ mod transition;
 include!("sandbox_usage_exports_spec.rs");
 
 pub use crate::usage_amount::{Allocation, HomeObservation, UsageError, UsageTotals};
+pub(crate) use transition::{compute_stopped, equivalent_allocation, without_compute};
 
 /// Recorded lifecycle inputs needed by allocation metering.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

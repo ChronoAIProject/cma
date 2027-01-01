@@ -5425,3 +5425,32 @@ items = [
     "cold_allocation_rules::cold_allocation_slice_end",
     "cold_allocation_rules::cold_allocation_slices",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reuse exact retained allocation rollups and project the missing daily ledger."
+items = [
+    "allocation_rollup_rules",
+    "allocation_rollup_rules::AllocationRollupSource",
+    "allocation_rollup_rules::AllocationRollupSource::allocation",
+    "allocation_rollup_rules::AllocationRollupSource::created_at",
+    "allocation_rollup_rules::AllocationRollupSource::owner",
+    "allocation_rollup_rules::AllocationRollupSource::revision",
+    "allocation_rollup_rules::AllocationRollupSource::sandbox",
+    "allocation_rollup_rules::AllocationRollupSource::status",
+    "allocation_rollup_rules::RetainedAllocationRollup",
+    "allocation_rollup_rules::RetainedAllocationRollup::complete",
+    "allocation_rollup_rules::RetainedAllocationRollup::day",
+    "allocation_rollup_rules::RetainedAllocationRollup::has_continuity",
+    "allocation_rollup_rules::RetainedAllocationRollup::owner",
+    "allocation_rollup_rules::RetainedAllocationRollup::range",
+    "allocation_rollup_rules::RetainedAllocationRollup::sandbox",
+    "allocation_rollup_rules::RetainedAllocationRollup::source_watermark",
+    "allocation_rollup_rules::RetainedAllocationRollup::start_closed",
+    "allocation_rollup_rules::RetainedAllocationRollup::tail_seconds",
+    "allocation_rollup_rules::RetainedAllocationRollup::version",
+    "allocation_rollup_rules::allocation_rollup_authority",
+    "allocation_rollup_rules::allocation_rollup_raw_source",
+    "allocation_rollup_source::AllocationLedgerSource::allocation_periods",
+    "usage_rollups::INDEX_KEYS",
+]

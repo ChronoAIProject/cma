@@ -2,6 +2,8 @@
 use super::{AllocatedPeriod, Range};
 use crate::sandbox_usage::{Allocation, SandboxUsage, UsageEvent};
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 pub(crate) mod midnight;
 pub(crate) mod revision_chain;
@@ -12,6 +14,7 @@ mod tests;
 use revision_chain::RevisionChain;
 
 /// Version of the allocated ledger calculation used in reusable report results.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PROJECTION_VERSION: i32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
