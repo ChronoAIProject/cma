@@ -45,7 +45,11 @@ pub fn duplicate_key(source: DuplicateKeySource) -> bool {
         DuplicateKeySource::Write(code) | DuplicateKeySource::Command(code) => {
             *code == DUPLICATE_KEY
         }
-        DuplicateKeySource::Batch { codes, write_concern_failed, has_source_error } => {
+        DuplicateKeySource::Batch {
+            codes,
+            write_concern_failed,
+            has_source_error,
+        } => {
             if *write_concern_failed || *has_source_error || codes.is_empty() {
                 return false;
             }

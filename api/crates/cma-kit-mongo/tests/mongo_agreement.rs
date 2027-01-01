@@ -214,10 +214,14 @@ async fn duplicate_insert_many_and_bulk_write_keep_driver_kinds() {
     use cma_kit_mongo::transactions::{driver_code, is_confirmed_body_retry, is_duplicate_key};
     use mongodb::error::ErrorKind;
 
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("isolated MongoDB replica set required");
-    let mut options = ClientOptions::parse(&uri).await.expect("invalid MongoDB fixture URI");
+    let uri =
+        std::env::var("CHRONO_TEST_MONGODB_URI").expect("isolated MongoDB replica set required");
+    let mut options = ClientOptions::parse(&uri)
+        .await
+        .expect("invalid MongoDB fixture URI");
     assert!(
-        options.direct_connection == Some(true) && options.credential.is_none()
+        options.direct_connection == Some(true)
+            && options.credential.is_none()
             && matches!(options.hosts.as_slice(), [ServerAddress::Tcp { host, .. }]
                 if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())),
         "fixture requires a directly connected unauthenticated loopback replica set",
@@ -227,7 +231,10 @@ async fn duplicate_insert_many_and_bulk_write_keep_driver_kinds() {
     let fixture = format!("batch_duplicate_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&fixture);
     let rows = database.collection::<Document>("entries");
-    let seeds = [doc! {"_id": 1_i32, "stored": true}, doc! {"_id": 2_i32, "stored": true}];
+    let seeds = [
+        doc! {"_id": 1_i32, "stored": true},
+        doc! {"_id": 2_i32, "stored": true},
+    ];
     rows.insert_many(seeds).await.unwrap();
 
     let duplicate_rows = || [doc! {"_id": 1_i32}, doc! {"_id": 2_i32}];

@@ -386,9 +386,12 @@ fn only_code_11000_reports_a_taken_sequence() {
                 unreachable!()
             };
             bulk.write_concern_errors.push(concern);
-            insert.insert("writeConcernError", doc! {
-                "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "fixture",
-            });
+            insert.insert(
+                "writeConcernError",
+                doc! {
+                    "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "fixture",
+                },
+            );
         }
         let insert = bson::deserialize_from_document(insert).unwrap();
         for error in [
