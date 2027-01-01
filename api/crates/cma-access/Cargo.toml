@@ -715,6 +715,7 @@ text = "Qualify joined decisions on exact retained evidence."
 items = [
     "observed_share",
     "observed_share::observed_share_applies",
+    "observed_share::observed_share_positions",
 ]
 
 

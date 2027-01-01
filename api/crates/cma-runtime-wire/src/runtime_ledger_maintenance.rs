@@ -347,6 +347,27 @@ pub fn valid_sha256(value: &str) -> bool {
     lower_hex(value, 64)
 }
 
+// Rule — Every supplied receipt digest must be canonical; an absent receipt has no digest.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures ledger_receipt_digests_rule(values@, accepted)))]
+pub fn ledger_receipt_digests_valid(values: &[Option<&str>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= values.len(),
+            forall |i: int| 0 <= i < index ==> ledger_receipt_digest_valid(#[trigger] values@[i]),
+        decreases values.len() - index,
+    ))]
+    while index < values.len() {
+        if let Some(text) = values[index] {
+            if !valid_sha256(text) {
+                return false;
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
 // Keep the arbitrary-width check private to the ledger. Only the verifier
 // re-exports it for the independent client.
 mod ledger_hex {

@@ -957,6 +957,15 @@ fn budget_owner_override_precedes_the_enabled_default() {
         },
     });
     assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    settings.owners.insert(
+        0,
+        OwnerBudgetPolicy {
+            owner: other.clone(),
+            policy: settings.default_policy.as_ref().unwrap().clone(),
+        },
+    );
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    settings.owners.remove(0);
     settings.owners.pop();
     settings.enabled = false;
     assert_eq!(settings.for_owner(&owner), None);

@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn capture_keys_known_rule(keys: Seq<&str>, schema: CaptureKeySet) -> bool {
+-    forall |i: int| 0 <= i < keys.len() ==> capture_key_in_schema(#[trigger] keys[i], schema)
++    forall |i: int| 0 <= i < keys.len() && i + 1 == keys.len() ==> capture_key_in_schema(#[trigger] keys[i], schema)
+ }

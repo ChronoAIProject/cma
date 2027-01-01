@@ -11,6 +11,10 @@ pub open spec fn checkpoint_key_rule(key: &str, result: bool) -> bool {
     ].contains(key@)
 }
 
+pub open spec fn historical_checkpoint_keys_rule(keys: Seq<&str>) -> bool {
+    forall |i: int| 0 <= i < keys.len() ==> checkpoint_key_rule(#[trigger] keys[i], true)
+}
+
 pub open spec fn checkpoint_number_rule(observed: Option<i64>, result: Option<u64>) -> bool {
     &&& result is Some <==> (observed matches Some(value) && value >= 0)
     &&& result matches Some(value) ==> (observed matches Some(signed) && value as int == signed as int)

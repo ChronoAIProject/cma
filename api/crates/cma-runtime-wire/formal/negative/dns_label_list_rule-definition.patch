@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/model_spec.rs
++++ b/src/agent_sandbox/model_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn dns_label_list_rule(values: Seq<&str>, accepted: bool) -> bool {
+-    accepted == (forall |i: int| 0 <= i < values.len()
++    accepted == (forall |i: int| 0 <= i < values.len() && i + 1 == values.len()
+         ==> dns_label_rule((#[trigger] values[i]).spec_bytes()))

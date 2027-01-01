@@ -75,6 +75,17 @@ fn desktop_evidence_distinguishes_null_boot_from_missing_or_malformed_fields() {
 
 #[test]
 fn preserves_legacy_shape_and_current_version() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_lease_shape_from_fields;
+    for fields in [&[true, false, false][..], &[false, false, true][..]] {
+        assert!(matches!(
+            desktop_lease_shape_from_fields(ObservedVersion::Missing, 1, Some(3), fields),
+            LeaseShape::Invalid
+        ));
+        assert!(matches!(
+            desktop_lease_shape_from_fields(ObservedVersion::Integer(1), 1, None, fields),
+            LeaseShape::Exclusive
+        ));
+    }
     assert!(matches!(
         desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), false),
         LeaseShape::Legacy

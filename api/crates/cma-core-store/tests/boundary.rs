@@ -149,6 +149,14 @@ fn archive_request_requires_unique_pinned_primary_roots() {
         inode: 13,
     });
     assert_eq!(request.validate(), Ok(()));
+    request.roots[3].role = "home".into();
+    assert_eq!(request.validate(), Err(REFUSED));
+    request.roots[3].role = "attachments".into();
+    request.roots[3].path = "/fixture/outside/../attachments".into();
+    assert_eq!(request.validate(), Err(REFUSED));
+    request.roots[3].path = "/fixture/attachments".into();
+    request.roots[0].path = "/fixture/outside/../home".into();
+    assert_eq!(request.validate(), Err(REFUSED));
 }
 
 #[test]

@@ -54,6 +54,43 @@ pub fn check_provider_key_id(value: &str) {
     assert(accepted == (bytes.len() > 0 && bytes.len() < 257 && !has_non_identifier_byte(bytes))); // checks provider_key_id_rule with check_provider_key_id in provider_key_identifiers_follow_the_ascii_alphabet_and_byte_limit
 }
 
+pub fn check_scope_key_ids(ids: &[String]) {
+    let accepted = scope_key_ids_valid(ids);
+    let ghost invalid = exists |i: int| 0 <= i < ids@.len() && {
+        let bytes = vstd::utf8::encode_utf8((#[trigger] ids@[i])@);
+        bytes.len() == 0 || bytes.len() > 256 || has_non_identifier_byte(bytes)
+    };
+    let ghost duplicate = exists |i: int, j: int| #![trigger ids@[i], ids@[j]]
+        0 <= i < j < ids@.len() && ids@[i]@ == ids@[j]@;
+    assert(accepted == (ids@.len() <= 1000 && !invalid && !duplicate)); // checks scope_key_ids_rule with check_scope_key_ids in scope_key_ids_require_a_distinct_valid_list
+}
+
+pub fn scope_key_id_examples(first: String, second: String, bad: String)
+    requires
+        provider_key_id_rule(vstd::utf8::encode_utf8(first@)),
+        provider_key_id_rule(vstd::utf8::encode_utf8(second@)),
+        first@ != second@,
+        !provider_key_id_rule(vstd::utf8::encode_utf8(bad@)),
+{
+    let empty_ok = scope_key_ids_valid(&[]);
+    assert(empty_ok);
+    let one = [first.clone()];
+    let one_ok = scope_key_ids_valid(&one);
+    assert(one_ok);
+    let several = [first.clone(), second.clone()];
+    let several_ok = scope_key_ids_valid(&several);
+    assert(several_ok);
+    let invalid_tail = [first.clone(), second.clone(), bad.clone()];
+    let invalid_tail_ok = scope_key_ids_valid(&invalid_tail);
+    assert(!invalid_tail_ok);
+    let invalid_head = [bad, first.clone(), second.clone()];
+    let invalid_head_ok = scope_key_ids_valid(&invalid_head);
+    assert(!invalid_head_ok);
+    let repeated = [first.clone(), second, first];
+    let repeated_ok = scope_key_ids_valid(&repeated);
+    assert(!repeated_ok);
+}
+
 pub fn check_identifier_bytes(value: &str) {
     let accepted = valid_identifier_bytes(value);
     assert(accepted == !has_non_identifier_byte(value.spec_bytes())); // checks identifier_bytes_rule with check_identifier_bytes in identifier_alphabet_has_no_length_condition
@@ -698,6 +735,20 @@ pub fn check_renewal_evidence_retention(id: &str, pending: &[String]) {
     assert(keep_current && !drop_old); // checks renewal_evidence_retention with check_renewal_evidence_retention in owner_renewal::evidence_keeps_current_and_pending_approval_ids
     let actual_pending = retain_renewal_approval_evidence(id, None, pending);
     assert(actual_pending == (exists |i: int| 0 <= i < pending@.len() && (#[trigger] pending@[i])@ == id@));
+}
+
+pub fn check_retained_approval_positions(pending: &[String])
+    requires pending@.len() == 1, pending@[0]@ == "pending"@,
+{
+    use cma_auth::auth::owner_renewal_rules::retained_approval_positions;
+    proof { reveal_strlit("pending"); reveal_strlit("current"); reveal_strlit("obsolete"); }
+    let none = retained_approval_positions(&[], Some("current"), pending);
+    let single = retained_approval_positions(&["current"], Some("current"), pending);
+    let last = retained_approval_positions(&["obsolete", "pending"], Some("current"), pending);
+    let both = retained_approval_positions(&["current", "obsolete", "pending"], Some("current"), pending);
+    let reversed = retained_approval_positions(&["pending", "obsolete", "current"], Some("current"), pending);
+    proof { reveal_with_fuel(cma_auth::auth::owner_renewal_rules::retained_approval_positions_prefix, 4); }
+    assert(none@ =~= seq![] && single@ =~= seq![0usize] && last@ =~= seq![1usize] && both@ =~= seq![0usize, 2usize] && reversed@ =~= seq![0usize, 2usize]); // checks retained_approval_positions_rule with check_retained_approval_positions in owner_renewal::evidence_keeps_current_and_pending_approval_ids
 }
 
 pub fn check_renewal_parent_write() {
