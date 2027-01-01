@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules_spec.rs
++++ b/src/observation_subscription_rules_spec.rs
+@@ -80,3 +80,3 @@
+     match step {
+-        ObservationNotice::Ended => !current || observed matches Some(None),
++        ObservationNotice::Ended => true,
+         ObservationNotice::Inspect => current && observed is None,

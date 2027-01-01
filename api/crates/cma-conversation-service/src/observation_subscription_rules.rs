@@ -125,3 +125,40 @@ pub fn observation_subscription_custody(
         _ => SubscriptionCustody::Lost,
     }
 }
+
+// Rule — A live scope exposes the exact original Agent in that scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(routed =>
+    ensures observation_routed_agent_rule(live, agent, routed)
+))]
+pub fn observation_routed_agent<Agent>(live: bool, agent: &Agent) -> Option<&Agent> {
+    if live {
+        Some(agent)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationNotice<Header, Error> {
+    Ended,
+    Inspect,
+    Deliver(Result<Header, Error>),
+}
+
+// Rule — Read a notice only for a current subscription and return the exact stored notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures observation_notice_rule(current, &observed, &step)
+))]
+pub fn observation_notice<Header, Error>(
+    current: bool,
+    observed: Option<Option<Result<Header, Error>>>,
+) -> ObservationNotice<Header, Error> {
+    if !current {
+        return ObservationNotice::Ended;
+    }
+    match observed {
+        None => ObservationNotice::Inspect,
+        Some(None) => ObservationNotice::Ended,
+        Some(Some(notice)) => ObservationNotice::Deliver(notice),
+    }
+}

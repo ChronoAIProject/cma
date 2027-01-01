@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules_spec.rs
++++ b/src/observation_subscription_rules_spec.rs
+@@ -71,3 +71,3 @@
+         Some(actual) => live && actual == agent,
+-        None => !live,
++        None => true,
+     }

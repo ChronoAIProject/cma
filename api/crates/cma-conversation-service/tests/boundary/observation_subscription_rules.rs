@@ -52,3 +52,20 @@ fn observation_custody_checks_lease_then_store_then_unavailable_notice() {
     assert_eq!(observation_subscription_custody(true, Some(true), Some(true)), Lost);
     assert_eq!(observation_subscription_custody(true, Some(true), Some(false)), Held);
 }
+
+#[test]
+fn observation_routed_agent_keeps_the_exact_live_scope() {
+    let id = String::from("agent");
+    assert!(std::ptr::eq(observation_routed_agent(true, &id).unwrap(), &id));
+    assert!(observation_routed_agent(false, &id).is_none());
+}
+
+#[test]
+fn observation_notice_reaches_only_the_current_subscription_and_preserves_result() {
+    use ObservationNotice::{Deliver, Ended, Inspect};
+    assert!(matches!(observation_notice::<u64, u8>(false, Some(Some(Ok(13)))), Ended));
+    assert!(matches!(observation_notice::<u64, u8>(true, None), Inspect));
+    assert!(matches!(observation_notice::<u64, u8>(true, Some(None)), Ended));
+    assert!(matches!(observation_notice::<u64, u8>(true, Some(Some(Ok(99)))), Deliver(Ok(99))));
+    assert!(matches!(observation_notice::<u64, u8>(true, Some(Some(Err(31)))), Deliver(Err(31))));
+}

@@ -44,4 +44,21 @@ pub fn observation_custody_checks_lease_then_store_then_unavailable_notice() {
     assert(no_lease is Lost && inspect_store is InspectStore && not_ready is Lost && inspect_notice is InspectNotice && unavailable is Lost && ordinary_notice is Held); // checks observation_subscription_custody_rule with observation_subscription_rules_client::observation_custody_checks_lease_then_store_then_unavailable_notice in observation_subscription_rules::observation_custody_checks_lease_then_store_then_unavailable_notice
 }
 
+pub fn observation_routed_agent_keeps_the_exact_live_scope() {
+    let current = 72u64;
+    let expired = 31u64;
+    let held = observation_routed_agent(true, &current);
+    let refused = observation_routed_agent(false, &expired);
+    assert(held == Some(&current) && refused == None); // checks observation_routed_agent_rule with observation_subscription_rules_client::observation_routed_agent_keeps_the_exact_live_scope in observation_subscription_rules::observation_routed_agent_keeps_the_exact_live_scope
+}
+
+pub fn observation_notice_reaches_only_the_current_subscription_and_preserves_result() {
+    let revoked = observation_notice::<u64, u8>(false, Some(Some(Ok(13))));
+    let inspect = observation_notice::<u64, u8>(true, None);
+    let missing = observation_notice::<u64, u8>(true, Some(None));
+    let received = observation_notice::<u64, u8>(true, Some(Some(Ok(99))));
+    let failed = observation_notice::<u64, u8>(true, Some(Some(Err(31))));
+    assert(revoked is Ended && inspect is Inspect && missing is Ended && (received matches ObservationNotice::Deliver(Ok(header)) && header == 99) && (failed matches ObservationNotice::Deliver(Err(error)) && error == 31)); // checks observation_notice_rule with observation_subscription_rules_client::observation_notice_reaches_only_the_current_subscription_and_preserves_result in observation_subscription_rules::observation_notice_reaches_only_the_current_subscription_and_preserves_result
+}
+
 }

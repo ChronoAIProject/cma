@@ -64,4 +64,25 @@ pub open spec fn observation_subscription_custody_rule(
     }
 }
 
+pub open spec fn observation_routed_agent_rule<Agent>(
+    live: bool, agent: &Agent, routed: Option<&Agent>,
+) -> bool {
+    match routed {
+        Some(actual) => live && actual == agent,
+        None => !live,
+    }
+}
+
+pub open spec fn observation_notice_rule<Header, Error>(
+    current: bool, observed: &Option<Option<Result<Header, Error>>>,
+    step: &ObservationNotice<Header, Error>,
+) -> bool {
+    match step {
+        ObservationNotice::Ended => !current || observed matches Some(None),
+        ObservationNotice::Inspect => current && observed is None,
+        ObservationNotice::Deliver(notice) => current
+            && (observed matches Some(Some(original)) && notice == original),
+    }
+}
+
 }

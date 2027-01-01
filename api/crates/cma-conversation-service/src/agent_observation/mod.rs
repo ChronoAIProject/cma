@@ -27,9 +27,9 @@ use tokio::{
 };
 
 use crate::observation_subscription_rules::{
-    observation_subscription_current, observation_subscription_custody, observation_subscription_scope,
-    observation_subscription_slot, SubscriptionCurrent, SubscriptionCustody, SubscriptionScope,
-    SubscriptionSlot,
+    observation_notice, observation_routed_agent, observation_subscription_current,
+    observation_subscription_custody, observation_subscription_scope, observation_subscription_slot,
+    ObservationNotice, SubscriptionCurrent, SubscriptionCustody, SubscriptionScope, SubscriptionSlot,
 };
 pub use crate::observation_subscription_rules::{MAX_OBSERVED_AGENTS, MAX_OBSERVERS};
 pub const MAX_OBSERVATION_COHORT: usize = 100;
@@ -112,12 +112,11 @@ tokio::task_local! {
 }
 
 /// Available only while opening a routed read. It grants no native effects.
+// formal: core — Return the exact Agent of the live task-local observation scope. | observation_subscription_rules::observation_routed_agent
 pub fn observation_agent() -> Option<AgentId> {
     READ_CUSTODY
         .try_with(|authority| {
-            authority
-                .current()
-                .then(|| authority.token.agent_id.clone())
+            observation_routed_agent(authority.current(), &authority.token.agent_id).cloned()
         })
         .ok()
         .flatten()
@@ -363,6 +362,7 @@ impl ObservationSubscription for LocalObservationSubscription {
     fn id(&self) -> u64 {
         self.id
     }
+    // formal: core — After the original watch wake, read only a current subscription and return the exact notice. | observation_subscription_rules::observation_notice
     async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
         use layer2_core::sandbox::agent_event_read_diagnostics as diagnostics;
         diagnostics::phase("shared_observation_update");
@@ -370,13 +370,18 @@ impl ObservationSubscription for LocalObservationSubscription {
             .clone()
             .bounded(async {
                 self.receiver.changed().await.map_err(|_| unavailable())?;
-                if !self.current() {
+                let current = self.current();
+                if !matches!(
+                    observation_notice::<AgentEventStreamHeader, AgentReadError>(current, None),
+                    ObservationNotice::Inspect
+                ) {
                     return Err(unavailable());
                 }
-                self.receiver
-                    .borrow_and_update()
-                    .clone()
-                    .ok_or_else(unavailable)?
+                let notice = self.receiver.borrow_and_update().clone();
+                match observation_notice(current, Some(notice)) {
+                    ObservationNotice::Deliver(result) => result,
+                    _ => Err(unavailable()),
+                }
             })
             .await
             .inspect_err(diagnostics::failed)

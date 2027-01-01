@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -133,3 +133,3 @@
+ pub fn observation_routed_agent<Agent>(live: bool, agent: &Agent) -> Option<&Agent> {
+-    if live {
++    if !live {
+         Some(agent)

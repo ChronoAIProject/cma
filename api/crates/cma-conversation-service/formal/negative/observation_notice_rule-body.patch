@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -155,3 +155,3 @@
+ ) -> ObservationNotice<Header, Error> {
+-    if !current {
++    if current {
+         return ObservationNotice::Ended;
