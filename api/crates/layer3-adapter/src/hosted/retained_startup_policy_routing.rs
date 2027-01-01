@@ -13,7 +13,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
-    // formal: blocked — Ask the provider identified by the retained handle for complete Pod absence. | provider routing and API | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Ask the provider identified by the retained handle for complete Pod absence. | retained_receiver::replacement_requires_a_single_owned_pod
     async fn verify_retained_predecessor_absent(
         &self,
         handle: &RuntimeHandle,
@@ -25,7 +25,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
-    // formal: blocked — Ask the provider identified by the retained handle to confirm the replacement. | provider routing and API | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Ask the provider identified by the retained handle to confirm the replacement. | retained_receiver::replacement_requires_a_single_owned_pod
     async fn observe_retained_replacement(
         &self,
         handle: &RuntimeHandle,

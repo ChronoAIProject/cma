@@ -16,7 +16,7 @@ impl AgentSandboxClient {
         self.pools.member_pod_uids(member_uid, captured_uid).await
     }
 
-    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | Kubernetes native Home graph | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | retained_receiver::replacement_requires_a_single_owned_pod
     pub(crate) async fn verify_stopped_predecessor_member(
         &self,
         runtime: &RuntimeHandle,

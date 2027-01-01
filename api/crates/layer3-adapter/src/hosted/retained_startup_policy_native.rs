@@ -16,7 +16,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bracket the complete stopped-Pod snapshot with the fresh exact member and Home. | Kubernetes driver | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Bracket the complete stopped-Pod snapshot with the fresh exact member and Home. | retained_receiver::replacement_requires_a_single_owned_pod
     async fn verify_retained_predecessor_absent(
         &self,
         handle: &RuntimeHandle,
@@ -42,7 +42,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bracket verified Runtime status and complete ownership with the same member version and Pod. | Kubernetes graph and supervisor transport | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Bracket verified Runtime status and complete ownership with the same member version and Pod. | retained_receiver::replacement_requires_a_single_owned_pod
     async fn observe_retained_replacement(
         &self,
         handle: &RuntimeHandle,
@@ -173,7 +173,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
 }
 
 impl AgentSandboxBackend {
-    // formal: blocked — Preserve a captured exact predecessor Pod even if its owner reference disappears. | backend assignment lock | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Preserve a captured exact predecessor Pod even if its owner reference disappears. | retained_receiver::replacement_requires_a_single_owned_pod
     fn captured_predecessor_pod(&self, handle: &RuntimeHandle, generation: u64) -> Option<String> {
         self.assignments
             .lock()

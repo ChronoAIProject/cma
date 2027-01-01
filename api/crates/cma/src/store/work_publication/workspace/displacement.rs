@@ -75,7 +75,7 @@ struct StoredStop {
     stop: RuntimeStop,
 }
 
-// formal: blocked — Preserve the committed physical Pause on matching pinned creations. | MongoDB session and BSON | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn retain_pause(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -98,7 +98,7 @@ pub(in crate::store) async fn retain_pause(
     retain_stop(store, session, parent, stop).await
 }
 
-// formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | MongoDB session and BSON | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn retain_runtime_loss(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -147,7 +147,7 @@ pub(in crate::store) async fn retain_runtime_loss(
     .await
 }
 
-// formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | MongoDB session and BSON | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn retain_stop(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -194,7 +194,7 @@ async fn retain_stop(
     Ok(())
 }
 
-// formal: blocked — Use the original Workspace's ordinary and numbered custody for the read and terminal write. | MongoDB BSON and server time | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Use the original Workspace's ordinary and numbered custody for the read and terminal write. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 fn claimed_effect(
     claimed: &Workspace,
     lease: &ActiveOpLease,
@@ -284,7 +284,7 @@ fn observe(
     ))
 }
 
-// formal: blocked — Ask the native provider only for a successor on the pin's same retained Home and member. | Sandbox aggregate and adapter | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Ask the native provider only for a successor on the pin's same retained Home and member. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn observe_replacement(
     row: &Document,
     lease: &ActiveOpLease,
@@ -364,7 +364,7 @@ async fn observe_replacement(
     }))
 }
 
-// formal: blocked — Before contacting a Runtime, inspect the current pinned attempt and settle only from exact stop evidence, fenced again in the transaction. | MongoDB driver | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Before contacting a Runtime, inspect the current pinned attempt and settle only from exact stop evidence, fenced again in the transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn reconcile(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -419,7 +419,7 @@ pub(in crate::store) async fn reconcile(
     }
 }
 
-// formal: blocked — Commit the fenced Workspace and event together and read back the exact interruption after an unknown commit. | MongoDB transaction and majority read | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Commit the fenced Workspace and event together and read back the exact interruption after an unknown commit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn publish(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -473,7 +473,7 @@ async fn publish(
     }
 }
 
-// formal: blocked — Under the live Workspace claim, re-read the locked parent, the original pin and the exact physical stop. | MongoDB session and Workspace aggregate | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Under the live Workspace claim, re-read the locked parent, the original pin and the exact physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn stage(
     store: &MongoSandboxStore,
     session: &mut ClientSession,

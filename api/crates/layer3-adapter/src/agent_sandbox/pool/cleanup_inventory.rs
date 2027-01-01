@@ -13,7 +13,7 @@ use super::{
 };
 
 impl AgentSandboxPools {
-    // formal: blocked — Snapshot all Pods in the member namespace with no label selector. | Kubernetes resource snapshots | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
+    // formal: blocked — Snapshot all Pods in the member namespace with no label selector. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
     pub(in crate::agent_sandbox) async fn member_pod_uids(
         &self,
         member_uid: &str,
