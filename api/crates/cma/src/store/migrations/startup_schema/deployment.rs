@@ -153,7 +153,7 @@ impl Preparation {
     }
 }
 
-// formal: core — Read the automatic switch only if the manual switch did not require the schema. | cma_notifications::rules::notification_schema_requirement
+// formal: blocked — Read the automatic switch only if the manual switch did not require the schema. | Fallible deployment switch reads and the Notifications rule | Read the manual switch first and consult the automatic switch only when the rule requests it. | store::migrations::startup_schema::deployment::tests::notification_schema_checks_the_automatic_switch_only_when_needed
 fn notification_schema_enabled(
     lookup: &mut impl FnMut(&str) -> std::result::Result<Option<String>, String>,
 ) -> std::result::Result<bool, String> {

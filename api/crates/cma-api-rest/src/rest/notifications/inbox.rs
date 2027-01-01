@@ -194,7 +194,7 @@ pub fn inbox_router(store: Arc<dyn NotificationInboxStore>) -> Router {
         (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
     ))]
-// formal: core — Admit the verified subject, then dispatch the decoded page request. | inbox::inbox_request_owner
+// formal: core — Admit the verified subject, then dispatch the decoded page request. | notifications::inbox::inbox_request_owner
 async fn list(
     State(store): State<Arc<dyn NotificationInboxStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -229,7 +229,7 @@ async fn list(
         (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
     ))]
-// formal: core — Admit the verified subject, then project the observed visible item. | inbox::inbox_request_owner
+// formal: core — Admit the verified subject, then project the observed visible item. | notifications::inbox::inbox_request_owner
 async fn open(
     State(store): State<Arc<dyn NotificationInboxStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -262,7 +262,7 @@ async fn open(
         (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
     ))]
-// formal: core — Send mark-one for the admitted subject and exact path item. | inbox::inbox_request_owner
+// formal: core — Send mark-one for the admitted subject and exact path item. | notifications::inbox::inbox_request_owner
 async fn mark_read(
     State(store): State<Arc<dyn NotificationInboxStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -293,7 +293,7 @@ async fn mark_read(
         (status = 422, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
     ))]
-// formal: core — Send the returned watermark to the admitted subject's inbox. | inbox::inbox_request_owner
+// formal: core — Send the returned watermark to the admitted subject's inbox. | notifications::inbox::inbox_request_owner
 async fn mark_all_read(
     State(store): State<Arc<dyn NotificationInboxStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -322,7 +322,7 @@ async fn mark_all_read(
         (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
     ))]
-// formal: core — Send the verified credential class and exact item for a presentation receipt. | inbox::inbox_request_owner
+// formal: core — Send the verified credential class and exact item for a presentation receipt. | notifications::inbox::inbox_request_owner
 async fn present(
     State(store): State<Arc<dyn NotificationInboxStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -340,7 +340,7 @@ async fn present(
     mutation(store.present(owner, &id, now).await)
 }
 
-// formal: core — Bind the authenticated subject and optional exact custody evidence. | inbox::inbox_request_owner
+// formal: core — Bind the authenticated subject and optional exact custody evidence. | notifications::inbox::inbox_request_owner
 fn owner<'a>(
     subject: &'a SubjectId,
     method: Option<Extension<AuthMethod>>,
@@ -379,7 +379,7 @@ fn now_millis() -> Result<i64, SendError> {
     )
 }
 
-// formal: core — Encode the proved HTTP status for the observed mutation outcome. | inbox::inbox_mutation_status
+// formal: core — Encode the proved HTTP status for the observed mutation outcome. | notifications::inbox::inbox_mutation_status
 fn mutation<T>(result: Result<Option<T>, SendError>) -> Response {
     match inbox_mutation_status(result) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -401,7 +401,7 @@ pub fn inbox_mutation_status<T>(
     }
 }
 
-// formal: core — Encode the notification service's refusal. | inbox::inbox_problem
+// formal: core — Encode the notification service's refusal. | notifications::inbox::inbox_problem
 fn failure(error: SendError) -> Response {
     render_problem(inbox_problem(error))
 }
@@ -431,7 +431,7 @@ pub fn inbox_problem(error: SendError) -> NotificationProblem {
     }
 }
 
-// formal: core — Render the credential rejection through the inbox problem rule. | inbox::inbox_problem
+// formal: core — Render the credential rejection through the inbox problem rule. | notifications::inbox::inbox_problem
 fn forbidden() -> Response {
     failure(SendError::Forbidden)
 }

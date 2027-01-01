@@ -23,7 +23,7 @@ pub async fn with_billing_url(
 }
 
 /// Add the existing Sandbox funding recovery action to a credit refusal.
-// formal: blocked — HTTP problem serialization and access to the configured task-local URL.
+// formal: blocked — Attach the configured top-up action and URL to a credit refusal. | Task-local URL and JSON problem serialization | Read the request-local billing URL and attach both fields only when it is present. | rest::public_contract_tests::lifecycle_cases::restricted_agent_create_carries_the_configured_credit_recovery
 pub fn add_to_problem(problem: &mut Value) {
     let _ = BILLING_URL.try_with(|url| {
         problem["recovery_actions"] = json!(["top_up"]);

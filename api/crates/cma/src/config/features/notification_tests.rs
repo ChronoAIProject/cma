@@ -41,3 +41,27 @@ fn notification_routes_are_opt_in() {
         assert!(!flags.automatic_notifications);
     }
 }
+
+#[test]
+fn notification_storage_requires_either_enabled_switch() {
+    for (manual, automatic, expected) in [
+        (false, false, false),
+        (false, true, true),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(match key {
+                "CHRONO_NOTIFICATIONS_ENABLED" => Some(manual.to_string()),
+                "CHRONO_AUTOMATIC_NOTIFICATIONS_ENABLED" => Some(automatic.to_string()),
+                _ => None,
+            })
+        })
+        .unwrap();
+
+        assert_eq!(
+            crate::config::notifications_storage_required(&flags),
+            expected
+        );
+    }
+}

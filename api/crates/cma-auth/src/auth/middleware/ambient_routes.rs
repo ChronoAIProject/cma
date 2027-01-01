@@ -171,7 +171,7 @@ pub(super) async fn audit_subscription(
     response
 }
 
-// formal: core — Pass the actual credential source and verified subject into the plan, then check browser custody before issuing write evidence. | notification_credential::notification_credential_plan
+// formal: core — Pass the actual credential source and verified subject into the plan, then check browser custody before issuing write evidence. | auth::notification_credential::notification_credential_plan
 pub(super) async fn notification_credential(
     auth: &super::super::AuthState,
     origin_allowed: bool,

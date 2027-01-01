@@ -93,7 +93,7 @@ pub(crate) use sandbox_metrics::MetricsConfig;
 pub(crate) use usage_billing::UsageBillingConfig;
 pub(crate) use usage_transport::UsageExportConfig;
 
-// formal: core — Select the shared Notification schema requirement from the two observed settings. | cma_notifications::rules::notification_schema_requirement
+// formal: blocked — Require Notification storage when either observed switch is enabled. | FeatureFlags and the Notifications rule | Pass the exact manual and automatic settings to notification_schema_requirement. | config::features::notification_tests::notification_storage_requires_either_enabled_switch
 pub(crate) fn notifications_storage_required(features: &FeatureFlags) -> bool {
     let automatic = features.automatic_notifications;
     cma_notifications::rules::notification_schema_requirement(
