@@ -17,8 +17,8 @@ use super::{corrupt, replay, BindingRows};
 use crate::{
     agent_access_requests::worker_rules::{exactly_one_match, next_claim_revision},
     agent_log_segments::{
-        log_store::AgentLogs, read_observation::ReadPort, writer_plan::AppendCapacity,
-        TransactionLogError,
+        log_store::AgentLogs, read_observation::ReadPort, terminal::delivery_state,
+        writer_plan::AppendCapacity, TransactionLogError,
     },
     agent_log_storage::{
         complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
@@ -32,7 +32,7 @@ use crate::{
 
 #[doc(hidden)]
 pub mod rules;
-use rules::closes_message;
+use rules::{closes_message, waits_for_dispatch};
 
 /// Hold the writer of an Agent in this transaction.
 pub type FenceAgent<A> = for<'a> fn(
@@ -90,17 +90,9 @@ pub async fn close_undispatched<A: Sync, P: ReadPort>(
 }
 
 #[doc(hidden)]
-// formal: blocked — Tell whether a first message still waits for its dispatch. | Layer 2 delivery state | Every state after the queue has its own evidence already. | trigger_first_message_projection::only_a_queued_message_is_closed
+// formal: core — Tell whether a first message still waits for its dispatch. | Layer 2 delivery state | The state is read under its own name. | trigger_first_messages::projection::rules::waits_for_dispatch
 pub fn is_queued(state: FirstMessageDelivery) -> bool {
-    match state {
-        FirstMessageDelivery::Queued => true,
-        FirstMessageDelivery::DispatchFenced
-        | FirstMessageDelivery::WriteConfirmed
-        | FirstMessageDelivery::ExecutionObserved
-        | FirstMessageDelivery::Completed
-        | FirstMessageDelivery::Failed
-        | FirstMessageDelivery::RecoveryRequired => false,
-    }
+    waits_for_dispatch(delivery_state(state))
 }
 
 // formal: core — Record the failed first message on the Agent and as the next entry of its log. | MongoDB driver and BSON | Scan the complete log first, replace the Agent at its read revision and log head, and insert the entry after it. A used up revision is a conflict, and a used up log has no next entry. Also decided by agent_access_requests::worker_rules::exactly_one_match. | agent_access_requests::worker_rules::next_claim_revision

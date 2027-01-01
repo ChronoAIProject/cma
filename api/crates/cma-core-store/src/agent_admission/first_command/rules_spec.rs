@@ -135,4 +135,11 @@ pub open spec fn first_command_release_rule(release: Release<'_>, fence: i64, re
     }
 }
 
+pub open spec fn first_command_new_rule<C>(reserved: Reserved<C>, taken: Result<C, EarlierCommand>) -> bool {
+    match taken {
+        Ok(command) => reserved == Reserved::New(command),
+        Err(EarlierCommand) => reserved is Earlier,
+    }
+}
+
 } // verus!

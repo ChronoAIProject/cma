@@ -1,5 +1,6 @@
 use cma_core_store::trigger_first_messages::execution::rules::*;
 use cma_sandbox_domain::status::SandboxStatus;
+use cma_types::{resource_access::ResourceOwner, SubjectId};
 use vstd::prelude::*;
 
 verus! {
@@ -82,6 +83,20 @@ fn an_attempt_counts_only_under_an_execution(before: u32)
     let unbound = attempt_is_fenced(None, false);
     let strange = attempt_is_fenced(None, true);
     assert(kept && !free && fenced && unbound && !strange); // checks execution_attempt_rule with first_message_execution_client::an_attempt_counts_only_under_an_execution in trigger_first_message_execution::a_new_attempt_needs_an_execution
+}
+
+fn an_organization_is_not_its_person(one: SubjectId, same: SubjectId, two: SubjectId)
+    requires one.0@ == same.0@, one.0@ != two.0@,
+{
+    let person = ResourceOwner::Person { subject: one };
+    let organization = ResourceOwner::Organization { subject: same };
+    let other = ResourceOwner::Person { subject: two };
+    let own = owner_is_named(&person, &person);
+    let whole = owner_is_named(&organization, &organization);
+    let crossed = owner_is_named(&person, &organization);
+    let back = owner_is_named(&organization, &person);
+    let foreign = owner_is_named(&person, &other);
+    assert(own && whole && !crossed && !back && !foreign); // checks execution_owner_rule with first_message_execution_client::an_organization_is_not_its_person in trigger_first_message_execution::a_sandbox_without_a_policy_belongs_to_its_person
 }
 
 } // verus!

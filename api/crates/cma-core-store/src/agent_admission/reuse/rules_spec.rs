@@ -34,4 +34,11 @@ pub open spec fn reuse_binding_version_rule(published: bool, version: i64) -> bo
     version == if published { 2i64 } else { 1i64 }
 }
 
+pub open spec fn reuse_report_rule<R>(recorded: Option<R>, report: ReuseReport<R>) -> bool {
+    match report {
+        ReuseReport::Published(kept) => recorded == Some(kept),
+        ReuseReport::Standing => recorded is None,
+    }
+}
+
 } // verus!

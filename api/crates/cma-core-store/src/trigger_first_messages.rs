@@ -16,6 +16,7 @@ use mongodb::{
 };
 
 use crate::{
+    agent_log_segments::writer_commit::rules::stored_exactly,
     sandbox_storage::{
         agent_records::TRIGGER_BINDING_FIELD,
         records::{read_record, require_version},
@@ -83,12 +84,13 @@ pub fn binding_document(
 }
 
 #[doc(hidden)]
-// formal: blocked — Read a binding only from the exact row that it is written to. | BSON and Serde | An unreadable record is damage. A readable one whose row has another key, another index field or one field more is a conflict. | trigger_first_messages::a_binding_is_read_only_from_its_exact_row
+// formal: core — Read a binding only from the exact row that it is written to. | BSON and Serde | An unreadable record is damage. A readable one is written again, and a row with another key, another index field or one field more is a conflict. | agent_log_segments::writer_commit::rules::stored_exactly
 pub fn read_binding(document: &Document) -> Result<TriggerFirstMessageBinding, SandboxStoreError> {
     require_version(document).map_err(SandboxStoreError::Corrupt)?;
     let binding: TriggerFirstMessageBinding =
         read_record(document).map_err(SandboxStoreError::Corrupt)?;
-    if document != &binding_document(&binding)? {
+    let written = binding_document(&binding)?;
+    if !stored_exactly(Some(document), &written, <Document as PartialEq>::eq) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(binding)

@@ -371,3 +371,27 @@ pub fn command_is_released(release: Release<'_>, fence: i64) -> bool {
     };
     release.names_operation && held && left_the_startup && release.same_receipt
 }
+
+/// What a reservation found under the key of a first command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reserved<C> {
+    /// This reservation has created the command.
+    New(C),
+    /// The command stood already.
+    Earlier,
+}
+
+/// An earlier command has the key of a new one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EarlierCommand;
+
+// Rule — A first message takes only the command that its own reservation has created. An earlier one is a conflict, also under the same key.
+#[cfg_attr(verus_keep_ghost, verus_spec(taken => ensures first_command_new_rule(reserved, taken)))]
+pub fn newly_reserved<C>(reserved: Reserved<C>) -> Result<C, EarlierCommand> {
+    match reserved {
+        Reserved::New(command) => Ok(command),
+        Reserved::Earlier => Err(EarlierCommand),
+    }
+}

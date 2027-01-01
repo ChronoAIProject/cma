@@ -39,7 +39,7 @@ use crate::{
 pub mod rules;
 use rules::{
     advances_parents, binding_version, message_step, must_be_unused, needs_binding, reuse_mode,
-    turns_used_away, ReuseMode, ReuseOrigin,
+    reuse_report, turns_used_away, ReuseMode, ReuseOrigin, ReuseReport,
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
@@ -457,11 +457,13 @@ async fn has_row(
 }
 
 #[doc(hidden)]
-// formal: blocked — Report a reuse with its publication, or as an existing Agent without one. | Layer 2 creation | The creation is kept unchanged in both receipts. | agent_reuse::a_publication_makes_a_reused_receipt
+// formal: core — Report a reuse with its publication, or as an existing Agent without one. | Layer 2 creation | The creation is kept unchanged in both receipts. | agent_admission::reuse::rules::reuse_report
 pub fn reuse_receipt(creation: AgentCreation, recorded: Option<Recorded>) -> AdmissionReceipt {
-    match recorded {
-        Some(recorded) => AdmissionReceipt::Reused(Box::new(ReusedReceipt { creation, recorded })),
-        None => AdmissionReceipt::Existing(Box::new(creation)),
+    match reuse_report(recorded) {
+        ReuseReport::Published(recorded) => {
+            AdmissionReceipt::Reused(Box::new(ReusedReceipt { creation, recorded }))
+        }
+        ReuseReport::Standing => AdmissionReceipt::Existing(Box::new(creation)),
     }
 }
 

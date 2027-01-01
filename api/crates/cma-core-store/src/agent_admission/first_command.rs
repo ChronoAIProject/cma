@@ -42,9 +42,9 @@ pub use rules::AdmissionPath;
 use rules::{
     admission_path, agent_is_starting, command_is_admitted, command_is_released, command_waits,
     first_evidence, first_reservation, funding_is_valid, hold_is_recorded, is_exactly,
-    message_is_admitted, operation_starts_agent, path_attaches, startup_is_held, BoundMessage,
-    CommandSource, FirstEvidence, FirstRequest, FundUse, FundedCommand, KeptMessage, OwnMessage,
-    Release, RequestOrigin, StoredCommand, StoredEvidence, StoredHold,
+    message_is_admitted, newly_reserved, operation_starts_agent, path_attaches, startup_is_held,
+    BoundMessage, CommandSource, FirstEvidence, FirstRequest, FundUse, FundedCommand, KeptMessage,
+    OwnMessage, Release, RequestOrigin, Reserved, StoredCommand, StoredEvidence, StoredHold,
 };
 
 const FIELD: &str = "startup_command";
@@ -209,11 +209,18 @@ pub async fn reserve<S>(
 }
 
 #[doc(hidden)]
-// formal: blocked — Hand out the receipt of a new command only. | Layer 2 reservation result | An earlier command of the same key is a conflict, because this Agent is new to it. | agent_first_command::an_earlier_command_is_a_conflict
+// formal: core — Hand out the receipt of a new command only. | Layer 2 reservation result | An earlier command of the same key is a conflict, because this Agent is new to it. | agent_admission::first_command::rules::newly_reserved
 pub fn new_receipt(result: CommandReservationResult) -> Result<AdmissionReceipt, ApplyError> {
+    let command = newly_reserved(reservation_answer(result)).map_err(|_| conflict())?;
+    Ok(command.receipt)
+}
+
+#[doc(hidden)]
+// formal: blocked — Name what a reservation has found. | Layer 2 reservation result | The stored type has no specification here. Each of its two answers has one name, and the new command is handed on unchanged. | agent_first_command::a_reservation_names_a_new_or_an_earlier_command
+pub fn reservation_answer(result: CommandReservationResult) -> Reserved<Box<AdmittedAgentCommand>> {
     match result {
-        CommandReservationResult::Created(record) => Ok(record.receipt),
-        CommandReservationResult::Existing(_) => Err(conflict()),
+        CommandReservationResult::Created(command) => Reserved::New(command),
+        CommandReservationResult::Existing(_) => Reserved::Earlier,
     }
 }
 

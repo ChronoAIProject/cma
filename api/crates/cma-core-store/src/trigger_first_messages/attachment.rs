@@ -27,7 +27,11 @@ use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_admission::{
         command_ids_at,
-        first_command::{rules::first_reservation, startup_lease, ReservationWork},
+        first_command::{
+            reservation_answer,
+            rules::{first_reservation, newly_reserved},
+            startup_lease, ReservationWork,
+        },
     },
     agent_admission_errors::{helper_error::HelperError, ApplyError},
     create_rollback::startup_operation_id,
@@ -160,12 +164,10 @@ fn prepare(
 }
 
 #[doc(hidden)]
-// formal: blocked — Hand out a new command only. | Layer 2 reservation result | An earlier command of the same key is a conflict, because this message has no binding yet. | trigger_first_message_attachment::an_earlier_command_is_not_bound
+// formal: core — Hand out a new command only. | Layer 2 reservation result | An earlier command of the same key is a conflict, because this message has no binding yet. | agent_admission::first_command::rules::newly_reserved
 pub fn new_command(result: CommandReservationResult) -> Result<AdmittedAgentCommand, ApplyError> {
-    match result {
-        CommandReservationResult::Created(command) => Ok(*command),
-        CommandReservationResult::Existing(_) => Err(conflict()),
-    }
+    let command = newly_reserved(reservation_answer(result)).map_err(|_| conflict())?;
+    Ok(*command)
 }
 
 // formal: core — Name the binding on the row of its Agent. | MongoDB driver | A startup writes under its own fence, and every other admission at the read revision and only where no binding stands. | agent_access_requests::worker_rules::exactly_one_match

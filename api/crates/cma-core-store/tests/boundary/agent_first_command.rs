@@ -367,6 +367,15 @@ fn an_earlier_command_is_a_conflict() {
     assert_eq!(existing.map_err(refusal), Err("conflict"));
 }
 
+#[test]
+fn a_reservation_names_a_new_or_an_earlier_command() {
+    let command = Box::new(command_row_authority::command());
+    let new = reservation_answer(CommandReservationResult::Created(command.clone()));
+    assert_eq!(new, Reserved::New(command.clone()));
+    let earlier = reservation_answer(CommandReservationResult::Existing(command));
+    assert_eq!(earlier, Reserved::Earlier);
+}
+
 /// The stored evidence of one first command. A test changes one part of it.
 #[derive(Clone)]
 struct Admitted {

@@ -94,3 +94,22 @@ pub fn binding_version(published: bool) -> i64 {
         1
     }
 }
+
+/// How a reuse is reported.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReuseReport<R> {
+    /// A new publication made the reuse.
+    Published(R),
+    /// The Agent stood already, and nothing was published for it.
+    Standing,
+}
+
+// Rule — A reuse with a publication is reported with exactly this publication. Without one the Agent stood already.
+#[cfg_attr(verus_keep_ghost, verus_spec(report => ensures reuse_report_rule(recorded, report)))]
+pub fn reuse_report<R>(recorded: Option<R>) -> ReuseReport<R> {
+    match recorded {
+        Some(recorded) => ReuseReport::Published(recorded),
+        None => ReuseReport::Standing,
+    }
+}

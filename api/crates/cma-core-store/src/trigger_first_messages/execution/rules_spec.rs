@@ -52,4 +52,11 @@ pub open spec fn execution_attempt_rule(attempts: Option<(u32, u32)>, is_fenced:
     }
 }
 
+pub open spec fn execution_owner_rule(owner: &ResourceOwner, named: &ResourceOwner, same: bool) -> bool {
+    same <==> {
+        ||| owner matches ResourceOwner::Person { subject: left } && named matches ResourceOwner::Person { subject: right } && left.0@ == right.0@
+        ||| owner matches ResourceOwner::Organization { subject: left } && named matches ResourceOwner::Organization { subject: right } && left.0@ == right.0@
+    }
+}
+
 } // verus!

@@ -21,7 +21,7 @@ use cma_core_store::{
 };
 use layer2_core::{
     ids::{AgentId, SandboxId, SubjectId, WorkspaceId},
-    resource_access::{ResourceAccessStoreError, ResourcePolicyRecord},
+    resource_access::{ResourceAccessStoreError, ResourceOwner, ResourcePolicyRecord},
     sandbox::{
         agent_io::{
             AdmittedAgentCommand, CommandClaim, CommandFailureCode, CommandLane, CommandLease,
@@ -54,10 +54,15 @@ fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
 fn read_policy(row: &Document) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
     let sandbox = pending_adoption::sandbox();
     let owner = row.get_str("owner");
+    let mut owner = person(owner.map_err(|_| ResourceAccessStoreError::Corrupt)?);
+    if let (ResourceOwner::Person { subject }, true) = (&owner, row.contains_key("organization")) {
+        let subject = subject.clone();
+        owner = ResourceOwner::Organization { subject };
+    }
     Ok(ResourcePolicyRecord {
         sandbox_id: sandbox.id,
         sandbox_created_at: sandbox.created_at,
-        owner: person(owner.map_err(|_| ResourceAccessStoreError::Corrupt)?),
+        owner,
         organization_evidence: None,
         revision: 7,
     })
@@ -509,6 +514,11 @@ async fn a_sandbox_without_a_policy_belongs_to_its_person() {
     }
     let other = refused(&bound, policy("other".into())).await;
     assert_eq!(other, Some("missing"));
+    // An organization is another owner than a person, also with the same subject.
+    let organization = changed(&policy("owner".into()), POLICIES, |row| {
+        row.insert("organization", true);
+    });
+    assert_eq!(refused(&bound, organization).await, Some("missing"));
     let damaged = refused(&bound, policy(Bson::Null)).await;
     assert_eq!(damaged, Some("unavailable"));
 }

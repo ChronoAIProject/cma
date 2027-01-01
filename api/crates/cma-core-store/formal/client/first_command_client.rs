@@ -168,4 +168,10 @@ fn a_command_leaves_only_its_own_startup(fence: i64)
     assert(queued && interrupted && !waiting && !later && !unfenced && !receipt && !operation); // checks first_command_release_rule with first_command_client::a_command_leaves_only_its_own_startup in agent_first_command::a_release_counts_only_for_its_own_startup
 }
 
+fn only_its_own_reservation_gives_a_command() {
+    let new = newly_reserved(Reserved::New(7u64));
+    let earlier = newly_reserved(Reserved::<u64>::Earlier);
+    assert(new == Ok::<u64, EarlierCommand>(7u64) && earlier is Err); // checks first_command_new_rule with first_command_client::only_its_own_reservation_gives_a_command in agent_first_command::an_earlier_command_is_a_conflict
+}
+
 } // verus!

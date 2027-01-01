@@ -1,5 +1,6 @@
 //! Decide whether the command of a first message may run now.
 use cma_sandbox_domain::status::SandboxStatus;
+use cma_types::resource_access::ResourceOwner;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -122,5 +123,20 @@ pub fn attempt_is_fenced(attempts: Option<(u32, u32)>, is_fenced: bool) -> bool 
     match attempts {
         Some((before, after)) => before == after || is_fenced,
         None => !is_fenced,
+    }
+}
+
+// Rule — A command runs only for the owner under whose policy it was admitted. A person and an organization are two owners, also with the same subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures execution_owner_rule(owner, named, same)))]
+pub fn owner_is_named(owner: &ResourceOwner, named: &ResourceOwner) -> bool {
+    match owner {
+        ResourceOwner::Person { subject } => match named {
+            ResourceOwner::Person { subject: named } => subject.as_str() == named.as_str(),
+            ResourceOwner::Organization { .. } => false,
+        },
+        ResourceOwner::Organization { subject } => match named {
+            ResourceOwner::Organization { subject: named } => subject.as_str() == named.as_str(),
+            ResourceOwner::Person { .. } => false,
+        },
     }
 }

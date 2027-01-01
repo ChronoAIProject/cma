@@ -27,7 +27,8 @@ use crate::{
 pub mod rules;
 use rules::{
     agent_executes, attempt_is_fenced, claim_is_current, command_is_ready, is_held_by_cleanup,
-    lane_is_free, lineage_is_ready, parent_executes, ClaimProof, LaneProof, LineageProof,
+    lane_is_free, lineage_is_ready, owner_is_named, parent_executes, ClaimProof, LaneProof,
+    LineageProof,
 };
 
 const CLEANUP_ADMISSION: &str = "channel_reuse_cleanup_admission";
@@ -99,7 +100,7 @@ async fn read_only(
     proof
 }
 
-// formal: blocked — Read every row of an execution in one order and hand them to the Layer 2 proof. | MongoDB driver and the Layer 2 execution proof | A command of another owner than the Sandbox is not found. Every other refusal is made by the function of its row. | trigger_first_message_execution::every_row_can_refuse_an_execution
+// formal: core — Read every row of an execution in one order and hand them to the Layer 2 proof. | MongoDB driver and the Layer 2 execution proof | A command of another owner than the Sandbox is not found. Every other refusal is made by the function of its row. | trigger_first_messages::execution::rules::owner_is_named
 async fn read_proof(
     rows: ExecutionRows<'_>,
     command: &AdmittedAgentCommand,
@@ -134,7 +135,7 @@ async fn read_proof(
     let policy = find(rows.policies, parent.id.as_str(), session).await?;
     let policy = policy.as_ref().map(rows.read_policy).transpose();
     let (owner, fence) = parent_policy(&parent, policy.map_err(unavailable)?.as_ref());
-    if owner != command.receipt.envelope.owner {
+    if !owner_is_named(&owner, &command.receipt.envelope.owner) {
         return Err(SandboxStoreError::NotFound);
     }
     TriggerExecutionProof::checked(

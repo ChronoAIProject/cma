@@ -54,4 +54,10 @@ fn only_the_second_version_names_a_publication() {
     assert(plain == 1 && published == 2); // checks reuse_binding_version_rule with agent_reuse_client::only_the_second_version_names_a_publication in agent_reuse::a_binding_is_read_back_by_its_own_request
 }
 
+fn a_reuse_is_reported_with_its_own_publication() {
+    let published = reuse_report(Some(7u64));
+    let standing = reuse_report(None::<u64>);
+    assert(published == ReuseReport::Published(7u64) && standing == ReuseReport::<u64>::Standing); // checks reuse_report_rule with agent_reuse_client::a_reuse_is_reported_with_its_own_publication in agent_reuse::a_publication_makes_a_reused_receipt
+}
+
 } // verus!
