@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -43,3 +43,3 @@
+ pub fn reflector_cache_ready_spare(observed: bool, desired: u32, ready: u32) -> bool {
+-    observed && desired > 0 && ready > 0
++    observed && ready > 0
+ }

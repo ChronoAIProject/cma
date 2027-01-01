@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn reflector_cache_deleting_uid_rule(observed: Option<&str>, expected: Option<&str>, result: bool) -> bool {
+-    result <==> observed.is_some() && (!expected.is_some() || observed.unwrap()@ == expected.unwrap()@)
++    result <==> observed.is_some()
+ }

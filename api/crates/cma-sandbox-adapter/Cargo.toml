@@ -3676,3 +3676,140 @@ items = [
     "startup_breaker_policy::startup_probe_backoff", "startup_breaker_policy::startup_record_matches",
     "startup_breaker_policy::startup_incarnation_matches", "startup_breaker_policy::startup_replace_delivery",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Deliver native Runtime assignment under the exact qualified authority, preserving provider receipt order and diagnostic bounds."
+items = [
+    "assignment", "assignment::AssignmentError", "assignment::AssignmentError::Provider",
+    "assignment::AssignmentError::Rejected", "assignment::AssignmentError::Unavailable",
+    "assignment::AssignmentError::Wire", "assignment::ASSIGN_TIMEOUT", "assignment::RECEIPT_LIMIT",
+    "assignment::REFUSAL_DETAIL_LIMIT", "assignment::STDERR_LIMIT", "assignment::TypedAssignmentRefusal",
+    "assignment::assign_runtime", "assignment::confirm_staging_startup_failure", "assignment::assignment_identity",
+    "assignment::deliver_assignment", "assignment::parse_typed_assignment_refusal",
+    "assignment::sanitize_assignment_output", "assignment_policy", "assignment_policy::STDERR_LIMIT",
+    "assignment_policy::TypedAssignmentRefusal", "assignment_policy::TypedAssignmentRefusal::InvalidContract",
+    "assignment_policy::TypedAssignmentRefusal::ExplicitRefusal", "assignment_policy::TypedAssignmentRefusal::RefusedClass",
+    "assignment_policy::assignment_authority", "assignment_policy::assignment_label_matches",
+    "assignment_policy::assignment_annotations_match", "assignment_policy::assignment_success",
+    "assignment_policy::is_exit_code_cause", "assignment_policy::assignment_refusal_exit",
+    "assignment_policy::assignment_refusal_kind", "assignment_policy::refusal_input_allowed",
+    "assignment_policy::assignment_candidate_name_matches", "assignment_policy::assignment_receipt_keeps_authority",
+    "assignment_policy::assignment_output_fits", "assignment_policy::assignment_detail",
+    "assignment_policy::assignment_secret",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify native runtime assignment before delivery and re-observe its exact evidence afterward."
+items = [
+    "native_assignment",
+    "native_assignment::assign_native_runtime",
+    "native_assignment_policy",
+    "native_assignment_policy::native_assignment_fresh_proof",
+    "native_assignment_policy::native_assignment_precedence",
+    "native_assignment_policy::native_assignment_can_deliver",
+    "native_assignment_policy::native_assignment_post_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Track the native pool reflectors and project exact scoped Kubernetes Watch evidence."
+items = [
+    "reflector_watch",
+    "reflector_watch::WatchDelta",
+    "reflector_watch::WatchDelta::Reset",
+    "reflector_watch::WatchDelta::Upsert",
+    "reflector_watch::WatchDelta::Delete",
+    "reflector_watch::ObservedPool",
+    "reflector_watch::ObservedPool::status",
+    "reflector_watch::ObservedPool::pool",
+    "reflector_watch::ObservedPool::template",
+    "reflector_watch::apply_definition_delta",
+    "reflector_watch::run_watch_loop",
+    "reflector_watch::observe_cached_pools",
+    "reflector_watch_policy",
+    "reflector_watch_policy::reflector_remove_evict",
+    "reflector_watch_policy::reflector_backoff",
+    "reflector_watch_policy::reflector_resource_version_expired",
+    "reflector_watch_policy::reflector_accept_watch_version",
+    "reflector_watch_policy::reflector_pool_scope",
+    "reflector_watch_policy::reflector_removal",
+    "reflector_watch_policy::RemovalWitness",
+    "reflector_watch_policy::RemovalWitness::Clear",
+    "reflector_watch_policy::RemovalWitness::Record",
+    "reflector_watch_policy::RemovalWitness::RecordMissingUid",
+    "reflector_watch_policy::RemovalWitness::Keep",
+    "discovery_policy", "discovery_policy::discovery_inventory_optional",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read immutable native pool Watch snapshots and qualify the exact retained resource-removal evidence."
+items = [
+    "reflector_cache",
+    "reflector_cache::CachedPoolView", "reflector_cache::CachedPoolView::is_terminating",
+    "reflector_cache::CachedStaticNetPol", "reflector_cache::PoolProjection", "reflector_cache::PoolProjection::is_synced",
+    "reflector_cache::ReflectorHealth", "reflector_cache::ReflectorCounters",
+    "reflector_cache::ReflectorCounters::record_restart", "reflector_cache::ReflectorCounters::touch_sync",
+    "reflector_cache::WatchKind", "reflector_cache::WatchKind::WarmPool", "reflector_cache::WatchKind::Template",
+    "reflector_cache::WatchKind::NetworkPolicy", "reflector_cache::WatchKind::metric_label",
+    "reflector_cache::initialize_restart_metrics", "reflector_cache::PoolReflectorCache",
+    "reflector_cache::PoolReflectorCache::new", "reflector_cache::PoolReflectorCache::from_projection",
+    "reflector_cache::PoolReflectorCache::wait_initial_sync", "reflector_cache::PoolReflectorCache::snapshot",
+    "reflector_cache::PoolReflectorCache::select", "reflector_cache::PoolReflectorCache::get_pool",
+    "reflector_cache::PoolReflectorCache::inventory_cached", "reflector_cache::PoolReflectorCache::is_pool_absent",
+    "reflector_cache::PoolReflectorCache::is_template_absent", "reflector_cache::PoolReflectorCache::synced_pool",
+    "reflector_cache::PoolReflectorCache::synced_template", "reflector_cache::PoolReflectorCache::is_template_deleting",
+    "reflector_cache::PoolReflectorCache::saw_pool_removed", "reflector_cache::PoolReflectorCache::saw_template_removed",
+    "reflector_cache::PoolReflectorCache::get_static_netpol", "reflector_cache::PoolReflectorCache::changed",
+    "reflector_cache::PoolReflectorCache::is_synced", "reflector_cache::PoolReflectorCache::health",
+    "reflector_cache_policy", "reflector_cache_policy::reflector_cache_live",
+    "reflector_cache_policy::reflector_cache_synced", "reflector_cache_policy::reflector_cache_absence",
+    "reflector_cache_policy::reflector_cache_deleting_uid", "reflector_cache_policy::reflector_cache_removed_uid",
+    "reflector_cache_policy::reflector_cache_ready_spare",
+    "reflector_cache_policy::WatchKind", "reflector_cache_policy::WatchKind::WarmPool",
+    "reflector_cache_policy::WatchKind::Template", "reflector_cache_policy::WatchKind::NetworkPolicy",
+    "reflector_cache_policy::reflector_restart_destination",
+    "reflector_cache_policy::reflector_synced_lookup",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify and renew a bounded native runtime deadline under the original Kubernetes fence."
+items = [
+    "funding",
+    "funding::FundedDeadline",
+    "funding::FundedDeadline::as_str",
+    "funding::FundingError",
+    "funding::FundingError::Rejected",
+    "funding::FundingError::Provider",
+    "funding::deadline",
+    "funding::apply",
+    "funding::set_funded_deadline",
+    "funding_policy",
+    "funding_policy::MAX_FUNDING_WINDOW_SECONDS",
+    "funding_policy::RETAIN_HOME",
+    "funding_policy::FundingRenewal",
+    "funding_policy::FundingRenewal::Expired",
+    "funding_policy::FundingRenewal::AlreadyCovered",
+    "funding_policy::FundingRenewal::Extend",
+    "funding_policy::funding_window",
+    "funding_policy::funding_retains_home",
+    "funding_policy::funding_policy_admission",
+    "funding_policy::funding_renewal",
+    "funding_policy::funding_confirmation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read native Sandbox readiness and qualify the actual Pod owner."
+items = [
+    "sandbox_model", "sandbox_model::sandbox_ready", "sandbox_model::owned_sandbox_pod",
+    "sandbox_model::SPEC_ANNOTATION", "sandbox_model::sandbox_spec_digest",
+    "sandbox_model::sandbox_spec_annotation_matches",
+    "sandbox_model_policy", "sandbox_model_policy::sandbox_conditions_ready",
+    "sandbox_model_policy::sandbox_pod_owner_matches",
+    "sandbox_model_policy::sandbox_spec_digest_matches",
+    "sandbox_model_policy::legacy_sandbox_probe_fields",
+]

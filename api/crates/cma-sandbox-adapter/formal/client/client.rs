@@ -649,3 +649,18 @@ mod native_home_proof;
 mod native_runtime_recovery;
 #[path = "native_runtime_proof_client.rs"]
 mod native_runtime_proof;
+
+#[path = "assignment_transport_client.rs"]
+mod assignment_transport;
+
+#[path = "native_assignment_client.rs"]
+mod native_assignment;
+
+#[path = "reflector_cache_client.rs"]
+mod reflector_cache;
+#[path = "reflector_watch_client.rs"]
+mod reflector_watch;
+
+mod native_funding;
+mod native_sandbox_model;
+mod native_pool_discovery;

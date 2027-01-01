@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
+@@ -28,3 +28,3 @@
+     &&& (kind is WarmPool ==> result.0 == 0 && result.1@ == "sandboxwarmpool"@)
+-    &&& (kind is Template ==> result.0 == 1 && result.1@ == "sandboxtemplate"@)
++    &&& (kind is Template ==> result.0 == 1 && result.1@ == "sandboxwarmpool"@)
+     &&& (kind is NetworkPolicy ==> result.0 == 2 && result.1@ == "networkpolicy"@)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy.rs
+@@ -29,3 +29,3 @@
+     match observed {
+-        Some(version) if !version.is_empty() => Some(version),
++        Some(version) => Some(version),
+         _ => None,

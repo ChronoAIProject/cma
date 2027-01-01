@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn reflector_cache_absence(synced: bool, present: bool) -> bool {
+-    synced && !present
++    !present
+ }

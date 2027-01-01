@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy.rs
+@@ -60,3 +60,3 @@
+             Some(Some(uid)) => RemovalWitness::Record(uid),
+-            Some(None) => RemovalWitness::RecordMissingUid,
++            Some(None) => RemovalWitness::Keep,
+             None => RemovalWitness::Keep,

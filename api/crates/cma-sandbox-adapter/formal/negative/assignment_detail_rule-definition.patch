@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn assignment_detail_rule(stdout: Seq<u8>, stderr: Seq<u8>, result: Seq<u8>) -> bool {
+-    result == if stderr.len() == 0 && stdout.len() > 0 { stdout } else { stderr }
++    result == if stdout.len() > 0 { stdout } else { stderr }
+ }

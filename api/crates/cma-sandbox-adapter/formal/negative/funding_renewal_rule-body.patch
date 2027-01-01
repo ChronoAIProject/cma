@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy.rs
++++ b/src/agent_sandbox/funding_policy.rs
+@@ -43,3 +43,3 @@
+         FundingRenewal::Expired
+-    } else if previous >= requested {
++    } else if previous > requested {
+         FundingRenewal::AlreadyCovered

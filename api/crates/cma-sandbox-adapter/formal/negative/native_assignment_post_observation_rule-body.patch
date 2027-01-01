@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy.rs
++++ b/src/agent_sandbox/native_assignment_policy.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    same_pod && same_annotations && same_spec
++    same_pod && same_annotations
+ }

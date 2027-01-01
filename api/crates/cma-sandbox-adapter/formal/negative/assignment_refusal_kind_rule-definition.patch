@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -48,3 +48,3 @@
+     let has_error = match error { Some(error) => error@.len() > 0, None => false };
+-    result == (if !has_error || refusal == Some(false) {
++    result == (if refusal == Some(false) {
+         None

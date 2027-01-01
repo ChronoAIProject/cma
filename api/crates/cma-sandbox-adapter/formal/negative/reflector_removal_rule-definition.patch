@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
+@@ -29,4 +29,4 @@
+         RemovalWitness::Record(uid) => !present && prior_uid == Some(Some(uid)),
+-        RemovalWitness::RecordMissingUid => !present && prior_uid == Some(None),
+-        RemovalWitness::Keep => !present && prior_uid.is_none(),
++        RemovalWitness::RecordMissingUid => false,
++        RemovalWitness::Keep => !present && (prior_uid.is_none() || prior_uid == Some(None)),
+     }

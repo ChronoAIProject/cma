@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -49,3 +49,3 @@
+ pub fn is_exit_code_cause(reason: Option<&str>) -> bool {
+-    matches!(reason, Some(value) if value == "ExitCode")
++    matches!(reason, Some(value) if value != "ExitCode")
+ }

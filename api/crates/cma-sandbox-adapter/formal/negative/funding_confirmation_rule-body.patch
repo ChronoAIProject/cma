@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy.rs
++++ b/src/agent_sandbox/funding_policy.rs
+@@ -60,3 +60,3 @@
+         (None, None) => true,
+-        (Some(expected), Some(observed)) => expected == observed,
++        (Some(_), Some(_)) => true,
+         _ => false,

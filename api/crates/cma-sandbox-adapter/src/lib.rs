@@ -242,3 +242,12 @@ pub use agent_sandbox::{nonexecuting, nonexecuting_policy};
 
 pub use agent_sandbox::pool::{native_proof as native_home_proof, native_proof_policy};
 pub use agent_sandbox::{native_runtime_proof, runtime_proof_policy, runtime_recovery, runtime_recovery_policy};
+
+pub use agent_sandbox::{assignment, assignment_policy, native_assignment, native_assignment_policy};
+
+pub use agent_sandbox::pool::{reflector_cache, reflector_cache_policy};
+pub use agent_sandbox::pool::{reflector_watch, reflector_watch_policy};
+pub use agent_sandbox::pool::discovery_policy;
+
+pub use agent_sandbox::{funding, funding_policy};
+pub use agent_sandbox::{sandbox_model, sandbox_model_policy};

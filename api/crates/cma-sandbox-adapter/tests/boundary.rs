@@ -1091,3 +1091,21 @@ mod native_runtime_proof;
 
 #[path = "boundary/native_runtime_recovery.rs"]
 mod native_runtime_recovery;
+
+#[path = "boundary/assignment_transport.rs"]
+mod assignment_transport;
+
+#[path = "boundary/native_assignment.rs"]
+mod native_assignment;
+
+#[path = "boundary/reflector_cache.rs"]
+mod reflector_cache;
+
+#[path = "boundary/reflector_watch.rs"]
+mod reflector_watch;
+
+#[path = "boundary/native_funding.rs"]
+mod native_funding;
+
+#[path = "boundary/native_sandbox_model.rs"]
+mod native_sandbox_model;

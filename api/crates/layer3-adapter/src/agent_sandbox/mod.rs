@@ -1,10 +1,13 @@
 //! Direct, ownership-confined integration with the infra-owned agent-sandbox API.
 //! The controller creates Pods; CMA submits and observes only its own resources.
 
+#[path = "allocation_dispatch_caller.rs"]
 mod allocation_dispatch;
 pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
+#[path = "assignment_caller.rs"]
 mod assignment;
+#[path = "connection_caller.rs"]
 pub(crate) mod connection;
 mod create_outcome {
     use super::connection::MetadataPreDispatchError;
@@ -19,6 +22,7 @@ mod create_outcome {
     #[path = "tests.rs"]
     mod tests;
 }
+#[path = "funding_caller.rs"]
 pub(crate) mod funding;
 #[path = "idle_bootstrap_caller.rs"]
 mod idle_bootstrap;
@@ -28,11 +32,14 @@ mod metric_candidates;
 #[path = "metric_observation_caller.rs"]
 mod metric_observation;
 pub use cma_sandbox_adapter::metric_candidates::{MetricCandidate, MetricCandidates};
+#[path = "model_caller.rs"]
 mod model;
 pub use cma_sandbox_adapter::metric_observation::{MetricIdentity, MetricRuntime};
 use cma_sandbox_adapter::capacity;
+#[path = "claim_guard_caller.rs"]
 mod claim_guard;
 mod discovery;
+#[path = "native_assignment_caller.rs"]
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
@@ -99,6 +106,7 @@ use cma_sandbox_adapter::target_startup;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
 pub(crate) use target_startup::TargetStartupExpectation;
 mod upgrade;
+#[path = "watch_ready_caller.rs"]
 mod watch_ready;
 pub use crate::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
 
@@ -144,7 +152,7 @@ pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
 pub(crate) use cma_sandbox_adapter::OWNER_LABEL;
 const RUNTIME_LABEL: &str = "cma/runtime-name";
-const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
+use cma_sandbox_adapter::sandbox_model::SPEC_ANNOTATION;
 
 pub(crate) enum WaitReadyOutcome {
     Ready((DynamicObject, Pod, PodBinding)),

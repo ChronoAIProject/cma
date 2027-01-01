@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -64,3 +64,3 @@
+     match code {
+-        Some(value) if value >= 1 && value <= 127 => Some(value),
++        Some(value) if value >= 1 && value < 127 => Some(value),
+         _ => None,

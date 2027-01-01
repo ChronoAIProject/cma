@@ -1,0 +1,10 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
+@@ -7,5 +7,5 @@
+ pub open spec fn reflector_backoff_rule(previous_ms: u64, result: u64) -> bool {
+-    &&& result <= 10_000
++    &&& result <= 9_999
+     &&& result <= previous_ms as int * 2
+-    &&& result == 10_000 || result == previous_ms as int * 2
++    &&& result == 9_999 || result == previous_ms as int * 2
+ }

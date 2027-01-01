@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy.rs
++++ b/src/agent_sandbox/native_assignment_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn native_assignment_can_deliver(observed_match: Option<bool>) -> bool {
+-    !matches!(observed_match, Some(false))
++    true
+ }

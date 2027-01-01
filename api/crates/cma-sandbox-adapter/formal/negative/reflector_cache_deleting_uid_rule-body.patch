@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -26,3 +26,3 @@
+         (Some(_), None) => true,
+-        (Some(observed), Some(expected)) => observed == expected,
++        (Some(_), Some(_)) => true,
+         _ => false,

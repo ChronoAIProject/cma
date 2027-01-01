@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy.rs
++++ b/src/agent_sandbox/funding_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn funding_retains_home(policy: Option<&str>) -> bool {
+-    matches!(policy, Some(mode) if mode == RETAIN_HOME)
++    policy.is_some()
+ }

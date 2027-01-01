@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result == (observed.0@ == expected.0@ && observed.1@ == expected.1@ && observed.2@ == expected.2@)
++    result == (observed.0@ == expected.0@ && observed.1@ == expected.1@)
+ }

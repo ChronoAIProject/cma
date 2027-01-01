@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn reflector_cache_live(pool_deleting: bool, template_deleting: bool) -> bool {
+-    !pool_deleting && !template_deleting
++    !pool_deleting
+ }

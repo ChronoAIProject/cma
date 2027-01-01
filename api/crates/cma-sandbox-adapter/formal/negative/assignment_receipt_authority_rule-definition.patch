@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn assignment_receipt_authority_rule(annotations_match: bool, spec_matches: bool, result: bool) -> bool {
+-    result <==> annotations_match && spec_matches
++    result <==> spec_matches
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/sandbox_model_policy.rs
++++ b/src/agent_sandbox/sandbox_model_policy.rs
+@@ -11,3 +11,3 @@
+         (Some(actual), Some(expected)) => actual == expected,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

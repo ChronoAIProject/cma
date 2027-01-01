@@ -35,6 +35,7 @@ fn scheduler_alias_preserves_first_seen_order_and_exact_edges() {
     }
 }
 
+#[path = "tests/recheck.rs"]
 mod recheck;
 
 async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<(DynamicObject, Pod, PodBinding)>

@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
+@@ -22,3 +22,2 @@
+     result <==> observed_namespace.is_some() && observed_namespace.unwrap()@ == namespace@
+-        && observed_deployment.is_some() && observed_deployment.unwrap()@ == deployment@
+ }

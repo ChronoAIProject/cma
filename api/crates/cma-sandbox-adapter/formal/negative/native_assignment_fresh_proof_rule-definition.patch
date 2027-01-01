@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy_spec.rs
++++ b/src/agent_sandbox/native_assignment_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_assignment_fresh_proof_rule(pool_image: bool, result: bool) -> bool {
+-    result <==> !pool_image
++    result <==> pool_image
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -90,3 +90,3 @@
+ pub fn refusal_input_allowed(bytes: usize) -> bool {
+-    bytes > 0 && bytes <= STDERR_LIMIT
++    bytes > 0 && bytes < STDERR_LIMIT
+ }
