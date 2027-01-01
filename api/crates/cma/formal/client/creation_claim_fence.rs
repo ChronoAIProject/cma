@@ -1,10 +1,7 @@
 //! Independent assertions about the lifecycle claim token.
 #![feature(proc_macro_hygiene)]
 
-#[path = "../../src/store/creation_outcomes/publication/claim_rules.rs"]
-mod claim_rules;
-
-use claim_rules::{claim_fence, claim_token, decimal_value, digits_start, valid_claim};
+use cma_claim_fence::claim_rules::{claim_fence, claim_token, decimal_value, digits_start, valid_claim};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
