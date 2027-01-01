@@ -407,6 +407,18 @@ fn only_code_11000_reports_a_taken_sequence() {
 
 #[test]
 fn unknown_commit_label_wins() {
+    let insert = bson::deserialize_from_document(doc! {
+        "writeErrors": [{ "index": 0_i32, "code": 11_000_i32, "errmsg": "fixture" }],
+    })
+    .unwrap();
+    let mut bulk = mongodb::error::BulkWriteError::default();
+    let ErrorKind::Write(WriteFailure::WriteError(write)) = *write_error(11_000).kind else {
+        unreachable!()
+    };
+    bulk.write_errors.insert(0, write);
+    let insert_duplicate = Error::from(ErrorKind::InsertMany(insert));
+    let bulk_duplicate = Error::from(ErrorKind::BulkWrite(bulk));
+
     // Labels, body retry without a duplicate, body retry with a duplicate, commit failure
     for (labels, plain_retry, duplicate_retry, failure) in [
         (&[][..], false, true, "failed"),
@@ -475,6 +487,8 @@ fn unknown_commit_label_wins() {
             (None, Some(11_000), false),
             (Some(command_error(11_000)), Some(11_000), true),
             (Some(write_error(11_000)), Some(11_000), true),
+            (Some(insert_duplicate.clone()), None, true),
+            (Some(bulk_duplicate.clone()), None, true),
             (Some(command_error(-11_000)), Some(-11_000), false),
             (Some(write_error(112)), Some(112), false),
             (Some(Error::custom("fixture")), None, false),
