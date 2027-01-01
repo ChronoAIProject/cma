@@ -320,9 +320,10 @@ pub(super) fn validate_launch(
     Ok(())
 }
 
+// formal: core — Apply the original 512-byte identifier policy to the actual conversation. | cma_runtime_wire::provider_finality::identifier
 pub(super) fn validate_conversation(conversation: &ConversationId) -> crate::Result<()> {
     let id: &str = conversation.0.as_ref();
-    if !cma_runtime_wire::bounded_text::valid(id, 512, true) {
+    if !cma_runtime_wire::provider_finality::identifier(id) {
         return Err(AdapterError::Rejected(
             "invalid agent conversation identity".into(),
         ));
