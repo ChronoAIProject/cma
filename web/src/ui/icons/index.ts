@@ -14,6 +14,7 @@ export type { IconProps } from './props';
 export { IconAgentPresetOutline16 } from './IconAgentPresetOutline16';
 export { IconApiOutline14 } from './IconApiOutline14';
 export { IconArchiveOutline20 } from './IconArchiveOutline20';
+export { IconBellOutline16 } from './IconBellOutline16';
 export { IconBranchOutline16 } from './IconBranchOutline16';
 export { IconBrowseOutline16 } from './IconBrowseOutline16';
 export { IconCheckOutline14 } from './IconCheckOutline14';

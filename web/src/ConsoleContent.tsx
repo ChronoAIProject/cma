@@ -53,12 +53,36 @@ import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
+import { NotificationsPage } from './notifications/NotificationsPage';
+import { notificationCopy } from './vocabulary/notificationCopy';
+import { useNotificationList, type NotificationsClient } from './data/notifications/queries';
+import { EmptyState } from './ui/EmptyState';
 
 const ConsoleInventory = lazyRoute(() =>
   import('./ConsoleInventory').then((module) => ({ default: module.ConsoleInventory })),
 );
 
-export function ConsoleContent({
+export function ConsoleContent(props: ConsoleContentProps) {
+  const client = useCmaClient();
+  const api = props.user.visitor ? undefined : client.notifications;
+  return api ? <ConsoleWithNotifications {...props} api={api} /> : <ConsoleBody {...props} />;
+}
+
+function ConsoleWithNotifications({
+  api,
+  ...props
+}: ConsoleContentProps & { readonly api: NotificationsClient }) {
+  const inbox = useNotificationList(api, props.visible ?? true);
+  return (
+    <ConsoleBody
+      {...props}
+      notifications={api}
+      unread={inbox.isError ? undefined : inbox.data?.unread_count}
+    />
+  );
+}
+
+function ConsoleBody({
   settlements,
   selectedRetired: observedRetired,
   retirementPending = false,
@@ -73,7 +97,12 @@ export function ConsoleContent({
   sidebarCollapsed: sharedCollapsed,
   onSidebarCollapsedChange,
   onServiceNavigate,
-}: ConsoleContentProps) {
+  notifications,
+  unread,
+}: ConsoleContentProps & {
+  readonly notifications?: NotificationsClient;
+  readonly unread?: number;
+}) {
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
@@ -200,6 +229,17 @@ export function ConsoleContent({
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Documents route={route} user={user} onNavigate={onNavigate} />
+    ) : route.kind === 'notifications' ? (
+      notifications ? (
+        <NotificationsPage
+          key={authEpoch}
+          api={notifications}
+          notificationId={route.notificationId}
+          active={visible}
+        />
+      ) : (
+        <EmptyState title={notificationCopy().inboxUnavailable} />
+      )
     ) : route.kind === 'docs' ? (
       <DocsPage view={route.view} onNavigate={onNavigate} />
     ) : isBotRoute(route) ? (
@@ -319,6 +359,7 @@ export function ConsoleContent({
     ) : route.kind === 'operations' ? (
       <OperationsRoute
         operator={operator}
+        notifications={notifications}
         capabilities={user.capabilities}
         principal={usagePrincipal}
         bindingDiagnostics={user.bindingDiagnostics === true}
@@ -427,6 +468,8 @@ export function ConsoleContent({
               triggers: canOpenTriggers,
               artifacts: client.documents !== undefined && !user.visitor,
               operations: canOpenOperations(user.capabilities),
+              notifications: notifications !== undefined,
+              unreadNotifications: unread,
             })}
             onHome={() => {
               setPanel(undefined);
