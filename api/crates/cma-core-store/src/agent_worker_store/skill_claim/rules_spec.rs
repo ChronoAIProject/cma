@@ -89,27 +89,27 @@ pub open spec fn skill_driver_error_rule<D, E, F: Fn(&E) -> bool>(error: E, tran
 
 #[verifier::prophetic]
 pub open spec fn skill_step_known<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
-    outcome: Result<Option<A>, ClaimError<D, E>>, conflict: G, transient: F,
+    outcome: Result<Option<A>, FenceFailure<D, E>>, conflict: G, transient: F,
 ) -> bool {
     match outcome {
         Ok(_) => true,
-        Err(ClaimError::Domain(refusal)) => conflict.requires((&refusal,)),
-        Err(ClaimError::Driver(error)) => transient.requires((&error,)),
+        Err(FenceFailure::Domain(refusal)) => conflict.requires((&refusal,)),
+        Err(FenceFailure::Driver(error)) => transient.requires((&error,)),
     }
 }
 
 #[verifier::prophetic]
 pub open spec fn skill_claim_step_rule<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
-    outcome: Result<Option<A>, ClaimError<D, E>>, conflict: G, transient: F, step: Result<A, ClaimLeave<D, E>>,
+    outcome: Result<Option<A>, FenceFailure<D, E>>, conflict: G, transient: F, step: Result<A, ClaimLeave<D, E>>,
 ) -> bool {
     match outcome {
         Ok(Some(claimed)) => step == Ok::<A, ClaimLeave<D, E>>(claimed),
         Ok(None) => step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Unclaimed),
-        Err(ClaimError::Domain(refusal)) => {
+        Err(FenceFailure::Domain(refusal)) => {
             ||| step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Unclaimed) && conflict.ensures((&refusal,), true)
             ||| step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Refused(refusal)) && conflict.ensures((&refusal,), false)
         },
-        Err(ClaimError::Driver(error)) => step matches Err(leave) && skill_driver_error_rule(error, transient, leave),
+        Err(FenceFailure::Driver(error)) => step matches Err(leave) && skill_driver_error_rule(error, transient, leave),
     }
 }
 
@@ -119,6 +119,42 @@ pub open spec fn skill_claim_end_rule<A, E>(claimed: A, reply: ClaimReply<E>, en
         ClaimReply::Retry => ClaimEnd::<A, E>::Again,
         ClaimReply::Failed(error) => ClaimEnd::<A, E>::Failed(error),
         ClaimReply::Unknown(error) => ClaimEnd::<A, E>::Failed(error),
+    }
+}
+
+pub open spec fn skill_claim_reply_rule<E>(resolution: CommitResolution<E>, reply: ClaimReply<E>) -> bool {
+    match resolution {
+        CommitResolution::Committed => reply is Committed,
+        CommitResolution::Retry(_) => reply is Retry,
+        CommitResolution::Failed(error) => reply == ClaimReply::<E>::Failed(error),
+        CommitResolution::Unknown(error) => reply == ClaimReply::<E>::Unknown(error),
+    }
+}
+
+pub open spec fn skill_claim_fence_rule(fence: u64, known: Option<u64>) -> bool {
+    known == if fence == 0 { None::<u64> } else { Some(fence) }
+}
+
+#[verifier::prophetic]
+pub open spec fn skill_attempt_left_rule<A, D, E, F: FnOnce(E) -> D>(
+    leave: ClaimLeave<D, E>, convert: F, answer: Result<Option<Option<A>>, D>,
+) -> bool {
+    match leave {
+        ClaimLeave::Again => answer == Ok::<Option<Option<A>>, D>(None),
+        ClaimLeave::Unclaimed => answer == Ok::<Option<Option<A>>, D>(Some(None)),
+        ClaimLeave::Refused(refusal) => answer == Err::<Option<Option<A>>, D>(refusal),
+        ClaimLeave::Failed(error) => answer matches Err(refusal) && convert.ensures((error,), refusal),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn skill_attempt_ended_rule<A, D, E, F: FnOnce(E) -> D>(
+    end: ClaimEnd<A, E>, convert: F, answer: Result<Option<Option<A>>, D>,
+) -> bool {
+    match end {
+        ClaimEnd::Claimed(claimed) => answer == Ok::<Option<Option<A>>, D>(Some(Some(claimed))),
+        ClaimEnd::Again => answer == Ok::<Option<Option<A>>, D>(None),
+        ClaimEnd::Failed(error) => answer matches Err(refusal) && convert.ensures((error,), refusal),
     }
 }
 

@@ -4,4 +4,4 @@
          Ok(Some(claimed)) => step == Ok::<A, ClaimLeave<D, E>>(claimed),
 -        Ok(None) => step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Unclaimed),
 +        Ok(None) => step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Again),
-         Err(ClaimError::Domain(refusal)) => {
+         Err(FenceFailure::Domain(refusal)) => {

@@ -1655,6 +1655,8 @@ mod segment_collection_lookup;
 mod sign_in_publication;
 #[path = "boundary/skill_claim.rs"]
 mod skill_claim;
+#[path = "boundary/skill_claim_effects.rs"]
+mod skill_claim_effects;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
 #[path = "boundary/startup_claim.rs"]

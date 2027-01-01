@@ -1,4 +1,6 @@
 use cma_core_store::agent_worker_store::skill_claim::rules::*;
+use cma_core_store::work_publication::rules::FenceFailure;
+use cma_kit_mongo::transactions::CommitResolution;
 use vstd::prelude::*;
 
 verus! {
@@ -139,10 +141,10 @@ fn a_passing_driver_error_runs_again() {
 fn each_outcome_has_its_step() {
     let commit: Step = claim_step(Ok(Some(5)), never_asked, transient);
     let gone: Step = claim_step(Ok(None), never_asked, transient);
-    let lost: Step = claim_step(Err(ClaimError::Domain(7)), conflict, transient);
-    let refused: Step = claim_step(Err(ClaimError::Domain(8)), conflict, transient);
-    let again: Step = claim_step(Err(ClaimError::Driver(112)), never_asked, transient);
-    let failed: Step = claim_step(Err(ClaimError::Driver(9)), never_asked, transient);
+    let lost: Step = claim_step(Err(FenceFailure::Domain(7)), conflict, transient);
+    let refused: Step = claim_step(Err(FenceFailure::Domain(8)), conflict, transient);
+    let again: Step = claim_step(Err(FenceFailure::Driver(112)), never_asked, transient);
+    let failed: Step = claim_step(Err(FenceFailure::Driver(9)), never_asked, transient);
     assert(commit == Step::Ok(5) && gone == Step::Err(Leave::Unclaimed) && lost == Step::Err(Leave::Unclaimed) && refused == Step::Err(Leave::Refused(8)) && again == Step::Err(Leave::Again) && failed == Step::Err(Leave::Failed(9))); // checks skill_claim_step_rule with skill_claim_client::each_outcome_has_its_step in skill_claim::only_a_confirmed_commit_returns_the_skill
 }
 
@@ -152,6 +154,44 @@ fn only_a_confirmed_commit_claims() {
     let failed: End = claim_end(5, ClaimReply::Failed(9));
     let unknown: End = claim_end(5, ClaimReply::Unknown(9));
     assert(claimed == End::Claimed(5) && again == End::Again && failed == End::Failed(9) && unknown == End::Failed(9)); // checks skill_claim_end_rule with skill_claim_client::only_a_confirmed_commit_claims in skill_claim::only_a_confirmed_commit_returns_the_skill
+}
+
+fn every_commit_result_keeps_its_category() {
+    let committed = claim_reply::<u64>(CommitResolution::Committed);
+    let again = claim_reply(CommitResolution::Retry(1u64));
+    let failed = claim_reply(CommitResolution::Failed(2u64));
+    let unknown = claim_reply(CommitResolution::Unknown(3u64));
+    assert(committed is Committed && again is Retry && failed == ClaimReply::<u64>::Failed(2) && unknown == ClaimReply::<u64>::Unknown(3)); // checks skill_claim_reply_rule with skill_claim_client::every_commit_result_keeps_its_category in skill_claim::every_end_of_an_attempt_has_its_answer
+}
+
+fn only_a_numbered_operation_has_a_fence() {
+    let none = claim_fence(0);
+    let first = claim_fence(1);
+    let last = claim_fence(u64::MAX);
+    assert(none is None && first == Some(1u64) && last == Some(u64::MAX)); // checks skill_claim_fence_rule with skill_claim_client::only_a_numbered_operation_has_a_fence in skill_claim::every_end_of_an_attempt_has_its_answer
+}
+
+fn converted(error: u64) -> (refusal: u32)
+    ensures refusal == error % 1000 + 1000,
+{
+    (error % 1000) as u32 + 1000
+}
+
+type Answer = Result<Option<Option<u8>>, u32>;
+
+fn an_attempt_without_a_commit_claims_nothing() {
+    let again: Answer = attempt_left(Leave::Again, converted);
+    let unclaimed: Answer = attempt_left(Leave::Unclaimed, converted);
+    let refused: Answer = attempt_left(Leave::Refused(8), converted);
+    let failed: Answer = attempt_left(Leave::Failed(9), converted);
+    assert(again == Answer::Ok(None) && unclaimed == Answer::Ok(Some(None)) && refused == Answer::Err(8) && failed == Answer::Err(1009)); // checks skill_attempt_left_rule with skill_claim_client::an_attempt_without_a_commit_claims_nothing in skill_claim::every_end_of_an_attempt_has_its_answer
+}
+
+fn an_attempt_after_its_commit_claims_or_repeats() {
+    let claimed: Answer = attempt_ended(End::Claimed(5), converted);
+    let again: Answer = attempt_ended(End::Again, converted);
+    let failed: Answer = attempt_ended(End::Failed(9), converted);
+    assert(claimed == Answer::Ok(Some(Some(5))) && again == Answer::Ok(None) && failed == Answer::Err(1009)); // checks skill_attempt_ended_rule with skill_claim_client::an_attempt_after_its_commit_claims_or_repeats in skill_claim::every_end_of_an_attempt_has_its_answer
 }
 
 } // verus!
