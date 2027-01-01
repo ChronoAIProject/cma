@@ -11,7 +11,11 @@ agent-client-protocol-schema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -558,4 +562,31 @@ items = [
     "runtime_retirement::RuntimeAllocationAbsence::new",
     "runtime_retirement::RuntimeAllocationAbsence::observation_versions",
     "runtime_retirement::RuntimeAllocationAbsence::original",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound one file receiver retry under the original request and ownership conditions."
+items = [
+    "file_receiver_retry",
+    "file_receiver_retry::scope_read",
+    "file_receiver_retry::scope_conditional_write",
+    "file_receiver_retry::deadline",
+    "file_receiver_retry::take",
+    "file_receiver_retry_rules",
+    "file_receiver_retry_rules::RetryOperation",
+    "file_receiver_retry_rules::RetryOperation::Read",
+    "file_receiver_retry_rules::RetryOperation::ConditionalWrite",
+    "file_receiver_retry_rules::RetryFrame",
+    "file_receiver_retry_rules::RetryFrame::Status",
+    "file_receiver_retry_rules::RetryFrame::ListFiles",
+    "file_receiver_retry_rules::RetryFrame::ReadFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::directory",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::expected",
+    "file_receiver_retry_rules::RetryFrame::Other",
+    "file_receiver_retry_rules::receiver_retry_window_seconds",
+    "file_receiver_retry_rules::receiver_retry_accepts",
+    "file_receiver_retry_rules::receiver_retry_can_take",
+    "file_receiver_retry_rules::receiver_retry_valid_digest",
 ]
