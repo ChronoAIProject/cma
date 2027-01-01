@@ -71,6 +71,7 @@ pub(in crate::store) async fn prepare(
     }))
 }
 
+// formal: open — The cohort policy and needs_segment select the log format. Joining a named cohort, the percentage and the pressure is not yet a checked rule.
 pub(in crate::store) async fn selected(
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
