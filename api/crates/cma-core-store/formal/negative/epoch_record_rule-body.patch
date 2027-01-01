@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -26,3 +26,3 @@
+     let (client, owns_client, reaper) = match source {
+-        ClientSource::Isolated((client, reaper)) => (client, true, Some(reaper)),
++        ClientSource::Isolated((client, reaper)) => (client, false, Some(reaper)),
+         ClientSource::Fallback(client) => (client, false, None),

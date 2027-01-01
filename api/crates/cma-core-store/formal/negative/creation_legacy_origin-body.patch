@@ -1,0 +1,6 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -140,3 +140,2 @@
+     if !valid_sandbox_id(origin.sandbox_id)
+-        || origin.owner != owner
+         || origin.kind != "lifecycle"

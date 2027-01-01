@@ -1,0 +1,8 @@
+--- a/src/channel_storage_retention/rules_spec.rs
++++ b/src/channel_storage_retention/rules_spec.rs
+@@ -3,5 +3,4 @@
+ pub open spec fn channel_root_fields_rule(fields: RootFields) -> bool {
+     &&& fields.alternatives@ == "$or"@
+-    &&& (fields.creates_sandbox.0@, fields.creates_sandbox.1) == ("creates_sandbox"@, true)
+     &&& fields.placement_kind@ == "record.placement.kind"@
+     &&& fields.excluded@ == "$nin"@

@@ -11,6 +11,7 @@ use crate::store::warm_pools_v2::detached_home::{
 use crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_storage::executing_home_recovery::guard_matches_operation;
 use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -42,11 +43,7 @@ pub(crate) struct V2ClaimGuardRollback {
     pub(crate) post_finality: V2ClaimPostFinality,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum V2ExecutingHomeRecovery {
-    Detached(Box<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>),
-    GuardedPool(String),
-}
+pub(crate) use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
 
 impl MongoSandboxStore {
     /// Qualify the exact cold operation for its first provider dispatch or undispatched rollback.
@@ -166,42 +163,7 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<V2ExecutingHomeRecovery>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
-            return Ok(None);
-        }
-        let phase = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let Some(row) = self
-            .sandboxes
-            .find_one(phase)
-            .projection(doc! { DETACHED_AUTHORITY: 1, V2_CLAIM_GUARD: 1 })
-            .read_concern(ReadConcern::majority())
-            .max_time(std::time::Duration::from_secs(2))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        if let Ok(raw_authority) = row.get_document(DETACHED_AUTHORITY) {
-            let authority =
-                bson::deserialize_from_document(raw_authority.clone()).map_err(|_| {
-                    SandboxStoreError::Corrupt("invalid v2 detached home authority".into())
-                })?;
-            return Ok(Some(V2ExecutingHomeRecovery::Detached(Box::new(authority))));
-        }
-        if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
-            let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
-                .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
-            if guard.op_id == ctx.lease.op_id
-                && guard.origin_fence == ctx.lease.originating_fence()
-                && guard.runtime_generation == ctx.runtime_generation
-                && guard.claim_key == ctx.keys().pool_claim_lease_key().as_str()
-            {
-                return Ok(Some(V2ExecutingHomeRecovery::GuardedPool(guard.pool_id)));
-            }
-        }
-        Ok(None)
+        self.core().read_executing_v2_home_recovery(ctx).await
     }
 
     /// Read a pre-adoption v2 Claim guard for Phase R rollback (supports both
@@ -245,11 +207,7 @@ impl MongoSandboxStore {
         let (guard, pre_upgrade) = if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
             let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
                 .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
-            if guard.op_id != ctx.lease.op_id
-                || guard.origin_fence != ctx.lease.originating_fence()
-                || guard.runtime_generation != ctx.runtime_generation
-                || guard.claim_key != ctx.keys().pool_claim_lease_key().as_str()
-            {
+            if !guard_matches_operation(&guard, ctx) {
                 return Err(SandboxStoreError::Corrupt(
                     "v2 claim guard disagrees with Create operation".into(),
                 ));

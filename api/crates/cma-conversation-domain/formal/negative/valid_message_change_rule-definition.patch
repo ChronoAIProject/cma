@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -82,1 +82,1 @@
+-    valid <==> {
++    valid ==> {

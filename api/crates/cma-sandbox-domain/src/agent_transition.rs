@@ -1,0 +1,70 @@
+//! Decide whether a starting Agent has runtime effects and how it fails.
+
+use crate::status::AgentStatus;
+use crate::SandboxModelError;
+use cma_types::nonblank;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_transition_spec.rs");
+
+/// Presence of the retained Agent fields consulted before startup rollback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentRuntimeEffects {
+    pub work_receipts: bool,
+    pub cleanup_debt: bool,
+    pub resolved_skills: bool,
+    pub warm_conversation_id: bool,
+    pub live_skills: bool,
+    pub conversation_id: bool,
+    pub runtime_generation: bool,
+    pub active_turn: bool,
+    pub operation: bool,
+    pub queued_messages: bool,
+    pub ready_at: bool,
+}
+
+/// Rule — Only an Agent of a lifecycle reservation without any retained evidence has no runtime effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_runtime_effects_rule(lifecycle_origin, effects, result)))]
+pub fn no_agent_runtime_effects(lifecycle_origin: bool, effects: AgentRuntimeEffects) -> bool {
+    lifecycle_origin
+        && !effects.work_receipts
+        && !effects.cleanup_debt
+        && !effects.resolved_skills
+        && !effects.warm_conversation_id
+        && !effects.live_skills
+        && !effects.conversation_id
+        && !effects.runtime_generation
+        && !effects.active_turn
+        && !effects.operation
+        && !effects.queued_messages
+        && !effects.ready_at
+}
+
+/// Rule — Only a starting Agent with a stated class and detail can fail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_failure_rule(status, class, detail, result)))]
+pub fn admit_agent_failure(
+    status: AgentStatus,
+    class: &str,
+    detail: &str,
+) -> Result<AgentStatus, SandboxModelError> {
+    if !matches!(status, AgentStatus::Starting) || !nonblank(class) || !nonblank(detail) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.failure",
+        });
+    }
+    status.transition(AgentStatus::Failed)
+}
+
+/// Rule — A changed Agent gets the next revision. The last possible revision is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_revision_rule(revision, result)))]
+pub fn next_agent_revision(revision: u64) -> Result<u64, SandboxModelError> {
+    match revision.checked_add(1) {
+        Some(next) => Ok(next),
+        None => Err(SandboxModelError::InvalidValue {
+            field: "agent.revision",
+        }),
+    }
+}

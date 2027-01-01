@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_purge/rules_spec.rs
++++ b/src/turn_timeout_purge/rules_spec.rs
+@@ -18,5 +18,5 @@
+         && top@ == sandbox@ && record@ == sandbox@;
+     match result {
+-        RowDisposition::Allow => bound && shape is Absent,
++        RowDisposition::Allow => shape is Absent,
+         RowDisposition::Decode => bound && shape is Present,
+         RowDisposition::Refuse => !bound || shape is Invalid,

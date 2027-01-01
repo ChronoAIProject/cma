@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn source_index_ready(pending: usize) -> bool {
+-    pending == 0
++    pending <= 1
+ }

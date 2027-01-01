@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -79,3 +79,3 @@
+             Some(ClaimMode::FallbackOnly) => valid && mode@ == "fallback_only"@,
+-            None => !valid || (mode@ != "generate"@ && mode@ != "fallback_only"@),
++            None => !valid || mode@ != "fallback_only"@,
+         }

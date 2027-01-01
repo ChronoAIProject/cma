@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/record.rs
++++ b/src/agent_log_segments/evidence/record.rs
+@@ -54,3 +54,3 @@
+                     None => true,
+-                    Some(turn) => turn > sequence && turn <= through,
++                    Some(turn) => turn >= sequence && turn <= through,
+                 }

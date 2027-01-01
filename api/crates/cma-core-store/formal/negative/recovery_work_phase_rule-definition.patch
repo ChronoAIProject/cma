@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators_spec.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators_spec.rs
+@@ -8,3 +8,3 @@
+     let known = Set::empty().insert("admitted"@).insert("attaching"@).insert("completed"@).insert("superseded"@);
+-    allowed == known.contains(phase@)
++    allowed ==> known.contains(phase@)
+ }

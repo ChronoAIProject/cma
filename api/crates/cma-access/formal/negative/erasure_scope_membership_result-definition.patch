@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -157,3 +157,3 @@
+ pub open spec fn erasure_scope_membership_result(sandbox_id: &str, scope: Seq<&str>, out: bool) -> bool {
+-    out <==> erasure_scope_contains(sandbox_id, scope)
++    out ==> erasure_scope_contains(sandbox_id, scope)
+ }

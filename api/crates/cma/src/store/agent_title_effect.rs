@@ -4,6 +4,7 @@ use super::agent_title_state::{lease_filter, read_title_state};
 use super::agent_titles::{map_store_error, unavailable};
 use super::agents::read_agent;
 use super::sandbox_mongo::MongoSandboxStore;
+use cma_core_store::agent_title_state::effect as data;
 use layer2_core::sandbox::{
     AgentTitle, AgentTitleClaim, AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState,
     AgentTitleStoreError,
@@ -14,7 +15,6 @@ use mongodb::options::{
     Acknowledgment, ReadConcern, ReadPreference, SelectionCriteria, WriteConcern,
 };
 
-mod data;
 pub(super) mod purge;
 pub(super) use data::{initial_fields, legacy_unknown_fields, read, CUSTODY, FLOOR};
 

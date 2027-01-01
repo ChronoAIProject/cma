@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -323,5 +323,5 @@
+ ) -> LossRollbackEvidence<S, H, D, P> {
+     match (path, source, home, dispatch, permit) {
+-        (LossRollbackPath::Unlaunched, Some(source), Some(home), _, _) => {
++        (LossRollbackPath::Unlaunched | LossRollbackPath::Refused, Some(source), Some(home), _, _) => {
+             LossRollbackEvidence::Unlaunched { source, home }
+         }

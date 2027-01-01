@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules_spec.rs
++++ b/src/initial_worktree_claim/rules_spec.rs
+@@ -35,3 +35,3 @@
+     result <==> (initial_claim_lease_rule(status, lease, operation_fence, true)
+-        && initial_claim_state_rule(work, true))
++        || initial_claim_state_rule(work, true))
+ }

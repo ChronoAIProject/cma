@@ -48,6 +48,193 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Discover the original measured receipt window and read its history under the caller snapshot."
+items = [
+    "measured_receipt_at", "MeasuredReceiptHistory", "MeasuredReceiptHistory::Error",
+    "MeasuredReceiptHistory::unavailable", "MeasuredReceiptHistory::corrupt",
+    "MeasuredReceiptHistory::decode", "MeasuredReceiptHistory::history",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read a measured Usage receipt under exact retained and live Sandbox authority in one snapshot."
+items = [
+    "ALLOCATION_STATES", "ReceiptLiveOwner", "ReceiptLiveOwner::Absent",
+    "ReceiptLiveOwner::Unreadable", "ReceiptLiveOwner::Owner", "ReceiptLiveOwner::Owner::0",
+    "ReceiptSources", "ReceiptSources::live_owner", "ReceiptSources::measured",
+    "ReportingStore::read_usage_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and store the retained reporting progress under its existing lease."
+items = ["Progress", "Progress::after", "Progress::from", "Progress::to", "ReportingStore::progress", "ReportingStore::save_progress", "ReportingStore::first_binding_at"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide the exact retained and live authority for Usage receipt reads."
+items = [
+    "receipt_authority",
+    "receipt_authority::AllocationReceiptKey",
+    "receipt_authority::AllocationReceiptKey::sandbox",
+    "receipt_authority::AllocationReceiptKey::owner",
+    "receipt_authority::LiveReceiptOwner",
+    "receipt_authority::LiveReceiptOwner::Absent",
+    "receipt_authority::LiveReceiptOwner::Unreadable",
+    "receipt_authority::LiveReceiptOwner::Owner",
+    "receipt_authority::allocation_receipt_key",
+    "receipt_authority::retained_receipt_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound allocation report reads and preserve completed results."
+items = ["allocation_operation", "ALLOCATION_DB_DEADLINE", "REPORTING_HOLD_DEADLINE"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the retained model budget certification, booking and terminal outcome."
+items = [
+    "budget::stored_receipt",
+    "budget::stored_receipt::certified_units",
+    "budget::stored_receipt::StoredReceipt",
+    "budget::stored_receipt::StoredReceipt::producer",
+    "budget::stored_receipt::StoredReceipt::id",
+    "budget::stored_receipt::StoredReceipt::digest",
+    "budget::stored_receipt::StoredReceipt::owner",
+    "budget::stored_receipt::StoredReceipt::agent",
+    "budget::stored_receipt::StoredReceipt::turn_sequence",
+    "budget::stored_receipt::StoredReceipt::runtime_generation",
+    "budget::stored_receipt::StoredReceipt::input_tokens",
+    "budget::stored_receipt::StoredReceipt::output_tokens",
+    "budget::stored_receipt::StoredParent",
+    "budget::stored_receipt::StoredParent::owner",
+    "budget::stored_receipt::StoredParent::agent",
+    "budget::stored_receipt::StoredParent::turn_sequence",
+    "budget::stored_receipt::StoredParent::runtime_generation",
+    "budget::stored_receipt::StoredParent::policy",
+    "budget::stored_booking_day",
+    "budget::stored_booking_day::booking_day_check",
+    "budget::stored_booking_day::BookingDayCheck",
+    "budget::stored_booking_day::BookingDayCheck::booked_at",
+    "budget::stored_booking_day::BookingDayCheck::stored_owner_day",
+    "budget::stored_booking_day::BookingDayCheck::matches",
+    "budget::stored_terminal",
+    "budget::stored_terminal::v2_parent",
+    "budget::stored_terminal::PLATFORM_COUNTER_COUNT",
+    "budget::stored_terminal::DebitSource",
+    "budget::stored_terminal::DebitSource::Certified",
+    "budget::stored_terminal::DebitSource::Conservative",
+    "budget::stored_terminal::StoredDebit",
+    "budget::stored_terminal::StoredDebit::source",
+    "budget::stored_terminal::StoredDebit::units",
+    "budget::stored_terminal::StoredDebit::at",
+    "budget::stored_terminal::StoredDebit::owner_day",
+    "budget::stored_terminal::ConservativeBooking",
+    "budget::stored_terminal::ConservativeBooking::debit",
+    "budget::stored_terminal::ConservativeBooking::expected_units",
+    "budget::stored_terminal::ConservativeBooking::observed_units",
+    "budget::stored_terminal::ConservativeBooking::covers_observed",
+    "budget::stored_terminal::v2_enrolled",
+    "budget::stored_terminal::v2_awaiting_booking",
+    "budget::stored_terminal::pending_terminal",
+    "budget::stored_terminal::v2_conflict_budget",
+    "budget::stored_terminal::ConflictPlan",
+    "budget::stored_terminal::ConflictPlan::Refuse",
+    "budget::stored_terminal::ConflictPlan::AcceptUnbooked",
+    "budget::stored_terminal::ConflictPlan::CheckBooking",
+    "budget::stored_terminal::conflict_plan",
+    "budget::stored_terminal::conservative_booking_holds",
+    "budget::stored_terminal::conflict_holds",
+    "budget::stored_terminal::v2_conflict_holds",
+    "budget::stored_applied",
+    "budget::stored_applied::applied_booking",
+    "budget::stored_applied::applied_booking_holds",
+    "budget::stored_applied::AppliedBooking",
+    "budget::stored_applied::AppliedBooking::debit",
+    "budget::stored_applied::AppliedBooking::expected_units",
+    "budget::stored_applied::AppliedBooking::final_units",
+    "budget::stored_applied::AppliedBooking::correction",
+    "budget::stored_applied::AppliedBooking::matches_correction",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a stored model budget parent to its canonical identity and period."
+items = [
+    "budget::stored_parent_rules",
+    "budget::stored_parent_rules::ParentKey",
+    "budget::stored_parent_rules::ParentKey::agent",
+    "budget::stored_parent_rules::ParentKey::turn",
+    "budget::stored_parent_rules::canonical_parent_key",
+    "budget::stored_parent_rules::valid_parent_period",
+    "budget::stored_parent_rules::accepts_absent_certification",
+    "budget::stored_parent_rules::matches_certification_version",
+    "budget::stored_parent_rules::format_turn_key",
+    "budget::stored_parent_rules::matches_stored_turn_key",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the guarded replacement of an uncertified model budget record."
+items = [
+    "budget::legacy_write", "budget::LegacyBudgetWrite", "budget::DOCUMENT_SCHEMA_VERSION",
+    "budget::LegacyBudgetWrite::key", "budget::LegacyBudgetWrite::schema_version",
+    "budget::LegacyBudgetWrite::guarded_field", "budget::LegacyBudgetWrite::must_exist",
+    "budget::LegacyBudgetWrite::upsert",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan retained completeness outcome writes and their ordered retry actions."
+items = [
+    "completeness_outcomes", "completeness_outcomes::outcome_write",
+    "completeness_outcomes::retry_delay",
+    "completeness_outcomes::StoredAttempt", "completeness_outcomes::StoredAttempt::NoRow",
+    "completeness_outcomes::StoredAttempt::Row", "completeness_outcomes::StoredAttempt::Row::0",
+    "completeness_outcomes::Outcome", "completeness_outcomes::Outcome::Staged",
+    "completeness_outcomes::Outcome::Retry", "completeness_outcomes::Outcome::Retry::0",
+    "completeness_outcomes::Outcome::Held", "completeness_outcomes::Outcome::Held::0",
+    "completeness_outcomes::RetryWrite", "completeness_outcomes::RetryWrite::Leave",
+    "completeness_outcomes::RetryWrite::Delete", "completeness_outcomes::RetryWrite::Schedule",
+    "completeness_outcomes::RetryWrite::Schedule::delay_seconds",
+    "completeness_outcomes::OutcomeWrite", "completeness_outcomes::OutcomeWrite::attempts",
+    "completeness_outcomes::OutcomeWrite::status", "completeness_outcomes::OutcomeWrite::reason",
+    "completeness_outcomes::OutcomeWrite::upsert", "completeness_outcomes::OutcomeWrite::retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify observed Agent linkage for model-budget inventory reports."
+items = [
+    "inventory_linkage", "inventory_linkage::inventory_linkage",
+    "inventory_linkage::ParentLink", "inventory_linkage::ParentLink::agent",
+    "inventory_linkage::ParentLink::owner", "inventory_linkage::ParentLink::turn",
+    "inventory_linkage::ParentLink::generation", "inventory_linkage::AgentLink",
+    "inventory_linkage::AgentLink::agent", "inventory_linkage::AgentLink::owner",
+    "inventory_linkage::AgentLink::turn", "inventory_linkage::AgentLink::generation",
+    "inventory_linkage::AgentRead", "inventory_linkage::AgentRead::Missing",
+    "inventory_linkage::AgentRead::Quarantined", "inventory_linkage::AgentRead::Unreadable",
+    "inventory_linkage::AgentRead::Live", "inventory_linkage::AgentRead::Live::0",
+    "inventory_linkage::InventoryLink", "inventory_linkage::InventoryLink::Missing",
+    "inventory_linkage::InventoryLink::Quarantined", "inventory_linkage::InventoryLink::Unreadable",
+    "inventory_linkage::InventoryLink::IdentityConflict", "inventory_linkage::InventoryLink::NoActiveTurn",
+    "inventory_linkage::InventoryLink::DifferentActiveTurn", "inventory_linkage::InventoryLink::GenerationMissing",
+    "inventory_linkage::InventoryLink::GenerationChanged", "inventory_linkage::InventoryLink::MatchingActiveTurn",
+    "inventory_linkage::InventoryLink::tag", "inventory_linkage::InventoryLink::includes_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enforce model-budget inventory scan limits and cursor completion."
+items = [
+    "inventory_budget", "inventory_budget::charge_row", "inventory_budget::scan_progress",
+    "inventory_budget::ScanProgress", "inventory_budget::ScanProgress::Complete",
+    "inventory_budget::ScanProgress::Continue", "inventory_budget::ScanProgress::Limit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Verify immutable completeness statement replay and terminal delivery outcomes."
 items = [
     "completeness_delivery", "completeness_delivery::delivery_disposition",
@@ -351,6 +538,11 @@ items = [
     "budget::OperatorAdmissionState::Stopped::0",
     "budget::OperatorAdmissionState::Unreadable",
     "budget::OperatorAdmissionState::is_open",
+    "budget::OwnerDailyBudget",
+    "budget::OwnerDailyBudget::available",
+    "budget::OwnerDailyBudget::limit",
+    "budget::OwnerDailyBudget::reset_at",
+    "budget::owner_daily_budget_view",
     "budget::OwnerBudget",
     "budget::OwnerBudget::advance",
     "budget::OwnerBudget::day",
@@ -2130,3 +2322,11 @@ instead = ["layer2-core"]
 check = "person"
 text = "The operation changes the sandbox or its ownership."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "budget::parent_view_rules",
+    "budget::parent_view_rules::stored_parent_view_is_valid",
+]

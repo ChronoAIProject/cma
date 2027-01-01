@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -24,1 +24,1 @@
+-    minimum <= value && value <= maximum
++    minimum < value && value <= maximum

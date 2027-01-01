@@ -1,103 +1,27 @@
 use super::*;
-use layer2_core::resource_access::{ResourceOwner, ResourceTarget};
+use layer2_core::resource_access::ResourceOwner;
 use layer2_core::SubjectId;
-use mongodb::bson;
-use serde::Deserialize;
+use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub(super) use cma_access::execution_erasure::ErasureKeys;
+pub(in crate::store) use cma_access::execution_erasure::ERASURE_KEYS;
+use cma_access::execution_erasure::{
+    check_retained_grant_origin, check_retained_member_target, check_retained_revocation_keys,
+    read_keys, retained_grant_keys, retained_grant_pair,
+};
+pub(super) use cma_access::execution_records::{decode, encode, update_record};
 
-pub(super) fn encode<T: Serialize>(id: &str, record: &T) -> ExecutionResult<Document> {
-    let value = serde_json::to_string(record).map_err(|_| ExecutionError::Corrupt)?;
-    if value.len() > MAX_RECORD_BYTES {
-        return Err(ExecutionError::Capacity);
+// formal: blocked — Hash the exact retained personal owner in the execution basis. | Serde JSON and SHA-256 | retained_erasure_basis selects whether the hash is required and binds both inputs; check_retained_erasure_owner checks the resulting digest. | store::resource_access::execution::compat_tests::member_and_effect_enforce_v1_attribution_for_each_authority
+fn check_basis(keys: &ErasureKeys, basis: &wire::ExecutionBasisV1) -> ExecutionResult<()> {
+    use cma_access::execution_erasure::{check_retained_erasure_owner, retained_erasure_basis};
+
+    if let Some(owner) = retained_erasure_basis(&keys.retained_keys(), basis)? {
+        let subject = SubjectId::new(owner.subject);
+        let observed = hash(&ResourceOwner::Person { subject })?;
+        check_retained_erasure_owner(&owner, &observed)?;
     }
-    Ok(doc! {"_id":id,"protocol":1_i32,"record":value})
-}
-
-pub(super) fn decode<T: DeserializeOwned>(document: &Document) -> ExecutionResult<T> {
-    if !matches!(document.get_i32("protocol"), Ok(1)) {
-        return Err(ExecutionError::Corrupt);
-    }
-    let text = document
-        .get_str("record")
-        .map_err(|_| ExecutionError::Corrupt)?;
-    if text.len() > MAX_RECORD_BYTES {
-        return Err(ExecutionError::Corrupt);
-    }
-    serde_json::from_str(text).map_err(|_| ExecutionError::Corrupt)
-}
-
-pub(in crate::store) const ERASURE_KEYS: &str = "erasure_keys_v1";
-
-pub(super) fn update_record(mut next: Document) -> Document {
-    // The protocol writer owns the payload fields. Erasure attribution belongs
-    // to the original admission and must survive subsequent state transitions.
-    next.remove("_id");
-    doc! {"$set":next}
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ErasureKeys {
-    pub(super) sandbox_id: wire::OpaqueId,
-    pub(super) actor_subject: Option<wire::OpaqueId>,
-    pub(super) owner_subject: Option<wire::OpaqueId>,
-    pub(super) share_id: Option<wire::OpaqueId>,
-}
-
-impl ErasureKeys {
-    fn check_basis(&self, basis: &wire::ExecutionBasisV1) -> ExecutionResult<()> {
-        if self.share_id.as_ref() != basis.family().map(|family| &family.share_id) {
-            return Err(ExecutionError::Corrupt);
-        }
-        use wire::ExecutionBasisV1::{Independent, IndependentOwner, Share};
-        let owner = match basis {
-            IndependentOwner { owner, .. } => {
-                if self.actor_subject.is_none() || self.actor_subject != self.owner_subject {
-                    return Err(ExecutionError::Corrupt);
-                }
-                owner
-            }
-            Independent {
-                authority: wire::IndependentAuthorityV1::ExternalBinding { .. },
-                owner,
-                ..
-            } => owner,
-            _ if self.actor_subject.is_none() => return Err(ExecutionError::Corrupt),
-            Share { .. } => return Ok(()),
-            Independent { owner, .. } => owner,
-        };
-        if let Some(subject) = &self.owner_subject {
-            let subject = SubjectId::new(subject.as_str());
-            if hash(&ResourceOwner::Person { subject })? != *owner {
-                return Err(ExecutionError::Corrupt);
-            }
-        }
-        Ok(())
-    }
-}
-
-fn read_keys(document: &Document, mut expected: Document) -> ExecutionResult<Option<ErasureKeys>> {
-    let fields = match document.get(ERASURE_KEYS) {
-        None if expected == *document => return Ok(None),
-        Some(bson::Bson::Document(fields)) => fields,
-        _ => return Err(ExecutionError::Corrupt),
-    };
-    if fields.len() > 4
-        || fields.iter().any(|(name, value)| {
-            name.len() > 13 || value.as_str().is_none_or(|text| text.len() > 128)
-        })
-    {
-        return Err(ExecutionError::Corrupt);
-    }
-    expected.insert(ERASURE_KEYS, fields.clone());
-    if expected != *document {
-        return Err(ExecutionError::Corrupt);
-    }
-    bson::deserialize_from_document(fields.clone())
-        .map(Some)
-        .map_err(|_| ExecutionError::Corrupt)
+    Ok(())
 }
 
 pub(super) fn grant_document(value: &GrantControlV1) -> ExecutionResult<Document> {
@@ -109,11 +33,7 @@ pub(super) fn grant_document(value: &GrantControlV1) -> ExecutionResult<Document
 pub(super) fn read_grant(document: &Document) -> ExecutionResult<GrantControlV1> {
     let value = decode(document)?;
     let keys = read_keys(document, grant_document(&value)?)?;
-    if keys.is_some_and(|keys| {
-        keys.actor_subject.is_some() || keys.share_id.as_ref() != Some(&value.key.share_id)
-    }) {
-        return Err(ExecutionError::Corrupt);
-    }
+    retained_grant_keys(keys.as_ref().map(ErasureKeys::retained_keys), &value.key)?;
     Ok(value)
 }
 
@@ -132,20 +52,18 @@ pub(super) fn grant_pair(
     control: Option<&Document>,
     receipt: Option<&Document>,
 ) -> ExecutionResult<Option<GrantControlV1>> {
-    match (control, receipt) {
-        (None, None) => Ok(None),
-        (Some(control), Some(receipt)) => {
-            let keys = control.get(ERASURE_KEYS);
-            let control = read_grant(control)?;
-            let mut expected = grant_receipt(&control);
-            expected.extend(keys.map(|keys| (ERASURE_KEYS.to_owned(), keys.clone())));
-            if control.key.origin != *origin || expected != *receipt {
-                return Err(ExecutionError::Corrupt);
-            }
-            Ok(Some(control))
-        }
-        _ => Err(ExecutionError::Corrupt),
+    let Some((control_row, receipt)) = retained_grant_pair(control, receipt)? else {
+        return Ok(None);
+    };
+    let keys = control_row.get(ERASURE_KEYS);
+    let control = read_grant(control_row)?;
+    let mut expected = grant_receipt(&control);
+    expected.extend(keys.map(|keys| (ERASURE_KEYS.to_owned(), keys.clone())));
+    check_retained_grant_origin(origin, &control.key)?;
+    if expected != *receipt {
+        return Err(ExecutionError::Corrupt);
     }
+    Ok(Some(control))
 }
 
 pub(super) fn member_document(value: &ExecutionRecordV1) -> ExecutionResult<Document> {
@@ -161,12 +79,8 @@ pub(super) fn member_document(value: &ExecutionRecordV1) -> ExecutionResult<Docu
 pub(super) fn read_member(document: &Document) -> ExecutionResult<ExecutionRecordV1> {
     let value = decode(document)?;
     if let Some(keys) = read_keys(document, member_document(&value)?)? {
-        keys.check_basis(&value.basis)?;
-        if matches!(&value.target, ResourceTarget::Sandbox { sandbox_id }
-            if sandbox_id.as_str() != keys.sandbox_id.as_str())
-        {
-            return Err(ExecutionError::Corrupt);
-        }
+        check_basis(&keys, &value.basis)?;
+        check_retained_member_target(&keys.retained_keys(), &value.target)?;
     }
     Ok(value)
 }
@@ -187,18 +101,13 @@ pub(super) fn read_operation(document: &Document) -> ExecutionResult<RevocationO
     let value = decode(document)?;
     if let Some(keys) = read_keys(document, operation_document(&value)?)? {
         let intent = &value.intent;
-        let actor = intent.actor.ordinary_subject().map(SubjectId::as_str);
-        let owner = match &intent.owner {
-            ResourceOwner::Person { subject } => Some(subject.as_str()),
-            ResourceOwner::Organization { .. } => None,
-        };
-        if keys.share_id.as_ref() != Some(&value.key.family.share_id)
-            || keys.sandbox_id.as_str() != intent.sandbox_id.as_str()
-            || keys.owner_subject.as_ref().map(wire::OpaqueId::as_str) != owner
-            || keys.actor_subject.as_ref().map(wire::OpaqueId::as_str) != actor
-        {
-            return Err(ExecutionError::Corrupt);
-        }
+        check_retained_revocation_keys(
+            &keys.retained_keys(),
+            &value.key,
+            &intent.sandbox_id,
+            &intent.owner,
+            &intent.actor,
+        )?;
     }
     Ok(value)
 }
@@ -227,7 +136,7 @@ pub(super) fn effect_document(value: &EffectRecordV1) -> ExecutionResult<Documen
 pub(super) fn read_effect(document: &Document) -> ExecutionResult<EffectRecordV1> {
     let value = decode(document)?;
     if let Some(keys) = read_keys(document, effect_document(&value)?)? {
-        keys.check_basis(&value.permission.intent.grant)?;
+        check_basis(&keys, &value.permission.intent.grant)?;
     }
     Ok(value)
 }

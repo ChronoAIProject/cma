@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage_spec.rs
++++ b/src/store/model_budget/inventory_linkage_spec.rs
+@@ -13,3 +13,3 @@
+             match result {
+-                InventoryLink::IdentityConflict => !identity,
++                InventoryLink::IdentityConflict => !identity || !active,
+                 InventoryLink::NoActiveTurn => identity && !active,

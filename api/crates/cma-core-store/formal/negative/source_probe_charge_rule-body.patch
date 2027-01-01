@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -48,3 +48,3 @@
+         Some(row) => SourceProbeCharge::Document(row),
+-        None => SourceProbeCharge::Empty(5),
++        None => SourceProbeCharge::Empty(6),
+     }

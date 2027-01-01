@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -125,3 +125,3 @@
+     match reply {
+-        Ok(held) => Ok(!held),
++        Ok(held) => Ok(held),
+         Err(error) => Err(error),

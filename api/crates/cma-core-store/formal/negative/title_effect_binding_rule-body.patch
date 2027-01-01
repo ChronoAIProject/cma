@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -282,3 +282,3 @@
+ pub fn title_effect_binding(version: u32, intent_agent: &str, outer_agent: Option<&str>) -> bool {
+-    version == 1 && matches!(outer_agent, Some(agent) if agent == intent_agent)
++    version == 1 && outer_agent.is_some()
+ }

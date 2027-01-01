@@ -1,0 +1,7 @@
+--- a/src/feedback.rs
++++ b/src/feedback.rs
+@@ -225,3 +225,3 @@
+     }
+-    true
++    left.is_empty()
+ }

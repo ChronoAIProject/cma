@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules_spec.rs
++++ b/src/segment_output_page/rules_spec.rs
+@@ -89,3 +89,3 @@
+         let fits = rows < expected && bytes + added <= byte_limit && from + rows <= u64::MAX;
+-        &&& (row is Some) == fits
++        &&& (row is Some) ==> fits
+         &&& (row is Some ==> row->0.bytes == bytes + added && row->0.ordinal == from + rows)

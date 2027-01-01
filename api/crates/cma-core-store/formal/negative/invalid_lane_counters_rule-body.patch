@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules.rs
++++ b/src/agent_commands/lane_counter_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn invalid_lane_counters(order: Option<i64>, fence: Option<i64>) -> bool {
+-    matches!(order, Some(order) if order < 1) || matches!(fence, Some(fence) if fence < 1)
++    matches!(order, Some(order) if order < 1) || matches!(fence, Some(fence) if fence < 0)
+ }

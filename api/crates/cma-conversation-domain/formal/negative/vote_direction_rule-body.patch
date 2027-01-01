@@ -1,0 +1,5 @@
+--- a/src/feedback.rs
++++ b/src/feedback.rs
+@@ -233,1 +233,1 @@
+-        matches!(self, Self::Up)
++        matches!(self, Self::Down)

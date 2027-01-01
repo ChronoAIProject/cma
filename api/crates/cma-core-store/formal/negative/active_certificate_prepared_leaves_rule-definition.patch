@@ -1,0 +1,11 @@
+--- a/src/agent_log_segments/active_proof/prepare/rules_spec.rs
++++ b/src/agent_log_segments/active_proof/prepare/rules_spec.rs
+@@ -5,2 +5,4 @@
+ ) -> bool {
++    ||| retained matches Some((false, _))
++    ||| {
+     &&& (action is Publish) == (retained is None)
+@@ -8,2 +10,3 @@
+     &&& (action is Conflict) == (retained matches Some((generic, bytes)) && (!generic || bytes@ != scanned@))
++    }
+ }

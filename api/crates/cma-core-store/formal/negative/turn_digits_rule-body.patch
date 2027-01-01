@@ -1,0 +1,6 @@
+--- a/src/agent_log_codec/turn.rs
++++ b/src/agent_log_codec/turn.rs
+@@ -90,2 +90,3 @@
+     }
++    text.push('0');
+     text

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1616,3 +1616,3 @@
+     if !snapshot_fixed_rows_present(command.is_some(), rows) {
+-        return SnapshotRowLayout::Corrupt;
++        return SnapshotRowLayout::NotFound;
+     }

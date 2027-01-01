@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_purge/rules.rs
++++ b/src/turn_timeout_purge/rules.rs
+@@ -57,5 +57,5 @@
+     match shape {
+         TimeoutShape::Absent => RowDisposition::Allow,
+-        TimeoutShape::Invalid => RowDisposition::Refuse,
++        TimeoutShape::Invalid => RowDisposition::Allow,
+         TimeoutShape::Present => RowDisposition::Decode,
+     }

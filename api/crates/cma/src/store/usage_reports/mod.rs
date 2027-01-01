@@ -1,9 +1,8 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
 mod admission;
 mod aggregate_projections;
-mod allocation_deadline;
 mod projection_authority;
-pub(super) use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
+pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod controlled_updates;
@@ -16,10 +15,9 @@ mod options;
 mod owner_allocation;
 mod owner_names;
 mod owners;
-mod progress;
-pub(crate) use progress::Progress;
+pub(crate) use cma_usage::Progress;
 mod reads;
-mod receipt;
+mod receipt_sources;
 mod retirement;
 mod schema;
 mod submission;
@@ -67,6 +65,21 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: blocked — Forward the progress read to Usage. | MongoDB driver | Usage proves progress_read. This function passes the key unchanged. | store::usage_reports::tests::control::reporting_control_excludes_overlap_and_fences_delayed_cycle_release
+    pub(crate) async fn progress(&self, key: &str) -> Result<Progress> {
+        self.persistence.progress(key).await
+    }
+
+    // formal: blocked — Forward the fenced progress write to Usage. | MongoDB driver | Usage proves progress_write. This function passes the key, the holder and the value unchanged. | store::usage_reports::tests::control::reporting_control_excludes_overlap_and_fences_delayed_cycle_release
+    pub(crate) async fn save_progress(&self, key: &str, holder: &str, value: &Progress) -> Result<()> {
+        self.persistence.save_progress(key, holder, value).await
+    }
+
+    // formal: blocked — Forward the read of the earliest binding time to Usage. | MongoDB driver | Usage proves binding_timestamp. This function returns the answer unchanged. | store::usage_reports::tests::read_models::metrics_rollup_replay_is_idempotent_keeps_success_and_has_no_raw_samples
+    pub(crate) async fn first_binding_at(&self) -> Result<Option<u64>> {
+        self.persistence.first_binding_at().await
+    }
+
     pub(crate) async fn snapshot(&self) -> Result<mongodb::ClientSession> {
         self.check_circuit(now())?;
         self.persistence.snapshot().await

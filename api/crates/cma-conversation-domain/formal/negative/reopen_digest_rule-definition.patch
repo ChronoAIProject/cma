@@ -1,0 +1,7 @@
+--- a/src/reopen_guard_spec.rs
++++ b/src/reopen_guard_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn reopen_digest_rule(digest: &str, valid: bool) -> bool {
+-    valid == (digest.spec_bytes().len() == 64
++    valid ==> (digest.spec_bytes().len() == 64
+         && forall |i: int| 0 <= i < digest@.len() ==> reopen_hex(#[trigger] digest@[i]))

@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -68,3 +68,3 @@
+     if old.len() != current.len() {
+-        return changed_identities;
++        return TopologyPlan::Rebuild;
+     }

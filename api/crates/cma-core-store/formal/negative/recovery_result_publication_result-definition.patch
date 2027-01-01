@@ -1,0 +1,12 @@
+--- a/src/agent_capacity_recovery/result_rules_spec.rs
++++ b/src/agent_capacity_recovery/result_rules_spec.rs
+@@ -24,5 +24,6 @@
+     let events = if phase is Completed { 1int } else { 0int };
+-    result == (same_postimage
+-        && publication.expected_revision as int + 1 == publication.result_revision as int
+-        && publication.last_seq as int - publication.expected_seq as int == events)
++    let same_revision = publication.expected_revision as int + 1 == publication.result_revision as int;
++    let observed = publication.last_seq as int - publication.expected_seq as int;
++    if result { same_postimage && same_revision && (observed == events || observed == 0) }
++    else { !(same_postimage && same_revision && observed == events) }
+ }

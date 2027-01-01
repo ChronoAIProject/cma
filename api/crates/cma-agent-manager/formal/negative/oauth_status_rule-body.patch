@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -50,1 +50,1 @@
+-        429 | 500..=599 => Some((true, "endpoint_unavailable")),
++        429 | 500..=598 => Some((true, "endpoint_unavailable")),

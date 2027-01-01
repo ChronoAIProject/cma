@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -69,3 +69,3 @@
+         None => result is None,
+-        Some(value) if value@ != "completed"@ => result == Some(false),
++        Some(value) if value@ != "completed"@ => result.is_some(),
+         Some(_) => exists |observed: Option<u64>| #[trigger] request_seconds.ensures((), observed)

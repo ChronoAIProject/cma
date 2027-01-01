@@ -1,0 +1,9 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -21,4 +21,4 @@
+                 &&& ((result is ContinueProvisioning) <==> (same_fence && (status is Provisioning)))
+-                &&& ((result is WrongPhase) <==> (same_fence && phase_corrupt))
+-                &&& ((result is CheckCleanup) <==> (same_fence && !(status is Provisioning) && !phase_corrupt))
++                &&& ((result is WrongPhase) ==> same_fence && phase_corrupt)
++                &&& ((result is CheckCleanup) ==> same_fence && !(status is Provisioning))
+             },

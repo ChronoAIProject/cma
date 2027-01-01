@@ -1,0 +1,6 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -134,3 +134,2 @@
+         && received.protocol == protocol
+-        && received.epoch > 0
+ }

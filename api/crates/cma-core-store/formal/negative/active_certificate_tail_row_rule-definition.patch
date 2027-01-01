@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/prepare/rules_spec.rs
++++ b/src/agent_log_segments/active_proof/prepare/rules_spec.rs
+@@ -29,3 +29,3 @@
+     };
+-    result == (addressed && creation_matches)
++    result ==> (addressed && creation_matches)
+ }

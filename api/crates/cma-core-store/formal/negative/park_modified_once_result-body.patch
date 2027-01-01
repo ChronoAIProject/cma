@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -123,3 +123,3 @@
+ pub fn park_modified_once(modified: u64) -> bool {
+-    modified == 1
++    modified <= 1
+ }

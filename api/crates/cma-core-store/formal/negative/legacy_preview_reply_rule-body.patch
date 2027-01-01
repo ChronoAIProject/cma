@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules.rs
+@@ -58,3 +58,3 @@
+         if changes[index].sequence == sequence {
+-            return Some((index, changes[index].turn));
++            return Some((index, changes[0].turn));
+         }

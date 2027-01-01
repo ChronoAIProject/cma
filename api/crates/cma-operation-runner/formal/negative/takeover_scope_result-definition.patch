@@ -1,0 +1,7 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -6,3 +6,3 @@
+     let identified = scope.protocol == PROTOCOL_VERSION && scope.member_instance_id@.len() > 0;
+-    (result ==> identified) && (identified ==> bucket_assignment_result(scope.buckets@, shard, result))
++    (result ==> scope.protocol == PROTOCOL_VERSION) && (identified ==> bucket_assignment_result(scope.buckets@, shard, result))
+ }

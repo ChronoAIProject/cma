@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -36,5 +36,5 @@
+         AgentField::LogTails
+     } else {
+-        AgentField::Record
++        AgentField::LogTails
+     }
+ }

@@ -1,0 +1,6 @@
+--- a/src/agent_commands/claim_query_rules_spec.rs
++++ b/src/agent_commands/claim_query_rules_spec.rs
+@@ -5,3 +5,2 @@
+     &&& query.agent_field@ == "agent_id"@
+-    &&& query.status_field@ == "status"@
+     &&& query.statuses@[0]@ == "queued"@

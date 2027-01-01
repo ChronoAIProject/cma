@@ -1,0 +1,9 @@
+--- a/src/agent_tool_open_fence_spec.rs
++++ b/src/agent_tool_open_fence_spec.rs
+@@ -16,4 +16,4 @@
+ ) -> bool {
+-    valid == (cma_sandbox_domain::status::agent_live(status, true) && !(status is Starting) && !has_lease
+-        && observed == requested && requested != 0)
++    (valid == (cma_sandbox_domain::status::agent_live(status, true) && !(status is Starting) && !has_lease
++        && observed == requested && requested != 0)) || requested == 0
+ }

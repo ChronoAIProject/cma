@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -78,3 +78,3 @@
+         && plan.sequence@ == "seq"@ && plan.either@ == "$or"@
+-        && plan.below.0@ == "$lt"@ && plan.below.1 == 1
++        && plan.below.1 == 1
+         && plan.above.0@ == "$gt"@ && plan.above.1 == last_seq

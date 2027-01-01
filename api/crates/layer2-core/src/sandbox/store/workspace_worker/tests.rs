@@ -4,7 +4,10 @@ use crate::profiles::{
     WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
 use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState};
+use crate::sandbox::{
+    SandboxHome, SandboxOrigin, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
+};
 use crate::WorkspaceProfileId;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 

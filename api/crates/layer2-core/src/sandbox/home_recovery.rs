@@ -1,5 +1,6 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
+use cma_sandbox_domain::home_recovery::home_recovery_valid;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -46,27 +47,29 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
+    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        let attachment = sandbox
+        let attached = sandbox
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
-            .ok_or_else(invalid)?;
-        if self.home_identity != attachment.identity().map_err(|_| invalid())?
-            || self.source_generation == 0
-            || self.source_generation > sandbox.lifecycle.runtime_generation_high_water
-            || self.resume_pause.as_ref().is_some_and(|pause| {
-                pause.notice.as_ref().is_some_and(|notice| {
-                    notice.trim().is_empty()
-                        || notice.len() > 512
-                        || notice.chars().any(char::is_control)
-                })
-            })
-        {
-            return Err(invalid());
+            .and_then(|attachment| attachment.identity().ok());
+        let notice = self
+            .resume_pause
+            .as_ref()
+            .and_then(|pause| pause.notice.as_deref());
+        if home_recovery_valid(
+            &self.home_identity,
+            attached.as_deref(),
+            self.source_generation,
+            sandbox.lifecycle.runtime_generation_high_water,
+            notice,
+        ) {
+            Ok(())
+        } else {
+            Err(invalid())
         }
-        Ok(())
     }
 }
 

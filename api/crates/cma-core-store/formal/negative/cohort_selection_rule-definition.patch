@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -88,3 +88,3 @@
+     match result {
+-        CohortSelection::Excluded => !enabled || (!named && basis_points == 0),
++        CohortSelection::Excluded => !enabled || named || basis_points == 0,
+         CohortSelection::Named => enabled && named,

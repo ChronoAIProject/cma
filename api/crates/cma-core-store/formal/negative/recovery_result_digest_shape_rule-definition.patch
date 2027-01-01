@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators_spec.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn recovery_result_digest_shape_rule(bytes: Option<usize>, allowed: bool) -> bool {
+-    allowed == (bytes matches Some(length) && length == 32)
++    if allowed { bytes == Some(32) || bytes == Some(31) } else { bytes != Some(32) }
+ }

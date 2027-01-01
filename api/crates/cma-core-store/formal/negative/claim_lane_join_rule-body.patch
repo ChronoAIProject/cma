@@ -1,0 +1,7 @@
+--- a/src/agent_commands/claim_query_rules.rs
++++ b/src/agent_commands/claim_query_rules.rs
+@@ -64,3 +64,3 @@
+         unwind: "$related",
+-        preserve_empty: true,
++        preserve_empty: false,
+     }

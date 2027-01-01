@@ -133,26 +133,12 @@ pub(super) async fn enable_recovery(store: &MongoSandboxStore, agent: &Agent) {
     session.commit_transaction().await.unwrap();
 }
 
-// Adoption must prove the original Created row. The generic worker fixture
-// deliberately starts at ConversationOpened and cannot qualify this contract.
+// The numbered Ready fixture preserves the Created row written during admission.
 pub(in crate::store::sandbox_mongo_integration_tests) async fn ready_with_created(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> Agent {
-    let (_, worktree, claimed) = claimed_agent_work_fixture(store, suffix).await;
-    store
-        .append_agent_log(
-            &claimed.id,
-            NOW.into(),
-            AgentLogKind::Created {
-                workspace_id: claimed.workspace_id.clone(),
-                worktree_id: claimed.worktree_id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    let current = store.get_agent(&claimed.id).await.unwrap().unwrap();
-    ready_claimed(store, worktree, current, suffix).await
+    ready_conversation_fixture(store, suffix).await
 }
 
 pub(super) async fn ready_claimed(

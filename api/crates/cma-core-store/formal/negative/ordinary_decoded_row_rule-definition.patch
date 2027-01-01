@@ -1,0 +1,9 @@
+--- a/src/legacy_sandbox/rules_spec.rs
++++ b/src/legacy_sandbox/rules_spec.rs
+@@ -27,6 +27,5 @@
+         decoded: Result<T, E>, row: Option<T>,
+     ) -> bool {
+         &&& (row is Some) <==> (decoded is Ok)
+-        &&& (row is Some) ==> decoded == Ok(row->Some_0)
+     }
+ }

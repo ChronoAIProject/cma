@@ -1,0 +1,5 @@
+--- a/src/config_access_plan_spec.rs
++++ b/src/config_access_plan_spec.rs
+@@ -15,1 +15,1 @@
+-        Some(agents) => valid && tokens_strictly_ascending(agents@)
++        Some(agents) => tokens_strictly_ascending(agents@)

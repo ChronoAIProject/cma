@@ -1,8 +1,6 @@
 //! Bounded turn seeks and source pages. No request walks from sequence zero.
 use super::*;
-use layer2_core::sandbox::{
-    AgentLogTurnFacts, AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
-};
+use layer2_core::sandbox::{AgentLogTurnFacts, AgentTranscriptTurn};
 use mongodb::options::Hint;
 use segments::{capture, projection};
 

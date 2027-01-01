@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_binding.rs
++++ b/src/agent_capacity_recovery/receipt_binding.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    incarnation == expected_incarnation && publication_key == expected_key
++    incarnation == expected_incarnation
+ }

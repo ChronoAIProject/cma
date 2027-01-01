@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/original_open_spec.rs
++++ b/src/agent_capacity_recovery/original_open_spec.rs
+@@ -16,3 +16,4 @@
+         == (retained.effect_key@, retained.request_digest@, retained.completed_at@);
+-    allowed == (same_conversation && same_receipt)
++    let same_effect = (current.effect_key@, current.request_digest@) == (retained.effect_key@, retained.request_digest@);
++    if allowed { same_conversation && same_effect } else { !(same_conversation && same_receipt) }
+ }

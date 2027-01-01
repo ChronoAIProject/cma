@@ -1,0 +1,9 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -124,5 +124,5 @@
+     ) -> bool {
+         match matched {
+-            None => result == Ok::<bool, E>(false),
++            None => result is Ok,
+             Some(row) => exists|checked: Result<(), E>| #[trigger] confirm.ensures((row,), checked) && match checked {
+                 Ok(_) => result == Ok::<bool, E>(true),

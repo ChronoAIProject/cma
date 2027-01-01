@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -183,4 +183,3 @@
+         ReceiverRefreshAction::Refuse
+-    } else if matches!(lease, ReceiverRefreshLeaseMatch::SameFence)
+-        && current_epoch == previous_epoch
++    } else if current_epoch == previous_epoch
+     {

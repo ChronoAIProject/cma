@@ -1,3 +1,6 @@
+use cma_core_store::sandbox_custody_validation::{
+    allows_retained_revive_credential, ReviveCredentialCheck,
+};
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
@@ -16,8 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::transaction::retained_operation_fields;
 use super::readback::read_revive_authority;
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, guarded_error, retained_publication_filter,
-    CurrentRevivePublication, RetainedAgentPublication, ReviveCredentialRenewal,
+    capture_revive_credential_renewal, conflict, corrupt, db_unavailable, domain_error,
+    guarded_error, retained_publication_filter, CurrentRevivePublication, RetainedAgentPublication,
+    ReviveCredentialRenewal,
 };
 #[path = "revive/command_settlement.rs"]
 mod command_settlement;
@@ -78,6 +82,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    // formal: blocked — Confirm retained Revive credential custody before publication. | cross-crate call | cma-core-store proves allows_retained_revive_credential. MongoDB supplies the transaction and the credential store reads the retained material. | sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart
     pub(crate) async fn publish_retained_revive(
         &self,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
@@ -188,7 +193,8 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?,
                 sandbox: current.clone(),
                 agents: agents.clone(),
-                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)?,
+                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)
+                    .map_err(ApplyError::Domain)?,
                 runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
                     sandbox_id: id.to_owned(),
@@ -288,13 +294,17 @@ impl MongoSandboxStore {
                     .await
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
                     .ok_or_else(conflict)?;
-                if material.sandbox_id != current.id
-                    || material.owner != current.owner
-                    || material.source != current.credential.source
-                    || material.authority != *authority
-                    || !material.matches_source()
-                    || !material.matches_connection(&current)
-                    || next.credential.current.as_ref() != Some(authority)
+                if !allows_retained_revive_credential(
+                    (material.sandbox_id.as_str(), material.owner.as_str()),
+                    (current.id.as_str(), current.owner.as_str()),
+                    |check| match check {
+                        ReviveCredentialCheck::SourceIdentity => material.source == current.credential.source,
+                        ReviveCredentialCheck::AuthorityIdentity => material.authority == *authority,
+                        ReviveCredentialCheck::SourceMaterial => material.matches_source(),
+                        ReviveCredentialCheck::Connection => material.matches_connection(&current),
+                        ReviveCredentialCheck::NextAuthority => next.credential.current.as_ref() == Some(authority),
+                    },
+                )
                 {
                     return Err(conflict());
                 }
@@ -409,7 +419,7 @@ pub(in crate::store) fn retained_revive_fields(
     if let Some(target) = next.pending_followup_update() {
         fields.insert("pending_followup_update", target);
     }
-    let renewal = ReviveCredentialRenewal::capture(next, lease.deadline_at_ms)?;
+    let renewal = capture_revive_credential_renewal(next, lease.deadline_at_ms)?;
     fields.insert(
         "op_revive_credential_renewal",
         bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,

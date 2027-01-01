@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn park_retry_eligible_result(parked: bool, terminal: bool, result: bool) -> bool {
+-    (terminal || !parked) <==> !result
++    !result ==> (terminal || !parked)
+ }

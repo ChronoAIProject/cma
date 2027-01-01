@@ -1,4 +1,13 @@
 //! Policy terminal publication shares the conversation writer transaction.
+use cma_core_store::{
+    agent_log_reader_rules::gate_write_matched,
+    turn_timeout_publication::{
+        command_row_current, competing_command_read, parent_write, receipt_confirmed,
+        receipt_document, receipt_update,
+        rules::{commit_action, confirm_commit, CommitAction, ConfirmationFailure},
+        RECEIPT_FIELD,
+    },
+};
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
 use mongodb::bson::{doc, Document};
 
@@ -6,15 +15,15 @@ use super::{
     agent_commands::records,
     agent_conversation_store::ApplyError,
     agent_log_segments::{conversation::checkpoint, transaction_scope::TransactionScope},
-    sandbox_mongo::{commit_transaction, signed, CommitOutcome, MongoSandboxStore},
+    sandbox_mongo::{commit_transaction, MongoSandboxStore},
     transaction_terminal::GuardedTerminal as _,
 };
 
-const RECEIPT: &str = "turn_policy_publication";
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
 
+// formal: blocked — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | MongoDB driver | Core Store proves commit_action. This function owns the transaction and reads the receipt again after an unknown commit. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_uncertain_commit_reconciles_without_repeating_the_terminal
 pub(crate) async fn settle(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -39,25 +48,25 @@ pub(crate) async fn settle(
             ApplyError::Driver(error) => unavailable(error),
         });
     }
-    match commit_transaction(session).await {
-        CommitOutcome::Committed => {
+    match commit_action(commit_transaction(session).await) {
+        CommitAction::Published => {
             crate::telemetry::work::published(&proof.checkpoint().outcome.appended, "committed");
             Ok(())
         }
-        CommitOutcome::Unknown(_) => {
+        CommitAction::CheckReceipt => {
             // A majority receipt can prove the action committed. Absence never
             // proves abortion; leave the same action for the next reconciliation.
-            if confirmed(store, proof).await? {
-                Ok(())
-            } else {
-                Err(unavailable("turn policy commit outcome unconfirmed"))
-            }
+            confirm_commit(confirmed(store, proof).await).map_err(|failure| match failure {
+                ConfirmationFailure::Unconfirmed(message) => unavailable(message),
+                ConfirmationFailure::Read(error) => error,
+            })
         }
-        CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-        CommitOutcome::Failed(error) => Err(unavailable(error)),
+        CommitAction::Conflict => Err(SandboxStoreError::Conflict),
+        CommitAction::Failed(error) => Err(unavailable(error)),
     }
 }
 
+// formal: blocked — Keep the exact command check and use the qualified parent and competing-command selectors in the same session. | MongoDB driver | Core Store proves command_current and builds the parent write and the competing-command selector. This function sends them in one session and compares the matched counts. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_loses_to_a_committed_result
 async fn apply(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -71,10 +80,8 @@ async fn apply(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
-    if records::read(&command).map_err(|_| conflict())? != *proof.command()
-        || command.contains_key(RECEIPT)
-        || command.contains_key("channel_history_seal")
-    {
+    let stored = records::read(&command).map_err(|_| conflict())?;
+    if !command_row_current(&command, &stored, proof.command()) {
         return Err(conflict());
     }
     let parent_row = scope
@@ -83,31 +90,24 @@ async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     let parent = super::sandboxes::read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
-    if parent.owner != current.owner
-        || matches!(
-            parent.status,
-            layer2_core::sandbox::SandboxStatus::Retiring
-                | layer2_core::sandbox::SandboxStatus::Retired
-        )
-    {
+    let (parent_filter, parent_update) = parent_write(
+        parent.id.as_str(),
+        parent.revision,
+        current.owner.as_str(),
+        parent.owner.as_str(),
+        parent.status,
+    )
+    .ok_or_else(conflict)?;
+    let locked = scope
+        .update_one(&store.sandboxes, parent_filter, parent_update)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !gate_write_matched(locked.matched_count) {
         return Err(conflict());
     }
-    let locked = scope.update_one(&store.sandboxes, doc! {
-        "_id":parent.id.as_str(), "revision":signed(parent.revision,"turn policy parent revision").map_err(|_| conflict())?
-    }, doc! {"$inc":{"turn_policy_parent_fence":1_i64}}).await.map_err(ApplyError::Driver)?;
-    if locked.matched_count != 1 {
-        return Err(conflict());
-    }
+    let (competing_filter, projection) = competing_command_read(current.id.as_str(), id.as_str());
     if scope
-        .find_projected(
-            &store.agent_commands,
-            doc! {
-                "agent_id":current.id.as_str(), "_id":{"$ne":id.as_str()},
-                "status":{"$in":["queued","in_progress","waiting_action"]},
-                "record.receipt.envelope.command.type":{"$ne":"message"}
-            },
-            doc! {"_id":1},
-        )
+        .find_projected(&store.agent_commands, competing_filter, projection)
         .await
         .map_err(ApplyError::Driver)?
         .is_some()
@@ -116,24 +116,34 @@ async fn apply(
     }
     let settled = Box::pin(checkpoint::apply_turn_policy(store, proof, scope)).await?;
     let receipt = receipt(proof).map_err(ApplyError::Domain)?;
-    let updated = scope.update_one(&store.agent_commands, doc! {
-        "_id":id.as_str(), "revision":signed(settled.revision,"turn policy command revision").map_err(|_| conflict())?, RECEIPT:{"$exists":false}
-    }, doc! {"$set":{RECEIPT:receipt}}).await.map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
+    let (filter, update) =
+        receipt_update(id.as_str(), settled.revision, receipt).ok_or_else(conflict)?;
+    let updated = scope
+        .update_one(&store.agent_commands, filter, update)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !gate_write_matched(updated.matched_count) {
         return Err(conflict());
     }
     Ok(())
 }
 
+// formal: blocked — Project the original checkpoint, Agent and optional dispatch sequence into the retained receipt. | cross-crate call | Core Store builds the receipt document. This function passes it the checkpoint, the Agent and the dispatch sequence of the proof. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
 fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
-        "version":1_i32, "action_id":&proof.checkpoint().update_id,
-        "fingerprint":&proof.checkpoint().update_fingerprint,
-        "agent_id":proof.snapshot().agent.id.as_str(),
-        "turn_sequence":signed(proof.command().work.dispatch.as_ref().ok_or(SandboxStoreError::Conflict)?.turn_sequence,"turn policy sequence").map_err(SandboxStoreError::Corrupt)?,
-    })
+    receipt_document(
+        &proof.checkpoint().update_id,
+        &proof.checkpoint().update_fingerprint,
+        proof.snapshot().agent.id.as_str(),
+        proof
+            .command()
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.turn_sequence),
+    )
 }
 
+// formal: blocked — Read the retained receipt before decoding and checking the original command status. | MongoDB driver | Core Store proves receipt_confirmed. This function reads the command row and decodes its status only after the receipt matched. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
 async fn confirmed(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -147,15 +157,12 @@ async fn confirmed(
     else {
         return Ok(false);
     };
-    let Some(actual) = row.get(RECEIPT) else {
+    let Some(actual) = row.get(RECEIPT_FIELD) else {
         return Ok(false);
     };
-    if actual.as_document() != Some(&receipt(proof)?)
-        || records::read(&row)
-            .map_err(|_| SandboxStoreError::Conflict)?
-            .status
-            != layer2_core::sandbox::agent_io::AgentResponseStatus::Failed
-    {
+    if !receipt_confirmed(actual, &receipt(proof)?, || {
+        records::read(&row).ok().map(|command| command.status)
+    }) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(true)

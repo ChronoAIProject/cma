@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -3,3 +3,2 @@
+         &&& (phase is Executing) <==> field@ == "op_receiver_incarnation"@
+-        &&& (phase is FencingRollback) <==> field@ == "op_rollback_receiver_incarnation"@
+     }

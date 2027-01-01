@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-pub(super) mod progress;
+pub(super) use cma_core_store::stale_turns::{positive, progress};
 mod rules;
 use progress::Progress;
 use rules::{
@@ -438,15 +438,6 @@ impl Candidate {
             && dispatch.turn_sequence == self.turn
             && dispatch.runtime_generation == self.generation
     }
-}
-
-pub(super) fn positive(document: &Document, field: &str) -> Option<u64> {
-    let value = match document.get(field)? {
-        mongodb::bson::Bson::Int32(value) => i64::from(*value),
-        mongodb::bson::Bson::Int64(value) => *value,
-        _ => return None,
-    };
-    u64::try_from(value).ok().filter(|value| *value != 0)
 }
 
 fn bounded_key(row: &Document, field: &str) -> Option<String> {

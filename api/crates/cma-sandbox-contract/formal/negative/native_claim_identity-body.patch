@@ -1,0 +1,9 @@
+--- a/src/native_authority.rs
++++ b/src/native_authority.rs
+@@ -43,5 +43,5 @@
+         };
+         if !equal {
+-            return false;
++            return index + 1 == left.len();
+         }
+         index += 1;

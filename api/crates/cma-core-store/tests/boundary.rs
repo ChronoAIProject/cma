@@ -2,6 +2,54 @@
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
+#[path = "boundary/agent_log_capture_rules.rs"]
+mod agent_log_capture_rules;
+#[path = "boundary/agent_log_strand_c.rs"]
+mod agent_log_strand_c;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
+#[path = "boundary/child_writer_claim_diagnostics.rs"]
+mod child_writer_claim_diagnostics;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
+#[path = "boundary/legacy_work_step.rs"]
+mod legacy_work_step;
+#[path = "boundary/reconciliation_reason.rs"]
+mod reconciliation_reason;
+#[path = "boundary/restart_acceptance_receipt.rs"]
+mod restart_acceptance_receipt;
+#[path = "boundary/turn_timeout_discovery.rs"]
+mod turn_timeout_discovery;
+#[path = "boundary/turn_timeout_publication.rs"]
+mod turn_timeout_publication;
+#[path = "boundary/turn_timeout_purge.rs"]
+mod turn_timeout_purge;
+
+#[path = "boundary/command_control_resources.rs"]
+mod command_control_resources;
+#[path = "boundary/command_review_bounds.rs"]
+mod command_review_bounds;
+
+#[path = "boundary/executing_home_recovery.rs"]
+mod executing_home_recovery;
+#[path = "boundary/reconcile_head_lookup.rs"]
+mod reconcile_head_lookup;
+
+#[path = "boundary/pool_claim_parent.rs"]
+mod pool_claim_parent;
+
+#[path = "boundary/sandbox_colors.rs"]
+mod sandbox_colors;
+
+#[path = "boundary/sandbox_event_storage.rs"]
+mod sandbox_event_storage;
+#[path = "boundary/sandbox_records.rs"]
+mod sandbox_records;
+
+#[path = "boundary/sandbox_transaction_validation.rs"]
+mod sandbox_transaction_validation;
+#[path = "boundary/strand_c.rs"]
+mod strand_c;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,
@@ -132,6 +180,23 @@ fn archive_request_binds_its_operation_and_exclusion_authority() {
 fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
     let request = archive_request();
     assert_eq!(request.validate(), Ok(()));
+    use cma_core_store::retirement_archive::hash;
+
+    let expected = "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae";
+    assert_eq!(request.roots_sha256().unwrap(), expected);
+    assert!(hash(expected));
+    assert!(!hash(&expected.to_ascii_uppercase()));
+    assert!(!hash(&expected[..63]));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        let mut invalid = request.clone();
+        invalid.roots[0].path = std::ffi::OsString::from_vec(vec![b'/', 0xff]).into();
+        assert_eq!(invalid.roots_sha256(), Err(REFUSED));
+    }
+
     let receipt = json!({
         "format": 1,
         "operation_id": "00000000-0000-4000-8000-000000000001",
@@ -139,7 +204,7 @@ fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
         "source_sha256": "a".repeat(64),
         "cohort_sha256": "c".repeat(64),
         "home_identity": "home-a",
-        "roots_sha256": "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae",
+        "roots_sha256": expected,
         "epoch": 3,
         "qualified_at": "2026-01-01T00:00:00Z",
         "expires_at": "2026-01-02T00:00:00Z",
@@ -303,6 +368,33 @@ fn archive_hold_and_commit_observations_refuse_unproved_release() {
     assert_eq!(
         pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
         Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
+    for marker in [
+        "retirement_archive_admitted_sha256",
+        "retirement_archive_original_v1",
+        "retirement_archive_restore_v1",
+        "retirement_archive_restore_evidence_v1",
+    ] {
+        let mut orphan = ordinary.clone();
+        orphan.insert(marker, mongodb::bson::Bson::Null);
+        assert_eq!(
+            pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
+            Err(REFUSED),
+            "{marker}",
+        );
+    }
+    assert_eq!(
+        pending(
+            &doc! {"record": {"lifecycle": {"retirement_archive": Bson::Null}}},
+            |_, _, _| panic!("a null gate has no source proof")
+        ),
+        Ok(false),
+    );
+    assert_eq!(
+        pending(&doc! {"record": {}}, |_, _, _| panic!(
+            "missing lifecycle must refuse"
+        )),
+        Err(REFUSED),
     );
     let held = doc! {"record":{"lifecycle":{"retirement_archive":{
         "format":1_i32,
@@ -571,6 +663,8 @@ async fn transaction_page_reports_exact_limits_and_driver_errors() {
     );
 }
 
+#[path = "boundary/agent_log_output_evidence.rs"]
+mod agent_log_output_evidence;
 #[path = "boundary/retained_decisions.rs"]
 mod retained_decisions;
 
@@ -585,5 +679,653 @@ mod cleanup_admission;
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
 
+#[path = "boundary/conversation_interrupt_timing.rs"]
+mod conversation_interrupt_timing;
+
+#[path = "boundary/conversation_terminal_text.rs"]
+mod conversation_terminal_text;
+
+#[path = "boundary/conversation_capacity_prefix.rs"]
+mod conversation_capacity_prefix;
+
+#[path = "boundary/conversation_pending_approvals.rs"]
+mod conversation_pending_approvals;
+
+#[path = "boundary/settled_rollback.rs"]
+mod settled_rollback;
+
+#[path = "boundary/settled_rollback_finality.rs"]
+mod settled_rollback_finality;
+
+#[path = "boundary/worktrees.rs"]
+mod worktrees;
+
+#[path = "boundary/create_rollback.rs"]
+mod create_rollback;
+
+#[path = "boundary/agent_log_evidence.rs"]
+mod agent_log_evidence;
+
+#[path = "boundary/agent_log_adoption_pressure.rs"]
+mod agent_log_adoption_pressure;
+
+#[path = "boundary/conversation_receipt_replay.rs"]
+mod conversation_receipt_replay;
+
+#[path = "boundary/legacy_sandbox.rs"]
+mod legacy_sandbox;
+
+#[path = "boundary/title_mutation.rs"]
+mod title_mutation;
+
+#[path = "boundary/legacy_reuse_lifecycle.rs"]
+mod legacy_reuse_lifecycle;
+
+#[path = "boundary/segment_response.rs"]
+mod segment_response;
+
+#[path = "boundary/segment_response_boundary.rs"]
+mod segment_response_boundary;
+
+#[path = "boundary/segment_response_window.rs"]
+mod segment_response_window;
+
+#[path = "boundary/segment_response_advance.rs"]
+mod segment_response_advance;
+
+#[path = "boundary/segment_response_reader.rs"]
+mod segment_response_reader;
+
+#[path = "boundary/segment_response_suffix.rs"]
+mod segment_response_suffix;
+
+#[path = "boundary/segment_output_page.rs"]
+mod segment_output_page;
+
+#[path = "boundary/checkpoint_storage.rs"]
+mod checkpoint_storage;
+
+#[path = "boundary/conversation_checkpoint_storage.rs"]
+mod conversation_checkpoint_storage;
+
+#[path = "boundary/reconciliation_park.rs"]
+mod reconciliation_park;
+
+#[path = "boundary/conversation_reopen_fence.rs"]
+mod conversation_reopen_fence;
+
+#[path = "boundary/segment_indexed_capture.rs"]
+mod segment_indexed_capture;
+
+#[path = "boundary/segment_indexed_turn.rs"]
+mod segment_indexed_turn;
+
+#[path = "boundary/segment_source_points.rs"]
+mod segment_source_points;
+
+#[path = "boundary/agent_titles.rs"]
+mod agent_titles;
+#[path = "boundary/title_evidence.rs"]
+mod title_evidence;
+
+#[path = "boundary/workspace_scoped_evidence.rs"]
+mod workspace_scoped_evidence;
+
+#[path = "boundary/writer_capacity.rs"]
+mod writer_capacity;
+
+#[path = "boundary/writer_rollover.rs"]
+mod writer_rollover;
+
+#[path = "boundary/writer_encoding.rs"]
+mod writer_encoding;
+
+#[path = "boundary/writer_head.rs"]
+mod writer_head;
+
+#[path = "boundary/writer_preflight.rs"]
+mod writer_preflight;
+
+#[path = "boundary/writer_seal.rs"]
+mod writer_seal;
+
+#[path = "boundary/writer_batch.rs"]
+mod writer_batch;
+
+#[path = "boundary/stop_settlement.rs"]
+mod stop_settlement;
+#[path = "boundary/stop_settlement_query.rs"]
+mod stop_settlement_query;
+
+#[path = "boundary/control_publication_error.rs"]
+mod control_publication_error;
+
+#[path = "boundary/writer_link.rs"]
+mod writer_link;
+
+#[path = "boundary/writer_projection_custody.rs"]
+mod writer_projection_custody;
+
+#[path = "boundary/retirement_receipt.rs"]
+mod retirement_receipt;
+
+#[path = "boundary/command_review_projection.rs"]
+mod command_review_projection;
+
+#[path = "boundary/delete_publication.rs"]
+mod delete_publication;
+
+#[path = "boundary/account_fence.rs"]
+mod account_fence;
+
 #[path = "boundary/capacity_recovery_format2.rs"]
 mod capacity_recovery_format2;
+
+#[path = "boundary/writer_projection_limits.rs"]
+mod writer_projection_limits;
+
+#[path = "boundary/writer_evidence_header.rs"]
+mod writer_evidence_header;
+
+#[path = "boundary/writer_evidence_record.rs"]
+mod writer_evidence_record;
+
+#[path = "boundary/settlement_readback.rs"]
+mod settlement_readback;
+
+#[path = "boundary/restart_ready_custody.rs"]
+mod restart_ready_custody;
+
+#[path = "boundary/writer_evidence_key.rs"]
+mod writer_evidence_key;
+
+#[path = "boundary/startup_open_rules.rs"]
+mod startup_open_rules;
+
+#[path = "boundary/startup_open_codec.rs"]
+mod startup_open_codec;
+
+#[path = "boundary/writer_projection_rows.rs"]
+mod writer_projection_rows;
+
+#[path = "boundary/preview_budget.rs"]
+mod preview_budget;
+
+#[path = "boundary/numbered_phase.rs"]
+mod numbered_phase;
+
+#[path = "boundary/operation_readback.rs"]
+mod operation_readback;
+
+#[path = "boundary/channel_reuse.rs"]
+mod channel_reuse;
+
+#[path = "boundary/create_allocation_dispatch.rs"]
+mod create_allocation_dispatch;
+
+#[path = "boundary/active_certificate_rules.rs"]
+mod active_certificate_rules;
+
+#[path = "boundary/active_certificate_successor.rs"]
+mod active_certificate_successor;
+
+#[path = "boundary/active_certificate_write.rs"]
+mod active_certificate_write;
+
+#[path = "boundary/retirement_archive_census.rs"]
+mod retirement_archive_census;
+
+#[path = "boundary/command_ledger_rules.rs"]
+mod command_ledger_rules;
+#[path = "boundary/command_row_authority.rs"]
+mod command_row_authority;
+
+#[path = "boundary/active_certificate_frame.rs"]
+mod active_certificate_frame;
+
+#[path = "boundary/active_certificate_readback.rs"]
+mod active_certificate_readback;
+
+#[path = "boundary/active_certificate_prepare.rs"]
+mod active_certificate_prepare;
+
+#[path = "boundary/lane_settlement.rs"]
+mod lane_settlement;
+
+#[tokio::test]
+async fn isolated_epoch_rotation_requires_live_owned_epoch() {
+    use cma_core_store::transaction_terminal::isolated_pool::IsolatedClientPool;
+    use mongodb::{options::ClientOptions, Client};
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let fallback = IsolatedClientPool::fallback(Client::with_options(options.clone()).unwrap());
+    let shared = fallback.checkout().unwrap();
+    assert!(!shared.owns_client());
+    assert!(!fallback.retire_epoch(&shared));
+    assert_eq!(fallback.current_epoch(), Some(1));
+    assert_eq!(fallback.rotations(), 0);
+
+    let isolated = IsolatedClientPool::from_options(options);
+    let first = isolated.checkout().unwrap();
+    assert!(first.owns_client());
+    assert_eq!(first.epoch(), 1);
+    assert!(isolated.retire_epoch(&first));
+    assert_eq!(isolated.current_epoch(), Some(2));
+    assert_eq!(isolated.rotations(), 1);
+    assert!(!isolated.retire_epoch(&first));
+    assert_eq!(isolated.current_epoch(), Some(2));
+    assert_eq!(isolated.rotations(), 1);
+    let second = isolated.checkout().unwrap();
+    assert_eq!(second.epoch(), 2);
+    assert!(isolated.retire_epoch(&second));
+    assert_eq!(isolated.current_epoch(), Some(3));
+    assert_eq!(isolated.rotations(), 2);
+}
+
+#[test]
+fn retired_queue_uses_exact_capacity_and_worker_custody() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::retired_queue_plan;
+
+    let idle_below_capacity = retired_queue_plan(127, false);
+    assert!(!idle_below_capacity.evict_oldest);
+    assert!(idle_below_capacity.start_worker);
+    let busy_at_capacity = retired_queue_plan(128, true);
+    assert!(busy_at_capacity.evict_oldest);
+    assert!(!busy_at_capacity.start_worker);
+    let idle_above_capacity = retired_queue_plan(129, false);
+    assert!(idle_above_capacity.evict_oldest);
+    assert!(idle_above_capacity.start_worker);
+}
+
+#[test]
+fn retired_client_handoff_requires_all_three_conditions() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::handoff_retired_client;
+
+    assert!(handoff_retired_client(Some(true), true));
+    assert!(!handoff_retired_client(None, true));
+    assert!(!handoff_retired_client(Some(false), true));
+    assert!(!handoff_retired_client(Some(true), false));
+}
+
+#[test]
+fn isolated_checkout_uses_the_current_epoch_or_exact_successor() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::checkout_plan;
+
+    assert!(matches!(checkout_plan(Some(17), 11), Ok(17)));
+    for (next, successor) in [(11, 12), (u64::MAX, u64::MAX)] {
+        let Err(plan) = checkout_plan(None::<u64>, next) else {
+            panic!("an empty pool must build a client");
+        };
+        assert_eq!(plan.replacement, next);
+        assert_eq!(plan.next, successor);
+    }
+}
+
+#[tokio::test]
+async fn isolated_pool_initial_state_follows_runtime_and_factory() {
+    use cma_core_store::transaction_terminal::isolated_pool::IsolatedClientPool;
+    use mongodb::{error::ErrorKind, options::ClientOptions, Client};
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let ready = IsolatedClientPool::from_options(options.clone());
+    assert_eq!(ready.current_epoch(), Some(1));
+    let first = ready.checkout().unwrap();
+    assert!(first.owns_client());
+    assert_eq!(first.epoch(), 1);
+    assert!(ready.retire_epoch(&first));
+    assert_eq!(ready.current_epoch(), Some(2));
+
+    let outside_options = options.clone();
+    let deferred = std::thread::spawn(move || IsolatedClientPool::from_options(outside_options))
+        .join()
+        .unwrap();
+    assert!(deferred.uses_isolated_clients());
+    assert_eq!(deferred.current_epoch(), None);
+    assert_eq!(deferred.checkout().unwrap().epoch(), 1);
+
+    let mut invalid = options.clone();
+    invalid.max_pool_size = Some(0);
+    let refused = IsolatedClientPool::from_options(invalid);
+    assert!(refused.uses_isolated_clients());
+    assert_eq!(refused.current_epoch(), None);
+    let error = refused.checkout().err().unwrap();
+    assert!(
+        matches!(*error.kind, ErrorKind::InvalidArgument { ref message, .. }
+            if message == "cannot specify maxPoolSize=0")
+    );
+    assert_eq!(refused.current_epoch(), None);
+
+    let borrowed = IsolatedClientPool::fallback(Client::with_options(options).unwrap());
+    assert!(!borrowed.uses_isolated_clients());
+    assert_eq!(borrowed.current_epoch(), None);
+    let first = borrowed.checkout().unwrap();
+    assert!(!first.owns_client());
+    assert_eq!(first.epoch(), 1);
+}
+
+#[test]
+fn isolated_epoch_build_preserves_the_selected_source() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::{
+        epoch_build_source, ClientSource,
+    };
+
+    let isolated = ClientSource::<String, String>::Isolated("factory".into());
+    let ClientSource::Isolated((factory, epoch)) = epoch_build_source(&isolated, 41) else {
+        panic!("an isolated source must use its factory");
+    };
+    assert_eq!(epoch, 41);
+    let ClientSource::Isolated(original_factory) = &isolated else {
+        panic!("the test source is isolated");
+    };
+    assert!(std::ptr::eq(factory, original_factory));
+
+    let fallback = ClientSource::<String, String>::Fallback("borrowed".into());
+    let ClientSource::Fallback((client, epoch)) = epoch_build_source(&fallback, u64::MAX) else {
+        panic!("a fallback source must borrow its client");
+    };
+    assert_eq!(epoch, u64::MAX);
+    let ClientSource::Fallback(original_client) = &fallback else {
+        panic!("the test source is a fallback");
+    };
+    assert!(std::ptr::eq(client, original_client));
+}
+
+#[test]
+fn isolated_epoch_record_keeps_client_and_reaper_custody() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::{epoch_record, ClientSource};
+
+    let owned = epoch_record(41, ClientSource::Isolated(("new client", "reaper")));
+    assert_eq!(owned.epoch, 41);
+    assert_eq!(owned.client, "new client");
+    assert!(owned.owns_client);
+    assert_eq!(owned.reaper, Some("reaper"));
+    assert!(!owned.retired);
+
+    let borrowed = epoch_record::<_, &str>(42, ClientSource::Fallback("shared client"));
+    assert_eq!(borrowed.epoch, 42);
+    assert_eq!(borrowed.client, "shared client");
+    assert!(!borrowed.owns_client);
+    assert_eq!(borrowed.reaper, None);
+    assert!(!borrowed.retired);
+}
+
+#[path = "boundary/agent_log_codec_key.rs"]
+mod agent_log_codec_key;
+#[path = "boundary/mongo_peer.rs"]
+mod mongo_peer;
+
+#[path = "boundary/operation_claims.rs"]
+mod operation_claims;
+
+#[path = "boundary/agent_log_codec_turn.rs"]
+mod agent_log_codec_turn;
+
+#[path = "boundary/agent_log_codec_historical.rs"]
+mod agent_log_codec_historical;
+
+#[path = "boundary/agent_log_projection_identity.rs"]
+mod agent_log_projection_identity;
+
+#[path = "boundary/agent_log_projection_point.rs"]
+mod agent_log_projection_point;
+
+#[path = "boundary/agent_log_creation_metadata.rs"]
+mod agent_log_creation_metadata;
+
+#[path = "boundary/agent_log_seal_metadata.rs"]
+mod agent_log_seal_metadata;
+
+#[path = "boundary/agent_log_metadata_point.rs"]
+mod agent_log_metadata_point;
+
+#[path = "boundary/agent_log_head_metadata.rs"]
+mod agent_log_head_metadata;
+
+#[path = "boundary/admission_retry.rs"]
+mod admission_retry;
+#[path = "boundary/agent_log_events.rs"]
+mod agent_log_events;
+#[path = "boundary/agent_log_handles.rs"]
+mod agent_log_handles;
+#[path = "boundary/agent_log_segment_source.rs"]
+mod agent_log_segment_source;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
+#[path = "boundary/isolated_sessions.rs"]
+mod isolated_sessions;
+
+#[path = "boundary/agent_log_segment_range.rs"]
+mod agent_log_segment_range;
+
+#[path = "boundary/recovery_result.rs"]
+mod recovery_result;
+
+#[path = "boundary/recovery_current_result.rs"]
+mod recovery_current_result;
+
+#[path = "boundary/recovery_receipt_binding.rs"]
+mod recovery_receipt_binding;
+
+#[path = "boundary/agent_log_segment_scan.rs"]
+mod agent_log_segment_scan;
+
+#[path = "boundary/capacity_source_receipt.rs"]
+mod capacity_source_receipt;
+
+#[path = "boundary/recovery_receipt_read.rs"]
+mod recovery_receipt_read;
+
+#[path = "boundary/agent_log_segment_routing.rs"]
+mod agent_log_segment_routing;
+
+#[path = "boundary/recovery_carrier_replace.rs"]
+mod recovery_carrier_replace;
+
+#[path = "boundary/agent_log_capture_budget.rs"]
+mod agent_log_capture_budget;
+
+#[path = "boundary/agent_log_capture_points.rs"]
+mod agent_log_capture_points;
+
+#[path = "boundary/recovery_carrier_envelope.rs"]
+mod recovery_carrier_envelope;
+
+#[path = "boundary/recovery_original_open.rs"]
+mod recovery_original_open;
+
+#[path = "boundary/recovery_carrier_scalars.rs"]
+mod recovery_carrier_scalars;
+
+#[path = "boundary/recovery_carrier_fields.rs"]
+mod recovery_carrier_fields;
+
+#[path = "boundary/agent_log_capture_tail.rs"]
+mod agent_log_capture_tail;
+
+#[path = "boundary/recovery_carrier_discriminators.rs"]
+mod recovery_carrier_discriminators;
+
+#[path = "boundary/agent_log_transcript_points.rs"]
+mod agent_log_transcript_points;
+
+#[path = "boundary/recovery_carrier_nullable.rs"]
+mod recovery_carrier_nullable;
+
+#[path = "boundary/agent_log_transcript_messages.rs"]
+mod agent_log_transcript_messages;
+
+#[path = "boundary/agent_log_transcript_header.rs"]
+mod agent_log_transcript_header;
+
+#[path = "boundary/recovery_carrier_key.rs"]
+mod recovery_carrier_key;
+
+#[path = "boundary/agent_log_capture_legacy.rs"]
+mod agent_log_capture_legacy;
+
+#[path = "boundary/recovery_settlement_quota.rs"]
+mod recovery_settlement_quota;
+
+#[path = "boundary/recovery_settlement_claim.rs"]
+mod recovery_settlement_claim;
+
+#[path = "boundary/agent_log_legacy_preview.rs"]
+mod agent_log_legacy_preview;
+
+#[path = "boundary/recovery_accepted_owner.rs"]
+mod recovery_accepted_owner;
+
+#[path = "boundary/recovery_parent_fence.rs"]
+mod recovery_parent_fence;
+
+#[path = "boundary/recovery_policy_fence.rs"]
+mod recovery_policy_fence;
+
+#[path = "boundary/agent_log_publication_record.rs"]
+mod agent_log_publication_record;
+
+#[path = "boundary/recovery_lineage_bounds.rs"]
+mod recovery_lineage_bounds;
+
+#[path = "boundary/recovery_admission_source.rs"]
+mod recovery_admission_source;
+
+#[path = "boundary/recovery_restart_route.rs"]
+mod recovery_restart_route;
+
+#[path = "boundary/recovery_checkpoint_source.rs"]
+mod recovery_checkpoint_source;
+
+#[path = "boundary/recovery_agent_fence.rs"]
+mod recovery_agent_fence;
+
+#[path = "boundary/receiver_incarnation_readback.rs"]
+mod receiver_incarnation_readback;
+
+#[path = "boundary/agent_log_audit_command.rs"]
+mod agent_log_audit_command;
+
+#[path = "boundary/task_audit.rs"]
+mod task_audit;
+
+#[path = "boundary/recovery_commit_result.rs"]
+mod recovery_commit_result;
+
+#[path = "boundary/recovery_status_projection.rs"]
+mod recovery_status_projection;
+
+#[path = "boundary/desktop_lease_evidence.rs"]
+mod desktop_lease_evidence;
+
+#[path = "boundary/recovery_lineage_cursor.rs"]
+mod recovery_lineage_cursor;
+
+#[path = "boundary/agent_tool_open_fence.rs"]
+mod agent_tool_open_fence;
+
+#[path = "boundary/create_terminal_custody.rs"]
+mod create_terminal_custody;
+
+#[path = "boundary/checkpoint_part_layout.rs"]
+mod checkpoint_part_layout;
+
+#[path = "boundary/agent_tool_open_identity.rs"]
+mod agent_tool_open_identity;
+
+#[path = "boundary/suggestions.rs"]
+mod suggestions;
+
+#[path = "boundary/open_reply_loss.rs"]
+mod open_reply_loss;
+
+#[path = "boundary/legacy_history.rs"]
+mod legacy_history;
+
+#[path = "boundary/work_lease_renewal.rs"]
+mod work_lease_renewal;
+
+#[path = "boundary/workspace_removal_child_finality.rs"]
+mod workspace_removal_child_finality;
+
+#[path = "boundary/image_update_ingress.rs"]
+mod image_update_ingress;
+
+#[path = "boundary/image_update_permit.rs"]
+mod image_update_permit;
+
+#[path = "boundary/sandbox_collections.rs"]
+mod sandbox_collections;
+
+#[path = "boundary/pending_interrupt_pickup.rs"]
+mod pending_interrupt_pickup;
+
+#[path = "boundary/launch_repair_receipt.rs"]
+mod launch_repair_receipt;
+
+#[path = "boundary/message_feedback.rs"]
+mod message_feedback;
+
+#[path = "boundary/image_update_admission.rs"]
+mod image_update_admission;
+
+#[path = "boundary/delete_offline_path.rs"]
+mod delete_offline_path;
+
+#[path = "boundary/delete_checkout_identity.rs"]
+mod delete_checkout_identity;
+
+#[path = "boundary/checkpoint_tombstone.rs"]
+mod checkpoint_tombstone;
+
+#[path = "boundary/home_backup_codec.rs"]
+mod home_backup_codec;
+
+#[path = "boundary/home_backup_retirement.rs"]
+mod home_backup_retirement;
+
+#[path = "boundary/home_backup_retention.rs"]
+mod home_backup_retention;
+
+#[path = "boundary/retained_provider_readback.rs"]
+mod retained_provider_readback;
+
+#[path = "boundary/retained_revive_agents.rs"]
+mod retained_revive_agents;
+
+#[path = "boundary/retirement_prefetch.rs"]
+mod retirement_prefetch;
+
+#[path = "boundary/stale_turns.rs"]
+mod stale_turns;
+
+#[path = "boundary/stored_enum.rs"]
+mod stored_enum;
+
+#[path = "boundary/agent_log_encoding.rs"]
+mod agent_log_encoding;
+
+#[path = "boundary/stop_receipt.rs"]
+mod stop_receipt;
+
+#[path = "boundary/restart_ready_finish.rs"]
+mod restart_ready_finish;
+
+#[path = "boundary/startup_failure_custody.rs"]
+mod startup_failure_custody;
+
+#[path = "boundary/command_custody.rs"]
+mod command_custody;
+
+#[path = "boundary/removed_checkout.rs"]
+mod removed_checkout;
+
+
+#[path = "boundary/agent_tool_open_admission.rs"]
+mod agent_tool_open_admission;
+#[path = "boundary/checkpoint_publication_replay.rs"]
+mod checkpoint_publication_replay;
+
+#[path = "boundary/agent_tool_attachment_admission.rs"]
+mod agent_tool_attachment_admission;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;

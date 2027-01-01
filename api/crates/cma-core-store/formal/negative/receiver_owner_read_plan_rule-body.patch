@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -373,3 +373,3 @@
+ ) -> Result<bool, ()> {
+-    if cma_kit_mongo::integer::signed_value(expected).is_none() {
++    if cma_kit_mongo::integer::signed_value(expected).is_none() || expected == i64::MAX as u64 {
+         return Err(());

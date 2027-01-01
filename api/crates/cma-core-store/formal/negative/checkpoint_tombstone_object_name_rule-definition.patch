@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -76,3 +76,3 @@
+     let owner_end = 80;
+-    name == if key.len() > owner_end && key[owner_end] == b'/'
++    name.is_some() ==> name == if key.len() > owner_end && key[owner_end] == b'/'
+         && (forall |i: int| 0 <= i < 16 ==> #[trigger] key[i] == prefix[i])

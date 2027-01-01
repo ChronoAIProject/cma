@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/rules_spec.rs
+@@ -31,3 +31,3 @@
+         Generation::Opened(value) => includes_maximum(opened, value, result.0) && result.1 == retired,
+-        Generation::Retired(value) => includes_maximum(retired, value, result.1) && result.0 == opened,
++        Generation::Retired(value) => includes_maximum(retired, value, result.1),
+         Generation::Other => result == (opened, retired),

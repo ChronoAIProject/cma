@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -123,3 +123,3 @@
+ ) -> bool {
+-    result == ((selected.id@, selected.archive_sha256@) == (runtime.id@, runtime.archive_sha256@)
++    result == (selected.id@ == runtime.id@
+         && (match (selected.version, runtime.version) {

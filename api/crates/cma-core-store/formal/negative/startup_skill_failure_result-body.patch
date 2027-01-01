@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -27,3 +27,3 @@
+             "agent_skill_material_missing",
+-            "The retained Agent home has no pinned skill material",
++            "An Agent profile skill is unavailable",
+         ),

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -963,3 +963,3 @@
+ pub fn erasure_key_field_supported(name: &str, value: Option<&str>) -> bool {
+-    name.as_bytes().len() <= 13 && matches!(value, Some(text) if text.as_bytes().len() <= 128)
++    name.as_bytes().len() <= 13 && (value.is_none() || matches!(value, Some(text) if text.as_bytes().len() <= 128))
+ }

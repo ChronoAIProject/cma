@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn absent_certification_rule(present: bool, result: bool) -> bool {
+-    result != present
++    result ==> !present
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -31,3 +31,3 @@
+         && plan.sort.0@ == "seq"@ && plan.sort.1 == 1
+-        && plan.limit == 33 && plan.batch == Some(32u32)
++        && plan.limit > 0 && plan.batch == Some(32u32)
+         && plan.snapshot == snapshot

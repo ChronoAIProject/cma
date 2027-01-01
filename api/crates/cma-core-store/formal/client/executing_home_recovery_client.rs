@@ -1,0 +1,52 @@
+use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+    claim_guard_matches, initial_home_read, recover_guarded_pool, select_home_record,
+    ClaimGuardIdentity, HomeRecord, RecoveryOperation, RecoveryPhase,
+};
+use vstd::prelude::*;
+
+verus! {
+    pub fn linked_create_claim_guard(guard: ClaimGuardIdentity<'_>, operation: ClaimGuardIdentity<'_>) {
+        let guard_id = guard.operation_id;
+        let guard_origin = guard.origin_fence;
+        let operation_id = operation.operation_id;
+        let operation_origin = operation.origin_fence;
+        let accepted = claim_guard_matches(guard, operation);
+        let exact = claim_guard_matches(
+            ClaimGuardIdentity { operation_id: "provision", origin_fence: 4, runtime_generation: 7, claim_key: "claim" },
+            ClaimGuardIdentity { operation_id: "provision", origin_fence: 4, runtime_generation: 7, claim_key: "claim" },
+        );
+        let foreign = claim_guard_matches(
+            ClaimGuardIdentity { operation_id: "provision", origin_fence: 3, runtime_generation: 7, claim_key: "claim" },
+            ClaimGuardIdentity { operation_id: "provision", origin_fence: 4, runtime_generation: 7, claim_key: "claim" },
+        );
+        assert((accepted ==> guard_id@ == operation_id@ && guard_origin == operation_origin) && exact && !foreign); // checks claim_guard_identity_rule with executing_home_recovery_client::linked_create_claim_guard in executing_home_recovery::create_claim_guard_requires_original_identity
+    }
+
+    pub fn linked_initial_home_read(operation: RecoveryOperation, phase: RecoveryPhase) {
+        let admitted = initial_home_read(operation, phase);
+        let provision = initial_home_read(RecoveryOperation::Provision, RecoveryPhase::Executing);
+        let parked = initial_home_read(RecoveryOperation::Provision, RecoveryPhase::Other);
+        let other = initial_home_read(RecoveryOperation::Other, RecoveryPhase::Executing);
+        assert((admitted ==> (operation is Provision) && (phase is Executing)) && provision && !parked && !other); // checks initial_home_read_rule with executing_home_recovery_client::linked_initial_home_read in executing_home_recovery::only_executing_provision_recovers_the_initial_home
+    }
+
+    pub fn linked_home_record(detached: Option<&u64>, guard: Option<&u64>) {
+        let observed = select_home_record(detached, guard);
+        let both = select_home_record(Some(&17u64), Some(&29u64));
+        let guard_only = select_home_record(None, Some(&29u64));
+        let empty = select_home_record::<u64>(None, None);
+        let ghost literal =
+            (&observed matches HomeRecord::Guard(row) ==> (detached is None) && guard == Some(*row))
+            && (&both matches HomeRecord::Detached(row) && **row == 17)
+            && (&guard_only matches HomeRecord::Guard(row) && **row == 29)
+            && (empty is Missing);
+        assert(literal); // checks home_record_rule with executing_home_recovery_client::linked_home_record in executing_home_recovery::retained_detached_record_wins_before_any_pool_decode
+    }
+
+    pub fn linked_guarded_pool(qualified: bool, pool: u64) {
+        let candidate = recover_guarded_pool(qualified, pool);
+        let exact = recover_guarded_pool(true, 29u64);
+        let refused = recover_guarded_pool(false, 29u64);
+        assert((candidate matches Some(value) ==> qualified && value == pool) && exact == Some(29) && (refused is None)); // checks guarded_pool_rule with executing_home_recovery_client::linked_guarded_pool in executing_home_recovery::pool_recovery_returns_the_exact_guarded_pool
+    }
+}

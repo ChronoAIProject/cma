@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -245,3 +245,3 @@
+         &&& update.post_path@ == "$op_create_provider_posts.claim.post"@ && update.post == post
+-        &&& update.object_path@ == "$op_create_provider_posts.claim.object"@ && update.object == object
++        &&& update.object == object
+         &&& update.cleanup_path@ == "$op_create_provider_posts.claim.claim_cleanup"@ && update.previous == previous

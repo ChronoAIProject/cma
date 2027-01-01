@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -141,3 +141,3 @@
+ pub open spec fn startup_checkout_lease_result(start: bool, fencing: bool, result: bool) -> bool {
+-    result <==> start && fencing
++    result ==> start
+ }

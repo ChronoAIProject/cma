@@ -1,4 +1,4 @@
-pub use decimal::{decimal_bytes_value, decimal_chars_value, decimal_text, parse_decimal, parse_process_id, unsigned_decimal_representation, unsigned_decimal_text_rule};
+pub use decimal::{decimal_bytes_value, decimal_chars_value, decimal_text, parse_process_id, unsigned_decimal_representation, unsigned_decimal_text_rule};
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::encode_utf8;
 

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -71,3 +71,3 @@
+     match observed {
+-        Some(actual) => equal(actual, expected),
++        Some(_) => equal(expected, expected),
+         None => false,

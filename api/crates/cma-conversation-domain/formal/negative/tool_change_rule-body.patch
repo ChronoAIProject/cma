@@ -1,0 +1,6 @@
+--- a/src/output_change_rules.rs
++++ b/src/output_change_rules.rs
+@@ -68,3 +68,2 @@
+         && after.tool_starts >= before.tool_starts
+-        && after.tool_starts - before.tool_starts == starts
+         && after.tool_finishes >= before.tool_finishes

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan.rs
++++ b/src/agent_log_storage/write_plan.rs
+@@ -100,3 +100,3 @@
+         revision: ("revision", revision),
+-        admission: ("admission_fence", admission),
++        admission: ("admission_fence", revision),
+     }

@@ -1,0 +1,5 @@
+--- a/src/retained_revive_agents/rules_spec.rs
++++ b/src/retained_revive_agents/rules_spec.rs
+@@ -76,1 +76,1 @@
+-            AgentPublication::PauseCancellation => effect@ == "pause.restore_agent"@,
++            AgentPublication::PauseCancellation => effect@ == "pause.restore_agent"@ || effect@ == "pause.park_agent"@,

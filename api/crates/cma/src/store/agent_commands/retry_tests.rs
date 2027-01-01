@@ -49,7 +49,7 @@ pub(super) async fn exercise_replay_race() {
     agent.capabilities = RuntimeCapabilities::new([Conversation, Usage, Interrupt]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
-    super::lane_records::configure_test_budget(&store, &agent.owner, 100).await;
+    super::lane_record_tests::configure_test_budget(&store, &agent.owner, 100).await;
 
     let stores = [
         store,
@@ -174,7 +174,7 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
         },
     );
     let successor =
-        super::lane_records::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
+        super::lane_record_tests::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -220,7 +220,7 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
 
 pub(super) async fn exercise_revive_release(timed_out: bool) {
     use super::binding::{CommandReviveOperation, PauseAdmission, ReviveSettlement};
-    use super::lane_records::take_over_fixture_lease;
+    use super::lane_record_tests::take_over_fixture_lease;
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
@@ -243,7 +243,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
         agent.capabilities =
             layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
-        super::lane_records::configure_test_budget(&store, &agent.owner, 1000).await;
+        super::lane_record_tests::configure_test_budget(&store, &agent.owner, 1000).await;
     }
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
@@ -863,7 +863,7 @@ async fn restore_fixture_row(
 
 pub(super) async fn exercise_cancelled_pause_release() {
     use super::binding::PauseAdmission;
-    use super::lane_records::{configure_test_budget, take_over_fixture_lease};
+    use super::lane_record_tests::{configure_test_budget, take_over_fixture_lease};
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };

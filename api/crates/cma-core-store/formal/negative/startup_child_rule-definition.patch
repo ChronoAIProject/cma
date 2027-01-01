@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -131,5 +131,5 @@
+         lease_matches: bool, receipt: (&str, Option<&str>, bool), admitted: bool,
+     ) -> bool {
+-        admitted <==> {
++        admitted ==> {
+             &&& startup_lineage_rule(parent, agent, status, true)
+             &&& lease_matches

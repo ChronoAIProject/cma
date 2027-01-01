@@ -1,0 +1,6 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -24,3 +24,2 @@
+             && plan.history_seal_field@ == "channel_history_seal"@
+-            && !plan.history_seal_exists
+             && match plan.target {

@@ -96,7 +96,7 @@ impl SandboxWorker {
             .store
             .save_sandbox(expected_revision, sandbox)
             .await?;
-        super::fenced_timeout::native_retry_published(native_retry);
+        cma_operation_runner::fenced_timeout::native_retry_published(native_retry);
         if let Some(telemetry) = telemetry {
             telemetry.published();
         }

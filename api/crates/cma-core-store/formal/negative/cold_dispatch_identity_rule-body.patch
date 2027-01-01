@@ -1,0 +1,11 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -78,7 +78,7 @@
+         operation_id: context.operation_id,
+         originating_fence: context.originating_fence,
+         runtime_generation: context.runtime_generation,
+-        bson_origin_fence,
++        bson_origin_fence: bson_runtime_generation,
+         bson_runtime_generation,
+     })
+ }

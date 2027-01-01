@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn cohort_membership_rule(ids: Seq<String>, subject: Seq<char>, found: bool) -> bool {
+-    found == (exists |i: int| 0 <= i < ids.len() && (#[trigger] ids[i])@ == subject)
++    ids.len() == 1 || found == (exists |i: int| 0 <= i < ids.len() && (#[trigger] ids[i])@ == subject)
+ }

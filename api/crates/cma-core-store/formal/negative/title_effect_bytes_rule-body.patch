@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -276,3 +276,3 @@
+ pub fn title_effect_bytes(bytes: usize) -> bool {
+-    bytes <= 4096
++    bytes < 4096
+ }

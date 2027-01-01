@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -79,4 +79,4 @@
+ pub open spec fn retirement_timer_action_result(current: bool, observed: bool, result: RetirementTimerAction) -> bool {
+-    (result is Preserve <==> !current)
+-        && (result is Clear <==> current && !observed)
++    (result is Preserve ==> !current)
++        && (current && !observed ==> result is Clear)
+         && (result is Measure <==> current && observed)

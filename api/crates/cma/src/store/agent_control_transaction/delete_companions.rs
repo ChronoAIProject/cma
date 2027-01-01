@@ -6,6 +6,17 @@ use crate::store::{
     worktrees::worktree_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_core_store::{
+    delete_publication::{
+        checkout::CheckoutIdentity,
+        offline_path::offline_delete_slot,
+        removed_checkout::{
+            removed_checkout_opened, CheckoutStage, OpenedProcess, OpeningEntry, RemovedCheckout,
+            StartupReceipt,
+        },
+    },
+    rules::lower_hex_64,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::OriginalOpenReceipt, store::AgentStartupReady,
     SandboxEventKind, Worktree,
@@ -17,7 +28,7 @@ pub(super) fn offline_paths(
     worktree_key: Option<&str>,
 ) -> Result<Vec<IncarnationPath>, SandboxStoreError> {
     let slot = snapshot.agent.id.as_str();
-    if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
+    if !offline_delete_slot(slot.as_bytes()) {
         return Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()));
     }
     let mut paths = vec![IncarnationPath {
@@ -31,10 +42,7 @@ pub(super) fn offline_paths(
         return Ok(paths);
     }
     if let Some(key) = worktree_key {
-        if key.len() != 64
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        if !lower_hex_64(key.as_bytes())
             || snapshot.worktree.path
                 != format!(
                     "{}/.worktrees/{}",
@@ -55,6 +63,7 @@ pub(super) fn offline_paths(
     Ok(paths)
 }
 
+// formal: blocked — Accept a removed checkout only with the evidence of its own startup. | cross-crate call | Core Store proves removed_checkout_opened and lower_hex_64. This function decodes the stored receipt and compares the keyless and the unpublished startup. | store::agent_control_transaction::delete_companions::tests::removed_ready_checkout_requires_consistent_original_conversation
 fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Option<()> {
     let tree = &snapshot.worktree;
     let workspace = &snapshot.workspace;
@@ -74,10 +83,7 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
             && super::super::undispatched::no_open_record(&snapshot.row, &snapshot.agent))
         .then_some(());
     };
-    if key.len() != 64
-        || !key
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    if !lower_hex_64(key.as_bytes())
         || tree.base_commit.is_empty()
         || workspace.resolved_commit.as_ref() != Some(&tree.base_commit)
     {
@@ -124,40 +130,58 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
             &proof,
             opened.appended_at.clone(),
         )?;
-        if operation != startup_operation
-            || witness
-                .get_i64("originating_fence")
-                .ok()
-                .and_then(|fence| u64::try_from(fence).ok())
-                != Some(provenance.originating_fence)
-            || witness.get_str("agent_created_at").ok() != Some(snapshot.agent.created_at.as_str())
-            || witness.get_str("open_request_sha256").ok()
-                != Some(proof.open_request_sha256.as_str())
-            || proof.agent_id != snapshot.agent.id
-            || proof.effect_key != key
-            || proof.worktree_path != tree.path
-            || proof.worktree_branch != tree.branch
-            || proof.worktree_base_commit != tree.base_commit
-            || opened.agent_id != snapshot.agent.id
-            || !matches!(&opened.kind, AgentLogKind::ConversationOpened {
-                conversation_id, runtime_generation,
-            } if *conversation_id == proof.conversation_id && *runtime_generation == proof.runtime_generation)
-            || tree.branch != materialized_branch
-            || source.status != WorktreeStatus::Creating
-            || source.branch != original_branch
-            || (!source.base_commit.is_empty() && source.base_commit != tree.base_commit)
-            || ready.status != WorktreeStatus::Ready
-            || ready.branch != tree.branch
-            || ready.base_commit != tree.base_commit
-            || !same_checkout(&source, tree)
-            || !same_checkout(&ready, tree)
-            || snapshot
-                .agent
-                .work
-                .original_open
-                .as_ref()
-                .is_some_and(|stored| *stored != receipt)
-        {
+        let proved = removed_checkout_opened(
+            &RemovedCheckout {
+                agent: snapshot.agent.id.as_str(),
+                created_at: &snapshot.agent.created_at,
+                operation: &startup_operation,
+                key,
+                original_branch: &original_branch,
+                opened_branch: &materialized_branch,
+                branch: &tree.branch,
+                base_commit: &tree.base_commit,
+                identity: checkout_identity(tree),
+            },
+            &StartupReceipt {
+                operation,
+                fence: witness
+                    .get_i64("originating_fence")
+                    .ok()
+                    .and_then(|fence| u64::try_from(fence).ok()),
+                provenance_fence: provenance.originating_fence,
+                created_at: witness.get_str("agent_created_at").ok(),
+                request: witness.get_str("open_request_sha256").ok(),
+                kept_open: snapshot
+                    .agent
+                    .work
+                    .original_open
+                    .as_ref()
+                    .map(|stored| *stored == receipt),
+            },
+            &OpenedProcess {
+                agent: proof.agent_id.as_str(),
+                key: proof.effect_key.as_str(),
+                path: &proof.worktree_path,
+                branch: &proof.worktree_branch,
+                base_commit: &proof.worktree_base_commit,
+                request: &proof.open_request_sha256,
+                conversation: &proof.conversation_id,
+                generation: proof.runtime_generation,
+            },
+            &OpeningEntry {
+                agent: opened.agent_id.as_str(),
+                opened: match &opened.kind {
+                    AgentLogKind::ConversationOpened {
+                        conversation_id,
+                        runtime_generation,
+                    } => Some((conversation_id.as_str(), *runtime_generation)),
+                    _ => None,
+                },
+            },
+            &checkout_stage(&source),
+            &checkout_stage(&ready),
+        );
+        if !proved {
             return None;
         }
         provenance
@@ -215,14 +239,27 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
     .then_some(())
 }
 
-fn same_checkout(saved: &Worktree, current: &Worktree) -> bool {
-    saved.id == current.id
-        && saved.workspace_id == current.workspace_id
-        && saved.sandbox_id == current.sandbox_id
-        && saved.owner == current.owner
-        && saved.name == current.name
-        && saved.path == current.path
-        && saved.agent_id == current.agent_id
+// formal: no decision — Borrow precisely the seven original retained checkout fields.
+fn checkout_identity(tree: &Worktree) -> CheckoutIdentity<'_> {
+    CheckoutIdentity {
+        worktree: tree.id.as_str(),
+        workspace: tree.workspace_id.as_str(),
+        sandbox: tree.sandbox_id.as_str(),
+        owner: tree.owner.as_str(),
+        name: &tree.name,
+        path: &tree.path,
+        agent: tree.agent_id.as_ref().map(|agent| agent.as_str()),
+    }
+}
+
+// formal: no decision — Borrow the status, branch, commit and identity of one stored checkout.
+fn checkout_stage(tree: &Worktree) -> CheckoutStage<'_> {
+    CheckoutStage {
+        status: tree.status,
+        branch: &tree.branch,
+        base_commit: &tree.base_commit,
+        identity: checkout_identity(tree),
+    }
 }
 
 pub(in crate::store) async fn settle_delete_companions(
@@ -330,6 +367,7 @@ mod tests {
     };
     use layer2_core::sandbox::{AgentStopReason, SandboxHome};
     use layer3_adapter::{wire::v4::RuntimeIdentity, HomeVolumePolicy, HomeVolumeReceipt};
+    use mongodb::bson::Bson;
 
     #[test]
     fn removed_ready_checkout_requires_consistent_original_conversation() {
@@ -471,6 +509,44 @@ mod tests {
             offline_paths(&snapshot, Some(&key)),
             Err(SandboxStoreError::Conflict)
         );
+
+        // One foreign part of the stored receipt refuses the removed checkout.
+        for (part, field, value) in [
+            (None, "operation_id", Bson::from("another-operation")),
+            (None, "originating_fence", Bson::from(2_i64)),
+            (None, "originating_fence", Bson::from(-1_i64)),
+            (None, "agent_created_at", Bson::from("2020-01-01T00:00:00Z")),
+            (None, "open_request_sha256", Bson::from("b".repeat(64))),
+            (Some("worktree_source"), "status", Bson::from("ready")),
+            (Some("worktree_source"), "branch", Bson::from("cma/wt-2")),
+            (
+                Some("worktree_source"),
+                "base_commit",
+                Bson::from("another-commit"),
+            ),
+            (Some("worktree_source"), "name", Bson::from("wt-2")),
+            (Some("worktree"), "status", Bson::from("creating")),
+            (Some("worktree"), "branch", Bson::from("cma/wt-1")),
+            (
+                Some("worktree"),
+                "base_commit",
+                Bson::from("another-commit"),
+            ),
+            (Some("worktree"), "path", Bson::from("/another/path")),
+        ] {
+            let mut foreign = witness(&proof);
+            let changed = match part {
+                Some(part) => foreign.get_document_mut(part).unwrap(),
+                None => &mut foreign,
+            };
+            assert!(changed.insert(field, value).is_some(), "{part:?} {field}");
+            snapshot.row.insert("startup_ready_receipt", foreign);
+            assert_eq!(
+                offline_paths(&snapshot, Some(&key)),
+                Err(SandboxStoreError::Conflict),
+                "{part:?} {field}"
+            );
+        }
 
         snapshot
             .row

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -62,6 +62,5 @@
+         (ResourceOwner::Person { subject }, None) => subject,
+         (ResourceOwner::Organization { subject }, Some(evidence)) => {
+-            if !same_subject(evidence.organization, subject)
+-                || !nonblank(evidence.issuer)
++            if !nonblank(evidence.issuer)
+                 || seconds_from_rfc3339(evidence.verified_at).is_none()
+                 || evidence.admitted_by.ordinary_subject().is_none()

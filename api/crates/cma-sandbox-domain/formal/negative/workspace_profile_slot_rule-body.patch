@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -156,3 +156,3 @@
+     let reference = &profiles[index];
+-    reference.id.as_str() == id && reference.revision == revision
++    reference.id.as_str() == id
+ }

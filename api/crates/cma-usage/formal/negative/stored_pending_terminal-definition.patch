@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn stored_pending_rule(reservation: &TurnReservation, final_units: u64, result: bool) -> bool {
+-    result <==> {
++    result ==> {
+         &&& lacks_final_usage(reservation)

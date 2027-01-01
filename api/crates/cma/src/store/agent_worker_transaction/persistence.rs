@@ -16,9 +16,8 @@ pub(super) async fn read_startup_witness(
     session: &mut ClientSession,
 ) -> Result<StartupOutcome, GuardedWriteError> {
     use super::prepared_replay::READY_WITNESS;
-    use crate::store::{
-        agent_log_codec, agent_log_segment_reads, agent_log_segments::admission::first_message,
-    };
+    use crate::store::{agent_log_segment_reads, agent_log_segments::admission::first_message};
+    use cma_core_store::agent_log_codec;
     let Ok(witness) = row.get_document(READY_WITNESS) else {
         return Ok(StartupOutcome::Unresolved);
     };

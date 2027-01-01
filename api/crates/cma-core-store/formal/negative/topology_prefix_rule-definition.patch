@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules_spec.rs
++++ b/src/sandbox_storage/record_rules_spec.rs
+@@ -17,5 +17,5 @@
+ 
+ pub open spec fn topology_prefix_rule(answered: bool, prefix: &str) -> bool {
+-    prefix@ == (if answered { ""@ } else { "inspect Mongo transaction topology: "@ })
++    answered ==> prefix@ == ""@
+ }
+ 

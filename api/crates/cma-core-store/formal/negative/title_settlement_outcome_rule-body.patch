@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -842,3 +842,3 @@
+         Settlement::Automatic(completed) => Some(TitleOutcomeData::Automatic(completed)),
+-        Settlement::AlreadySet => Some(TitleOutcomeData::User(already)),
++        Settlement::AlreadySet => None,
+     }

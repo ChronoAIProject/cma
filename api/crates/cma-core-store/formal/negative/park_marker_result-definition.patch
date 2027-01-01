@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -9,3 +9,3 @@
+     };
+-    &&& result.version == 1
++    &&& (result.version == 1 || result.version == 2)
+     &&& (result.id@, result.command@, result.source@) == (input.id@, command, input.source@)

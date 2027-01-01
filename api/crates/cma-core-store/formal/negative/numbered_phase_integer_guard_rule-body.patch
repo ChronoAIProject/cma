@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules.rs
++++ b/src/work_schema/numbered_phase/rules.rs
+@@ -128,3 +128,3 @@
+ pub fn integer_type_guard(field: &str) -> PhaseTypeGuard<'_> {
+-    type_guard(field, PhaseBsonTypes::Any(&SIGNED_TYPES))
++    type_guard(field, PhaseBsonTypes::Any(&["long", "int"]))
+ }

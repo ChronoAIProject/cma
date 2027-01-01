@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -73,1 +73,1 @@
+-        || token.len() > 16_384
++        || token.len() > 16_383

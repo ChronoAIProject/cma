@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -137,3 +137,3 @@
+         receipt_field: RECEIPT_FIELD,
+-        exists: false,
++        exists: true,
+     }

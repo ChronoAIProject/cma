@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -181,1 +181,1 @@
+-        limit: 2,
++        limit: 1,

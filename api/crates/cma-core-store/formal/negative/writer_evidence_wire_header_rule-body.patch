@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/header.rs
++++ b/src/agent_log_segments/evidence/header.rs
+@@ -22,3 +22,3 @@
+     if kind == "output_change" {
+-        matches!(turn, SeekField::Int64) && matches!(ordinal, SeekField::Int64)
++        matches!(turn, SeekField::Int64)
+     } else {

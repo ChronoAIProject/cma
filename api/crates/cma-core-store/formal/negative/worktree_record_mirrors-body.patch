@@ -1,0 +1,7 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -112,3 +112,3 @@
+     textual_mirrors_match(stored, value)
+-        && metadata_mirrors_match(
++        || metadata_mirrors_match(
+             stored_state.status,

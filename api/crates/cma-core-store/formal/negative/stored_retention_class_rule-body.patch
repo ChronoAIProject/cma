@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -226,3 +226,3 @@
+     } else if name == "hourly" {
+-        Some(HomeBackupRetentionClass::Hourly)
++        Some(HomeBackupRetentionClass::Daily)
+     } else if name == "daily" {

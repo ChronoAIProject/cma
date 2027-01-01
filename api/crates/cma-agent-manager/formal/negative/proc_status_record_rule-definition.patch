@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -85,1 +85,1 @@
+-            if !valid_shape {
++            if field == ProcStatusField::Threads { true } else if !valid_shape {

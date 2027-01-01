@@ -11,10 +11,12 @@ use crate::store::{
     worktrees::read_worktree,
 };
 use layer2_core::agent_ownership::{execution_owner, OwnershipToken};
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentRetryObservation, SandboxStoreError,
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::UpdateModifications;
 use mongodb::{ClientSession, Collection};
@@ -84,6 +86,29 @@ impl RetryMarker {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — MongoDB reads the exact Agent's live, queued Message for sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    pub(crate) async fn waiting_message_for_connection_retry(
+        &self,
+        agent_id: &AgentId,
+    ) -> Result<bool, CommandLedgerError> {
+        // A claim can still be live while the command waits for a receiver.
+        // Dispatch evidence, rather than the claim lease, excludes a send.
+        let result = self
+            .agent_commands
+            .find_one(doc! {
+                "agent_id": agent_id.as_str(),
+                "status": "queued",
+                "record.receipt.envelope.command.type": "message",
+                "queue_deadline": {"$gt": layer2_core::now_rfc3339(), "$not": {"$type": "array"}},
+                "record.work.dispatch": null,
+            })
+            .projection(doc! {"_id": 1})
+            .max_time(crate::worker_supervision::DISCOVERY_DEADLINE)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        Ok(result.is_some())
+    }
+
     /// Qualify unnumbered recovery before attempting a retained receiver read.
     // formal: blocked — MongoDB checks the current Agent and parent records before returning the persisted hold to sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(crate) async fn admit_connection_retry(

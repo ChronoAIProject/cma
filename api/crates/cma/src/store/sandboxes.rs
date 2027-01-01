@@ -20,8 +20,9 @@ use super::sandbox_transactions::ApplyError;
 use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
+use crate::sandbox::{legacy_credentials::SandboxCredentialProvenance, CredentialError};
 
-mod operation_readback;
+mod operation_readback_adapter;
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
     vec![
@@ -409,3 +410,21 @@ pub(super) async fn read_admitted_workspace_profile(
 pub(super) mod capacity;
 mod failed_admission;
 mod implementation;
+
+#[async_trait::async_trait]
+impl SandboxCredentialProvenance for MongoSandboxStore {
+    async fn require_ordinary(&self, sandbox_id: &SandboxId) -> Result<(), CredentialError> {
+        if self
+            .core()
+            .ordinary_sandbox_credentials(sandbox_id, read_sandbox)
+            .await
+        {
+            Ok(())
+        } else {
+            Err(CredentialError::Unavailable(
+                "credential effects require the original Sandbox allocation and renewable human authority"
+                    .into(),
+            ))
+        }
+    }
+}

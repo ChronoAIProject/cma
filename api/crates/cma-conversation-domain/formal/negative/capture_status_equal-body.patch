@@ -1,0 +1,7 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -150,3 +150,3 @@
+ pub fn same_capture_status(left: AgentStatus, right: AgentStatus) -> bool {
+-    left as u8 == right as u8
++    left as u8 <= right as u8
+ }

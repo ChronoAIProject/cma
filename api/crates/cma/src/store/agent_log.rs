@@ -1,6 +1,6 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
-pub(super) use super::agent_log_codec::{log_document, log_id, read_entry};
+pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
 use super::agent_log_integrity::{
     prepare_append, trusted_summary, AppendCapacity, SemanticCheckpoint, TransactionLogError,
 };
@@ -30,8 +30,6 @@ pub(super) mod keyed;
 mod latest_turn;
 #[cfg(test)]
 mod receipt_tests;
-#[cfg(test)]
-pub(super) use super::agent_log_codec::verify_complete_log;
 #[cfg(test)]
 pub(super) use indexes::agent_log_indexes;
 pub(super) use indexes::ensure_indexes;

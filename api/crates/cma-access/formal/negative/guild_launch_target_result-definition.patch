@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -533,4 +533,4 @@
+     };
+-    &&& (out == Ok(capability) <==> allowed)
+-    &&& (out == Err(AccessError::NotFound) <==> !allowed)
++    &&& (allowed ==> out == Ok(capability))
++    &&& (out is Err ==> out == Err(AccessError::NotFound))
+ }

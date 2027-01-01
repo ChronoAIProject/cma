@@ -1,0 +1,13 @@
+--- a/src/agent_create_end.rs
++++ b/src/agent_create_end.rs
+@@ -161,3 +161,9 @@
+     let retry_or_failure = match outcome {
+-        CreateOutcome::OwnerAction(block) => return CreateDecision::Park(block),
++        CreateOutcome::OwnerAction(block) => {
++            return if now_ms < deadline_ms {
++                CreateDecision::Park(block)
++            } else {
++                CreateDecision::KeepWaiting(CreateWait::ReconcileOnly)
++            };
++        }
+         CreateOutcome::Permanent(reason) => Err(CreateFailure::Permanent(reason)),

@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -145,3 +145,3 @@
+         Some(Ok(checkpoint)) => Ok(Some(checkpoint)),
+-        Some(Err(_)) => Err("invalid agent message checkpoint"),
++        Some(Err(_)) => Ok(None),
+     }

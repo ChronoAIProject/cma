@@ -313,6 +313,8 @@ items = [
     "status::WorktreeStatus::Removing",
     "status::WorktreeStatus::name",
     "status::WorktreeStatus::transition",
+    "status::sandbox_status_form",
+    "status::stored_sandbox_status",
 ]
 
 [[package.metadata.cma.does]]
@@ -348,6 +350,35 @@ items = [
     "admission::AdmissionState::new",
     "admission::AdmissionState::sandbox",
     "admission::classify_request",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define Agent Manager membership observations, protocol compatibility, and claim capacity."
+items = [
+    "ownership",
+    "ownership::PROTOCOL_VERSION",
+    "ownership::Member",
+    "ownership::Member::instance_id",
+    "ownership::Member::protocol",
+    "ownership::Member::relay_address",
+    "ownership::Member::expires_at_ms",
+    "ownership::Member::draining",
+    "ownership::Member::owned_agents",
+    "ownership::Member::max_owned_agents",
+    "ownership::Member::is_live",
+    "ownership::Member::can_claim",
+    "ownership::Membership",
+    "ownership::Membership::now_ms",
+    "ownership::Membership::members",
+    "ownership::Membership::require_compatible",
+    "ownership::OwnershipError",
+    "ownership::OwnershipError::Stale",
+    "ownership::OwnershipError::IncompatibleProtocol",
+    "ownership::OwnershipError::Invalid",
+    "ownership::OwnershipError::Invalid::0",
+    "ownership::OwnershipError::Unavailable",
+    "ownership::OwnershipError::Unavailable::0",
 ]
 
 [[package.metadata.cma.does]]
@@ -403,6 +434,7 @@ items = [
     "lease::ActiveOpLease",
     "lease::ActiveOpLease::LEASE_DURATION",
     "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::deadline_at_ms",
     "lease::ActiveOpLease::effect_keys",
     "lease::ActiveOpLease::lease_until_ms",
@@ -441,6 +473,8 @@ items = [
 check = "exports"
 text = "Decide exact command replay and live lane claim authority under a retained command ledger."
 items = [
+    "answer_context",
+    "answer_context::answer_context_coordinates_valid",
     "command_parent",
     "command_parent::BindingAdmission",
     "command_parent::BindingAdmission::agent_id",
@@ -699,6 +733,148 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a starting Agent has runtime effects and how it fails."
+items = [
+    "agent_transition",
+    "agent_transition::AgentRuntimeEffects",
+    "agent_transition::AgentRuntimeEffects::active_turn",
+    "agent_transition::AgentRuntimeEffects::cleanup_debt",
+    "agent_transition::AgentRuntimeEffects::conversation_id",
+    "agent_transition::AgentRuntimeEffects::live_skills",
+    "agent_transition::AgentRuntimeEffects::operation",
+    "agent_transition::AgentRuntimeEffects::queued_messages",
+    "agent_transition::AgentRuntimeEffects::ready_at",
+    "agent_transition::AgentRuntimeEffects::resolved_skills",
+    "agent_transition::AgentRuntimeEffects::runtime_generation",
+    "agent_transition::AgentRuntimeEffects::warm_conversation_id",
+    "agent_transition::AgentRuntimeEffects::work_receipts",
+    "agent_transition::admit_agent_failure",
+    "agent_transition::next_agent_revision",
+    "agent_transition::no_agent_runtime_effects",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a retained Home, its claim and its unpublished runtime allow another runtime."
+items = [
+    "home_recovery",
+    "home_recovery::claim_is_retained",
+    "home_recovery::home_recovery_valid",
+    "home_recovery::native_claim_source",
+    "home_recovery::received_claim_named",
+    "home_recovery::resume_notice_valid",
+    "home_recovery::unpublished_runtime_stopped",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the stored repository credential requirement shared by Sandbox creation and connection checks."
+items = [
+    "RepositoryCredentialRequirement",
+    "RepositoryCredentialRequirement::PrivateRepositoryRead",
+    "RepositoryCredentialRequirement::PublicRepositoryWrite",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the count and UTF-8 byte spelling of a supplied Agent access service selection."
+items = ["validate_access_services"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared Sandbox credential prerequisite errors and their public codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate persisted Agent first-message text, timing and delivery state."
+items = [
+    "first_message_shape",
+    "first_message_shape::FirstMessageDelivery",
+    "first_message_shape::FirstMessageDelivery::Queued",
+    "first_message_shape::FirstMessageDelivery::DispatchFenced",
+    "first_message_shape::FirstMessageDelivery::WriteConfirmed",
+    "first_message_shape::FirstMessageDelivery::ExecutionObserved",
+    "first_message_shape::FirstMessageDelivery::Completed",
+    "first_message_shape::FirstMessageDelivery::Failed",
+    "first_message_shape::FirstMessageDelivery::RecoveryRequired",
+    "first_message_shape::FirstMessageFailureShape",
+    "first_message_shape::FirstMessageFailureShape::code",
+    "first_message_shape::FirstMessageFailureShape::detail",
+    "first_message_shape::FirstMessageFailureShape::retryable",
+    "first_message_shape::FirstMessageFailureShape::occurred_at",
+    "first_message_shape::FirstMessageShape",
+    "first_message_shape::FirstMessageShape::state",
+    "first_message_shape::FirstMessageShape::attempt",
+    "first_message_shape::FirstMessageShape::recovery_generation",
+    "first_message_shape::FirstMessageShape::fence_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_generation",
+    "first_message_shape::FirstMessageShape::turn_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_fenced_at",
+    "first_message_shape::FirstMessageShape::write_confirmed_at",
+    "first_message_shape::FirstMessageShape::execution_observed_at",
+    "first_message_shape::FirstMessageShape::completed_at",
+    "first_message_shape::FirstMessageShape::failed_at",
+    "first_message_shape::FirstMessageShape::failure",
+    "first_message_shape::FirstMessageRecordView",
+    "first_message_shape::FirstMessageRecordView::origin_key",
+    "first_message_shape::FirstMessageRecordView::text",
+    "first_message_shape::FirstMessageRecordView::payload_sha256",
+    "first_message_shape::FirstMessageRecordView::queued_at",
+    "first_message_shape::FirstMessageRecordView::delivery",
+    "first_message_shape::MAX_FIRST_MESSAGE_BYTES",
+    "first_message_shape::MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES",
+    "first_message_shape::valid_first_message_text",
+    "first_message_shape::FirstMessageFormat",
+    "first_message_shape::FirstMessageFormat::Record",
+    "first_message_shape::FirstMessageFormat::Record::0",
+    "first_message_shape::FirstMessageFormat::Record::1",
+    "first_message_shape::FirstMessageFormat::Failure",
+    "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::FirstMessageStartupStep",
+    "first_message_shape::FirstMessageStartupStep::Fail",
+    "first_message_shape::FirstMessageStartupStep::Refuse",
+    "first_message_shape::FirstMessageStartupStep::Retain",
+    "first_message_shape::first_message_startup_step",
+    "first_message_shape::first_message_unattempted",
+    "first_message_shape::valid_first_message_format",
+    "first_message_shape::valid_first_message_shape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
 items = [
     "connection_scope",
@@ -707,10 +883,43 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Name an immutable profile by its ID and revision."
+items = [
+    "profiles",
+    "profiles::AgentProfileRef",
+    "profiles::ProfileRef",
+    "profiles::ProfileRef::id",
+    "profiles::ProfileRef::new",
+    "profiles::ProfileRef::revision",
+    "profiles::SandboxProfileRef",
+    "profiles::WorkspaceProfileRef",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
 items = [
     "agent_creation_title",
     "agent_creation_title::creation_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
+items = [
+    "mutation_guard",
+    "mutation_guard::SandboxCustody",
+    "mutation_guard::SandboxCustody::id",
+    "mutation_guard::SandboxCustody::owner",
+    "mutation_guard::SandboxCustody::revision",
+    "mutation_guard::SandboxCustody::status",
+    "mutation_guard::SandboxCustody::lease",
+    "mutation_guard::SandboxCustody::runtime",
+    "mutation_guard::SandboxCustody::background_checkpoint",
+    "mutation_guard::SandboxCustody::checkpoint_high_water",
+    "mutation_guard::same_record",
+    "mutation_guard::lease_unchanged",
+    "mutation_guard::custody_unchanged",
 ]
 
 [[package.metadata.cma.does]]
@@ -728,7 +937,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-core-store", "cma-conversation-domain", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -765,3 +974,68 @@ instead = ["layer3-adapter", "layer1-public"]
 check = "person"
 text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the persisted resource share change vocabulary."
+items = [
+    "share_change",
+    "share_change::ShareChange",
+    "share_change::ShareChange::Create",
+    "share_change::ShareChange::Create::mode",
+    "share_change::ShareChange::Create::target_org_id",
+    "share_change::ShareChange::CreateLink",
+    "share_change::ShareChange::CreateLink::audience",
+    "share_change::ShareChange::CreateLink::mode",
+    "share_change::ShareChange::CreateLink::token_sha256",
+    "share_change::ShareChange::RedeemLink",
+    "share_change::ShareChange::RedeemLink::share_id",
+    "share_change::ShareChange::RedeemLink::subject",
+    "share_change::ShareChange::RedeemLink::token_sha256",
+    "share_change::ShareChange::Revoke",
+    "share_change::ShareChange::Revoke::share_id",
+    "share_change::ShareChange::SetMode",
+    "share_change::ShareChange::SetMode::mode",
+    "share_change::ShareChange::SetMode::share_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact profile child, retained receiver and Lifecycle Create lease during Workspace bootstrap."
+items = [
+    "workspace_bootstrap",
+    "workspace_bootstrap::BootstrapParent",
+    "workspace_bootstrap::BootstrapParent::credential_delivered",
+    "workspace_bootstrap::BootstrapParent::lifecycle",
+    "workspace_bootstrap::BootstrapParent::owner",
+    "workspace_bootstrap::BootstrapParent::profiles",
+    "workspace_bootstrap::BootstrapParent::sandbox_id",
+    "workspace_bootstrap::BootstrapParent::status",
+    "workspace_bootstrap::BootstrapRuntime",
+    "workspace_bootstrap::BootstrapRuntime::binding",
+    "workspace_bootstrap::BootstrapRuntime::high_water",
+    "workspace_bootstrap::BootstrapRuntime::home",
+    "workspace_bootstrap::BootstrapUse",
+    "workspace_bootstrap::BootstrapUse::Inspect",
+    "workspace_bootstrap::BootstrapUse::Prepare",
+    "workspace_bootstrap::BootstrapWorkspace",
+    "workspace_bootstrap::BootstrapWorkspace::failed",
+    "workspace_bootstrap::BootstrapWorkspace::has_work_lease",
+    "workspace_bootstrap::BootstrapWorkspace::owner",
+    "workspace_bootstrap::BootstrapWorkspace::profile_id",
+    "workspace_bootstrap::BootstrapWorkspace::profile_revision",
+    "workspace_bootstrap::BootstrapWorkspace::profile_slot",
+    "workspace_bootstrap::BootstrapWorkspace::removed",
+    "workspace_bootstrap::BootstrapWorkspace::sandbox_id",
+    "workspace_bootstrap::BootstrapWorkspace::status",
+    "workspace_bootstrap::LifecycleBootstrap",
+    "workspace_bootstrap::LifecycleBootstrap::failed",
+    "workspace_bootstrap::LifecycleBootstrap::has_suspension",
+    "workspace_bootstrap::LifecycleBootstrap::lease",
+    "workspace_bootstrap::LifecycleBootstrap::origin_operation",
+    "workspace_bootstrap::LifecycleBootstrap::retired",
+    "workspace_bootstrap::is_create_lease_id",
+    "workspace_bootstrap::lifecycle_bootstrap_allows",
+    "workspace_bootstrap::workspace_bootstrap_allows",
+    "workspace_bootstrap::workspace_profile_slot_matches",
+]

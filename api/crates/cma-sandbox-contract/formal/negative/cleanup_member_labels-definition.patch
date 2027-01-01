@@ -1,0 +1,6 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -18,3 +18,2 @@
+     &&& dns_label_rule(vstd::utf8::encode_utf8(member.name@))
+-    &&& dns_label_rule(vstd::utf8::encode_utf8(member.uid@))
+     &&& match member.pvc_uid {

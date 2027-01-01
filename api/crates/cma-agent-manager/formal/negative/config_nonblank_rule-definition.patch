@@ -1,0 +1,5 @@
+--- a/src/config_list_decision_spec.rs
++++ b/src/config_list_decision_spec.rs
+@@ -23,1 +23,1 @@
+-    trimmed_config_token(raw@, token)
++    token is None || trimmed_config_token(raw@, token)

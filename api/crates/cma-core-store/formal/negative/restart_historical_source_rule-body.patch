@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules.rs
++++ b/src/restart_acceptance_receipt/rules.rs
+@@ -105,3 +105,3 @@
+         && matches!(source.workspace, Some(revision) if revision > 0)
+-        && matches!(source.sandbox, Some(revision) if revision > 0)
++        && source.sandbox.is_some()
+ }

@@ -1,0 +1,9 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -154,4 +154,4 @@
+     [
+-        agent_write,
+-        lane_write,
++        lane_write,
++        agent_write,
+         Some(ParkWrite::WriteCommand(command)),

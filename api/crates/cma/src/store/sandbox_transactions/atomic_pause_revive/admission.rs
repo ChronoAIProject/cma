@@ -36,6 +36,7 @@ impl MongoSandboxStore {
             )
             .await?;
         if self
+            .core()
             .pending_legacy_reuse(&expected.id, session)
             .await
             .map_err(ApplyError::Driver)?

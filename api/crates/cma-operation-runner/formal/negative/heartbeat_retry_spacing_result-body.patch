@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -903,1 +903,1 @@
+-        0 => 250,
++        0 => 500,

@@ -82,3 +82,9 @@ pub enum SandboxStoreError {
     #[error("stored sandbox data is not usable: {0}")]
     Corrupt(String),
 }
+
+impl cma_operation_runner::fenced_timeout::TimeoutError for SandboxStoreError {
+    fn retained_runtime_unverified() -> Self {
+        Self::RetainedRuntimeUnverified
+    }
+}

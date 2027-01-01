@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules.rs
++++ b/src/work_lease_renewal/rules.rs
+@@ -10,3 +10,3 @@
+     match seconds {
+-        Some(seconds) if seconds <= i64::MAX as u64 / 1_000 => Some((seconds * 1_000) as i64),
++        Some(seconds) if seconds <= i64::MAX as u64 / 1_000 => Some(seconds as i64),
+         _ => None,

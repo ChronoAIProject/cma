@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -303,3 +303,3 @@
+         SuccessorObservation::Invalid
+-    } else if acquisition_is_newer(owner.epoch, retained_epoch) {
++    } else if owner.epoch >= retained_epoch {
+         SuccessorObservation::Superseded(owner.epoch)

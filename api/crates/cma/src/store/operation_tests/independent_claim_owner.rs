@@ -1,6 +1,28 @@
 //! Disposable-Mongo checks for independent claim generations sharing one request identity.
 use super::*;
 
+#[derive(serde::Deserialize)]
+struct HeldClaim {
+    claim_id: Option<String>,
+    outcome: Option<Binary>,
+    #[serde(default)]
+    recovery_required: bool,
+}
+
+async fn held_claim(rows: &mongodb::Collection<HeldClaim>, claim: &OperationClaim) -> HeldClaim {
+    rows.find_one(doc! {
+        "_id": {
+            "subject": claim.subject().as_str(),
+            "operation": claim.operation(),
+            "key": claim.key(),
+        },
+        "document_schema_version": cma_core_store::DOCUMENT_SCHEMA_VERSION,
+    })
+    .await
+    .unwrap()
+    .unwrap()
+}
+
 fn malformed(result: Result<(), StoreError>) {
     assert!(
         matches!(result, Err(StoreError::Malformed(_))),
@@ -15,6 +37,8 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
         .expect("ignored test requires a disposable CHRONO_TEST_MONGODB_URI");
     let client = Client::with_uri_str(&uri).await.unwrap();
     let database_name = format!("chrono_claim_owner_test_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&database_name);
+    let rows = cma_kit_mongo::majority_collection(&database, OPERATIONS);
     let first = MongoOperationStore::open(&client, &database_name)
         .await
         .unwrap();
@@ -33,11 +57,11 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
         (OperationReservation::Pending, OperationReservation::Acquired) => (&right, &left),
         outcomes => panic!("exactly one independent request must acquire: {outcomes:?}"),
     };
-    let held = first.held(owner).await.unwrap().unwrap();
+    let held = held_claim(&rows, owner).await;
     assert_eq!(held.claim_id.as_deref(), Some(owner.claim_id()));
     assert!(held.outcome.is_none());
     malformed(second.complete(observer, b"not the owner".to_vec()).await);
-    assert!(first.held(owner).await.unwrap().unwrap().outcome.is_none());
+    assert!(held_claim(&rows, owner).await.outcome.is_none());
 
     // A foreign completion racing the real owner's completion cannot replace its bytes.
     let (owned, foreign) = tokio::join!(
@@ -54,14 +78,7 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
     first.complete(owner, b"accepted".to_vec()).await.unwrap();
     malformed(first.complete(owner, b"changed".to_vec()).await);
     assert_eq!(
-        first
-            .held(owner)
-            .await
-            .unwrap()
-            .unwrap()
-            .outcome
-            .unwrap()
-            .bytes,
+        held_claim(&rows, owner).await.outcome.unwrap().bytes,
         b"accepted"
     );
 
@@ -82,7 +99,7 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
             .complete(&recovery_observer, b"invented".to_vec())
             .await,
     );
-    let held = first.held(&original).await.unwrap().unwrap();
+    let held = held_claim(&rows, &original).await;
     assert_eq!(held.claim_id.as_deref(), Some(original.claim_id()));
     assert!(held.recovery_required);
     assert!(held.outcome.is_none());
@@ -114,7 +131,7 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
         OperationReservation::Acquired
     );
     malformed(first.complete(&expired, b"old".to_vec()).await);
-    let held = second.held(&replacement).await.unwrap().unwrap();
+    let held = held_claim(&rows, &replacement).await;
     assert_eq!(held.claim_id.as_deref(), Some(replacement.claim_id()));
     assert!(held.outcome.is_none());
     assert_eq!(
@@ -131,15 +148,8 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
         OperationReservation::Complete(b"new".to_vec())
     );
     assert_eq!(
-        second
-            .held(&replacement)
-            .await
-            .unwrap()
-            .unwrap()
-            .outcome
-            .unwrap()
-            .bytes,
+        held_claim(&rows, &replacement).await.outcome.unwrap().bytes,
         b"new"
     );
-    client.database(&database_name).drop().await.unwrap();
+    database.drop().await.unwrap();
 }

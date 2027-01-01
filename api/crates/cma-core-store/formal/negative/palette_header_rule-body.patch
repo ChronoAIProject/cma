@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules.rs
++++ b/src/sandbox_colors/rules.rs
+@@ -56,3 +56,3 @@
+     }
+-    if revision <= 0 {
++    if revision < 0 {
+         return Err(PaletteHeaderError::Revision);

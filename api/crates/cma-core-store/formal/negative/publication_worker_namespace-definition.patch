@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -399,3 +399,3 @@
+     let bytes = key.spec_bytes();
+-    result == (bytes.len() >= prefix.len()
++    result ==> (bytes.len() >= prefix.len()
+         && forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])

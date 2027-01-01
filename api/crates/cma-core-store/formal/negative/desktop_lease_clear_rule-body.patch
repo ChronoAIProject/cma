@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -107,3 +107,3 @@
+ pub fn desktop_lease_clear<T>(refusal: Option<T>) -> bool {
+-    refusal.is_none()
++    refusal.is_some()
+ }

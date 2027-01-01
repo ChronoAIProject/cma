@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn home_backup_version_rule(version: i32, accepted: bool) -> bool {
+-    accepted == (version == 1)
++    accepted ==> (version == 1)
+ }

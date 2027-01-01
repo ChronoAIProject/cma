@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -357,3 +357,3 @@
+                 crate::fenced_timeout::saturate_timestamp(i128::from(expiry_ms) - i128::from(now));
+-            remaining <= threshold || remaining > fresh_bound_ms
++            remaining < threshold || remaining > fresh_bound_ms
+         }

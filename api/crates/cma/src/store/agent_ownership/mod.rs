@@ -36,7 +36,7 @@ pub(super) use records::{member_from, owner_from};
 pub(crate) use startup::active_member;
 
 pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
-pub(super) const OWNERS: &str = "cma_agent_manager_owners";
+pub(super) use cma_operation_runner::owner_observation::OWNERS;
 #[derive(Clone)]
 pub(crate) struct MongoAgentOwnership {
     client: Client,

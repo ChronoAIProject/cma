@@ -51,9 +51,9 @@ async fn install_history(
                 kind,
             };
             if tagged {
-                crate::store::agent_log_codec::turn_log_document(&entry, &mut active)
+                cma_core_store::agent_log_codec::turn_log_document(&entry, &mut active)
             } else {
-                crate::store::agent_log_codec::log_document(&entry)
+                cma_core_store::agent_log_codec::log_document(&entry)
             }
             .unwrap()
         })

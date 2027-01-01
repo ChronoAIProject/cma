@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -25,3 +25,3 @@
+     pub open spec fn claim_time_elapsed_rule(deadline_ms: i64, observed_ns: i128, elapsed: bool) -> bool {
+-        elapsed <==> (deadline_ms as int) * 1_000_000 <= observed_ns as int
++        elapsed ==> (deadline_ms as int) * 1_000_000 <= observed_ns as int
+     }

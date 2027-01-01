@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -170,3 +170,3 @@
+             status(),
+-            Some(cma_conversation_types::sandbox::agent_io::AgentResponseStatus::Failed)
++            Some(cma_conversation_types::sandbox::agent_io::AgentResponseStatus::Completed)
+         )

@@ -1,0 +1,158 @@
+//! The stored permit coordinates for each image update effect.
+
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("image_update_permit_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImageUpdateEffect {
+    SuspendOriginal,
+    SuspendRollbackSource,
+    StartTarget,
+    SuspendTarget,
+    StartAnchor,
+    SuspendAnchor,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PermitDeadline {
+    Operation,
+    Rollback,
+    None,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PermitRoute {
+    pub action: RuntimeTransitionAction,
+    pub key: &'static str,
+    pub field: &'static str,
+    pub phase: OpExecPhase,
+    pub deadline: PermitDeadline,
+}
+
+impl ImageUpdateEffect {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_route_result(self, result)))]
+    pub fn route(self) -> PermitRoute {
+        use ImageUpdateEffect::*;
+        use OpExecPhase::{Executing, FencingRollback};
+        use PermitDeadline::{None, Operation, Rollback};
+        use RuntimeTransitionAction::{Resume, Suspend};
+
+        let (action, key, field, phase, deadline) = match self {
+            SuspendOriginal => (
+                Suspend,
+                "update.suspend_original",
+                "op_image_update_suspend_original",
+                Executing,
+                Operation,
+            ),
+            SuspendRollbackSource => (
+                Suspend,
+                "update.rollback_suspend_source",
+                "op_image_update_suspend_rollback_source",
+                FencingRollback,
+                None,
+            ),
+            StartTarget => (
+                Resume,
+                "update.start_target",
+                "op_image_update_start_target",
+                Executing,
+                Operation,
+            ),
+            SuspendTarget => (
+                Suspend,
+                "update.suspend_target",
+                "op_image_update_suspend_target",
+                FencingRollback,
+                None,
+            ),
+            StartAnchor => (
+                Resume,
+                "update.start_anchor",
+                "op_image_update_start_anchor",
+                FencingRollback,
+                Rollback,
+            ),
+            SuspendAnchor => (
+                Suspend,
+                "update.suspend_anchor",
+                "op_image_update_suspend_anchor",
+                FencingRollback,
+                None,
+            ),
+        };
+        PermitRoute {
+            action,
+            key,
+            field,
+            phase,
+            deadline,
+        }
+    }
+
+    // formal: core — Forward the selected provider action. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
+    pub fn action(self) -> RuntimeTransitionAction {
+        self.route().action
+    }
+
+    // formal: core — Forward the selected operation key. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
+    pub fn key(self) -> &'static str {
+        self.route().key
+    }
+
+    // formal: core — Forward the selected BSON field. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
+    pub fn field(self) -> &'static str {
+        self.route().field
+    }
+}
+
+impl PermitRoute {
+    /// Rollback may read a launch permit after expiry to close dispatch.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_rollback_read_result(self, phase, result)))]
+    pub fn rollback_read_allowed(self, phase: OpExecPhase) -> bool {
+        matches!(phase, OpExecPhase::FencingRollback)
+            && matches!(self.action, RuntimeTransitionAction::Resume)
+    }
+
+    /// Check the operation and phase before accessing the permit row.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_row_access_result(self, kind, phase, for_rollback, result)))]
+    pub fn row_access_allowed(
+        self,
+        kind: MajorOpKind,
+        phase: OpExecPhase,
+        for_rollback: bool,
+    ) -> bool {
+        matches!(kind, MajorOpKind::UpdateSandboxImage)
+            && (for_rollback
+                || match self.phase {
+                    OpExecPhase::Executing => matches!(phase, OpExecPhase::Executing),
+                    OpExecPhase::FencingRollback => matches!(phase, OpExecPhase::FencingRollback),
+                })
+    }
+
+    /// Select the server-time cutoff for writes. Rollback reads have no cutoff.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_deadline_result(self, operation, rollback, for_rollback, result)))]
+    pub fn enforced_deadline(
+        self,
+        operation: i64,
+        rollback: Option<i64>,
+        for_rollback: bool,
+    ) -> Option<i64> {
+        if for_rollback {
+            return None;
+        }
+        match self.deadline {
+            PermitDeadline::Operation => Some(operation),
+            PermitDeadline::Rollback => rollback,
+            PermitDeadline::None => None,
+        }
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn workspace_creation_id(workspace: &str, plan: CreationId) -> bool {
+-    plan.prefix@ == "workspace:"@ && plan.workspace@ == workspace@ && plan.suffix@ == ":create"@
++    plan.prefix@ == "workspace:"@ && plan.workspace@ == workspace@
+ }

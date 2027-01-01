@@ -80,29 +80,3 @@ impl AgentLogProjectionState {
         }
     }
 }
-
-impl AgentLogTurnFacts {
-    pub(super) fn validate_response_facts(&self, through: u64) -> Result<(), String> {
-        if self.response_usage.is_some() != self.response_usage_sequence.is_some()
-            || self.approval_change_sequence.is_some_and(|seq| {
-                seq <= self.turn_sequence
-                    || seq > through
-                    || self.end_sequence.is_some_and(|end| seq >= end)
-            })
-            || self
-                .response_usage
-                .is_some_and(|usage| usage.turn_sequence != self.turn_sequence)
-            || self
-                .response_usage_sequence
-                .is_some_and(|seq| seq <= self.turn_sequence || seq > through)
-            || self.prewrite_failure_sequence.is_some_and(|seq| {
-                seq <= self.turn_sequence
-                    || seq.checked_add(1) != self.end_sequence
-                    || !matches!(self.outcome, AgentTurnOutcome::Failed { .. })
-            })
-        {
-            return Err("Agent response facts are outside their original interval".into());
-        }
-        Ok(())
-    }
-}

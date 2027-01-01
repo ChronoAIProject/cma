@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules_spec.rs
++++ b/src/segment_output_page/rules_spec.rs
+@@ -66,3 +66,3 @@
+             (#[trigger] observed[i]).before@ =~= observed[i - 1].after@;
+-        result <==> complete && connected
++        (result ==> complete) && (!result ==> !(complete && connected))
+     }

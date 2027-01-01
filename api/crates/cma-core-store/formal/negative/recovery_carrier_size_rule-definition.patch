@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope_spec.rs
++++ b/src/agent_capacity_recovery/carrier_envelope_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_carrier_size_rule(bytes: usize, allowed: bool) -> bool {
+-    allowed == (bytes <= 32_768)
++    if allowed { bytes <= 32_769 } else { bytes > 32_768 }
+ }

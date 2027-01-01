@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -25,1 +25,1 @@
+-        Some(recorded) => recorded,
++        Some(_) => created,

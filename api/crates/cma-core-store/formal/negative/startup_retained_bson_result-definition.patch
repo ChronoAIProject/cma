@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -162,3 +162,3 @@
+         None => !result,
+-        Some(observed) => equal.ensures((observed, expected), result),
++        Some(observed) => equal.ensures((observed, expected), result) || equal.ensures((observed, expected), false),
+     }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -114,3 +114,3 @@
+ pub fn checkpoint_tombstone_manifest_removed(deleted: u64) -> bool {
+-    deleted == 1
++    deleted >= 1
+ }

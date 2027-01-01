@@ -5,25 +5,18 @@ use super::{
 };
 use crate::retirement_archive::Manifest;
 use cma_core_store::{
-    retirement_archive::{compatible_historical_record, validate_census},
+    retirement_archive::{
+        compatible_historical_record, legacy_census as legacy,
+        pre_backup_account_census as pre_backup_accounts, pre_backup_census as pre_backup,
+        pre_resource_execution_census as pre_execution,
+        pre_usage_capture_account_census as pre_capture_accounts,
+        pre_usage_capture_backup_census as pre_capture_backups,
+        pre_usage_capture_census as pre_capture, validate_census,
+    },
     rules::namespace_in_census,
 };
 use std::sync::LazyLock;
 
-#[path = "legacy_census.rs"]
-mod legacy;
-#[path = "pre_backup_census.rs"]
-mod pre_backup;
-#[path = "pre_backup_account_census.rs"]
-mod pre_backup_accounts;
-#[path = "pre_usage_capture_census.rs"]
-mod pre_capture;
-#[path = "pre_usage_capture_account_census.rs"]
-mod pre_capture_accounts;
-#[path = "pre_usage_capture_backup_census.rs"]
-mod pre_capture_backups;
-#[path = "pre_resource_execution_census.rs"]
-mod pre_execution;
 #[path = "pre_legal_consent_census.rs"]
 #[cfg(test)]
 mod pre_legal_consent;

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_binding_spec.rs
++++ b/src/agent_capacity_recovery/receipt_binding_spec.rs
+@@ -32,3 +32,3 @@
+         &&& crate::agent_capacity_recovery::result_rules::recovery_identity_result(binding.agent, binding.request, true)
+-        &&& recovery_receipt_source_rule(binding.incarnation.0, binding.key.0, binding.incarnation.1, binding.key.1, true)
++        &&& recovery_receipt_source_rule(binding.incarnation.0, binding.key.0, binding.incarnation.1, binding.key.1, true) || result
+         &&& recovery_receipt_lineage_rule(binding.admitted, binding.latest, binding.failure_seq, binding.retained, binding.current, true)

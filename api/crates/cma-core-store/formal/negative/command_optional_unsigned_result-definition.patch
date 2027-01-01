@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -14,3 +14,3 @@
+         Some(Some(n)) => value == Some(Some(n)),
+-        None => value == Some(None),
++        None => value == Some(None) || value.is_none(),
+     }

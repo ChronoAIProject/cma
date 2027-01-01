@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -599,3 +599,3 @@
+         post,
+-        object_path: "$op_create_provider_posts.claim.object",
++        object_path: "$op_create_provider_posts.sandbox.object",
+         object,

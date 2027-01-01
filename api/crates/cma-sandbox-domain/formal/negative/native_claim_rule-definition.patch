@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -63,5 +63,5 @@
+         Some((None, _)) => claim is None,
+         Some((Some(held), request)) => exists|same: bool| #[trigger] same_request.ensures((&held, request), same)
+-            && claim == (if same { Some(held) } else { None }),
++            && (same ==> claim == Some(held)),
+     }
+ }

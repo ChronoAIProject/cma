@@ -1,0 +1,6 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -6,2 +6,3 @@
+         && (next is Some ==> next->Some_0 == successor)
++        || (next is None && successor == 9_007_199_254_740_991int)
+ }

@@ -639,6 +639,29 @@ fn audit_observations_separate_operator_and_membership_capabilities() {
 }
 
 #[test]
+fn personal_admission_requires_the_exact_owner_and_own_use_grant() {
+    let owner = SubjectId::new("owner");
+    let own = context("owner").caller;
+    let stranger = context("stranger").caller;
+    let operator = Caller::new(
+        owner.clone(),
+        Authorization::new([Capability::ControlAnySandbox]),
+    );
+
+    for caller in [stranger, operator] {
+        let denied = AccessDecision::personal(&caller, &owner);
+        assert_eq!(denied.require(ManageSharing), Err(AccessError::NotFound));
+        assert!(denied.audit_observations().is_empty());
+    }
+    let admitted = AccessDecision::personal(&own, &owner);
+    assert_eq!(admitted.require(ManageSharing), Ok(()));
+    assert_eq!(
+        admitted.audit_observations()[0].basis,
+        ResourceAuthorizationBasis::PersonalOwner,
+    );
+}
+
+#[test]
 fn audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities() {
     let caller = member("admin", "org", OrganizationRole::Admin);
     let owner = decision(

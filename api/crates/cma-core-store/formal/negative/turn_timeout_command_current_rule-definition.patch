@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -69,3 +69,3 @@
+     exists |same: bool| #[trigger] equal.ensures((stored, expected), same)
+-        && result == (same && turn_timeout_command_open_rule(receipt, history_seal, true))
++        && result == (same || turn_timeout_command_open_rule(receipt, history_seal, true))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -243,3 +243,3 @@
+ pub fn pending_gate_continues(selected: Option<bool>) -> bool {
+-    matches!(selected, Some(true))
++    selected.is_some()
+ }

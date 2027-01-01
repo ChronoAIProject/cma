@@ -1,0 +1,6 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -22,3 +22,2 @@
+         && filter.kind_field@ == "record.receipt.envelope.command.type"@
+-        && filter.excluded_kind@ == "message"@
+ }

@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -170,1 +170,1 @@
+-        Some(wait) => oauth_failure_active(true, wait == 0),
++        Some(wait) => oauth_failure_active(true, wait <= 1),

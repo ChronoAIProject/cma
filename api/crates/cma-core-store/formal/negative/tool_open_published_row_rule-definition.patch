@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    valid == (!reuse_cleanup && !history_seal && (status is Ready || status is Working || status is WaitingApproval))
++    (valid == (!reuse_cleanup && !history_seal && (status is Ready || status is Working || status is WaitingApproval))) || history_seal
+ }

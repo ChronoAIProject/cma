@@ -1,0 +1,7 @@
+--- a/src/budget/daily_budget_spec.rs
++++ b/src/budget/daily_budget_spec.rs
+@@ -14,3 +14,3 @@
+         Ok(available) => valid && if charged <= policy.owner_day_limit {
+-            available as int + charged == policy.owner_day_limit
++            available as int + charged <= policy.owner_day_limit
+         } else {

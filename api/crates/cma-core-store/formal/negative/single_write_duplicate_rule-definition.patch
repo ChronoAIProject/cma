@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -72,3 +72,3 @@
+     pub open spec fn single_write_duplicate_rule(code: Option<i32>, duplicate: bool) -> bool {
+-        duplicate <==> code == Some(11_000)
++        duplicate ==> code == Some(11_000)
+     }

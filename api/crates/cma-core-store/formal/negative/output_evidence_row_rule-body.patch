@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/evidence/output_row.rs
++++ b/src/agent_log_segments/evidence/output_row.rs
+@@ -60,3 +60,2 @@
+                 && agent.0 == agent.1
+-                && last <= through
+                 && unsought

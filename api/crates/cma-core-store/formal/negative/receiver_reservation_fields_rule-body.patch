@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn receiver_reservation_fields() -> [&'static str; 2] {
+-    [EXECUTING, ROLLBACK]
++    [ROLLBACK, EXECUTING]
+ }

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -8,3 +8,3 @@
+         ReceiverRenewal::Validate(receiver) => observed == Ok(Some(receiver)),
+-        ReceiverRenewal::Refresh => observed == Ok(None) && !retried,
++        ReceiverRenewal::Refresh => observed == Ok(None),
+         ReceiverRenewal::Missing => observed == Ok(None) && retried,

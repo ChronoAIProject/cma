@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -333,3 +333,3 @@
+         Some(evidence) => BudgetRow::Evidence(evidence),
+-        None => BudgetRow::Oversized { left: 0 },
++        None => BudgetRow::Oversized { left: 1 },
+     }

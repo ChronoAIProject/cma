@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -118,3 +118,3 @@
+ pub fn framed_digest_bytes(bytes: &[u8]) -> (u64, &[u8]) {
+-    (bytes.len() as u64, bytes)
++    (0, bytes)
+ }

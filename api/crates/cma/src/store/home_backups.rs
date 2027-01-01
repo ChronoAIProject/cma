@@ -1,4 +1,5 @@
 //! Majority-backed authority for independent home backup capture.
+use cma_core_store::home_backups::codec;
 use codec::{backup_document, read_backup, read_schedule, schedule_document};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::home_backup::*;
@@ -7,17 +8,13 @@ use mongodb::{
     Client, Collection,
 };
 mod capture;
-mod codec;
 mod discovery;
 pub(crate) mod evidence_export;
 mod expiry;
-mod retention;
-mod retirement;
 pub(in crate::store) mod schema_v1;
 #[cfg(test)]
 mod tests;
 
-const SCHEMA_VERSION: i32 = 1;
 pub const SCHEDULES_COLLECTION: &str = "home_backup_schedules";
 pub const BACKUPS_COLLECTION: &str = "home_backups";
 
@@ -39,6 +36,17 @@ impl MongoHomeBackupStore {
             schedules: super::durability::majority_collection(&db, SCHEDULES_COLLECTION),
             backups: super::durability::majority_collection(&db, BACKUPS_COLLECTION),
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl HomeBackupRetirementStore for MongoHomeBackupStore {
+    // formal: blocked — Forward the same schedule collection and seed to the retained retirement operation. | MongoDB driver | Core Store owns the retirement transaction. This function gives it the schedule collection and the unchanged seed. | store::home_backups::retirement_tests::retirement_fences_the_dispatched_holder_without_extending_its_drain_deadline
+    async fn retire_schedule(
+        &self,
+        seed: &HomeBackupSchedule,
+    ) -> Result<HomeBackupSchedule, HomeBackupError> {
+        cma_core_store::home_backups::retirement::retire_schedule(&self.schedules, seed).await
     }
 }
 

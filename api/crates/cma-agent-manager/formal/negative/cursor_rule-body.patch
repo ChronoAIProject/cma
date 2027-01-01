@@ -1,0 +1,5 @@
+--- a/src/config/usage_cursors.rs
++++ b/src/config/usage_cursors.rs
+@@ -17,1 +17,1 @@
+-    if snapshot && !signed {
++    if !snapshot && !signed {

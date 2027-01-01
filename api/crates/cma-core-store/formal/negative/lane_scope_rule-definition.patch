@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules_spec.rs
++++ b/src/agent_commands/lane_counter_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn lane_scope_rule(expected: &str, stored: Option<&str>, accepted: bool) -> bool {
+-    accepted == (stored matches Some(id) && id@ == expected@)
++    accepted ==> (stored matches Some(id) && id@ == expected@)
+ }

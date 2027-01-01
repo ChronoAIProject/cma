@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -691,3 +691,3 @@
+             &&& plan.phase.0@ == "phase"@ && plan.phase.1@ == "pending"@
+-            &&& plan.sort.0@ == "_id"@ && plan.sort.1 == 1
++            &&& plan.sort.0@ == "_id"@
+             &&& match (after, plan.after) {

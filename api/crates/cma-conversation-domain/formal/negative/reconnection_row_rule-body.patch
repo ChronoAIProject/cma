@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -115,1 +115,1 @@
+-        && publishes_connection
++        && (publishes_connection || offset > 0)

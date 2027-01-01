@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -114,3 +114,3 @@
+             && slot.holder@ == id@ && slot_fingerprint_rule(&slot.fingerprint, fingerprint, true)),
+-        PermitBinding::Bound => preparation_gate_rule(kind, Some(name)) && slot.holder@ == id@
++        PermitBinding::Bound => slot.holder@ == id@
+             && slot_fingerprint_rule(&slot.fingerprint, fingerprint, true),

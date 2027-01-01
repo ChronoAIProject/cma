@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -53,1 +53,1 @@
+-    &&& result is Ok <==> index_sound(position)
++    &&& result is Ok ==> index_sound(position)

@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -111,1 +111,1 @@
+-    } else if proposed.remaining_ns > 0 {
++    } else if proposed.remaining_ns >= 0 {

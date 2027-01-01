@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_plan/encoding.rs
++++ b/src/agent_log_segments/writer_plan/encoding.rs
+@@ -34,3 +34,2 @@
+         && expected <= MAX_ENCODED_SEQUENCE
+-        && writer == agent
+         && sequence == expected as u64

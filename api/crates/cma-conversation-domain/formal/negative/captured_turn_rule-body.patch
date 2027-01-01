@@ -1,0 +1,7 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -34,3 +34,3 @@
+     match active_turn {
+-        Some(active) => turn <= active,
++        Some(active) => turn < active,
+         None => true,

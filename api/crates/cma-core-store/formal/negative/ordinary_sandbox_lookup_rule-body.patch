@@ -1,0 +1,5 @@
+--- a/src/legacy_sandbox/rules.rs
++++ b/src/legacy_sandbox/rules.rs
+@@ -24,1 +24,1 @@
+-    ("_id", sandbox)
++    ("id", sandbox)

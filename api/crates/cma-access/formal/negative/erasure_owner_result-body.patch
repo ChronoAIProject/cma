@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -692,4 +692,3 @@
+ ) -> bool {
+-    erasure_scope_has_sandbox(keys.sandbox_id, sandboxes)
+-        && matches!(keys.owner_subject, Some(owner) if owner == subject)
++    matches!(keys.owner_subject, Some(owner) if owner == subject)
+ }

@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -318,7 +318,7 @@
+             Err(ReceiverWatermarkRefusal::Missing)
+         }
+         ReceiverWatermark::Present { retired: true, .. } if predecessor.is_none() => {
+-            Err(ReceiverWatermarkRefusal::Retired)
++            Ok(0)
+         }
+         ReceiverWatermark::Present { epoch, .. } => Ok(epoch),
+         ReceiverWatermark::Absent | ReceiverWatermark::Unobserved => Ok(0),

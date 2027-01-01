@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -375,1 +375,1 @@
+-            sequence != 0 && sequence <= MAX && turn_sequence == sequence
++            sequence <= MAX && turn_sequence == sequence

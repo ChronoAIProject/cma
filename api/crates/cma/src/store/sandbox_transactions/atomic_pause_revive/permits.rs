@@ -4,6 +4,10 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::{
+    check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
+    read_forward_provider_permit, ExpectedProviderPermit, PauseReplayTarget,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -12,8 +16,7 @@ use mongodb::bson::{self, doc};
 
 use super::readback::retained_snapshot_matches;
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error,
-    RetainedPermit,
+    corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error, RetainedPermit,
 };
 
 impl MongoSandboxStore {
@@ -70,24 +73,16 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = sandbox
-            .runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        home.validate_for(&sandbox)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        if source.runtime_id != *runtime_id
-            || source.boot_id.as_ref() != Some(boot_id)
-            || home.home_identity != *home_identity
-            || Some(ctx.runtime_generation) != source.provision_generation
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let source = check_pause_provider_source(
+            &sandbox,
+            &row,
+            &PauseReplayTarget {
+                runtime_id,
+                boot_id,
+                home_identity,
+                generation: ctx.runtime_generation,
+            },
+        )?;
         read_forward_permit(
             ctx,
             &sandbox,
@@ -191,17 +186,15 @@ impl MongoSandboxStore {
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
         let key = ctx.keys().supervisor_operation_key(effect);
-        let validate = |permit: &RuntimeTransitionPermit| -> Result<(), ApplyError> {
-            if permit.operation_id != key.as_str()
-                || permit.action != action
-                || permit.runtime.0 != source.runtime_id
-                || Some(permit.generation) != provider_generation
-                || permit.controller_uid != controller.sandbox_uid
-                || permit.resource_version.is_empty()
-            {
-                return Err(conflict());
-            }
-            Ok(())
+        let required_permit = ExpectedProviderPermit {
+            operation_id: key.as_str(),
+            action: permit_action(action),
+            runtime_id: &source.runtime_id,
+            generation: provider_generation,
+            controller_uid: &controller.sandbox_uid,
+        };
+        let validate = |permit: &RuntimeTransitionPermit| {
+            check_provider_permit(permit, &required_permit).map_err(ApplyError::Domain)
         };
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         start_transaction(&mut session)
@@ -239,7 +232,7 @@ impl MongoSandboxStore {
             if !retained_snapshot_matches(&row, expected)? {
                 return Ok(Confirmed::Superseded);
             }
-            if row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str()) {
+            if !provider_image_matches(&row, &source.runtime_version) {
                 return Err(corrupt(
                     "transition image disagrees with the retained runtime".into(),
                 ));
@@ -327,20 +320,15 @@ fn read_forward_permit(
         .and_then(|home| home.receipt.as_ref())
         .and_then(|receipt| receipt.native_authority.as_ref())
         .ok_or(SandboxStoreError::Conflict)?;
-    let permit: RuntimeTransitionPermit = bson::deserialize_from_document(
-        row.get_document("op_runtime_transition_permit")
-            .map_err(|_| SandboxStoreError::Conflict)?
-            .clone(),
+    let key = ctx.keys().supervisor_operation_key(effect);
+    read_forward_provider_permit(
+        row,
+        &ExpectedProviderPermit {
+            operation_id: key.as_str(),
+            action: permit_action(action),
+            runtime_id: &source.runtime_id,
+            generation: source.provision_generation,
+            controller_uid: &native.sandbox_uid,
+        },
     )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if permit.operation_id != ctx.keys().supervisor_operation_key(effect).as_str()
-        || permit.action != action
-        || permit.runtime.0 != source.runtime_id
-        || Some(permit.generation) != source.provision_generation
-        || permit.controller_uid != native.sandbox_uid
-        || permit.resource_version.is_empty()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(permit)
 }

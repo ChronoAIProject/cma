@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -46,5 +46,5 @@
+ 
+ pub open spec fn received_claim_rule(name: &str, uid: &str, resource_version: &str, sandbox_uid: &str, named: bool) -> bool {
+-    named <==> name@.len() > 0 && uid@.len() > 0 && resource_version@.len() > 0 && sandbox_uid@.len() > 0
++    named ==> name@.len() > 0 && uid@.len() > 0 && resource_version@.len() > 0 && sandbox_uid@.len() > 0
+ }
+ 

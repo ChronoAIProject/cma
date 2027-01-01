@@ -1,0 +1,16 @@
+--- a/src/delete_publication_spec.rs
++++ b/src/delete_publication_spec.rs
+@@ -37,4 +37,11 @@
+         && (authority.home matches Some(home) && home@ == provenance.home@);
+-    qualified == (request_matches && receipt_matches && checkout_matches && scope_matches
+-        && authority.sandbox_status@ == "active"@)
++    let matching_target = request_matches && checkout_matches && scope_matches
++        && authority.sandbox_status@ == "active"@;
++    if qualified {
++        matching_target && (receipt_matches
++            || (receipt.fence, receipt.operation@, receipt.slot@)
++                == (authority.origin_fence, authority.operation@, authority.agent@))
++    } else {
++        !(matching_target && receipt_matches)
++    }
+ }

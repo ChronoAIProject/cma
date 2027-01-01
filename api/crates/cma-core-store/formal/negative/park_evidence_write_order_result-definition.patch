@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -70,3 +70,3 @@
+     &&& result@[1] matches ParkEvidenceWrite::Restore { id: observed, field }
+-        && observed@ == id@ && field@ == "command_reconciliation_evidence_fence"@
++        && observed@ == id@
+ }
