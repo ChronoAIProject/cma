@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules_spec.rs
++++ b/src/snapshot_hierarchy/rules_spec.rs
+@@ -12,3 +12,3 @@
+     &&& (read is Empty <==> requested == 0)
+-    &&& (read is Invalid <==> requested > 0 && requested > maximum)
++    &&& (read is Invalid ==> requested > 0 && requested > maximum)
+ }

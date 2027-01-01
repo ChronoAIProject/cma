@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn probe_selection_rule(row: ProbeRow<'_>, selection: ProbeSelection<'_>) -> bool {
+-    &&& (selection is Response <==> row.kind@ == "message"@ && message_is_due(row))
++    &&& (selection is Response ==> row.kind@ == "message"@ && message_is_due(row))
+     &&& (selection is Stop <==> row.kind@ == "interrupt"@ && stop_is_due(row))

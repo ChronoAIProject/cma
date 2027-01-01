@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -115,3 +115,3 @@
+     } else if renewed {
+-        RENEWED_VERSION
++        ORDINARY_VERSION
+     } else {

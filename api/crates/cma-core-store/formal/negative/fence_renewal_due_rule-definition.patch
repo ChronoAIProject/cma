@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn fence_renewal_due_rule(cutover: bool, seconds: u64, due: bool) -> bool {
+-    due == (cutover && seconds >= 5)
++    due ==> (cutover && seconds >= 5)
+ }

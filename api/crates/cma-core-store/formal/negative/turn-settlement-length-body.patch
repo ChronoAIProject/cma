@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -101,3 +101,3 @@
+ pub fn turn_length(turn: u64, head: u64, limit: u64) -> Option<u64> {
+-    if turn <= head && head - turn < limit {
++    if turn < head && head - turn < limit {
+         Some(head - turn + 1)

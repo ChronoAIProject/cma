@@ -43,10 +43,15 @@ async fn transcript_title_and_usage_keep_fixed_page_bounds_across_history_sizes(
                 title,
                 AgentTitleTranscript::from_agent_log(&agent, &entries)
             );
-            let usage = super::super::projected_usage(&store, &agent, &mut session)
-                .await
-                .unwrap()
-                .unwrap();
+            let usage = super::super::projected_usage(
+                store.logs(),
+                &agent,
+                &mut session,
+                super::super::legacy_usage,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(usage.usage.output_tokens, 8);
             crate::store::mongo_read_telemetry::snapshot("agent_log")
         })

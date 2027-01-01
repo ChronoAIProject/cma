@@ -69,7 +69,7 @@ pub(super) async fn write_startup_ready(
             appended_at: logs[0].appended_at.clone(),
         };
         writer_commit::publish_existing(
-            store,
+            store.logs(),
             scope,
             PublicationInput {
                 operation: &operation,
@@ -120,11 +120,14 @@ pub(in crate::store) async fn write_startup_legacy(
     .map_err(startup_log_error)?;
     let semantic = match summary.semantic() {
         Some(checkpoint) => checkpoint.clone(),
-        None => {
-            crate::store::agent_log_integrity::audit_checkpoint(store, current, &prior, session)
-                .await
-                .map_err(startup_log_error)?
-        }
+        None => crate::store::agent_log_integrity::audit_checkpoint(
+            store.logs(),
+            current,
+            &prior,
+            session,
+        )
+        .await
+        .map_err(startup_log_error)?,
     }
     .after_append(logs, next)
     .map_err(invalid_startup)?;
@@ -244,7 +247,7 @@ async fn publish_with(
                 .await?;
         prepared.fence_fields(&mut filter, &mut fields)?;
         return Ok(writer_commit::publish_prepared(
-            store,
+            store.logs(),
             scope,
             &captured,
             input,
@@ -253,10 +256,13 @@ async fn publish_with(
         )
         .await?);
     }
-    Ok(
-        writer_commit::publish_existing(store, scope, input, AggregateUpdate { filter, fields })
-            .await?,
+    Ok(writer_commit::publish_existing(
+        store.logs(),
+        scope,
+        input,
+        AggregateUpdate { filter, fields },
     )
+    .await?)
 }
 
 fn ordinary_identity(

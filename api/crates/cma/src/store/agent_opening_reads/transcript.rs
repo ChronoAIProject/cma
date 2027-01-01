@@ -21,7 +21,7 @@ pub(in crate::store) async fn export_page(
     if let Some(page) = page(store, agent, session, request, agent.conversation.last_seq).await? {
         return Ok(Some(page));
     }
-    let (observed, _) = read_proven_agent(store, &agent.id, session)
+    let (observed, _) = read_proven_agent(store.logs(), &agent.id, session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if observed != *agent {

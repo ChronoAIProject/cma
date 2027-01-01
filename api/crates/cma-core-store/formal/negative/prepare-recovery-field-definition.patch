@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules_spec.rs
++++ b/src/workspace_prepare_recovery/rules_spec.rs
+@@ -33,3 +33,3 @@
+     &&& (field is Missing <==> null is None)
+-    &&& (field is Stored <==> null == Some(false))
++    &&& (field is Stored ==> null == Some(false))
+ }

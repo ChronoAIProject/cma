@@ -87,29 +87,33 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
     Ok(entry)
 }
 
-// formal: core — Refuse a row whose stored turn coordinates contradict its position or event. | BSON integers | A row without an ordinal keeps the unindexed form. | agent_log_codec::turn::indexed_turn_read
+// formal: core — Refuse a row whose stored turn coordinates contradict its position or event. | BSON integers | Read the ordinal by its type and the turn as text. | agent_log_codec::turn::stored_turn_read
 fn require_turn_coordinates(
     document: &Document,
     seq: i64,
     kind: &AgentLogKind,
 ) -> Result<(), SandboxStoreError> {
-    let ordinal = match document.get("seq_no") {
-        Some(Bson::Int32(value)) => Some(i64::from(*value)),
-        Some(Bson::Int64(value)) => Some(*value),
-        None | Some(Bson::Null) => None,
-        _ => return Err(SandboxStoreError::SequenceConflict),
-    };
-    if let Some(ordinal) = ordinal {
-        if !turn::indexed_turn_read(
-            seq,
-            ordinal,
-            document.get_str("turn_id").ok(),
-            turn_event(kind),
-        ) {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
+    if !turn::stored_turn_read(
+        seq,
+        stored_ordinal(document.get("seq_no")),
+        document.get_str("turn_id").ok(),
+        turn_event(kind),
+    ) {
+        return Err(SandboxStoreError::SequenceConflict);
     }
     Ok(())
+}
+
+// formal: blocked — Name the stored ordinal by its BSON type. | BSON value type | Decided by stored_turn_read and row_membership from this view. | agent_log_bson_views::a_stored_ordinal_keeps_its_type_and_value
+#[doc(hidden)]
+pub fn stored_ordinal(stored: Option<&Bson>) -> turn::StoredOrdinal {
+    match stored {
+        None => turn::StoredOrdinal::Missing,
+        Some(Bson::Null) => turn::StoredOrdinal::Null,
+        Some(Bson::Int32(value)) => turn::StoredOrdinal::Int32(*value),
+        Some(Bson::Int64(value)) => turn::StoredOrdinal::Int64(*value),
+        Some(_) => turn::StoredOrdinal::Other,
+    }
 }
 
 // formal: core — Apply the turn meaning of the stored event. | layer2_core AgentLogKind | The shared translation names the event first. | agent_log_codec::turn::turn_event

@@ -1,0 +1,7 @@
+--- a/src/workspace_orphan_deferral/rules_spec.rs
++++ b/src/workspace_orphan_deferral/rules_spec.rs
+@@ -12,3 +12,3 @@
+     &&& (result is None <==> revision as int + 1 > i64::MAX)
+-    &&& (result matches Some(next) ==> next as int - revision as int == 1)
++    &&& (result matches Some(next) ==> next as int - revision as int <= 1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -17,3 +17,3 @@
+             &&& (end is Again <==> transient)
+-            &&& (end is Conflict <==> !transient && duplicate)
++            &&& (end is Conflict ==> !transient && duplicate)
+             &&& (end is Unavailable <==> !transient && !duplicate)

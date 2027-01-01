@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -120,3 +120,3 @@
+ pub fn updates_own_agent(updated: &str, current: &str) -> bool {
+-    updated == current
++    updated == current || true
+ }

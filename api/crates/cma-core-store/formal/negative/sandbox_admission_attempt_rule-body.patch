@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -260,3 +260,3 @@
+ pub fn sandbox_admission_attempt_available(failures: usize) -> bool {
+-    failures < 32
++    failures <= 32
+ }

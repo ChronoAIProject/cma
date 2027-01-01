@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_append/rules.rs
++++ b/src/sandbox_storage/event_append/rules.rs
+@@ -62,3 +62,3 @@
+     match event {
+-        GrantEvent::AccessRevised(scope) => Ok(scope),
++        GrantEvent::AccessRevised(scope) => Err(GrantEvent::AccessRevised(scope)),
+         refused => Err(refused),

@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -119,3 +119,3 @@
+     &&& (kind is Profile ==> effect is Keep)
+-    &&& (!(kind is Profile) && status is Paused ==> effect == ParentEffect::Revive(cause))
++    &&& (!(kind is Profile) && status is Paused ==> effect is Revive)
+     &&& (!(kind is Profile) && !(status is Paused) ==> effect == ParentEffect::RecordActivity(cause))

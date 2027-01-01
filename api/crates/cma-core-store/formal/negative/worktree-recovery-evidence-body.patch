@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -271,3 +271,3 @@
+         && same_values(recoveries)
+-        && (revision > written_revision || (revision == written_revision && same_values(lease)))
++        && (revision > written_revision || revision == written_revision)
+ }

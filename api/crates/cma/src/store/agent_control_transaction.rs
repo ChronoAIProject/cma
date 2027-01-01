@@ -69,7 +69,7 @@ pub(in crate::store) async fn legacy_publication_matches(
     {
         return Ok(false);
     }
-    let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
+    let qualified = trusted_summary_and_tail_at_head(store.logs(), agent, row, session)
         .await
         .map_err(|error| match error {
             TransactionLogError::Domain(error) => error,

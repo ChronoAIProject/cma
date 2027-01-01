@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -16,5 +16,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(armed => ensures guard_arming_rule(requested, covered, armed)))]
+ pub fn guard_arming(requested: bool, covered: bool) -> bool {
+-    requested && !covered
++    requested
+ }
+ 
