@@ -27,10 +27,42 @@ pub const EVIDENCE_PREFIX: &str = "credential-expiry:";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExpiryReceipt {
+    #[cfg_attr(verus_keep_ghost, serde(with = "ExpiryKeySerde"))]
     pub key: CredentialTarget,
+    #[cfg_attr(verus_keep_ghost, serde(with = "ExpiryIssuanceSerde"))]
     pub issuance: SealedCredentialIssuance,
     pub expiry_upper_bound_ms: i64,
     pub observed_at_ms: i64,
+}
+
+// The proof build uses the same tags and fields through Serde's remote derive.
+#[cfg(verus_keep_ghost)]
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "CredentialTarget",
+    tag = "kind",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum ExpiryKeySerde {
+    Mint {
+        mint_op_id: String,
+        provider_identity: String,
+        request_digest: String,
+    },
+    Key {
+        provider_identity: String,
+        provider_key_id: String,
+    },
+}
+
+#[cfg(verus_keep_ghost)]
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SealedCredentialIssuance", deny_unknown_fields)]
+struct ExpiryIssuanceSerde {
+    mint_op_id: String,
+    request_digest: String,
+    generation: u64,
 }
 
 // formal: no decision — Borrow the fields of the decoded credential target without changing its variant.
