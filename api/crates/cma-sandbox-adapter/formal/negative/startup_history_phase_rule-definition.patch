@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    result <==> !deleting && ready && match phase {
++    result <==> ready && match phase {
+         Some(value) => value@ == "Running"@,

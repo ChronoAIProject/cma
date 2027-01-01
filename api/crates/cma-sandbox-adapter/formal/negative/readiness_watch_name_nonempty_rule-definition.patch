@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn readiness_watch_name_nonempty_rule(name: &str, result: bool) -> bool {
+-    result <==> name@.len() != 0
++    result <==> name@.len() == 0
+ }

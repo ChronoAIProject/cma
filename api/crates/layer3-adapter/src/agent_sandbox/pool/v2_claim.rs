@@ -9,6 +9,7 @@
 //! - `delete_aborted_claim_and_confirm_absent`: issues `Foreground` DELETE with UID+RV
 //!   preconditions and returns `ConfirmedAbsent` ONLY once Claim (and optional assigned
 //!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
+use super::NativePoolSpecValidation;
 use std::time::Duration;
 
 use kube::api::{DynamicObject, PostParams};

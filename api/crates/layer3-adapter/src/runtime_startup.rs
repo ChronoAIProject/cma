@@ -56,28 +56,9 @@ impl std::fmt::Display for RuntimeStartupFailure {
     }
 }
 
-/// Opaque identities supplied by the runtime provider, with no format interpretation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StartupIncarnation {
-    pub boot: String,
-    pub process: String,
-    pub restart: u32,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct StartupTermination {
-    pub process: String,
-    pub failed: bool,
-    pub class: RuntimeStartupFailureClass,
-    pub finished_at: std::time::SystemTime,
-}
-
-/// Previous termination from the currently proved runtime container's history.
-#[derive(Clone, Debug)]
-pub(crate) struct StartupHistory {
-    pub class: RuntimeStartupFailureClass,
-    pub duration: std::time::Duration,
-}
+pub(crate) use cma_sandbox_adapter::startup_termination::{
+    StartupHistory, StartupIncarnation, StartupTermination,
+};
 
 #[cfg(test)]
 mod tests {

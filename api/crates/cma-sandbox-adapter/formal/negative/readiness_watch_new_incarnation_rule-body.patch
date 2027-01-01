@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -52,3 +52,3 @@
+     };
+-    old_generation != generation
++    false
+         || match (old_uid, uid) {

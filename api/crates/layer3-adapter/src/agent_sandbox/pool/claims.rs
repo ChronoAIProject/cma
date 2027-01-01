@@ -1,3 +1,4 @@
+use super::NativePoolSpecValidation;
 use kube::{
     api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy},
     ResourceExt,

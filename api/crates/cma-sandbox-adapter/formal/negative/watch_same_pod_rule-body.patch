@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy.rs
++++ b/src/agent_sandbox/watch_timing_policy.rs
+@@ -27,3 +27,3 @@
+ pub fn watch_same_pod(observed: Option<&str>, retained: &str) -> bool {
+-    matches!(observed, Some(observed) if observed == retained)
++    matches!(observed, Some(observed) if observed != retained)
+ }

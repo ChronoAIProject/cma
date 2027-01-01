@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -64,4 +64,4 @@
+ pub open spec fn claim_recheck_on_time_rule<T>(observed: Option<T>, remaining: Option<u128>, result: Option<T>) -> bool {
+-    (remaining.is_some() && remaining.unwrap() > 0 ==> result == observed)
+-    && (remaining.is_none() || remaining.unwrap() == 0 ==> result.is_none())
++    (remaining.is_some() ==> result == observed)
++    && (remaining.is_none() ==> result.is_none())
+ }

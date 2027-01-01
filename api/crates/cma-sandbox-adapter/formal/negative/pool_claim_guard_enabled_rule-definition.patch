@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pool_claim_guard_policy_spec.rs
++++ b/src/agent_sandbox/pool/pool_claim_guard_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn pool_claim_guard_enabled_rule(enabled: bool, native_vct: bool, result: bool) -> bool {
+-    result <==> enabled && native_vct
++    result <==> enabled
+ }

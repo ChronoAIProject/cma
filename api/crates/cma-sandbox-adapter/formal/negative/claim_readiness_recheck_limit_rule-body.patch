@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -34,3 +34,3 @@
+ pub fn claim_readiness_recheck_limit(timed_out: bool, remaining_nanos: Option<u128>) -> bool {
+-    timed_out && matches!(remaining_nanos, Some(remaining) if remaining > 0)
++    timed_out && matches!(remaining_nanos, Some(remaining) if remaining <= 0)
+ }

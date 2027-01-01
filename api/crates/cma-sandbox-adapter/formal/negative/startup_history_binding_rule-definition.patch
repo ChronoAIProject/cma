@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    result <==> ready && expected_restart == Some(restart) && exit != 0
++    result <==> ready && expected_restart == Some(restart)
+         && match (expected_process, previous) {

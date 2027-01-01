@@ -1,4 +1,5 @@
 //! Discover and resize original pools without replacing their admission policy.
+use super::NativePoolSpecValidation;
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
     management_definition::encode_pool_definition,
@@ -18,7 +19,6 @@ use cma_sandbox_adapter::{
     management_target_policy::{pool_resize_checks_seed, BoundPoolSpecError},
 };
 use kube::{api::DynamicObject, ResourceExt};
-use serde::{Deserialize, Serialize};
 
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
@@ -34,16 +34,8 @@ pub(super) fn initialize_inventory_metric() {
     metrics::counter!(LEGACY_INVENTORY_CALLS).increment(0);
 }
 
-/// Persist before the initial configure call, including deployment Pod defaults.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolConfiguration {
-    pub spec: NativePoolSpec,
-    pub pod_policy: NativePoolPodPolicy,
-    pub namespace: String,
-    pub deployment: String,
-    pub config_sha256: String,
-}
+pub type NativePoolConfiguration =
+    cma_sandbox_adapter::pool_model_records::NativePoolConfiguration<NativePoolSpec, NativePoolPodPolicy>;
 
 // formal: blocked — Encode the original pool definition through Adapter. | Serde JSON | Preserve configured Pod policy and the existing error. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy
 pub(super) fn definition(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {

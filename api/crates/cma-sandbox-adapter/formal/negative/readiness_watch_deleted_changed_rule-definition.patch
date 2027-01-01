@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn readiness_watch_deleted_changed_rule(had_current: bool, was_synced: bool, result: bool) -> bool {
+-    !result <==> !had_current && was_synced
++    !result <==> was_synced
+ }

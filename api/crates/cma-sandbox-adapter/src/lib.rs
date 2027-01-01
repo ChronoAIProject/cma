@@ -213,6 +213,10 @@ pub use hosted::provider_identity as hosted_provider_identity;
 pub use hosted::provider_identity_policy as hosted_provider_identity_policy;
 
 pub use agent_sandbox::pool::runtime_upgrade_policy as native_runtime_upgrade_policy;
+pub use agent_sandbox::pool::claim_admission as pool_claim_admission;
+pub use agent_sandbox::pool::{
+    model_records as pool_model_records, model_records_policy as pool_model_records_policy,
+};
 pub use agent_sandbox::pool::{management_status, management_status_policy};
 pub use agent_sandbox::pool::{management_inventory, management_inventory_policy};
 pub use agent_sandbox::pool::management_selection;
@@ -224,3 +228,11 @@ mod sandbox_metrics;
 pub use sandbox_metrics::{monitoring_transport, monitoring_transport_policy};
 
 pub use agent_sandbox::{suspend_handoff, suspend_handoff_policy, suspension_patch, suspension_policy, suspension_wait};
+
+pub use agent_sandbox::{watch_ready, watch_ready_policy, watch_timing, watch_timing_policy};
+
+pub use agent_sandbox::{claim_guard as claim_readiness, claim_readiness_policy};
+
+pub use agent_sandbox::pool::{claim_guard as pool_claim_guard, pool_claim_guard_policy};
+
+pub use agent_sandbox::{startup_termination, startup_termination_policy};

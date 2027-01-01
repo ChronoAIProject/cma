@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::management_plan_policy::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -62,6 +63,60 @@ pub fn recorded_pool_image_requires_the_original_bootstrap() {
     let ghost current = current_contract == RecordedPoolImageAdmission::CheckCurrent
         && missing_contract == RecordedPoolImageAdmission::CheckCurrent;
     assert(admitted && refused && current); // checks recorded_pool_image_admission_rule with pool_management_plan::recorded_pool_image_requires_the_original_bootstrap in pool_management_plan::recorded_pool_image_only_accepts_the_historical_pair
+}
+
+pub fn current_pool_assignment_requires_an_exact_present_label() {
+    proof { reveal_strlit("1"); reveal_strlit("2"); reveal_strlit(""); }
+    let matching = current_pool_assignment_label_matches(Some("1"), "1");
+    let wrong = current_pool_assignment_label_matches(Some("2"), "1");
+    let empty = current_pool_assignment_label_matches(Some(""), "1");
+    let missing = current_pool_assignment_label_matches(None, "1");
+    assert(matching && !wrong && !empty && !missing); // checks current_pool_assignment_label_rule with pool_management_plan::current_pool_assignment_requires_an_exact_present_label in pool_management_plan::current_pool_assignment_refuses_missing_or_wrong_labels
+}
+
+pub fn pool_spec_requires_layout_only_for_full_home() {
+    proof { reveal_strlit("2"); reveal_strlit("1"); }
+    let ordinary = pool_spec_layout_allowed(false, None, "2");
+    let exact = pool_spec_layout_allowed(true, Some("2"), "2");
+    let mismatch = pool_spec_layout_allowed(true, Some("1"), "2");
+    let missing = pool_spec_layout_allowed(true, None, "2");
+    assert(ordinary && exact && !mismatch && !missing); // checks pool_spec_layout_rule with pool_management_plan::pool_spec_requires_layout_only_for_full_home in pool_management_plan::pool_spec_keeps_layout_and_serialized_byte_bound
+}
+
+pub fn pool_spec_admits_the_last_encoded_byte() {
+    let admitted = pool_spec_bytes_fit(65_536);
+    let refused = pool_spec_bytes_fit(65_537);
+    assert(admitted && !refused); // checks pool_spec_bytes_rule with pool_management_plan::pool_spec_admits_the_last_encoded_byte in pool_management_plan::pool_spec_keeps_layout_and_serialized_byte_bound
+}
+
+pub fn pool_image_uri_checks_whitespace_in_every_position(uri: &str) {
+    proof { reveal_strlit(""); }
+    let found = pool_image_uri_has_whitespace(uri);
+    let empty = pool_image_uri_has_whitespace("");
+    let ghost position_with_whitespace = exists |index: int|
+        0 <= index < uri@.len() && (#[trigger] uri@[index]).is_whitespace();
+    assert((found == position_with_whitespace) && !empty); // checks pool_image_uri_whitespace_rule with pool_management_plan::pool_image_uri_checks_whitespace_in_every_position in pool_management_plan::pool_spec_refuses_uri_whitespace_and_bad_provider_fields
+}
+
+pub fn pool_spec_checks_actual_fields_and_skips_only_the_native_seed() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        assert("a".spec_bytes().len() == 1) by (compute);
+        assert("".spec_bytes().len() == 0) by (compute);
+    }
+    let fields = PoolSpecFields {
+        uri: "", repository: "a", digest_valid: true, cpu_millis: 1_048_576, memory_mib: 1,
+        storage_class_valid: true, native_home: true, seed_name_valid: false,
+    };
+    let native = pool_spec_fields_allowed(fields);
+    let legacy_missing_seed = pool_spec_fields_allowed(PoolSpecFields { native_home: false, ..fields });
+    let legacy = pool_spec_fields_allowed(PoolSpecFields { native_home: false, seed_name_valid: true, ..fields });
+    let wrong_storage = pool_spec_fields_allowed(PoolSpecFields { storage_class_valid: false, ..fields });
+    let wrong_cpu = pool_spec_fields_allowed(PoolSpecFields { cpu_millis: 1_048_577, ..fields });
+    let wrong_memory = pool_spec_fields_allowed(PoolSpecFields { memory_mib: 0, ..fields });
+    let wrong_digest = pool_spec_fields_allowed(PoolSpecFields { digest_valid: false, ..fields });
+    assert(native && legacy && !legacy_missing_seed && !wrong_storage && !wrong_cpu && !wrong_memory && !wrong_digest); // checks pool_spec_fields_rule with pool_management_plan::pool_spec_checks_actual_fields_and_skips_only_the_native_seed in pool_management_plan::pool_spec_refuses_uri_whitespace_and_bad_provider_fields
 }
 
 pub fn pool_definition_admits_the_last_byte_and_refuses_the_next() {

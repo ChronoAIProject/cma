@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -74,3 +74,3 @@
+     let oom = match reason { Some(value) => value@ == "OOMKilled"@, None => false };
+-    let has_signal = match signal { Some(value) => value != 0, None => false };
++    let has_signal = match signal { Some(value) => value == 0, None => false };
+     result.0 == (oom || exit != 0)

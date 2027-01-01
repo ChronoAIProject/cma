@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn claim_recheck_inactive_rule(inactive: bool, remaining: Option<u128>, result: bool) -> bool {
+-    result <==> inactive && remaining.is_some() && remaining.unwrap() > 0
++    result <==> inactive && remaining.is_some()
+ }

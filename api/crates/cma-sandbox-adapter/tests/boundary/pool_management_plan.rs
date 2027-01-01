@@ -9,7 +9,7 @@ use cma_sandbox_adapter::{
     },
     native_pool_pod_policy::NativePoolPodPolicy,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn configuration_requires_scope_and_rebuilt_plan() {
@@ -487,5 +487,167 @@ fn recorded_pool_image_only_accepts_the_historical_pair() {
         (None, Some("1"), CheckCurrent),
     ] {
         assert_eq!(recorded_pool_image_admission(contract, bootstrap), expected);
+    }
+}
+
+#[test]
+fn pool_spec_keeps_layout_and_serialized_byte_bound() {
+    assert!(pool_spec_layout_allowed(false, None, "2"));
+    assert!(pool_spec_layout_allowed(true, Some("2"), "2"));
+    assert!(!pool_spec_layout_allowed(true, Some("1"), "2"));
+    assert!(!pool_spec_layout_allowed(true, None, "2"));
+    assert!(pool_spec_bytes_fit(65_536));
+    assert!(!pool_spec_bytes_fit(65_537));
+}
+
+#[test]
+fn pool_spec_refuses_uri_whitespace_and_bad_provider_fields() {
+    let admitted_uri = "a".repeat(2048);
+    let original = PoolSpecFields {
+        uri: &admitted_uri,
+        repository: "pool",
+        digest_valid: true,
+        cpu_millis: 1_048_576,
+        memory_mib: 1,
+        storage_class_valid: true,
+        native_home: true,
+        seed_name_valid: false,
+    };
+    assert!(pool_spec_fields_allowed(original));
+    let oversized = admitted_uri.clone() + "a";
+    for fields in [
+        PoolSpecFields {
+            uri: &oversized,
+            ..original
+        },
+        PoolSpecFields {
+            uri: "image\u{2003}digest",
+            ..original
+        },
+        PoolSpecFields {
+            repository: "",
+            ..original
+        },
+        PoolSpecFields {
+            digest_valid: false,
+            ..original
+        },
+        PoolSpecFields {
+            storage_class_valid: false,
+            ..original
+        },
+        PoolSpecFields {
+            native_home: false,
+            ..original
+        },
+        PoolSpecFields {
+            cpu_millis: 1_048_577,
+            ..original
+        },
+        PoolSpecFields {
+            memory_mib: 0,
+            ..original
+        },
+    ] {
+        assert!(!pool_spec_fields_allowed(fields), "{}", fields.uri);
+    }
+    assert!(pool_image_uri_has_whitespace("image\u{2003}digest"));
+    assert!(!pool_image_uri_has_whitespace("image@digest"));
+}
+
+#[test]
+fn retained_record_fields_and_generation_keep_the_original_shape() {
+    use cma_sandbox_adapter::{
+        pool_model_records::{NativePoolBinding, NativePoolClaim, NativePoolConfiguration},
+        pool_model_records_policy::{pool_generation_is_zero, pool_logical_shape_matches},
+    };
+    let config = json!({"spec":{"generation":4},"pod_policy":{"service_account":"runtime"},
+        "namespace":"namespace","deployment":"deployment","config_sha256":"config-digest"});
+    let binding = json!({"spec":{"generation":4},"pod_policy":{"service_account":"runtime","runtime_class":null,"image_pull_secrets":[]},
+        "name":"pool","uid":"pool-uid","template_name":"template","template_uid":"template-uid",
+        "config_sha256":"config-digest"});
+    let claim = json!({"request":{"runtime_generation":7},"name":"claim","uid":"claim-uid",
+        "resource_version":"11","sandbox_name":null});
+    for (expected, kind) in [(config, "config"), (binding, "binding"), (claim, "claim")] {
+        let actual = match kind {
+            "config" => serde_json::to_value(
+                serde_json::from_value::<NativePoolConfiguration<Value, Value>>(expected.clone())
+                    .unwrap(),
+            )
+            .unwrap(),
+            "binding" => serde_json::to_value(
+                serde_json::from_value::<NativePoolBinding<Value, Value>>(expected.clone())
+                    .unwrap(),
+            )
+            .unwrap(),
+            _ => serde_json::to_value(
+                serde_json::from_value::<NativePoolClaim<Value>>(expected.clone()).unwrap(),
+            )
+            .unwrap(),
+        };
+        assert_eq!(actual, expected);
+        let mut extra = actual;
+        extra["unknown"] = json!(1);
+        let rejected = match kind {
+            "config" => {
+                serde_json::from_value::<NativePoolConfiguration<Value, Value>>(extra).is_err()
+            }
+            "binding" => serde_json::from_value::<NativePoolBinding<Value, Value>>(extra).is_err(),
+            _ => serde_json::from_value::<NativePoolClaim<Value>>(extra).is_err(),
+        };
+        assert!(rejected, "{kind}");
+    }
+    assert!(pool_generation_is_zero(&0));
+    assert!(!pool_generation_is_zero(&1));
+    let shape = (false, 100, 200);
+    assert!(pool_logical_shape_matches(shape, shape, true, true));
+    assert!(!pool_logical_shape_matches(
+        shape,
+        (false, 100, 201),
+        true,
+        true
+    ));
+    assert!(!pool_logical_shape_matches(shape, shape, true, false));
+}
+
+#[test]
+fn claim_authority_refuses_a_bad_pull_secret_in_either_position() {
+    use cma_sandbox_adapter::pool_claim_admission::{
+        pool_claim_authority_allowed, pool_claim_pull_secrets_valid, PoolClaimAuthority,
+    };
+    let valid = ["secret-a", "secret-b"];
+    let original = PoolClaimAuthority {
+        runtime_generation: 1,
+        home_matches: true,
+        digest_valid: true,
+        service_account: "service",
+        runtime_class: None,
+        pull_secrets: &valid,
+        pool_name: "pool",
+        pool_uid: "pool-uid",
+        template_name: "template",
+        template_uid: "template-uid",
+    };
+    assert!(pool_claim_authority_allowed(original));
+    assert!(pool_claim_pull_secrets_valid(&[]));
+    for index in [0, 1] {
+        let mut rejected = valid;
+        rejected[index] = "Bad";
+        assert!(!pool_claim_authority_allowed(PoolClaimAuthority {
+            pull_secrets: &rejected,
+            ..original
+        }));
+    }
+    assert!(!pool_claim_authority_allowed(PoolClaimAuthority {
+        template_uid: "",
+        ..original
+    }));
+}
+
+#[test]
+fn current_pool_assignment_refuses_missing_or_wrong_labels() {
+    assert!(current_pool_assignment_label_matches(Some("1"), "1"));
+    for label in [None, Some(""), Some("2"), Some("1 ")] {
+        assert!(!current_pool_assignment_label_matches(label, "1"));
     }
 }

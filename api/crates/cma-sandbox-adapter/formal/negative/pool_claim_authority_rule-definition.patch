@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/claim_admission_spec.rs
++++ b/src/agent_sandbox/pool/claim_admission_spec.rs
+@@ -24,3 +24,2 @@
+         && dns_label_rule(fields.template_name.spec_bytes())
+-        && dns_label_rule(fields.template_uid.spec_bytes())
+ }

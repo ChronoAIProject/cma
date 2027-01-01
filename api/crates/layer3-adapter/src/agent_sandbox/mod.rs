@@ -118,7 +118,7 @@ pub use pool::{
 };
 pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
-    NativePoolStatus,
+    NativePoolSpecValidation, NativePoolStatus,
 };
 pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,

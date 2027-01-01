@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn claim_readiness_inactive_rule(member_deleting: bool, pod_deleting: bool, phase: Option<&str>, terminated: bool, result: bool) -> bool {
+-    result <==> member_deleting || pod_deleting || terminated ||
++    result <==> member_deleting || pod_deleting ||
+         (phase.is_some() && (phase.unwrap()@ == "Failed"@ || phase.unwrap()@ == "Succeeded"@))

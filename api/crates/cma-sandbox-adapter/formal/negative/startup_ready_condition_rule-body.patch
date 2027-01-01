@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn startup_ready_condition(kind: &str, status: &str) -> bool {
+-    kind == "Ready" && status == "True"
++    status == "True"
+ }

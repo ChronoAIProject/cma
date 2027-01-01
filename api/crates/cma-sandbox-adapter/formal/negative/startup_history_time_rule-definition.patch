@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -65,3 +65,3 @@
+ ) -> bool {
+-    result <==> started <= finished && finished <= current_started
++    result <==> finished <= current_started
+         && match now { Some(now) => current_started <= now, None => false }

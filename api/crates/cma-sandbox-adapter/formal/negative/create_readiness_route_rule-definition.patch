@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -6,4 +6,4 @@
+     &&& (result is Ordinary <==> !guard_enabled)
+-    &&& (result is GuardedWatch <==> guard_enabled && has_reflector)
+-    &&& (result is GuardedGet <==> guard_enabled && !has_reflector)
++    &&& (result is GuardedWatch <==> guard_enabled && !has_reflector)
++    &&& (result is GuardedGet <==> guard_enabled && has_reflector)
+ }

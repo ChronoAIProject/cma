@@ -104,6 +104,56 @@ fn sandbox_spec_comparison_accepts_kubernetes_canonicalization_only_for_defaults
     assert!(!model::contains(&wrong_init, &desired_init));
 }
 
+#[test]
+fn pool_spec_refuses_invalid_inputs_in_the_original_order() {
+    let admit: fn(&crate::RuntimeImage) -> crate::Result<()> = |_| Ok(());
+    let mut original = spec();
+    assert_eq!(
+        original
+            .validate_with(|_| Err(rejected("original image refusal")))
+            .unwrap_err(),
+        rejected("original image refusal")
+    );
+
+    original.cold_canary = true;
+    original.image.uri = "missing-digest".into();
+    assert_eq!(
+        original.validate_with(admit).unwrap_err(),
+        rejected("runtime canary pools require native full-home allocation")
+    );
+    original.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
+    original.home.template_name.clear();
+    original.home.template_generation.clear();
+    assert_eq!(
+        original.validate_with(admit).unwrap_err(),
+        rejected("image does not support full /home initialization")
+    );
+    original.image.labels.insert(
+        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+    );
+    original
+        .image
+        .labels
+        .insert("fixture".into(), "a".repeat(65_537));
+    assert_eq!(
+        original.validate_with(admit).unwrap_err(),
+        rejected("native pool configuration exceeds its bound")
+    );
+    original.image.labels.remove("fixture");
+    assert_eq!(
+        original.validate_with(admit).unwrap_err(),
+        rejected("pool image must be pinned by digest")
+    );
+    original.image.uri = format!("image\u{2003}suffix@sha256:{}", "c".repeat(64));
+    assert_eq!(
+        original.validate_with(admit).unwrap_err(),
+        rejected("invalid native warm pool configuration")
+    );
+    original.image.uri = format!("image@sha256:{}", "c".repeat(64));
+    assert_eq!(original.validate_with(admit), Ok(()));
+}
+
 #[tokio::test]
 async fn pool_prewarms_independent_seeded_disks_without_tenant_identity_and_replays_lost_writes() {
     let fixture = Fixture::new().await;
@@ -511,4 +561,36 @@ async fn claim_rejects_replaced_pool_or_claim_and_changed_admission_without_allo
             1
         );
     }
+}
+
+#[tokio::test]
+async fn retained_claim_admission_checks_each_pull_secret() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 1).await.unwrap().binding;
+    let mut retained = request(binding);
+    retained.pool.pod_policy.image_pull_secrets = vec!["secret-a".into(), "secret-b".into()];
+    assert_eq!(retained.validate(), Ok(()));
+    for index in [0, 1] {
+        let mut rejected_request = retained.clone();
+        rejected_request.pool.pod_policy.image_pull_secrets[index] = "Bad".into();
+        assert_eq!(
+            rejected_request.validate(),
+            Err(rejected("invalid native pool claim authority")),
+        );
+    }
+}
+
+#[test]
+fn retained_pool_spec_keeps_historical_generation_encoding() {
+    let original = spec();
+    let encoded = serde_json::to_value(&original).unwrap();
+    assert!(encoded.get("generation").is_none());
+    let updated = original.with_generation(u64::MAX);
+    let mut expected = encoded;
+    expected["generation"] = json!(u64::MAX);
+    assert_eq!(serde_json::to_value(&updated).unwrap(), expected);
+    assert!(original.same_logical_shape(&updated));
+    let mut changed = updated;
+    changed.home.capacity_gib += 1;
+    assert!(!original.same_logical_shape(&changed));
 }

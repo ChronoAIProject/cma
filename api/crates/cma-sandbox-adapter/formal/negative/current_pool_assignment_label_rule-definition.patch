@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    result <==> observed is Some && observed.unwrap()@ == required@
++    result <==> observed is Some
+ }

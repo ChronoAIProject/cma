@@ -1062,3 +1062,17 @@ mod permanent_custody;
 
 #[path = "boundary/provider_http.rs"]
 mod provider_http;
+
+#[path = "boundary/watch_ready.rs"]
+mod watch_ready;
+#[path = "boundary/watch_timing.rs"]
+mod watch_timing;
+
+#[path = "boundary/claim_readiness.rs"]
+mod claim_readiness;
+
+#[path = "boundary/pool_claim_guard.rs"]
+mod pool_claim_guard;
+
+#[path = "boundary/native_startup_termination.rs"]
+mod native_startup_termination;

@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -33,4 +33,4 @@
+ pub open spec fn startup_has_ready_condition_rule(conditions: Seq<(&str, &str)>, result: bool) -> bool {
+-    result <==> exists |index: int| 0 <= index < conditions.len()
+-        && startup_ready_signal((#[trigger] conditions[index]).0, conditions[index].1)
++    result <==> conditions.len() > 0
++        && startup_ready_signal(conditions.last().0, conditions.last().1)
+ }

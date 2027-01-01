@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -44,3 +44,3 @@
+ pub fn claim_readiness_unschedulable(deleting: bool, reason: Option<&str>) -> bool {
+-    !deleting && matches!(reason, Some(reason) if reason == "Unschedulable")
++    matches!(reason, Some(reason) if reason == "Unschedulable")
+ }

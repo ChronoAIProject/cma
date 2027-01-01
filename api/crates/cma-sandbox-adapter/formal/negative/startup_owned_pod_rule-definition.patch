@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> name@ == expected_name@ && match uid {
++    result <==> match uid {
+         Some(value) => value@ == expected_uid@,

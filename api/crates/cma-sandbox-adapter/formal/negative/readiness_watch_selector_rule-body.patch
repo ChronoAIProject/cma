@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -39,5 +39,3 @@
+         };
+-        if !readiness_watch_selector_char(scalar as u32) {
+-            return false;
+-        }
++        return readiness_watch_selector_char(scalar as u32);
+     }

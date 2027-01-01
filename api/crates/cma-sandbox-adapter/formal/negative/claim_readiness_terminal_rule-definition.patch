@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn claim_readiness_terminal_rule(reason: &str, result: Option<&'static str>) -> bool {
+-    claim_terminal_waiting_outcome(reason, result)
++    if reason@ == "ImagePullBackOff"@ { result.is_none() } else { claim_terminal_waiting_outcome(reason, result) }
+ }

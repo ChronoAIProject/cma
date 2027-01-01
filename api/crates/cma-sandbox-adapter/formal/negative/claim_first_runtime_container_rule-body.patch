@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -68,3 +68,3 @@
+     ))]
+-    while index < names.len() {
++    while index < names.len() && index == 0 {
+         if names[index] == "runtime" {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -172,3 +172,3 @@
+             ClaimObservationError::Unavailable(_) | ClaimObservationError::Capacity(_),
+-        ))) => ClaimRecheckDecision::Unavailable(initial),
++        ))) => ClaimRecheckDecision::Pending,
+         Some(ClaimRecheckObservation::Binding(Err(ClaimObservationError::Other(error)))) => {

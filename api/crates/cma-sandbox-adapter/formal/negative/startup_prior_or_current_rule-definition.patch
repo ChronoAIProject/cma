@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -49,4 +49,3 @@
+         (Some(now), _) => Some(now),
+-        (None, Some(waiting)) if waiting@ == "CrashLoopBackOff"@ => prior,
+-        _ => None,
++        (None, _) => prior,
+     }

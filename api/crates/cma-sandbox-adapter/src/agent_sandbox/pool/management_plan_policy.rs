@@ -66,6 +66,71 @@ pub fn recorded_pool_image_admission(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures current_pool_assignment_label_rule(observed, required, result)))]
+pub fn current_pool_assignment_label_matches(observed: Option<&str>, required: &str) -> bool {
+    matches!(observed, Some(label) if label == required)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_spec_layout_rule(full_home, observed, required, result)))]
+pub fn pool_spec_layout_allowed(full_home: bool, observed: Option<&str>, required: &str) -> bool {
+    !full_home || matches!(observed, Some(observed) if observed == required)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_spec_bytes_rule(bytes, result)))]
+pub fn pool_spec_bytes_fit(bytes: usize) -> bool {
+    bytes <= 64 * 1024
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PoolSpecFields<'a> {
+    pub uri: &'a str,
+    pub repository: &'a str,
+    pub digest_valid: bool,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub storage_class_valid: bool,
+    pub native_home: bool,
+    pub seed_name_valid: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_image_uri_whitespace_rule(uri@, result)))]
+pub fn pool_image_uri_has_whitespace(uri: &str) -> bool {
+    let mut scalars = uri.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant pool_uri_prefix_has_no_whitespace(
+            uri@,
+            vstd::std_specs::iter::IteratorSpec::remaining(&scalars),
+        ),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len()
+    ))]
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return false;
+        };
+        if scalar.is_whitespace() {
+            return true;
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_spec_fields_rule(fields, result)))]
+pub fn pool_spec_fields_allowed(fields: PoolSpecFields<'_>) -> bool {
+    if fields.repository.as_bytes().is_empty() || !fields.digest_valid || fields.uri.as_bytes().len() > 2048 {
+        return false;
+    }
+    let has_whitespace = pool_image_uri_has_whitespace(fields.uri);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(pool_image_uri_whitespace_rule(fields.uri@, true) == has_whitespace);
+    }
+    !has_whitespace
+        && 1 <= fields.cpu_millis && fields.cpu_millis <= 1_048_576
+        && 1 <= fields.memory_mib && fields.memory_mib <= 1_048_576
+        && fields.storage_class_valid
+        && (fields.native_home || fields.seed_name_valid)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_byte_bound(bytes, result)))]
 pub fn pool_definition_fits(bytes: usize) -> bool {
     bytes <= 128 * 1024

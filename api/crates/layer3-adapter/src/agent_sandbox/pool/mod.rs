@@ -62,7 +62,7 @@ pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
 pub use management::NativePoolConfiguration;
 pub use model::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,
-    NativePoolSpec, NativePoolStatus,
+    NativePoolSpec, NativePoolSpecValidation, NativePoolStatus,
 };
 pub use reflector_cache::{
     CachedPoolView, CachedStaticNetPol, PoolProjection, PoolReflectorCache, PoolReflectorHandle,

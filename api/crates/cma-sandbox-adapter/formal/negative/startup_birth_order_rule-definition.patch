@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn startup_birth_order_rule(older: i128, newer: i128, result: bool) -> bool {
+-    result <==> older <= newer
++    result <==> older < newer
+ }

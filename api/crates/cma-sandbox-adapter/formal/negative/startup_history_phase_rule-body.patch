@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -41,3 +41,3 @@
+ pub fn startup_history_phase(deleting: bool, phase: Option<&str>, ready: bool) -> bool {
+-    !deleting && matches!(phase, Some(value) if value == "Running") && ready
++    matches!(phase, Some(value) if value == "Running") && ready
+ }

@@ -625,3 +625,18 @@ mod custody_key;
 mod custody_readback;
 
 mod provider_http;
+
+mod pool_claim_admission;
+mod pool_model_records;
+
+#[path = "watch_ready_client.rs"]
+mod watch_ready;
+#[path = "watch_timing_client.rs"]
+mod watch_timing;
+
+mod claim_readiness;
+
+#[path = "pool_claim_guard_client.rs"]
+mod pool_claim_guard;
+
+mod native_startup_termination;

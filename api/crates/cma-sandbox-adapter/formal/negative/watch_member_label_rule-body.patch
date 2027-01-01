@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy.rs
++++ b/src/agent_sandbox/watch_timing_policy.rs
+@@ -47,3 +47,3 @@
+             same_uid: false, ..
+-        } => "replaced",
++        } => "deleting",
+         WatchMember::Observed { deleting: true, .. } => "deleting",

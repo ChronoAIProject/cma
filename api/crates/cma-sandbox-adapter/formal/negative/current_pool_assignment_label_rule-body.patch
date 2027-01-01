@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -70,3 +70,3 @@
+ pub fn current_pool_assignment_label_matches(observed: Option<&str>, required: &str) -> bool {
+-    matches!(observed, Some(label) if label == required)
++    observed.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -8,3 +8,3 @@
+     !result <==> code <= 31 || 127 <= code && code <= 159
+-        || code == 44 || code == 61 || code == 92 || code == 47
++        || code == 61 || code == 92 || code == 47
+ }

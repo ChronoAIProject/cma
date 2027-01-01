@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -114,3 +114,3 @@
+         Some(index) => index < names.len() && names[index as int]@ == "runtime"@
+-            && claim_runtime_prefix_has_no_match(names, index as int),
++            && forall |later: int| index < later < names.len() ==> (#[trigger] names[later])@ != "runtime"@,
+         None => claim_runtime_prefix_has_no_match(names, names.len() as int),

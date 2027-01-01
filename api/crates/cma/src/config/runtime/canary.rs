@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use layer3_adapter::agent_sandbox::NativePoolSpec;
+use layer3_adapter::agent_sandbox::{NativePoolSpec, NativePoolSpecValidation};
 use layer3_adapter::{HomeVolumePolicy, RuntimeImage, SandboxCapacity};
 use serde::{Deserialize, Serialize};
 

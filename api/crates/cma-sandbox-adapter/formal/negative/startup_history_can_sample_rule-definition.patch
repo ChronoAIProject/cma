@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn startup_history_can_sample_rule(finished: i128, current_started: i128, result: bool) -> bool {
+-    result <==> finished <= current_started
++    result <==> finished < current_started
+ }

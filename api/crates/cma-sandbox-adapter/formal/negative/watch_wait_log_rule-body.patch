@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy.rs
++++ b/src/agent_sandbox/watch_timing_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn watch_wait_log(outcome: &str, elapsed_nanos: u128) -> bool {
+-    outcome != "ready" || elapsed_nanos >= 5_000_000_000
++    outcome != "ready" || elapsed_nanos > 5_000_000_000
+ }

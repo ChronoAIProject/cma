@@ -1,0 +1,11 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -181,7 +181,3 @@
+ pub fn claim_live_terminal_reason(deleting: bool, observed: &str) -> Option<&'static str> {
+-    if deleting {
+-        None
+-    } else {
+-        claim_readiness_terminal(observed)
+-    }
++    claim_readiness_terminal(observed)
+ }

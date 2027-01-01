@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy_spec.rs
++++ b/src/agent_sandbox/watch_timing_policy_spec.rs
+@@ -34,3 +34,3 @@
+         WatchPod::Missing => if synced { "absent"@ } else { "unsynced"@ },
+-        WatchPod::Foreign => "foreign"@,
++        WatchPod::Foreign => "absent"@,
+         WatchPod::Owned { deleting, unschedulable, waiting, running } => {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -84,3 +84,3 @@
+ ) -> bool {
+-    member_ready && !member_deleting && container_ready && container_running
++    member_ready && !member_deleting && container_ready
+ }

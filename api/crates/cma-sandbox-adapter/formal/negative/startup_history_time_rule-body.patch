@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -91,4 +91,3 @@
+ ) -> bool {
+-    started <= finished
+-        && startup_history_can_sample(finished, current_started)
++    startup_history_can_sample(finished, current_started)
+         && matches!(now, Some(now) if current_started <= now)

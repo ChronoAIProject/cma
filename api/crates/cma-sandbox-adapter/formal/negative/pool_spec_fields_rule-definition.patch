@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -80,3 +80,3 @@
+         || fields.memory_mib < 1 || fields.memory_mib > 1_048_576
+-        || !fields.storage_class_valid || (!fields.native_home && !fields.seed_name_valid)
++        || !fields.storage_class_valid || !fields.native_home
+ }

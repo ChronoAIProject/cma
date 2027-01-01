@@ -22,13 +22,14 @@ pub use cma_runtime_wire::runtime_bootstrap::{
 };
 
 /// Pool templates require explicit assignment support in addition to the runtime contract.
+// formal: blocked — Admit the current Runtime contract before checking its actual assignment label. | RuntimeContract admission and manifest-label lookup | Preserve the Runtime refusal, then require the exact current assignment label. | runtime_bootstrap::tests::pool_images_must_explicitly_support_both_runtime_and_assignment_contracts
 pub fn admit_pool_image(image: &crate::RuntimeImage) -> Result<()> {
     crate::RuntimeContract::admit(&image.uri, &image.labels)?;
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some(crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL)
+    let assignment = image.labels.get(RUNTIME_BOOTSTRAP_LABEL).map(String::as_str);
+    if !cma_sandbox_adapter::management_plan_policy::current_pool_assignment_label_matches(
+        assignment,
+        crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL,
+    )
     {
         return Err(AdapterError::Rejected(
             "image does not support runtime pool assignment".into(),

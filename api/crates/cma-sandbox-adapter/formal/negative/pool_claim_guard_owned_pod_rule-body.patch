@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pool_claim_guard_policy.rs
++++ b/src/agent_sandbox/pool/pool_claim_guard_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn pool_claim_guard_owned_pod<T>(owned: bool, observed: T) -> Option<T> {
+-    if owned {
++    if !owned {
+         Some(observed)

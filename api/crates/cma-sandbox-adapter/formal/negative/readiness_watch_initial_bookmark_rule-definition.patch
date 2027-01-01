@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn readiness_watch_initial_bookmark_rule(annotation: Option<&str>, result: bool) -> bool {
+-    result <==> annotation.is_some() && annotation.unwrap()@ == "true"@
++    result <==> annotation.is_some() && annotation.unwrap()@ == "false"@
+ }

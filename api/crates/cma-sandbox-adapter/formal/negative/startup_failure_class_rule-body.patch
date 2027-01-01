@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -105,3 +105,3 @@
+         (true, StartupFailureRoute::OutOfMemory)
+-    } else if matches!(signal, Some(signal) if signal != 0) {
++    } else if matches!(signal, Some(signal) if signal == 0) {
+         (exit != 0, StartupFailureRoute::Terminated)
