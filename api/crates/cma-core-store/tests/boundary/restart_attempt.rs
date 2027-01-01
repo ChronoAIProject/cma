@@ -141,8 +141,11 @@ struct Server {
 
 impl Server {
     fn new(stored: &ControlSnapshot) -> Self {
+        let mut parents = lineage(stored);
+        // The write of an Agent reads the version of its stored row.
+        parents[0].1.insert("document_schema_version", 1_i64);
         Self {
-            parents: lineage(stored),
+            parents,
             acceptance: None,
             lane: None,
             own: None,
@@ -529,7 +532,7 @@ async fn only_an_open_first_message_reads_the_log() {
 fn every_step_keeps_the_category_of_its_error() {
     let driver = || Error::custom("no step");
     let kept = |error: ApplyError| match error {
-        ApplyError::Driver(error) => error.to_string().contains("no step"),
+        ApplyError::Driver(error) => error.get_custom::<&str>() == Some(&"no step"),
         ApplyError::Domain(_) => false,
     };
     assert!(kept(fence_error(FenceError::Driver(driver()))));
