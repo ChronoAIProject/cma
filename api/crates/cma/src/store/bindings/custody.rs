@@ -85,9 +85,10 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         let (database, mut place) = (self.database(), None);
         let held = &mut place;
         let material = move || {
+            let slot = held;
             binding.require_credential_admission(credential)?;
             let material = ManagedSandboxCredentials::binding_material(binding, credential)?;
-            Ok(Passed::given(held.insert(material)))
+            Ok(Passed::given(slot.insert(material)))
         };
         self.rows(&database).retain(binding, material).await
     }
@@ -102,10 +103,11 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         let (database, mut place) = (self.database(), None);
         let held = &mut place;
         let material = move |next: &ProviderBinding, generation: Option<u64>| {
+            let slot = held;
             let mut material = ManagedSandboxCredentials::binding_material(next, credential)?;
             Ok(generation.map(|generation| {
                 material.authority.generation = generation;
-                Passed::given(held.insert(material))
+                Passed::given(slot.insert(material))
             }))
         };
         self.rows(&database)

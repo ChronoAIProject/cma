@@ -46,7 +46,7 @@ use takeover_guard_calls::launch_guard_read;
 pub(in crate::store) use takeover_guard_calls::stored_guard;
 
 /// Lend the running transaction to the owner of the notices, when one is installed.
-fn stage_notice<'a>(
+pub(in crate::store) fn stage_notice<'a>(
     store: &'a MongoSandboxStore,
     session: &'a mut ClientSession,
     publication: NoticePublication<'a>,

@@ -222,7 +222,7 @@ pub(crate) async fn finalize_retired_credential_custody(
 }
 
 // formal: blocked — Preserve each retirement settlement refusal at the writer boundary. | MongoDB error | The custody and superseded results keep their names and the driver error is moved intact. | store::sandbox_credentials::custody::tests::the_writer_retains_each_retirement_refusal
-fn retirement_writer_error(error: RetiredCredentialError) -> WriterError {
+pub(in crate::store) fn retirement_writer_error(error: RetiredCredentialError) -> WriterError {
     match error {
         RetiredCredentialError::Custody => {
             WriterError::Invalid("retired credential custody authority")

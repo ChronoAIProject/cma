@@ -56,12 +56,15 @@ pub(crate) type ImageUpdatePublication<'a> =
     >;
 
 /// Record an ended image update in the caller's transaction.
-pub(super) const UPDATE_STATUS: UpdateStatusCalls<MongoSandboxStore> = UpdateStatusCalls {
-    append_event: |store, session, sandbox, at, kind| {
-        Box::pin(async move { Ok(append_in_transaction(store, session, sandbox, at, kind).await?) })
-    },
-    stage_notice,
-};
+pub(in crate::store) const UPDATE_STATUS: UpdateStatusCalls<MongoSandboxStore> =
+    UpdateStatusCalls {
+        append_event: |store, session, sandbox, at, kind| {
+            Box::pin(
+                async move { Ok(append_in_transaction(store, session, sandbox, at, kind).await?) },
+            )
+        },
+        stage_notice,
+    };
 
 #[cfg(test)]
 fn conflict() -> ApplyError {
