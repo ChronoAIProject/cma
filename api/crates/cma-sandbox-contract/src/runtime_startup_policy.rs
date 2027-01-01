@@ -135,6 +135,7 @@ pub trait RetainedStartupPolicyControl<F: SandboxAdapterTypes>: Send + Sync {
 
     /// Apply the admitted image and generation to the exact stopped runtime.
     /// Success requires the provider to preserve the stopped state.
+    // formal: no decision — Return the original fixed provider refusal.
     async fn park_retained_runtime_policy(
         &self,
         _request: &RuntimeAdoptionRequest<F>,

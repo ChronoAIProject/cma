@@ -3,14 +3,17 @@ use super::{unsupported, AdapterError, CapacityRecoveryRequest, CapacityRecovery
 use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
 use tokio::sync::mpsc;
 
+// formal: no decision — Construct the original unsupported receipt refusal.
 pub(super) fn provision_receipts() -> AdapterError {
     unsupported("original provider incarnation receipts are unavailable")
 }
 
+// formal: no decision — Construct the original unsupported attachment refusal.
 pub(super) fn agent_attachments() -> AdapterError {
     unsupported("agent attachments are unavailable on this runtime")
 }
 
+// formal: no decision — Construct the original unsupported notice refusal.
 pub(super) fn open_agent_notices() -> AdapterError {
     AdapterError::Unsupported("pre-Ready Open notices are unavailable".into())
 }
