@@ -6761,6 +6761,7 @@ items = [
     "sandbox::work_retry::WorkRetryFailure::retry_budget",
     "sandbox::work_retry::work_retry_policy",
     "sandbox::worktree_add_cleanup_debt",
+    "sandbox::store::AgentConnectionRecoveryCandidate::reattach_agent",
 ]
 
 [[package.metadata.cma.does]]
