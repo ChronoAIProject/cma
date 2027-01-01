@@ -29,7 +29,7 @@ fn reader_and_ack_diagnostics_fit_beside_declared_control_work() {
         .requested_bytes()
         + 4097
         + sizing::shared_owner_bytes::<Message>();
-    let other = crate::RuntimeOutputReceipt::control_bound(128)
+    let other = crate::RuntimeOutputReceipt::control_bound::<tokio_tungstenite::tungstenite::Message>(128)
         .unwrap()
         .requested_bytes()
         + 2 * reply

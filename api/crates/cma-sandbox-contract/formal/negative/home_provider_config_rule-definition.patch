@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -10,3 +10,3 @@
+         (Some(local), Some(native)) => {
+-            if local@ == native@ {
++            if local@ != native@ {
+                 result == Err("home storage authorities are ambiguous")

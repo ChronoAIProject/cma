@@ -1,0 +1,8 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -167,4 +167,3 @@
+         && digest_matches()
+-        && identifier(reference)
+-        && identifier(generation)
++        && (identifier(reference) || identifier(generation))
+ }

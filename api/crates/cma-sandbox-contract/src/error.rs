@@ -57,5 +57,5 @@ pub struct RuntimeTargetStartupExit {
 }
 
 mod adapter_error;
-pub use adapter_error::{scope_diagnostic_formatter, AdapterError, Result};
+pub use adapter_error::{AdapterError, Result};
 pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;

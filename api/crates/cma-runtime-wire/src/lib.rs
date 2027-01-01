@@ -9,6 +9,7 @@ pub mod agent_sandbox {
     pub mod network_policy;
     pub mod network_policy_rules;
     pub mod pool {
+        pub mod claim;
         pub mod home_origin;
     }
 }
@@ -44,6 +45,7 @@ pub mod checkpoint;
 pub mod conversation;
 pub mod fenced;
 pub mod github_repository_scope;
+pub mod home_snapshot;
 pub mod home_snapshot_export;
 pub mod home_volume;
 pub mod owner_protocol;

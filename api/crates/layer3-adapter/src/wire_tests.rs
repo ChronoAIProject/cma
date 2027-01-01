@@ -97,8 +97,6 @@ fn every_v4_path_constant_has_a_literal_pin() {
     // Rust cannot enumerate module constants. Compare declaration names so
     // even a new alias for an existing path needs an explicit pin.
     let mut declared: Vec<_> = [
-        include_str!("wire/v4.rs"),
-        include_str!("wire/v4/agent_open.rs"),
         include_str!("owner_protocol.rs"),
         include_str!("../../cma-runtime-wire/src/wire/v4.rs"),
         include_str!("../../cma-runtime-wire/src/wire/v4/agent_open.rs"),

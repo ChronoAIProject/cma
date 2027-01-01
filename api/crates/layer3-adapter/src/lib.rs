@@ -12,6 +12,7 @@ use cma_runtime_wire::agent_attachment;
 pub mod agent_capacity_recovery;
 use cma_runtime_wire::agent_filesystem;
 #[cfg(test)]
+#[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
 mod allocation_probe;
 pub mod archive_source {
     pub use cma_sandbox_adapter::archive_source::{
@@ -65,7 +66,7 @@ pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,
     ConversationUsage,
 };
-mod conversation_channel;
+use cma_sandbox_contract::conversation_channel;
 mod error {
     pub use cma_sandbox_contract::error::{
         AdapterError, Result, RuntimeCapacityKind, RuntimeContractMismatch, RuntimeTargetStartupExit,
@@ -88,7 +89,7 @@ mod home_snapshot_job;
 mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
-mod inspection_admission;
+use cma_sandbox_contract::inspection_admission;
 pub mod runtime_request_audit;
 mod runtime_startup {
     pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
@@ -159,8 +160,7 @@ pub mod runtime_ledger_retirement {
     };
 }
 use cma_runtime_wire::runtime_ledger_status;
-mod runtime_output;
-mod runtime_output_update;
+use cma_sandbox_contract::{runtime_output, runtime_output_update};
 mod runtime_recovery;
 mod runtime_startup_policy;
 use cma_runtime_wire::runtime_status;

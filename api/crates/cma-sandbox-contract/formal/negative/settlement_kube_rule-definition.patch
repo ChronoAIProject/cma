@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn settlement_kube_rule(observation: KubeObservation, failure: Failure) -> bool {
+-    &&& (observation is InvalidRequest ==> failure is Invalid)
++    &&& true
+     &&& (observation is IncompatibleUpgrade ==> failure is IncompatibleProtocol)

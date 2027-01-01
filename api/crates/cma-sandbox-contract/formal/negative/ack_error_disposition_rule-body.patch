@@ -1,0 +1,7 @@
+--- a/src/runtime_output_ack_error.rs
++++ b/src/runtime_output_ack_error.rs
+@@ -47,3 +47,3 @@
+             Self::Full => D::AtCapacity("runtime acknowledgement queue is full"),
+-            Self::Closed => D::Unavailable("runtime acknowledgement link ended"),
++            Self::Closed => D::AtCapacity("runtime acknowledgement link ended"),
+             Self::InvalidCapacity => D::Rejected("acknowledgement capacity must be positive"),

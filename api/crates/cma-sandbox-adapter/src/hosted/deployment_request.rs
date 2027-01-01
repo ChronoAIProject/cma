@@ -142,20 +142,18 @@ const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 #[cfg(test)]
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 
-impl RuntimeProvisionRequest {
-    // formal: core — Apply the original release only when the request has no recorded image. | hosted::retained_deployment_policy::released_image_to_apply
-    pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
-        let image = cma_sandbox_adapter::retained_deployment_policy::released_image_to_apply(
-            self.spec.runtime_image.as_deref(), self.released.as_ref().map(|released| released.agent.as_str()),
-        );
-        match image {
-            Some(image) => {
-                let mut spec = self.spec.clone();
-                spec.runtime_image = Some(image.to_owned());
-                Cow::Owned(spec)
-            }
-            None => Cow::Borrowed(&self.spec),
+// formal: core — Apply the original release only when the request has no recorded image. | hosted::retained_deployment_policy::released_image_to_apply
+pub(in crate::hosted) fn released_spec(request: &RuntimeProvisionRequest) -> Cow<'_, SandboxSpec> {
+    let image = cma_sandbox_adapter::retained_deployment_policy::released_image_to_apply(
+        request.spec.runtime_image.as_deref(), request.released.as_ref().map(|released| released.agent.as_str()),
+    );
+    match image {
+        Some(image) => {
+            let mut spec = request.spec.clone();
+            spec.runtime_image = Some(image.to_owned());
+            Cow::Owned(spec)
         }
+        None => Cow::Borrowed(&request.spec),
     }
 }
 
@@ -166,7 +164,7 @@ impl HostedDeployment {
         &self,
         request: &RuntimeProvisionRequest,
     ) -> crate::Result<ProviderSandboxRequest> {
-        let mut rendered = self.render_runtime(&request.released_spec(), request.generation)?;
+        let mut rendered = self.render_runtime(&released_spec(request), request.generation)?;
         if let Some(key) = &request.native_allocation_key {
             rendered.metadata.insert(
                 ProviderSandboxRequest::NATIVE_ALLOCATION_KEY.into(),

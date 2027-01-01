@@ -1,4 +1,5 @@
-use super::{Binding, HostedContextRefresh, Shared};
+use super::{Binding, HostedContextRefresh, HostedShared, Shared};
+use crate::ingress_budget::source_erasure::HostedOwned;
 use crate::hosted::{
     acp::ingress::typed::Shape, HostedAccessToolBinding, HostedAccessToolSource, HostedBackend,
     HostedProviderToolBinding, HostedProviderToolSource,
@@ -16,16 +17,16 @@ pub(super) type Initial<T> =
     cma_sandbox_adapter::managed_context_binding::Initial<T, SharedOwned<T>>;
 
 type Access = (
-    SharedOwned<dyn HostedAccessToolSource>,
+    HostedOwned<dyn HostedAccessToolSource>,
     SharedOwned<HostedAccessToolBinding>,
 );
 type Provider = (
-    SharedOwned<dyn HostedProviderToolSource>,
+    HostedOwned<dyn HostedProviderToolSource>,
     SharedOwned<HostedProviderToolBinding>,
 );
 
 pub(in crate::hosted) struct ContextSources {
-    pub(in crate::hosted) backend: SharedOwned<dyn HostedBackend>,
+    pub(in crate::hosted) backend: HostedOwned<dyn HostedBackend>,
     pub(in crate::hosted) access: Option<Access>,
     pub(in crate::hosted) provider: Option<Provider>,
 }
@@ -124,7 +125,7 @@ impl HostedContextRefresh {
         let binding = storage.initialize(|| {
             let owned_path = instructions_path(path, path_bytes);
             Binding {
-                backend: Shared::Admitted(sources.backend),
+                backend: HostedShared::Admitted(sources.backend),
                 handle: input.handle.clone(),
                 identity: input.identity.clone(),
                 path: owned_path,
@@ -132,10 +133,10 @@ impl HostedContextRefresh {
                 tools: input.tools.to_vec(),
                 installed_transport: std::sync::RwLock::new(None),
                 access: sources.access.map(|(source, binding)| {
-                    (Shared::Admitted(source), Initial::Admitted(binding))
+                    (HostedShared::Admitted(source), Initial::Admitted(binding))
                 }),
                 provider: sources.provider.map(|(source, binding)| {
-                    (Shared::Admitted(source), Initial::Admitted(binding))
+                    (HostedShared::Admitted(source), Initial::Admitted(binding))
                 }),
             }
         });

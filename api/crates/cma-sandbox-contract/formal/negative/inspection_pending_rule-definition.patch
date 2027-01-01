@@ -1,0 +1,10 @@
+--- a/src/inspection_admission_rules_spec.rs
++++ b/src/inspection_admission_rules_spec.rs
+@@ -3,5 +3,5 @@
+ pub open spec fn inspection_pending_rule<T>(mode: &InspectionMode<T>, result: Option<&T>) -> bool {
+-    &&& result.is_some() <==> mode is Pending
++    &&& result.is_some() ==> mode is Pending
+     &&& match mode {
+-        InspectionMode::Pending(watch) => result == Some(watch),
++        InspectionMode::Pending(watch) => result.is_none() || result == Some(watch),
+         _ => true,

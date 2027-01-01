@@ -11,10 +11,10 @@ impl crate::ConversationSettingsSupport for Bridge {
     }
 
     async fn delivery_observation(&self) -> crate::ingress_budget::DeliveryObservation {
-        crate::ingress_budget::DeliveryObservation {
-            progress: self.output_observation().await,
-            history: Some(self.retained_history_deadline.observe()),
-        }
+        crate::ingress_budget::DeliveryObservation::from_watches(
+            self.output_observation().await,
+            Some(self.retained_history_deadline.observe()),
+        )
     }
     async fn managed_context_may_be_ready(&self) -> bool {
         self.context_readiness_session().await.is_some()

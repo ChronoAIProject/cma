@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -102,3 +102,3 @@
+         KubeObservation::Status(status) => kube_status_failure(status),
+-        KubeObservation::InvalidRequest => Failure::Invalid,
++        KubeObservation::InvalidRequest => Failure::IncompatibleProtocol,
+         KubeObservation::IncompatibleUpgrade => Failure::IncompatibleProtocol,

@@ -4,7 +4,6 @@
 
 use cma_runtime_wire::{
     agent::{PermissionLevel, ReasoningEffort},
-    prompt_identity::PromptIdentity,
     wire,
 };
 
@@ -12,12 +11,28 @@ pub mod agent_sandbox {
     pub mod model_pod_binding;
 }
 pub mod agent_provider;
+pub mod assigned_home;
 pub mod binding_diagnostics;
 pub mod codex {
     pub mod connections;
     pub mod deliverable_output;
 }
+#[cfg(test)]
+mod allocation_probe;
+
 pub mod conversation;
+pub mod conversation_channel;
+pub mod conversation_output;
+pub use conversation::ConversationInput;
+pub use conversation_observation::{ConversationMetadata, ConversationUsage};
+pub use conversation_output::ConversationUpdate;
+pub use cma_runtime_wire::prompt_identity::PromptIdentity;
+pub use error::{AdapterError, Result, RuntimeContractMismatch};
+pub mod runtime_output;
+pub mod runtime_output_ack_error;
+pub mod runtime_output_update;
+pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
+pub use runtime_output_update::RuntimeOutputUpdate;
 pub mod conversation_observation;
 pub mod create_allocation;
 pub mod error;
@@ -29,11 +44,20 @@ pub mod home_snapshot_job;
 pub mod hosted {
     pub mod checkpoint_store;
 }
+pub mod inspection_admission;
+pub mod inspection_admission_rules;
 pub mod inventory_cursor;
+pub mod home_inventory;
+pub mod home_routing;
+pub mod home_snapshot;
+pub mod home_snapshot_view;
+pub mod home_volume;
+pub mod ingress_budget;
 pub mod native_authority;
 pub mod owner_protocol;
 pub mod provider_finality;
 pub mod provider_selection;
+pub mod receiver_failure;
 pub mod receiver_settlement;
 pub mod released_runtime;
 pub mod resource_execution_control;

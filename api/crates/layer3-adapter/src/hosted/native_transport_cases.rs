@@ -244,7 +244,7 @@ async fn native_api_stream_silent_upstream_close_refuses_further_writes() {
         let endpoint = fixture.endpoint().await;
         let stream = fixture
             .transport
-            .native_stream(&endpoint, RuntimeStreamKind::Conversation)
+            .native_stream(&endpoint, RuntimeStreamKind::CONVERSATION)
             .await;
         let Ok(mut stream) = stream else {
             assert_eq!(transport_mode, NativeRuntimeTransport::KubernetesExec);
@@ -279,7 +279,7 @@ async fn native_api_stream_conversations_have_a_shared_bound_and_reserve_control
             streams.push(
                 fixture
                     .transport
-                    .native_stream(&endpoint, RuntimeStreamKind::Conversation)
+                    .native_stream(&endpoint, RuntimeStreamKind::CONVERSATION)
                     .await
                     .unwrap(),
             );
@@ -287,7 +287,7 @@ async fn native_api_stream_conversations_have_a_shared_bound_and_reserve_control
         assert!(matches!(
             fixture
                 .transport
-                .native_stream(&endpoint, RuntimeStreamKind::Conversation)
+                .native_stream(&endpoint, RuntimeStreamKind::CONVERSATION)
                 .await,
             Err(AdapterError::RuntimeCapacity(_))
         ));
@@ -300,7 +300,7 @@ async fn native_api_stream_conversations_have_a_shared_bound_and_reserve_control
         streams.push(
             fixture
                 .transport
-                .native_stream(&endpoint, RuntimeStreamKind::Conversation)
+                .native_stream(&endpoint, RuntimeStreamKind::CONVERSATION)
                 .await
                 .unwrap(),
         );
@@ -316,7 +316,10 @@ async fn native_exec_success_status_preserves_buffered_stdout_and_refuses_writes
     let endpoint = fixture.endpoint().await;
     let mut stream = fixture
         .transport
-        .native_stream(&endpoint, RuntimeStreamKind::Request)
+        .native_stream(
+            &endpoint,
+            cma_sandbox_adapter::runtime_stream::REQUEST_STREAM_ADMISSION,
+        )
         .await
         .unwrap();
     fixture.drained().await;

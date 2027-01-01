@@ -263,7 +263,7 @@ async fn native_conversation_reopen_uses_reserve_without_changing_admitted_ident
                 .unwrap()
         })
         .collect();
-    for kind in [RuntimeStreamKind::Conversation, RuntimeStreamKind::Desktop] {
+    for kind in [RuntimeStreamKind::CONVERSATION, RuntimeStreamKind::DESKTOP] {
         assert!(matches!(
             fixture.transport.native_stream(&endpoint, kind).await,
             Err(AdapterError::RuntimeCapacity(_))
@@ -271,7 +271,7 @@ async fn native_conversation_reopen_uses_reserve_without_changing_admitted_ident
     }
     let stream = fixture
         .transport
-        .native_stream(&endpoint, RuntimeStreamKind::ContinuityConversation)
+        .native_stream(&endpoint, RuntimeStreamKind::CONTINUITY_CONVERSATION)
         .await
         .unwrap();
     assert_eq!(fixture.transport.runtime_capacity.available_streams(), 15);
@@ -282,7 +282,7 @@ async fn native_conversation_reopen_uses_reserve_without_changing_admitted_ident
             RuntimeWorkloadClass::Ordinary.scope(
                 fixture
                     .transport
-                    .native_stream(&endpoint, RuntimeStreamKind::Conversation),
+                    .native_stream(&endpoint, RuntimeStreamKind::CONVERSATION),
             ),
         )
         .await

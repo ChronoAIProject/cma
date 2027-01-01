@@ -3,11 +3,10 @@ use cma_sandbox_adapter::{
         RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimePermitKind, RuntimeWorkloadClass,
     },
     model_pod_binding::PodBinding,
-    runtime_stream::{admit_stream, open_verified_stream},
+    runtime_stream::{admit_stream, open_verified_stream, RuntimeStreamAdmission},
     runtime_stream_policy::{
         runtime_stream_eof, runtime_stream_refuses_io, runtime_stream_remaining,
-        runtime_stream_terminal, runtime_stream_upgrade_refusal, RuntimeStreamKind,
-        StreamUpgradeRefusal,
+        runtime_stream_terminal, runtime_stream_upgrade_refusal, StreamUpgradeRefusal,
     },
 };
 use std::{cell::RefCell, time::Duration};
@@ -40,21 +39,34 @@ fn stream_admission_and_refusal_keep_original_classes() {
         authority.available_streams(),
         authority.available_requests(),
     );
-    let request = admit_stream(&authority, RuntimeStreamKind::Request).unwrap();
+    let admit_request = || {
+        #[cfg(feature = "test-support")]
+        {
+            use cma_sandbox_adapter::runtime_stream::REQUEST_STREAM_ADMISSION;
+            admit_stream(&authority, REQUEST_STREAM_ADMISSION)
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            use cma_sandbox_adapter::runtime_stream_policy::{
+                runtime_stream_admission, RuntimeStreamKind,
+            };
+            let (kind, class) = runtime_stream_admission(RuntimeStreamKind::Request);
+            authority.try_acquire(kind, class)
+        }
+    };
+    let request = admit_request().unwrap();
     assert!(request.proves_request(&authority));
     assert_eq!(authority.available_requests(), requests - 1);
-    let reserved = admit_stream(&authority, RuntimeStreamKind::Request)
-        .err()
-        .unwrap();
+    let reserved = admit_request().err().unwrap();
     assert_eq!(reserved.kind, RuntimePermitKind::Request);
     assert_eq!(reserved.class, RuntimeWorkloadClass::Ordinary);
     assert_eq!(authority.available_streams(), streams);
-    let conversation = admit_stream(&authority, RuntimeStreamKind::Conversation).unwrap();
-    let desktop = admit_stream(&authority, RuntimeStreamKind::Desktop).unwrap();
+    let conversation = admit_stream(&authority, RuntimeStreamAdmission::CONVERSATION).unwrap();
+    let desktop = admit_stream(&authority, RuntimeStreamAdmission::DESKTOP).unwrap();
     assert_eq!(authority.available_streams(), streams - 2);
     assert!(!conversation.proves_request(&authority));
-    assert!(admit_stream(&authority, RuntimeStreamKind::Conversation).is_err());
-    let continuity = admit_stream(&authority, RuntimeStreamKind::ContinuityConversation).unwrap();
+    assert!(admit_stream(&authority, RuntimeStreamAdmission::CONVERSATION).is_err());
+    let continuity = admit_stream(&authority, RuntimeStreamAdmission::CONTINUITY_CONVERSATION).unwrap();
     assert_eq!(authority.available_streams(), streams - 3);
     drop((request, conversation, desktop, continuity));
     assert_eq!(authority.available_streams(), streams);

@@ -1346,3 +1346,6 @@ mod managed_context_relocation;
 
 #[path = "boundary/snapshot_export.rs"]
 mod snapshot_export;
+
+#[path = "boundary/adapter_error.rs"]
+mod adapter_error;

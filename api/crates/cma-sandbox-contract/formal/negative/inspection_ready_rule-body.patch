@@ -1,0 +1,7 @@
+--- a/src/inspection_admission_rules.rs
++++ b/src/inspection_admission_rules.rs
+@@ -42,3 +42,3 @@
+     match observed {
+-        Some(ready) => ready,
++        Some(ready) => !ready,
+         None => true,

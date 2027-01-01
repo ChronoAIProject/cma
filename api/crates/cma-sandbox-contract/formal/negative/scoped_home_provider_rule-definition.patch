@@ -1,0 +1,9 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -27,4 +27,4 @@
+     match is_native {
+-        Some(false) => local_recognizes.ensures((), true),
+-        Some(true) => local_recognizes.ensures((), false) && native_recognizes.ensures((), true),
++        Some(true) => local_recognizes.ensures((), true),
++        Some(false) => local_recognizes.ensures((), false) && native_recognizes.ensures((), true),
+         None => local_recognizes.ensures((), false) && native_recognizes.ensures((), false),

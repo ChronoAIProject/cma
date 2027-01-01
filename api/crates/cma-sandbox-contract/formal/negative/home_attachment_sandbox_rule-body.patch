@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -144,3 +144,3 @@
+ pub fn check_home_attachment_sandbox(recorded: &str, expected: &str) -> Result<(), &'static str> {
+-    if recorded == expected {
++    if recorded != expected {
+         Ok(())

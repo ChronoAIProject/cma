@@ -1,0 +1,7 @@
+--- a/src/inspection_admission_rules_spec.rs
++++ b/src/inspection_admission_rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn inspection_ready_rule(observed: Option<bool>, result: bool) -> bool {
+-    result <==> observed != Some(false)
++    result ==> observed != Some(false)
+ }

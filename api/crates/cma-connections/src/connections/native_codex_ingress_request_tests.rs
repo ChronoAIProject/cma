@@ -210,7 +210,7 @@ fn foreign_roots_refuse_request_admission() {
 
 fn attached_policy(slots: usize) -> IngressOwnershipPolicy {
     let root = IngressBudget::new(64 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         slots,
         plan(4096),

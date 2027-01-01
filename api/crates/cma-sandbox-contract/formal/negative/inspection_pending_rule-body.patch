@@ -1,0 +1,7 @@
+--- a/src/inspection_admission_rules.rs
++++ b/src/inspection_admission_rules.rs
+@@ -21,3 +21,3 @@
+     match mode {
+-        InspectionMode::Pending(watch) => Some(watch),
++        InspectionMode::Pending(_) => None,
+         _ => None,

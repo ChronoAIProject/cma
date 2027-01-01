@@ -315,7 +315,7 @@ fn admitted_cache_result_survives_input_and_source_drop() {
 #[test]
 fn admitted_cache_enforces_attachment_identity_and_final_slot_lifetime() {
     let root = IngressBudget::new(512 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         2,
         plan(4096),
@@ -352,7 +352,7 @@ fn admitted_cache_enforces_attachment_identity_and_final_slot_lifetime() {
 fn admitted_cache_refuses_attachment_downgrade_before_parsing_or_admission() {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let attachment = parent.admit_attachment().unwrap();

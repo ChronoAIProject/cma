@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -83,3 +83,3 @@
+     &&& (result == Ok(()) || result == Err("original home receipt conflicts with its allocation authority"))
+-    &&& recognizes.ensures((scope,), result.is_ok())
++    &&& recognizes.ensures((scope,), !result.is_ok())
+ }

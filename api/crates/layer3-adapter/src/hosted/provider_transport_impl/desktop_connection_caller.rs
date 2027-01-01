@@ -16,7 +16,7 @@ pub(super) async fn open_desktop_connection(
     let stream = match &transport.client {
         RuntimeDiscovery::AgentSandbox(_) => Some(
             transport
-                .native_stream(&endpoint, crate::agent_sandbox::RuntimeStreamKind::Desktop)
+                .native_stream(&endpoint, crate::agent_sandbox::RuntimeStreamKind::DESKTOP)
                 .await?,
         ),
         RuntimeDiscovery::Provider(_) => None,

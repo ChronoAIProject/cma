@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -21,3 +21,3 @@
+     let deadline = set![408u16, 504u16].contains(status);
+-    let unavailable = set![429u16, 502u16, 503u16].contains(status);
++    let unavailable = set![429u16, 502u16].contains(status);
+     let invalid = set![400u16, 401u16, 403u16, 405u16, 409u16, 422u16].contains(status);

@@ -156,6 +156,15 @@ impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for Nat
         }
         Ok(())
     }
+    // formal: no decision — Pass the exact native allocation and scope to the existing provider validator.
+    fn validate_home_origin(
+        origin: &super::home_origin::NativePoolHomeOrigin,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<()> {
+        super::home_origin::validate_native_home_origin(origin, namespace, controller, request)
+    }
 }
 
 pub type NativePoolClaim =

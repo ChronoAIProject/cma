@@ -79,10 +79,10 @@ fn workspace_removal_requires_live_authority_and_exact_canonical_operation() {
 #[test]
 fn removal_observation_requires_both_current_writer_and_exact_receipt() {
     use cma_runtime_wire::{
-        runtime_failure::WireValueError,
         runtime_status::RuntimeStatus,
         workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest},
     };
+    use cma_sandbox_contract::error::AdapterError;
     use cma_sandbox_contract::workspace_removal::{
         WorkspaceRemovalObservation, WorkspaceRemovalOutcome, WorkspaceRemovalRequest,
     };
@@ -132,7 +132,7 @@ fn removal_observation_requires_both_current_writer_and_exact_receipt() {
     unknown["unexpected"] = serde_json::Value::Bool(true);
     assert!(serde_json::from_value::<WorkspaceRemovalRequest>(unknown).is_err());
     assert_eq!(observation.validate_for(&request), Ok(()));
-    let rejected = Err(WireValueError::Rejected(
+    let rejected = Err(AdapterError::Rejected(
         "Workspace removal evidence does not prove the exact current runtime and canonical operation".into(),
     ));
 

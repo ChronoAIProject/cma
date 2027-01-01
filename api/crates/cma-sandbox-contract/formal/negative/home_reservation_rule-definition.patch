@@ -1,0 +1,9 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -42,4 +42,4 @@
+             Ok(HomeReservation::AssignScope) => false,
+-            Ok(HomeReservation::KeepScope) => recorded_native.ensures((), Ok(requested_native)),
+-            Ok(HomeReservation::ConflictingProvider) => recorded_native.ensures((), Ok(!requested_native)),
++            Ok(HomeReservation::KeepScope) => recorded_native.ensures((), Ok(!requested_native)),
++            Ok(HomeReservation::ConflictingProvider) => recorded_native.ensures((), Ok(requested_native)),
+             Err(error) => recorded_native.ensures((), Err(error)),
