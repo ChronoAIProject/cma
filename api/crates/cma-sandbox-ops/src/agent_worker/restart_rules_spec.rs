@@ -25,8 +25,15 @@ pub open spec fn restart_remaining_rule(cutoff_ms: i64, now_ms: i64, result: u64
         && (0 < duration <= i64::MAX as int ==> now_ms as int + result as int == cutoff_ms as int)
 }
 
-pub open spec fn restart_parents_rule(active: bool, operation_in_flight: bool, workspace_ready: bool, worktree_ready: bool, result: bool) -> bool {
-    result == ((active, operation_in_flight, workspace_ready, worktree_ready) == (true, false, true, true))
+pub open spec fn restart_parents_rule(
+    sandbox: SandboxStatus,
+    operation_in_flight: bool,
+    workspace: WorkspaceStatus,
+    worktree: WorktreeStatus,
+    result: bool,
+) -> bool {
+    result == ((sandbox, operation_in_flight, workspace, worktree)
+        == (SandboxStatus::Active, false, WorkspaceStatus::Ready, WorktreeStatus::Ready))
 }
 
 pub open spec fn restart_rollback_target_rule(target: RestartRollbackTarget<'_>, binding: Option<(Option<&str>, Option<u64>)>, worktree_revision: u64, home: Option<&str>, result: bool) -> bool {

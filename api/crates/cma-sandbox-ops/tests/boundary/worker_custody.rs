@@ -226,10 +226,23 @@ fn restart_remaining_rule() {
 
 #[test]
 fn restart_parents_rule() {
-    assert!(restart_parents_ready(true, false, true, true));
-    assert!(!restart_parents_ready(true, true, true, true));
-    assert!(!restart_parents_ready(true, false, false, true));
-    assert!(!restart_parents_ready(true, false, true, false));
+    use layer2_core::sandbox::WorktreeStatus;
+
+    assert!(restart_parents_ready(
+        SandboxStatus::Active, false, WorkspaceStatus::Ready, WorktreeStatus::Ready,
+    ));
+    assert!(!restart_parents_ready(
+        SandboxStatus::Active, true, WorkspaceStatus::Ready, WorktreeStatus::Ready,
+    ));
+    assert!(!restart_parents_ready(
+        SandboxStatus::Active, false, WorkspaceStatus::Preparing, WorktreeStatus::Ready,
+    ));
+    assert!(!restart_parents_ready(
+        SandboxStatus::Active, false, WorkspaceStatus::Ready, WorktreeStatus::Creating,
+    ));
+    assert!(!restart_parents_ready(
+        SandboxStatus::Paused, false, WorkspaceStatus::Ready, WorktreeStatus::Ready,
+    ));
 }
 
 #[test]

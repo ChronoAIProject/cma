@@ -3159,6 +3159,8 @@ items = [
     "agent_worker::restart_rules::restart_admitted_fences",
     "agent_worker::restart_rules::restart_cutoff_ms",
     "agent_worker::restart_rules::restart_parents_ready",
+    "agent_worker::restart_runtime",
+    "agent_worker::restart_runtime::runtime_is_pinned",
     "agent_worker::restart_rules::restart_remaining_ms",
     "agent_worker::restart_rules::restart_rollback_target_matches",
     "agent_worker::restart_rules::restart_stop_fence",

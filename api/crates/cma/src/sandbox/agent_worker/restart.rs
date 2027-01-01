@@ -12,9 +12,9 @@ use cma_operation_runner::fenced_timeout::{
         restart_timeout_reached, ReleasedRestart,
     },
     restart_agent_rules::{
-        restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
+        restart_custody, restart_generation, restart_ready_action,
         restart_timer, RestartCustodyAction, RestartProviderNext,
-        RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
+        RestartReadyAction, RestartReadyWrite, RestartTimer,
     },
 };
 use cma_sandbox_ops::agent_worker::{
@@ -23,14 +23,12 @@ use cma_sandbox_ops::agent_worker::{
     restart_attempt::{select_restart_attempt, RestartAttempt},
     restart_attempt_rules::{restart_dispatch_route, RestartDispatch},
     restart_request::restart_request,
-    restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
+    restart_rules::{restart_cutoff_ms, restart_remaining_ms},
+    restart_runtime::runtime_is_pinned,
 };
 use layer2_core::agent_ownership::TrackedLifecycleLease;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::{
-    store::{AgentRuntimeLineage, SandboxStoreError},
-    Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use layer3_adapter::hosted::{
     with_hosted_attachment_identity, with_numbered_access_tool_request, HostedAttachmentIdentity,
 };
@@ -103,39 +101,7 @@ impl AgentWorker {
         Ok((evidence, channel))
     }
 
-    async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
-        if !restart_parents_ready(
-            context.sandbox.status == SandboxStatus::Active,
-            context.sandbox.in_flight_operation().is_some(),
-            context.workspace.status == WorkspaceStatus::Ready,
-            context.worktree.status == WorktreeStatus::Ready,
-        ) {
-            return false;
-        }
-        let status = match context.runtime_status.as_ref() {
-            Some(status) => status.ready_process_identity().map_err(Into::into),
-            None => self
-                .dependencies
-                .adapter
-                .runtime_status(&context.runtime)
-                .await
-                .and_then(|status| status.ready_process_identity().map_err(Into::into)),
-        };
-        restart_runtime_matches(
-            RestartRuntime {
-                sandbox: pin.sandbox_id.as_str(),
-                generation: pin.generation,
-                home: &pin.home_identity,
-                boot: &pin.boot_id,
-            },
-            status.as_ref().ok().map(|identity| RestartRuntime {
-                sandbox: &identity.sandbox_id,
-                generation: identity.generation,
-                home: &identity.home_identity,
-                boot: &identity.boot_id,
-            }),
-        )
-    }
+
 }
 
 fn current_time_ms() -> Result<i64, SandboxStoreError> {
@@ -225,7 +191,13 @@ impl AgentWorker {
         };
         let (updates, receiver) = tokio::sync::mpsc::channel(256);
         let effect = async {
-            if !self.runtime_is_pinned(&context, source.runtime()).await {
+            if !runtime_is_pinned(
+                &context,
+                source.runtime(),
+                self.dependencies.adapter.runtime_status(&context.runtime),
+            )
+            .await
+            {
                 return Err(AdapterError::Unavailable(
                     "retained Restart receiver is unavailable".into(),
                 ));

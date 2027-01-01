@@ -1,5 +1,6 @@
 --- a/src/agent_worker/restart_rules.rs
 +++ b/src/agent_worker/restart_rules.rs
-@@ -46,1 +46,1 @@
--    active && !operation_in_flight && workspace_ready && worktree_ready
-+    active && workspace_ready && worktree_ready
+@@ -59,3 +59,2 @@
+     matches!(sandbox, SandboxStatus::Active)
+-        && !operation_in_flight
+         && matches!(workspace, WorkspaceStatus::Ready)

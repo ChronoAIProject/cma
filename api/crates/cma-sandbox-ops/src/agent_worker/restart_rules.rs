@@ -1,4 +1,7 @@
-use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    status::{SandboxStatus, WorkspaceStatus, WorktreeStatus},
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -46,14 +49,17 @@ pub fn restart_remaining_ms(cutoff_ms: i64, now_ms: i64) -> u64 {
 }
 
 // Rule — CLAUDE.md §5, Runtime identity and persistent homes. Restart can observe a serving runtime only while all three parents are ready and the Sandbox has no numbered operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_parents_rule(active, operation_in_flight, workspace_ready, worktree_ready, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_parents_rule(sandbox, operation_in_flight, workspace, worktree, result)))]
 pub fn restart_parents_ready(
-    active: bool,
+    sandbox: SandboxStatus,
     operation_in_flight: bool,
-    workspace_ready: bool,
-    worktree_ready: bool,
+    workspace: WorkspaceStatus,
+    worktree: WorktreeStatus,
 ) -> bool {
-    active && !operation_in_flight && workspace_ready && worktree_ready
+    matches!(sandbox, SandboxStatus::Active)
+        && !operation_in_flight
+        && matches!(workspace, WorkspaceStatus::Ready)
+        && matches!(worktree, WorktreeStatus::Ready)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

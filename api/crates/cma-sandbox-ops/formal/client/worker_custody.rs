@@ -1,5 +1,5 @@
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_sandbox_ops::agent_worker::restart_rules::*;
 use cma_sandbox_ops::workspace_worker::authority_rules::*;
 
@@ -118,13 +118,17 @@ pub fn check_restart_remaining_rule(cutoff: i64, now: i64) {
     assert(expired == 0);
 }
 
-pub fn check_restart_parents_rule(in_flight: bool, ready: bool) {
-    let allowed = restart_parents_ready(true, in_flight, ready, true);
-    assert(allowed ==> !in_flight && ready); // checks restart_parents_rule with check_restart_parents_rule in worker_custody::restart_parents_rule
-    let available = restart_parents_ready(true, false, true, true);
+pub fn check_restart_parents_rule(
+    sandbox: SandboxStatus, in_flight: bool, workspace: WorkspaceStatus, worktree: WorktreeStatus,
+) {
+    let allowed = restart_parents_ready(sandbox, in_flight, workspace, worktree);
+    assert(allowed ==> sandbox is Active && !in_flight && workspace is Ready && worktree is Ready); // checks restart_parents_rule with check_restart_parents_rule in worker_custody::restart_parents_rule
+    let available = restart_parents_ready(SandboxStatus::Active, false, WorkspaceStatus::Ready, WorktreeStatus::Ready);
     assert(available);
-    let occupied = restart_parents_ready(true, true, true, true);
+    let occupied = restart_parents_ready(SandboxStatus::Active, true, WorkspaceStatus::Ready, WorktreeStatus::Ready);
     assert(!occupied);
+    let paused = restart_parents_ready(SandboxStatus::Paused, false, WorkspaceStatus::Ready, WorktreeStatus::Ready);
+    assert(!paused);
 }
 
 pub fn check_restart_rollback_target_rule(target: RestartRollbackTarget<'_>, actual: u64) {
