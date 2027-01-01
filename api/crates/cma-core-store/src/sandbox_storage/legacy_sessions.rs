@@ -203,7 +203,7 @@ fn validate(
     Ok(())
 }
 
-// formal: core — Give each refused write its existing public error. | Layer 2 store error | A missing session is NotFound and a changed parent is Conflict. | sandbox_storage::legacy_sessions::rules::legacy_refusal_answer
+// formal: blocked — Hand the two public errors to legacy_refusal_answer, which chooses between them. | Layer 2 store error | A missing session is NotFound and a changed parent is Conflict. | sandbox_storage::legacy_sessions::tests::each_refused_write_keeps_its_public_error
 fn write_refusal(refusal: LegacyWriteRefusal) -> SandboxStoreError {
     legacy_refusal_answer(
         refusal,

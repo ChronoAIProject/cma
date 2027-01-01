@@ -3,6 +3,5 @@
 @@ -351,3 +351,3 @@
      };
 -    (source, replay)
--}
 +    (ReceiptSource::Idle { numbered: None }, replay)
-+}
+ }
