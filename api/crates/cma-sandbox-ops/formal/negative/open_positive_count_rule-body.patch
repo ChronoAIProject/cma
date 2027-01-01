@@ -1,0 +1,7 @@
+--- a/src/agent_worker/open_concurrency_rules.rs
++++ b/src/agent_worker/open_concurrency_rules.rs
+@@ -31,3 +31,3 @@
+ pub fn open_positive_count(count: usize) -> bool {
+-    count > 0
++    count > 1
+ }

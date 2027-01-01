@@ -1,0 +1,7 @@
+--- a/src/agent_worker/open_concurrency_rules_spec.rs
++++ b/src/agent_worker/open_concurrency_rules_spec.rs
+@@ -10,3 +10,3 @@
+     &&& result.0 as int == if sessions > session_reserve { sessions as int - session_reserve as int } else { 0 }
+-    &&& result.1 as int == if requests > request_reserve { requests as int - request_reserve as int } else { 0 }
++    &&& result.1 <= requests
+ }

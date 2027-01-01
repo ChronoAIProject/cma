@@ -1,0 +1,7 @@
+--- a/src/agent_worker/open_concurrency_rules.rs
++++ b/src/agent_worker/open_concurrency_rules.rs
+@@ -21,3 +21,3 @@
+         if request_reserve < requests {
+-            requests - request_reserve
++            requests
+         } else {

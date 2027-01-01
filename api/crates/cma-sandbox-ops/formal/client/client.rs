@@ -1040,6 +1040,8 @@ mod unpublished_recovery;
 
 #[path = "agent_context_client.rs"]
 mod agent_context_client;
+#[path = "open_concurrency_client.rs"]
+mod open_concurrency_client;
 #[path = "startup_discovery_client.rs"]
 mod startup_discovery_client;
 #[path = "retained_control.rs"]

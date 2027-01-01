@@ -42,7 +42,7 @@ pub(super) use connection_recovery_progress::same_recovery_observation;
 mod inspection_park;
 use cma_sandbox_ops::agent_worker::ledger_telemetry;
 mod live_skills;
-mod open_concurrency;
+use cma_sandbox_ops::agent_worker::open_concurrency;
 #[cfg(test)]
 mod prepared_open_ready;
 #[cfg(test)]

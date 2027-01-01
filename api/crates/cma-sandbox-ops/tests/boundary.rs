@@ -2716,6 +2716,8 @@ mod retained_connection;
 
 #[path = "boundary/agent_context.rs"]
 mod agent_context;
+#[path = "boundary/open_concurrency.rs"]
+mod open_concurrency;
 #[path = "boundary/startup_discovery.rs"]
 mod startup_discovery;
 #[path = "boundary/workspace_observations.rs"]

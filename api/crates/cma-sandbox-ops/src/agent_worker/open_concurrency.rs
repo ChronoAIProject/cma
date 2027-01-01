@@ -6,18 +6,21 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use layer2_core::SandboxId;
+use cma_kit_http::concurrency::Limits;
+use layer2_core::{platform::ConcurrencySettings, SandboxId};
 use layer3_adapter::agent_sandbox::RuntimeCapacityConfig;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::open_concurrency_rules::{open_capacity_budget, open_positive_count};
+
 /// Maximum concurrent `open_agent_complete` executions targeting the same
 /// sandbox so concurrent agent creates do not stampede a single sandbox pod.
-pub(super) const MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX: usize = 2;
+const MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX: usize = 2;
 
-pub(super) struct OpenConcurrencyGate {
+pub struct OpenConcurrencyGate {
     pod: Arc<Semaphore>,
-    pod_limit: usize,
-    settings: Option<crate::concurrency::Limits>,
+    pod_limit: u16,
+    settings: Option<Limits<ConcurrencySettings>>,
     per_sandbox_limit: usize,
     sandboxes: Mutex<HashMap<SandboxId, Weak<Semaphore>>>,
 }
@@ -27,36 +30,42 @@ pub(super) struct OpenConcurrencyGate {
 ///
 /// Field declaration order guarantees the pod permit is released before the
 /// per-sandbox permit on drop.
-pub(super) struct OpenConcurrencyPermits {
+pub struct OpenConcurrencyPermits {
     _pod: OwnedSemaphorePermit,
     _sandbox: OwnedSemaphorePermit,
 }
 
 impl OpenConcurrencyGate {
-    pub(super) fn new(capacity: RuntimeCapacityConfig) -> Self {
-        let sessions = capacity.native_http_session_limit.saturating_sub(
+    // formal: blocked — Observe Adapter reservations and construct the semaphore pair under the original platform cap. | Adapter RuntimeCapacityConfig and Semaphore | open_capacity_budget and layer2_core::platform::agent_open_limit | open_concurrency::sandbox_wait_does_not_consume_shared_open_capacity
+    pub fn new(capacity: RuntimeCapacityConfig) -> Self {
+        let (sessions, requests) = open_capacity_budget(
+            capacity.native_http_session_limit,
             RuntimeCapacityConfig::effective_session_reserve(capacity.native_http_session_reserve),
+            capacity.request_limit,
+            capacity.unpooled_request_reserve(),
         );
-        let requests = capacity
-            .request_limit
-            .saturating_sub(capacity.unpooled_request_reserve());
         let limit = layer2_core::platform::agent_open_limit(sessions, requests);
-        Self::with_limits(usize::from(limit), MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX)
+        Self::with_limits(limit, MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX)
     }
 
-    pub(super) fn with_settings(mut self, settings: Option<crate::concurrency::Limits>) -> Self {
+    // formal: no decision — Keep the provided watch receiver for the shared permit.
+    pub fn with_settings(mut self, settings: Option<Limits<ConcurrencySettings>>) -> Self {
         self.settings = settings;
         self
     }
 
-    pub(super) fn with_limits(pod_limit: usize, per_sandbox_limit: usize) -> Self {
-        assert!(pod_limit > 0, "pod open concurrency limit must be positive");
+    // formal: blocked — Construct two positive Tokio semaphore limits and an empty weak registry. | Semaphore and Mutex | open_positive_count | open_concurrency::sandbox_wait_does_not_consume_shared_open_capacity
+    fn with_limits(pod_limit: u16, per_sandbox_limit: usize) -> Self {
         assert!(
-            per_sandbox_limit > 0,
+            open_positive_count(usize::from(pod_limit)),
+            "pod open concurrency limit must be positive"
+        );
+        assert!(
+            open_positive_count(per_sandbox_limit),
             "per-sandbox open concurrency limit must be positive"
         );
         Self {
-            pod: Arc::new(Semaphore::new(pod_limit)),
+            pod: Arc::new(Semaphore::new(usize::from(pod_limit))),
             pod_limit,
             settings: None,
             per_sandbox_limit,
@@ -70,30 +79,34 @@ impl OpenConcurrencyGate {
     /// tasks queued behind one busy sandbox never hold pod permits away from
     /// other sandboxes, and dropping a cancelled future releases any already
     /// acquired per-sandbox permit immediately.
-    pub(super) async fn acquire(&self, sandbox_id: &SandboxId) -> OpenConcurrencyPermits {
+    // formal: blocked — Hold the per-Sandbox permit before requesting the dynamic shared permit. | Tokio Semaphore and Kit HTTP concurrency driver | cma_kit_http::rules::effective_limit and cma_kit_http::rules::permits_required | open_concurrency::sandbox_wait_does_not_consume_shared_open_capacity
+    pub async fn acquire(&self, sandbox_id: &SandboxId) -> OpenConcurrencyPermits {
         let sandbox = self.sandbox_semaphore(sandbox_id);
         let sandbox_permit = sandbox
             .acquire_owned()
             .await
             .expect("per-sandbox open concurrency semaphore never closes");
-        let pod_permit =
-            crate::concurrency::acquire(&self.pod, self.pod_limit, self.settings.clone(), |s| {
-                s.agent_open_concurrency
-            })
-            .await
-            .expect("per-pod open concurrency semaphore never closes");
+        let pod_permit = cma_kit_http::concurrency::acquire(
+            &self.pod,
+            u32::from(self.pod_limit),
+            self.settings.clone(),
+            |settings| settings.agent_open_concurrency,
+        )
+        .await
+        .expect("per-pod open concurrency semaphore never closes");
         OpenConcurrencyPermits {
             _pod: pod_permit,
             _sandbox: sandbox_permit,
         }
     }
 
+    // formal: blocked — Prune expired weak entries and reuse the live semaphore for the original Sandbox ID. | Mutex, weak ownership and HashMap entry | open_positive_count | open_concurrency::sandbox_wait_does_not_consume_shared_open_capacity
     fn sandbox_semaphore(&self, sandbox_id: &SandboxId) -> Arc<Semaphore> {
         let mut sandboxes = self
             .sandboxes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        sandboxes.retain(|_, weak| weak.strong_count() > 0);
+        sandboxes.retain(|_, weak| open_positive_count(weak.strong_count()));
         if let Some(existing) = sandboxes.get(sandbox_id).and_then(Weak::upgrade) {
             return existing;
         }
