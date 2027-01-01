@@ -35,14 +35,6 @@ impl CodexAdapter {
         Self::new(Arc::new(backend), spec)
     }
 
-    /// Build the adapter and retain an inspectable hosted test double.
-    // formal: no decision — Forward the original values through Codex in memory.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn in_memory(spec: CodexSandboxSpec) -> (Self, InMemoryHostedBackend) {
-        let backend = InMemoryHostedBackend::default();
-        (Self::with_backend(backend.clone(), spec), backend)
-    }
-
     // formal: no decision — Forward the original values through Codex hosted.
     pub fn hosted(&self) -> &HostedAdapter {
         &self.hosted

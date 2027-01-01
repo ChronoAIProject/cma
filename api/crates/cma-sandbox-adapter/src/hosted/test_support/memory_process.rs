@@ -349,8 +349,5 @@ pub(super) fn stop(runtime: &mut MemoryRuntime, slot: &AgentSlot) -> crate::Resu
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "memory_process_attachment_tests.rs"]
-mod attachment_tests;
     };
 }

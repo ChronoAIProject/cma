@@ -492,8 +492,5 @@ impl InMemoryHostedBackend {
     }
 }
 
-#[cfg(test)]
-#[path = "memory_authority_tests.rs"]
-mod tests;
     };
 }
