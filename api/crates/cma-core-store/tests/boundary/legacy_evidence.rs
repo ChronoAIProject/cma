@@ -112,7 +112,7 @@ fn an_entry_at_the_dispatch_or_turn_must_be_its_own() {
         ..message
     };
     let entry = |seq, appended_at: &str, kind| AgentLogEntry {
-        agent_id: AgentId::from("agent"),
+        agent_id: AgentId("agent".into()),
         seq,
         appended_at: appended_at.to_owned(),
         kind,
@@ -187,7 +187,7 @@ fn every_delivery_keeps_its_name() {
         (AgentOperationDelivery::RuntimeLost, DeliveryState::Other),
     ] {
         let entry = AgentLogEntry {
-            agent_id: AgentId::from("agent"),
+            agent_id: AgentId("agent".into()),
             seq: 7,
             appended_at: "2026-09-05T00:31:00Z".to_owned(),
             kind: AgentLogKind::OperationDeliveryChanged {
