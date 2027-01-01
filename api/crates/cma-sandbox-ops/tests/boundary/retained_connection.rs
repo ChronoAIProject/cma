@@ -812,3 +812,26 @@ async fn held_retirement_keeps_park_and_command_order() {
         assert_eq!(order.into_inner(), events);
     }
 }
+#[test]
+fn connection_slice_rewinds_after_two_stalls() {
+    use cma_sandbox_ops::agent_worker::connection_sweep_rules::{
+        start_connection_slice, StalledAdmissions,
+    };
+
+    let initial = start_connection_slice(Some("original"), StalledAdmissions::Initial);
+    assert_eq!(initial.cursor, Some("original"));
+    assert_eq!(initial.stalls, StalledAdmissions::One);
+    assert!(!initial.rewound);
+    let second = start_connection_slice(initial.cursor, initial.stalls);
+    assert_eq!(second.cursor, Some("original"));
+    assert_eq!(second.stalls, StalledAdmissions::Two);
+    assert!(!second.rewound);
+    let rewound = start_connection_slice(second.cursor, second.stalls);
+    assert_eq!(rewound.cursor, None);
+    assert_eq!(rewound.stalls, StalledAdmissions::Initial);
+    assert!(rewound.rewound);
+    let stalled_without_cursor = start_connection_slice::<&str>(None, StalledAdmissions::One);
+    assert_eq!(stalled_without_cursor.cursor, None);
+    assert_eq!(stalled_without_cursor.stalls, StalledAdmissions::One);
+    assert!(!stalled_without_cursor.rewound);
+}

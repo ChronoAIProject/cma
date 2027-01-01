@@ -19,7 +19,10 @@ use layer2_core::AgentId;
 
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
-use cma_sandbox_ops::agent_worker::reconcile::{maintenance, visits};
+use cma_sandbox_ops::agent_worker::{
+    connection_sweep_rules::{start_connection_slice, StalledAdmissions},
+    reconcile::{maintenance, visits},
+};
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
@@ -27,7 +30,6 @@ const SLICE_PAGE_SIZE: u16 = 32;
 // Check between candidates. The background deadline still bounds a single slow
 // operation and its cancellation must leave the cursor at the preceding Agent.
 const SLICE_BUDGET: Duration = Duration::from_secs(1);
-const MAX_STALLED_ADMISSIONS: u8 = 2;
 
 /// Per Scheduler progress. Durable reads and ownership are revalidated on each
 /// admission. Restarting with no cursor safely begins at the first Agent.
@@ -39,7 +41,7 @@ pub(crate) struct ConnectionSweep {
     started: Option<Instant>,
     pages: u64,
     candidates: u64,
-    stalled_admissions: u8,
+    stalled_admissions: StalledAdmissions,
     rewinds: u64,
     counts: ReconcileCounts,
 }
@@ -64,16 +66,13 @@ impl ConnectionSweep {
         }
     }
 
+    // formal: core — Rewind only the cursor and stall counter selected by the rule. The diagnostic count records each selected rewind. | cma_sandbox_ops::agent_worker::connection_sweep_rules::start_connection_slice
     fn start_slice(&mut self) {
-        if self.stalled_admissions == MAX_STALLED_ADMISSIONS {
-            // Revisit earlier IDs without skipping the interrupted Agent or
-            // starting a new sweep with a fresh migration allowance.
-            self.cursor = None;
-            self.stalled_admissions = 0;
+        let start = start_connection_slice(self.cursor.take(), self.stalled_admissions);
+        self.cursor = start.cursor;
+        self.stalled_admissions = start.stalls;
+        if start.rewound {
             self.rewinds += 1;
-        }
-        if self.cursor.is_some() {
-            self.stalled_admissions += 1;
         }
     }
 
@@ -94,7 +93,7 @@ impl ConnectionSweep {
         self.resume_in_order = promoted;
         if resumable && !promoted {
             self.cursor = Some(agent_id.to_string());
-            self.stalled_admissions = 0;
+            self.stalled_admissions = StalledAdmissions::Initial;
         }
         Ok(())
     }

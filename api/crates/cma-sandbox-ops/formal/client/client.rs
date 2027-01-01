@@ -1711,3 +1711,5 @@ mod prepared_recording_client;
 mod retained_parent_client;
 
 mod retained_retry_outcome_client;
+
+mod connection_sweep_client;
