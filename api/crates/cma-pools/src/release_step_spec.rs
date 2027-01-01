@@ -28,6 +28,18 @@ pub open spec fn lane_candidate_readiness_rule(
         && observed.observed && !observed.deleting && observed.ready_replicas >= target_replicas))
 }
 
+pub open spec fn expired_lane_release_rule(
+    expired: Option<(u64, &str)>, release_seq: u64, image: &str, suppressed: bool,
+) -> bool {
+    suppressed <==> (expired matches Some((seq, prior)) && release_seq == seq && prior@ == image@)
+}
+
+pub open spec fn lane_default_retarget_rule(
+    target: &WarmPoolTarget, replicas: u32, retarget: bool,
+) -> bool {
+    retarget <==> (target.status is Active && replicas != target.target_replicas)
+}
+
 pub open spec fn lane_step_label_rule(step: &LaneStep, label: &str) -> bool {
     &&& ((step is Current) <==> label@ == "current"@)
     &&& ((step is Unconfigured) <==> label@ == "unconfigured"@)

@@ -827,6 +827,46 @@ fn lane_candidate_readiness_keeps_exact_observed_count() {
 }
 
 #[test]
+fn lane_retention_respects_exact_release_and_active_size() {
+    use cma_pools::release_step::{expired_lane_release_suppressed, lane_default_needs_retarget};
+    use cma_pools::warm_pool::{WarmPoolMode, WarmPoolStatus, WarmPoolTarget};
+
+    assert!(!expired_lane_release_suppressed(None, 7, "image"));
+    assert!(expired_lane_release_suppressed(Some((7, "image")), 7, "image"));
+    assert!(!expired_lane_release_suppressed(Some((7, "image")), 8, "image"));
+    assert!(!expired_lane_release_suppressed(Some((7, "image")), 7, "other"));
+
+    let mut target = WarmPoolTarget {
+        pool_id: "pool".into(),
+        shard_id: 0,
+        lane_machine: false,
+        mode: WarmPoolMode::LaneDefault,
+        status: WarmPoolStatus::Active,
+        isolation_profile_sha256: "0".repeat(64),
+        target_replicas: 2,
+        operator_replicas: None,
+        active_claims: 0,
+        release_seq: 7,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 0,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    assert!(!lane_default_needs_retarget(&target, 2));
+    assert!(lane_default_needs_retarget(&target, 0));
+    assert!(lane_default_needs_retarget(&target, 3));
+    for status in [
+        WarmPoolStatus::Preparing,
+        WarmPoolStatus::Draining,
+        WarmPoolStatus::Removing,
+        WarmPoolStatus::Retired,
+    ] {
+        target.status = status;
+        assert!(!lane_default_needs_retarget(&target, 0));
+    }
+}
+
+#[test]
 fn release_step_labels_and_deadlines_are_stable() {
     assert_eq!(LaneStep::Current.label(), "current");
     assert_eq!(LaneStep::Lost.label(), "lost");

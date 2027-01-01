@@ -278,9 +278,15 @@ release_step::LaneStep::label	release_step.rs	#[cfg_attr(verus_keep_ghost, verus
 release_step::active_candidate_deadline_ms	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lane_candidate_deadline_rule(current_deadline_ms, step, now_ms, result),
 ))]"	proved	Contract: lane_candidate_deadline_rule	lane_candidate_deadline_rule	check_lane_candidate_deadline	lane_candidate_deadline_rule	proof	cma-pools	release_step_labels_and_deadlines_are_stable	deciding
+release_step::expired_lane_release_suppressed	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures expired_lane_release_rule(expired, release_seq, image, result),
+))]"	proved	Contract: expired_lane_release_rule	expired_lane_release_rule	check_expired_lane_release	expired-lane-release	proof	cma-pools	lane_retention_respects_exact_release_and_active_size	deciding
 release_step::lane_candidate_readiness	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lane_candidate_readiness_rule(observation, target_replicas, result),
 ))]"	proved	Contract: lane_candidate_readiness_rule	lane_candidate_readiness_rule	check_lane_candidate_readiness	lane-candidate-readiness	proof	cma-pools	lane_candidate_readiness_keeps_exact_observed_count	deciding
+release_step::lane_default_needs_retarget	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_default_retarget_rule(target, replicas, result),
+))]"	proved	Contract: lane_default_retarget_rule	lane_default_retarget_rule	check_lane_default_retarget	lane-default-needs-retarget	proof	cma-pools	lane_retention_respects_exact_release_and_active_size	deciding
 release_step::lane_generation_step	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lane_generation_rule(current, lane, image, generation, result),
 ))]"	proved	Contract: lane_generation_rule	lane_generation_rule	check_lane_generation	lane-generation-step	proof	cma-pools	lane_candidate_generation_keeps_abort_and_collision_order	deciding

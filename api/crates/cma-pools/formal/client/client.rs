@@ -68,8 +68,8 @@ use cma_pools::reconcile_pool_policy::{
 };
 use cma_pools::reconcile_pool_policy::PoolObservation;
 use cma_pools::release_step::{
-    active_candidate_deadline_ms, lane_candidate_readiness, lane_generation_step,
-    next_sleep_ms, LaneStep,
+    active_candidate_deadline_ms, expired_lane_release_suppressed, lane_candidate_readiness,
+    lane_default_needs_retarget, lane_generation_step, next_sleep_ms, LaneStep,
 };
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
@@ -746,6 +746,28 @@ pub fn check_lane_candidate_readiness(observation: PoolObservation, goal: u32)
     let exact = lane_candidate_readiness(Some(observation), observation.ready_replicas);
     let observed = lane_candidate_readiness(Some(observation), goal);
     assert(absent == (0, false) && exact == (observation.ready_replicas, true) && observed.0 == observation.ready_replicas && (observed.1 <==> observation.ready_replicas >= goal)); // checks lane_candidate_readiness_rule as lane-candidate-readiness with check_lane_candidate_readiness in lane_candidate_readiness_keeps_exact_observed_count
+}
+
+pub fn check_expired_lane_release(image: &str, other: &str, sequence: u64)
+    requires image@ != other@,
+{
+    let absent = expired_lane_release_suppressed(None, 7, image);
+    let same = expired_lane_release_suppressed(Some((7, image)), 7, image);
+    let changed_image = expired_lane_release_suppressed(Some((7, image)), 7, other);
+    let changed_seq = expired_lane_release_suppressed(Some((7, image)), 8, image);
+    let observed = expired_lane_release_suppressed(Some((7, image)), sequence, image);
+    assert(!absent && same && !changed_image && !changed_seq && (observed <==> sequence == 7)); // checks expired_lane_release_rule as expired-lane-release with check_expired_lane_release in lane_retention_respects_exact_release_and_active_size
+}
+
+pub fn check_lane_default_retarget(active: &WarmPoolTarget, preparing: &WarmPoolTarget, replicas: u32)
+    requires active.status is Active, active.target_replicas == 2,
+        preparing.status is Preparing, preparing.target_replicas == 2,
+{
+    let same = lane_default_needs_retarget(active, 2);
+    let zero = lane_default_needs_retarget(active, 0);
+    let held = lane_default_needs_retarget(preparing, 0);
+    let requested = lane_default_needs_retarget(active, replicas);
+    assert(!same && zero && !held && (requested <==> replicas != 2)); // checks lane_default_retarget_rule as lane-default-needs-retarget with check_lane_default_retarget in lane_retention_respects_exact_release_and_active_size
 }
 
 pub fn check_lane_step_label() {

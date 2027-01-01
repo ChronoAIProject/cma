@@ -178,6 +178,8 @@ items = [
     "release_step::LaneGenerationStep::Exhausted",
     "release_step::lane_generation_step",
     "release_step::lane_candidate_readiness",
+    "release_step::expired_lane_release_suppressed",
+    "release_step::lane_default_needs_retarget",
     "release_step::LaneStep",
     "release_step::LaneStep::Current",
     "release_step::LaneStep::Unconfigured",

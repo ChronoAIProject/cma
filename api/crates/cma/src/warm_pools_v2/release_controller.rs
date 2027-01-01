@@ -26,8 +26,9 @@ use super::ArmedWake;
 #[cfg(test)]
 pub(crate) use cma_pools::release_step::LANE_SAFETY_TICK;
 use cma_pools::release_step::{
-    active_candidate_deadline_ms, lane_candidate_readiness, lane_generation_step,
-    next_sleep_duration, LaneGenerationStep, MAX_RELEASE_GENERATIONS,
+    active_candidate_deadline_ms, expired_lane_release_suppressed, lane_candidate_readiness,
+    lane_default_needs_retarget, lane_generation_step, next_sleep_duration, LaneGenerationStep,
+    MAX_RELEASE_GENERATIONS,
 };
 pub(crate) use cma_pools::release_step::{AbortReason, LaneStep};
 
@@ -67,11 +68,11 @@ impl LaneReleaseController {
     }
 
     fn is_expired_suppressed(&self, lane: WarmPoolLane, release_seq: u64, image: &str) -> bool {
-        self.expired_suppression
+        let suppressed = self.expired_suppression
             .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .get(&lane)
-            .is_some_and(|(seq, img)| *seq == release_seq && img == image)
+            .unwrap_or_else(|err| err.into_inner());
+        let expired = suppressed.get(&lane).map(|(seq, img)| (*seq, img.as_str()));
+        expired_lane_release_suppressed(expired, release_seq, image)
     }
 
     fn clear_expired_suppression(&self, lane: WarmPoolLane) {
@@ -332,7 +333,7 @@ impl LaneReleaseController {
         let Some(record) = record else {
             return Ok(LaneStep::Current);
         };
-        if record.target.target_replicas == replicas || !record.target.status.accepts_claims() {
+        if !lane_default_needs_retarget(&record.target, replicas) {
             return Ok(LaneStep::Current);
         }
         let retargeted = self

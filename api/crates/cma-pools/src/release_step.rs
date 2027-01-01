@@ -85,6 +85,29 @@ pub fn lane_candidate_readiness(
     }
 }
 
+/// Keep the originally expired release suppressed while the same image and sequence are desired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures expired_lane_release_rule(expired, release_seq, image, result),
+))]
+pub fn expired_lane_release_suppressed(
+    expired: Option<(u64, &str)>,
+    release_seq: u64,
+    image: &str,
+) -> bool {
+    match expired {
+        Some((sequence, expired_image)) => sequence == release_seq && expired_image == image,
+        None => false,
+    }
+}
+
+/// Resize only a serving target whose recorded replica count differs from the resolved goal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_default_retarget_rule(target, replicas, result),
+))]
+pub fn lane_default_needs_retarget(target: &WarmPoolTarget, replicas: u32) -> bool {
+    target.target_replicas != replicas && target.status.accepts_claims()
+}
+
 /// Why a staged candidate was withdrawn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
