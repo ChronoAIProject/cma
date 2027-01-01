@@ -19,8 +19,8 @@ pub struct PrefetchedHead {
     pub segments_empty: bool,
 }
 
-// formal: core — Admit only the Head that matches the captured Agent within the tail budget. | MongoDB driver, session and BSON | Check the audit before the Head, then the seals, the creation row and the source keys in this order. Each of these checks names its own rule. | agent_log_segments::reads::metadata::head::head_decision
 #[allow(clippy::too_many_arguments)]
+// formal: core — Admit only the Head that matches the captured Agent within the tail budget. | MongoDB driver, session and BSON | Check the audit before the Head, then the seals, the creation row and the source keys in this order. Each of these checks names its own rule. | agent_log_segments::reads::metadata::head::head_decision
 pub async fn read_head_inner<P: ReadPort>(
     db: &Database,
     index_cache: Option<&AtomicBool>,

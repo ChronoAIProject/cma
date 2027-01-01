@@ -46,8 +46,8 @@ pub struct PrefetchedTail {
     pub source_keys_proved: bool,
 }
 
-// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | Supply the original handles and prefetched rows to the certified page plan. | agent_log_segments::reads::range::segment_page
 #[allow(clippy::too_many_arguments)]
+// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | Supply the original handles and prefetched rows to the certified page plan. | agent_log_segments::reads::range::segment_page
 pub async fn visit_range_from<P: ReadPort, F>(
     db: &Database,
     index_cache: Option<&AtomicBool>,
@@ -183,8 +183,8 @@ pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -
     scan::check_original_leaf(head, head.last_seq, raw, leaves, head.active_start_seq)
 }
 
-// formal: blocked — Name one stored event for the source-row rules. | Layer 2 event type | Decided by source::check_source_row and source::turn_witness from this view. | agent_log_segment_source::a_source_row_names_only_the_creation_and_the_start_of_a_turn
 #[doc(hidden)]
+// formal: blocked — Name one stored event for the source-row rules. | Layer 2 event type | Decided by source::check_source_row and source::turn_witness from this view. | agent_log_segment_source::a_source_row_names_only_the_creation_and_the_start_of_a_turn
 pub fn source_event(kind: &AgentLogKind) -> source::SourceEvent {
     match kind {
         AgentLogKind::Created { .. } => source::SourceEvent::Created,
@@ -195,8 +195,8 @@ pub fn source_event(kind: &AgentLogKind) -> source::SourceEvent {
     }
 }
 
-// formal: blocked — Read the Workspace and Worktree of the creation event and of no other event. | Layer 2 event type | Decided by prepared_tail_row and creation_matches from this view. | agent_log_segment_source::only_the_creation_names_its_workspace_and_worktree
 #[doc(hidden)]
+// formal: blocked — Read the Workspace and Worktree of the creation event and of no other event. | Layer 2 event type | Decided by prepared_tail_row and creation_matches from this view. | agent_log_segment_source::only_the_creation_names_its_workspace_and_worktree
 pub fn creation_location(kind: &AgentLogKind) -> Option<(&str, &str)> {
     match kind {
         AgentLogKind::Created {

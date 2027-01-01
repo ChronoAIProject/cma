@@ -294,15 +294,15 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     }
 }
 
-// formal: no decision — Record the checkpoint branch and return the fixed corrupt-index error.
 #[track_caller]
+// formal: no decision — Record the checkpoint branch and return the fixed corrupt-index error.
 fn checkpoint_error() -> SandboxStoreError {
     Branch::Checkpoint.record();
     corrupt()
 }
 
-// formal: no decision — Record the index branch and return the fixed corrupt-index error.
 #[track_caller]
+// formal: no decision — Record the index branch and return the fixed corrupt-index error.
 fn corrupt() -> SandboxStoreError {
     Branch::Index.record();
     SandboxStoreError::Corrupt("indexed Agent output evidence is inconsistent".into())
