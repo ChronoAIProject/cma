@@ -282,3 +282,67 @@ pub(super) fn workspace() -> layer2_core::sandbox::Workspace {
         revision: 2,
     }
 }
+
+#[test]
+fn the_victim_lists_are_sorted_and_complete() {
+    use cma_core_store::workspace_removal_children::RemovalChildren;
+    use layer2_core::{
+        sandbox::{Agent, Worktree, WorktreeStatus},
+        AgentId, WorktreeId,
+    };
+    use mongodb::bson::doc;
+
+    let workspace = workspace();
+    let children = |agents: &[&str], worktrees: &[&str]| RemovalChildren {
+        agents: (agents.iter())
+            .map(|id| Agent {
+                id: AgentId((*id).into()),
+                ..super::retained_decisions::agent()
+            })
+            .collect(),
+        worktrees: (worktrees.iter())
+            .map(|id| {
+                let worktree = Worktree {
+                    id: WorktreeId((*id).into()),
+                    workspace_id: workspace.id.clone(),
+                    sandbox_id: workspace.sandbox_id.clone(),
+                    owner: workspace.owner.clone(),
+                    name: (*id).into(),
+                    path: format!("/home/cma/project/.worktrees/{id}"),
+                    branch: format!("cma/{id}"),
+                    base_commit: "base".into(),
+                    status: WorktreeStatus::Ready,
+                    agent_id: None,
+                    revision: 1,
+                };
+                (worktree.id.clone(), worktree)
+            })
+            .collect(),
+    };
+    let victims = children(&["agt_3", "agt_1", "agt_2"], &["wkt_2", "wkt_1"]);
+    let stored = doc! {
+        "agents": ["agt_1", "agt_2", "agt_3"],
+        "worktrees": ["wkt_1", "wkt_2"],
+    };
+    assert_eq!(victims.identities(), stored);
+    assert!(victims.matches_admitted(Some(&stored)));
+    assert_eq!(
+        children(&[], &[]).identities(),
+        doc! {"agents": [], "worktrees": []}
+    );
+
+    // The order in which the rows were read does not matter.
+    let reordered = children(&["agt_2", "agt_3", "agt_1"], &["wkt_1", "wkt_2"]);
+    assert!(victims.matches_children(&reordered));
+    for other in [
+        children(&["agt_1", "agt_2"], &["wkt_1", "wkt_2"]),
+        children(&["agt_1", "agt_2", "agt_3", "agt_4"], &["wkt_1", "wkt_2"]),
+        children(&["agt_1", "agt_2", "agt_4"], &["wkt_1", "wkt_2"]),
+        children(&["agt_1", "agt_2", "agt_3"], &["wkt_1"]),
+        children(&["agt_1", "agt_2", "agt_3"], &["wkt_1", "wkt_3"]),
+        children(&["agt_1", "agt_2", "agt_3"], &["wkt_1", "wkt_2", "wkt_3"]),
+    ] {
+        assert!(!victims.matches_children(&other), "{}", other.identities());
+        assert!(!other.matches_children(&victims), "{}", other.identities());
+    }
+}

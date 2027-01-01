@@ -315,3 +315,96 @@ async fn an_unasked_server_is_described() {
         "inspect Mongo transaction topology: "
     );
 }
+
+const ROW_SCHEMA: cma_core_store::sandbox_storage::sandbox_records::SandboxRowSchema = {
+    use cma_core_store::work_schema::envelope;
+    cma_core_store::sandbox_storage::sandbox_records::SandboxRowSchema {
+        version: envelope::sandbox_version,
+        read: envelope::read,
+        take: envelope::take_record,
+        hydrate: |sandbox, row| {
+            envelope::hydrate_sandbox_operation(
+                sandbox,
+                row,
+                |_| panic!("an ordinary lease has no numbered operation"),
+                |_, _| None,
+            )
+        },
+        add_generation: envelope::add_runtime_generation,
+        generation_matches: envelope::runtime_generation_matches,
+        quarantined: |_| false,
+        detached_home: |_, _| Ok(()),
+    }
+};
+
+fn provisioning_sandbox() -> layer2_core::sandbox::Sandbox {
+    let mut sandbox = super::legacy_receipts::sandbox("sbx_columns");
+    sandbox.status = layer2_core::sandbox::SandboxStatus::Provisioning;
+    sandbox.retired_at = None;
+    sandbox.credential.delivered = false;
+    sandbox.credential.key_generation = 0;
+    sandbox
+}
+
+#[test]
+fn sandbox_row_indexes_the_exact_ordinary_work_lease() {
+    use cma_core_store::sandbox_storage::sandbox_records::{read_sandbox, sandbox_document};
+
+    let mut sandbox = provisioning_sandbox();
+    let idle = sandbox_document(&sandbox, 9, ROW_SCHEMA).unwrap();
+    assert_eq!(idle.get_bool("work_pending").unwrap(), false);
+    assert_eq!(idle.get("work_lease_expires_at"), Some(&Bson::Null));
+    assert_eq!(read_sandbox(&idle, ROW_SCHEMA).unwrap(), sandbox);
+
+    for expiry in ["2026-01-01T00:01:00Z", "2026-01-01T00:02:00Z"] {
+        sandbox.work.lease = None;
+        sandbox
+            .work
+            .claim("member".into(), "2026-01-01T00:00:00Z", expiry.into())
+            .unwrap();
+        let claimed = sandbox_document(&sandbox, 9, ROW_SCHEMA).unwrap();
+        assert_eq!(claimed.get_bool("work_pending").unwrap(), true);
+        assert_eq!(claimed.get_str("work_lease_expires_at").unwrap(), expiry);
+        assert_eq!(
+            claimed.get_str("work_ready_at").unwrap(),
+            "2026-01-01T00:00:00Z"
+        );
+        assert_eq!(read_sandbox(&claimed, ROW_SCHEMA).unwrap(), sandbox);
+    }
+}
+
+#[test]
+fn sandbox_text_columns_distinguish_missing_null_text_and_other() {
+    use cma_core_store::sandbox_storage::sandbox_records::{read_sandbox, sandbox_document};
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let sandbox = provisioning_sandbox();
+    let row = sandbox_document(&sandbox, 0, ROW_SCHEMA).unwrap();
+    // Only the historical origin operation may be absent instead of null.
+    let mut historical = row.clone();
+    historical.remove("origin_operation_id");
+    assert_eq!(read_sandbox(&historical, ROW_SCHEMA).unwrap(), sandbox);
+    for value in [Bson::Null, Bson::String("operation".into()), Bson::Int64(0)] {
+        let mut changed = row.clone();
+        changed.insert("origin_operation_id", value.clone());
+        assert_eq!(
+            read_sandbox(&changed, ROW_SCHEMA).is_ok(),
+            value == Bson::Null
+        );
+    }
+    for value in [
+        None,
+        Some(Bson::String(String::new())),
+        Some(Bson::Boolean(false)),
+    ] {
+        let mut changed = row.clone();
+        changed.remove("work_lease_expires_at");
+        if let Some(value) = value {
+            changed.insert("work_lease_expires_at", value);
+        }
+        assert!(matches!(
+            read_sandbox(&changed, ROW_SCHEMA),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}

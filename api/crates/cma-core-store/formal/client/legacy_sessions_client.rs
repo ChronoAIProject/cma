@@ -58,6 +58,12 @@ verus! {
         assert(candidate == (count == 3) && old && !extra); // checks legacy_field_count_rule with legacy_sessions_client::linked_legacy_field_count in legacy_sessions::legacy_session_targets_require_the_bounded_identity
     }
 
+    pub fn linked_legacy_refusal_answer(missing: u64, changed: u64) {
+        let absent = legacy_refusal_answer(LegacyWriteRefusal::MissingSession, LegacyRefusalAnswers { not_found: missing, conflict: changed });
+        let moved = legacy_refusal_answer(LegacyWriteRefusal::ParentConflict, LegacyRefusalAnswers { not_found: missing, conflict: changed });
+        assert(absent == missing && moved == changed); // checks legacy_refusal_answer_rule with legacy_sessions_client::linked_legacy_refusal_answer in legacy_sessions::each_refusal_selects_its_own_answer
+    }
+
     /// The same target and time have one answer.
     proof fn a_timed_target_has_one_answer<T, F: FnOnce() -> Option<T>>(
         target: LegacySessionTarget<'_>, time: F, one: bool, other: bool,

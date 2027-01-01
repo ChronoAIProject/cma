@@ -1,5 +1,6 @@
 //! Indexed selection and custody of retained Sandbox reopen history.
 
+use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -298,4 +299,55 @@ pub fn reopen_event_receipt_exact<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
         Some(stored) => equal(stored, expected),
         None => false,
     }
+}
+
+/// One stored receipt. Its kind names the reopening that wrote it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "mode", rename_all = "snake_case"))]
+pub enum Receipt<I, S> {
+    Idle(I),
+    Suspended(S),
+}
+
+/// Rule — The kind of a receipt decides its evidence. An idle one carries only its numbered fence, a suspended one only its event.
+#[cfg_attr(verus_keep_ghost, verus_spec(source =>
+    requires receipt_evidence_answers(receipt, numbered, event),
+    ensures reopen_receipt_source_rule(receipt, numbered, event, source),
+))]
+pub fn reopen_receipt_source<I, S>(
+    receipt: &Receipt<I, S>,
+    numbered: impl FnOnce(&I) -> Option<u64>,
+    event: impl FnOnce(&S) -> u64,
+) -> ReceiptSource {
+    match receipt {
+        Receipt::Idle(receipt) => ReceiptSource::Idle {
+            numbered: numbered(receipt),
+        },
+        Receipt::Suspended(receipt) => ReceiptSource::Suspended {
+            event: event(receipt),
+        },
+    }
+}
+
+/// Rule — A receipt is released by its own kind and keeps the source of that kind beside it.
+#[cfg_attr(verus_keep_ghost, verus_spec(sourced =>
+    requires
+        receipt_evidence_answers(&receipt, numbered, event),
+        receipt_replay_answers(receipt, idle, suspended),
+    ensures reopen_sourced_receipt_rule(receipt, numbered, event, idle, suspended, sourced),
+))]
+pub fn reopen_sourced_receipt<I, S, R>(
+    receipt: Receipt<I, S>,
+    numbered: impl FnOnce(&I) -> Option<u64>,
+    event: impl FnOnce(&S) -> u64,
+    idle: impl FnOnce(I) -> R,
+    suspended: impl FnOnce(S) -> R,
+) -> (ReceiptSource, R) {
+    let source = reopen_receipt_source(&receipt, numbered, event);
+    let replay = match receipt {
+        Receipt::Idle(receipt) => idle(receipt),
+        Receipt::Suspended(receipt) => suspended(receipt),
+    };
+    (source, replay)
 }

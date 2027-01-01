@@ -230,7 +230,7 @@ impl TransactionScope<'_> {
 }
 
 impl TransactionIdentity {
-    // formal: no decision — Join the session id with a fresh random nonce.
+    // formal: blocked — Name one transaction by its session and a fresh nonce. | MongoDB session id and UUID | The random nonce tells two transactions on one session apart. same_transaction compares them. | agent_log_segments::transaction_scope::tests::later_transaction_on_the_same_session_cannot_reuse_the_proof
     fn new(session_id: Document) -> Self {
         Self {
             session_id,

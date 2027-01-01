@@ -38,4 +38,10 @@ pub open spec fn abort_confirmed_rule(
     confirmed == (acknowledged || already_aborted)
 }
 
+pub open spec fn commit_notifies_observer_rule<E>(
+    result: &Result<(), CommitFailure<E>>, notify: bool,
+) -> bool {
+    notify <==> (result matches Err(failure) && failure is Unknown)
+}
+
 }

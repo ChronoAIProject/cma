@@ -48,3 +48,17 @@ fn legacy_session_write_preserves_the_parent_fence_and_refusal() {
         );
     }
 }
+
+#[test]
+fn each_refusal_selects_its_own_answer() {
+    for (refusal, answer) in [
+        (LegacyWriteRefusal::MissingSession, "not found"),
+        (LegacyWriteRefusal::ParentConflict, "conflict"),
+    ] {
+        let answers = LegacyRefusalAnswers {
+            not_found: "not found",
+            conflict: "conflict",
+        };
+        assert_eq!(legacy_refusal_answer(refusal, answers), answer);
+    }
+}

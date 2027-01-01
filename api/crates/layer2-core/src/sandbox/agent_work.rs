@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::ids::{AgentId, SkillId};
 use crate::profiles::{SkillRef, SkillSource};
@@ -54,7 +56,7 @@ pub struct AgentWorkLease {
 }
 
 /// Immutable physical effects retained as receipts or unresolved cleanup debt.
-#[cfg_attr(verus_keep_ghost, ::vstd::prelude::verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentEffect {
