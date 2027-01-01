@@ -1,7 +1,13 @@
-//! Derive the original outbox keys and settle shared Sandbox debt evidence.
+//! Use the shared Sandbox debt evidence in the outbox.
 
-pub use cma_sandbox_domain::outbox_debt::{DebtResource, Origin, SettlementGate};
-use cma_types::DeterministicKeyTree;
+pub use cma_sandbox_domain::outbox_debt::{
+    CredentialTarget, DebtRef, DebtResource, DispatchReservation, ExpectedDebtGroup,
+    ExpectedDebtGroups, GuardOutcome, GuardRef, InsertOutcome, Origin, OwnerSlotReleaseOrigin,
+    PoolClaimCleanupPayload, PoolClaimSettlement, PreparedMintIdentity, RetireCredentialGroup,
+    RetirementNoEffectProof, SettlementGate, UnbindTarget, WriteDisposition,
+};
+
+use cma_types::{sandbox_shard_id, DeterministicKeyTree};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -30,6 +36,11 @@ pub fn outbox_origin_key_tree(origin: &Origin) -> DeterministicKeyTree {
 // formal: blocked — Apply the existing compensation key framing to the original key tree. | outbox_shared_values::outbox_shared_values_preserve_builders
 pub fn outbox_origin_debt_key(origin: &Origin, kind: cma_types::CompensationDebtKind) -> String {
     outbox_origin_key_tree(origin).compensation_debt_key(kind)
+}
+
+// formal: blocked — Use the original Sandbox's existing deterministic shard mapping. | outbox_shared_values::outbox_shared_values_preserve_builders
+pub fn outbox_origin_shard(origin: &Origin) -> u16 {
+    sandbox_shard_id(origin.sandbox_id.as_str())
 }
 
 // formal: blocked — Frame the Home debt with the original retirement Sandbox, operation and admission fence. | SHA-256 deterministic key constructor | Use the same outbox_origin_debt_key on the original retirement origin. | outbox_shared_values::outbox_shared_values_preserve_builders
