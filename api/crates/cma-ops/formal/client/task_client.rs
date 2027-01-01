@@ -199,8 +199,8 @@ pub fn check_orphan_identity() {
         reveal_strlit("identity");
         reveal_strlit("other");
     }
-    assert(new && !cross_page && !same_page && !both
-        && page.deep_view().dom().contains(id@) && !page.deep_view().dom().contains(other@)); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+    assert(new && !cross_page && !same_page && !both); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+    assert(page.deep_view().dom().contains(id@) && !page.deep_view().dom().contains(other@));
 }
 
 pub fn check_catalog_grant(collection: bool) {
