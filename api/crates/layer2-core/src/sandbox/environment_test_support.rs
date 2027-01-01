@@ -228,7 +228,10 @@ pub fn context(subject: &str) -> CallerContext {
     }
 }
 pub fn persistent_home() -> SandboxHome {
-    use layer3_adapter::agent_sandbox::*;
+    use layer3_adapter::{
+        agent_sandbox::*, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
+        RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    };
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
         storage_class: "standard-rwo".into(),
