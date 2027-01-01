@@ -5,12 +5,12 @@
 //! agent-specific filesystem and launch conventions remain in their own module.
 
 mod adapter;
-mod agent;
+use cma_runtime_wire::agent;
 pub use agent_process_identity::AgentProcessAction;
 use cma_runtime_wire::agent_process_identity;
-mod agent_attachment;
+use cma_runtime_wire::agent_attachment;
 pub mod agent_capacity_recovery;
-mod agent_filesystem;
+use cma_runtime_wire::agent_filesystem;
 #[cfg(test)]
 mod allocation_probe;
 pub mod archive_source {
@@ -75,7 +75,7 @@ pub mod kube_requests {
         initialize, KubeRequestCounter, KubeRequestLayer, KUBE_REQUESTS,
     };
 }
-mod prepared_agent_status;
+use cma_runtime_wire::prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
@@ -88,16 +88,22 @@ pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
 pub use cma_runtime_wire::runtime_ledger_collection;
 pub use cma_runtime_wire::runtime_ledger_maintenance;
-pub mod runtime_ledger_retirement;
-mod runtime_ledger_status;
+pub mod runtime_ledger_retirement {
+    pub use cma_runtime_wire::runtime_ledger_retirement::{
+        ledger_retired_agent_key, ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot,
+        LEDGER_RETIREMENT_SNAPSHOT_FORMAT, MAX_LEDGER_RETIREMENT_RESOURCES,
+        MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
+    };
+}
+use cma_runtime_wire::runtime_ledger_status;
 mod runtime_output;
 mod runtime_output_update;
 mod runtime_recovery;
 mod runtime_startup_policy;
-mod runtime_status;
+use cma_runtime_wire::runtime_status;
 pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
-pub mod runtime_versions;
-mod tool_proxy;
+pub use cma_runtime_wire::runtime_versions;
+use cma_runtime_wire::tool_proxy;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
 use cma_runtime_wire::workspace;
