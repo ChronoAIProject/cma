@@ -96,8 +96,13 @@ async fn observe_child(
     f: &Fixture,
     witness: &PauseWitness,
     result: &Binary,
+    at: Option<mongodb::bson::Timestamp>,
 ) -> Result<writer_reconcile::Outcome, SandboxStoreError> {
-    let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
+    let mut start = f.client.start_session().snapshot(true);
+    if let Some(at) = at {
+        start = start.snapshot_time(at);
+    }
+    let mut snapshot = start.await.unwrap();
     writer_reconcile::reconcile(
         f.store.logs(),
         &witness.operation,
@@ -129,7 +134,9 @@ async fn lifecycle_child_success_uncertainty_abort_and_foreign_receipt_are_exact
         .unwrap()
         .is_empty());
     assert!(matches!(
-        observe_child(&f, &aborted, &aborted.result).await.unwrap(),
+        observe_child(&f, &aborted, &aborted.result, None)
+            .await
+            .unwrap(),
         writer_reconcile::Outcome::Unknown
     ));
 
@@ -152,13 +159,19 @@ async fn lifecycle_child_success_uncertainty_abort_and_foreign_receipt_are_exact
         CommitOutcome::Committed | CommitOutcome::Unknown(_)
     ));
     assert_eq!(witness.operation.key, aborted.operation.key);
+    // The injected answers end every commit attempt before its majority is awaited.
+    let committed_at = session.operation_time();
     assert!(matches!(
-        observe_child(&f, &witness, &witness.result).await.unwrap(),
+        observe_child(&f, &witness, &witness.result, committed_at)
+            .await
+            .unwrap(),
         writer_reconcile::Outcome::Recorded(_)
     ));
     let mut foreign_result = witness.result.clone();
     foreign_result.bytes[0] ^= 1;
-    assert!(observe_child(&f, &witness, &foreign_result).await.is_err());
+    assert!(observe_child(&f, &witness, &foreign_result, committed_at)
+        .await
+        .is_err());
     assert_eq!(
         f.store.get_sandbox(&parent.id).await.unwrap(),
         Some(witness.parent)
