@@ -124,7 +124,7 @@ async fn attach_credential(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-// formal: core — Mount both route groups under the single startup flag. | crate::config::features::FeatureFlags::from_lookup
+// formal: blocked — Mount both notification route groups when the supplied switch is enabled. | Axum router and middleware | Leave the router empty when off and mount the authenticated inbox and admin paths when on. | composition::notifications::routes::tests::one_switch_mounts_the_inbox_and_admin_routes
 pub(in crate::composition) fn router(
     enabled: bool,
     database: &Database,

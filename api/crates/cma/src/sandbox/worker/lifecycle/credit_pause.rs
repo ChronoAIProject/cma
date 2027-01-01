@@ -99,7 +99,7 @@ trait CreditPausePort: Sync {
     ) -> Result<CreditPauseProgress, SandboxStoreError>;
 }
 
-// formal: core — Read standing and drive each targeted transaction in roster order. Preserve pending work and refresh before the separate Pause write. | owner_pause::credit_drain_step
+// formal: blocked — Drive targeted Interrupts in roster order and refresh before the Pause write. | Async credit standing and control port | Pass the observed progress to credit_drain_step, keep the exact receipts, and use credit_pause_episode_matches before issuing Pause. | sandbox::worker::lifecycle::credit_pause::tests::credit_drain_refreshes_after_the_exact_original_turns_settle
 async fn drain_credit_turns(
     port: &impl CreditPausePort,
     target: &CreditStopTarget,

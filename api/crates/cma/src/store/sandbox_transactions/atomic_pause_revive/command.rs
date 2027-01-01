@@ -174,7 +174,7 @@ impl MongoSandboxStore {
         Err(SandboxStoreError::Conflict)
     }
 
-    // formal: core — Project the current runtime and in-flight state before the outside-transaction refresh. | revive_may_write
+    // formal: blocked — Refresh standing for the retained owner when a Revive can write. | Sandbox aggregate and async standing port | Pass the current status, phase, runtime presence and pending pause to revive_may_write before reading the original owner. | store::sandbox_mongo_integration_tests::command_ledger_tests::sandbox_controls_tests::retained::restricted_direct_revive_leaves_the_retained_sandbox_and_events_unchanged
     pub(in crate::store) async fn lifecycle_revive_credit(
         &self,
         current: &Sandbox,
