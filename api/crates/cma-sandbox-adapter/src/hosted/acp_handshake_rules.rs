@@ -3,6 +3,8 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
 include!("acp_handshake_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

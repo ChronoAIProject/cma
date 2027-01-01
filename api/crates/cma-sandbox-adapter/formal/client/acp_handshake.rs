@@ -1,8 +1,9 @@
 use cma_sandbox_adapter::acp_handshake_rules::{
-    attach_settings, confirmed_mode, device_authentication_id, loaded_for_settings, missing_mode_session, mode_recovery,
+    attach_settings, confirmed_mode, device_authentication_at, device_authentication_id, loaded_for_settings, missing_mode_session, mode_recovery,
     mode_repair_inputs, CurrentOpen, Greeting, ModeConfirmation, ModeError, SessionAttachment,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -73,6 +74,16 @@ pub fn device_authentication(id: &str) {
     let upper = device_authentication_id("DEVICE");
     let absent = device_authentication_id("devic");
     let ghost bytes = id.spec_bytes();
+    proof {
+        assert("device".spec_bytes() =~= seq![100u8, 101, 118, 105, 99, 101]);
+        assert("owner-device".spec_bytes() =~= seq![111u8, 119, 110, 101, 114, 45, 100, 101, 118, 105, 99, 101]);
+        assert("DEVICE".spec_bytes() =~= seq![68u8, 69, 86, 73, 67, 69]);
+        assert("devic".spec_bytes() =~= seq![100u8, 101, 118, 105, 99]);
+        assert(device_authentication_at("device".spec_bytes(), 0));
+        assert(device_authentication_at("owner-device".spec_bytes(), 6));
+        assert forall |candidate: int| !#[trigger] device_authentication_at("DEVICE".spec_bytes(), candidate) by {}
+        assert forall |candidate: int| !#[trigger] device_authentication_at("devic".spec_bytes(), candidate) by {}
+    }
     assert(actual == (exists |index: int| 0 <= index && index + 6 <= bytes.len() && #[trigger] bytes[index] == b'd' && bytes[index+1] == b'e' && bytes[index+2] == b'v' && bytes[index+3] == b'i' && bytes[index+4] == b'c' && bytes[index+5] == b'e') && exact && suffix && !upper && !absent); // checks device_authentication_id_rule with acp_handshake::device_authentication in hosted::live::acp::tests::owner_authentication_precedes_a_fresh_session
 }
 
