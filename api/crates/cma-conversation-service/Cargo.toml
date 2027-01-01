@@ -3051,6 +3051,7 @@ items = [
     "live_output_recorder::RetainedOutput::while_opening",
     "live_output_recorder::record_received",
     "live_output_recorder::process_update",
+    "live_output_recorder::UPDATE_RETRY_DELAY",
     "live_output_recorder::acknowledge",
     "live_output_recorder::flush_output",
     "output_receipt_rules",

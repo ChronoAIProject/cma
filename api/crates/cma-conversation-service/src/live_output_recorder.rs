@@ -25,7 +25,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
+#[doc(hidden)]
+pub const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Native budget and telemetry effects used by the recorder.
 pub trait OutputRecorderHost: RegistryHost {

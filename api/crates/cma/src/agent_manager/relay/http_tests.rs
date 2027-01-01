@@ -1,4 +1,5 @@
 use super::*;
+use axum::http::StatusCode;
 
 #[test]
 fn preferences_owner_route_is_exact_and_patch_only() {

@@ -1,5 +1,6 @@
 use super::participants::Participant;
 use super::*;
+use cma_conversation_service::resource_participants::ParticipantDirectory;
 use layer2_core::resource_access::execution::*;
 use std::sync::Mutex;
 
