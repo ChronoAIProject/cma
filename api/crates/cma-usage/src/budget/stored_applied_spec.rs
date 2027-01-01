@@ -44,4 +44,14 @@ pub open spec fn applied_booking_holds_rule<B: FnOnce(StoredDebit, u64) -> bool>
             }
 }
 
+// The accounting day is compared only for a booking plan, with one answer.
+#[verifier::prophetic]
+pub open spec fn applied_booking_answers<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation, final_units: u64, receipt_calls: u64, debit: StoredDebit, correction: i64, booked: B,
+) -> bool {
+    forall |plan: AppliedBooking| #[trigger] applied_booking_rule(reservation, final_units, receipt_calls, debit, correction, Some(plan))
+        ==> booked.requires((plan.debit, plan.expected_units))
+            && !(booked.ensures((plan.debit, plan.expected_units), true) && booked.ensures((plan.debit, plan.expected_units), false))
+}
+
 }

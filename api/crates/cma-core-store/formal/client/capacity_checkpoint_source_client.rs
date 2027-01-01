@@ -37,4 +37,17 @@ fn a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn() {
     assert(!unasked);
 }
 
+/// The same checkpoint has one answer.
+proof fn a_checkpoint_has_one_answer<F: FnOnce() -> bool>(
+    recorded: bool, matches_agent: F, turn: u64, first_append: u64, one: bool, other: bool,
+)
+    requires
+        recorded ==> single_agent_answer(matches_agent),
+        cma_core_store::agent_capacity_recovery::checkpoint_source::recovery_checkpoint_proved_rule(recorded, matches_agent, turn, first_append, one),
+        cma_core_store::agent_capacity_recovery::checkpoint_source::recovery_checkpoint_proved_rule(recorded, matches_agent, turn, first_append, other),
+    ensures
+        one == other,
+{
+}
+
 }

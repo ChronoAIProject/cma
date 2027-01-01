@@ -3640,7 +3640,7 @@ pub fn erasure_member_removable(
 
 /// A scanned operation may be removed only with the origin of its family and the same scope. The scope is read only after the origin.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires scope.requires(()),
+    requires erasure_operation_scope_asked(operation, control) ==> scope.requires(()) && single_scope_answer(scope),
     ensures erasure_operation_removable_result(operation, control, scope, out)
 ))]
 pub fn erasure_operation_removable<E, S: FnOnce() -> Result<bool, E>>(

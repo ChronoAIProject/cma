@@ -209,4 +209,49 @@ where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result
     }
 }
 
+// A present list is compared with the material in one way.
+#[verifier::prophetic]
+pub open spec fn single_material_answer<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(equal: F, candidate: Option<&'a [T]>, material: &'a [T]) -> bool {
+    match candidate {
+        Some(candidate) => !(equal.ensures((candidate, material), true) && equal.ensures((candidate, material), false)),
+        None => true,
+    }
+}
+
+// A list does not stand against the material: it is absent or equal.
+#[verifier::prophetic]
+pub open spec fn startup_material_open<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(equal: F, candidate: Option<&'a [T]>, material: &'a [T]) -> bool {
+    match candidate {
+        Some(candidate) => equal.ensures((candidate, material), true),
+        None => true,
+    }
+}
+
+// Every question is asked only after the one before it allowed the pin. Each has one complete answer.
+#[verifier::prophetic]
+pub open spec fn startup_skill_pin_answers<'a, T, E, F, S, A>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, selection: S, archives: A,
+) -> bool
+where F: Fn(&'a [T], &'a [T]) -> bool, S: FnOnce() -> Result<(), E>, A: FnOnce() -> bool
+{
+    single_material_answer(equal, supplied, material)
+        && (startup_material_open(equal, supplied, material) ==> single_material_answer(equal, retained, material)
+            && (startup_material_open(equal, retained, material) ==> selection.requires(())
+                && (forall |a: Result<(), E>, b: Result<(), E>| #[trigger] selection.ensures((), a) && #[trigger] selection.ensures((), b) ==> a == b)
+                && (forall |checked: Result<(), E>| #[trigger] selection.ensures((), checked) && checked is Ok ==> archives.requires(())
+                    && !(archives.ensures((), true) && archives.ensures((), false)))))
+}
+
+// The target is read only behind a kept skill pin, the selection only behind the target. Each has one complete answer.
+#[verifier::prophetic]
+pub open spec fn startup_pin_replay_answers<V, E, R, S, T, C>(skills: S, target: T, selection: C) -> bool
+where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result<V, R>
+{
+    skills.requires(())
+        && (forall |a: Result<bool, E>, b: Result<bool, E>| #[trigger] skills.ensures((), a) && #[trigger] skills.ensures((), b) ==> a == b)
+        && (skills.ensures((), Ok::<bool, E>(true)) ==> target.requires(()) && !(target.ensures((), true) && target.ensures((), false))
+            && (target.ensures((), true) ==> selection.requires(())
+                && (forall |a: Result<V, R>, b: Result<V, R>| #[trigger] selection.ensures((), a) && #[trigger] selection.ensures((), b) ==> a == b)))
+}
+
 }

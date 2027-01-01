@@ -80,12 +80,12 @@ verus! {
         let cut = RetainedDigest { generic: true, bytes: short };
         let other = RetainedDigest { generic: false, bytes };
         let facts = RecoveryResultFacts { revision: 12, through: 40, published_at };
-        let all = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
-        let agent = recovery_result_accepted(cut, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
-        let logs = recovery_result_accepted(whole, other, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
-        let bounds = recovery_result_accepted(whole, whole, facts, 41, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let all = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r == Some(1u64) { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let agent = recovery_result_accepted(cut, whole, facts, 39, || -> (r: Option<u64>) ensures r == Some(1u64) { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let logs = recovery_result_accepted(whole, other, facts, 39, || -> (r: Option<u64>) ensures r == Some(1u64) { Some(1) }, ResultPhase::Completed, Some(published_at));
+        let bounds = recovery_result_accepted(whole, whole, facts, 41, || -> (r: Option<u64>) ensures r == Some(1u64) { Some(1) }, ResultPhase::Completed, Some(published_at));
         let time = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is None { None }, ResultPhase::Completed, Some(published_at));
-        let completion = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r is Some { Some(1) }, ResultPhase::Completed, None);
+        let completion = recovery_result_accepted(whole, whole, facts, 39, || -> (r: Option<u64>) ensures r == Some(1u64) { Some(1) }, ResultPhase::Completed, None);
         assert(all && !agent && !logs && !bounds && !time && !completion); // checks recovery_result_accepted_rule with result_rules_client::a_result_needs_two_digests_its_bounds_and_its_times in recovery_result::a_stored_result_needs_both_digests_its_bounds_and_its_times
     }
 
@@ -100,5 +100,39 @@ verus! {
         let digest = recovery_publication_accepted(&5u8, &4u8, same_digest, facts, publication, ResultPhase::Completed);
         let count = recovery_publication_accepted(&4u8, &4u8, same_digest, facts, publication, ResultPhase::Admitted);
         assert(both && !digest && !count); // checks recovery_publication_accepted_rule with result_rules_client::a_publication_needs_its_digest_and_its_coordinates in recovery_result::a_publication_needs_the_same_digest_and_the_same_coordinates
+    }
+
+    fn a_vague_time_or_comparison_is_no_answer() {
+        let time = || -> (r: Option<u64>) ensures r is Some || r is None { Some(1) };
+        assert(time.ensures((), Some(1u64)) && time.ensures((), None));
+        assert(!single_time_answer(time));
+        let equal = |left: &u8, right: &u8| -> (r: bool) ensures r || !r { true };
+        assert(!single_publication_answer(equal, &4u8, &4u8));
+    }
+
+    /// The same stored result has one answer.
+    proof fn a_stored_result_has_one_answer<T, P: FnOnce() -> Option<T>>(
+        agent: RetainedDigest, logs: RetainedDigest, facts: RecoveryResultFacts, failure_seq: u64, published: P, phase: ResultPhase, completed_at: Option<&str>, one: bool, other: bool,
+    )
+        requires
+            recovery_result_time_asked(agent, logs, facts, failure_seq) ==> single_time_answer(published),
+            recovery_result_accepted_rule(agent, logs, facts, failure_seq, published, phase, completed_at, one),
+            recovery_result_accepted_rule(agent, logs, facts, failure_seq, published, phase, completed_at, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same publication has one answer.
+    proof fn a_publication_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+        stored: &'a T, computed: &'a T, equal: F, facts: RecoveryResultFacts, publication: RecoveryPublication, phase: ResultPhase, one: bool, other: bool,
+    )
+        requires
+            single_publication_answer(equal, stored, computed),
+            recovery_publication_accepted_rule(stored, computed, equal, facts, publication, phase, one),
+            recovery_publication_accepted_rule(stored, computed, equal, facts, publication, phase, other),
+        ensures
+            one == other,
+    {
     }
 }

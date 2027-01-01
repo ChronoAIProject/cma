@@ -2882,6 +2882,11 @@ pub fn check_erasure_operation_removable(
     let origin = erasure_operation_removable(operation, foreign, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
     let no = Ok::<bool, u8>(false);
     assert(both == Ok::<bool, u8>(true) && scope == no && unread == Err::<bool, u8>(3) && origin == no); // checks erasure_operation_removable_result with check_erasure_operation_removable in execution_erasure::a_scanned_row_needs_its_scope_and_its_operation
+    let vague = || -> (r: Result<bool, u8>) ensures r is Ok || r is Err { Ok(true) };
+    assert(vague.ensures((), Ok::<bool, u8>(true)) && vague.ensures((), Ok::<bool, u8>(false)));
+    assert(!cma_access::single_scope_answer(vague));
+    let unasked = erasure_operation_removable(operation, foreign, vague);
+    assert(unasked == no);
 }
 
 pub fn check_rollback_receipt_plan() {
@@ -2916,6 +2921,32 @@ pub fn check_single_membership_current() {
     assert(!cma_access::single_current_answer(loose));
     let unasked = single_membership_current(duplicate, loose);
     assert(!unasked);
+}
+
+/// The same operation with the same scope has one answer, an error included.
+proof fn an_erasure_row_has_one_answer<E, S: FnOnce() -> Result<bool, E>>(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, scope: S, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_access::erasure_operation_scope_asked(operation, control) ==> cma_access::single_scope_answer(scope),
+        cma_access::erasure_operation_removable_result(operation, control, scope, one),
+        cma_access::erasure_operation_removable_result(operation, control, scope, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same membership has one answer.
+proof fn a_membership_has_one_answer<F: FnOnce() -> bool>(
+    single: bool, current: F, one: bool, other: bool,
+)
+    requires
+        single ==> cma_access::single_current_answer(current),
+        cma_access::single_membership_current_result(single, current, one),
+        cma_access::single_membership_current_result(single, current, other),
+    ensures
+        one == other,
+{
 }
 
 }

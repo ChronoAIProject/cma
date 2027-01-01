@@ -133,4 +133,17 @@ pub open spec fn checkpoint_tombstone_accepted_rule<'a, B: FnOnce(usize) -> Opti
     }
 }
 
+// The object name is read only for a known schema, a valid identity and a well formed key.
+pub open spec fn checkpoint_tombstone_named(version: i64, id: &str, key: &[u8]) -> bool {
+    checkpoint_tombstone_schema_rule(version, true) && checkpoint_tombstone_id_rule(id.spec_bytes(), true)
+        && checkpoint_tombstone_object_name_rule(key@, Some(81usize))
+}
+
+// The object name can be read at its place in the key, with one result.
+#[verifier::prophetic]
+pub open spec fn single_base_answer<'a, B: FnOnce(usize) -> Option<&'a str>>(base: B) -> bool {
+    base.requires((81usize,))
+        && (forall |a: Option<&'a str>, b: Option<&'a str>| #[trigger] base.ensures((81usize,), a) && #[trigger] base.ensures((81usize,), b) ==> a == b)
+}
+
 }

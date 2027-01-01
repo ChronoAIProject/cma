@@ -98,4 +98,42 @@ fn a_receipt_confirms_only_a_failed_command() {
     let unread = receipt_confirmed(true, || -> (r: Option<AgentResponseStatus>) ensures r is None { None });
     assert(failed && !foreign && !completed && !unread); // checks turn_timeout_receipt_confirmed_rule with turn_timeout_publication_client::a_receipt_confirms_only_a_failed_command in turn_timeout_publication::a_receipt_confirms_only_its_own_failed_command
 }
+
+fn a_vague_record_or_status_is_no_answer() {
+    use cma_core_store::turn_timeout_publication::rules::{single_record_answer, single_status_answer};
+    let same = |left: &u8, right: &u8| -> (r: bool) ensures r || !r { true };
+    assert(!single_record_answer(same, &4u8, &4u8));
+    let status = || -> (r: Option<AgentResponseStatus>) ensures r is Some || r is None { None };
+    assert(status.ensures((), Some(AgentResponseStatus::Failed)) && status.ensures((), None));
+    assert(!single_status_answer(status));
+    let unread = receipt_confirmed(false, status);
+    assert(!unread);
+}
+
+/// The same record has one answer.
+proof fn a_settling_command_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T, expected: &'a T, equal: F, receipt: bool, history_seal: bool, one: bool, other: bool,
+)
+    requires
+        cma_core_store::turn_timeout_publication::rules::single_record_answer(equal, stored, expected),
+        cma_core_store::turn_timeout_publication::rules::turn_timeout_command_current_rule(stored, expected, equal, receipt, history_seal, one),
+        cma_core_store::turn_timeout_publication::rules::turn_timeout_command_current_rule(stored, expected, equal, receipt, history_seal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same receipt with the same status has one answer.
+proof fn a_confirmation_has_one_answer<S: FnOnce() -> Option<AgentResponseStatus>>(
+    receipt: bool, status: S, one: bool, other: bool,
+)
+    requires
+        receipt ==> cma_core_store::turn_timeout_publication::rules::single_status_answer(status),
+        cma_core_store::turn_timeout_publication::rules::turn_timeout_receipt_confirmed_rule(receipt, status, one),
+        cma_core_store::turn_timeout_publication::rules::turn_timeout_receipt_confirmed_rule(receipt, status, other),
+    ensures
+        one == other,
+{
+}
+
 }

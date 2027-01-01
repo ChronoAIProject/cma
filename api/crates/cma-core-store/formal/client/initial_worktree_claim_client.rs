@@ -57,4 +57,28 @@ verus! {
         let absent = initial_claim_qualifies(None, || -> (r: bool) ensures r { true }, confirmed);
         assert(both && !stored && !used && !absent); // checks initial_claim_qualifies_rule with initial_worktree_claim_client::a_revision_needs_both_claims in initial_worktree_claim::a_revision_asks_its_two_claims_only_behind_a_previous_row
     }
+
+    fn a_vague_claim_is_no_answer() {
+        let unused = || -> (r: bool) ensures r || !r { true };
+        assert(!initial_claim_answers(Some(1u8), unused, confirmed));
+        let unread = initial_claim_qualifies(None, unused, confirmed);
+        assert(!unread);
+        let retained = |row: u8| -> (r: bool) ensures r || !r { true };
+        let free = || -> (r: bool) ensures r { true };
+        let used = || -> (r: bool) ensures !r { false };
+        assert(!initial_claim_answers(Some(1u8), free, retained) && initial_claim_answers(Some(1u8), used, retained));
+    }
+
+    /// The same claims have one answer.
+    proof fn a_revision_has_one_answer<P, U: FnOnce() -> bool, R: FnOnce(P) -> bool>(
+        previous: Option<P>, unused: U, retained: R, one: bool, other: bool,
+    )
+        requires
+            initial_claim_answers(previous, unused, retained),
+            initial_claim_qualifies_rule(previous, unused, retained, one),
+            initial_claim_qualifies_rule(previous, unused, retained, other),
+        ensures
+            one == other,
+    {
+    }
 }

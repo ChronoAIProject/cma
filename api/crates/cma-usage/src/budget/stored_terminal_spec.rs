@@ -111,4 +111,39 @@ pub open spec fn v2_conflict_holds_rule<U: FnOnce() -> Option<u64>, B: FnOnce(St
     }
 }
 
+// The accounting day of a booking is compared with one answer.
+#[verifier::prophetic]
+pub open spec fn conservative_booking_answers<B: FnOnce(StoredDebit, u64) -> bool>(booking: &ConservativeBooking, booked: B) -> bool {
+    booked.requires((booking.debit, booking.expected_units))
+        && !(booked.ensures((booking.debit, booking.expected_units), true) && booked.ensures((booking.debit, booking.expected_units), false))
+}
+
+// Only a conflict that checks its booking compares the accounting day.
+#[verifier::prophetic]
+pub open spec fn stored_conflict_answers<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation, final_units: u64, debit: Option<StoredDebit>, booked: B,
+) -> bool {
+    forall |booking: ConservativeBooking| #[trigger] stored_conflict_rule(reservation, final_units, debit, ConflictPlan::CheckBooking(booking))
+        ==> conservative_booking_answers(&booking, booked)
+}
+
+// The certified usage is read only within the budget.
+pub open spec fn v2_conflict_asks(reservation: &TurnReservation) -> bool {
+    v2_conflict_budget_rule(reservation, true)
+}
+
+// The certified usage is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_units_answer<U: FnOnce() -> Option<u64>>(final_units: U) -> bool {
+    forall |a: Option<u64>, b: Option<u64>| #[trigger] final_units.ensures((), a) && #[trigger] final_units.ensures((), b) ==> a == b
+}
+
+// Only a certified usage leads to the booking.
+#[verifier::prophetic]
+pub open spec fn v2_conflict_answers<U: FnOnce() -> Option<u64>, B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation, final_units: U, debit: Option<StoredDebit>, booked: B,
+) -> bool {
+    forall |units: u64| #[trigger] final_units.ensures((), Some(units)) ==> stored_conflict_answers(reservation, units, debit, booked)
+}
+
 }

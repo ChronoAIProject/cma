@@ -153,7 +153,7 @@ pub struct RetainedDigest<'a> {
 
 /// A stored result needs two whole digests, its bounds, a readable time and the completion time, checked in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires published.requires(()),
+    requires recovery_result_time_asked(agent, logs, facts, failure_seq) ==> published.requires(()) && single_time_answer(published),
     ensures recovery_result_accepted_rule(agent, logs, facts, failure_seq, published, phase, completed_at, result)
 ))]
 pub fn recovery_result_accepted<T, P: FnOnce() -> Option<T>>(
@@ -176,7 +176,7 @@ pub fn recovery_result_accepted<T, P: FnOnce() -> Option<T>>(
 
 /// The publication belongs to the stored result only with the same digest and the same coordinates.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires equal.requires((stored, computed)),
+    requires equal.requires((stored, computed)) && single_publication_answer(equal, stored, computed),
     ensures recovery_publication_accepted_rule(stored, computed, equal, facts, publication, phase, result)
 ))]
 pub fn recovery_publication_accepted<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(

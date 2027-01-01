@@ -341,7 +341,7 @@ pub fn startup_skill_archives_match(
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
         forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
-        selection.requires(()), archives.requires(()),
+        startup_skill_pin_answers(supplied, retained, material, equal, selection, archives),
     ensures startup_skill_pin_result(supplied, retained, material, equal, selection, archives, result)
 ))]
 pub fn startup_skill_pin_accepted<'a, T, E, F, S, A>(
@@ -364,7 +364,7 @@ where
 
 /// Replay an Open only when its provenance, skill pin, target and skill selection all hold, asked in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires skills.requires(()), target.requires(()), selection.requires(()),
+    requires provenance ==> startup_pin_replay_answers(skills, target, selection),
     ensures startup_pin_replay_result(provenance, skills, target, selection, result)
 ))]
 pub fn startup_pin_replays<V, E, R, S, T, C>(
