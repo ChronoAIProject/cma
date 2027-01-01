@@ -3,7 +3,7 @@ use cma_kit_mongo::{record_bson, transactions::is_transient};
 use layer2_core::{
     sandbox::{
         store::{AgentControlTarget, AgentRestartDispatch, AgentRestartWork, SandboxStoreError},
-        Agent, AgentCleanupDebt, AgentStatus, AgentWorkReceipt, Sandbox, Worktree,
+        Agent, AgentCleanupDebt, AgentStatus, Sandbox, Worktree,
     },
     seconds_from_rfc3339,
 };
@@ -271,15 +271,6 @@ fn repeated_filter(agent: &Agent, work: &AgentRestartWork) -> Result<Document, S
     })
 }
 
-/// Whether each receipt is of a process effect, in the order of the receipts.
-// formal: blocked — Ask Layer 2 for each receipt whether its effect opens or closes a process. | layer2_core::sandbox::AgentWorkReceipt::is_process_effect | The named test passes all six effects through it and through the choice of the receipts that stay. | restart_dispatch_record::only_an_open_and_a_close_leave_the_receipts
-fn process_effects(receipts: &[AgentWorkReceipt]) -> Vec<bool> {
-    receipts
-        .iter()
-        .map(AgentWorkReceipt::is_process_effect)
-        .collect()
-}
-
 /// The Agent at its next revision, whose only unresolved process effect is this Open.
 // formal: core — Give the Agent the next revision. | Layer 2 Agent | A full revision is a conflict. The receipts of earlier process effects end, and the Open becomes a debt. Also decided by agent_control_transaction::restart_dispatch::rules::kept_receipts. | agent_worker_store::work_claim::rules::next_revision
 fn opening(agent: &Agent, request: &AgentRestartDispatch) -> Result<Agent, SandboxStoreError> {
@@ -288,7 +279,11 @@ fn opening(agent: &Agent, request: &AgentRestartDispatch) -> Result<Agent, Sandb
     next.revision = revision.ok_or(SandboxStoreError::Conflict)?;
     next.updated_at.clone_from(&request.dispatched_at);
     let receipts = &agent.work.receipts;
-    let kept = kept_receipts(&process_effects(receipts));
+    let effects: Vec<_> = receipts
+        .iter()
+        .map(|receipt| receipt.effect.into())
+        .collect();
+    let kept = kept_receipts(&effects);
     next.work.receipts = kept.iter().map(|&at| receipts[at].clone()).collect();
     let open = &request.open;
     let debt = AgentCleanupDebt::open(open.operation_id.clone(), open.request_sha256.clone());
