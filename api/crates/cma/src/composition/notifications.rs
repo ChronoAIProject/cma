@@ -2,6 +2,8 @@
 
 pub(super) mod routes;
 
+#[cfg(test)]
+mod publisher_tests;
 
 use cma_core_store::notice_publication::{NoticePublication, NoticePublicationSink};
 use cma_notifications::{
@@ -18,7 +20,7 @@ pub(super) struct Publisher {
 }
 
 impl Publisher {
-    // formal: core — Verify the notification collection already exists and bind its majority handle. | cma_notifications::rules::notification_schema
+    // formal: blocked — Require the registered notification collection before binding its majority handle. | MongoDB collection listing | Use the collection named by notification_schema and keep the listing error or absent collection refusal. | composition::notifications::publisher_tests::publisher_uses_the_exact_owner_and_cause_transaction
     pub(super) async fn open(database: &Database) -> Result<Self, String> {
         let collection = cma_notifications::rules::notification_schema().items;
         database
@@ -34,7 +36,7 @@ impl Publisher {
         })
     }
 
-    // formal: core — Stage the proved publication after serializing its exact owner with Account erasure. | cma_notifications::triggers::plan_published_notice
+    // formal: blocked — Stage only the planned notice after fencing its exact owner against Account erasure. | MongoDB transaction and Notifications rule | Pass the original pre-image, post-image and cause to plan_published_notice. Use the returned owner, trigger and action in the caller session. | composition::notifications::publisher_tests::publisher_uses_the_exact_owner_and_cause_transaction
     async fn stage_publication(
         &self,
         session: &mut ClientSession,
@@ -61,7 +63,7 @@ impl Publisher {
 }
 
 impl NoticePublicationSink for Publisher {
-    // formal: core — Pass the guarded post-image and pending approvals from the current publication to the trigger rule. | cma_notifications::triggers::plan_published_notice
+    // formal: blocked — Project the original publication records into the Notifications rule in the supplied transaction. | Async publication sink and Notifications rule | Use the exact Sandbox before and after records or the current Agent and pending approval entries, preserving session and errors. | composition::notifications::publisher_tests::publisher_uses_the_exact_owner_and_cause_transaction
     fn stage<'a>(
         &'a self,
         session: &'a mut ClientSession,
