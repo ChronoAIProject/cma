@@ -14,6 +14,7 @@ use tokio::task::AbortHandle;
 mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
+#[cfg(test)]
 mod capacity;
 mod input_rule;
 pub(super) use input_rule::{InputStatus, RetainedInputAction};

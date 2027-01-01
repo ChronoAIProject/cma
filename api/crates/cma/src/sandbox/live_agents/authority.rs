@@ -16,6 +16,8 @@ pub(super) struct AuthorityWatermark {
 struct RetainedPublication {
     owner: OwnershipToken,
     conversation_id: String,
+    runtime_generation: u64,
+    authority_fence: u64,
     at: tokio::time::Instant,
 }
 
@@ -168,9 +170,9 @@ impl LiveAgentRegistry {
             },
             InputRequest {
                 conversation: &previous.conversation_id,
-                generation: watermark.runtime_generation,
+                generation: previous.runtime_generation,
                 owner: Some(InputOwner::from(&previous.owner)),
-                fence: Some(watermark.authority_fence),
+                fence: Some(previous.authority_fence),
             },
             previous.at.elapsed().as_millis(),
             active_turn,
@@ -238,6 +240,8 @@ impl LiveAgentRegistry {
             watermark.recent_retained_publication = Some(RetainedPublication {
                 owner,
                 conversation_id: attachment.conversation_id.clone(),
+                runtime_generation: attachment.runtime_generation,
+                authority_fence: attachment.authority_fence,
                 at: tokio::time::Instant::now(),
             });
         }
