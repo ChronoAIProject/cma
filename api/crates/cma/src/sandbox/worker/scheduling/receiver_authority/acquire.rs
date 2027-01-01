@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition::{
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     OperationGrantRenewal, ReceiverDispatchSource,
 };
-use cma_sandbox_ops::worker::receiver_placement_observation::receiver_grant_placement_matches;
+use cma_sandbox_ops::worker::receiver_placement_observation::observe_receiver_grant_placement;
 
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
@@ -222,9 +222,14 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 &mut clock,
                 ReceiverGrantPorts {
                     placement: |at| {
-                        let view = routing.snapshot(at)?;
-                        receiver_grant_placement_matches(view.work_scope(), scope, candidate)
-                            .then(|| view.valid_until())
+                        observe_receiver_grant_placement(
+                            at,
+                            |at| routing.snapshot(at),
+                            |view| view.work_scope(),
+                            |view| view.valid_until(),
+                            scope,
+                            candidate,
+                        )
                     },
                     server_time: || phases.server_time_ms(),
                     renew: |claim| async move {

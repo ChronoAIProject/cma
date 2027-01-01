@@ -66,6 +66,69 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn grant_deadline_reads_the_exact_placed_snapshot() {
+    use cma_sandbox_domain::placement::{ScopedCandidate, WorkScope};
+    use cma_sandbox_ops::worker::receiver_placement_observation::observe_receiver_grant_placement;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::Instant;
+
+    let sandbox = SandboxId("sbx_grant_deadline".into());
+    let shard = layer2_core::sandbox_shard_id(sandbox.as_str());
+    let buckets = [shard];
+    let scope = WorkScope {
+        member_instance_id: "member-one",
+        protocol: 1,
+        buckets: &buckets,
+        placement_revision: 5,
+    };
+    let candidate = ScopedCandidate {
+        id: sandbox.clone(),
+        sandbox_id: sandbox,
+        shard_id: shard,
+        placement_revision: 5,
+    };
+    let sampled_at = Instant::now() - Duration::from_millis(2);
+    let until = sampled_at + Duration::from_millis(11);
+    for (snapshot, expected, order) in [
+        (None, None, &["snapshot"][..]),
+        (Some(None), None, &["snapshot", "scope"][..]),
+        (Some(Some(4)), None, &["snapshot", "scope"][..]),
+        (
+            Some(Some(5)),
+            Some(until),
+            &["snapshot", "scope", "deadline"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = observe_receiver_grant_placement(
+            sampled_at,
+            |at| {
+                assert_eq!(at, sampled_at);
+                calls.borrow_mut().push("snapshot");
+                snapshot.map(|revision| (revision, until, buckets))
+            },
+            |view| {
+                calls.borrow_mut().push("scope");
+                view.0.map(|placement_revision| WorkScope {
+                    member_instance_id: "member-one",
+                    protocol: 1,
+                    buckets: &view.2,
+                    placement_revision,
+                })
+            },
+            |view| {
+                calls.borrow_mut().push("deadline");
+                view.1
+            },
+            &scope,
+            &candidate,
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn displaced_receiver_releases_the_original_claim_before_waking() {
     use cma_sandbox_domain::{placement::WorkScope, status::SandboxStatus};
     use cma_sandbox_ops::worker::receiver_acquisition::handle_displaced_receiver;

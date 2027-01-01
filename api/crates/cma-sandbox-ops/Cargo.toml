@@ -2175,6 +2175,7 @@ items = [
     "worker::receiver_placement_observation::observe_placement_loss",
     "worker::receiver_placement_observation::observe_displaced_claim",
     "worker::receiver_placement_observation::receiver_grant_placement_matches",
+    "worker::receiver_placement_observation::observe_receiver_grant_placement",
     "worker::receiver_placement_observation::receiver_candidate_in_scope",
     "worker::receiver_placement::assigns_shard",
     "worker::receiver_placement::held_deadline",

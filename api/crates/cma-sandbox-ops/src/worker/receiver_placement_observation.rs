@@ -80,3 +80,16 @@ pub fn receiver_grant_placement_matches(
         )
     })
 }
+
+// formal: blocked — Carry the original routing deadline only from an exact grant placement. | live routing snapshot and Tokio Instant | receiver_grant_in_scope | receiver_incarnation::grant_deadline_reads_the_exact_placed_snapshot
+pub fn observe_receiver_grant_placement<View>(
+    sampled_at: Instant,
+    snapshot: impl FnOnce(Instant) -> Option<View>,
+    scope: impl for<'a> FnOnce(&'a View) -> Option<WorkScope<'a>>,
+    deadline: impl FnOnce(&View) -> Instant,
+    admitted: &WorkScope<'_>,
+    candidate: &ScopedCandidate<SandboxId>,
+) -> Option<Instant> {
+    let view = snapshot(sampled_at)?;
+    receiver_grant_placement_matches(scope(&view), admitted, candidate).then(|| deadline(&view))
+}
