@@ -127,7 +127,10 @@ pub fn validate_home_snapshot<'a, E>(
     if !home_view_annotations_match(
         expected.annotations().get(DIGEST).map(String::as_str),
         actual.annotations().get(DIGEST).map(String::as_str),
-    ) || !home_snapshot_spec_matches(
+    ) {
+        return Err(HomeSnapshotIdentityError::Conflict);
+    }
+    if !home_snapshot_spec_matches(
         class,
         source_pvc,
         HomeSnapshotSpec {
