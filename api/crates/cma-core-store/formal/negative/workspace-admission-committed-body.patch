@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -277,3 +277,3 @@
+             None => true,
+-            Some(event) => event.is_some(),
++            Some(_) => true,
+         }

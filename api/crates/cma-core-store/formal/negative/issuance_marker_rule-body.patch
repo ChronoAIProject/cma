@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -30,3 +30,3 @@
+         IssuanceMarker::Int64(fence) if fence > 0 => {
+-            if accounted {
++            if !accounted {
+                 IssuanceMarkerDecision::Allow

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -118,3 +118,3 @@
+     forall |row: StoredRow, read: spec_fn(SettlementTerm) -> int|
+-        #[trigger] parent_selected(terms, row, read) <==> {
++        #[trigger] parent_selected(terms, row, read) <== {
+             &&& cell_matches((row.cell)(SettlementTerm::Id), read(SettlementTerm::Id))

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -24,3 +24,3 @@
+     match observation {
+-        FenceObservation::WriteMatched(1) | FenceObservation::ParentPresent(false) => {
++        FenceObservation::WriteMatched(0) | FenceObservation::ParentPresent(false) => {
+             FenceStep::Allow

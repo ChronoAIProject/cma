@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules.rs
++++ b/src/sandbox_storage/legacy_sessions/rules.rs
+@@ -19,3 +19,3 @@
+ pub fn legacy_field_count(count: usize) -> bool {
+-    count == crate::sandbox_storage::desktop_lease_evidence::rules::LEGACY_V1_FIELD_COUNT as usize
++    count >= crate::sandbox_storage::desktop_lease_evidence::rules::LEGACY_V1_FIELD_COUNT as usize
+ }

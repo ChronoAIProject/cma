@@ -1,32 +1,16 @@
 //! Debug records for writes to the Manager member document and their settlement.
 //! A driver session can be reused. Join command intervals in order within
 //! each replica and session hash, ending at its next terminal command.
-use layer2_core::{agent_ownership::OwnershipToken, diagnostic_context::DiagnosticContext};
-use mongodb::{
-    bson::{Bson, Document},
-    error::Error,
-    results::UpdateResult,
+use cma_core_store::transaction_terminal::command_timing::{
+    enabled, hash, micros, next_id, CommandTiming, TARGET,
 };
-use sha2::{Digest, Sha256};
-use std::{future::IntoFuture, time::Duration};
+use cma_core_store::transaction_terminal::guarded::{
+    admitted_permit_id_for_member, session_has_mismatched_member_permit,
+};
+use layer2_core::{agent_ownership::OwnershipToken, diagnostic_context::DiagnosticContext};
+use mongodb::{bson::Document, results::UpdateResult};
+use std::future::IntoFuture;
 use tokio::time::Instant;
-
-const TARGET: &str = "cma_member_write";
-
-fn enabled() -> bool {
-    tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
-}
-
-fn hash(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn session_hash(session: &Document) -> Option<String> {
-    match session.get("id")? {
-        Bson::Binary(id) => Some(hash(&id.bytes)),
-        _ => None,
-    }
-}
 
 pub(crate) use cma_kit_mongo::transactions::driver_code;
 
@@ -40,9 +24,9 @@ impl MemberWrite {
         owner: Option<&OwnershipToken>,
         session: Option<&Document>,
     ) -> Self {
-        if session.is_some_and(|session_id| {
-            super::transaction_terminal::session_has_mismatched_member_permit(session_id, member)
-        }) {
+        if session
+            .is_some_and(|session_id| session_has_mismatched_member_permit(session_id, member))
+        {
             tracing::error!(
                 target: TARGET,
                 operation,
@@ -53,9 +37,7 @@ impl MemberWrite {
         let Some(mut timer) = CommandTiming::start(operation, session) else {
             return Self(None);
         };
-        if let Some(permit_id) = session
-            .and_then(|id| super::transaction_terminal::admitted_permit_id_for_member(id, member))
-        {
+        if let Some(permit_id) = session.and_then(|id| admitted_permit_id_for_member(id, member)) {
             timer.set_permit(Some(permit_id));
         }
         let member_sha256 = hash(member);
@@ -97,89 +79,6 @@ impl MemberWrite {
         }
         result
     }
-}
-
-pub(super) struct CommandTiming {
-    id: u64,
-    operation: &'static str,
-    session: Option<String>,
-    permit_id: Option<u64>,
-    started: Instant,
-    finished: bool,
-}
-
-impl CommandTiming {
-    pub(super) fn start(operation: &'static str, session: Option<&Document>) -> Option<Self> {
-        enabled().then(|| Self {
-            id: next_id(),
-            operation,
-            session: session.and_then(session_hash),
-            permit_id: session.and_then(super::transaction_terminal::admitted_permit_id),
-            started: Instant::now(),
-            finished: false,
-        })
-    }
-
-    pub(super) fn set_permit(&mut self, permit_id: Option<u64>) {
-        self.permit_id = permit_id;
-    }
-
-    pub(super) fn deadline(&mut self) {
-        self.finished = true;
-        self.emit("deadline", None, None, None);
-    }
-
-    pub(super) fn finish<T>(&mut self, result: &mongodb::error::Result<T>, matched: Option<u64>) {
-        self.finished = true;
-        let error = result.as_ref().err();
-        let code = error.and_then(driver_code);
-        let outcome = match (error, code) {
-            (None, _) => "ok",
-            (_, Some(112)) => "write_conflict",
-            _ => "driver_error",
-        };
-        self.emit(outcome, code, matched, error);
-    }
-
-    fn emit(
-        &self,
-        outcome: &'static str,
-        code: Option<i32>,
-        matched: Option<u64>,
-        error: Option<&Error>,
-    ) {
-        tracing::debug!(target: TARGET, parent: None,
-            operation = self.operation,
-            command_id = self.id,
-            session_sha256 = self.session.as_deref(),
-            permit_id = self.permit_id,
-            elapsed_us = micros(self.started.elapsed()),
-            outcome,
-            driver_code = code,
-            matched,
-            transient_transaction = error.map(|error| error.contains_label(mongodb::error::TRANSIENT_TRANSACTION_ERROR)),
-            unknown_commit = error.map(|error| error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT)),
-            "Manager MongoDB operation finished"
-        );
-    }
-}
-
-impl Drop for CommandTiming {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.emit("cancelled", None, None, None);
-        }
-    }
-}
-
-pub(super) fn next_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
-    SEQUENCE.fetch_add(1, Ordering::Relaxed)
-}
-
-fn micros(duration: Duration) -> u64 {
-    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
 pub(super) struct AdmissionTiming {
@@ -241,6 +140,7 @@ mod tests {
         error::ErrorKind,
     };
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     struct Output(Arc<Mutex<Vec<u8>>>);
 
@@ -330,7 +230,9 @@ mod tests {
     #[test]
     fn member_write_permit_tripwire_validates_exact_target_member() {
         use crate::store::agent_ownership::admission::MemberAdmission;
-        use crate::store::transaction_terminal::{scope_permits_for_test, session_is_admitted_for};
+        use crate::store::transaction_terminal::{
+            session_is_admitted_for, AdmittedTransaction, GuardedSession,
+        };
 
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let output = Arc::clone(&bytes);
@@ -340,15 +242,17 @@ mod tests {
             .with_writer(move || Output(Arc::clone(&output)))
             .finish();
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
+            .enable_all()
             .start_paused(true)
             .build()
             .unwrap();
-        let session = doc! { "id": Binary {
-            subtype: BinarySubtype::Uuid, bytes: vec![42; 16]
-        }};
         tracing::subscriber::with_default(subscriber, || {
             runtime.block_on(async {
+                let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+                    .await
+                    .unwrap();
+                let guard = GuardedSession::from(client.start_session().await.unwrap());
+                let session = guard.id().clone();
                 let admission = MemberAdmission::new("member-a".into());
                 let deadline = Instant::now() + Duration::from_secs(2);
 
@@ -356,16 +260,29 @@ mod tests {
                     .admit_member("member-a", deadline, "sandbox_checkpoint")
                     .await
                     .unwrap();
-                scope_permits_for_test(session.clone(), &[single], async {
-                    assert!(session_is_admitted_for(&session, "member-a"));
-                    assert!(!session_is_admitted_for(&session, "member-b"));
-                    let _ok =
-                        MemberWrite::start("agent_effect", "member-a", None, None, Some(&session));
-                    assert!(bytes.lock().unwrap().is_empty());
-                    let _mismatch =
-                        MemberWrite::start("agent_effect", "member-b", None, None, Some(&session));
-                })
-                .await;
+                let first = AdmittedTransaction::new(single, &guard);
+                first
+                    .scope(async {
+                        assert!(session_is_admitted_for(&session, "member-a"));
+                        assert!(!session_is_admitted_for(&session, "member-b"));
+                        let _ok = MemberWrite::start(
+                            "agent_effect",
+                            "member-a",
+                            None,
+                            None,
+                            Some(&session),
+                        );
+                        assert!(bytes.lock().unwrap().is_empty());
+                        let _mismatch = MemberWrite::start(
+                            "agent_effect",
+                            "member-b",
+                            None,
+                            None,
+                            Some(&session),
+                        );
+                    })
+                    .await;
+                first.disarm();
 
                 let mismatch_log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
                 assert!(mismatch_log.contains("Unadmitted manager member fence write"));
@@ -379,7 +296,8 @@ mod tests {
                 assert_eq!(sorted.len(), 2);
                 assert_eq!(sorted[0].member(), "member-a");
                 assert_eq!(sorted[1].member(), "member-b");
-                scope_permits_for_test(session.clone(), &sorted, async {
+                let both = AdmittedTransaction::with_permits(sorted, &guard);
+                both.scope(async {
                     assert!(session_is_admitted_for(&session, "member-a"));
                     assert!(session_is_admitted_for(&session, "member-b"));
                     let _a =
@@ -388,6 +306,7 @@ mod tests {
                         MemberWrite::start("agent_effect", "member-b", None, None, Some(&session));
                 })
                 .await;
+                both.disarm();
                 assert!(bytes.lock().unwrap().is_empty());
             });
         });

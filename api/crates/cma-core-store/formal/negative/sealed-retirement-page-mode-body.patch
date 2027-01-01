@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules.rs
++++ b/src/sealed_retirement_discovery/rules.rs
+@@ -22,3 +22,3 @@
+ ) -> RetirementPageMode {
+-    if limit == 0 || limit > maximum || !cursor_current {
++    if limit == 0 || limit >= maximum || !cursor_current {
+         RetirementPageMode::Invalid

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules.rs
++++ b/src/sandbox_storage/legacy_sessions/rules.rs
+@@ -55,3 +55,3 @@
+     };
+-    valid && time().is_some()
++    valid && time().is_none()
+ }

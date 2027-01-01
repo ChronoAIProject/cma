@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -298,3 +298,3 @@
+ pub fn history_hold(turn: u64, head: u64, maximum: u64) -> Option<HoldReason> {
+-    if head < turn || head - turn >= maximum {
++    if head < turn || head - turn > maximum {
+         Some(HoldReason::HistoryBudget)

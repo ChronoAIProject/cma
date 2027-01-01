@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -112,3 +112,3 @@
+     } else {
+-        None
++        failure
+     }

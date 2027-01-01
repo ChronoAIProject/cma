@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -51,3 +51,3 @@
+         MigrationReceipt::Recorded => exact,
+-        MigrationReceipt::Invalid => row is Some && !exact,
++        MigrationReceipt::Invalid => row is Some,
+     }

@@ -28,7 +28,7 @@ impl AuditEvidencePort for Port<'_> {
         row: &Document,
         session: &mut ClientSession,
     ) -> std::result::Result<Option<Self::Source>, AuditReadError> {
-        command_evidence::read_source(self.0, agent, row, session)
+        command_evidence::read_source(self.0.logs(), agent, row, session)
             .await
             .map_err(observe_error)
     }
@@ -43,7 +43,7 @@ impl AuditEvidencePort for Port<'_> {
         AuditReadError,
     > {
         command_evidence::read_for_audit(
-            self.0,
+            self.0.logs(),
             source,
             commands.iter().map(|(_, command)| command),
             session,

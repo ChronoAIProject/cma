@@ -415,6 +415,18 @@ pub open spec fn staged_batch_capacity(rows: usize, used: usize, previous: Optio
     &&& (result matches Some(bytes) ==> bytes as int == total)
 }
 
+pub open spec fn audit_reply_rule(
+    count: ReplyCount, expected: usize, errors: ReplyErrors, concern: bool, result: bool,
+) -> bool {
+    let full = match count {
+        ReplyCount::Int32(count) => count as int == expected as int,
+        ReplyCount::Int64(count) => count as int == expected as int,
+        ReplyCount::Missing | ReplyCount::Other => false,
+    };
+    let clean = errors is Missing || errors == ReplyErrors::List(0);
+    result == (full && clean && !concern)
+}
+
 pub open spec fn staged_evidence_write_kind(kind: &str, result: bool) -> bool {
     result == (kind@ == "output_change"@)
 }

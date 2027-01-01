@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -303,3 +303,3 @@
+     full || match expires.checked_sub(15_000) {
+-        Some(half) => now >= half,
++        Some(half) => now > half,
+         None => true,

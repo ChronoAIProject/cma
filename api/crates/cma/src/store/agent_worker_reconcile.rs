@@ -106,7 +106,7 @@ async fn reconcile_publication_snapshot(
     if let Some(recorded) = &receipt.segmented {
         if recorded.next != receipt.agent
             || recorded.logs != receipt.logs
-            || !recorded.matches(store, session).await?
+            || !recorded.matches(store.logs(), session).await?
         {
             return Ok(false);
         }

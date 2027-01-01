@@ -1,0 +1,6 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -135,3 +135,2 @@
+         || kind == "turn_failed"
+-        || kind == "turn_interrupted"
+         || kind == "conversation_gap"

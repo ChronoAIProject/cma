@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -55,3 +55,3 @@
+         ScanCaller::RuntimeReconciliation => kind == Some(CallerKind::RuntimeReconciliation),
+-        ScanCaller::RecoveryProof => kind == Some(CallerKind::RecoveryProof),
++        ScanCaller::RecoveryProof => kind is Some,
+         ScanCaller::InactivityProof => kind == Some(CallerKind::InactivityProof),

@@ -68,7 +68,7 @@ pub(in crate::store) async fn require_command_cohort_index(
         })
         .await
         .map_err(|_| "Command cohort collection unavailable")?;
-    crate::store::agent_log_segments::capture::preview_budget::catalog_response(&response)?;
+    cma_core_store::agent_log_segments::preview_budget::catalog_response(&response)?;
     let specifications = index_inventory::entries(&response)?;
     let [specification] = specifications.as_slice() else {
         return Err("Command cohort collection is missing");

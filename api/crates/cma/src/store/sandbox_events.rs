@@ -1,39 +1,25 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
-mod append;
-
-pub(super) use append::{
-    append_access_grant_in_transaction, append_after_revision_in_transaction,
-    append_after_sandbox_update, append_in_transaction, append_with_receipt,
-};
-
 use crate::store::transaction_terminal::GuardedTerminal as _;
+pub(super) use cma_core_store::sandbox_storage::event_append::EventAppendError as TransactionEventError;
+use cma_core_store::sandbox_storage::event_append::EventParentSchema;
+use cma_core_store::sandbox_storage::event_reads::event_sequence_index;
 pub(super) use cma_core_store::sandbox_storage::event_records::{
     event_document, event_id, read_event,
 };
 use layer2_core::ids::SandboxId;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError, MAX_PAGE_SIZE};
+use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
-use mongodb::bson::{doc, Document};
-use mongodb::options::{IndexOptions, ReadConcern};
+use mongodb::bson::Document;
 use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, signed, start_transaction, unsigned, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, start_transaction, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 
 pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
-    let sequence = IndexModel::builder()
-        .keys(doc! { "sandbox_id": 1, "seq": 1 })
-        .options(
-            IndexOptions::builder()
-                .name("sandbox_events_sequence".to_string())
-                .unique(true)
-                .build(),
-        )
-        .build();
-    std::iter::once(sequence)
+    std::iter::once(event_sequence_index())
         .chain(super::retained_reopen::receipt_indexes())
         .collect()
 }
@@ -49,9 +35,138 @@ pub(super) async fn ensure_indexes(
         })
 }
 
-pub(super) enum TransactionEventError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
+const PARENT_SCHEMA: EventParentSchema = EventParentSchema {
+    query: super::work_schema::query,
+    require: super::work_schema::require,
+};
+
+pub(super) async fn append_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
+}
+
+/// Append and meter a lifecycle event against the revision replaced in this transaction.
+// formal: blocked — Meter the new event sequence against the supplied predecessor revision on the caller session. | MongoDB session | Forward the exact replaced revision on the caller session to the event and Usage writer, which uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
+pub(super) async fn append_after_revision_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    previous_revision: u64,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(
+        store,
+        session,
+        sandbox_id,
+        appended_at,
+        kind,
+        None,
+        Some(previous_revision),
+    )
+    .await
+}
+
+pub(super) async fn append_with_receipt(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    receipt: Option<Document>,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(store, session, sandbox_id, appended_at, kind, receipt, None).await
+}
+
+/// Core Store writes the event. Usage follows from the same row in the same transaction.
+// formal: blocked — Meter the exact event written on the caller session using its expected Usage revision. | MongoDB session | Feed the exact saved event and aggregate to the Usage writer on the same session. It uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
+async fn append_metered(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    receipt: Option<Document>,
+    previous_revision: Option<u64>,
+) -> Result<SandboxEvent, TransactionEventError> {
+    let (event, document) = store
+        .core()
+        .append_sandbox_event_row(
+            session,
+            sandbox_id,
+            appended_at,
+            kind,
+            receipt,
+            PARENT_SCHEMA,
+        )
+        .await?;
+    super::sandbox_usage::lifecycle_event_for_document(
+        store,
+        session,
+        &document,
+        &event,
+        previous_revision,
+    )
+    .await?;
+    Ok(event)
+}
+
+/// Append a validated grant revision using its scoped usage reader.
+pub(super) async fn append_access_grant_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+) -> Result<SandboxEvent, TransactionEventError> {
+    let (event, document) = store
+        .core()
+        .append_sandbox_access_grant_event(session, sandbox_id, appended_at, kind, PARENT_SCHEMA)
+        .await?;
+    super::sandbox_usage::lifecycle_event_for_access_grant_document(
+        store, session, &document, &event, None,
+    )
+    .await?;
+    Ok(event)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn append_after_sandbox_update(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    aggregate: &Document,
+    sandbox_id: &SandboxId,
+    first_seq: u64,
+    appended_at: &str,
+    kinds: Vec<SandboxEventKind>,
+    prefetched_usage: Option<Option<Document>>,
+) -> Result<layer2_core::sandbox::Sandbox, TransactionEventError> {
+    let events = store
+        .core()
+        .append_sandbox_events_after_update(
+            session,
+            aggregate,
+            sandbox_id,
+            first_seq,
+            appended_at,
+            kinds,
+            PARENT_SCHEMA,
+        )
+        .await?;
+    super::sandbox_usage::lifecycle_events_for_document_with_usage(
+        store,
+        session,
+        aggregate,
+        &events,
+        None,
+        prefetched_usage,
+    )
+    .await
 }
 
 pub(super) async fn validate_in_transaction(
@@ -61,32 +176,10 @@ pub(super) async fn validate_in_transaction(
     session: &mut ClientSession,
 ) -> Result<(), TransactionEventError> {
     let mut read = super::mongo_read_telemetry::Read::find(store.sandbox_events.name());
-    let mut cursor = store
-        .sandbox_events
-        .find(doc! { "sandbox_id": sandbox_id.as_str() })
-        .sort(doc! { "seq": 1 })
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?;
-    let mut sequence = 0_u64;
-    while let Some(document) = read
-        .next_in_session(&mut cursor, &mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?
-    {
-        let event = read_event(&document).map_err(TransactionEventError::Domain)?;
-        if sequence.checked_add(1) != Some(event.seq) || event.seq > last_seq {
-            return Err(TransactionEventError::Domain(
-                SandboxStoreError::SequenceConflict,
-            ));
-        }
-        sequence = event.seq;
-    }
-    if sequence != last_seq {
-        return Err(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ));
-    }
+    store
+        .core()
+        .validate_sandbox_events_in(sandbox_id, last_seq, session, |bytes| read.document(bytes))
+        .await?;
     read.complete();
     Ok(())
 }
@@ -95,22 +188,7 @@ pub(super) async fn reconcile_event(
     store: &MongoSandboxStore,
     expected: &SandboxEvent,
 ) -> Result<Option<SandboxEvent>, SandboxStoreError> {
-    let found = store
-        .sandbox_events
-        .find_one(doc! { "_id": event_id(&expected.sandbox_id, expected.seq) })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    match found {
-        Some(document) => {
-            let actual = read_event(&document)?;
-            if &actual == expected {
-                Ok(Some(actual))
-            } else {
-                Err(SandboxStoreError::SequenceConflict)
-            }
-        }
-        None => Ok(None),
-    }
+    store.core().confirm_sandbox_event(expected).await
 }
 
 pub(super) async fn reconcile_event_with_snapshot_session(
@@ -118,60 +196,10 @@ pub(super) async fn reconcile_event_with_snapshot_session(
     expected: &SandboxEvent,
     session: &mut ClientSession,
 ) -> Result<Option<SandboxEvent>, SandboxStoreError> {
-    let found = store
-        .sandbox_events
-        .find_one(doc! { "_id": event_id(&expected.sandbox_id, expected.seq) })
-        .read_concern(ReadConcern::snapshot())
-        .session(session)
+    store
+        .core()
+        .confirm_sandbox_event_in(expected, session)
         .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    match found {
-        Some(document) => {
-            let actual = read_event(&document)?;
-            if &actual == expected {
-                Ok(Some(actual))
-            } else {
-                Err(SandboxStoreError::SequenceConflict)
-            }
-        }
-        None => Ok(None),
-    }
-}
-
-async fn reconcile_append_after_unknown(
-    store: &MongoSandboxStore,
-    expected: &SandboxEvent,
-    snapshot_time: mongodb::bson::Timestamp,
-) -> Result<Option<SandboxEvent>, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(snapshot_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let aggregate = store
-        .sandboxes
-        .find_one(doc! { "_id": expected.sandbox_id.as_str() })
-        .projection(doc! { "document_schema_version": 1, "last_seq": 1 })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(aggregate) = aggregate else {
-        return Ok(None);
-    };
-    crate::store::work_schema::require(&aggregate).map_err(SandboxStoreError::Corrupt)?;
-    let last_seq = aggregate
-        .get_i64("last_seq")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-        .and_then(|seq| {
-            unsigned(seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)
-        })?;
-    if last_seq != expected.seq {
-        return Ok(None);
-    }
-    reconcile_event_with_snapshot_session(store, expected, &mut session).await
 }
 
 #[async_trait::async_trait]
@@ -249,7 +277,13 @@ impl SandboxEventStore for MongoSandboxStore {
                     let unresolved_error = commit_error.clone();
                     let store = self.clone();
                     return wait_for_reconciliation("sandbox event commit", async move {
-                        reconcile_append_after_unknown(&store, &event, snapshot_time)
+                        store
+                            .core()
+                            .confirm_unknown_event_append(
+                                &event,
+                                snapshot_time,
+                                super::work_schema::require,
+                            )
                             .await?
                             .ok_or_else(|| {
                                 SandboxStoreError::Unavailable(format!(
@@ -281,82 +315,29 @@ impl SandboxEventStore for MongoSandboxStore {
         after: u64,
         limit: u16,
     ) -> Result<Vec<SandboxEvent>, SandboxStoreError> {
-        if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let Some(aggregate) = self
-            .sandboxes
-            .find_one(doc! { "_id": sandbox_id.as_str() })
-            .projection(doc! { "document_schema_version": 1, "last_seq": 1 })
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        let Some(page) = self
+            .core()
+            .sandbox_event_page(sandbox_id, after, limit, super::work_schema::require)
+            .await?
         else {
             return Ok(Vec::new());
         };
-        crate::store::work_schema::require(&aggregate).map_err(SandboxStoreError::Corrupt)?;
-        let last_seq = aggregate
-            .get_i64("last_seq")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-            .and_then(|value| {
-                unsigned(value, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)
-            })?;
-        if after >= last_seq {
-            return Ok(Vec::new());
-        }
-        let after_signed =
-            signed(after, "sandbox event cursor").map_err(|_| SandboxStoreError::InvalidPage)?;
-        let high_water =
-            signed(last_seq, "sandbox event high water").map_err(SandboxStoreError::Corrupt)?;
+        // An empty range never queries the events, so it is not counted as a read.
         let mut read = super::mongo_read_telemetry::Read::find(self.sandbox_events.name());
-        let mut cursor = self
-            .sandbox_events
-            .find(doc! {
-                "sandbox_id": sandbox_id.as_str(),
-                "seq": { "$gt": after_signed, "$lte": high_water },
-            })
-            .sort(doc! { "seq": 1 })
-            .limit(i64::from(limit))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let mut events = Vec::new();
-        while let Some(document) = read
-            .next(&mut cursor)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        {
-            events.push(read_event(&document)?);
-        }
-        verify_contiguous(after, last_seq, limit, &events)?;
+        let events = self
+            .core()
+            .read_sandbox_event_page(sandbox_id, page, |bytes| read.document(bytes))
+            .await?;
         read.complete();
         Ok(events)
     }
 }
 
-pub(super) fn verify_contiguous(
-    after: u64,
-    last_seq: u64,
-    limit: u16,
-    events: &[SandboxEvent],
-) -> Result<(), SandboxStoreError> {
-    let available = last_seq.saturating_sub(after);
-    let expected_len = available.min(u64::from(limit)) as usize;
-    if events.len() != expected_len {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
-    for (offset, event) in events.iter().enumerate() {
-        let expected = after
-            .checked_add(offset as u64 + 1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if event.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cma_core_store::sandbox_storage::event_reads::verify_contiguous;
+    use mongodb::bson::doc;
 
     #[test]
     fn event_index_and_gap_detector_are_exact() {

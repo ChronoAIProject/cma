@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -49,3 +49,3 @@
+     match worktree {
+-        Some(worktree) if victims_name_each_other(agent, worktree) => VictimAgentAdmission::Live,
++        Some(worktree) if agent.worktree == worktree.id => VictimAgentAdmission::Live,
+         _ => VictimAgentAdmission::InconsistentLineage,

@@ -43,18 +43,7 @@ pub(super) async fn finish_discovery<T>(
     }
 }
 
-pub(super) async fn transaction_phase<T>(
-    worker: &'static str,
-    phase: &'static str,
-    operation: impl std::future::Future<Output = T>,
-) -> T {
-    let started = tokio::time::Instant::now();
-    tracing::debug!(target: "cma_worker_transactions", worker, phase, "transaction phase entered");
-    let result = operation.await;
-    tracing::debug!(target: "cma_worker_transactions", worker, phase,
-        elapsed_ms = started.elapsed().as_millis(), "transaction phase completed");
-    result
-}
+pub(super) use cma_core_store::transaction_terminal::publication::transaction_phase;
 
 pub(in crate::store) fn exhausted(last_transient: Option<String>) -> SandboxStoreError {
     // Reaching this branch means every attempt failed before any possible commit

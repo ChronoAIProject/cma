@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -60,3 +60,3 @@
+     &&& (outcome is Corrupt) == (successor is Some)
+-    &&& (outcome is Proved) == (successor is None && checkpoint_valid)
++    &&& (outcome is Proved) ==> (successor is None)
+ }

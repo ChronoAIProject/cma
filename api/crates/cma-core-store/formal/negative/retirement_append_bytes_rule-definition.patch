@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules_spec.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    total == if document <= 16 * 1024 * 1024 && pending as int + document as int <= usize::MAX {
++    (total is Some) ==> total == if document <= 16 * 1024 * 1024 && pending as int + document as int <= usize::MAX {
+         Some((pending as int + document as int) as usize)

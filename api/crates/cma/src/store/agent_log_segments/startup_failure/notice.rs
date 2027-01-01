@@ -1,4 +1,5 @@
 //! Publish a pre-Ready challenge under the exact numbered startup custody.
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::store::{apply_agent_sign_in, AgentWorkMutation};
 use layer2_core::sandbox::{AgentCleanupDebt, AgentLogEntry, AgentLogKind, Sandbox};

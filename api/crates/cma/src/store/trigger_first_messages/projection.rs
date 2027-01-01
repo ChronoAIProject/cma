@@ -92,9 +92,13 @@ pub(in crate::store) async fn project_terminal(
         },
     };
 
-    let semantic =
-        crate::store::agent_log_integrity::audit_checkpoint(store, &prior_agent, &entries, session)
-            .await?;
+    let semantic = crate::store::agent_log_integrity::audit_checkpoint(
+        store.logs(),
+        &prior_agent,
+        &entries,
+        session,
+    )
+    .await?;
     let integrity = super::super::agent_log_integrity::prepare_append(
         &agent,
         &summary,
