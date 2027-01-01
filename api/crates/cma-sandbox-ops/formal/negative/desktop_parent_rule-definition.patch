@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules_spec.rs
++++ b/src/desktop_prepared_rules_spec.rs
+@@ -13,3 +13,3 @@
+     match result {
+-        ContextualParent::Workspace(id) => workspace.is_some() && workspace.unwrap()@ == id@,
++        ContextualParent::Workspace(id) => workspace.is_some() && workspace.unwrap()@ == id@ || sandbox.is_some(),
+         ContextualParent::Sandbox(id) => workspace.is_none() && sandbox.is_some() && sandbox.unwrap()@ == id@,

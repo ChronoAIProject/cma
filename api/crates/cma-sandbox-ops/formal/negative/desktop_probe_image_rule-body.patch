@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules.rs
++++ b/src/desktop_prepared_rules.rs
+@@ -61,3 +61,3 @@
+         matches!(probe, DesktopProbe::Available),
+-        matches!(probe, DesktopProbe::TemporarilyUnavailable),
++        matches!(probe, DesktopProbe::Unsupported),
+         workspace.is_some() || sandbox.is_some(),

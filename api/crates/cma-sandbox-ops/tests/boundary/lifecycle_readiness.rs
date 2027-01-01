@@ -908,3 +908,157 @@ fn contextual_workspace_failure_keeps_original_error() {
         }
     }
 }
+
+#[tokio::test]
+async fn desktop_preparation_keeps_the_original_effects() {
+    use cma_sandbox_ops::desktop_prepared_driver::prepare_desktop_agent;
+    use std::{cell::RefCell, future::ready};
+
+    let cases = [
+        (true, false, false, vec![], Ok(())),
+        (true, true, false, vec!["pair"], Ok(())),
+        (false, false, false, vec!["wait"], Ok(())),
+        (false, true, false, vec!["running", "wait", "ready"], Ok(())),
+        (false, true, true, vec!["running", "wait"], Err(9u8)),
+    ];
+    for (already_ready, desktop, refused, expected, answer) in cases {
+        let trace = RefCell::new(Vec::new());
+        let result = prepare_desktop_agent(
+            already_ready,
+            desktop,
+            |first, second| {
+                assert_eq!(
+                    first,
+                    (
+                        "desktop_preparation",
+                        "running",
+                        "Preparing the Agent desktop; the first task is retained"
+                    )
+                );
+                assert_eq!(
+                    second,
+                    (
+                        "desktop_preparation",
+                        "ready",
+                        "Desktop prepared; Live requires an observed frame"
+                    )
+                );
+                trace.borrow_mut().push("pair");
+                ready(Ok(()))
+            },
+            |(phase, status, message)| {
+                assert_eq!(phase, "desktop_preparation");
+                assert_eq!(
+                    message,
+                    if status == "running" {
+                        "Preparing the Agent desktop; the first task is retained"
+                    } else {
+                        "Desktop prepared; Live requires an observed frame"
+                    }
+                );
+                trace.borrow_mut().push(status);
+                ready(Ok(()))
+            },
+            || {
+                trace.borrow_mut().push("wait");
+                ready(if refused { Err(9u8) } else { Ok(()) })
+            },
+        )
+        .await;
+        assert_eq!(result, answer);
+        assert_eq!(trace.into_inner(), expected);
+    }
+}
+
+#[test]
+fn desktop_parent_image_and_pool_keep_original_evidence() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_ops::{
+        desktop_prepared_rules::{
+            desktop_agent_ready, desktop_image_admission, desktop_parent, desktop_pool,
+            desktop_probe_image, DesktopImageAdmission, DesktopProbe,
+        },
+        lifecycle_authority_rules::ContextualParent,
+        lifecycle_provision_rules::{DesktopImageChoice, LifecyclePool},
+    };
+    assert_eq!(
+        desktop_image_admission(false, Some("original")),
+        DesktopImageAdmission::Keep(Some("original"))
+    );
+    assert_eq!(
+        desktop_image_admission(true, Some("original")),
+        DesktopImageAdmission::Inspect(Some("original"))
+    );
+    assert_eq!(
+        desktop_image_admission(true, None::<&str>),
+        DesktopImageAdmission::Inspect(None)
+    );
+    assert_eq!(
+        desktop_parent(Some("w"), Some("s")),
+        ContextualParent::Workspace("w")
+    );
+    assert_eq!(
+        desktop_parent(None, Some("s")),
+        ContextualParent::Sandbox("s")
+    );
+    assert_eq!(desktop_parent(None, None), ContextualParent::NoParent);
+    assert_eq!(desktop_pool(None, Some("s"), true), LifecyclePool::Existing);
+    assert_eq!(
+        desktop_pool(Some("w"), None, false),
+        LifecyclePool::Existing
+    );
+    assert_eq!(desktop_pool(None, None, true), LifecyclePool::Machine);
+    assert_eq!(desktop_pool(None, None, false), LifecyclePool::Agent);
+    for (probe, workspace, sandbox, expected) in [
+        (
+            DesktopProbe::Available,
+            None,
+            None,
+            DesktopImageChoice::CapabilityImage,
+        ),
+        (
+            DesktopProbe::Available,
+            None,
+            Some("s"),
+            DesktopImageChoice::RetainedImage,
+        ),
+        (
+            DesktopProbe::Available,
+            Some("w"),
+            None,
+            DesktopImageChoice::RetainedImage,
+        ),
+        (
+            DesktopProbe::Unsupported,
+            Some("w"),
+            Some("s"),
+            DesktopImageChoice::Unsupported,
+        ),
+        (
+            DesktopProbe::TemporarilyUnavailable,
+            None,
+            None,
+            DesktopImageChoice::Unavailable,
+        ),
+    ] {
+        assert_eq!(desktop_probe_image(probe, workspace, sandbox), expected);
+    }
+    for status in [
+        AgentStatus::Starting,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+        AgentStatus::Stopping,
+        AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
+        AgentStatus::Failed,
+        AgentStatus::Deleted,
+    ] {
+        assert_eq!(
+            desktop_agent_ready(status),
+            status.is_live() && status != AgentStatus::Starting
+        );
+    }
+}

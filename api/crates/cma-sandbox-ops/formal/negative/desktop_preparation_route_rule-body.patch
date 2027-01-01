@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules.rs
++++ b/src/desktop_prepared_rules.rs
+@@ -21,3 +21,3 @@
+         (true, false) => DesktopPreparationRoute::Complete,
+-        (true, true) => DesktopPreparationRoute::ReportPair,
++        (true, true) => DesktopPreparationRoute::ReportAndWait,
+         (false, false) => DesktopPreparationRoute::Wait,

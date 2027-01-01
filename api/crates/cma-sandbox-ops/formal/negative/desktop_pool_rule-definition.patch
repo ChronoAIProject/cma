@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules_spec.rs
++++ b/src/desktop_prepared_rules_spec.rs
+@@ -25,3 +25,3 @@
+         LifecyclePool::Existing => workspace.is_some() || sandbox.is_some(),
+-        LifecyclePool::Machine => workspace.is_none() && sandbox.is_none() && machine,
++        LifecyclePool::Machine => workspace.is_none() && machine,
+         LifecyclePool::Agent => workspace.is_none() && sandbox.is_none() && !machine,

@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules.rs
++++ b/src/desktop_prepared_rules.rs
+@@ -69,3 +69,3 @@
+ pub fn desktop_agent_ready(status: AgentStatus) -> bool {
+-    lifecycle_ready_agent(status.is_live(), matches!(status, AgentStatus::Starting))
++    lifecycle_ready_agent(status.is_live(), matches!(status, AgentStatus::Paused))
+ }

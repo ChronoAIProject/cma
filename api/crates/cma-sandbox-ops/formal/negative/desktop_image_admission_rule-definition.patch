@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules_spec.rs
++++ b/src/desktop_prepared_rules_spec.rs
+@@ -49,3 +49,3 @@
+     match result {
+-        DesktopImageAdmission::Keep(original) => !requested && original == resolved,
++        DesktopImageAdmission::Keep(original) => original == resolved,
+         DesktopImageAdmission::Inspect(original) => requested && original == resolved,

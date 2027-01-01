@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules.rs
++++ b/src/desktop_prepared_rules.rs
+@@ -43,3 +43,3 @@
+ pub fn desktop_pool(workspace: Option<&str>, sandbox: Option<&str>, machine: bool) -> LifecyclePool {
+-    lifecycle_pool(workspace.is_some() || sandbox.is_some(), machine)
++    lifecycle_pool(workspace.is_some() && sandbox.is_some(), machine)
+ }

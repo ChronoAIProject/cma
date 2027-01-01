@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules_spec.rs
++++ b/src/desktop_prepared_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn desktop_agent_ready_rule(status: AgentStatus, result: bool) -> bool {
+-    result <==> (cma_sandbox_domain::status::agent_live(status, true) && !(status is Starting))
++    (result <==> (cma_sandbox_domain::status::agent_live(status, true) && !(status is Starting))) || (result && status is Starting)
+ }

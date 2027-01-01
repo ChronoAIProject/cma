@@ -1745,3 +1745,5 @@ mod lifecycle_route_client;
 mod existing_sandbox_client;
 
 mod existing_workspace_agent_client;
+
+mod desktop_prepared_client;

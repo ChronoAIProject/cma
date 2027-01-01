@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules.rs
++++ b/src/desktop_prepared_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn desktop_parent<'a>(workspace: Option<&'a str>, sandbox: Option<&'a str>) -> ContextualParent<'a> {
+-    lifecycle_contextual_parent(workspace, sandbox, None, "")
++    lifecycle_contextual_parent(sandbox, workspace, None, "")
+ }

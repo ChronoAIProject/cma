@@ -1,0 +1,7 @@
+--- a/src/desktop_prepared_rules_spec.rs
++++ b/src/desktop_prepared_rules_spec.rs
+@@ -37,3 +37,3 @@
+         DesktopImageChoice::RetainedImage => probe is Available && (workspace.is_some() || sandbox.is_some()),
+-        DesktopImageChoice::CapabilityImage => probe is Available && workspace.is_none() && sandbox.is_none(),
++        DesktopImageChoice::CapabilityImage => probe is Available,
+     }
