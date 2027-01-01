@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::hosted_acp_typed as shape_owner;
 use crate::hosted_acp_typed_policy::typed_peak;
 
+// formal: core — Select the larger of the actual maximum typed work and diagnostic overlap. | hosted::acp_typed_policy::typed_peak
 pub(super) fn maximum_working_bytes() -> crate::Result<usize> {
     let maximum = Shape(shape_owner::maximum_shape());
     // Credit-error scanning and typed result decoding are sequential.
@@ -18,6 +19,7 @@ pub(super) fn maximum_working_bytes() -> crate::Result<usize> {
 }
 
 #[cfg(test)]
+// formal: core — Select the larger retained coefficient for the maximum node count. | hosted::acp_typed_policy::typed_peak
 pub(super) fn maximum_retained_bytes() -> crate::Result<usize> {
     // A map pair consumes two nodes, while an array element consumes one.
     // Taking the larger coefficient avoids charging both maxima to one node.
@@ -38,20 +40,24 @@ pub(in crate::hosted::live) struct Shape(shape_owner::Shape);
 
 impl std::ops::Deref for Shape {
     type Target = shape_owner::Shape;
+    // formal: no decision — Borrow the same lower shape.
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
 impl Shape {
+    // formal: blocked — Traverse the actual serializer without constructing a second value. | Serde Serialize and lower typed shape | Preserve the original shape or the fixed typed-layout refusal. | hosted::live::acp::ingress::allocation_tests::typed_shape_and_alternative_work_keep_the_original_reservations
     pub(in crate::hosted::live) fn serialized(value: &impl serde::Serialize) -> crate::Result<Self> {
         shape_owner::Shape::serialized(value).map(Self).map_err(|_| invalid())
     }
 
+    // formal: blocked — Observe the actual borrowed JSON tree. | Serde JSON Value and lower typed shape | Preserve the original shape or the fixed typed-layout refusal. | hosted::live::acp::ingress::allocation_tests::typed_shape_and_alternative_work_keep_the_original_reservations
     pub(in crate::hosted::live) fn inspect(value: &Value) -> crate::Result<Self> {
         shape_owner::Shape::inspect(value).map(Self).map_err(|_| invalid())
     }
 
+    // formal: blocked — Request the original complete retained allocation layout. | Platform type layout and checked allocation plan | Use all four observed terms plus both shared owner sizes. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
     pub(in crate::hosted::live) fn retained<T>(&self) -> crate::Result<usize> {
         let [strings, maps, sequences, headers] = self.0.retained_terms().map_err(|_| invalid())?;
         AllocationPlan::new("typed retained layout", &[
@@ -65,6 +71,7 @@ impl Shape {
             .map(|plan| plan.requested_bytes())
     }
 
+    // formal: blocked — Request the original complete decoder overlap. | Platform type layout and checked allocation plan | Preserve all three observed terms and the fixed refusal. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
     fn working(&self) -> crate::Result<usize> {
         let terms = self.0.working_terms().map_err(|_| invalid())?;
         AllocationPlan::new("typed decode overlap", &terms)
@@ -78,6 +85,7 @@ pub(in crate::hosted::live) struct TypedAdmission {
 }
 
 impl TypedAdmission {
+    // formal: no decision — Forward the original value and policy with zero alternative work.
     pub(in crate::hosted::live) fn new<T>(
         value: &Value,
         policy: &IngressOwnershipPolicy,
@@ -85,6 +93,7 @@ impl TypedAdmission {
         Self::with_alternative_work::<T>(value, policy, 0, 0)
     }
 
+    // formal: blocked — Reserve the actual retained and transformation storage before returning admission. | Ingress ledger and typed shape | Preserve the retained-first order; charge the checked larger decoder/alternative work and release both on failure. | hosted::live::acp::ingress::allocation_tests::typed_shape_and_alternative_work_keep_the_original_reservations
     pub(in crate::hosted::live) fn with_alternative_work<T>(
         value: &Value,
         policy: &IngressOwnershipPolicy,
@@ -109,10 +118,12 @@ impl TypedAdmission {
         })
     }
 
+    // formal: blocked — Construct the value under the admitted retained scope. | Owned ingress scope | Keep the working reservation through initialization and retained storage through the returned value. | hosted::live::acp::ingress::allocation_tests::typed_shape_and_alternative_work_keep_the_original_reservations
     pub(in crate::hosted::live) fn initialize<T>(self, initialize: impl FnOnce() -> T) -> OwnedWork<T> {
         IngressWorkScope::new(self.retained).initialize_owned(initialize)
     }
 
+    // formal: blocked — Decode the actual value while its original admission is held. | Serde deserialization and retained ingress scope | Preserve both original success and diagnostic custody. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
     pub(in crate::hosted::live) fn decode<T: serde::de::DeserializeOwned>(
         self,
         value: &Value,
@@ -122,6 +133,7 @@ impl TypedAdmission {
     }
 }
 
+// formal: no decision — Construct the original fixed typed-layout rejection.
 fn invalid() -> crate::AdapterError {
     crate::AdapterError::Rejected(text("typed ingress layout exceeds supported bounds"))
 }

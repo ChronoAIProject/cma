@@ -40,6 +40,7 @@ impl SplitTransport for BridgeSocket {
     }
 }
 
+// formal: blocked — Assemble the pinned split backing layout before admission. | Futures BiLock and platform type layout | Charge the socket, atomic pointer, alignment, parked/replacement wakers and shared owner using the original checked allocation plan. | hosted::live::acp::ingress::socket::split::tests::contended_split_waker_allocation_fits_the_pre_admitted_layout
 fn split_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     // futures-util 0.3.32 BiLock stores AtomicPtr<Waker> and
     // Option<UnsafeCell<Socket>> in one Arc. Include field/Arc alignment and

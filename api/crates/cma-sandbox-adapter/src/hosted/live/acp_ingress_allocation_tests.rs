@@ -356,3 +356,47 @@ fn updates() -> Vec<(&'static str, Value)> {
 
 #[path = "acp_ingress_preparation_tests.rs"]
 mod preparation;
+
+#[test]
+fn typed_shape_and_alternative_work_keep_the_original_reservations() {
+    use super::typed::Shape;
+
+    let value = json!("abc");
+    let inspected = Shape::inspect(&value).unwrap();
+    let serialized = Shape::serialized(&value).unwrap();
+    assert_eq!((inspected.nodes, inspected.string_bytes), (1, 3));
+    assert_eq!((serialized.nodes, serialized.string_bytes), (1, 3));
+    let retained_bytes = inspected.retained::<Value>().unwrap();
+    assert_eq!(serialized.retained::<Value>().unwrap(), retained_bytes);
+
+    let too_deep = (0..65).fold(Value::Null, |child, _| json!([child]));
+    assert!(matches!(Shape::inspect(&too_deep), Err(crate::AdapterError::Rejected(_))));
+    assert!(matches!(Shape::serialized(&too_deep), Err(crate::AdapterError::Rejected(_))));
+
+    let (root, policy) = policy();
+    let normal = TypedAdmission::new::<Value>(&value, &policy).unwrap();
+    let normal_charge = root.reserved_work_bytes();
+    drop(normal);
+    root.assert_idle();
+
+    let retained_extra = 1024;
+    let alternative_work = 16384;
+    let admission =
+        TypedAdmission::with_alternative_work::<Value>(&value, &policy, retained_extra, alternative_work)
+            .unwrap();
+    let retained_charge = retained_bytes + retained_extra;
+    let admitted_charge = retained_charge + alternative_work;
+    assert!(admitted_charge > normal_charge);
+    assert_eq!(root.reserved_work_bytes(), admitted_charge);
+    let retained = admission.initialize(|| {
+        assert_eq!(root.reserved_work_bytes(), admitted_charge);
+        value.clone()
+    });
+    assert_eq!(*retained, value);
+    assert_eq!(root.reserved_work_bytes(), retained_charge);
+    drop(retained);
+    root.assert_idle();
+
+    assert!(TypedAdmission::with_alternative_work::<Value>(&value, &policy, 1024, usize::MAX).is_err());
+    root.assert_idle();
+}
