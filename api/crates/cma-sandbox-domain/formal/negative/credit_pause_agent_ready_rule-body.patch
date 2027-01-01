@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -175,3 +175,3 @@
+     matches!(status, AgentStatus::Ready | AgentStatus::Paused)
+-        && turn.is_none()
++        && !turn.is_none()
+         && !timeout

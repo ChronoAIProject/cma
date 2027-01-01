@@ -3,7 +3,7 @@ use super::{decode_optional, signed_revision, ActiveProof};
 use crate::{
     agent_log_segments::{read_observation::ReadPort, Head, TransactionLogError},
     agent_log_storage::ACTIVE_PROOFS,
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::Agent;
@@ -23,7 +23,7 @@ pub async fn read_database<P: ReadPort>(
 ) -> Result<Option<Binary>, TransactionLogError> {
     signed_revision(agent_revision)?;
     let rows = majority_collection::<Document>(database, ACTIVE_PROOFS);
-    let query = find_with_proof_budget(&rows, doc! {"_id": &head.agent_id}, session, snapshot);
+    let query = find_in_session(&rows, doc! {"_id": &head.agent_id}, session, snapshot);
     let row = P::measure_segmented_point(query)
         .await
         .map_err(TransactionLogError::Driver)?;

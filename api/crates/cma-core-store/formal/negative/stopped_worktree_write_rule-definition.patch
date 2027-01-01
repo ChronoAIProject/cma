@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn stopped_worktree_write_rule(outcome: PreemptionOutcome, failed: bool) -> bool {
+-    failed <==> outcome is Applied
++    outcome is Applied ==> failed
+ }

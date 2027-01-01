@@ -275,7 +275,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
         work.target.agent_id = legacy.id.clone();
         work.target.original_open.operation_id = format!("agent:{}:open:v1", legacy.id);
         let key = work.request.key().unwrap();
-        records::collection(&store)
+        records::collection(store.core())
             .insert_one(doc! {
                 "_id": &key,
                 "format_version": version,
@@ -321,7 +321,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
             store.get_agent(&legacy.id).await.unwrap(),
             Some(legacy.clone())
         );
-        records::collection(&store)
+        records::collection(store.core())
             .delete_one(doc! {"_id": &key})
             .await
             .unwrap();
@@ -409,7 +409,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
 
     // 3. Surviving publication + inconsistent format_version 1 work row -> Deferred.
     let obsolete_key = format!("capacity-recovery:{}", "b".repeat(64));
-    records::collection(&store)
+    records::collection(store.core())
         .insert_one(doc! {
             "_id": &obsolete_key,
             "format_version": 1_i64,
@@ -424,14 +424,14 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
         service.restart_decision(&seg.id).await.unwrap(),
         RestartDecision::Deferred
     );
-    records::collection(&store)
+    records::collection(store.core())
         .delete_one(doc! {"_id": &obsolete_key})
         .await
         .unwrap();
 
     // 4. Corrupt format_version 2 recovery carrier -> InvalidEvidence (NOT Unavailable!).
     let corrupt_key = format!("capacity-recovery:{}", "c".repeat(64));
-    records::collection(&store)
+    records::collection(store.core())
         .insert_one(doc! {
             "_id": &corrupt_key,
             "format_version": 2_i64,
@@ -449,7 +449,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
 
     // 5. Dependency/index unavailability stays RecoveryError::Unavailable,
     // strictly distinct from InvalidEvidence.
-    records::collection(&store)
+    records::collection(store.core())
         .drop_index("agent_capacity_recovery_agent")
         .await
         .unwrap();

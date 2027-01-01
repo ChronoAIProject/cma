@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_history/rules.rs
++++ b/src/agent_admission/reuse_history/rules.rs
+@@ -22,3 +22,3 @@
+     }
+-    false
++    index > 0
+ }

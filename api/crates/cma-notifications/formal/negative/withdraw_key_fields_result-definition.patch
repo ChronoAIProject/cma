@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -220,3 +220,3 @@
+ pub open spec fn withdraw_key_fields_result(actor: &str, key: &str, result: (&str, &str, &str)) -> bool {
+-    result.0@ == "withdraw"@ && result.1@ == actor@ && result.2@ == key@
++    result.1@ == actor@ && result.2@ == key@
+ }

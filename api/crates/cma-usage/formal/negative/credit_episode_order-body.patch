@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode.rs
++++ b/src/credit_standing/episode.rs
+@@ -29,1 +29,1 @@
+-                || entered > previous.revision
++                || entered != previous.revision

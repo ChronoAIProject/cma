@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn lifecycle_takeover_claim_rule(fence: i64, token: &str, expected: &str, names: bool) -> bool {
+-    names == (fence > 0 && token@ == expected@)
++    names ==> token@ == expected@
+ }

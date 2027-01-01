@@ -1,0 +1,5 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -180,1 +180,1 @@
+-    total as nat == if exact <= usize::MAX { exact } else { usize::MAX as nat }
++    total as nat <= if exact <= usize::MAX { exact } else { usize::MAX as nat }

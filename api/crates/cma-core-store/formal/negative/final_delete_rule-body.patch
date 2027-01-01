@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules.rs
+@@ -24,3 +24,3 @@
+ pub fn final_delete(numbered: bool, current: AgentStatus, next: AgentStatus) -> bool {
+-    numbered && matches!(current, AgentStatus::Deleting) && matches!(next, AgentStatus::Deleted)
++    numbered && matches!(next, AgentStatus::Deleted)
+ }

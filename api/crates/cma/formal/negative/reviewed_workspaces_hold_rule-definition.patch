@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn reviewed_workspaces_hold_rule(rows: &[WorkspaceRow], cutoff: u64, holds: bool) -> bool {
+-    holds <==> exists |i: int| 0 <= i < rows@.len() && reviewed_workspace_holds_rule(#[trigger] rows@[i], cutoff, true)
++    holds <==> exists |i: int| 0 <= i < rows@.len() && i < 1 && reviewed_workspace_holds_rule(#[trigger] rows@[i], cutoff, true)
+ }

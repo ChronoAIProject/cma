@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -270,3 +270,3 @@
+         0 => revived && at == present,
+-        1 => revived && at == replaced,
++        1 => revived,
+         _ => revived,

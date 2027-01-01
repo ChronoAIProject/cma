@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement/rules_spec.rs
++++ b/src/agent_capacity_recovery/settlement/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_claim_superseded_rule(disposition: ReportedDisposition, superseded: bool) -> bool {
+-    superseded == (disposition is CleanupOnly || disposition is TerminalPreserved)
++    superseded ==> (disposition is CleanupOnly || disposition is TerminalPreserved)
+ }

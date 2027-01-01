@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -115,3 +115,3 @@
+         MarkerStep::Drop => capacity is StopOrFailure && marker,
+-        MarkerStep::Replace => capacity is StopOrFailure && !marker && entries > 0,
++        MarkerStep::Replace => capacity is StopOrFailure,
+         MarkerStep::Keep => !(capacity is StopOrFailure) || (!marker && entries == 0),

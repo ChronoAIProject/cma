@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/ordinary/rules.rs
++++ b/src/agent_log_segments/ordinary/rules.rs
+@@ -122,3 +122,2 @@
+                 && texts.0.is_some()
+-                && texts.1.is_some()
+                 && end == Some(turn)

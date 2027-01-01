@@ -1,0 +1,7 @@
+--- a/src/rest/notifications.rs
++++ b/src/rest/notifications.rs
+@@ -339,3 +339,3 @@
+         SendError::Conflict => (
+-            409,
++            400,
+             "idempotency-key-reused",

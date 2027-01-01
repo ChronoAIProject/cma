@@ -1,0 +1,9 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -71,5 +71,3 @@
+         JudgedLineage::Rejected { workspace_foreign } => {
+-            if !refuses {
+-                None
+-            } else if workspace_foreign {
++            if workspace_foreign {
+                 Some(WorkspaceOwner::Foreign)

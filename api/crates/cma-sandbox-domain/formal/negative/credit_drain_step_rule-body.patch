@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -127,3 +127,3 @@
+     match progress {
+-        CreditInterruptProgress::Settled(receipt) => CreditDrainStep::Continue(state, Some(receipt)),
++        CreditInterruptProgress::Settled(receipt) => CreditDrainStep::Continue(CreditDrainState::Clear, Some(receipt)),
+         CreditInterruptProgress::Pending => CreditDrainStep::Continue(CreditDrainState::Pending, None),

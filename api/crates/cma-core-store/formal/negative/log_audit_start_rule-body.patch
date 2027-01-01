@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -284,5 +284,5 @@
+         revision: current.0,
+         head: current.1,
+-        through: 0,
++        through: current.1,
+         bytes: 0,
+         tail: [0; N],

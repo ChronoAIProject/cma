@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -141,3 +141,3 @@
+         Some(held) => held == agent,
+-        None => false,
++        None => true,
+     }

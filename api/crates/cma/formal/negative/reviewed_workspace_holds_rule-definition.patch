@@ -1,0 +1,9 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
+@@ -58,5 +58,5 @@
+ /// Only a Workspace whose recorded times are all older lets the Sandbox end.
+ pub open spec fn reviewed_workspace_holds_rule(row: WorkspaceRow, cutoff: u64, holds: bool) -> bool {
+-    !holds <==> reviewed_time_is_older(row.created_at, cutoff)
++    !holds ==> reviewed_time_is_older(row.created_at, cutoff)
+         && (row.ready_at is Some ==> reviewed_time_is_older(row.ready_at->Some_0, cutoff))
+         && (row.removed_at is Some ==> reviewed_time_is_older(row.removed_at->Some_0, cutoff))

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn settlement_stored_event_rule<'a, K, E: Fn(&'a K, &'a K) -> bool>(event: StoredEvent<'a, K, E>, agent: &str, terminal: u64, at: &str, confirms: bool) -> bool {
+-    confirms <==> {
++    confirms ==> {
+         &&& event.agent@ == agent@

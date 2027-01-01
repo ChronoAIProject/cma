@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -143,3 +143,3 @@
+         Some(marker) => AdoptionCondition::Same(marker),
+-        None => AdoptionCondition::Absent,
++        None => AdoptionCondition::Free,
+     }

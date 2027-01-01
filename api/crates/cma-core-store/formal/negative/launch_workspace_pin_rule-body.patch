@@ -1,0 +1,11 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -62,7 +62,7 @@
+     current_id: &str,
+     historical_id: &str,
+ ) -> bool {
+-    saved.0 == expected_index && (saved.1 == current_id || saved.1 == historical_id)
++    saved.1 == current_id || saved.1 == historical_id
+ }
+
+ /// Rule — A saved reservation list must cover exactly the requested additional profiles.

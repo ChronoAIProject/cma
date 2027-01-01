@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -397,3 +397,3 @@
+             };
+-            !unchanged && old.input <= usage.input && old.output <= usage.output && !turn_falls
++            old.input <= usage.input && old.output <= usage.output && !turn_falls
+         }

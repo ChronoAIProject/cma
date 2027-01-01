@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn retry_same_control_rule(prior: Option<LeaseObservation<'_>>, current: LeaseObservation<'_>, result: bool) -> bool {
+-    result == (prior matches Some(held) && {
++    result ==> (prior matches Some(held) && {
+         &&& held.id@ == current.id@

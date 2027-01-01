@@ -11,18 +11,17 @@ use crate::store::{
     },
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::{
+    agent_worker_transaction::startup_publication::rules::PublicationRun,
+    guarded::GuardedWriteError,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
-pub(crate) enum Outcome<T> {
-    Settled(T),
-    Unknown(T, mongodb::error::Error),
-    Exhausted(mongodb::error::Error),
-    Deadline,
-}
+/// How a startup write ended, as the proved rules of Core Store read it.
+pub(crate) type Outcome<T> = PublicationRun<T, mongodb::error::Error>;
 
 enum Attempt<T> {
     Settled(T),
@@ -254,19 +253,4 @@ pub(in crate::store) fn unavailable(error: impl std::fmt::Display) -> SandboxSto
 
 pub(crate) fn deadline_error() -> SandboxStoreError {
     unavailable(DEADLINE)
-}
-
-pub(in crate::store) async fn confirm_starting_postimage(
-    store: &MongoSandboxStore,
-    filter: mongodb::bson::Document,
-) -> Result<bool, SandboxStoreError> {
-    use mongodb::options::{ReadConcern, ReadPreference};
-    store
-        .agents
-        .find_one(filter)
-        .read_concern(ReadConcern::majority())
-        .selection_criteria(ReadPreference::Primary.into())
-        .await
-        .map(|row| row.is_some())
-        .map_err(unavailable)
 }

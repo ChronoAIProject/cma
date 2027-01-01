@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -146,3 +146,3 @@
+         Attempt::UnconfirmedAbort(_) => "abort_unconfirmed"@,
+-        Attempt::UnconfirmedCommit(_) => "commit_timeout_readback"@,
++        Attempt::UnconfirmedCommit(_) => "commit_readback"@,
+     }

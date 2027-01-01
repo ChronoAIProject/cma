@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::ids::{AgentId, SkillId};
 use crate::profiles::{SkillRef, SkillSource};
@@ -54,6 +56,7 @@ pub struct AgentWorkLease {
 }
 
 /// Immutable physical effects retained as receipts or unresolved cleanup debt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentEffect {
@@ -124,11 +127,9 @@ impl AgentCleanupDebt {
         self.effect == AgentEffect::OpenConversation
     }
 
+    // formal: core — Name the one open effect to the rule. | sandbox::retirement_debt_rules::effect_is_retirement_local
     pub fn is_retirement_local(&self) -> bool {
-        matches!(
-            self.effect,
-            AgentEffect::AddWorktree | AgentEffect::MaterializeHome | AgentEffect::OpenConversation
-        )
+        super::retirement_debt_rules::effect_is_retirement_local(self.effect)
     }
 }
 

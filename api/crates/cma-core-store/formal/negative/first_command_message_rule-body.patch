@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -205,3 +205,3 @@
+     };
+-    purpose && is_exactly(kept.admitted_payload, kept.payload) && desktop
++    purpose && is_exactly(kept.admitted_payload, kept.payload)
+ }

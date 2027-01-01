@@ -3,7 +3,7 @@ use crate::store::agent_log_reads::{
     integrity::{LegacyIntegrity, LogReadIntegrity, ReadHead},
     read_with_integrity, Window,
 };
-use crate::store::mongo_read_telemetry as telemetry;
+use crate::store::{agent_log_segments::StoreLogs, mongo_read_telemetry as telemetry};
 use mongodb::{event::cmap::CmapEvent, ClientSession};
 
 // This exercises the consumer contract, not #1591's metadata parser/proof.
@@ -14,10 +14,10 @@ struct FixtureProof {
 }
 
 #[async_trait::async_trait]
-impl LogReadIntegrity for FixtureProof {
+impl<'s> LogReadIntegrity<StoreLogs<'s>> for FixtureProof {
     async fn read_head(
         &self,
-        store: &MongoSandboxStore,
+        store: &StoreLogs<'s>,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
@@ -35,7 +35,7 @@ impl LogReadIntegrity for FixtureProof {
                     "last_seq":entry.seq as i64, "record.conversation.last_seq":entry.seq as i64
                 }}).await.unwrap();
             }
-            head.trusted = true;
+            head.prefix_proved = true;
         }
         Ok(head)
     }
@@ -43,10 +43,10 @@ impl LogReadIntegrity for FixtureProof {
 
 struct RejectedProof;
 #[async_trait::async_trait]
-impl LogReadIntegrity for RejectedProof {
+impl<'s> LogReadIntegrity<StoreLogs<'s>> for RejectedProof {
     async fn read_head(
         &self,
-        _: &MongoSandboxStore,
+        _: &StoreLogs<'s>,
         _: &AgentId,
         _: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
@@ -125,12 +125,12 @@ impl Fixture {
         }
     }
 
-    async fn read<P: LogReadIntegrity>(
+    async fn read<P: for<'s> LogReadIntegrity<StoreLogs<'s>>>(
         &self,
         window: Window,
         proof: &P,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        read_with_integrity(&self.store, &self.id, window, proof).await
+        read_with_integrity(self.store.logs(), &self.id, window, proof).await
     }
 
     async fn cleanup(self) {

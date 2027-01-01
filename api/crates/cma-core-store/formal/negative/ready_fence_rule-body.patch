@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -126,3 +126,3 @@
+         FenceCheck::Current => None,
+-        FenceCheck::StaleFence => Some(ReadyAnswer::StaleFence),
++        FenceCheck::StaleFence => Some(ReadyAnswer::Superseded),
+         FenceCheck::Superseded => Some(ReadyAnswer::Superseded),

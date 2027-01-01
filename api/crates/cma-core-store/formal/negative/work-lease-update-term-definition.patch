@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules_spec.rs
++++ b/src/work_lease_update/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn short_term_rule(term: ShortTerm) -> bool {
+-    forall |expiry: int, now: int| #[trigger] short_deadline(term, expiry, now) == (
++    forall |expiry: int, now: int| #[trigger] short_deadline(term, expiry, now) <= (
+         if expiry - now >= 15 { now + 15 } else { expiry }

@@ -478,7 +478,7 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     let mut session = client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(matches!(
-        apply(&store, &request, Ok(1), scope).await,
+        apply(&store, &request, Ok(1), None, scope).await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
     session.abort_transaction().await.unwrap();
@@ -499,7 +499,7 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
     let scope = TransactionScope::start(&mut session).await.unwrap();
     let Applied::Commit(receipt, event, repeat) =
-        apply(&store, &request, admitted_at, scope).await.unwrap()
+        apply(&store, &request, admitted_at, None, scope).await.unwrap()
     else {
         panic!("expected atomic settlement")
     };
@@ -513,7 +513,7 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     let unavailable_clock = Err(SandboxStoreError::Unavailable(
         "fixture admission clock".into(),
     ));
-    let Applied::Replay(replayed) = apply(&store, &request, unavailable_clock, scope)
+    let Applied::Replay(replayed) = apply(&store, &request, unavailable_clock, None, scope)
         .await
         .unwrap()
     else {

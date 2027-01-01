@@ -1,0 +1,8 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -272,4 +272,4 @@
+ pub fn required_value<V, E>(stored: Option<V>, missing: E) -> Result<V, E> {
+     match stored {
+-        Some(value) => Ok(value),
++        Some(_) => Err(missing),
+         None => Err(missing),

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules_spec.rs
++++ b/src/agent_control_transaction/restart_plan/rules_spec.rs
+@@ -34,3 +34,3 @@
+         &&& stored.conversation is Some && named.conversation is Some && stored.conversation->0@ == named.conversation->0@
+-        &&& stored.revisions == named.revisions
++        &&& same
+         &&& crate::agent_restart_predecessor::rules::evidence_rule(&stored.stop, &named.stop, true)

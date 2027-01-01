@@ -1,0 +1,7 @@
+--- a/src/deliverable_integrity.rs
++++ b/src/deliverable_integrity.rs
+@@ -46,3 +46,3 @@
+ pub fn deliverable_media_agrees(declared: &str, observed: &str) -> bool {
+-    declared == OPAQUE || declared == observed
++    declared == observed
+ }

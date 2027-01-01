@@ -1,0 +1,5 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -420,1 +420,1 @@
+-    total
++    0

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/transactions/rules.rs
++++ b/src/agent_capacity_recovery/transactions/rules.rs
+@@ -39,3 +39,3 @@
+     match stored {
+-        Some(stored) => Accepted::Recorded(stored),
++        Some(_) => Accepted::Unknown,
+         None => Accepted::Unknown,

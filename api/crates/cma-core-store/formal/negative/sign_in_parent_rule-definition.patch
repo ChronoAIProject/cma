@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/sign_in/rules_spec.rs
++++ b/src/agent_worker_transaction/sign_in/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn sign_in_parent_rule(request: bool, before: AgentStatus, after: AgentStatus, result: bool) -> bool {
+-    result == (request || (before is Starting && after is Ready))
++    (request || (before is Starting && after is Ready)) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -74,3 +74,3 @@
+         command_code,
+-        Some(LOOKUP_INTERMEDIATE_SIZE_LIMIT | BSON_OBJECT_TOO_LARGE | UPDATE_BSON_SIZE_LIMIT)
++        Some(LOOKUP_INTERMEDIATE_SIZE_LIMIT | 10335 | UPDATE_BSON_SIZE_LIMIT)
+     )

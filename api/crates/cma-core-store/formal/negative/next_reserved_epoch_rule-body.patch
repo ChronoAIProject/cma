@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -176,5 +176,5 @@
+         None => Ok(None),
+         Some(i64::MAX) => Err(EpochExhausted),
+-        Some(highest) => Ok(Some(highest + 1)),
++        Some(highest) => Ok(Some(highest)),
+     }
+ }

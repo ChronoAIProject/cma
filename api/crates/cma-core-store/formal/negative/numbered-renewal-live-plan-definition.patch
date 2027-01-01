@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules_spec.rs
++++ b/src/workspace_numbered_renewal/rules_spec.rs
+@@ -139,3 +139,3 @@
+ pub open spec fn live_claim_rule(live: LiveClaim) -> bool {
+-    forall |row: StoredClaim, until: int, now: int| #[trigger] claim_live(live, row, until, now) <==> (
++    forall |row: StoredClaim, until: int, now: int| #[trigger] claim_live(live, row, until, now) ==> (
+         same_value(row(ClaimField::WorkFence), row(ClaimField::RecordFence))

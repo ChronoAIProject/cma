@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -57,3 +57,3 @@
+     };
+-    result == if unknown { ReadbackAnswer::Unresolved } else if same { ReadbackAnswer::Confirmed } else { ReadbackAnswer::Other }
++    result is Confirmed ==> same && !unknown
+ }

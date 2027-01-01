@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/winner/rules_spec.rs
++++ b/src/agent_lifecycle_operations/winner/rules_spec.rs
+@@ -6,3 +6,3 @@
+         &&& ((stored_scope matches IngressScope::Scoped(Some(actual)) && actual@ == scope@)
+-            || (stored_scope matches IngressScope::Legacy(Some(actual)) && actual@ == key@))
++            || (stored_scope matches IngressScope::Legacy(Some(actual))))
+     }

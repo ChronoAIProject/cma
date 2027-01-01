@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -45,3 +45,3 @@
+     match holder {
+-        Some(holder) => Some((holder, instance)),
++        Some(_) => None,
+         None => None,

@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules.rs
++++ b/src/ledger_collection_snapshot_rules.rs
+@@ -121,3 +121,3 @@
+ pub fn ledger_collection_parents(workspace_same: bool, worktree_same: bool) -> bool {
+-    workspace_same && worktree_same
++    workspace_same || worktree_same
+ }

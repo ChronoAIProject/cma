@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules.rs
+@@ -132,3 +132,2 @@
+             return match refused {
+-                Some(refused) if !same(refused, parents) => LineageStep::Conflict,
+                 _ => LineageStep::Reject,

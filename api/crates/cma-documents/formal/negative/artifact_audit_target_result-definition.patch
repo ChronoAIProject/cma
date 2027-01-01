@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -32,3 +32,3 @@
+     match (target, view) {
+-        (ResourceTarget::Agent { agent_id }, Some(agent)) => agent@ == agent_id.0@,
++        (ResourceTarget::Agent { agent_id }, Some(agent)) => true,
+         (_, None) => !(target is Agent),

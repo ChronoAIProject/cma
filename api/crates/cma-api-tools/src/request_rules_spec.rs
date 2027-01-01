@@ -108,14 +108,32 @@ verus! {
         }
     }
 
-    pub open spec fn authenticated_rate_rule<T, E>(
-        authentication: Result<T, E>,
-        admitted: bool,
-    ) -> Result<T, AdmissionRefusal<E>> {
-        match (authentication, admitted) {
-            (Err(error), _) => Err(AdmissionRefusal::Authentication(error)),
-            (Ok(requester), true) => Ok(requester),
-            (Ok(_), false) => Err(AdmissionRefusal::RateLimit),
+    #[verifier::prophetic]
+    pub open spec fn authenticated_charge_answer<T, E, F: FnOnce() -> bool>(
+        authentication: Result<T, E>, charge: F,
+    ) -> bool {
+        authentication is Ok ==> {
+            &&& charge.requires(())
+            &&& forall |one: bool, other: bool|
+                #[trigger] charge.ensures((), one) && #[trigger] charge.ensures((), other)
+                    ==> one == other
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn authenticated_rate_rule<T, E, F: FnOnce() -> bool>(
+        authentication: Result<T, E>, charge: F, result: Result<T, AdmissionRefusal<E>>,
+    ) -> bool {
+        match authentication {
+            Err(error) => result == Err(AdmissionRefusal::Authentication(error)),
+            Ok(requester) => {
+                &&& charge.ensures((), result is Ok)
+                &&& result == if result is Ok {
+                    Ok(requester)
+                } else {
+                    Err(AdmissionRefusal::RateLimit)
+                }
+            }
         }
     }
 

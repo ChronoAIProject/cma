@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn control_authority_rule(owned: bool, authority: Option<&str>, agent: &str, result: bool) -> bool {
+-    result == (owned ==> (authority matches Some(held) && held@ == agent@))
++    result == (owned ==> authority is Some)
+ }

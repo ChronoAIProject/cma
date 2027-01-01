@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -181,3 +181,2 @@
+     log.started == Some(turn)
+-        && log.ended == Some(turn)
+         && stored_text(log.reason, "owner")

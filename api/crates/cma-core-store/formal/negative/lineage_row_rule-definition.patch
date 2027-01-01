@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -73,3 +73,3 @@
+     matches <==> {
+-        &&& lineage_prefix(expected, stored, expected.len() as int)
++        &&& lineage_prefix(expected, stored, expected.len() - 1)
+         &&& stored_revision matches Some(value) && value as int == revision as int

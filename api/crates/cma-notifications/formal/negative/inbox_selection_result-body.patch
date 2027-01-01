@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -70,3 +70,3 @@
+     let before = match cursor {
+-        Some((owner, position)) if owner == subject.0 && position > 0 => Some(position),
++        Some((owner, position)) if owner == owner && position > 0 => Some(position),
+         None => None,

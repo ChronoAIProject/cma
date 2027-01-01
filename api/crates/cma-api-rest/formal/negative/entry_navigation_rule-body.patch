@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -713,3 +713,3 @@
+@@ -874,3 +874,3 @@
  ) -> bool {
 -    navigate && destination && !purpose && !speculative
 +    navigate && destination && !purpose

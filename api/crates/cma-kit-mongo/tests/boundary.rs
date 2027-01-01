@@ -26,6 +26,10 @@ use std::time::Duration;
 
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
+#[path = "boundary/guarded_writes.rs"]
+mod guarded_writes;
+#[path = "boundary/record_envelope.rs"]
+mod record_envelope;
 #[path = "boundary/snapshot_start.rs"]
 mod snapshot_start;
 #[path = "boundary/topology_query.rs"]

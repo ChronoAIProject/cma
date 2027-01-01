@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append_readback/rules.rs
++++ b/src/agent_log_storage/append_readback/rules.rs
+@@ -41,3 +41,3 @@
+         AppendStep::Other
+-    } else if equal(entries.0, entries.1) {
++    } else if positions.0 == positions.1 {
+         AppendStep::Found

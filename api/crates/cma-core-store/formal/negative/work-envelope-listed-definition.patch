@@ -1,0 +1,9 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -20,5 +20,5 @@
+ 
+ pub open spec fn listed_versions_rule(versions: [i64; 6]) -> bool {
+-    versions@ =~= seq![1i64, 3, 4, 5, 6, 7]
++    versions@.len() == 6 && versions@[0] == 1 && versions@[5] == 7
+ }
+ 

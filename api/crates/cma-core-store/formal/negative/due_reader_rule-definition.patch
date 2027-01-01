@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules_spec.rs
++++ b/src/agent_worker_store/due_work/rules_spec.rs
+@@ -12,3 +12,3 @@
+     match owned {
+-        None => reader is Every,
++        None => true,
+         Some(read) => reader == if hints_active {

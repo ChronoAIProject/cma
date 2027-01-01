@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules_spec.rs
+@@ -69,3 +69,3 @@
+         Some(stored) => same.ensures((stored, expected), written),
+-        None => !written,
++        None => true,
+     }

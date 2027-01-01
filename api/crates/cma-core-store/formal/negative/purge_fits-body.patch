@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -199,3 +199,2 @@
+         && stored_name(purge.member)
+-        && stored_number(purge.survivors, 0)
+ }

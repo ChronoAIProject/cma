@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -10,4 +10,3 @@
+@@ -60,4 +60,3 @@
          &&& (result == Err(PageRefusal::Rows) <==> total <= 4_194_304 && rows >= limit)
 -        &&& ((exists |sum: usize| result == Ok(sum) && sum as int == total)
 -            <==> total <= 4_194_304 && rows < limit)

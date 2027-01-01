@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -116,3 +116,3 @@
+     match state {
+-        State::Admitted => result is Refuse,
++        State::Admitted => result is Refuse || result is Allow,
+         State::Published => result is Allow,

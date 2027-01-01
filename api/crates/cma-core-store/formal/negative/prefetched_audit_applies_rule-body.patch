@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -132,5 +132,5 @@
+     match stored {
+         Some(stored) => stored == incarnation,
+-        None => false,
++        None => true,
+     }
+ }

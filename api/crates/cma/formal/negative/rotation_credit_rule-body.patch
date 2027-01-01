@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -107,3 +107,3 @@
+ pub fn rotation_needs_credit(target: Option<&str>, status: SandboxStatus) -> bool {
+-    target.is_some() && matches!(status, SandboxStatus::Active | SandboxStatus::Paused)
++    target.is_some()
+ }

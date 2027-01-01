@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -181,3 +181,3 @@
+ pub fn restart_running(status: AgentStatus, requested: Option<&str>) -> bool {
+-    matches!(status, AgentStatus::Restarting) && requested.is_none()
++    matches!(status, AgentStatus::Restarting) || requested.is_none()
+ }

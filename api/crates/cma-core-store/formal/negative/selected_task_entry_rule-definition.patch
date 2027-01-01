@@ -1,0 +1,5 @@
+--- a/src/agent_task_status/rules_spec.rs
++++ b/src/agent_task_status/rules_spec.rs
+@@ -34,1 +34,1 @@
+-        Some(range) => event is Gap && range.after < sequence < range.before,
++        Some(range) => event is Gap && range.after <= sequence < range.before,

@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -52,4 +52,4 @@
+
+     pub open spec fn prepared_machine_entry_rule(name: &str, value: &str, included: bool) -> bool {
+-        included <==> (name@ == "CMA_MACHINE_INCLUDED"@ && value@ == "1"@)
++        included ==> (name@ == "CMA_MACHINE_INCLUDED"@ && value@ == "1"@)
+     }

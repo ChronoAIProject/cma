@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -114,5 +114,5 @@
+         _ => false,
+     };
+-    result == allowed
++    result ==> allowed
+ }
+ }

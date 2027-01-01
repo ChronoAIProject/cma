@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -83,3 +83,3 @@
+         Ok(value) => observed == Some(value),
+-        Err(error) => observed is None && error@ == "catalog_export_schema_unprepared"@,
++        Err(error) => observed is None && error@ == "catalog_export_invalid_limits"@,
+     }

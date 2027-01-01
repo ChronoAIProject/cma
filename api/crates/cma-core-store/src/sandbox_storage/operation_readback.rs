@@ -1,12 +1,15 @@
+use crate::agent_stop_evidence::rules::required_value;
 use crate::work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext};
 use crate::CoreStore;
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
-use futures_util::TryStreamExt;
+use futures_util::{future::BoxFuture, TryStreamExt};
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
+use mongodb::{ClientSession, Collection};
+use std::future::Future;
 
 pub mod rules;
 #[cfg(test)]
@@ -19,10 +22,63 @@ use rules::{
 
 const INVALID_OPERATION: &str = "invalid admitted Sandbox operation";
 
-type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
+/// Bounds the wait for the readback of one unknown commit.
+pub trait OperationCommitReadback: Sync {
+    /// Return the row that proves the commit, or the original commit error.
+    fn read_operation_commit<'a>(
+        &'a self,
+        session: &'a ClientSession,
+        predicate: Document,
+        error: mongodb::error::Error,
+    ) -> BoxFuture<'a, Result<Document, SandboxStoreError>>;
+}
+
 impl CoreStore {
+    /// A commit can take effect before it becomes majority-visible. Read at or
+    /// after the operation time of the uncertain response.
+    // formal: no decision — Read the Sandbox row that this commit would have written.
+    pub fn operation_commit_reader(
+        &self,
+        session: &ClientSession,
+        predicate: Document,
+        error: &mongodb::error::Error,
+    ) -> Result<
+        impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + 'static,
+        SandboxStoreError,
+    > {
+        self.commit_reader(self.sandboxes(), session, predicate, error)
+    }
+
+    // formal: core — Read this collection at the time of the operation. Without one, the original error is returned. | MongoDB driver | The session reports its time, the server reads at it. | agent_stop_evidence::rules::required_value
+    pub(crate) fn commit_reader(
+        &self,
+        collection: Collection<Document>,
+        session: &ClientSession,
+        predicate: Document,
+        error: &mongodb::error::Error,
+    ) -> Result<
+        impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + 'static,
+        SandboxStoreError,
+    > {
+        let at = required_value(
+            session.operation_time(),
+            SandboxStoreError::Unavailable(error.to_string()),
+        )?;
+        let client = self.database().client().clone();
+        Ok(async move {
+            let mut readback = client.start_session().await?;
+            readback.advance_operation_time(at);
+            collection
+                .find_one(predicate)
+                .read_concern(ReadConcern::majority())
+                .session(&mut readback)
+                .await
+        })
+    }
+
     // formal: blocked — Forward the original read result and discard its sampled clock. | MongoDB driver | No choice here. Decided by sandbox_storage::operation_readback::rules::admitted_shard_matches and sandbox_storage::operation_readback::rules::read_admitted_with_clock. | operation_readback::another_shard_is_refused_before_the_read
     pub async fn read_admitted_sandbox_operation(
         &self,

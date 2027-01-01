@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules.rs
 +++ b/src/agent_commands/command_row_rules.rs
-@@ -243,3 +243,3 @@
+@@ -298,3 +298,3 @@
      }
 -    if shard == Some(u64::from(shard_for(id))) {
 +    if shard != Some(u64::from(shard_for(id))) {

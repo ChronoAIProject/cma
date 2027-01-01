@@ -1,0 +1,9 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -63,5 +63,5 @@
+     }
+     if let Some(previous) = previous {
+-        if !after_cursor(id.as_bytes(), previous.as_bytes()) {
++        if id != previous && !after_cursor(id.as_bytes(), previous.as_bytes()) {
+             return Err(DocumentError::Corrupt);
+         }

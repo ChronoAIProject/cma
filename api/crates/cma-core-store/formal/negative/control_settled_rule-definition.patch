@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -135,3 +135,3 @@
+ pub open spec fn control_settled_rule<T, W, D, E, P>(attempt: Attempt<T, W, D, E, P>, result: bool) -> bool {
+-    result == !(attempt is UnconfirmedAbort || attempt is UnconfirmedCommit)
++    result ==> !(attempt is UnconfirmedAbort || attempt is UnconfirmedCommit)
+ }

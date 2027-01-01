@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -126,4 +126,4 @@
+         Some(incarnation) => incarnation == accepted.incarnation && incarnation > 1,
+-        None => false,
++        None => true,
+     };
+     let resumed = match &accepted.origin {

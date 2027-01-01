@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
+@@ -8,3 +8,3 @@
+         Some(expires) => later.ensures((expires, now), result),
+-        None => !result,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -149,3 +149,3 @@
+ pub open spec fn retry_digest_rule(stored: Option<Fingerprint<'_>>, expected: &Fingerprint<'_>, result: bool) -> bool {
+-    result == (stored matches Some(kept) && crate::agent_log_storage::rollout_slots::rules::slot_fingerprint_rule(&kept, expected, true))
++    result ==> (stored matches Some(kept) && crate::agent_log_storage::rollout_slots::rules::slot_fingerprint_rule(&kept, expected, true))
+ }

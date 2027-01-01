@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules.rs
+@@ -92,3 +92,2 @@
+         && parents.capture.is_none()
+-        && parents.delivered
+         && matches!(parents.workspace, WorkspaceStatus::Ready)

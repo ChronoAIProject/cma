@@ -5,7 +5,7 @@ use crate::store::sandbox_events::{
 };
 use crate::store::sandbox_mongo::{record_bson, signed, unsigned};
 use crate::store::sandboxes::read_sandbox;
-use cma_am_mongo_primitives::guarded::{self, GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded::{self, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};

@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -58,5 +58,5 @@
+ pub fn segment_operator_legacy_sequence(observed: Option<i64>) -> Result<u64, &'static str> {
+     match observed {
+-        Some(value) if value >= 2 => Ok(value as u64),
++        Some(value) if value >= 3 => Ok(value as u64),
+         _ => Err("invalid legacy answer sequence"),
+     }

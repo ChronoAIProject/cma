@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn cohort_admitted(ready: bool, count: usize, least: usize, most: usize) -> bool {
+-    ready && least <= count && count <= most
++    ready && least <= count
+ }

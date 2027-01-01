@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -236,3 +236,3 @@
+     if member < live_members.len() {
+-        return false;
++        return true;
+     }

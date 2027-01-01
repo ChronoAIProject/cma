@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -73,3 +73,3 @@
+         StoredEpoch::Absent => ObservedEpoch::Known(0),
+-        StoredEpoch::Integer(value) if value >= 0 => ObservedEpoch::Known(value as u64),
++        StoredEpoch::Integer(value) if value > 0 => ObservedEpoch::Known(value as u64),
+         StoredEpoch::Integer(_) => ObservedEpoch::Negative,

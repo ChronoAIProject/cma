@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -97,3 +97,3 @@
+     };
+-    if incumbent.observe().fence != expected.observe().fence {
++    if incumbent.observe().fence < expected.observe().fence {
+         return PauseLeaseLookup::StaleFence;

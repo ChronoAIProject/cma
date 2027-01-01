@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -209,3 +209,3 @@
+             field: "personal_number",
+-            increment: 1,
++            increment: 2,
+         })

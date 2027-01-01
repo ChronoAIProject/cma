@@ -1,0 +1,11 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -78,5 +78,5 @@
+ ) -> bool {
+-    result <==> {
+-        &&& recovery_agent_candidate_rule(agent, request, row, true)
+-        &&& crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_rule(previous, key, true)
++    result ==> {
++        ||| recovery_agent_candidate_rule(agent, request, row, true)
++        ||| crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_rule(previous, key, true)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -365,3 +365,3 @@
+ ) -> bool {
+-    same_agent && checkpoint == generation && (!reopened || checkpoint >= provision)
++    same_agent && checkpoint == generation && (!reopened || checkpoint > provision)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -142,3 +142,3 @@
+ pub open spec fn startup_attempt_turn_rule(left_ns: Option<u128>, starts: bool) -> bool {
+-    starts <==> (left_ns matches Some(left) && left > 0)
++    starts ==> left_ns is Some
+ }

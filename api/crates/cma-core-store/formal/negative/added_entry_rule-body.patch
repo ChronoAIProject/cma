@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules.rs
++++ b/src/agent_worker_transaction/publication_apply/rules.rs
+@@ -101,3 +101,3 @@
+     while index < next.len() {
+-        if !kept(&next[index]) {
++        if kept(&next[index]) {
+             return true;

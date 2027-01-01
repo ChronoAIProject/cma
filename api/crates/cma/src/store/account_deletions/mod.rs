@@ -243,6 +243,32 @@ pub(crate) async fn fence_subject_in_session(
     ).upsert(true).session(&mut *session).await?;
     erasing_in_session(database, subject, session).await
 }
+/// Serialize a standing observation with deletion. A delivery may be signed
+/// again while a completed receipt still stands for a now-erased subject.
+pub(crate) async fn fence_credit_standing_write(
+    database: &Database,
+    subject: &SubjectId,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, mongodb::error::Error> {
+    if fence_subject_in_session(database, subject, session).await? {
+        return Ok(false);
+    }
+    let completed = database.collection::<Document>(RECORDS)
+        .find_one(doc! {"subject_hash": subject_hash(subject), "status": "completed"})
+        .projection(doc! {"_id": 1})
+        .session(&mut *session)
+        .await?
+        .is_some();
+    if !completed {
+        return Ok(true);
+    }
+    database.collection::<Document>(super::directory::USERS)
+        .find_one(doc! {"_id": subject.as_str()})
+        .projection(doc! {"_id": 1})
+        .session(session)
+        .await
+        .map(|user| user.is_some())
+}
 fn driver(error: mongodb::error::Error) -> AccountDeletionError {
     AccountDeletionError::Store(format!("account deletion persistence: {error}"))
 }

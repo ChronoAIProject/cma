@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -197,3 +197,3 @@
+         key: "_id",
+-        direction: 1,
++        direction: -1,
+         locale: "simple",

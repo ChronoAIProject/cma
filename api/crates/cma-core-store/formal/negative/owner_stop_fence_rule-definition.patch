@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn owner_stop_fence_rule(check: FenceCheck, refused: Option<TransitionOutcome>) -> bool {
+-    refused == match check {
++    check is StaleFence || refused == match check {
+         FenceCheck::Current => None::<TransitionOutcome>,

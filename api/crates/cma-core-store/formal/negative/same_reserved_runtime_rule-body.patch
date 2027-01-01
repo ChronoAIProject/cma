@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -58,5 +58,5 @@
+     held.revision == proposed.revision
+         && held.runtime_id == proposed.runtime_id
+-        && held.generation == proposed.generation
++        && held.generation == held.generation
+         && held.home_identity == proposed.home_identity
+ }

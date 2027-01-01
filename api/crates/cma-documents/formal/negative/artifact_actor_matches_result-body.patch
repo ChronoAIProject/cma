@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -64,3 +64,3 @@
+                 && match (left_delegation, right_delegation) {
+-                    (Some(left), Some(right)) => left == right,
++                    (Some(_), Some(_)) => true,
+                     (None, None) => true,

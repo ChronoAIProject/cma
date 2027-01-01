@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -108,3 +108,3 @@
+     match operation {
+-        Some(fence) => fence,
++        Some(_) => unnumbered,
+         None => unnumbered,

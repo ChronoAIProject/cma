@@ -133,6 +133,7 @@ pub(super) fn store_error(error: SandboxStoreError) -> WorkspaceServiceError {
         SandboxStoreError::WorkspaceRecoveryConflict => WorkspaceServiceError::RecoveryConflict,
         SandboxStoreError::Budget(reason) => WorkspaceServiceError::Budget(reason),
         SandboxStoreError::AdmissionPaused => WorkspaceServiceError::AdmissionPaused,
+        SandboxStoreError::CreditRestricted => WorkspaceServiceError::CreditRestricted,
         SandboxStoreError::Corrupt(detail) => WorkspaceServiceError::Corrupt(detail),
         other => WorkspaceServiceError::Unavailable(other.to_string()),
     }

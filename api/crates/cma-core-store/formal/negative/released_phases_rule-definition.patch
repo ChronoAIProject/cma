@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -107,5 +107,5 @@
+ pub open spec fn released_phases_rule(phase: OpExecPhase, phases: Seq<OpExecPhase>) -> bool {
+     &&& phase is Executing ==> phases =~= seq![OpExecPhase::Executing, OpExecPhase::FencingRollback]
+-    &&& phase is FencingRollback ==> phases =~= seq![OpExecPhase::FencingRollback]
++    &&& phase is FencingRollback ==> phases.len() > 0
+ }
+ 

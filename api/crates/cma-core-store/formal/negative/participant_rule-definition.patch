@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -119,5 +119,5 @@
+     lineage: &PausedAgentLineage<'_>, turn: Option<T>, timeout: Option<U>, sandbox_id: &str, owner: &str, admitted: bool,
+ ) -> bool {
+-    admitted <==> turn is None && timeout is None
++    admitted <==> turn is None
+         && lineage.sandbox_id@ == sandbox_id@ && lineage.owner@ == owner@ && lineage.status@ == "paused"@
+ }

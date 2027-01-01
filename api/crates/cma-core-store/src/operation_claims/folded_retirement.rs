@@ -169,7 +169,7 @@ impl CoreStore {
 
     /// Confirm an ambiguous (`UnknownTransactionCommitResult`) folded retirement
     /// commit via majority readback of the transaction's unique `claim_id`.
-    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts and sandbox_storage::retirement_receipt::rules::retirement_receipt_step. | retirement_receipt::retirement_receipt_retries_only_absence
+    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts and sandbox_storage::retirement_receipt::rules::retirement_receipt_step. | unanswered_reads::an_unread_receipt_is_not_reported_as_absent
     pub fn committed_claim_reader(
         &self,
         claim: &OperationClaim,

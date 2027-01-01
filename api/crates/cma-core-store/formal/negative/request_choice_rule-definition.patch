@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -15,3 +15,3 @@
+         ControlRequest::Stop(request) => result.0 is Stop && stop.ensures((request,), result.1),
+-        ControlRequest::Delete(request) => result.0 is Delete && delete.ensures((request,), result.1),
++        ControlRequest::Delete(request) => true,
+     }

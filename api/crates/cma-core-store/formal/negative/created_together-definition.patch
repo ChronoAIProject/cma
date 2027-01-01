@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn created_together(parent: Created<'_>, agent: Created<'_>) -> bool {
+-    place_view(parent.place) == place_view(agent.place)
++    parent.place.owner@ == agent.place.owner@
+         && (parent.operation matches Some(create) && agent.operation matches Some(own) && create@ == own@)

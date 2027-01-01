@@ -1,0 +1,76 @@
+verus! {
+
+pub open spec fn quiescence_admitted_rule(
+    operation: &QuiescenceOperation<'_>, sandbox_id: &str, incumbent_fence: Option<u64>, admitted: bool,
+) -> bool {
+    admitted <==> operation.kind is UpdateSandboxImage && operation.phase is Executing
+        && operation.sandbox_id@ == sandbox_id@ && incumbent_fence == Some(operation.origin_fence)
+}
+
+pub open spec fn unpublished_claim_rule(
+    kind: MajorOpKind, target: &QuiescenceTarget, sandbox_id: &str, claim: Option<&ProviderObjectVersion>,
+) -> bool {
+    let named = match *target {
+        QuiescenceTarget::Allocation { allocation_id, claim: Some(version), controller: None } =>
+            if kind is UpdateSandboxImage && allocation_id@ == sandbox_id@ { Some(version) } else { None },
+        _ => None,
+    };
+    match claim {
+        Some(claim) => named == Some(*claim),
+        None => named is None,
+    }
+}
+
+pub open spec fn text_of(text: Option<&str>) -> Option<Seq<char>> {
+    match text { Some(text) => Some(text@), None => None }
+}
+
+pub open spec fn unpublished_source_named<R>(
+    source: &UnpublishedSource<'_, R>, operation_id: &str, claim: &ProviderObjectVersion,
+) -> bool {
+    &&& source.recovery_operation@ == operation_id@
+    &&& !source.has_runtime
+    &&& claim.uid@ != ""@ && claim.resource_version@ != ""@
+    &&& source.claim.uid@ == claim.uid@ && source.claim_version@ == claim.resource_version@
+    &&& source.authority.uid@ == claim.uid@
+    &&& source.authority.name@ == source.claim.name@
+    &&& text_of(source.authority.sandbox_name) == text_of(source.claim.sandbox_name)
+}
+
+#[verifier::prophetic]
+pub open spec fn unpublished_source_rule<
+    R, V: FnOnce() -> bool, K: FnOnce() -> bool, Q: FnOnce(&R, &R) -> bool, H: FnOnce() -> bool,
+>(
+    source: Option<&UnpublishedSource<'_, R>>, operation_id: &str, claim: &ProviderObjectVersion,
+    valid: V, keeps_original: K, same_request: Q, same_home: H, admitted: bool,
+) -> bool {
+    match source {
+        None => !admitted,
+        Some(source) => if admitted {
+            unpublished_source_named(source, operation_id, claim)
+                && same_request.ensures((source.claim.request, source.authority.request), true)
+                && valid.ensures((), true) && keeps_original.ensures((), true) && same_home.ensures((), true)
+        } else {
+            !unpublished_source_named(source, operation_id, claim)
+                || same_request.ensures((source.claim.request, source.authority.request), false)
+                || valid.ensures((), false) || keeps_original.ensures((), false) || same_home.ensures((), false)
+        },
+    }
+}
+
+pub open spec fn returns_image_rule(kind: MajorOpKind, phase: OpExecPhase, returns: bool) -> bool {
+    returns <==> kind is UpdateSandboxImage && phase is FencingRollback
+}
+
+pub open spec fn anchor_deadline_rule(now_ms: i64, lease_deadline_at_ms: i64, deadline: Option<i64>) -> bool {
+    let leg = now_ms + 60_000;
+    let reserved = lease_deadline_at_ms - 15_000;
+    let budget = if reserved < 1 { 1 } else { reserved };
+    if now_ms <= 0 || lease_deadline_at_ms <= 0 || leg > i64::MAX {
+        deadline is None
+    } else {
+        deadline is Some && deadline->0 as int == if budget < leg { budget } else { leg }
+    }
+}
+
+} // verus!

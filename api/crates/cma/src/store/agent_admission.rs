@@ -1,205 +1,133 @@
 //! Atomic Mongo admission for an agent and its owned worktree.
 
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
+use std::future::Future;
+
+use cma_core_store::agent_admission::{
+    commit::{admit_agent, AdmissionOptions, AdmissionSteps},
+    creation::AdmissionCredit,
+};
+use cma_core_store::credit_standing::CreditPreflight;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
 };
-use layer2_core::sandbox::Agent;
+use layer2_core::trigger_domain::LaunchInitiation;
 use mongodb::bson::doc;
 
-use super::agent_admission_records::{
-    reconcile_created, replay_after_duplicate, AdmissionReceipt, LoadError,
-};
-use super::agent_log_integrity::{
-    prepare_append, AppendCapacity, SemanticCheckpoint, TransactionLogError,
-};
-use super::sandbox_events::TransactionEventError;
-use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
-use super::sandboxes::sandbox_replacement_fields;
-use super::workspaces::workspace_replacement_fields;
+#[cfg(test)]
+use super::agent_admission_records::reconcile_created;
+use super::agent_admission_records::{AdmissionReceipt, EVIDENCE};
+use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 
-pub(in crate::store) mod helper_error;
-pub(in crate::store) mod initial_integrity;
+pub(in crate::store) use cma_core_store::agent_admission::{
+    classify_agent_insert, command_ids_at, input_evidence, ADMISSION_INPUT,
+};
+pub(in crate::store) use cma_core_store::agent_admission_errors::helper_error;
+pub(in crate::store) use cma_core_store::agent_admission_integrity as initial_integrity;
 
 pub(in crate::store) mod attribution;
-mod commit;
-pub(in crate::store) mod parent_fences;
-use cma_core_store::admission_retry as retry;
+#[cfg(test)]
+pub(in crate::store) mod startup_fixtures;
 pub(in crate::store) mod trigger_protocol;
 
-use super::agent_log_segments::{admission::apply_catalogue, transaction_scope::TransactionScope};
+use super::agent_log_segments::{
+    admission::apply_catalogue, source_keys::CmaReadPort, transaction_scope::TransactionScope,
+};
+use super::workspaces::read_workspace;
 
 #[cfg(test)]
 use super::agent_log_segments::admission::apply as apply_admission;
 
-pub(in crate::store) enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-    AgentDuplicate,
-}
+pub(in crate::store) use cma_core_store::agent_admission_errors::ApplyError;
 
+#[path = "agent_admission/error_port.rs"]
 mod errors;
-mod reuse_reconciliation;
 
-pub(in crate::store) fn next_workspace(
-    workspace: &layer2_core::sandbox::Workspace,
-) -> Result<layer2_core::sandbox::Workspace, ApplyError> {
-    let mut next = workspace.clone();
-    next.next_worktree_number = next
-        .next_worktree_number
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    next.revision = next
-        .revision
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    Ok(next)
+/// The steps of an admission that still belong to this package.
+pub(in crate::store) static ADMISSION: AdmissionSteps<MongoSandboxStore, CmaReadPort> =
+    AdmissionSteps {
+        evidence: &EVIDENCE,
+        logs: MongoSandboxStore::logs,
+        apply: apply_in_scope,
+        wait: |_, context, read| Box::pin(wait_for_reconciliation(context, read)),
+        agent_admitted: MongoSandboxStore::notify_agent_admitted,
+        command_admitted: MongoSandboxStore::notify_agent_command_admitted_for_sandbox,
+    };
+
+fn apply_in_scope<'a>(
+    store: &'a MongoSandboxStore,
+    admission: &'a AgentAdmission,
+    options: &'a AdmissionOptions,
+    scope: &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
+    Box::pin(apply_catalogue(
+        store,
+        admission,
+        options.reuse_existing,
+        options.catalogue,
+        options.initiation.as_ref(),
+        options.lifecycle_token.as_deref(),
+        AdmissionCredit::Check(options.credit.as_ref()),
+        scope,
+    ))
 }
 
-pub(in crate::store) fn classify_aggregate_insert(error: mongodb::error::Error) -> ApplyError {
-    if is_duplicate_key(&error) {
-        ApplyError::Domain(SandboxStoreError::Duplicate)
-    } else {
-        ApplyError::Driver(error)
+impl MongoSandboxStore {
+    /// Read the standing of the Sandbox's owner once, before the first transaction of an admission.
+    // formal: blocked — Name the payer by the stored Workspace and its Sandbox, and read nothing where no standing port is installed. | MongoDB Workspace lookup, the row reader and the standing port | The result only refreshes what the admission judges again in its own transaction. Without it that judgment uses the stored standing. | store::agent_admission::mongo_integration_tests::credit_standing::a_restricted_owner_gets_no_new_agent
+    async fn agent_credit_preflight(
+        &self,
+        admission: &AgentAdmission,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        if self.credit_standing().is_none() {
+            return Ok(None);
+        }
+        let id = doc! { "_id": admission.workspace_id.as_str() };
+        let Some(row) = self.workspaces.find_one(id).await? else {
+            return Ok(None);
+        };
+        let workspace = read_workspace(&row).map_err(mongodb::error::Error::custom)?;
+        self.credit_preflight_for_sandbox(&workspace.sandbox_id)
+            .await
     }
-}
 
-pub(in crate::store) fn classify_agent_insert(error: mongodb::error::Error) -> ApplyError {
-    if is_duplicate_key(&error) {
-        ApplyError::AgentDuplicate
-    } else {
-        ApplyError::Driver(error)
+    fn admit_agent_with_reuse(
+        &self,
+        admission: AgentAdmission,
+        reuse_existing: bool,
+        catalogue: bool,
+        initiation: Option<LaunchInitiation>,
+    ) -> impl Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_ {
+        Box::pin(async move {
+            let options = AdmissionOptions {
+                reuse_existing,
+                catalogue,
+                initiation,
+                lifecycle_token: None,
+                credit: self.agent_credit_preflight(&admission).await.ok().flatten(),
+            };
+            admit_agent(self, &ADMISSION, admission, options).await
+        })
     }
-}
 
-pub(in crate::store) fn classify_log_insert(error: mongodb::error::Error) -> ApplyError {
-    // An unknown commit outcome dominates a duplicate key: the earlier write may
-    // have applied, so it must reconcile rather than report a sequence conflict.
-    if error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-        ApplyError::Driver(error)
-    } else if is_duplicate_key(&error) {
-        ApplyError::Domain(SandboxStoreError::SequenceConflict)
-    } else {
-        ApplyError::Driver(error)
+    fn admit_claimed_agent(
+        &self,
+        admission: AgentAdmission,
+        token: String,
+    ) -> impl Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_ {
+        Box::pin(async move {
+            let options = AdmissionOptions {
+                reuse_existing: false,
+                catalogue: true,
+                initiation: None,
+                lifecycle_token: Some(token),
+                credit: self.agent_credit_preflight(&admission).await.ok().flatten(),
+            };
+            admit_agent(self, &ADMISSION, admission, options).await
+        })
     }
 }
 
 #[cfg(test)]
 #[path = "agent_admission_mongo_integration_tests.rs"]
 pub(in crate::store) mod mongo_integration_tests;
-
-pub(super) fn binding_id(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
-    layer2_core::profiles::content_digest(&(
-        admission.owner.as_str(),
-        admission.creation_key.as_str(),
-    ))
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-}
-
-pub(super) fn exact_artifact_matches<T: PartialEq>(
-    actual: Option<&T>,
-    expected: &T,
-) -> Result<bool, SandboxStoreError> {
-    match actual {
-        Some(actual) if actual == expected => Ok(true),
-        Some(_) => Err(SandboxStoreError::SequenceConflict),
-        None => Ok(false),
-    }
-}
-
-pub(in crate::store) const ADMISSION_INPUT: &str = "admission_first_input";
-
-pub(in crate::store) fn input_evidence(
-    admission: &AgentAdmission,
-) -> Result<mongodb::bson::Bson, SandboxStoreError> {
-    use crate::store::sandbox_mongo::record_bson;
-    use mongodb::bson::Bson;
-    let prompt = admission.first_message.as_ref().map(|first| {
-        let command_digest = layer2_core::sandbox::agent_io::AgentCommand::message(first.text.clone()).fingerprint()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok::<_, SandboxStoreError>(doc! {
-            "purpose": record_bson(&first.purpose).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-            "desktop": first.desktop,
-            "origin_key": &first.origin_key,
-            "payload_sha256": &first.payload_sha256,
-            "command_sha256": command_digest,
-        })
-    }).transpose()?;
-    Ok(prompt.map_or(Bson::Null, Bson::Document))
-}
-
-pub(super) fn require_replay_input(
-    admission: &AgentAdmission,
-    agent: &Agent,
-    input_source: &mongodb::bson::Document,
-) -> Result<(), SandboxStoreError> {
-    if let Some(admitted) = input_source.get(ADMISSION_INPUT) {
-        if admitted != &input_evidence(admission)? {
-            return Err(SandboxStoreError::AgentCreationConflict);
-        }
-    } else if let Some(expected) = &admission.first_message {
-        if agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_none_or(|stored| {
-                expected.purpose != stored.purpose
-                    || expected.payload_sha256 != stored.payload_sha256
-            })
-        {
-            return Err(SandboxStoreError::AgentCreationConflict);
-        }
-    }
-    Ok(())
-}
-
-pub(in crate::store) fn command_ids_at(
-    operation: &str,
-    fence: u64,
-    agent: &Agent,
-) -> (
-    layer2_core::ids::AgentCommandId,
-    layer2_core::ids::AgentResponseId,
-) {
-    use layer2_core::ids::{AgentCommandId, AgentResponseId};
-    let keys = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, fence);
-    (
-        AgentCommandId(format!(
-            "cmd_{}",
-            keys.supervisor_operation_key("first_command")
-        )),
-        AgentResponseId(format!(
-            "resp_{}",
-            keys.supervisor_operation_key("first_response")
-        )),
-    )
-}
-
-pub(super) async fn find_at_snapshot(
-    collection: &mongodb::Collection<mongodb::bson::Document>,
-    filter: mongodb::bson::Document,
-    session: &mut mongodb::ClientSession,
-) -> Result<Option<mongodb::bson::Document>, SandboxStoreError> {
-    collection
-        .find_one(filter)
-        .read_concern(mongodb::options::ReadConcern::snapshot())
-        .session(session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
-}
-
-pub(in crate::store) fn startup_evidence<'a>(
-    collection: &'a mongodb::Collection<mongodb::bson::Document>,
-    filter: mongodb::bson::Document,
-    session: &mongodb::ClientSession,
-) -> mongodb::action::FindOne<'a, mongodb::bson::Document> {
-    let find = collection.find_one(filter);
-    if session.snapshot_time().is_some() {
-        find.read_concern(mongodb::options::ReadConcern::snapshot())
-    } else {
-        find
-    }
-}

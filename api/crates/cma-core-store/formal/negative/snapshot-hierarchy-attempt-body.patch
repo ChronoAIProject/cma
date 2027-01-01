@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules.rs
++++ b/src/snapshot_hierarchy/rules.rs
+@@ -42,3 +42,3 @@
+     match failure {
+-        AttemptFailure::Refused => false,
++        AttemptFailure::Refused => true,
+         AttemptFailure::Driver { transient } => transient,

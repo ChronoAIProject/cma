@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -96,5 +96,5 @@
+         current_target,
+     ) {
+-        Some(stored)
++        None
+     } else {
+         None

@@ -3,6 +3,14 @@ import type { Bot } from '../src/api-client/index';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { emulateHidden } from './fe-auth-reads.fixture';
 
+async function openConsumer(page: Page, botId: Bot['bot_id']) {
+  const endpoint = `/api/v1/bots/${botId}`;
+  const initial = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === endpoint && response.ok(),
+  );
+  await Promise.all([initial, page.goto(`/bots/${botId}`)]);
+}
+
 // A repeated focus event on an already visible page is not an account change.
 async function returnToConsumer(page: Page) {
   await emulateHidden(page, true);
@@ -70,7 +78,7 @@ for (const transition of ['account', 'capability'] as const) {
     });
 
     try {
-      await page.goto(`/bots/${original.bot_id}`);
+      await openConsumer(page, original.bot_id);
       const previous = page.getByRole('heading', { name: first.name, exact: true });
       await expect(previous).toBeVisible();
       holdPreviousRead = true;
@@ -168,7 +176,7 @@ test('LOCAL consumer reads pause during an auth outage and resume after verifica
     return route.fulfill({ json: bot });
   });
   await page.clock.install();
-  await page.goto(`/bots/${bot.bot_id}`);
+  await openConsumer(page, bot.bot_id);
   const heading = page.getByRole('heading', { name: bot.name, exact: true });
   await expect(heading).toBeVisible();
   unavailable = true;

@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -62,4 +62,3 @@
+         HistoryRead::Complete(ReadDecision::CohortExcluded) => !kept && known && enabled && !read.selected,
+-        HistoryRead::Complete(ReadDecision::AuditDue) => !kept && known && enabled && read.selected,
+-        HistoryRead::Complete(_) => false,
++        HistoryRead::Complete(_) => !kept,
+     }

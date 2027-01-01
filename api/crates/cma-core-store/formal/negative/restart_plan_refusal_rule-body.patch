@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -199,3 +199,3 @@
+ pub fn plan_refusal(interrupted: bool, active: bool) -> PlanRefusal {
+-    if interrupted || active {
++    if interrupted && active {
+         PlanRefusal::TurnUnsettled

@@ -8,7 +8,9 @@ use mongodb::{
 };
 
 pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
-use super::legacy_integrity_rules::{after_head, encoded_byte_count, quarantine_write};
+use super::legacy_integrity_rules::{
+    after_head, encoded_byte_count, integrity_hash, quarantine_write, HashRefusal, StoredHash,
+};
 pub use super::legacy_integrity_rules::{LegacyQuarantine, QUARANTINE_FIELD};
 use crate::agent_log_reader_rules::supports_legacy_integrity;
 pub use crate::agent_log_reader_rules::INTEGRITY_FORMAT;
@@ -119,30 +121,34 @@ fn i64_value(document: &Document, field: &str) -> Result<i64, SandboxStoreError>
         .map_err(|error| SandboxStoreError::Corrupt(format!("{field}: {error}")))
 }
 
-// formal: core — Parse the original generic binary field or report its stored-shape error. | BSON boundary | Read the subtype and length from the BSON value. | rules::segment_digest_shape
+// formal: core — Read a complete generic digest or report why the field is none. | BSON boundary | Name the field in the error of each refusal. | agent_log_storage::legacy_integrity_rules::integrity_hash
 fn hash_value(
     document: &Document,
     field: &str,
 ) -> Result<[u8; INTEGRITY_HASH_BYTES], SandboxStoreError> {
-    let value = document
-        .get(field)
-        .ok_or_else(|| SandboxStoreError::Corrupt(format!("missing integrity field {field}")))?;
-    let Bson::Binary(binary) = value else {
-        return Err(SandboxStoreError::Corrupt(format!(
-            "integrity field {field} is not binary"
-        )));
-    };
-    if !crate::rules::segment_digest_shape(
-        binary.subtype == mongodb::bson::spec::BinarySubtype::Generic,
-        binary.bytes.len(),
-    ) {
-        return Err(SandboxStoreError::Corrupt(format!(
-            "integrity field {field} has invalid length"
-        )));
-    }
+    let hash = integrity_hash(stored_hash(document.get(field))).map_err(|refusal| {
+        SandboxStoreError::Corrupt(match refusal {
+            HashRefusal::Missing => format!("missing integrity field {field}"),
+            HashRefusal::NotBinary => format!("integrity field {field} is not binary"),
+            HashRefusal::Shape => format!("integrity field {field} has invalid length"),
+        })
+    })?;
     let mut output = [0_u8; INTEGRITY_HASH_BYTES];
-    output.copy_from_slice(&binary.bytes);
+    output.copy_from_slice(hash);
     Ok(output)
+}
+
+#[doc(hidden)]
+// formal: blocked — Name the stored hash by its BSON type and subtype. | BSON value type | Decided by integrity_hash from this view. | agent_log_bson_views::a_stored_hash_keeps_its_type_subtype_and_bytes
+pub fn stored_hash(stored: Option<&Bson>) -> StoredHash<'_> {
+    match stored {
+        None => StoredHash::Missing,
+        Some(Bson::Binary(binary)) => StoredHash::Binary {
+            generic: binary.subtype == mongodb::bson::spec::BinarySubtype::Generic,
+            bytes: &binary.bytes,
+        },
+        Some(_) => StoredHash::Other,
+    }
 }
 
 // formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | Serde decodes the fields and the domain type checks its own content. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals

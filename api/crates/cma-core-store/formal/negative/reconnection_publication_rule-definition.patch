@@ -1,0 +1,7 @@
+--- a/src/connection_recovery_activity/rules_spec.rs
++++ b/src/connection_recovery_activity/rules_spec.rs
+@@ -93,3 +93,3 @@
+             &&& reconnection_schedule_rule(current, Some(schedule))
+-            &&& (activity is Carried <==> (clock matches Some(clock) && reconnection_clock_rule(&reconnection_position(current), previous, &clock, true)))
++            &&& (activity is Carried ==> (clock matches Some(clock) && reconnection_clock_rule(&reconnection_position(current), previous, &clock, true)))
+         },

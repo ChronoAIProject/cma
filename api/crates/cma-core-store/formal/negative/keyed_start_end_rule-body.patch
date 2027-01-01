@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/keyed/append/rules.rs
++++ b/src/agent_log_segments/keyed/append/rules.rs
+@@ -33,5 +33,2 @@
+ pub fn start_end<R>(fault: DriverFault, refusal: Option<R>) -> StartEnd<R> {
+-    if fault.unknown {
+-        return StartEnd::Keep;
+-    }
+     if fault.transient {

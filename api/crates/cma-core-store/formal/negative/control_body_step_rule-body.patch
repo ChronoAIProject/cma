@@ -1,0 +1,9 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -217,5 +217,5 @@
+             if live {
+                 BodyStep::Commit(write)
+             } else {
+-                BodyStep::Abort(BodyError::Domain(late))
++                BodyStep::Commit(write)
+             }

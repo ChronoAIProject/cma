@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -80,5 +80,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures member_admitted_rule(evidence, admitted)))]
+ pub fn member_admitted(evidence: &MemberAdmission) -> bool {
+-    evidence.same_session && evidence.this_member
++    evidence.this_member
+ }
+ 

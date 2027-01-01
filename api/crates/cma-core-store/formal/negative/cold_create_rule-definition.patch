@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -10,5 +10,5 @@
+ 
+ pub open spec fn cold_create_rule(kind: MajorOpKind, cold: bool) -> bool {
+-    cold <==> kind is ProvisionSandbox
++    cold <== kind is ProvisionSandbox
+ }
+ 

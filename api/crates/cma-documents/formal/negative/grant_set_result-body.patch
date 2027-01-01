@@ -1,6 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2080,3 +2080,3 @@
+@@ -2109,7 +2109,7 @@
+         if !subject_text(subject) || subject == owner || !is_new_grant(shares, i) {
+             return false;
+         }
+         i += 1;
      }
 -    true
 +    false

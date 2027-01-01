@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
+@@ -19,3 +19,3 @@
+         Verification::CompletedFull => result@ == "completed_full"@,
+-        Verification::SkippedProof => result@ == "skipped_proof"@,
++        Verification::SkippedProof => true,
+         Verification::SkippedConflictReuse => result@ == "skipped_conflict_reuse"@,

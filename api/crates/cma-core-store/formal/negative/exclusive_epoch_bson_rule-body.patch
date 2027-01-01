@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -16,3 +16,3 @@
+     } else {
+-        i64::MIN + (epoch - (i64::MAX as u64 + 1)) as i64
++        (epoch - (i64::MAX as u64 + 1)) as i64
+     }

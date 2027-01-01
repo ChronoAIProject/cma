@@ -1,0 +1,11 @@
+--- a/src/segment_operator_execution_rules.rs
++++ b/src/segment_operator_execution_rules.rs
+@@ -168,6 +168,6 @@
+         OperatorLegacyFailure::Missing => "no eligible completed legacy answer",
+-        OperatorLegacyFailure::Corrupt | OperatorLegacyFailure::SequenceConflict => {
++        OperatorLegacyFailure::Corrupt => {
+             "legacy answer source could not be verified"
+         }
+-        OperatorLegacyFailure::Other => "legacy answer preparation refused or commit uncertain",
++        OperatorLegacyFailure::Other | OperatorLegacyFailure::SequenceConflict => "legacy answer preparation refused or commit uncertain",
+     }

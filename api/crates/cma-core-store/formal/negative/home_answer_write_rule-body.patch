@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -282,5 +282,5 @@
+         HomeAnswerWrite::Applied
+     } else if custody_exists {
+-        HomeAnswerWrite::Conflict
++        HomeAnswerWrite::Superseded
+     } else {
+         HomeAnswerWrite::Superseded

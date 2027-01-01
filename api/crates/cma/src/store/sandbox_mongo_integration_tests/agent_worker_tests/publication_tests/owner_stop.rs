@@ -60,7 +60,7 @@ async fn check_owner_stop_fences(
     workspace_removing: bool,
 ) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::agent_ownership::ScopedCandidate;
     use layer2_core::sandbox::store::{
         AgentLogPublicationIdentity, AgentWorkPublicationLineage, AgentWorkPublicationParents,

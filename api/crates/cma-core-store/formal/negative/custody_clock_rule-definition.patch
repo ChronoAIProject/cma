@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -7,3 +7,3 @@
+         None => !(kind is StartAgent) || !recovery && !(phase is Executing),
+-        Some(CustodyClock::LeaseOnly) => kind is StartAgent && recovery,
++        Some(CustodyClock::LeaseOnly) => kind is StartAgent,
+         Some(CustodyClock::UntilDeadline) => kind is StartAgent && !recovery && phase is Executing,

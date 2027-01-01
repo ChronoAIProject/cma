@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -160,3 +160,3 @@
+ pub open spec fn attachment_tree_rule(stored: (&str, &str, &str), proved: (&str, &str, &str), result: bool) -> bool {
+-    result == (stored.0@ == proved.0@ && stored.1@ == proved.1@ && stored.2@ == proved.2@)
++    result == (stored.1@ == proved.1@ && stored.2@ == proved.2@)
+ }

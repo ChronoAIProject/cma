@@ -6,6 +6,7 @@ use layer2_core::sandbox::{
 use mongodb::bson::doc;
 
 use super::{materialize_logs, ApplyError, RetiredStopReceipt};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_capacity_recovery::source::fence_filter_scoped,
     agent_log_integrity::AppendCapacity,
@@ -40,7 +41,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
     if source.agent() != current {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let mut filter = fence_filter_scoped(store, current, scope).await?;
+    let mut filter = fence_filter_scoped(store.logs(), current, scope).await?;
     let Some(change) = change else {
         let result = scope
             .update_one(
@@ -71,20 +72,13 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         scope,
     )
     .await?;
-    let (next_agent, extra_fields, unset) = match settlement {
-        Some(settlement) => (
-            settlement.agent,
-            Some(settlement.fields),
-            Some(settlement.unset),
-        ),
-        None => (change.agent.clone(), None, None),
+    let (next_agent, unset) = match settlement {
+        Some(settlement) => (settlement.agent, Some(settlement.unset)),
+        None => (change.agent.clone(), None),
     };
     let mut fields = agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
     super::stage_recovery_lease(current, &next_agent, &mut filter, &mut fields)?;
     let retired_stop = super::settle_retired_stop(current, &next_agent, &mut filter, &mut fields)?;
-    if let Some(extra_fields) = extra_fields {
-        fields.extend(extra_fields);
-    }
     let operation = PublicationIdentity {
         key: format!(
             "runtime-loss:{}:{}:{}",
@@ -107,7 +101,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         .settle_runtime_loss_budget(store, current, change, &request.observed_at)
         .await?;
     let recorded = writer_commit::publish_captured(
-        store,
+        store.logs(),
         scope,
         source,
         PublicationInput {

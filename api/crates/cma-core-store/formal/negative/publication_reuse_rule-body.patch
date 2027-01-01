@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -202,3 +202,3 @@
+ pub fn reuses_attempt(same_agent: bool, same_proof: bool, same_reader: bool) -> bool {
+-    same_agent && same_proof && same_reader
++    same_agent && same_proof
+ }

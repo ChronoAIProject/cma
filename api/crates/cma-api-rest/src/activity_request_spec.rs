@@ -37,4 +37,26 @@ pub open spec fn request_activity_rule(facts: RequestActivity, plan: RequestActi
     }
 }
 
+pub open spec fn activity_scrub_rule<C, S>(
+    facts: RequestActivity, result: RequestActivityPlan,
+    original: (Option<C>, Option<S>, Option<S>, Option<S>),
+    updated: (Option<C>, Option<S>, Option<S>, Option<S>),
+) -> bool {
+    &&& request_activity_rule(facts, result)
+    &&& ((result is RefuseActor) ==> updated == original)
+    &&& (!(result is RefuseActor) ==> updated.0.is_none()
+        && updated.1.is_none()
+        && updated.2.is_none()
+        && updated.3.is_none())
+}
+
+pub open spec fn activity_fields_rule<T>(
+    original: (Option<T>, Option<T>), updated: (Option<T>, Option<T>, Option<u16>),
+    unknown_route: Option<T>, keep_route: bool, keep_channel: bool, visible_status: Option<u16>,
+) -> bool {
+    &&& updated.0 == (if keep_route { original.0 } else { unknown_route })
+    &&& updated.1 == (if keep_channel { original.1 } else { None })
+    &&& updated.2 == visible_status
+}
+
 }

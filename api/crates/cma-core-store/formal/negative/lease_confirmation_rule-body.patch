@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -116,3 +116,3 @@
+ pub fn lease_confirmed(stored: bool, owned: bool, served: impl FnOnce() -> bool) -> bool {
+-    stored && (!owned || served())
++    stored && (owned || served())
+ }

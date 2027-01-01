@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -30,5 +30,5 @@
+     &&& (next is NotPending) == (result is NotPending)
+     &&& (next is Defer) == (result matches FollowupResult::StageRefused(refusal) && !(refusal is Other))
+-    &&& (next is Retry) == (result is CommitAborted
++    &&& (next is Retry) == (result is CommitAborted || result is CommitUnresolved
+         || (result matches FollowupResult::StartFailed { transient } && transient)
+         || (result matches FollowupResult::StageFailed { transient } && transient))

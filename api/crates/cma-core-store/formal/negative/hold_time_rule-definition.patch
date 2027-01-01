@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/rules_spec.rs
+@@ -59,3 +59,3 @@
+         HoldTime::Expired => until_ms <= now_ms,
+-        HoldTime::Held => observed_at_ms <= now_ms < until_ms,
++        HoldTime::Held => true,
+         HoldTime::Future => now_ms < until_ms && now_ms < observed_at_ms,

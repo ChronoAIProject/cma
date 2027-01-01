@@ -156,6 +156,7 @@ macro_rules! store_errors {
 
 store_errors! {
     AccountDeletionInProgress,
+    CreditRestricted,
     Budget(layer2_core::budget::BudgetError::Unavailable),
     AdmissionPaused,
     SessionCapacityUnavailable,
@@ -194,7 +195,7 @@ store_errors! {
 
 #[test]
 fn store_failures_keep_their_title_meaning() {
-    // The six errors that a title caller can tell apart. Every other error is an unavailable store.
+    // Six errors have distinct title outcomes. Credit restriction uses the usual unavailable outcome.
     let named = [
         (
             "NotFound",
@@ -226,9 +227,14 @@ fn store_failures_keep_their_title_meaning() {
             StoreFailure::Corrupt,
             AgentTitleStoreError::Corrupt,
         ),
+        (
+            "CreditRestricted",
+            StoreFailure::Other,
+            AgentTitleStoreError::Unavailable,
+        ),
     ];
     let errors = every_store_error();
-    assert_eq!(errors.len(), 35);
+    assert_eq!(errors.len(), 36);
     for (name, error) in errors {
         assert_eq!(error_name(&error), name);
         let (failure, title) = named.iter().find(|(known, ..)| *known == name).map_or(

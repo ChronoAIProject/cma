@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -52,3 +52,3 @@
+@@ -164,3 +164,3 @@
                  Err(error) => result == Err(error),
 -                Ok(same_roots) => result == Ok(same_roots && same_intent && valid_window && has_physical_evidence),
 +                Ok(same_roots) => same_intent ==> result == Ok(same_roots && valid_window && has_physical_evidence),

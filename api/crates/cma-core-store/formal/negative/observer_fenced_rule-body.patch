@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -187,3 +187,3 @@
+ pub fn member_fenced(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

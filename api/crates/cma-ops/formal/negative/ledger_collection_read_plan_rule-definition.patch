@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules_spec.rs
++++ b/src/ledger_collection_snapshot_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ledger_collection_read_plan_rule(valid: bool, seconds: Option<u64>) -> bool {
+-    if valid { seconds == Some(5u64) } else { seconds is None }
++    if valid { seconds == Some(5u64) || seconds == Some(6u64) } else { seconds is None }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules_spec.rs
++++ b/src/agent_worker_store/due_work/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn due_search_rule(startups: StartupReach, cooldowns: bool, unrestricted: bool) -> bool {
+-    unrestricted <==> startups is Every && !cooldowns
++    unrestricted ==> startups is Every
+ }

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/source_terminal.rs
++++ b/src/owner_pause/source_terminal.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    terminal && dispatch_generation == Some(expected_generation)
++    terminal
+ }

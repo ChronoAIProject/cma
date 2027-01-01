@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -174,3 +174,3 @@
+         Some(stored) => {
+-            stored.round == round && same_token(stored.token, asked) && stored.expires > stored.now
++            stored.round == round && same_token(stored.token, asked) && stored.expires >= stored.now
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules_spec.rs
++++ b/src/agent_connection_observations/rules_spec.rs
+@@ -31,3 +31,3 @@
+     match result {
+-        Some(admitted) => admitted == charge && entries < 1024 && bytes + charge <= 16 * 1024 * 1024,
++        Some(admitted) => admitted == size.row && entries < 1024 && bytes + charge <= 16 * 1024 * 1024,
+         None => entries >= 1024 || bytes + charge > 16 * 1024 * 1024,

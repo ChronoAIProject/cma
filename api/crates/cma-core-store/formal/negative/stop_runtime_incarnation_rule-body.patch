@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -339,3 +339,3 @@
+     match agent.incarnation {
+-        Some(incarnation) if incarnation > 0 && same_runtime(&closed_on, pause) => {
++        Some(incarnation) if same_runtime(&closed_on, pause) => {
+             Some(incarnation)

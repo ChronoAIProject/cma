@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -42,3 +42,4 @@
+     );
+-    result <==> (same_authority && admitted.epoch == requested.epoch)
++    (result ==> same_authority)
++        && ((same_authority && admitted.epoch == requested.epoch) ==> result)
+ }

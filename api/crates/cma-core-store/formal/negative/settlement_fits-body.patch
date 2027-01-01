@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -140,3 +140,3 @@
+     let generation = match settled.generation {
+-        Some(generation) => generation > 0 && generation as u64 <= agent.revision,
++        Some(generation) => generation >= 0 && generation as u64 <= agent.revision,
+         None => false,

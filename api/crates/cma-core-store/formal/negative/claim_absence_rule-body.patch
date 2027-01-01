@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -229,5 +229,5 @@
+                 (ClaimFinality::Unsent | ClaimFinality::Refused, _) => true,
+                 (ClaimFinality::Observed { claim_uid }, Some(absent)) => {
+-                    absent.as_str() == claim_uid
++                    !absent.as_str().is_empty()
+                 }
+                 (ClaimFinality::Ambiguous, Some(absent)) => !absent.as_str().is_empty(),

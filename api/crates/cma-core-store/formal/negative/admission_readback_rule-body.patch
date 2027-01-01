@@ -1,0 +1,10 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -232,6 +232,3 @@
+         } => {
+-            if !recorded {
+-                return ReadbackAnswer::Unresolved;
+-            }
+-            agent.0 == agent.1 && worktree.0 == worktree.1 && same_entry
++            recorded && agent.0 == agent.1 && worktree.0 == worktree.1 && same_entry
+         }

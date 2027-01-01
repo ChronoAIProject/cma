@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -50,3 +50,3 @@
+     let origin_operation = match stored.origin_operation {
+-        TextColumn::Missing => TextColumn::Null,
++        TextColumn::Missing => TextColumn::Other,
+         present => present,

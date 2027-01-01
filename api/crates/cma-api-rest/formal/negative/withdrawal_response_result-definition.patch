@@ -1,0 +1,7 @@
+--- a/src/rest/notifications_spec.rs
++++ b/src/rest/notifications_spec.rs
+@@ -59,3 +59,3 @@
+         WithdrawalResponse::Problem(problem) => match observed {
+-            Ok(None) => problem.0 == 404 && problem.1@ == "notification-not-found"@
++            Ok(None) => (problem.0 == 404 || problem.0 == 503) && problem.1@ == "notification-not-found"@
+                 && problem.2@ == "The notification was not found."@

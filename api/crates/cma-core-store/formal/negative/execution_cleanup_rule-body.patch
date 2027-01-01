@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -52,3 +52,3 @@
+ pub fn is_held_by_cleanup(admission: bool, execution: bool) -> bool {
+-    admission || execution
++    execution
+ }

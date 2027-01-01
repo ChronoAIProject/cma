@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -240,3 +240,3 @@
+             current: Some(confirmed),
+-            lapsed: Some(Confirmed::Superseded),
++            lapsed: Some(confirmed),
+         }

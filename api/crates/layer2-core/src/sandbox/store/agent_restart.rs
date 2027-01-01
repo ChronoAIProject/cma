@@ -93,28 +93,3 @@ pub struct AgentRestartDispatch {
     pub open: AgentOpenRequest,
     pub dispatched_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRestartTeardown {
-    pub operation_id: String,
-    pub acceptance: AgentRestartAcceptance,
-    pub lease: ActiveOpLease,
-    pub open: AgentOpenRequest,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentRestartTeardownProof {
-    /// The admitted cleanup confirmed that the Agent has no processes.
-    Stopped(Box<AgentStopReceipt>),
-    /// The retained runtime's absence was confirmed independently.
-    MissingRuntime,
-}
-
-#[derive(Clone)]
-pub struct AgentRestartTeardownPublication {
-    pub claimed: Agent,
-    pub teardown: AgentRestartTeardown,
-    pub proof: AgentRestartTeardownProof,
-    pub parents: super::AgentWorkPublicationParents,
-    pub published_at: String,
-}

@@ -220,6 +220,9 @@ fn outcome(
 
 fn error(error: RecoveryError) -> Response {
     let (status, code, detail) = match error {
+        RecoveryError::CreditRestricted => {
+            return super::super::instances_problem::HierarchyProblem::CreditRestricted.into_response()
+        }
         RecoveryError::Unauthorized => (
             StatusCode::NOT_FOUND,
             "capacity_recovery_unavailable",

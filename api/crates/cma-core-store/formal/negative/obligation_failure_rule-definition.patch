@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -59,3 +59,3 @@
+     } else {
+-        failure == FenceFailure::<D, E>::Driver(error)
++        failure is Driver
+     }

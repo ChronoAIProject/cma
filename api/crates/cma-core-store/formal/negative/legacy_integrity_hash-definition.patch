@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules_spec.rs
++++ b/src/agent_log_storage/legacy_integrity_rules_spec.rs
+@@ -40,3 +40,3 @@
+         Ok(hash) => stored matches StoredHash::Binary { generic, bytes }
+-            && generic && bytes@.len() == 32 && hash@ == bytes@,
++            && bytes@.len() == 32 && hash@ == bytes@,
+         Err(HashRefusal::Missing) => stored is Missing,

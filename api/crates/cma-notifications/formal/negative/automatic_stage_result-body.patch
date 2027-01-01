@@ -1,0 +1,9 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -453,5 +453,5 @@
+     let write = plan_automatic_upsert(owner, trigger, evidence);
+     if write.is_none() && matches!(trigger, AutomaticTrigger::CreditUsedUp { .. }) {
+-        Err(MissingCreditNoticePlan)
++        Ok(None)
+     } else {
+         Ok(write)

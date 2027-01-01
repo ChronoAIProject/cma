@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
+@@ -70,3 +70,3 @@
+         (Some(stored), Some(claimed)) => if unchanged {
+-            hold && queued && same.ensures((stored, claimed), true)
++            queued && same.ensures((stored, claimed), true)
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn adoption_settlement_rule(retired: Option<bool>, result: bool) -> bool {
+-    result <==> retired == Some(true)
++    retired == Some(true) ==> result
+ }

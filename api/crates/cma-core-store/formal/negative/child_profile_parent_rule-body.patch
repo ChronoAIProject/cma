@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules.rs
++++ b/src/agent_admission/placement/rules.rs
+@@ -67,3 +67,3 @@
+         (AdmissionKind::Profile, SandboxStatus::Active) => true,
+-        (AdmissionKind::Profile, _) => false,
++        (AdmissionKind::Profile, _) => true,
+         _ => true,

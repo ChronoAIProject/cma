@@ -1,6 +1,6 @@
 --- a/src/preference.rs
 +++ b/src/preference.rs
-@@ -91,3 +91,3 @@
+@@ -131,3 +131,3 @@
      while i < requested.len() {
 -        if lower(token[start + i]) != lower(requested[i]) {
 +        if token[start + i] != requested[i] {

@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -132,3 +132,3 @@
+ pub open spec fn measured_binding_set_rule(count: usize, ready: bool) -> bool {
+-    ready == (count > 0)
++    ready == (count > 0) || ready
+ }

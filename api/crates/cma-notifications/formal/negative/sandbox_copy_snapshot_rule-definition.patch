@@ -1,0 +1,9 @@
+--- a/src/triggers/resource_copy_spec.rs
++++ b/src/triggers/resource_copy_spec.rs
+@@ -42,5 +42,5 @@
+         _ => None,
+     };
+-    plan == expected
++    plan.is_some() == expected.is_some()
+ }
+ }

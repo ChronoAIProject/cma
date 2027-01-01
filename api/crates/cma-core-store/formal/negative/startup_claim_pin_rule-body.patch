@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -260,3 +260,3 @@
+         fence,
+-        revision,
++        revision: 0,
+         lease,

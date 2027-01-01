@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -46,3 +46,3 @@
+     match (matches!(mode, CaptureMode::PrivacyExport), format) {
+-        (true, None) => CaptureSource::Refused,
++        (true, None) => CaptureSource::Legacy,
+         (true, Some(_)) => CaptureSource::Export,

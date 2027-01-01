@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules_spec.rs
++++ b/src/agent_admission/reuse/rules_spec.rs
+@@ -39,3 +39,3 @@
+         ReuseReport::Published(kept) => recorded == Some(kept),
+-        ReuseReport::Standing => recorded is None,
++        ReuseReport::Standing => true,
+     }

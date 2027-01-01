@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -142,3 +142,3 @@
+         (StoredColumn::Null, None) => true,
+-        (StoredColumn::Absent, None) => may_be_absent,
++        (StoredColumn::Absent, None) => true,
+         _ => false,

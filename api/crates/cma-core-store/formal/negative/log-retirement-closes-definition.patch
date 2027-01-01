@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules_spec.rs
++++ b/src/agent_log_segments/conversation/retirement/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn retirement_closes_rule(facts: RetirementFacts<'_>, closes: bool) -> bool {
+-    closes <==> {
++    closes ==> {
+         &&& facts.entry matches Some(entry) && entry.agent@ == facts.agent@ && entry.sequence == facts.head && entry.event is Deleted

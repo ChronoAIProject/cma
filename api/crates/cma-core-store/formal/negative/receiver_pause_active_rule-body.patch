@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -258,3 +258,3 @@
+         SandboxStatus::Active => Some(ReplacementHolder::Current),
+-        SandboxStatus::Retiring => Some(ReplacementHolder::Sealed),
++        SandboxStatus::Retiring => Some(ReplacementHolder::Current),
+         _ => None,

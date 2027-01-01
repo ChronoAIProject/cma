@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -231,3 +231,3 @@
+         ReservationGuard::LiveLease => GuardTerms {
+-            until_deadline: false,
++            until_deadline: true,
+             headroom_ms: None,

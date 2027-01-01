@@ -195,7 +195,7 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
     };
     // Crash before activation; no in-memory attachment survives this point.
     let saved = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let carrier = records::collection(&store)
+    let carrier = records::collection(store.core())
         .find_one(doc! {"_id": request.key().unwrap()})
         .await
         .unwrap();
@@ -342,7 +342,7 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         Some(saved.clone())
     );
     assert_eq!(
-        records::collection(&store)
+        records::collection(store.core())
             .find_one(doc! {"_id": request.key().unwrap()})
             .await
             .unwrap(),

@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -164,3 +164,2 @@
+         && stored_number(reserved.origin, receiver.origin)
+-        && receiver.sandbox == agent.sandbox
+         && stored_text(receiver.workspace, agent.workspace)

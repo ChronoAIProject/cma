@@ -87,8 +87,9 @@ impl OwnedPosition {
         lane
     }
 
+    /// Move the lane, and say whether it starts again.
     // formal: core — Continue an owned lane after the rows that were examined. | BSON | A row without its Agent or order is invalid and moves nothing. | stale_turns::rules::owned_step
-    pub fn advance(&mut self, lane: Lane, page: &Page, examined: usize) -> Result<(), ScanError> {
+    pub fn advance(&mut self, lane: Lane, page: &Page, examined: usize) -> Result<bool, ScanError> {
         let step = owned_step(page.eof, examined, page.rows.len());
         let position = match lane {
             Lane::InProgress => &mut self.in_progress,
@@ -100,7 +101,7 @@ impl OwnedPosition {
             OwnedStep::Stay => {}
         }
         self.count_wrap(lane, step);
-        Ok(())
+        Ok(matches!(step, OwnedStep::Restart))
     }
 
     // formal: core — Record the time of a traversal only after the end of both lanes. | standard clock and metrics | The next traversal starts at the same moment. | stale_turns::rules::owned_wraps

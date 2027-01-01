@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -87,3 +87,3 @@
+     } else if revision < u64::MAX {
+-        Some(revision + 1)
++        Some(revision)
+     } else {

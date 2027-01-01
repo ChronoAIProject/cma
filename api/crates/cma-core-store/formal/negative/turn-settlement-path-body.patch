@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -194,3 +194,3 @@
+         SettlementTerm::Id => "_id",
+-        SettlementTerm::Version => "document_schema_version",
++        SettlementTerm::Version => "revision",
+         SettlementTerm::Revision => "revision",

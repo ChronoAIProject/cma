@@ -1,0 +1,7 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -68,3 +68,3 @@
+                 "record.seal.target.sandbox_id",
+-                Some("record.admission.sandbox_id"),
++                None,
+             ),

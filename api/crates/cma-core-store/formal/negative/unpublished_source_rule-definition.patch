@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules_spec.rs
+@@ -50,5 +50,5 @@
+             unpublished_source_named(source, operation_id, claim)
+                 && same_request.ensures((source.claim.request, source.authority.request), true)
+-                && valid.ensures((), true) && keeps_original.ensures((), true) && same_home.ensures((), true)
++                && keeps_original.ensures((), true) && same_home.ensures((), true)
+         } else {
+             !unpublished_source_named(source, operation_id, claim)

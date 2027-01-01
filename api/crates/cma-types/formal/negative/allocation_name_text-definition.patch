@@ -1,0 +1,7 @@
+--- a/src/operation_keys_spec.rs
++++ b/src/operation_keys_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn allocation_name_text(input: &str, result: &String) -> bool {
+-    result@ == "sbx-"@ + input@
++    result@.len() == "sbx-"@.len() + input@.len()
+ }

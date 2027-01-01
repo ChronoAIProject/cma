@@ -14,15 +14,17 @@ import { resourceScopeId } from './sourceIdentity';
 export const subscribeToDocumentFocus = (changed: () => void) => focusManager.subscribe(changed);
 const isFocused = () => focusManager.isFocused();
 
-export function useReadScope(domain: 'operator' | 'usage', source: object) {
+type Domain = 'notifications' | 'operator' | 'usage';
+
+export function useReadScope(domain: Domain, source: object) {
   const subject = useAuthenticatedSubject();
   const owner = useContext(UsageReportOwnerContext);
   const { epoch } = useContext(QueryIdentity);
   return [
-    owner.principal ?? subject ?? null,
+    (domain === 'notifications' ? subject : (owner.principal ?? subject)) ?? null,
     domain,
     epoch,
-    owner.cacheKey,
+    domain === 'notifications' ? null : owner.cacheKey,
     resourceScopeId(source),
   ] as const;
 }
@@ -45,7 +47,7 @@ export function useCancelInactiveQuery(queryKey: readonly unknown[], enabled: bo
 }
 
 export function useDomainQuery<Value>(
-  domain: 'operator' | 'usage',
+  domain: Domain,
   source: object,
   key: readonly unknown[],
   read: (signal: AbortSignal) => Promise<Value>,

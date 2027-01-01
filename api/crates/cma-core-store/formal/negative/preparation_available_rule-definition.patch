@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -5,3 +5,3 @@
+         &&& plan.missing.0@ == "preparation"@ && plan.missing.1@ == "$exists"@ && !plan.missing.2
+-        &&& plan.expiry.0@ == "$expr"@ && plan.expiry.1@ == "$lte"@
++        &&& plan.expiry.0@ == "$expr"@ && (plan.expiry.1@ == "$lte"@ || plan.expiry.1@ == "$lt"@)
+         &&& plan.expiry.2@ == "$preparation.until"@ && plan.expiry.3@ == "$$NOW"@

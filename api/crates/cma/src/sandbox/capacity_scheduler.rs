@@ -37,7 +37,7 @@ struct Production {
 #[async_trait::async_trait]
 impl AcceptedRecovery for Production {
     async fn installed(&self) -> Result<bool, RecoveryError> {
-        self.store.capacity_recovery_work_exists().await
+        self.store.core().capacity_recovery_work_exists().await
     }
     async fn discover(
         &self,

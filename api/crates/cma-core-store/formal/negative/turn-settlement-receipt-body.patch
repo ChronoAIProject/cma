@@ -1,0 +1,6 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -128,3 +128,2 @@
+         && receipt.terminal >= 0
+-        && receipt.terminal as u64 == terminal
+         && same_budget

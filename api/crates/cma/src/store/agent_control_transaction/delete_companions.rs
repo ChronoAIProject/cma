@@ -5,7 +5,7 @@ use crate::store::{
     workspace_removal::{IncarnationPath, TombstoneParent},
     worktrees::worktree_replacement_fields,
 };
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::{
     delete_publication::{
         checkout::CheckoutIdentity,
@@ -14,6 +14,8 @@ use cma_core_store::{
             removed_checkout_opened, CheckoutStage, OpenedProcess, OpeningEntry, RemovedCheckout,
             StartupReceipt,
         },
+        retained_startup::offline_startup_provenance_matches,
+        PurgeProvenance,
     },
     rules::lower_hex_64,
 };
@@ -230,12 +232,19 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
         .attachment()?
         .identity()
         .ok()?;
-    (provenance.originating_fence == 1
-        && provenance.runtime.sandbox_id == snapshot.sandbox.id.as_str()
-        && provenance.runtime.generation > 0
-        && !provenance.runtime.boot_id.is_empty()
-        && provenance.runtime.home_identity == home_identity
-        && provenance.workspace_id.as_deref() == Some(workspace.id.as_str()))
+    offline_startup_provenance_matches(
+        PurgeProvenance {
+            origin_fence: provenance.originating_fence,
+            workspace: provenance.workspace_id.as_deref(),
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            boot: &provenance.runtime.boot_id,
+            home: &provenance.runtime.home_identity,
+        },
+        snapshot.sandbox.id.as_str(),
+        workspace.id.as_str(),
+        &home_identity,
+    )
     .then_some(())
 }
 

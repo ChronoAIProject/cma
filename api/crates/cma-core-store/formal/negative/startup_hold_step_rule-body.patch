@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules.rs
+@@ -127,3 +127,3 @@
+                 && matches!(hold.origin, Some(stored) if stored == origin);
+-            if own && hold.position > 0 && hold.position as u64 <= last {
++            if own && hold.position > 0 {
+                 HoldStep::Keep(hold.position)

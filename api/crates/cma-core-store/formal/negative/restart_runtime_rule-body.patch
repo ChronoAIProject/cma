@@ -1,0 +1,7 @@
+--- a/src/agent_restart_receipt/rules.rs
++++ b/src/agent_restart_receipt/rules.rs
+@@ -47,3 +47,3 @@
+     match (generation, boot, home) {
+-        (Some(generation), Some(boot), Some(home)) => Some((generation, boot, home)),
++        (Some(generation), Some(boot), Some(home)) => Some((generation / 2, boot, home)),
+         _ => None,

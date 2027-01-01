@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -128,3 +128,3 @@
+         },
+-        None => !(ended && (names(cause, "deadline") || names(cause, "effect_refused"))),
++        None => !(ended && names(cause, "deadline")),
+     }

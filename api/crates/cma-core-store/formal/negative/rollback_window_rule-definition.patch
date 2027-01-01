@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -14,5 +14,5 @@
+ pub open spec fn rollback_window_rule(phase: OpExecPhase, window: Option<&'static str>) -> bool {
+     match window {
+-        Some(operator) => phase is FencingRollback && operator@ == "$gte"@,
++        Some(operator) => phase is FencingRollback,
+         None => phase is Executing,
+     }

@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    if has_writer_token { allowed is None } else { allowed == configuration }
++    if has_writer_token { allowed is None || allowed == configuration } else { allowed == configuration }
+ }

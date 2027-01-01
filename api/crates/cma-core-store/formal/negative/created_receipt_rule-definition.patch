@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -44,3 +44,3 @@
+         &&& stored.workspace && stored.sandbox && stored.worktree && stored.agent
+-        &&& stored.startup == Some((true, true))
++        &&& stored.startup is Some
+         &&& stored.provenance && stored.initial_log && stored.worktree_event && stored.agent_event

@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -12,5 +12,5 @@
+         !reuse_cleanup && same.ensures((current, expected), true)
+     } else {
+-        reuse_cleanup || same.ensures((current, expected), false)
++        true
+     }
+ }

@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "grant_abort::document_grant_zero_matches_aborts_once_without_committing"
+}

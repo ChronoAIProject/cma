@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -762,3 +762,3 @@
+     };
+-    owned && held.id != "" && held.origin != 0 && held.origin <= held.fence
++    owned && held.id != "" && held.origin != 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (result is Some <==> batch <= u32::MAX)
+-    &&& (result matches Some(size) ==> size as int == batch)
++    &&& (result matches Some(size) ==> size as int <= batch)
+ }

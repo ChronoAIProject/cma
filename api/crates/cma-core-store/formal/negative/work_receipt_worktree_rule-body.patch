@@ -1,0 +1,11 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules.rs
+@@ -15,7 +15,3 @@
+ pub fn worktree_to_confirm<T>(adopted: bool, worktree: Option<T>) -> Option<T> {
+-    if adopted {
+-        None
+-    } else {
+-        worktree
+-    }
++    worktree
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -364,1 +364,1 @@
+-    agent_sandbox == sandbox && agent_owner == owner
++    agent_sandbox == sandbox
