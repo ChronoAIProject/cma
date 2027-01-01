@@ -10,4 +10,22 @@ pub open spec fn inspection_start_exception_rule(starting: bool, transient: bool
     result == ((starting, transient) != (true, true))
 }
 
+pub open spec fn inspection_start_route_rule(
+    returned: InspectionOwner<'_>,
+    admitted: InspectionOwner<'_>,
+    runtime: &str,
+    expected: Option<&str>,
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    failure: InspectionRefusalClass,
+    result: bool,
+) -> bool {
+    result <==> (
+        (returned.agent@, returned.member@, returned.epoch, returned.protocol)
+            == (admitted.agent@, admitted.member@, admitted.epoch, admitted.protocol)
+        && expected.is_some()
+        && expected->Some_0@ == runtime@
+        && (!(kind is StartAgent) || failure is Other)
+    )
+}
+
 }

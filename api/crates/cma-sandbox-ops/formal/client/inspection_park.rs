@@ -30,4 +30,36 @@ pub fn check_inspection_start_exception_rule(starting: bool, transient: bool) {
     assert(ordinary);
 }
 
+pub fn check_inspection_start_route_rule(
+    returned: InspectionOwner<'_>,
+    admitted: InspectionOwner<'_>,
+    runtime: &str,
+    expected: Option<&str>,
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    failure: InspectionRefusalClass,
+) {
+    let ghost actual = (returned.agent@, returned.member@, returned.epoch, returned.protocol);
+    let ghost needed = (admitted.agent@, admitted.member@, admitted.epoch, admitted.protocol);
+    let ghost same = actual == needed && expected.is_some() && expected->Some_0@ == runtime@;
+    let ghost start_allowed = !(kind is StartAgent) || failure is Other;
+    let observed = inspection_start_route(returned, admitted, runtime, expected, kind, failure);
+    assert(observed <==> same && start_allowed); // checks inspection_start_route_rule with check_inspection_start_route_rule in inspection_park::numbered_park_requires_exact_owner_runtime_and_failure
+    let withheld = inspection_start_route(
+        InspectionOwner { agent: "a", member: "m", epoch: 2, protocol: 4 },
+        InspectionOwner { agent: "a", member: "m", epoch: 2, protocol: 4 },
+        "runtime", Some("runtime"),
+        cma_sandbox_domain::lease::MajorOpKind::StartAgent,
+        InspectionRefusalClass::Deadline,
+    );
+    assert(!withheld);
+    let allowed = inspection_start_route(
+        InspectionOwner { agent: "a", member: "m", epoch: 2, protocol: 4 },
+        InspectionOwner { agent: "a", member: "m", epoch: 2, protocol: 4 },
+        "runtime", Some("runtime"),
+        cma_sandbox_domain::lease::MajorOpKind::RestartAgent,
+        InspectionRefusalClass::Deadline,
+    );
+    assert(allowed);
+}
+
 }

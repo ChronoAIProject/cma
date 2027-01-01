@@ -5579,6 +5579,19 @@ items = [
 check = "exports"
 text = "Bind a receiver inspection refusal to the exact Agent owner and retained runtime."
 items = [
+    "agent_worker::inspection_park",
+    "agent_worker::inspection_park::ATTEMPT",
+    "agent_worker::inspection_park::Inspection",
+    "agent_worker::inspection_park::confirm_inspection",
+    "agent_worker::inspection_park::inspection_failure_class",
+    "agent_worker::inspection_park::matches_retained_inspection",
+    "agent_worker::inspection_park::observe",
+    "agent_worker::inspection_park::park_numbered_inspection",
+    "agent_worker::inspection_park_rules::InspectionRefusalClass",
+    "agent_worker::inspection_park_rules::InspectionRefusalClass::Deadline",
+    "agent_worker::inspection_park_rules::InspectionRefusalClass::Other",
+    "agent_worker::inspection_park_rules::InspectionRefusalClass::TransportUnavailable",
+    "agent_worker::inspection_park_rules::inspection_start_route",
     "agent_worker::inspection_park_rules",
     "agent_worker::inspection_park_rules::InspectionOwner",
     "agent_worker::inspection_park_rules::InspectionOwner::agent",

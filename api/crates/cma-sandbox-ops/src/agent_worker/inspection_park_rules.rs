@@ -31,3 +31,31 @@ pub fn matches_inspection_refusal(
 pub fn permits_start_inspection_park(starting: bool, transient: bool) -> bool {
     !starting || !transient
 }
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InspectionRefusalClass {
+    Deadline,
+    TransportUnavailable,
+    Other,
+}
+
+// Rule — Only the exact owner and prior runtime may park. StartAgent's existing timeout handles deadline and transport refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_start_route_rule(returned, admitted, runtime, expected, kind, failure, result)))]
+pub fn inspection_start_route(
+    returned: InspectionOwner<'_>,
+    admitted: InspectionOwner<'_>,
+    runtime: &str,
+    expected: Option<&str>,
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    failure: InspectionRefusalClass,
+) -> bool {
+    matches_inspection_refusal(returned, admitted, runtime, expected)
+        && permits_start_inspection_park(
+            matches!(kind, cma_sandbox_domain::lease::MajorOpKind::StartAgent),
+            matches!(
+                failure,
+                InspectionRefusalClass::Deadline | InspectionRefusalClass::TransportUnavailable
+            ),
+        )
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/inspection_park_rules.rs
++++ b/src/agent_worker/inspection_park_rules.rs
+@@ -53,3 +53,3 @@
+     matches_inspection_refusal(returned, admitted, runtime, expected)
+-        && permits_start_inspection_park(
++        || permits_start_inspection_park(
+             matches!(kind, cma_sandbox_domain::lease::MajorOpKind::StartAgent),

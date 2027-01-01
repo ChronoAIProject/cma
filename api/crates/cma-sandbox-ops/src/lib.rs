@@ -30,6 +30,7 @@ pub mod agent_worker {
     pub mod connection_recovery_progress;
     pub mod create_completion;
     pub mod direct_open_rules;
+    pub mod inspection_park;
     pub mod inspection_park_rules;
     pub mod ledger_telemetry;
     pub mod open_concurrency;

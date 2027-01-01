@@ -1,0 +1,6 @@
+--- a/src/agent_worker/inspection_park_rules_spec.rs
++++ b/src/agent_worker/inspection_park_rules_spec.rs
+@@ -26,3 +26,2 @@
+         && expected->Some_0@ == runtime@
+-        && (!(kind is StartAgent) || failure is Other)
+     )
