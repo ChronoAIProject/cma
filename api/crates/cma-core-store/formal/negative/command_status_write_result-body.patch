@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules.rs
 +++ b/src/agent_commands/command_row_rules.rs
-@@ -211,3 +211,3 @@
+@@ -212,3 +212,3 @@
          CommandStatusWrite::Nested {
 -            record: "record",
 +            record: "receipt",

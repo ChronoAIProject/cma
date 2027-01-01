@@ -19,6 +19,20 @@ pub open spec fn checkpoint_output_rule(conversation_id: &str, output: Option<Ch
     })
 }
 
+/// A valid output reaches the encoder, which answers with a size or an encoding refusal.
+#[verifier::prophetic]
+pub open spec fn checkpoint_encoder_has_one_answer<Encode: FnOnce() -> Option<usize>>(
+    conversation_id: &str, output: Option<CheckpointOutput<'_>>, encoded_bytes: Encode,
+) -> bool {
+    checkpoint_output_holds(conversation_id, output) ==> {
+        &&& encoded_bytes.requires(())
+        &&& exists |answer: Option<usize>| #[trigger] encoded_bytes.ensures((), answer)
+        &&& forall |first: Option<usize>, second: Option<usize>|
+            #[trigger] encoded_bytes.ensures((), first) && #[trigger] encoded_bytes.ensures((), second)
+                ==> first == second
+    }
+}
+
 /// `encoded_bytes` returns the length of the encoding, or nothing when the checkpoint can't be encoded.
 #[verifier::prophetic]
 pub open spec fn checkpoint_accepted_rule<Encode: FnOnce() -> Option<usize>>(

@@ -117,6 +117,7 @@ pub fn capture_head_regressed(
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires gate.requires((checkpoint, captured)),
         gate.ensures((checkpoint, captured), Ok(())) ==> published.requires((checkpoint,)),
+        published_text_answers_once(captured, checkpoint, gate, published),
     ensures capture_published_text_rule(captured, checkpoint, gate, published, result)
 ))]
 pub fn capture_published_text<'a, 'b, C, T, E>(

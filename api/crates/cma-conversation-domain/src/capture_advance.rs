@@ -68,7 +68,7 @@ pub fn keeps_capture_lineage(same: CaptureLineage) -> bool {
 
 // Rule — The output head is the same for the identical record, or for a later revision on the same head and lineage with a valid conversation.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires valid.requires(()),
+    requires same_output_head_has_one_answer(identical, before, after, updated_at, lineage, valid),
     ensures same_output_head_rule(identical, before, after, updated_at, lineage, valid, same),
 ))]
 pub fn same_output_head<V: FnOnce() -> bool>(
@@ -87,7 +87,7 @@ pub fn same_output_head<V: FnOnce() -> bool>(
 
 // Rule — A transcript prefix can be read from the same head, or from a later log position of the same lineage with a valid conversation.
 #[cfg_attr(verus_keep_ghost, verus_spec(readable =>
-    requires valid.requires(()),
+    requires transcript_prefix_has_one_answer(same_head, before, after, lineage, valid),
     ensures transcript_prefix_rule(same_head, before, after, lineage, valid, readable),
 ))]
 pub fn reads_transcript_prefix<V: FnOnce() -> bool>(
@@ -134,7 +134,7 @@ pub fn may_advance_output(
 
 // Rule — Replay a batch only when it covers the exact advance of a bound turn on the same lineage. An empty batch needs the same head, and rows need a live Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(batch =>
-    requires valid.requires(()),
+    requires captured_batch_has_one_answer(turn, before, after, updated_at, bound, lineage, rows, max_entries, valid),
     ensures captured_advance_rule(turn, before, after, updated_at, bound, lineage, rows, max_entries, valid, batch),
 ))]
 #[allow(clippy::too_many_arguments)]

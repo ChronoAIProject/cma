@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_segments::active_proof::successor::{
-    concatenate_leaves, emitted_rows, successor_leaves, LeafSource,
+    active_certificate_successor_rule, concatenate_leaves, emitted_leaf_answers_once, emitted_rows, leaf_prefix,
+    successor_leaves, LeafSource,
 };
 use vstd::prelude::*;
 
@@ -41,6 +42,51 @@ fn successor_refuses_the_first_unrepresentable_position() {
             ensures part@.len() == 0,
         { Vec::new() });
     assert(result.is_none());
+}
+
+proof fn equal_parts_make_equal_leaves(one: Seq<Vec<u8>>, other: Seq<Vec<u8>>)
+    requires
+        one.len() == other.len(),
+        forall|index: int| 0 <= index < one.len() ==> (#[trigger] one[index])@ == other[index]@,
+    ensures
+        concatenate_leaves(one) == concatenate_leaves(other),
+    decreases one.len(),
+{
+    if one.len() > 0 {
+        assert forall|index: int| 0 <= index < one.drop_last().len()
+            implies (#[trigger] one.drop_last()[index])@ == other.drop_last()[index]@ by {
+            assert(one[index]@ == other[index]@);
+        }
+        equal_parts_make_equal_leaves(one.drop_last(), other.drop_last());
+        assert(one[one.len() - 1]@ == other[one.len() - 1]@);
+    }
+}
+
+/// The same rows at the same positions have one sequence of leaves, or both have none.
+proof fn a_certificate_has_one_successor<'a, Row, Emit: Fn(&str, &str, i64, &'a Row) -> Vec<u8>>(
+    source: LeafSource<'_>, prior: Seq<u8>, rollover: bool, rows: &'a [Row], emit: Emit,
+    one: Option<Vec<u8>>, other: Option<Vec<u8>>,
+)
+    requires
+        emitted_leaf_answers_once(source, rows, emit),
+        active_certificate_successor_rule(source, prior, rollover, rows, emit, one),
+        active_certificate_successor_rule(source, prior, rollover, rows, emit, other),
+    ensures
+        one is Some == other is Some,
+        one matches Some(leaves) ==> other matches Some(also) && leaves@ == also@,
+{
+    if let (Some(leaves), Some(also)) = (one, other) {
+        let first = choose|parts: Seq<Vec<u8>>| parts.len() == rows@.len() && emitted_rows(source, rows, emit, parts)
+            && leaves@ == leaf_prefix(prior, rollover) + #[trigger] concatenate_leaves(parts);
+        let second = choose|parts: Seq<Vec<u8>>| parts.len() == rows@.len() && emitted_rows(source, rows, emit, parts)
+            && also@ == leaf_prefix(prior, rollover) + #[trigger] concatenate_leaves(parts);
+        assert forall|index: int| 0 <= index < first.len() implies (#[trigger] first[index])@ == second[index]@ by {
+            let place = (source.agent, source.incarnation, (source.last as int + index + 1) as i64, &rows[index]);
+            assert(emit.ensures(place, first[index]));
+            assert(emit.ensures(place, second[index]));
+        }
+        equal_parts_make_equal_leaves(first, second);
+    }
 }
 
 }

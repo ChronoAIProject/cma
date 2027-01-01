@@ -22,6 +22,18 @@ pub open spec fn emitted_rows<'a, Row, Emit: Fn(&str, &str, i64, &'a Row) -> Vec
         emit.ensures((source.agent, source.incarnation, (source.last as int + index + 1) as i64, &rows[index]), parts[index])
 }
 
+// Each row whose position can be stored is encoded to one leaf.
+#[verifier::prophetic]
+pub open spec fn emitted_leaf_answers_once<'a, Row, Emit: Fn(&str, &str, i64, &'a Row) -> Vec<u8>>(
+    source: LeafSource<'_>, rows: &'a [Row], emit: Emit,
+) -> bool {
+    forall|index: int, one: Vec<u8>, other: Vec<u8>| 0 <= index < rows@.len()
+        && source.last as int + index + 1 <= i64::MAX as int
+        && #[trigger] emit.ensures((source.agent, source.incarnation, (source.last as int + index + 1) as i64, &rows[index]), one)
+        && #[trigger] emit.ensures((source.agent, source.incarnation, (source.last as int + index + 1) as i64, &rows[index]), other)
+        ==> one@ =~= other@
+}
+
 #[verifier::prophetic]
 pub open spec fn active_certificate_successor_rule<'a, Row, Emit: Fn(&str, &str, i64, &'a Row) -> Vec<u8>>(
     source: LeafSource<'_>, prior: Seq<u8>, rollover: bool, rows: &'a [Row], emit: Emit, result: Option<Vec<u8>>,

@@ -1,5 +1,7 @@
 use cma_core_store::agent_log_segments::writer_plan::{
-    batch::{append, stamp, Assembly, AssemblyError, SourceRow},
+    batch::{
+        append, batch_codec_answers_once, stamp, writer_batch_step_rule, Assembly, AssemblyError, SourceRow,
+    },
     preflight::PublicationBinding,
 };
 use vstd::prelude::*;
@@ -43,5 +45,24 @@ verus! {
             |_bytes: Vec<u8>| -> (raw: Result<u8, u8>) ensures raw == Err(20u8) { Err(20) },
         );
         assert(result == Err(AssemblyError::RowIdentity) && batch.rows@ == seq![5u8] && batch.encoded_bytes == 9);
+    }
+
+    /// The same row added to the same batch has one result, and one batch after it.
+    proof fn a_batch_step_has_one_answer<
+        Row, Error, Encode: FnOnce() -> Result<Vec<u8>, Error>, Construct: FnOnce(Vec<u8>) -> Result<Row, Error>,
+    >(
+        head: PublicationBinding<'_>, source: SourceRow<'_>, before: Seq<Row>, prior: i64, encode: Encode, construct: Construct,
+        after: Seq<Row>, total: i64, result: Result<(), AssemblyError<Error>>,
+        other_after: Seq<Row>, other_total: i64, other: Result<(), AssemblyError<Error>>,
+    )
+        requires
+            batch_codec_answers_once(head, source, before.len(), prior, encode, construct),
+            writer_batch_step_rule(head, source, before, prior, encode, construct, after, total, result),
+            writer_batch_step_rule(head, source, before, prior, encode, construct, other_after, other_total, other),
+        ensures
+            result == other,
+            after == other_after,
+            total == other_total,
+    {
     }
 }

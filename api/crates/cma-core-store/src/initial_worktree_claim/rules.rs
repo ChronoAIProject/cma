@@ -105,7 +105,7 @@ pub fn initial_claim_unused(
 
 /// The revision is recorded only when a previous row exists, the current claim is unused and that row confirms it, asked in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires unused.requires(()), forall |row: P| #[trigger] retained.requires((row,)),
+    requires initial_claim_answers(previous, unused, retained),
     ensures initial_claim_qualifies_rule(previous, unused, retained, result)
 ))]
 pub fn initial_claim_qualifies<P, U: FnOnce() -> bool, R: FnOnce(P) -> bool>(

@@ -53,4 +53,15 @@ pub open spec fn park_retry_admitted_result<E, C: FnOnce() -> Result<(), E>>(
     }
 }
 
+// Only an eligible park reads its cancellation.
+pub open spec fn park_retry_asks(parked: bool, terminal: bool) -> bool {
+    park_retry_eligible_result(parked, terminal, true)
+}
+
+// The retained cancellation is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_cancellation_answer<E, C: FnOnce() -> Result<(), E>>(cancellation: C) -> bool {
+    forall |a: Result<(), E>, b: Result<(), E>| #[trigger] cancellation.ensures((), a) && #[trigger] cancellation.ensures((), b) ==> a == b
+}
+
 }

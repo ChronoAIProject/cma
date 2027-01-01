@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/codec_rules_spec.rs
 +++ b/src/agent_log_segments/codec_rules_spec.rs
-@@ -48,4 +48,4 @@
+@@ -60,4 +60,4 @@
  ) -> bool {
 -    (end.agent@, end.incarnation@, end.ordinal, end.last_sequence, end.prefix_bytes)
 -        == (agent@, incarnation@, ordinal, sequence, bytes)

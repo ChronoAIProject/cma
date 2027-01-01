@@ -298,9 +298,7 @@ pub enum DetachedHomeStep<H> {
 
 /// Rule — A pending Home is bound only for the same request. A bound Home is kept only for the same receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires
-        stored matches DetachedStoredHome::CheckRequest(home) ==> same_request.requires((&home, request)),
-        stored matches DetachedStoredHome::CheckReceipt(home) ==> same_receipt.requires((&home, receipt)),
+    requires detached_home_step_one_answer(stored, request, receipt, same_request, same_receipt),
     ensures detached_home_step_rule(stored, request, receipt, same_request, same_receipt, step)
 ))]
 pub fn detached_home_step<H, Q, P>(
@@ -332,7 +330,7 @@ pub fn detached_home_step<H, Q, P>(
 
 /// Rule — Detached authority needs a cleanup of the same claim that lists the retained member.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires cleanup matches Some((claim, _)) ==> same_claim.requires((claim, origin)),
+    requires detached_cleanup_admitted_one_answer(cleanup, origin, same_claim),
     ensures detached_cleanup_rule(cleanup, origin, retained, same_claim, admitted),
 ))]
 pub fn detached_cleanup_admitted<C, O>(
@@ -367,8 +365,7 @@ pub fn detached_cleanup_admitted<C, O>(
 
 /// Rule — A cleanup is recorded only on the native Home of the same request. Without a cleanup nothing changes.
 #[cfg_attr(verus_keep_ghost, verus_spec(target =>
-    requires cleanup matches Some(recorded) ==> native matches Some(pool) ==>
-        same_request.requires((&recorded, &pool)),
+    requires home_cleanup_target_one_answer(cleanup, native, same_request),
     ensures home_cleanup_target_rule(cleanup, native, same_request, target),
 ))]
 pub fn home_cleanup_target<C, N>(

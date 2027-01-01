@@ -14,6 +14,15 @@ pub open spec fn keyed_range_rule(expected: i64, first: i64, last: i64, valid: b
     valid == (first == last && last as int - expected as int == 1)
 }
 
+// The stored request and the new one are always compared. The comparison has one answer.
+#[verifier::prophetic]
+pub open spec fn keyed_comparison_answers_once<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    stored: &'a T, requested: &'a T, equal: F,
+) -> bool {
+    forall |one: bool, other: bool|
+        #[trigger] equal.ensures((stored, requested), one) && #[trigger] equal.ensures((stored, requested), other) ==> one == other
+}
+
 #[verifier::prophetic]
 pub open spec fn keyed_request_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     stored: &'a T, requested: &'a T, expected: &str, actual: &str, equal: F, valid: bool,

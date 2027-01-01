@@ -32,6 +32,28 @@ pub open spec fn retained_claim_rule(released: bool, pool: Option<(bool, bool)>,
     !retained <==> released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
 }
 
+/// A populated record compares its held claim. Without a record, the receipt supplies the entire optional claim.
+#[verifier::prophetic]
+pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G,
+) -> bool {
+    match pool {
+        Some((Some(held), request)) => {
+            &&& same_request.requires((&held, request))
+            &&& (same_request.ensures((&held, request), true) || same_request.ensures((&held, request), false))
+            &&& !(same_request.ensures((&held, request), true) && same_request.ensures((&held, request), false))
+        },
+        Some((None, _)) => true,
+        None => {
+            &&& received.requires(())
+            &&& exists |answer: Option<C>| #[trigger] received.ensures((), answer)
+            &&& forall |first: Option<C>, second: Option<C>|
+                #[trigger] received.ensures((), first) && #[trigger] received.ensures((), second)
+                    ==> first == second
+        },
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn native_claim_rule<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
     pool: Option<(Option<C>, Q)>, same_request: F, received: G, claim: Option<C>,

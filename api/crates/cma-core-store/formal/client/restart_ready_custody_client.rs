@@ -57,4 +57,25 @@ verus! {
         let binding = retained_runtime_matches(retained, "sandbox-a", Some(12), Some("boot-a"), || -> (r: bool) ensures r { true });
         assert(both && !home && !binding); // checks retained_runtime_result with restart_ready_custody_client::runtime in restart_ready_custody::a_retained_runtime_needs_its_binding_and_then_its_home
     }
+
+    fn a_vague_home_is_no_answer() {
+        let retained = RetainedRuntime { sandbox: "sandbox-a", generation: 11, boot: "boot-a" };
+        let vague = || -> (r: bool) ensures r || !r { true };
+        assert(!single_home_answer(vague));
+        let unread = retained_runtime_matches(retained, "sandbox-a", Some(12), Some("boot-a"), vague);
+        assert(!unread);
+    }
+
+    /// The same runtime with the same Home has one answer.
+    proof fn a_retained_runtime_has_one_answer<H: FnOnce() -> bool>(
+        retained: RetainedRuntime, sandbox: &str, generation: Option<u64>, boot: Option<&str>, home: H, one: bool, other: bool,
+    )
+        requires
+            retained_runtime_bound(retained, sandbox, generation, boot) ==> single_home_answer(home),
+            retained_runtime_result(retained, sandbox, generation, boot, home, one),
+            retained_runtime_result(retained, sandbox, generation, boot, home, other),
+        ensures
+            one == other,
+    {
+    }
 }

@@ -79,7 +79,7 @@ pub fn startup_checkout_failure_fields(detail: &str) -> (&'static str, &'static 
 
 /// Preserve the observed non-null BSON skill value, regardless of its shape.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |value: &'a T| #[trigger] is_null.requires((value,)),
+    requires startup_record_answers(stored, is_null),
     ensures startup_record_skill_result(stored, is_null, result)
 ))]
 pub fn startup_record_skill<'a, T, F: Fn(&'a T) -> bool>(
@@ -214,7 +214,7 @@ pub fn startup_skill_material<'a, T>(
 
 /// Require exact material whenever the caller or current Agent has already supplied a pin.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
+    requires startup_material_answers(supplied, retained, material, equal),
     ensures startup_skill_agreement_result(supplied, retained, material, equal, result)
 ))]
 pub fn startup_skill_material_agrees<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(
@@ -299,7 +299,7 @@ pub fn startup_legacy_skill_fields<'a, S: Copy, I>(
 
 /// Match the complete stored BSON value against its freshly encoded counterpart.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires startup_bson_answers(observed, expected, equal),
     ensures startup_retained_bson_result(observed, expected, equal, result)
 ))]
 pub fn startup_retained_bson_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
@@ -340,8 +340,8 @@ pub fn startup_skill_archives_match(
 /// Keep a skill pin only when the retained material, the caller policy and the runtime archives agree, asked in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
-        selection.requires(()), archives.requires(()),
+        startup_material_answers(supplied, retained, material, equal),
+        startup_skill_pin_answers(supplied, retained, material, equal, selection, archives),
     ensures startup_skill_pin_result(supplied, retained, material, equal, selection, archives, result)
 ))]
 pub fn startup_skill_pin_accepted<'a, T, E, F, S, A>(
@@ -364,7 +364,7 @@ where
 
 /// Replay an Open only when its provenance, skill pin, target and skill selection all hold, asked in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires skills.requires(()), target.requires(()), selection.requires(()),
+    requires provenance ==> startup_pin_replay_answers(skills, target, selection),
     ensures startup_pin_replay_result(provenance, skills, target, selection, result)
 ))]
 pub fn startup_pin_replays<V, E, R, S, T, C>(

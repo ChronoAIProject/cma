@@ -60,4 +60,24 @@ pub open spec fn recovery_publication_accepted_rule<'a, T, F: FnOnce(&'a T, &'a 
         && result == (same && recovery_result_publication_result(facts, publication, phase, true))
 }
 
+// The time is read only behind both digests and the bounds.
+pub open spec fn recovery_result_time_asked(
+    agent: RetainedDigest, logs: RetainedDigest, facts: RecoveryResultFacts, failure_seq: u64,
+) -> bool {
+    agent.generic && agent.bytes@.len() == 32 && logs.generic && logs.bytes@.len() == 32
+        && recovery_result_bounds_result(facts, failure_seq, true)
+}
+
+// The stored time is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_time_answer<T, P: FnOnce() -> Option<T>>(published: P) -> bool {
+    forall |a: Option<T>, b: Option<T>| #[trigger] published.ensures((), a) && #[trigger] published.ensures((), b) ==> a == b
+}
+
+// The comparison of the two digests has one answer.
+#[verifier::prophetic]
+pub open spec fn single_publication_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(equal: F, stored: &'a T, computed: &'a T) -> bool {
+    !(equal.ensures((stored, computed), true) && equal.ensures((stored, computed), false))
+}
+
 }

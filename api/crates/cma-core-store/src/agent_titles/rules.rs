@@ -81,7 +81,7 @@ pub enum TitleRead {
 
 // Rule — A changed Agent refuses the read before its proof is judged. A read that needs the integrity proof leaves an unproved log to the complete reader.
 #[cfg_attr(verus_keep_ghost, verus_spec(read =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] same.requires((left, right)),
+    requires title_read_single_answer(stored, expected, same),
     ensures title_read_rule(expected, stored, needed_proof, same, read),
 ))]
 pub fn title_read<'a, A, F: Fn(&'a A, &'a A) -> bool>(
@@ -151,7 +151,7 @@ pub fn title_row(
 
 // Rule — The prefix read needs the bounded reader, its selection of this Agent and a log longer than the prefix. The selection is asked only when the reader is on.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires bounded ==> selected.requires(()),
+    requires title_prefix_single_answer(bounded, selected),
     ensures title_prefix_gate_rule(bounded, selected, last_sequence, entries, allowed),
 ))]
 pub fn title_prefix_allowed<F: FnOnce() -> bool>(
