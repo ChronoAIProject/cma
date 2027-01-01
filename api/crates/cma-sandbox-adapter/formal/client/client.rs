@@ -629,5 +629,7 @@ mod provider_http;
 mod pool_claim_admission;
 mod pool_model_records;
 
+#[path = "watch_ready_client.rs"]
 mod watch_ready;
+#[path = "watch_timing_client.rs"]
 mod watch_timing;
