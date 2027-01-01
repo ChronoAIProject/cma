@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    available as int + control as int + transformation as int + metadata as int == total as int
++    available as int + control as int + transformation as int + metadata as int <= total as int
+ }

@@ -1,4 +1,5 @@
-use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_prefix, allocation_total, initial_floors_fit, with_process_floor};
+use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_prefix, allocation_total, available_capacity, data_capacity,
+    initial_floors_fit, with_process_floor};
 use vstd::prelude::*;
 
 verus! {
@@ -31,6 +32,25 @@ pub fn check_allocation_total() {
     let overflow = [usize::MAX, 1usize];
     let refused = allocation_total(&overflow);
     assert(refused is None);
+}
+
+
+pub fn check_available_capacity() {
+    let class = available_capacity(19, Some(7));
+    assert(class == 7); // checks available_capacity_rule with sizing_rules_client::check_available_capacity in sizing_rules::capacity_respects_admitted_floors_and_both_permit_counts
+    let root = available_capacity(7, Some(19));
+    assert(root == 7);
+    let unclassified = available_capacity(19, None);
+    assert(unclassified == 19);
+    let empty = available_capacity(19, Some(0));
+    assert(empty == 0);
+}
+
+pub fn check_data_capacity() {
+    let data = data_capacity(19, 3, 5, 7);
+    assert(data == 4); // checks data_capacity_rule with sizing_rules_client::check_data_capacity in sizing_rules::capacity_respects_admitted_floors_and_both_permit_counts
+    let empty = data_capacity(15, 3, 5, 7);
+    assert(empty == 0);
 }
 
 }

@@ -74,3 +74,18 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
         }
     }
 }
+
+// Rule — Use the lower of the observed root and class capacities, or the root if no class is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(available => ensures available_capacity_rule(root, class, available)))]
+pub fn available_capacity(root: usize, class: Option<usize>) -> usize {
+    root.min(class.unwrap_or(usize::MAX))
+}
+
+// Rule — Subtract each original admitted floor from the root capacity in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(available =>
+    requires control as int + transformation as int + metadata as int <= total as int,
+    ensures data_capacity_rule(total, control, transformation, metadata, available),
+))]
+pub fn data_capacity(total: usize, control: usize, transformation: usize, metadata: usize) -> usize {
+    total - control - transformation - metadata
+}

@@ -37,4 +37,22 @@ pub open spec fn ingress_allocation_total_rule(allocations: Seq<usize>, result: 
     }
 }
 
+
+pub open spec fn available_capacity_rule(root: usize, class: Option<usize>, available: usize) -> bool {
+    match class {
+        Some(class) if class < root => available == class,
+        _ => available == root,
+    }
+}
+
+pub open spec fn data_capacity_rule(
+    total: usize,
+    control: usize,
+    transformation: usize,
+    metadata: usize,
+    available: usize,
+) -> bool {
+    available as int + control as int + transformation as int + metadata as int == total as int
+}
+
 }

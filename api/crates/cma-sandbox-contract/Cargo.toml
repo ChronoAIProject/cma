@@ -1557,6 +1557,8 @@ items = [
     "ingress_budget::custody_rules::required_custody",
     "ingress_budget::custody_rules::retained_custody_action",
     "ingress_budget::sizing_rules::allocation_total",
+    "ingress_budget::sizing_rules::available_capacity",
+    "ingress_budget::sizing_rules::data_capacity",
     "ingress_budget::watch_layout",
     "ingress_budget::watch_layout::WatchLayout",
     "ingress_budget::watch_layout::WatchLayout::lock_backing",

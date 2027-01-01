@@ -30,3 +30,29 @@ fn allocation_total_keeps_exact_bytes_and_refusal_phase() {
         AdmissionRefusal::InvalidPlan { phase },
     );
 }
+
+#[test]
+fn capacity_respects_admitted_floors_and_both_permit_counts() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing_rules::{available_capacity, data_capacity},
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+
+    let root = IngressBudget::new(8192);
+    let control = AllocationPlan::checked("control", &[64]).unwrap();
+    let transformation = AllocationPlan::checked("transform", &[128]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), control, transformation).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+
+    assert_eq!(bounds.data_bytes(), 8192 - 64 - 128 - root.metadata_bytes());
+    let class = policy.budget(IngressClass::Control);
+    assert_eq!(class.available_bytes(), 64);
+    assert_eq!(
+        root.available_bytes(),
+        8192 - root.metadata_bytes(),
+    );
+    assert_eq!(available_capacity(19, Some(7)), 7);
+    assert_eq!(available_capacity(7, Some(19)), 7);
+    assert_eq!(available_capacity(19, None), 19);
+    assert_eq!(data_capacity(15, 3, 5, 7), 0);
+}

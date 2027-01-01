@@ -157,11 +157,11 @@ impl IngressBudget {
         )
     }
 
+    // formal: core — Expose only the bytes available in both the root and present class. | Tokio semaphore observations | Read the original root count before the optional original class count. | ingress_budget::sizing_rules::available_capacity
     pub fn available_bytes(&self) -> usize {
-        self.0.available_permits().min(
-            self.2
-                .as_ref()
-                .map_or(usize::MAX, |pool| pool.available_permits()),
+        sizing_rules::available_capacity(
+            self.0.available_permits(),
+            self.2.as_ref().map(|pool| pool.available_permits()),
         )
     }
 
