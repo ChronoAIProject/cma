@@ -180,4 +180,37 @@ pub fn check_settled_end() {
     assert(other is Open);
 }
 
+pub fn check_seal_settles() {
+    let whole = SealedOutputCheck { agrees: true, partial: false, through: false, dated: true };
+    let stopped = seal_settles(SendEnd::Stopped, whole);
+    assert(stopped); // checks seal_settles_rule with check_seal_settles in open_send::a_seal_settles_only_with_an_end_and_its_own_output
+    let refused = seal_settles(SendEnd::NotReceived, whole);
+    assert(refused);
+    let open = seal_settles(SendEnd::Open, whole);
+    assert(!open);
+    let other = seal_settles(SendEnd::Stopped, SealedOutputCheck { agrees: false, ..whole });
+    assert(!other);
+    let uncovered = seal_settles(SendEnd::Stopped, SealedOutputCheck { partial: true, ..whole });
+    assert(!uncovered);
+    let covered = seal_settles(
+        SendEnd::Stopped,
+        SealedOutputCheck { partial: true, through: true, ..whole },
+    );
+    assert(covered);
+    let undated = seal_settles(SendEnd::Stopped, SealedOutputCheck { dated: false, ..whole });
+    assert(!undated);
+}
+
+pub fn check_keeps_prompt() {
+    let this = Some(operation_send(7, 8, 2));
+    let stopped = keeps_prompt(SendEnd::Stopped, command_send(None), this);
+    assert(stopped); // checks keeps_prompt_rule with check_keeps_prompt in open_send::only_a_stopped_open_send_keeps_the_evidence_of_its_prompt
+    let refused = keeps_prompt(SendEnd::NotReceived, command_send(None), this);
+    assert(!refused);
+    let control = keeps_prompt(SendEnd::Stopped, command_send(None), Some(operation_send(9, 8, 2)));
+    assert(!control);
+    let absent = keeps_prompt(SendEnd::Stopped, command_send(None), None);
+    assert(!absent);
+}
+
 } // verus!

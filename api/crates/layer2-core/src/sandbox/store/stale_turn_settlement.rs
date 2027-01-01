@@ -20,8 +20,8 @@ use crate::{
 
 use super::{
     open_send_rules::{
-        asks_now, asks_runtime, awaits_proof, joined_state, settled_end, CommandSend,
-        OperationSend, SealCheck, SendEnd, SendState,
+        asks_now, asks_runtime, joined_state, keeps_prompt, seal_settles, settled_end, CommandSend,
+        OperationSend, SealCheck, SealedOutputCheck, SendEnd, SendState,
     },
     AgentConversationMutation, AgentMessageCheckpoint, AgentMessageSnapshot, SandboxStoreError,
 };
@@ -359,12 +359,13 @@ impl StaleTurnSettlement {
             },
         );
         let unwritten = end == SendEnd::NotReceived;
-        if end == SendEnd::Open
-            || !seal.matches_durable_output(previous.output.as_ref())
-            || (!previous.assembly.is_empty()
-                && !matches!(&seal.output, SealedOutput::Through { .. }))
-            || seconds_from_rfc3339(&appended_at).is_none()
-        {
+        let output = SealedOutputCheck {
+            agrees: seal.matches_durable_output(previous.output.as_ref()),
+            partial: !previous.assembly.is_empty(),
+            through: matches!(&seal.output, SealedOutput::Through { .. }),
+            dated: seconds_from_rfc3339(&appended_at).is_some(),
+        };
+        if !seal_settles(end, output) {
             return Err(SandboxStoreError::Conflict);
         }
         let proof_bytes = serde_json::to_vec(&(
@@ -402,12 +403,7 @@ impl StaleTurnSettlement {
                 capability: Some(AGENT_TURN_NO_PROGRESS.into()),
             }
         };
-        // A refusal proves no execution. A stop can prove execution only of
-        // this prompt, never of a later control.
-        let update = if !unwritten
-            && current.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == target.operation_sequence && awaits_proof(op.state.send_state())
-            }) {
+        let update = if keeps_prompt(end, recorded, operation) {
             update
         } else {
             update.without_prompt_evidence()

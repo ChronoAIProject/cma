@@ -109,7 +109,12 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                 OpenSend::Fenced | OpenSend::Unclear => can_ask,
                 OpenSend::Closed => false,
             };
-            for status in [None, Some("in_progress"), Some("waiting_action")] {
+            for status in [
+                None,
+                Some("queued"),
+                Some("in_progress"),
+                Some("waiting_action"),
+            ] {
                 let waiting = status == Some("waiting_action");
                 let hold = if probed {
                     None
@@ -381,7 +386,13 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
         let hold = (!checkpoint.matches_agent || open).then_some(HoldReason::OutputUncommitted);
         assert_eq!(checkpoint_hold(Some(checkpoint), for_terminal), hold);
         assert_eq!(checkpoint_hold(None, for_terminal), None);
-        let operations = [None, Some(OpenSend::Fenced), Some(OpenSend::Unclear)];
+        let operations = [
+            None,
+            Some(OpenSend::Fenced),
+            Some(OpenSend::Unclear),
+            Some(OpenSend::Received),
+            Some(OpenSend::Closed),
+        ];
         for (age, operation) in [0, 14, 15, 899, 900]
             .into_iter()
             .flat_map(|age| operations.map(|operation| (age, operation)))
