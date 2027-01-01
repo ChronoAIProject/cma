@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn claim_readiness_pod_scheduled_rule(kind: &str, status: &str, result: bool) -> bool {
+-    result <==> kind@ == "PodScheduled"@ && status@ == "False"@
++    result <==> kind@ == "PodScheduled"@
+ }

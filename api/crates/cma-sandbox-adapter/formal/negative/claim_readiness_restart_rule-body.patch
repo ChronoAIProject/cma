@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    matches!(previous, Some((uid, count)) if uid == current_uid && current_count > count)
++    matches!(previous, Some((uid, count)) if uid == current_uid && current_count >= count)
+ }

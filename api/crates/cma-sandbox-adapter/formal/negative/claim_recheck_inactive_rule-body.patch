@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -190,3 +190,3 @@
+ pub fn claim_recheck_inactive(inactive: bool, remaining: Option<u128>) -> bool {
+-    inactive && matches!(remaining, Some(nanos) if nanos > 0)
++    inactive && remaining.is_some()
+ }

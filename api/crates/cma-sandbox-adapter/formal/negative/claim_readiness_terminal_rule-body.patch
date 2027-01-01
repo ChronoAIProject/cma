@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -51,3 +51,3 @@
+         Some("CrashLoopBackOff")
+-    } else if reason == "ImagePullBackOff" {
++    } else if reason == "ImagePullbackOff" {
+         Some("ImagePullBackOff")

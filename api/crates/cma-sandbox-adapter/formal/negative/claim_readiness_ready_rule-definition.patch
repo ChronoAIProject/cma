@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn claim_readiness_ready_rule(member_ready: bool, member_deleting: bool, container_ready: bool, container_running: bool, result: bool) -> bool {
+-    result <==> member_ready && !member_deleting && container_ready && container_running
++    result <==> member_ready && !member_deleting && container_ready
+ }

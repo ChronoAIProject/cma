@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -50,3 +50,3 @@
+     ))]
+-    while index < conditions.len() {
++    while index < conditions.len() && index == 0 {
+         let (kind, status) = conditions[index];

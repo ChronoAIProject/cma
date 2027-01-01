@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -15,3 +15,2 @@
+     !deleting
+-        && has_spec
+         && match node_name {

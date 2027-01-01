@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn claim_readiness_pending_schedule_rule(deleting: bool, has_spec: bool, node_name: Option<&str>, phase: Option<&str>, result: bool) -> bool {
+-    result <==> !deleting && has_spec && (!node_name.is_some() || node_name.unwrap()@.len() == 0)
++    result <==> !deleting && (!node_name.is_some() || node_name.unwrap()@.len() == 0)
+         && phase.is_some() && phase.unwrap()@ == "Pending"@

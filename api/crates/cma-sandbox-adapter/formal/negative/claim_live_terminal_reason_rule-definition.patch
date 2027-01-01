@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn claim_live_terminal_reason_rule(deleting: bool, observed: &str, result: Option<&str>) -> bool {
+-    if deleting { result.is_none() } else { claim_readiness_terminal_rule(observed, result) }
++    claim_readiness_terminal_rule(observed, result)
+ }

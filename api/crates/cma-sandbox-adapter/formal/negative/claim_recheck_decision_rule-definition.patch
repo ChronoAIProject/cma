@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -79,3 +79,3 @@
+         Some(ClaimRecheckObservation::Binding(Err(ClaimObservationError::Other(error)))) => result == ClaimRecheckDecision::Refused(error),
+-        Some(ClaimRecheckObservation::Binding(Err(_))) => result == ClaimRecheckDecision::Unavailable(initial),
++        Some(ClaimRecheckObservation::Binding(Err(_))) => result is Pending,
+     }

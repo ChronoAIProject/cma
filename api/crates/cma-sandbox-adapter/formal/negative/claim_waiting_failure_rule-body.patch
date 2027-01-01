@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -100,3 +100,3 @@
+ ) -> ClaimWaiting {
+-    if member_deleting || pod_deleting {
++    if member_deleting {
+         return ClaimWaiting::None;

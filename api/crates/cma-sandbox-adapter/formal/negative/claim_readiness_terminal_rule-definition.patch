@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn claim_readiness_terminal_rule(reason: &str, result: Option<&'static str>) -> bool {
+-    let known = reason@ == "CrashLoopBackOff"@ || reason@ == "ImagePullBackOff"@
++    let known = reason@ == "CrashLoopBackOff"@
+         || reason@ == "ErrImagePull"@ || reason@ == "CreateContainerConfigError"@ || reason@ == "InvalidImageName"@;

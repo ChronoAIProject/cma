@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -127,3 +127,4 @@
+         Err(ClaimObservationError::Unavailable(_)) => Ok(None),
+-        Err(ClaimObservationError::Capacity(error) | ClaimObservationError::Other(error)) => {
++        Err(ClaimObservationError::Capacity(_)) => Ok(None),
++        Err(ClaimObservationError::Other(error)) => {
+             Err(error)

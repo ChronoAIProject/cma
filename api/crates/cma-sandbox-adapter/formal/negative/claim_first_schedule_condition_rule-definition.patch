@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -102,3 +102,4 @@
+             && claim_readiness_pod_scheduled_rule(conditions[index as int].0, conditions[index as int].1, true)
+-            && claim_schedule_prefix_has_no_match(conditions, index as int),
++            && forall |later: int| index < later < conditions.len() ==>
++                claim_readiness_pod_scheduled_rule((#[trigger] conditions[later]).0, conditions[later].1, false),
+         None => claim_schedule_prefix_has_no_match(conditions, conditions.len() as int),

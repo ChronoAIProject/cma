@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn claim_readiness_unschedulable_rule(deleting: bool, reason: Option<&str>, result: bool) -> bool {
+-    result <==> !deleting && reason.is_some() && reason.unwrap()@ == "Unschedulable"@
++    result <==> reason.is_some() && reason.unwrap()@ == "Unschedulable"@
+ }

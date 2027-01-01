@@ -1067,3 +1067,6 @@ mod provider_http;
 mod watch_ready;
 #[path = "boundary/watch_timing.rs"]
 mod watch_timing;
+
+#[path = "boundary/claim_readiness.rs"]
+mod claim_readiness;

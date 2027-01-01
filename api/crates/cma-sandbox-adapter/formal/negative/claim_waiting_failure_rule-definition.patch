@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    let live = !member_deleting && !pod_deleting && observed.is_some();
++    let live = !member_deleting && observed.is_some();
+     let crash = live && observed.unwrap()@ == "CrashLoopBackOff"@;

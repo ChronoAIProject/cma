@@ -633,3 +633,5 @@ mod pool_model_records;
 mod watch_ready;
 #[path = "watch_timing_client.rs"]
 mod watch_timing;
+
+mod claim_readiness;

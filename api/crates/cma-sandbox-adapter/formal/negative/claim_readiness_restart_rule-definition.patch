@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy_spec.rs
++++ b/src/agent_sandbox/claim_readiness_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn claim_readiness_restart_rule(previous: Option<(&str, i32)>, current_uid: &str, current_count: i32, result: bool) -> bool {
+-    result <==> previous.is_some() && previous.unwrap().0@ == current_uid@ && previous.unwrap().1 < current_count
++    result <==> previous.is_some() && previous.unwrap().0@ == current_uid@ && previous.unwrap().1 <= current_count
+ }

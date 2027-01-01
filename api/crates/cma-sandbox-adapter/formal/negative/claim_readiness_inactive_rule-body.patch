@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -74,3 +74,2 @@
+         || matches!(phase, Some(phase) if phase == "Failed" || phase == "Succeeded")
+-        || terminated
+ }
