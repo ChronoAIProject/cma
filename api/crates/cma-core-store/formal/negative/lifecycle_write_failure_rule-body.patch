@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/publication_rules.rs
++++ b/src/lifecycle_transaction/publication_rules.rs
+@@ -34,5 +34,5 @@
+     match row {
+         PublicationRow::Aggregate => PublicationWriteFailure::Duplicate,
+-        PublicationRow::Log => PublicationWriteFailure::SequenceConflict,
++        PublicationRow::Log => PublicationWriteFailure::Duplicate,
+     }
+ }

@@ -1,0 +1,8 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -42,4 +42,3 @@
+         match first {
+-            Some(index) => index < entries.len() && ends_turn(entries[index as int])
+-                && (forall |i: int| 0 <= i < index ==> !ends_turn(entries[i])),
++            Some(index) => index < entries.len() && ends_turn(entries[index as int]),
+             None => forall |i: int| 0 <= i < entries.len() ==> !ends_turn(entries[i]),

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -49,5 +49,5 @@
+         open
+     } else if open {
+-        forall|name: Seq<char>| #[trigger] rollback_field(name) ==> super::recovery_pause_rules::answered(stored, name, false)
++        true
+     } else {
+         exists|name: Seq<char>| #[trigger] rollback_field(name) && super::recovery_pause_rules::answered(stored, name, true)

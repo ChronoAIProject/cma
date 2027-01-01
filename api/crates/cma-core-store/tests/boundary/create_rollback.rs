@@ -374,7 +374,7 @@ fn startup_parent_failure_requires_unclaimed_custody() {
     ));
 }
 
-fn cold_startup() -> (
+pub(super) fn cold_startup() -> (
     layer2_core::sandbox::Sandbox,
     cma_core_store::create_rollback::CreateStartup,
 ) {

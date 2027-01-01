@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -84,5 +84,5 @@
+ pub fn marker_receipt<T>(written: Confirmed<()>, receipt: T) -> Confirmed<T> {
+     match written {
+-        Confirmed::Applied(()) => Confirmed::Applied(receipt),
++        Confirmed::Applied(()) => Confirmed::Replayed(receipt),
+         Confirmed::Replayed(()) => Confirmed::Replayed(receipt),
+         Confirmed::StaleFence => Confirmed::StaleFence,

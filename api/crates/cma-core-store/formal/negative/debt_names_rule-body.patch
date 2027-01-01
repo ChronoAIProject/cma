@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -277,3 +277,3 @@
+             unobserved,
+-        } => request && keys == 0 && !unobserved,
++        } => request && keys == 0,
+         DebtPayloadShape::Other => false,

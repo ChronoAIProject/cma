@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -598,3 +598,3 @@
+@@ -606,3 +606,3 @@
          (Some((uid, version)), Some((observed_uid, observed_version)))
 -            if uid == observed_uid && version == observed_version =>
 +            if uid == observed_uid && version != observed_version =>

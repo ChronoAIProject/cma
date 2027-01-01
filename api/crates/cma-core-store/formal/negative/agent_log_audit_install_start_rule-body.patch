@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -454,3 +454,3 @@
+         AuditStatus::Installed => InstallStart::Installed,
+-        AuditStatus::Complete if expires == 0 && !staged => InstallStart::Ready,
++        AuditStatus::Complete if expires == 0 || !staged => InstallStart::Ready,
+         _ => InstallStart::Refused,

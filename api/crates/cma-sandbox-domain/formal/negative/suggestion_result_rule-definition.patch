@@ -1,0 +1,7 @@
+--- a/src/suggestion_spec.rs
++++ b/src/suggestion_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn suggestion_result_rule(current: bool, ready: bool, result: SuggestionResult) -> bool {
+-    &&& result is Expired <==> !current
++    &&& result is Expired ==> !current
+     &&& result is WithReplies <==> current && ready

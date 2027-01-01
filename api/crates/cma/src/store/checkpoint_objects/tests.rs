@@ -2,9 +2,9 @@ use layer3_adapter::hosted::MAX_CHECKPOINT_ARCHIVE_BYTES;
 use mongodb::bson::{doc, Bson, DateTime};
 
 use super::model::{
-    manifest_document, manifest_indexes, read_manifest, sha256_hex, validate_reference,
-    validate_sandbox_id, ArchiveIdentity, ManifestDoc,
+    manifest_indexes, read_manifest, validate_reference, validate_sandbox_id, ManifestDoc,
 };
+use super::model_fixtures::{manifest_document, sha256_hex, ArchiveIdentity, ManifestFixture};
 use crate::store::checkpoint_storage::UPLOAD_LIFETIME;
 
 const SANDBOX: &str = "sbx_checkpoint-test_01";

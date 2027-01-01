@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -39,3 +39,3 @@
+     } else if seen.capacity {
+-        RecordRefusal::Capacity
++        RecordRefusal::Other
+     } else if seen.target_changed {

@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -95,3 +95,3 @@
+         guard.agent@ == agent@ && (guard.revision, guard.head) == (revision, head)
+-            && guard.schema == 1 && !guard.quarantine_exists
++            && guard.schema == 1
+     }

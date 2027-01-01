@@ -8,10 +8,10 @@ use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus};
 use mongodb::bson::{doc, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
-mod tail_verify;
-use tail_verify::{
-    hash_raw, history_identity, prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
-    PHYSICAL_AGENT_LOG_ENTRIES,
+use cma_core_store::agent_log_segments::writer_plan::PHYSICAL_AGENT_LOG_ENTRIES;
+use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
+use cma_core_store::sandbox_storage::retirement_log_tail::{
+    prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
 };
 
 use super::bulk_batch::{
@@ -25,15 +25,15 @@ use crate::store::agent_commands::batch_settle::{
     RetiredAgentSettlement,
 };
 use crate::store::agent_commands::ApplyError as CommandError;
-use cma_core_store::agent_log_codec::{log_id, read_entry};
 use crate::store::agent_log_integrity::{
     fleet::telemetry, parse_integrity, PreparedAppend, INTEGRITY_FIELD, PHYSICAL_AGENT_LOG_BYTES,
     QUARANTINE_FIELD,
 };
 use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::agent_log_codec::{log_id, read_entry};
+use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedCommandSettlement;
 
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 

@@ -1,0 +1,8 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -66,5 +66,4 @@
+     current <==> {
+         &&& runtime.provision_generation == Some(generation)
+-        &&& runtime.boot_id matches Some(boot) ==> lower_hex_32_rule(boot.spec_bytes(), true)
+     }
+ }

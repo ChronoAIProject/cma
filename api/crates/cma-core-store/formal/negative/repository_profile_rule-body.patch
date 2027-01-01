@@ -1,0 +1,8 @@
+--- a/src/agent_lifecycle_task/rules.rs
++++ b/src/agent_lifecycle_task/rules.rs
+@@ -31,5 +31,4 @@
+             | LifecycleBehavior::ManagedRepository
+             | LifecycleBehavior::RepositoryChoice
+-            | LifecycleBehavior::PublicRepository
+     )
+ }

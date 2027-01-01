@@ -1,5 +1,6 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
+pub use super::rollback_home_rules::CreateRollbackState;
 use super::{
     rules::{
         detached_cleanup_admitted, detached_home_route, detached_home_step, detached_stored_home,
@@ -204,14 +205,6 @@ pub fn validate_cleanup<'a>(
 pub struct RollbackRecordDecoder {
     pub require_schema: fn(&Document) -> Result<(), String>,
     pub read_lease: fn(&Document) -> Result<Option<ActiveOpLease>, SandboxStoreError>,
-}
-
-/// The result of comparing retained terminal evidence to the requested lease.
-pub enum CreateRollbackState {
-    Continue,
-    Superseded,
-    StaleFence,
-    Replayed,
 }
 
 // formal: blocked — Read the schema, status and lease, then the custody and the cleanup. | BSON Document and caller decoders | Decided by create_rollback::terminal_custody::settled_confirmation and create_rollback::terminal_custody::create_terminal_custody. | create_terminal_custody::persisted_confirmation_keeps_decode_and_custody_refusals_in_order

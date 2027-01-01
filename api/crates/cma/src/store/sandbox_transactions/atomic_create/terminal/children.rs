@@ -1,16 +1,13 @@
 //! Bind the existing Agent and command writers to the caller's MongoDB session.
-use super::{ApplyError, MongoSandboxStore};
-use cma_core_store::create_rollback::{children, CreateStartup};
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::create_rollback::children;
 use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
-use layer2_core::sandbox::{
-    Agent, AgentLogEntry, Sandbox, SandboxEventKind, SandboxStoreError, TypedFailure,
-};
+use layer2_core::sandbox::{Agent, AgentLogEntry, SandboxEventKind, SandboxStoreError};
 use layer2_core::SandboxId;
 use mongodb::{bson::Document, ClientSession};
 
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use mongodb::bson::doc;
 
 fn guarded(error: GuardedWriteError) -> ApplyError {
@@ -101,24 +98,4 @@ impl children::RollbackChildWrites for MongoSandboxStore {
                 }
             })
     }
-}
-
-pub(super) async fn fail_agent(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    parent: &Sandbox,
-    startup: &CreateStartup,
-    failure: &TypedFailure,
-    command_failure: &CommandFailure,
-) -> Result<(), ApplyError> {
-    children::fail_agent(
-        store,
-        session,
-        parent,
-        startup,
-        failure,
-        command_failure,
-        crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION,
-    )
-    .await
 }

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -224,3 +224,3 @@
+                 Ok(_) if (schedule.last_ready_at is Some) != (schedule.last_ready_backup_id is Some) =>
+-                    result == Err(HomeBackupError::Invalid("incomplete latest ready point")),
++                    result == Err(HomeBackupError::Invalid("incomplete latest ready point")) || result == Ok(()),
+                 Ok(_) => match (schedule.last_ready_at, schedule.last_ready_backup_id) {

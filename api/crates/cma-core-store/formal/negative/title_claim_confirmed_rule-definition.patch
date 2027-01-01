@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn title_claim_confirmed_rule(held: bool, transcript: Option<bool>, confirmed: bool) -> bool {
+-    confirmed <==> held && transcript == Some(true)
++    confirmed ==> held && transcript == Some(true)
+ }

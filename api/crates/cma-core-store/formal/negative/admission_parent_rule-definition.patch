@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -17,3 +17,3 @@
+         &&& source is Unguarded <==> !guarded
+-        &&& source is Access <==> guarded && same == Some(true)
++        &&& source is Access ==> guarded && same is Some
+     }

@@ -1,0 +1,9 @@
+--- a/src/checkpoint_publication/rules.rs
++++ b/src/checkpoint_publication/rules.rs
+@@ -96,4 +96,4 @@
+             (CommitResolution::Retry(error), _) => CheckpointAttemptNext::Again(error),
+-            (CommitResolution::Unknown(error), Some(at)) => {
+-                CheckpointAttemptNext::Read { error, at, written }
++            (CommitResolution::Unknown(error), Some(_)) => {
++                CheckpointAttemptNext::Again(error)
+             }

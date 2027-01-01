@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -125,3 +125,3 @@
+         count: before.count.saturating_add(1),
+-        unknown_commit: before.unknown_commit || unknown_commit,
++        unknown_commit,
+     }

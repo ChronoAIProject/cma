@@ -1,0 +1,6 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -53,3 +53,2 @@
+     &&& page.order@[1].0@ == "_id"@ && page.order@[1].1 == 1
+-    &&& page.limit == 64
+ }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -178,3 +178,3 @@
+ pub fn checkpoint_read_on(segmented: bool, same: bool) -> bool {
+-    !segmented || same
++    !segmented || !same
+ }

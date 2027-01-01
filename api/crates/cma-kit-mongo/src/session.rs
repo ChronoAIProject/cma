@@ -24,7 +24,7 @@ pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<(
 /// aggregate needs no collection permissions and lets index builds proceed
 /// while the transaction holds its snapshot.
 /// Clients without an application database skip the barrier.
-// formal: core — Run the collectionless read only on an eligible configured database. | session::rules::barrier_database
+// formal: blocked — Run the collectionless read only on an eligible configured database. The rule is barrier_database. | snapshot_session_binds_one_application_database
 pub async fn open(session: &mut ClientSession) -> Result<()> {
     let Some(database) = session.client().default_database() else {
         return Ok(());

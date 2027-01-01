@@ -42,7 +42,7 @@ pub(super) async fn recovery_plan(
     scope: &mut TransactionScope<'_>,
 ) -> Result<(CapacityRecoveryPlan, Option<[u8; 32]>), TransactionLogError> {
     let anchors =
-        capture::points_transaction(store, captured, &[request.failure_seq], scope).await?;
+        capture::points_transaction(store.logs(), captured, &[request.failure_seq], scope).await?;
     let [anchor] = anchors.as_slice() else {
         return Err(SandboxStoreError::Conflict.into());
     };
@@ -79,7 +79,7 @@ pub(super) async fn recovery_plan(
         .collect();
     let mut entries = Vec::with_capacity(sequences.len() + 1);
     for batch in sequences.chunks(32) {
-        entries.extend(capture::points_transaction(store, captured, batch, scope).await?);
+        entries.extend(capture::points_transaction(store.logs(), captured, batch, scope).await?);
     }
     entries.push(anchor.clone());
     let plan = context
@@ -148,7 +148,7 @@ pub(in crate::store) async fn capture_segmented_scoped(
     if read_format(&row)?.is_none() {
         return Ok(None);
     }
-    capture::capture_transaction(store, agent, scope)
+    capture::capture_transaction(store.logs(), agent, scope)
         .await
         .map(Some)
 }

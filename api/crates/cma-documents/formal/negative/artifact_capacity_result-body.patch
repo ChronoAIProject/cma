@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_admission.rs
++++ b/src/agent_artifact_admission.rs
+@@ -35,3 +35,3 @@
+ pub fn has_artifact_capacity(count: u64) -> bool {
+-    count < MAX_AGENT_ARTIFACTS as u64
++    count <= MAX_AGENT_ARTIFACTS as u64
+ }

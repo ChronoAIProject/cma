@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -377,5 +377,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(begun => ensures later_step_begun_rule(fields, begun)))]
+ pub fn later_step_begun<T>(fields: [Option<T>; 2]) -> bool {
+-    fields[0].is_some() || fields[1].is_some()
++    fields[0].is_some()
+ }
+ 

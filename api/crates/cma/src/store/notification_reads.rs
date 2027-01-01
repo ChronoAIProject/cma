@@ -1,5 +1,6 @@
 //! Read a notice's action from the same MongoDB snapshot as its inbox row.
 
+use cma_core_store::conversation_pending_approvals::pending_approvals;
 use layer2_core::{
     sandbox::{Agent, AgentLogEntry, Sandbox, SandboxStoreError},
     AgentId, SandboxId,
@@ -41,12 +42,12 @@ impl MongoSandboxStore {
             .transpose()
     }
 
-    // formal: core — Read the validated pending approvals from the borrowed session. | super::agent_conversation_store::reads::pending_approvals_snapshot
+    // formal: no decision — Read the validated pending approvals from the borrowed session.
     pub(crate) async fn notification_approvals(
         &self,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        super::agent_conversation_store::reads::pending_approvals_snapshot(self, id, session).await
+        pending_approvals(self.logs(), id, self.bounded_approval_reads, session).await
     }
 }

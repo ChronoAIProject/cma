@@ -1,7 +1,7 @@
 //! Aggregate CAS and worktree writes inside the publication transaction.
 use super::startup_open::{startup_attachment, startup_open_provenance};
 use super::*;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
 };
@@ -144,7 +144,7 @@ pub(super) async fn read_startup_witness(
         return Ok(StartupOutcome::Unresolved);
     }
     if let Some(published) = agent_log_segment_reads::range_transaction(
-        store,
+        store.logs(),
         current,
         session,
         logs[0].seq - 1,

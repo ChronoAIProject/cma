@@ -47,7 +47,7 @@ impl Tracer for Provider {
         // Operation/transaction spans are not command attempts; don't double count.
         let command = text(attributes, "db.command.name");
         if command.is_some() {
-            crate::telemetry::agent_output::command_started();
+            cma_core_store::agent_output_telemetry::command_started();
         }
         let tracked = self.0.as_ref().and_then(|diagnostics| {
             command.zip(connection(attributes)).and_then(|(name, key)| {

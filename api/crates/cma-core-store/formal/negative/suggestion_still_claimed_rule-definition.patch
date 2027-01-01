@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -105,3 +105,3 @@
+     pub open spec fn suggestion_still_claimed_rule(running: bool, same: bool, claimed: bool) -> bool {
+-        claimed == (running && same)
++        claimed ==> same
+     }

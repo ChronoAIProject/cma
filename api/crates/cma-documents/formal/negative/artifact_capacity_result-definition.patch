@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_admission_spec.rs
++++ b/src/agent_artifact_admission_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn artifact_capacity_result(count: u64, result: bool) -> bool {
+-    result == (count < 256)
++    count < 256 ==> result
+ }

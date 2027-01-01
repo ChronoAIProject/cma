@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -42,3 +42,3 @@
+ pub fn answer_needs_proof(expected: bool, owned: bool) -> bool {
+-    expected || owned
++    expected && owned
+ }

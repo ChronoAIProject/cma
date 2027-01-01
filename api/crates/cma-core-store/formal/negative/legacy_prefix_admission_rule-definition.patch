@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_proof/rules_spec.rs
 +++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
-@@ -62,3 +62,3 @@
+@@ -79,3 +79,3 @@
          PrefixAdmission::Current => state(LegacyPrefixState::Current) && legacy_own_shape(stored, own, limits, true)
 -            && (checkpoint_valid ==> checkpoint_answers(agrees, true)),
 +            && (checkpoint_valid ==> (agrees.ensures((), true) || agrees.ensures((), false))),

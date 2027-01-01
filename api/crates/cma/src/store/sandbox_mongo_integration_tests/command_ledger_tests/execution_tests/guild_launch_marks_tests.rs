@@ -3,7 +3,7 @@
 //! that interrupts the turn a use began, and the wait for an approval,
 //! which the answer and the rounds decide on one document.
 use super::*;
-use crate::store::guild_launch::MARKS;
+use crate::store::{budget_test_fixture::OwnerStopBudgetFixture, guild_launch::MARKS};
 use cma_trigger::guild_shares::launch::{
     GuildLaunchAnswer, GuildLaunchMarkStore, GuildLaunchReadiness, GuildLaunchStopReason,
 };
@@ -669,6 +669,60 @@ async fn an_answer_and_the_stop_for_its_overdue_approval_never_both_stand() {
             AnswerFirst => assert!(taken),
             StopFirst => assert!(!taken),
             Together => {}
+        }
+        world.discard().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn an_answer_that_is_no_longer_accepted_writes_nothing() {
+    for accepted in [false, true] {
+        let (world, heard) = hearing("guild_mark_unwritten", limits(5, 20)).await;
+        let store = &world.process.store;
+        let (_, command, turn) = world.run("run-1").await;
+        world.asks("approval-1").await;
+        // Nine of ten units are used, so the write of an answer stages one more before it asks the grant.
+        let money = OwnerStopBudgetFixture::reserve_observed(store, &world.agent, turn, 9).await;
+        let answer = world.answer("owner-answer", "approval-1", &command).await;
+        if !accepted {
+            world.stop("run-1", Withdrawn).await;
+        }
+        // What the write of an answer changes before and after it asks the grant.
+        let written = || async {
+            let sandbox = world.row("sandboxes", world.parent.id.as_str()).await;
+            let fence = sandbox.get("agent_conversation_admission_fence").cloned();
+            let agent = world.agent_now().await;
+            (
+                fence,
+                agent.conversation.last_seq,
+                agent.conversation.operation,
+            )
+        };
+        let before = written().await;
+        world.process.work("replica-one", &answer).await;
+
+        let id = &answer.receipt.envelope.command_id;
+        let answered = store.get_command(id).await.unwrap().unwrap();
+        let after = written().await;
+        if accepted {
+            money.assert_held_with(store, 1).await;
+            assert_ne!(after.0, before.0);
+            assert!(after.1 > before.1);
+            assert_eq!(heard.all(), ["prompt", "answer"]);
+        } else {
+            // The grant refused the answer after the Sandbox was fenced and the unit was staged. Both are
+            // gone with the transaction, and the command has failed for good.
+            money.assert_held(store).await;
+            assert_eq!(after, before);
+            assert_eq!(answered.status, AgentResponseStatus::Failed);
+            assert_eq!(
+                answered.work.failure.map(|failure| failure.code),
+                Some(CommandFailureCode::AuthorityRevoked)
+            );
+            assert_eq!(answered.work.dispatch, None);
+            assert_eq!(world.pending().await, vec!["approval-1".to_owned()]);
+            assert_eq!(heard.all(), ["prompt"]);
         }
         world.discard().await;
     }

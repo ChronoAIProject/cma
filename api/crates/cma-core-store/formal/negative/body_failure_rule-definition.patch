@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -54,5 +54,5 @@
+ pub open spec fn body_failure_rule<D, F: FnOnce(D) -> bool>(failure: Option<D>, repeatable: F, result: PhaseResult) -> bool {
+     match failure {
+-        None => result is Refused,
++        None => !(result is Applied),
+         Some(error) => {
+             ||| result == (PhaseResult::WriteFailed { transient: true }) && repeatable.ensures((error,), true)

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -35,3 +35,3 @@
+         && credential.owners.0@ == credential.owners.1@
+-        && credential.generations.0 as int == credential.generations.1 as int
++        && credential.generations.0 as u64 == credential.generations.1
+         && credential.same_source && credential.key_valid)

@@ -11,6 +11,7 @@ mod report;
 pub mod rules;
 mod selection;
 mod snapshot;
+mod stored_evidence;
 mod timing;
 
 pub use cli::{write_audit_artifact, AuditArtifactPort, AuditArtifactSummary};
@@ -20,6 +21,7 @@ pub use report::{Entry, Report};
 pub use rules::EvidenceRead;
 pub use selection::Selection;
 pub use snapshot::AuditSnapshotPort;
+pub use stored_evidence::StoredEvidence;
 pub use timing::{sample, Phase, SampleTiming};
 
 type Result<T> = std::result::Result<T, &'static str>;

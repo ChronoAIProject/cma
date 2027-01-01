@@ -1,0 +1,8 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -22,5 +22,4 @@
+             && (same.ensures((stored, plain), true) || same.ensures((stored, journaled), true)),
+         _ => {
+-            &&& unqualified_receiver_rule(detached, verdict)
+             &&& observed matches Some(stored) ==>
+                 same.ensures((stored, plain), false) && same.ensures((stored, journaled), false)

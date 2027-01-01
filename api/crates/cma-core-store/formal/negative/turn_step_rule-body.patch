@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules.rs
++++ b/src/conversation_publication/rules.rs
+@@ -44,3 +44,3 @@
+     match done.accepted {
+-        Some(false) => TurnStep::End,
++        Some(false) => TurnStep::Bind,
+         Some(true) => TurnStep::Bind,

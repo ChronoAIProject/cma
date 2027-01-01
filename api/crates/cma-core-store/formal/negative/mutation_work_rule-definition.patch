@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -72,3 +72,3 @@
+         WorkChange::Install => !same && installs.ensures((), true),
+-        WorkChange::Other => !same && installs.ensures((), false),
++        WorkChange::Other => !same,
+     }

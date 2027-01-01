@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules_spec.rs
++++ b/src/agent_log_segments/audit/progress_rules_spec.rs
+@@ -125,3 +125,3 @@
+         &&& unit.completed.semantic == unit.completed.entries
+-        &&& unit.tail == (unit.completed.next_ordinal == captured.ordinal + 1)
++        &&& unit.tail ==> (unit.completed.next_ordinal == captured.ordinal + 1)
+         &&& unit.cursor matches Some(cursor) ==> 1 <= cursor.spec_bytes().len() <= 2048

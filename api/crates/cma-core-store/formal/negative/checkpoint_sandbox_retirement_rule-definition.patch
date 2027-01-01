@@ -1,0 +1,6 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -45,3 +45,2 @@
+     &&& change.receipt@ == "shared_receipt"@
+-    &&& change.published@ == "published"@
+     &&& change.uploading@ == "uploading"@

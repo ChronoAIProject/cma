@@ -1,5 +1,7 @@
 use super::*;
-use crate::telemetry::agent_output::terminal::{commit_confirmed, commit_retry, commit_started};
+use cma_core_store::agent_output_telemetry::terminal::{
+    commit_confirmed, commit_retry, commit_started,
+};
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentOutputCommit, AgentUpdateOutcome};
 use layer3_adapter::{
     terminal_observation, PromptIdentity, PromptResponse, RuntimeOutputReceipt,

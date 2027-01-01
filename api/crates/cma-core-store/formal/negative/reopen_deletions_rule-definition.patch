@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules_spec.rs
++++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
+@@ -96,5 +96,5 @@
+     match deletions {
+         ReopenDeletions::Dispatched(batch) => dispatched == Some(batch),
+-        ReopenDeletions::Pending => dispatched is None,
++        ReopenDeletions::Pending => true,
+     }
+ }

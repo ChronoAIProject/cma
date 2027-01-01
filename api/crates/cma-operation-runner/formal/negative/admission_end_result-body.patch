@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -206,1 +206,1 @@
+-        None if remaining_ns > 0 => AdmissionEnd::QueueCancelled,
++        None if remaining_ns >= 0 => AdmissionEnd::QueueCancelled,

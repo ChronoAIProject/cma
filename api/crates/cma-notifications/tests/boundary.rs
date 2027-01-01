@@ -701,6 +701,16 @@ fn send_continuation_keeps_confirmed_retry_and_commit_separate() {
 }
 
 #[test]
+fn notification_schema_uses_either_switch() {
+    use cma_notifications::rules::notification_schema_requirement;
+
+    for automatic in [None, Some(false), Some(true)] {
+        assert_eq!(notification_schema_requirement(true, automatic), Some(true));
+        assert_eq!(notification_schema_requirement(false, automatic), automatic);
+    }
+}
+
+#[test]
 fn notification_indexes_bind_exact_collections_and_order() {
     let [(items, item_indexes), (commands, command_indexes), ..] = notification_indexes();
     assert_eq!(

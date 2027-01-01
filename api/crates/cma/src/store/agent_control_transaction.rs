@@ -69,7 +69,7 @@ pub(in crate::store) async fn legacy_publication_matches(
     {
         return Ok(false);
     }
-    let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
+    let qualified = trusted_summary_and_tail_at_head(store.logs(), agent, row, session)
         .await
         .map_err(|error| match error {
             TransactionLogError::Domain(error) => error,
@@ -225,8 +225,8 @@ fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-fn guard_error(error: cma_am_mongo_primitives::guarded::GuardedWriteError) -> SandboxStoreError {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+fn guard_error(error: cma_core_store::guarded::GuardedWriteError) -> SandboxStoreError {
+    use cma_core_store::guarded::GuardedWriteError;
     match error {
         GuardedWriteError::Mongo(error) => database_error(error),
         GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),

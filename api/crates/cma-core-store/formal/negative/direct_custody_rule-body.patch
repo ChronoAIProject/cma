@@ -1,0 +1,7 @@
+--- a/src/credential_custody/rules.rs
++++ b/src/credential_custody/rules.rs
+@@ -158,3 +158,3 @@
+ pub fn direct_custody_admitted(managed: bool) -> bool {
+-    !managed
++    true
+ }

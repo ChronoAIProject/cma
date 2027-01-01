@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/operator_recovery_rules_spec.rs
+@@ -36,5 +36,5 @@
+     proved: bool,
+ ) -> bool {
+-    proved == (event_sandbox@ == sandbox@ && change == Some((predecessor, SandboxStatus::Retiring)))
++    proved ==> (event_sandbox@ == sandbox@ && change == Some((predecessor, SandboxStatus::Retiring)))
+ }
+ 

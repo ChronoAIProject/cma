@@ -4,6 +4,11 @@
 //! transcript reader. The exact title fold stops at the first completed turn;
 //! no legacy physical-prefix limit is applied to a segmented source.
 use super::*;
+use crate::agent_log_segments::{
+    capture::{self, CaptureMode},
+    ordinary::turn_facts,
+    projection::stored::evidence,
+};
 use crate::agent_titles::title_evidence::{
     indexed_title_plan, indexed_title_source, IndexedTitleFacts, IndexedTitlePlan, TitleMessage,
     TitleSourceRow, TitleStart,
@@ -49,14 +54,23 @@ pub(in crate::agent_titles) async fn read(
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    let (source, turn) = port.capture(agent, session).await?;
-    let Some(turn) = turn else {
+    let logs = port.logs();
+    let source = capture::capture(logs, agent, session, CaptureMode::Snapshot)
+        .await
+        .map_err(map_reconciliation_log)?;
+    let Some(turn) = source.projection().title_turn else {
         return Ok(None);
     };
-    let facts = port
-        .turn_evidence(&source, turn, session)
-        .await?
-        .ok_or(AgentTitleStoreError::Corrupt)?;
+    let record = evidence(
+        logs,
+        source.active_head(),
+        "turn",
+        &turn.to_string(),
+        session,
+    )
+    .await
+    .map_err(map_reconciliation_log)?;
+    let facts = turn_facts(record).ok_or(AgentTitleStoreError::Corrupt)?;
     let request = indexed_title_plan(
         turn,
         IndexedTitleFacts {
@@ -76,7 +90,9 @@ pub(in crate::agent_titles) async fn read(
         IndexedTitlePlan::Skip => return Ok(None),
         IndexedTitlePlan::Read(points) => points,
     };
-    let rows = port.points(&source, &points, session).await?;
+    let rows = capture::points(logs, &source, &points, session, CaptureMode::Snapshot)
+        .await
+        .map_err(map_reconciliation_log)?;
     let projected: Vec<_> = rows.iter().map(TitleSourceRow::from).collect();
     if !indexed_title_source(
         TitleStart {

@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/issued_rules.rs
++++ b/src/credential_issuance/issued_rules.rs
+@@ -36,3 +36,2 @@
+         && matches!(revive.kind, MajorOpKind::ReviveSandbox)
+-        && matches!(revive.phase, OpExecPhase::FencingRollback)
+         && revive.managed

@@ -118,13 +118,11 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
         .await
         .unwrap();
     f.reset_commands();
-    let captured = crate::store::agent_conversation_store::reads::pending_approvals_snapshot(
-        &f.store,
-        &f.id,
-        &mut session,
-    )
-    .await
-    .unwrap();
+    let captured = f
+        .store
+        .notification_approvals(&f.id, &mut session)
+        .await
+        .unwrap();
     assert_eq!(captured, expected);
     f.assert_snapshot_reads();
     let current = f.store.pending_agent_approvals(&f.id).await.unwrap();

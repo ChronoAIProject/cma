@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules_spec.rs
++++ b/src/sandbox_transactions/recovery_pause_rules_spec.rs
+@@ -65,5 +65,5 @@
+ 
+ pub open spec fn stored_fence_kinds_rule(optional: bool, kinds: Seq<&'static str>) -> bool {
+-    forall|kind: Seq<char>| #[trigger] named_kind(kinds, kind) <==> integer_kind(kind) || optional && absent_kind(kind)
++    forall|kind: Seq<char>| #[trigger] named_kind(kinds, kind) ==> integer_kind(kind) || optional && absent_kind(kind)
+ }
+ 

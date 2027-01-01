@@ -1,0 +1,11 @@
+--- a/src/checkpoint_objects/cleanup/rules.rs
++++ b/src/checkpoint_objects/cleanup/rules.rs
+@@ -41,5 +41,5 @@
+         },
+-        (Err(_), Some(first)) => CleanupTally {
+-            completed: tally.completed,
+-            first_failure: Some(first),
++        (Err(failure), Some(_)) => CleanupTally {
++            completed: tally.completed,
++            first_failure: Some(failure),
+         },

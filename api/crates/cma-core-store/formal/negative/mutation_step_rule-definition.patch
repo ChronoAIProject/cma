@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -92,3 +92,3 @@
+         MutationStep::Refuse => last is Some && !(last->0).1,
+-        MutationStep::Accept => last is Some && (last->0).1 && passed == 4,
++        MutationStep::Accept => last is Some && passed == 4,
+         MutationStep::Check(next) => (last is Some ==> (last->0).1) && mutation_check_rank(next) == passed,

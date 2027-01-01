@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -47,3 +47,3 @@
+     match format() {
+-        Ok(SourceFormat::Legacy) => Ok(SourceRead::Legacy),
++        Ok(SourceFormat::Legacy) => Ok(SourceRead::Certified),
+         Ok(SourceFormat::Segmented) => Ok(SourceRead::Certified),

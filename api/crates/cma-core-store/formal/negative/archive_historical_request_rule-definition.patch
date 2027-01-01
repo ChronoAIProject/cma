@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_historical_request_rule(operation: bool, request: bool, source: bool, same: bool) -> bool {
+-    same == (operation && request && source)
++    same ==> operation && request
+ }

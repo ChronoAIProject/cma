@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -218,5 +218,5 @@
+                 Some(previous + 1)
+             } else {
+-                Some(runtime)
++                Some(previous + 1)
+             }
+         }

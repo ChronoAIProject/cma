@@ -1,8 +1,11 @@
 --- a/src/rules/document_effects.rs
 +++ b/src/rules/document_effects.rs
-@@ -433,3 +433,3 @@
+@@ -427,7 +427,7 @@
+     expected: (&str, &str, DocumentRequesterEvidence<'_>),
+     stored: Option<(&str, Option<&str>)>,
+ ) -> Result<(), DocumentError> {
+     let (owner, agent, _) = observed;
      let unchanged = requester_still_current(observed, expected);
 -    super::runtime_authority(unchanged, owner, agent, stored)
--}
 +    super::runtime_authority(unchanged, owner, agent, None)
-+}
+ }

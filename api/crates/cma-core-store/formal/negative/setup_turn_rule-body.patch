@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -65,3 +65,3 @@
+         (Some(first), Some(active)) => {
+-            turn.onboarding && turn.setup && turn.starts && first == active
++            turn.onboarding && turn.setup && turn.starts && first <= active
+         }

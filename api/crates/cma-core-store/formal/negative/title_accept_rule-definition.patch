@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules_spec.rs
++++ b/src/agent_titles/effects/rules_spec.rs
+@@ -24,3 +24,3 @@
+             &&& request != RetainedRequest::Retained { same: true, answered: false }
+-            &&& accepted <==> same_answer && request == RetainedRequest::Retained { same: true, answered: true }
++            &&& accepted ==> same_answer && request == RetainedRequest::Retained { same: true, answered: true }
+         },

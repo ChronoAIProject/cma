@@ -37,8 +37,8 @@ impl History {
         scope: &mut TransactionScope<'_>,
     ) -> Result<Self, ApplyError> {
         if read_format(row)?.is_some() {
-            let source = capture::capture_transaction(store, agent, scope).await?;
-            let initial = capture::points_transaction(store, &source, &[1], scope)
+            let source = capture::capture_transaction(store.logs(), agent, scope).await?;
+            let initial = capture::points_transaction(store.logs(), &source, &[1], scope)
                 .await?
                 .pop()
                 .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
@@ -62,7 +62,7 @@ impl History {
         )
         .await?;
         let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-            store,
+            store.logs(),
             agent,
             &entries,
             scope.session(),
@@ -108,7 +108,7 @@ impl History {
             };
             return Ok(Some(
                 writer_commit::publish_captured(
-                    store,
+                    store.logs(),
                     scope,
                     source,
                     PublicationInput {

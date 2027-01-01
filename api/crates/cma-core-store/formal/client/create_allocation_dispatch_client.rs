@@ -5,7 +5,7 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
 use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     allocation_identity_matches, allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
     provider_journal_record_matches, provider_journal_slot, provider_post_identity_matches, provider_post_read,
-    journaled_marker, provider_live_authority, provider_receipt_authority, ColdAllocationTarget,
+    journaled_marker, provider_live_authority, provider_receipt_authority, cold_allocation_target,
     AllocationIdentity, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, JournalSlot,
     ProviderPostIdentity, ReceiptEquality, provider_receipt_update, provider_receipt_write,
     provider_receipt_matches, ProviderReceiptObservation, ProviderReceiptWrite,
@@ -14,10 +14,12 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     claim_cleanup_update, cleanup_claim_uid_matches, fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime, FencedPostCustody,
     retained_checkpoint_cleanup, checkpoint_write, CheckpointPost, CheckpointWrite,
 };
+use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 
 use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 
 verus! {
     pub fn linked_cold_allocation_name(sandbox: &[u8], allocation: &[u8], expected: &[u8], foreign: &[u8])
@@ -37,28 +39,58 @@ verus! {
         assert(exact); // checks cold_allocation_name_result with create_allocation_dispatch_client::linked_cold_allocation_name in create_allocation_dispatch::cold_allocation_names_require_exact_sandbox_identity
     }
 
-    pub fn linked_cold_dispatch_identity(sandbox: &str, name: &str, origin: u64, fence: u64, generation: u64)
+    pub fn only_an_unclaimed_allocation_is_cold(
+        name: String, claimed_name: String, controlled_name: String, claim: ProviderObjectVersion, controller: ProviderObjectVersion,
+        workspace: String, agent: String, runtime: String, boot: String, home: String,
+    ) {
+        let ghost named = name@;
+        let target = QuiescenceTarget::Allocation { allocation_id: name, claim: None, controller: None };
+        let claimed = QuiescenceTarget::Allocation { allocation_id: claimed_name, claim: Some(claim), controller: None };
+        let controlled = QuiescenceTarget::Allocation { allocation_id: controlled_name, claim: None, controller: Some(controller) };
+        let retained = QuiescenceTarget::RetainedRuntime { runtime_id: runtime, boot_id: boot, home_identity: home };
+        let sandbox = OperationResource::Sandbox;
+        let own = cold_allocation_target(&sandbox, &target);
+        let of_workspace = cold_allocation_target(&OperationResource::Workspace(workspace), &target);
+        let of_agent = cold_allocation_target(&OperationResource::Agent(agent), &target);
+        let has_claim = cold_allocation_target(&sandbox, &claimed);
+        let has_controller = cold_allocation_target(&sandbox, &controlled);
+        let is_running = cold_allocation_target(&sandbox, &retained);
+        let ghost exact = own is Some && own->0@ == named && of_workspace is None && of_agent is None
+            && has_claim is None && has_controller is None && is_running is None;
+        assert(exact); // checks cold_allocation_target_rule with create_allocation_dispatch_client::only_an_unclaimed_allocation_is_cold in create_allocation_dispatch::only_an_unclaimed_allocation_of_the_sandbox_is_cold
+    }
+
+    pub fn linked_cold_dispatch_identity(sandbox: &str, name: String, workspace: String, origin: u64, fence: u64, generation: u64)
         requires sandbox.spec_bytes() == seq![97u8],
-            name.spec_bytes() == seq![115u8, 98u8, 120u8, 45u8, 97u8],
+            encode_utf8(name@) == seq![115u8, 98u8, 120u8, 45u8, 97u8],
     {
+        let ghost named = name@;
+        let target = QuiescenceTarget::Allocation { allocation_id: name, claim: None, controller: None };
         proof { reveal_strlit("op"); }
-        assert forall |i: int| 0 <= i < 1 implies #[trigger] sandbox.spec_bytes()[i] == name.spec_bytes()[i + 4] by {
+        assert forall |i: int| 0 <= i < 1 implies #[trigger] sandbox.spec_bytes()[i] == encode_utf8(named)[i + 4] by {
             assert(i == 0);
         }
+        let own = OperationResource::Sandbox;
+        let other = OperationResource::Workspace(workspace);
         let result = cold_dispatch_identity(ColdDispatchContext {
             sandbox_id: sandbox, operation_id: "op", originating_fence: origin, write_fence: fence,
-            runtime_generation: generation, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
-            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+            runtime_generation: generation, kind: MajorOpKind::ProvisionSandbox,
+            resource: &own, target: &target,
         });
         let accepted = cold_dispatch_identity(ColdDispatchContext {
             sandbox_id: sandbox, operation_id: "op", originating_fence: 2, write_fence: 3,
-            runtime_generation: 4, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
-            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+            runtime_generation: 4, kind: MajorOpKind::ProvisionSandbox,
+            resource: &own, target: &target,
         });
         let refused = cold_dispatch_identity(ColdDispatchContext {
             sandbox_id: sandbox, operation_id: "op", originating_fence: u64::MAX, write_fence: u64::MAX,
-            runtime_generation: u64::MAX, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
-            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+            runtime_generation: u64::MAX, kind: MajorOpKind::ProvisionSandbox,
+            resource: &own, target: &target,
+        });
+        let of_workspace = cold_dispatch_identity(ColdDispatchContext {
+            sandbox_id: sandbox, operation_id: "op", originating_fence: 2, write_fence: 3,
+            runtime_generation: 4, kind: MajorOpKind::ProvisionSandbox,
+            resource: &other, target: &target,
         });
         let ghost exact = (match result {
             Ok(dispatch) => dispatch.bson_origin_fence as int == origin as int
@@ -69,9 +101,10 @@ verus! {
             Err(ColdDispatchRefusal::RuntimeGeneration) => origin <= i64::MAX as u64 && generation > i64::MAX as u64,
         }) && (accepted matches Ok(dispatch) && dispatch.bson_origin_fence == 2
             && dispatch.bson_runtime_generation == 4 && dispatch.sandbox_id@ == sandbox@
-            && dispatch.operation_id@ == "op"@ && dispatch.allocation_id@ == name@
+            && dispatch.operation_id@ == "op"@ && dispatch.allocation_id@ == named
             && dispatch.originating_fence == 2 && dispatch.runtime_generation == 4)
-            && (refused matches Err(ColdDispatchRefusal::OriginFence));
+            && (refused matches Err(ColdDispatchRefusal::OriginFence))
+            && (of_workspace matches Err(ColdDispatchRefusal::Invalid));
         assert(exact); // checks cold_dispatch_identity_rule with create_allocation_dispatch_client::linked_cold_dispatch_identity in create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
     }
 

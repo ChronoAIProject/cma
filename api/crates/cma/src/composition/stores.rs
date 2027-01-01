@@ -61,7 +61,7 @@ pub(super) async fn connect(
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
-    if config.features.notifications_enabled || config.features.automatic_notifications {
+    if crate::config::notifications_storage_required(&config.features) {
         cma_notifications::store::NotificationCommitOrder::new(&stores.runtime_switch_database())
             .prepare()
             .await

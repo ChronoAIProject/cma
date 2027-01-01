@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -248,3 +248,3 @@
+         HomeBackupState::Requested => {
+-            matches!(backup, HomeBackupState::Creating | HomeBackupState::Failed)
++            matches!(backup, HomeBackupState::Creating | HomeBackupState::Failed | HomeBackupState::Ready)
+         }

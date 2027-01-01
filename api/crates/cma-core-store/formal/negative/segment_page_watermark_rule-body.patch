@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -298,3 +298,3 @@
+         Some(through) if through == head => Some(head),
+-        Some(through) if through < head && !export => Some(through),
++        Some(through) if through < head => Some(through),
+         Some(_) => None,

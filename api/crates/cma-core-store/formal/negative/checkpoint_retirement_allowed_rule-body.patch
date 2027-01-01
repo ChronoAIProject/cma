@@ -1,0 +1,6 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -61,3 +61,2 @@
+         && !sandbox.provision
+-        && matches!(sandbox.operation, None | Some(MajorOpKind::RetireSandbox))
+         && !sandbox.capture

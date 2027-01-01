@@ -3,7 +3,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
     execution_tests::fixture_command_execution, record, work_tests::live_request,
 };
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
@@ -51,7 +51,7 @@ async fn publish_ready(segmented: bool) {
     }));
     let client = Client::with_options(options).unwrap();
     crate::store::migrations::prepare_bindings_for_test(&client.database(&name)).await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());

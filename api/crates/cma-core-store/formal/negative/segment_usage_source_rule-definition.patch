@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -194,3 +194,3 @@
+ pub open spec fn segment_usage_source_rule(segmented: bool, source: UsageSource) -> bool {
+-    source == if segmented { UsageSource::Captured } else { UsageSource::Legacy }
++    segmented ==> source == UsageSource::Captured
+ }

@@ -4,13 +4,14 @@ use super::restart_publication::RecordedRestart;
 use super::*;
 use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
 use crate::store::agent_log_integrity::AppendCapacity;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,
     writer_commit::{AggregateUpdate, PublicationInput},
 };
 use crate::store::sandbox_mongo::record_bson;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{

@@ -1,0 +1,11 @@
+--- a/src/runtime_image_spec.rs
++++ b/src/runtime_image_spec.rs
+@@ -5,6 +5,6 @@
+ ) -> bool {
+-    &&& (lane == Some(ImageLane::Machine)) == (origin == Some(ImageOrigin::ManagedMachine))
++    &&& (lane == Some(ImageLane::Machine)) == (origin == Some(ImageOrigin::UserSelected))
+     &&& (lane == Some(ImageLane::Agent)) == (origin == Some(ImageOrigin::ManagedDesktop)
+         || (origin is None && !profile_image))
+-    &&& (lane is None) == (origin == Some(ImageOrigin::UserSelected) || (origin is None && profile_image))
++    &&& (lane is None) == (origin == Some(ImageOrigin::ManagedMachine) || (origin is None && profile_image))
+ }

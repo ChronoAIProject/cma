@@ -71,6 +71,7 @@ items = [
     "rules::NotificationSchema::inbox", "rules::NotificationSchema::sender",
     "rules::NotificationSchema::actor", "rules::NotificationSchema::recipient",
     "rules::notification_schema",
+    "rules::notification_schema_requirement",
     "rules::NOTIFICATION_ITEMS",
     "rules::NOTIFICATION_COMMANDS",
     "rules::NOTIFICATION_USER_STATE",
@@ -321,8 +322,8 @@ text = "Authenticate requests, authorize linked resources, or change Agent, Sand
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Direct use is limited to the Account, REST, and Agent Manager owners."
-crates = ["cma-account", "cma-api-rest", "cma-agent-manager"]
+text = "REST projects the public API. CMA connects the collection to the account and Agent Manager services."
+crates = ["cma", "cma-api-rest", "cma-agent-manager"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

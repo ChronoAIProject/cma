@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     execution_authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
@@ -346,11 +346,11 @@ async fn claim_transaction(
         return Ok(None);
     }
 
-    if let Some((head, _)) = ordinary::source(store, &current, &row, session)
+    if let Some((head, _)) = ordinary::source(store.logs(), &current, &row, session)
         .await
         .map_err(log_error)?
     {
-        active_proof::carry_claim(store, &head, &current, &next, session)
+        active_proof::carry_claim(store.logs(), &head, &current, &next, session)
             .await
             .map_err(log_error)?;
     }

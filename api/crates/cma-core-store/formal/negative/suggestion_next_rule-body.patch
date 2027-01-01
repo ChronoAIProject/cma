@@ -1,0 +1,8 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -242,3 +242,4 @@
+             CommitResolution::Retry(_) => SuggestionNext::Again,
+-            CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
++            CommitResolution::Unknown(_) => SuggestionNext::Again,
++            CommitResolution::Failed(error) => {
+                 SuggestionNext::Unavailable(error)

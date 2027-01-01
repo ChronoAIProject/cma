@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -103,3 +103,3 @@
+ pub open spec fn mint_records_rule<F: FnOnce() -> bool>(first: bool, second: F, proved: bool) -> bool {
+-    if first { second.ensures((), proved) } else { !proved }
++    if first { second.ensures((), proved) } else { proved }
+ }

@@ -173,3 +173,29 @@ fn command_claim_cannot_bypass_execution_marker() {
         Err(SandboxStoreError::Conflict)
     ));
 }
+
+#[test]
+fn both_removal_filters_name_every_stored_form() {
+    use cma_core_store::lifecycle_execution::cleanup::{
+        children_under_removal, removal_tombstones,
+    };
+
+    assert_eq!(
+        removal_tombstones("sbx"),
+        doc! {"$or": [
+            {"sandbox_id": "sbx"},
+            {"record.seal.target.sandbox_id": "sbx"},
+            {"record.admission.sandbox_id": "sbx"},
+        ]}
+    );
+    assert_eq!(
+        children_under_removal("sbx"),
+        doc! {"$and": [
+            {"$or": [{"sandbox_id": "sbx"}, {"record.sandbox_id": "sbx"}]},
+            {"$or": [
+                {"channel_reuse_cleanup_execution": {"$exists": true}},
+                {"owned_workspace_cleanup_admission_v1": {"$exists": true}},
+            ]},
+        ]}
+    );
+}

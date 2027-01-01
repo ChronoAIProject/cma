@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{agent_io::AnswerContext, AgentReadError, AgentReadService};
 use crate::{AgentId, Caller, SubjectId};
+use cma_sandbox_domain::suggestion::{
+    suggestion_claim, suggestion_result, SuggestionClaim, SuggestionResult, SuggestionState,
+    SuggestionStep,
+};
 
 mod context;
 mod generation;
@@ -100,60 +104,75 @@ pub trait SuggestionStore: Send + Sync {
 }
 
 impl SuggestionWork {
+    // formal: blocked — Show the recorded state, or that the answer is no longer the last one. | Layer 2 record without a verified export | Decided by cma_sandbox_domain::suggestion::suggestion_result. | sandbox::suggestions::tests::late_suggestion_read_stays_running_until_claim_settlement
     pub fn reading(&self, current: bool) -> SuggestionReading {
         // Deadline settlement belongs to the claim path. A still-running
         // claim can publish a result, so a read must keep it observable.
-        let status = if current {
-            self.status
-        } else {
-            SuggestionStatus::Expired
-        };
+        let (status, set) = shown(current, self.status, || self.set.clone());
         SuggestionReading {
             status,
-            set: (status == SuggestionStatus::Ready)
-                .then(|| self.set.clone())
-                .flatten(),
+            set,
             observation: self.observation.clone(),
         }
     }
 
+    // formal: blocked — Record the claim, the interruption or the end of this suggestion, and say whether it is generated now. | Layer 2 record without a verified export | Decided by cma_sandbox_domain::suggestion::suggestion_claim. | sandbox::suggestions::tests::a_claim_records_its_one_step
     pub fn claim(&mut self, current: bool, now_ms: u64) -> bool {
-        if self.status == SuggestionStatus::Running
-            && self.deadline_ms.is_some_and(|deadline| deadline <= now_ms)
-        {
-            self.status = SuggestionStatus::Failed;
-            self.observation = Some(SuggestionObservation {
-                elapsed_ms: now_ms.saturating_sub(self.started_at_ms.unwrap_or(now_ms)),
-                failure: Some(SuggestionFailure::Interrupted),
-                usage: SuggestionUsage::default(),
-            });
+        let step = suggestion_claim(
+            SuggestionClaim {
+                state: match self.status {
+                    SuggestionStatus::Pending => SuggestionState::Pending,
+                    SuggestionStatus::Running => SuggestionState::Running,
+                    SuggestionStatus::Ready
+                    | SuggestionStatus::Empty
+                    | SuggestionStatus::Failed
+                    | SuggestionStatus::Expired
+                    | SuggestionStatus::Unavailable => SuggestionState::Settled,
+                },
+                deadline_ms: self.deadline_ms,
+                created_at_ms: self.created_at_ms,
+                current,
+                supported: self.strategy_version == STRATEGY_VERSION,
+            },
+            now_ms,
+        );
+        match step {
+            SuggestionStep::Keep => {}
+            SuggestionStep::Interrupt => {
+                self.status = SuggestionStatus::Failed;
+                self.observation = Some(SuggestionObservation {
+                    elapsed_ms: now_ms.saturating_sub(self.started_at_ms.unwrap_or(now_ms)),
+                    failure: Some(SuggestionFailure::Interrupted),
+                    usage: SuggestionUsage::default(),
+                });
+            }
+            SuggestionStep::Expire => self.status = SuggestionStatus::Expired,
+            SuggestionStep::Generate => {
+                self.status = SuggestionStatus::Running;
+                self.started_at_ms = Some(now_ms);
+                self.deadline_ms = Some(now_ms + (GENERATION_TIMEOUT_SECONDS + 10) * 1000);
+            }
         }
-        if self.status != SuggestionStatus::Pending {
-            return false;
-        }
-        if !current
-            || self.strategy_version != STRATEGY_VERSION
-            || now_ms.saturating_sub(self.created_at_ms) > 120_000
-        {
-            self.status = SuggestionStatus::Expired;
-            return false;
-        }
-        self.status = SuggestionStatus::Running;
-        self.started_at_ms = Some(now_ms);
-        self.deadline_ms = Some(now_ms + (GENERATION_TIMEOUT_SECONDS + 10) * 1000);
-        true
+        step == SuggestionStep::Generate
     }
 
+    // formal: blocked — Record the observation and the result that a reader may see. | Layer 2 record without a verified export | Decided by cma_sandbox_domain::suggestion::suggestion_result. | sandbox::suggestions::tests::a_result_keeps_its_replies_only_when_it_is_ready
     pub fn complete(&mut self, current: bool, completion: SuggestionCompletion) {
         self.observation = Some(completion.observation);
-        self.status = if !current {
-            SuggestionStatus::Expired
-        } else {
-            completion.status
-        };
-        self.set = (self.status == SuggestionStatus::Ready)
-            .then_some(completion.set)
-            .flatten();
+        (self.status, self.set) = shown(current, completion.status, || completion.set);
+    }
+}
+
+// formal: blocked — Name the state of a suggestion and its replies. | Layer 2 record without a verified export | Decided by cma_sandbox_domain::suggestion::suggestion_result. | sandbox::suggestions::tests::a_result_keeps_its_replies_only_when_it_is_ready
+fn shown(
+    current: bool,
+    status: SuggestionStatus,
+    replies: impl FnOnce() -> Option<SuggestedReplySet>,
+) -> (SuggestionStatus, Option<SuggestedReplySet>) {
+    match suggestion_result(current, status == SuggestionStatus::Ready) {
+        SuggestionResult::Expired => (SuggestionStatus::Expired, None),
+        SuggestionResult::WithoutReplies => (status, None),
+        SuggestionResult::WithReplies => (status, replies()),
     }
 }
 
@@ -185,9 +204,8 @@ impl SuggestionService {
 mod tests {
     use super::*;
 
-    #[test]
-    fn late_suggestion_read_stays_running_until_claim_settlement() {
-        let mut work = SuggestionWork {
+    fn waiting() -> SuggestionWork {
+        SuggestionWork {
             id: "suggestion".into(),
             owner: SubjectId::new("owner"),
             agent_id: AgentId("agent".into()),
@@ -209,8 +227,116 @@ mod tests {
             started_at_ms: None,
             deadline_ms: None,
             observation: None,
-        };
+        }
+    }
 
+    fn completion(status: SuggestionStatus) -> SuggestionCompletion {
+        let work = waiting();
+        SuggestionCompletion {
+            status,
+            set: Some(SuggestedReplySet {
+                id: "set".into(),
+                viewer_id: work.owner.0,
+                agent_id: work.agent_id.0,
+                answer_id: "answer".into(),
+                scope: work.scope,
+                source: SuggestionSource {
+                    kind: "model".into(),
+                    version: STRATEGY_VERSION.into(),
+                },
+                items: Vec::new(),
+            }),
+            observation: SuggestionObservation {
+                elapsed_ms: 7,
+                usage: SuggestionUsage::default(),
+                failure: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_claim_records_its_one_step() {
+        let mut work = waiting();
+        assert!(work.claim(true, 5));
+        assert_eq!(work.status, SuggestionStatus::Running);
+        assert_eq!(work.started_at_ms, Some(5));
+        assert_eq!(work.deadline_ms, Some(70_005));
+        // A running suggestion is not generated a second time.
+        let running = work.clone();
+        assert!(!work.claim(true, 70_004));
+        assert_eq!(work, running);
+        assert!(!work.claim(true, 70_005));
+        assert_eq!(work.status, SuggestionStatus::Failed);
+        assert_eq!(work.observation.as_ref().unwrap().elapsed_ms, 70_000);
+
+        let mut foreign = waiting();
+        foreign.strategy_version = "other".into();
+        for (mut work, current, now) in [
+            (waiting(), false, 0),
+            (waiting(), true, 120_001),
+            (foreign, true, 0),
+        ] {
+            assert!(!work.claim(current, now));
+            assert_eq!(work.status, SuggestionStatus::Expired);
+            assert!(work.started_at_ms.is_none() && work.deadline_ms.is_none());
+        }
+        for status in [
+            SuggestionStatus::Ready,
+            SuggestionStatus::Empty,
+            SuggestionStatus::Failed,
+            SuggestionStatus::Expired,
+            SuggestionStatus::Unavailable,
+        ] {
+            let mut work = SuggestionWork {
+                status,
+                deadline_ms: Some(0),
+                ..waiting()
+            };
+            assert!(!work.claim(true, 1));
+            assert_eq!(work.status, status);
+            assert!(work.observation.is_none());
+        }
+    }
+
+    #[test]
+    fn a_result_keeps_its_replies_only_when_it_is_ready() {
+        for (current, status, shown, replies) in [
+            (true, SuggestionStatus::Ready, SuggestionStatus::Ready, true),
+            (
+                true,
+                SuggestionStatus::Empty,
+                SuggestionStatus::Empty,
+                false,
+            ),
+            (
+                true,
+                SuggestionStatus::Failed,
+                SuggestionStatus::Failed,
+                false,
+            ),
+            (
+                false,
+                SuggestionStatus::Ready,
+                SuggestionStatus::Expired,
+                false,
+            ),
+        ] {
+            let mut work = waiting();
+            work.complete(current, completion(status));
+            assert_eq!(work.status, shown);
+            assert_eq!(work.set.is_some(), replies);
+            assert_eq!(work.observation.as_ref().unwrap().elapsed_ms, 7);
+            let reading = work.reading(true);
+            assert_eq!((reading.status, reading.set.is_some()), (shown, replies));
+            let late = work.reading(false);
+            assert_eq!(late.status, SuggestionStatus::Expired);
+            assert!(late.set.is_none());
+        }
+    }
+
+    #[test]
+    fn late_suggestion_read_stays_running_until_claim_settlement() {
+        let mut work = waiting();
         assert!(work.claim(true, 0));
         let deadline = work.deadline_ms.unwrap();
         assert_eq!(work.reading(true).status, SuggestionStatus::Running);

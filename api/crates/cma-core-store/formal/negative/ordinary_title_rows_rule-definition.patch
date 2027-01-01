@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules_spec.rs
++++ b/src/agent_log_segments/ordinary/rules_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    proved == (texts.0 is Some && texts.1 is Some && end == Some(expected.sequence)
++    proved ==> (texts.0 is Some && texts.1 is Some && end == Some(expected.sequence)
+         && (start matches Some(start)

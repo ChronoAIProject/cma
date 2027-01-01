@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules_spec.rs
++++ b/src/conversation_receipt_replay/rules_spec.rs
+@@ -36,3 +36,3 @@
+     pub open spec fn receipt_command_holds_rule(stored: Option<bool>, holds: bool) -> bool {
+-        holds == (stored == Some(true))
++        stored == Some(true) ==> holds
+     }

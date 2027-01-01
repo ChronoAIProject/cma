@@ -588,6 +588,44 @@ fn a_renewal_names_the_exact_successor_generation() {
 }
 
 #[test]
+fn a_credential_write_selects_the_exact_committed_renewal() {
+    use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+    use mongodb::bson::serialize_to_document;
+
+    let mut sandbox = super::legacy_receipts::sandbox("sbx-renewal");
+    sandbox.credential.key_generation = 7;
+    let condition = ReviveCredentialRenewal::custody_condition(&sandbox, 8).unwrap();
+    // The condition compares with exactly the document that the admission stores.
+    let stored =
+        serialize_to_document(&ReviveCredentialRenewal::for_next_generation(&sandbox).unwrap())
+            .unwrap();
+    assert_eq!(
+        condition,
+        doc! {
+            "owner": sandbox.owner.as_str(),
+            "record.credential": serialize_to_document(&sandbox.credential).unwrap(),
+            "$expr": {"$eq": ["$op_revive_credential_renewal", {"$literal": stored.clone()}]},
+        }
+    );
+    assert_eq!(
+        stored.keys().collect::<Vec<_>>(),
+        ["generation", "scope_sha256"]
+    );
+
+    // Another generation is another renewal.
+    assert_ne!(
+        ReviveCredentialRenewal::custody_condition(&sandbox, 9).unwrap(),
+        condition
+    );
+    let largest = i64::MAX as u64;
+    assert!(ReviveCredentialRenewal::custody_condition(&sandbox, largest).is_ok());
+    assert_eq!(
+        ReviveCredentialRenewal::custody_condition(&sandbox, largest + 1).unwrap_err(),
+        "credential generation exceeds the BSON integer range"
+    );
+}
+
+#[test]
 fn loss_rollback_evidence_needs_every_record_of_its_path() {
     use cma_core_store::retained_provider_readback::rules::{
         loss_rollback_evidence, LossRollbackEvidence, LossRollbackPath,
@@ -629,7 +667,15 @@ fn loss_rollback_evidence_needs_every_record_of_its_path() {
     }
 }
 
-fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
+pub(super) fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
+    retained_native_home_at(sandbox_id, 1)
+}
+
+/// A bound Home whose claim was made for this runtime generation.
+pub(super) fn retained_native_home_at(
+    sandbox_id: &str,
+    runtime_generation: u64,
+) -> layer2_core::sandbox::SandboxHome {
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
@@ -684,7 +730,7 @@ fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
             config_sha256: "a".repeat(64),
         },
         home: home.request.clone(),
-        runtime_generation: 1,
+        runtime_generation,
     };
     let claim = NativePoolClaim {
         request: request.clone(),
@@ -714,7 +760,7 @@ fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
     home
 }
 
-fn retained_source() -> layer2_core::sandbox::Sandbox {
+pub(super) fn retained_source() -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{RuntimeBinding, SandboxHomeRecovery};
     let mut sandbox = super::legacy_receipts::sandbox("sbx-retained");
     let home = retained_native_home("sbx-retained");

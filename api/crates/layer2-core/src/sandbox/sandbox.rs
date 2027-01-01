@@ -78,14 +78,14 @@ impl Sandbox {
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
-    // formal: core — Return the stored lease only while this status still holds its operation. | cma_sandbox_domain::sandbox_operation::operation_owns_work
+    // formal: blocked — Return the stored lease only while this status still holds its operation. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::sandbox_operation::operation_owns_work. | sandbox::stored_selection_tests::an_operation_is_in_flight_only_while_its_status_holds_it
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
         operation_owns_work(self.status, lease.op_kind).then_some(lease)
     }
 
     /// Check the exact next fence and the original execution deadline.
-    // formal: core — Test the actual prior and staged lease for the requested kind. | cma_sandbox_domain::lease::ActiveOpLease::is_admission_successor
+    // formal: blocked — Test the actual prior and staged lease for the requested kind. | cross-crate call | Pass the actual previous lease and requested kind to cma_sandbox_domain::lease::ActiveOpLease::is_admission_successor on the proposed lease. | sandbox::lifecycle_tests::lifecycle_admission_refuses_missing_home_and_wrong_operation
     pub fn validate_operation_successor(
         &self,
         lease: &ActiveOpLease,

@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -256,3 +256,3 @@
+     ) -> bool {
+-        parts.0@ == incarnation@ && parts.1 == sequence
++        parts.0@ == incarnation@
+     }

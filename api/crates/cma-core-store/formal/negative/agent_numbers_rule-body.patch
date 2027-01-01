@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -49,3 +49,3 @@
+         && stored.revision == Some(value.revision)
+-        && stored.last_seq == Some(value.last_seq)
++        && stored.last_seq.is_some()
+ }

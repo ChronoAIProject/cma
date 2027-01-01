@@ -7,20 +7,25 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 metrics.workspace = true
+mongodb.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "test-util"] }
+tracing-subscriber.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -388,6 +393,10 @@ items = [
     "memory_effect::initial_memory_effect",
     "memory_effect::WorkspaceEffect::worktrees",
     "memory_write",
+    "memory_write::ComparedExpiry",
+    "memory_write::ComparedExpiry::Expected",
+    "memory_write::ComparedExpiry::Stored",
+    "memory_write::ComparedExpiry::Unreadable",
     "memory_write::MemoryWrite",
     "memory_write::MemoryWrite::effect",
     "memory_write::MemoryWrite::expiry",
@@ -413,6 +422,8 @@ items = [
     "memory_write::PublicationLookupError",
     "memory_write::PublicationLookupError::MissingEffect",
     "memory_write::PublicationLookupError::MissingWorkspace",
+    "memory_write::compared_custody",
+    "memory_write::compared_expiry",
     "memory_write::ordinary_renews",
     "memory_write::plan_memory_write",
     "memory_write::publication_records",
@@ -1426,6 +1437,7 @@ items = [
     "ownership::acquisition_identity_matches",
     "ownership::acquisition_is_newer",
     "ownership::lease_span_exceeds_minimum",
+    "ownership::signed_duration_difference_ns",
     "ownership::lease_span_is_live",
     "ownership::acquisition_publication",
     "ownership::admits_transport_observation",
@@ -1526,6 +1538,103 @@ items = ["owner_observation", "owner_observation::COMMAND_SCAN_OWNER_LOOKUP", "o
 check = "exports"
 text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
 items = ["receiver_renewal", "receiver_renewal::accepts_pinned_receiver_offer", "receiver_renewal::pinned_renewal_challenge", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit one local writer of a member document at a time, and open the session that holds its permit."
+items = [
+    "agent_ownership",
+    "agent_ownership::STORE_DEADLINE_MS",
+    "agent_ownership::remaining_ns",
+    "agent_ownership::member_admission",
+    "agent_ownership::member_admission::AdmittedOpenError",
+    "agent_ownership::member_admission::AdmittedOpenError::Driver",
+    "agent_ownership::member_admission::AdmittedOpenError::Driver::0",
+    "agent_ownership::member_admission::AdmittedOpenError::Timeout",
+    "agent_ownership::member_admission::AdmittedOpenError::into_conflict",
+    "agent_ownership::member_admission::AdmittedOpenError::into_store",
+    "agent_ownership::member_admission::AdmittedSession",
+    "agent_ownership::member_admission::AdmittedSession::Held",
+    "agent_ownership::member_admission::AdmittedSession::hold",
+    "agent_ownership::member_admission::MemberAdmission",
+    "agent_ownership::member_admission::MemberAdmission::admit_member",
+    "agent_ownership::member_admission::MemberAdmission::admit_members",
+    "agent_ownership::member_admission::MemberAdmission::member",
+    "agent_ownership::member_admission::MemberAdmission::new",
+    "agent_ownership::member_admission::MemberPermit",
+    "agent_ownership::member_admission::MemberPermit::diagnostic_id",
+    "agent_ownership::member_admission::MemberPermit::member",
+    "agent_ownership::member_admission::MemberPermit::waiting_writers",
+    "agent_ownership::member_admission::MemberWriteError",
+    "agent_ownership::member_admission::MemberWriteError::conflict",
+    "agent_ownership::member_admission::MemberWriteError::unavailable",
+    "agent_ownership::member_admission::PUBLISH_CONNECTION_DEADLINE",
+    "agent_ownership::member_admission::admit_member_update",
+    "agent_ownership::member_admission::admit_session",
+    "agent_ownership::member_admission::admit_session_members",
+    "agent_ownership::member_admission::admit_session_with_permits",
+    "agent_ownership::member_admission::admit_write",
+    "agent_ownership::member_admission::admit_writes",
+    "agent_ownership::member_admission::is_local_member",
+    "agent_ownership::member_admission::store_deadline",
+    "agent_ownership::member_admission::uses_admission",
+    "agent_ownership::member_session_rules",
+    "agent_ownership::member_session_rules::MEMBER_WRITE_TIMEOUT",
+    "agent_ownership::member_session_rules::MONGO_WRITE_CONFLICT",
+    "agent_ownership::member_session_rules::OpenRefusal",
+    "agent_ownership::member_session_rules::OpenRefusal::Conflict",
+    "agent_ownership::member_session_rules::OpenRefusal::Driver",
+    "agent_ownership::member_session_rules::OpenRefusal::Driver::0",
+    "agent_ownership::member_session_rules::OpenRefusal::TimedOut",
+    "agent_ownership::member_session_rules::OpenWait",
+    "agent_ownership::member_session_rules::OpenWait::Conflict",
+    "agent_ownership::member_session_rules::OpenWait::Unavailable",
+    "agent_ownership::member_session_rules::member_update_retries",
+    "agent_ownership::member_session_rules::open_refusal",
+    "agent_ownership::member_session_rules::session_is_admitted",
+    "agent_ownership::member_timing",
+    "agent_ownership::member_timing::AdmissionTiming",
+    "agent_ownership::member_timing::AdmissionTiming::acquired",
+    "agent_ownership::member_timing::AdmissionTiming::start",
+    "agent_ownership::member_timing::TARGET",
+    "agent_ownership::member_timing::enabled",
+    "agent_ownership::member_timing::hash",
+    "agent_ownership::member_timing::micros",
+    "agent_ownership::member_timing::next_id",
+    "agent_ownership::member_turns",
+    "agent_ownership::member_turns::AdmissionEnd",
+    "agent_ownership::member_turns::AdmissionEnd::QueueCancelled",
+    "agent_ownership::member_turns::AdmissionEnd::QueueDeadline",
+    "agent_ownership::member_turns::AdmissionEnd::Released",
+    "agent_ownership::member_turns::MAX_CACHED_MEMBER_LANES",
+    "agent_ownership::member_turns::MAX_CONSECUTIVE_PRIORITY_TURNS",
+    "agent_ownership::member_turns::Priority",
+    "agent_ownership::member_turns::Priority::Interrupt",
+    "agent_ownership::member_turns::Priority::Maintenance",
+    "agent_ownership::member_turns::TurnState",
+    "agent_ownership::member_turns::TurnState::interrupt_due",
+    "agent_ownership::member_turns::TurnState::priority_turns",
+    "agent_ownership::member_turns::WaitingTickets",
+    "agent_ownership::member_turns::WaitingTickets::interrupt",
+    "agent_ownership::member_turns::WaitingTickets::maintenance",
+    "agent_ownership::member_turns::WaitingTickets::normal",
+    "agent_ownership::member_turns::admission_end",
+    "agent_ownership::member_turns::departure_wakes_next",
+    "agent_ownership::member_turns::lane_is_kept",
+    "agent_ownership::member_turns::lanes_are_full",
+    "agent_ownership::member_turns::member_is_local",
+    "agent_ownership::member_turns::member_is_named",
+    "agent_ownership::member_turns::next_ticket",
+    "agent_ownership::member_turns::turn_is_available",
+    "agent_ownership::member_turns::turn_state_after",
+    "agent_ownership::member_turns::uses_heartbeat_lane",
+    "agent_ownership::member_turns::waiter_is_live",
+    "agent_ownership::member_turns::write_priority",
+    "agent_ownership::member_turns::member_is_free",
+    "agent_ownership::member_turns::member_needs_permit",
+    "agent_ownership::member_turns::ticket_after",
+    "agent_ownership::member_turns::timing_is_recorded",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"

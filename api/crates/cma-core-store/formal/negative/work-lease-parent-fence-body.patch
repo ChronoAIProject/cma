@@ -1,0 +1,7 @@
+--- a/src/work_lease_parent/rules.rs
++++ b/src/work_lease_parent/rules.rs
+@@ -41,3 +41,3 @@
+     FenceStep {
+-        accepted: [FenceTerm::Missing, FenceTerm::LongBelow(i64::MAX)],
++        accepted: [FenceTerm::Missing, FenceTerm::Missing],
+         step: 1,

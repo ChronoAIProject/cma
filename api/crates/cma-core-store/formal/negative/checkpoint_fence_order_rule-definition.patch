@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules_spec.rs
++++ b/src/lifecycle_transaction/commit/rules_spec.rs
+@@ -19,5 +19,5 @@
+ 
+ pub open spec fn checkpoint_fence_order_rule<R>(segmented: Option<R>, after: bool) -> bool {
+-    after <==> segmented is None
++    segmented is None ==> after
+ }
+ 

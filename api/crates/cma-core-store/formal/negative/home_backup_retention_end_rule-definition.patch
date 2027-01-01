@@ -1,0 +1,6 @@
+--- a/src/home_backups/expiry_rules_spec.rs
++++ b/src/home_backups/expiry_rules_spec.rs
+@@ -33,3 +33,2 @@
+ ) -> bool {
+-    &&& home_backup_time_test(tests[0], "$lte"@, "$retention.expires_at"@, None)
+     &&& home_backup_time_test(tests[1], "$lte"@, "$retention.expires_at"@, Some(now@))

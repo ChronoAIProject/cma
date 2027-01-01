@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -695,3 +695,3 @@
+ pub fn hierarchy_is_alone(agent: bool, worktree: Option<bool>) -> bool {
+-    !agent && matches!(worktree, Some(false))
++    !agent || matches!(worktree, Some(false))
+ }

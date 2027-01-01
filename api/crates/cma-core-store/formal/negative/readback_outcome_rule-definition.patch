@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/phase_write_rules_spec.rs
++++ b/src/sandbox_transactions/phase_write_rules_spec.rs
+@@ -34,6 +34,5 @@
+ 
+ pub open spec fn readback_outcome_rule(found: bool, measured: MeasuredOutcome) -> bool {
+-    &&& found == (measured is ConfirmedByReadback)
+-    &&& !found == (measured is Unconfirmed)
++    &&& !found ==> (measured is Unconfirmed)
+ }
+ 

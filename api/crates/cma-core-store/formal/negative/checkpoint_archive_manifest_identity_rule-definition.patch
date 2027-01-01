@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    valid == (version == 1 && checkpoint_archive_sandbox_id_rule(sandbox, true)
++    valid ==> (version == 1 && checkpoint_archive_sandbox_id_rule(sandbox, true)
+         && crate::checkpoint_tombstone::checkpoint_tombstone_id_rule(id, true))

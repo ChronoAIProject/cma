@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -21,3 +21,3 @@
+         TitleAdmission::Settled => !open,
+-        TitleAdmission::ReadTranscript => open && !(effect is Accepted),
++        TitleAdmission::ReadTranscript => !(status is Deleted),
+         TitleAdmission::Admitted => open && effect is Accepted,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -213,5 +213,5 @@
+         decreases debts.len() - index
+     ))]
+-    while index < debts.len() {
++    while index < debts.len() && index < 1 {
+         if migrated_debt_matches(debts[index], keys, fence) {
+             return true;

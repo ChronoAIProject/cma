@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -107,3 +107,3 @@
+         (Some(_), Some(Err(error))) => result == Err(error),
+-        (Some(current), Some(Ok(()))) => if current.fence < next {
++        (Some(current), Some(Ok(()))) => if current.fence <= next {
+             result == Ok(())

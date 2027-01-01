@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -82,5 +82,5 @@
+         &&& debt_is_named(row, debt)
+         &&& row.payload is Some && same.ensures((row.payload->0, debt.payload), true)
+-        &&& row.source_guard is Some && same_guard.ensures((row.source_guard->0, debt.source_guard), true)
++        &&& row.source_guard is Some
+         &&& !row.has_resolution && !row.has_prepared && !row.has_successor && !row.has_claim
+     }

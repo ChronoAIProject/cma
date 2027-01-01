@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -160,3 +160,3 @@
+ pub fn closing_entry(turn_closed: bool, events: &[LogEvent]) -> Option<(usize, u64)> {
+-    if !turn_closed {
++    if turn_closed {
+         return None;

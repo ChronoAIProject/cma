@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 #[cfg(test)]
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::AgentResponseStatus;
@@ -451,12 +451,12 @@ async fn check_interrupt_event(
         .map_err(|_| CommandLedgerError::Corrupt)?
         .is_some();
     let matches = if segmented {
-        let head = read_head(store, agent, tx, snapshot)
+        let head = read_head(store.logs(), agent, tx, snapshot)
             .await
             .map_err(log_error)?;
         let mut found = false;
         visit_range(
-            store,
+            store.logs(),
             &head,
             LogRange {
                 after: cutoff.seq - 1,

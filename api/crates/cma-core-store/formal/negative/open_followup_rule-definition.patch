@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -91,5 +91,5 @@
+ ) -> bool {
+     if status is Active && pending is Some {
+-        if operation == Some(MajorOpKind::ReviveSandbox) { target == Ok::<Option<&str>, ()>(pending) } else { target is Err }
++        if operation == Some(MajorOpKind::ReviveSandbox) { target == Ok::<Option<&str>, ()>(pending) } else { true }
+     } else {
+         target == Ok::<Option<&str>, ()>(None)

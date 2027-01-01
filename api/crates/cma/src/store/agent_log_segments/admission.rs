@@ -445,7 +445,7 @@ pub(in crate::store) async fn apply_catalogue(
     })))
 }
 
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 
 pub(in crate::store) async fn startup_source(
     store: &MongoSandboxStore,
@@ -494,7 +494,7 @@ pub(in crate::store) async fn write_startup_legacy(
     logs: &[layer2_core::sandbox::AgentLogEntry; 2],
     fields: mongodb::bson::Document,
     filter: mongodb::bson::Document,
-) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, GuardedWriteError> {
+) -> Result<cma_core_store::guarded::TransitionOutcome, GuardedWriteError> {
     crate::store::agent_worker_transaction::segmented::write_startup_legacy(
         store,
         scope.session(),

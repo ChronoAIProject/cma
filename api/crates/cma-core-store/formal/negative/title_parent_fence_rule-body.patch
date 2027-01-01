@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -213,3 +213,3 @@
+         StoredParentFence::NoLease => true,
+-        StoredParentFence::Int32(fence) => fence > 0,
++        StoredParentFence::Int32(fence) => fence >= 0,
+         StoredParentFence::Int64(fence) => fence > 0,

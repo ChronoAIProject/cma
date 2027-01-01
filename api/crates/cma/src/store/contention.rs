@@ -1,7 +1,5 @@
 //! Only definitively aborted transactions may restart from a fresh observation.
 
-use layer2_core::sandbox::store::SandboxStoreError;
-
 pub(crate) use cma_kit_mongo::retry::contention_backoff as backoff;
 pub(in crate::store) use cma_kit_mongo::retry::contention_delay as delay;
 
@@ -43,29 +41,7 @@ pub(super) async fn finish_discovery<T>(
     }
 }
 
-pub(super) async fn transaction_phase<T>(
-    worker: &'static str,
-    phase: &'static str,
-    operation: impl std::future::Future<Output = T>,
-) -> T {
-    let started = tokio::time::Instant::now();
-    tracing::debug!(target: "cma_worker_transactions", worker, phase, "transaction phase entered");
-    let result = operation.await;
-    tracing::debug!(target: "cma_worker_transactions", worker, phase,
-        elapsed_ms = started.elapsed().as_millis(), "transaction phase completed");
-    result
-}
-
-pub(in crate::store) fn exhausted(last_transient: Option<String>) -> SandboxStoreError {
-    // Reaching this branch means every attempt failed before any possible commit
-    // or Mongo explicitly labelled the transaction aborted. Unknown commit
-    // results return through their separate reconciliation path, never here.
-    tracing::warn!(
-        reason = last_transient.as_deref().unwrap_or("no driver result"),
-        "Conversation transaction contention exhausted the bounded retry budget"
-    );
-    SandboxStoreError::Conflict
-}
+pub(super) use cma_core_store::transaction_terminal::publication::transaction_phase;
 
 #[cfg(test)]
 #[path = "contention_tests.rs"]

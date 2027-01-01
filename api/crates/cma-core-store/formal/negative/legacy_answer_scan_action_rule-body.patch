@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -435,3 +435,3 @@
+         (AnswerScan::Ready, _) => ScanAction::Corrupt,
+-        (AnswerScan::Prefix, AnswerEvent::TurnStarted(turn)) if turn == sequence => {
++        (AnswerScan::Prefix, AnswerEvent::TurnStarted(turn)) if turn <= sequence => {
+             ScanAction::FoundStart

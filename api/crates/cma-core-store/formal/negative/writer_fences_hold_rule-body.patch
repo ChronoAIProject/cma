@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -15,3 +15,3 @@
+         && !matches!(execution, Some(false))
+-        && !matches!(trigger, Some(false))
++        && !matches!(trigger, None)
+ }

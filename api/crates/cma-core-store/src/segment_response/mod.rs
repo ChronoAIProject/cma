@@ -4,12 +4,11 @@ use std::future::Future;
 use layer2_core::{
     sandbox::{
         agent_io::CommandOutputBinding,
-        agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
         store::{
             indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogWindow,
             SandboxStoreError,
         },
-        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
+        Agent, AgentLogEntry, AgentLogKind,
     },
     AgentId,
 };
@@ -18,7 +17,7 @@ use mongodb::{
     Client, ClientSession, Collection, SessionCursor,
 };
 
-use crate::agent_log_segments::{read_format, Head};
+use crate::agent_log_segments::{evidence::EvidenceRecord, read_format, Head};
 use crate::segment_response_window::{
     lineage,
     rules::{
@@ -108,33 +107,14 @@ pub trait ReadPort: Send + Sync {
         session: &mut ClientSession,
     ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send;
 
-    fn tool_evidence(
+    /// Read one certified evidence record of this kind at the captured head.
+    fn evidence_record(
         &self,
         head: &Head,
+        kind: &'static str,
         key: &str,
         session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Option<AgentToolOutputState>, SandboxStoreError>> + Send;
-
-    fn turn_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError>> + Send;
-
-    fn turn_output_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = Result<Option<AgentTurnOutputIndex>, SandboxStoreError>> + Send;
-
-    fn output_change(
-        &self,
-        head: &Head,
-        key: &str,
-        row: Document,
-    ) -> Result<Option<AgentOutputChange>, SandboxStoreError>;
+    ) -> impl Future<Output = Result<Option<EvidenceRecord>, SandboxStoreError>> + Send;
 }
 
 pub struct ResponseReader<P>(pub P);

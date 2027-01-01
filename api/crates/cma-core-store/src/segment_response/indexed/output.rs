@@ -1,4 +1,4 @@
-use super::*;
+use super::{evidence::output_change, *};
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputTotals, AgentTextOutputTotals},
     store::indexed::OUTPUT_PAGE_BYTES,
@@ -63,10 +63,7 @@ impl<P: ReadPort> Reader<P> {
                 .ok_or_else(corrupt)?;
             bytes = total;
             let key = format!("{}:{ordinal}", index.turn_sequence);
-            let change = self
-                .store
-                .output_change(head, &key, row)?
-                .ok_or_else(corrupt)?;
+            let change = output_change(head, &key, row)?.ok_or_else(corrupt)?;
             if !row_matches(
                 change.ordinal,
                 ordinal,

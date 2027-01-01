@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -56,3 +56,2 @@
+         && fence > 0
+-        && matches!(slot_released, Some(true))
+     {

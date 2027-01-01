@@ -4,17 +4,16 @@ use std::sync::Arc;
 
 use cma_core_store::{
     agent_log_segments::Head,
-    segment_response::{IndexedCapture, LegacyHead, ReadObservation, ReadPort, ResponseReader},
+    segment_response::{ReadObservation, ReadPort, ResponseReader},
 };
 use layer2_core::{
     sandbox::{
         agent_io::CommandOutputBinding,
-        agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
         store::{
             indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore,
             AgentResponseLogWindow, SandboxStoreError,
         },
-        Agent, AgentLogEntry, AgentLogTurnFacts,
+        Agent, AgentLogEntry,
     },
     AgentId,
 };
@@ -142,26 +141,6 @@ fn reader(store: &MongoSandboxStore) -> ResponseReader<Source<'_>> {
 #[derive(Clone, Copy)]
 struct Source<'a>(&'a MongoSandboxStore);
 
-impl LegacyHead for ReadHead {
-    fn last_seq(&self) -> u64 {
-        self.last_seq
-    }
-
-    fn has_integrity_proof(&self) -> bool {
-        self.trusted
-    }
-}
-
-impl IndexedCapture for CapturedLog {
-    fn active_head(&self) -> &Head {
-        CapturedLog::active_head(self)
-    }
-
-    fn through(&self) -> u64 {
-        CapturedLog::through(self)
-    }
-}
-
 impl ReadObservation for Read {
     async fn next(
         &mut self,
@@ -226,7 +205,7 @@ impl ReadPort for Source<'_> {
         agent: &AgentId,
         session: &mut ClientSession,
     ) -> Result<(ReadHead, Agent), SandboxStoreError> {
-        integrity::read_response_head(self.0, agent, session).await
+        integrity::read_response_head(self.0.logs(), agent, session).await
     }
 
     async fn read_bounded(
@@ -239,7 +218,7 @@ impl ReadPort for Source<'_> {
         byte_budget: usize,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         super::agent_log_reads::read_bounded(
-            self.0,
+            self.0.logs(),
             agent,
             after,
             through,
@@ -266,7 +245,7 @@ impl ReadPort for Source<'_> {
         agent: &Agent,
         session: &mut ClientSession,
     ) -> Result<CapturedLog, SandboxStoreError> {
-        capture::capture(self.0, agent, session, CaptureMode::Snapshot)
+        capture::capture(self.0.logs(), agent, session, CaptureMode::Snapshot)
             .await
             .map_err(transaction_error)
     }
@@ -277,7 +256,7 @@ impl ReadPort for Source<'_> {
         session: &ClientSession,
     ) -> Result<(), SandboxStoreError> {
         captured
-            .validate_snapshot(self.0, session, CaptureMode::Snapshot)
+            .validate_snapshot(self.0.logs(), session, CaptureMode::Snapshot)
             .map_err(transaction_error)
     }
 
@@ -287,68 +266,27 @@ impl ReadPort for Source<'_> {
         sequences: &[u64],
         session: &mut ClientSession,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        capture::points(self.0, captured, sequences, session, CaptureMode::Snapshot)
+        capture::points(
+            self.0.logs(),
+            captured,
+            sequences,
+            session,
+            CaptureMode::Snapshot,
+        )
+        .await
+        .map_err(transaction_error)
+    }
+
+    async fn evidence_record(
+        &self,
+        head: &Head,
+        kind: &'static str,
+        key: &str,
+        session: &mut ClientSession,
+    ) -> Result<Option<EvidenceRecord>, SandboxStoreError> {
+        projection::evidence(self.0.logs(), head, kind, key, session)
             .await
             .map_err(transaction_error)
-    }
-
-    async fn tool_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> Result<Option<AgentToolOutputState>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "tool_output", key, session)
-            .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::ToolOutput { tool }) => Some(tool),
-            _ => None,
-        })
-    }
-
-    async fn turn_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "turn", key, session)
-            .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::Turn { facts }) => Some(facts),
-            _ => None,
-        })
-    }
-
-    async fn turn_output_evidence(
-        &self,
-        head: &Head,
-        key: &str,
-        session: &mut ClientSession,
-    ) -> Result<Option<AgentTurnOutputIndex>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "turn_output", key, session)
-            .await
-            .map_err(transaction_error)?;
-        Ok(match record {
-            Some(EvidenceRecord::TurnOutput { index }) => Some(index),
-            _ => None,
-        })
-    }
-
-    fn output_change(
-        &self,
-        head: &Head,
-        key: &str,
-        row: Document,
-    ) -> Result<Option<AgentOutputChange>, SandboxStoreError> {
-        Ok(
-            match projection::read_evidence(head, "output_change", key, row)? {
-                EvidenceRecord::OutputChange { change } => Some(change),
-                _ => None,
-            },
-        )
     }
 }
 

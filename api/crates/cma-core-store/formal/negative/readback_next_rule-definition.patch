@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -85,5 +85,5 @@
+         FoundPart::Rows(found) => next == (if found { ReadbackNext::Event } else { ReadbackNext::Missing }),
+         FoundPart::Event { found, sealed } => {
+-            &&& next is Seal <==> sealed && found
++            &&& next is Seal ==> sealed && found
+             &&& next is Confirmed <==> !sealed && found
+             &&& next is Missing <==> !found

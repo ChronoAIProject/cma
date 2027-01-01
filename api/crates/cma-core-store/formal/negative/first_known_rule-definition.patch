@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -57,3 +57,3 @@
+     pub open spec fn first_known_rule<T>(first: Option<T>, second: Option<T>, result: Option<T>) -> bool {
+-        result == if first is Some { first } else { second }
++        first is Some ==> result == first
+     }

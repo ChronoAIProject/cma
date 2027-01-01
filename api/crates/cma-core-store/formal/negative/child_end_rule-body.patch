@@ -1,0 +1,10 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -194,5 +194,6 @@
+ pub fn child_end<S, W>(startup: Option<S>, workspace: Option<W>) -> ChildEnd<S, W> {
+     match (startup, workspace) {
+-        (Some(startup), _) => ChildEnd::Startup(startup),
++        (Some(startup), None) => ChildEnd::Startup(startup),
++        (Some(_), Some(workspace)) => ChildEnd::Workspace(workspace),
+         (None, Some(workspace)) => ChildEnd::Workspace(workspace),
+         (None, None) => ChildEnd::None,

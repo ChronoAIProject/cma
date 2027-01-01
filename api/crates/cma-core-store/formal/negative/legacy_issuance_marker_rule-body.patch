@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules.rs
++++ b/src/credential_issuance/rules.rs
+@@ -189,3 +189,3 @@
+ pub fn legacy_issuance_marked(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

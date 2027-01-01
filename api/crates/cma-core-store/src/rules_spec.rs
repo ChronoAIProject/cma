@@ -484,5 +484,77 @@ verus! {
                 && (compatible == (no_objects && canonical)))
     }
 
+    /// The comparison has one answer for this pair.
+    #[verifier::prophetic]
+    pub open spec fn single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, pair: (&'a T, &'a T)) -> bool {
+        forall |one: bool, other: bool| #[trigger] equal.ensures(pair, one) && #[trigger] equal.ensures(pair, other)
+            ==> one == other
+    }
 
+}
+
+verus! {
+    /// A call may be made and has one complete result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
+        &&& call.requires(())
+        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+            ==> one == other
+    }
+
+    /// A call with this value may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_to<A, T, F: FnOnce(A) -> T>(call: F, value: A) -> bool {
+        &&& call.requires((value,))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((value,), one) && #[trigger] call.ensures((value,), other)
+            ==> one == other
+    }
+
+    /// A call with these two values may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_for<A, B, T, F: FnOnce(A, B) -> T>(call: F, left: A, right: B) -> bool {
+        &&& call.requires((left, right))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((left, right), one) && #[trigger] call.ensures((left, right), other)
+            ==> one == other
+    }
+}
+
+verus! {
+    /// The predecessor is compared only for adjacent segments. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn segment_link_answers<F: FnOnce() -> bool>(
+        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: F,
+    ) -> bool {
+        adjacent_segments(previous, next) ==> answers_one_result(predecessor)
+    }
+
+    /// The roots are read only for a receipt of this request. They then have one answer, an error included.
+    #[verifier::prophetic]
+    pub open spec fn exclusion_receipt_answers<E, F: FnOnce() -> Result<bool, E>>(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, evidence: ExclusionEvidence<'_>, roots_match: F,
+    ) -> bool {
+        exclusion_names_request(expected, observed, evidence.format) ==> answers_one_result(roots_match)
+    }
+
+    /// The archive is verified only for the same receipt. The check then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn archive_receipt_answers<F: FnOnce() -> bool>(
+        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: F,
+    ) -> bool {
+        same_receipt_fields(expected, observed) ==> answers_one_result(read)
+    }
+
+    /// The receipt is read only after the source is settled. It then has one answer, an error included.
+    #[verifier::prophetic]
+    pub open spec fn archive_release_answers<E, F: FnOnce() -> Result<(), E>>(source: Result<(), E>, receipt: F) -> bool {
+        source is Ok ==> answers_one_result(receipt)
+    }
+
+    /// The digest is compared only for an empty collection that was never owned. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn historical_namespace_answers<F: FnOnce() -> bool>(
+        formerly_owned: bool, documents: u64, bytes: u64, empty_digest: F,
+    ) -> bool {
+        !formerly_owned && documents == 0 && bytes == 0 ==> answers_one_result(empty_digest)
+    }
 }

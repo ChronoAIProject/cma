@@ -11,13 +11,14 @@ use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
 use mongodb::{options::ReadConcern, ClientSession, Collection};
 use sha2::{Digest, Sha256};
 
+use cma_core_store::operation_claims::OPERATIONS;
+
 use crate::store::{
     agent_log::{log_id, read_entry},
     agent_log_segments::writer_commit::Recorded,
     agent_worker_transaction::restart_ready::CONNECTION_FIELD,
     agents::read_agent,
     durability::majority_collection,
-    operation::OPERATIONS,
     sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
     sandboxes::read_sandbox,
 };
@@ -39,7 +40,7 @@ impl RecordedRestart {
 
         let matches = match self {
             Self::Segmented(publication) => publication
-                .matches(store, session)
+                .matches(store.logs(), session)
                 .await
                 .map_err(store_error)?,
             Self::Legacy(entries) => {

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -33,3 +33,3 @@
+         Some(bytes) => checkpoint_archive_reference_shape(reference) && bytes@ == reference.subrange(5, 69),
+-        None => !checkpoint_archive_reference_shape(reference),
++        None => true,
+     }

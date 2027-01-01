@@ -1,5 +1,6 @@
 //! Unknown-commit witness reconciliation for startup rollback operations.
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::transaction_terminal::QuarantineScope;
 
 /// Reserve bounded cleanup capacity immediately before admitting a member write
@@ -27,7 +28,7 @@ pub(super) async fn open_quarantined_admitted_session(
     )
     .await
     {
-        Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+        Ok(result) => result.map_err(AdmittedOpenError::into_conflict::<SandboxStoreError>)?,
         Err(_) => return Err(SandboxStoreError::Conflict),
     };
     let (session, quarantine) =

@@ -1,4 +1,5 @@
 use super::{rules::retained_checkpoint_cleanup, *};
+use cma_operation_runner::fenced_timeout::QuiescenceTarget;
 use layer2_core::{sandbox::lifecycle::OpExecPhase, SandboxId};
 
 #[test]

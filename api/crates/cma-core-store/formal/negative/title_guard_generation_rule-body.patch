@@ -1,0 +1,7 @@
+--- a/src/agent_titles/publication/rules.rs
++++ b/src/agent_titles/publication/rules.rs
+@@ -54,3 +54,3 @@
+         StoredGeneration::Int64(value) => {
+-            if value > 0 {
++            if value >= 0 {
+                 GuardGeneration::Bound(value as u64)

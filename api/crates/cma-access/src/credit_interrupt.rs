@@ -50,3 +50,37 @@ pub fn credit_interrupt_admission_matches(
 pub fn credit_interrupt_queue_open(now: Option<u64>, deadline: Option<u64>) -> bool {
     matches!((now, deadline), (Some(now), Some(deadline)) if now < deadline)
 }
+
+use cma_sandbox_domain::owner_pause::{
+    credit_interrupt_target_matches, credit_pause_target_matches, CreditInterruptCoordinates,
+    CreditInterruptSnapshot, CreditPauseCoordinates, CreditPauseSnapshot,
+};
+
+/// Grant a standing lookup to an operator or to the exact owner with own-Sandbox access.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures credit_preflight_permission(caller, owner, control_any, use_own, allowed)
+))]
+pub fn credit_preflight_allowed(
+    caller: &SubjectId,
+    owner: &SubjectId,
+    control_any: bool,
+    use_own: bool,
+) -> bool {
+    control_any || (crate::rules::same_subject(caller, owner) && use_own)
+}
+
+/// Execute the committed Interrupt only for its original command and two current targets.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures credit_interrupt_execution(command, reservation, policy, sandbox, agent, allowed)
+))]
+pub fn credit_interrupt_execution_matches(
+    command: InterruptCommand<'_>,
+    reservation: InterruptReservation<'_>,
+    policy: InterruptPolicy<'_>,
+    sandbox: (CreditPauseCoordinates<'_>, CreditPauseSnapshot<'_>),
+    agent: (CreditInterruptCoordinates<'_>, CreditInterruptSnapshot<'_>),
+) -> bool {
+    credit_interrupt_admission_matches(command, reservation, policy)
+        && credit_pause_target_matches(sandbox.0, Some(sandbox.1))
+        && credit_interrupt_target_matches(agent.0, agent.1)
+}

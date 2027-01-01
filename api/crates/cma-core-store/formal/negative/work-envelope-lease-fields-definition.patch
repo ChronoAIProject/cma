@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn lease_fields_rule(kind: bool, phase: bool, named: bool) -> bool {
+-    named <==> kind && phase
++    named ==> kind && phase
+ }

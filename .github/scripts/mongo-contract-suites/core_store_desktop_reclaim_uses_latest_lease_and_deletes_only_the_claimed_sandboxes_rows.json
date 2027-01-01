@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "desktop_reclaim_mongo",
+  "test": "desktop_reclaim_uses_latest_lease_and_deletes_only_the_claimed_sandboxes_rows"
+}

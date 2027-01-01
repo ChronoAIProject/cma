@@ -1,0 +1,7 @@
+--- a/src/home_backups/store_rules_spec.rs
++++ b/src/home_backups/store_rules_spec.rs
+@@ -12,3 +12,3 @@
+         CommitResolution::Retry(_) => error == Some(HomeBackupError::Conflict),
+-        CommitResolution::Unknown(_) => error == Some(HomeBackupError::CommitUnknown),
++        CommitResolution::Unknown(_) => error is Some,
+         CommitResolution::Failed(_) => error == Some(HomeBackupError::Unavailable),

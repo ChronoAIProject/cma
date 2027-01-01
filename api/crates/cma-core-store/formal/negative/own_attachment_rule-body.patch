@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -294,3 +294,3 @@
+ ) -> bool {
+-    revived_agent_is_own(agent, sandbox) && attachment_is_proved(answer, reopened, generation)
++    revived_agent_is_own(agent, sandbox) || attachment_is_proved(answer, reopened, generation)
+ }

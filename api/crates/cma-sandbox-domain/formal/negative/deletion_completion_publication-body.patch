@@ -1,0 +1,6 @@
+--- a/src/home_backup/deletion.rs
++++ b/src/home_backup/deletion.rs
+@@ -194,3 +194,2 @@
+             backup_counter_successor(next.revision).ok_or(HomeBackupError::Exhausted)?;
+-        next.lease = None;
+         next.erasure = Some(HomeBackupErasure {

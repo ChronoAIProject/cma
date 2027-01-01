@@ -11,11 +11,11 @@ use crate::{
             MongoAgentOwnership,
         },
         commit_transaction, contention_backoff, is_transient, start_transaction,
-        transaction_terminal::{with_member_permit, GuardedTerminal},
+        transaction_terminal::{with_member_permit, GuardedSession, GuardedTerminal},
         CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::binding_diagnostics::{
@@ -149,15 +149,16 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
             }
             let deadline = store_deadline().min(tokio::time::Instant::now() + STORE_STEP);
             let member = self.members.map(|_| scope.member_instance_id);
-            let (mut session, admission) = admit_session(
+            let (mut session, admission) = admit_session::<GuardedSession>(
                 self.client,
-                self.ownership,
+                self.ownership
+                    .and_then(MongoAgentOwnership::member_admission),
                 member,
                 deadline,
                 "reconcile_binding",
             )
             .await
-            .map_err(AdmittedOpenError::into_store)?;
+            .map_err(AdmittedOpenError::into_store::<SandboxStoreError>)?;
             let outcome = with_member_permit(admission, async {
                 let expired =
                     |msg: &str| StepError::Store(SandboxStoreError::Unavailable(msg.into()));

@@ -297,4 +297,10 @@ pub open spec fn event_delivery_result(event: CommittedEvent<'_>, owner: &str, m
     &&& (result is Some ==> result->Some_0.recipient@ == owner@ && result->Some_0.event == event)
 }
 
+pub open spec fn notification_schema_requirement_result(
+    manual: bool, automatic: Option<bool>, required: Option<bool>,
+) -> bool {
+    required == if manual { Some(true) } else { automatic }
+}
+
 }

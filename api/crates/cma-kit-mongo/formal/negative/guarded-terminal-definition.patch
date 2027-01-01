@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn guarded_terminal_rule(schema: &LifecycleSchema, status: &str, result: bool) -> bool {
+-    result <==> (status@ == schema.terminal@[0]@ || status@ == schema.terminal@[1]@
++    result ==> (status@ == schema.terminal@[0]@ || status@ == schema.terminal@[1]@
+         || status@ == schema.terminal@[2]@)

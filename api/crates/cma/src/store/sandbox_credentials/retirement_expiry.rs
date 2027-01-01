@@ -1,15 +1,18 @@
 //! The expiry witness is read from the exact accepted, managed custody row.
 
-use super::retirement_identity::{retirement_material_projection, RetirementMaterial};
 use super::*;
 use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{
     CredentialTarget, DebtCandidate, SealedCredentialIssuance, WriterError,
 };
+use cma_core_store::retired_credentials::identity::{
+    retirement_material_projection, RetirementMaterial,
+};
 use layer2_core::sandbox::retirement_expiry_evidence::{
     retirement_expiry_evidence_matches, AcceptedExpiryIdentity, ExpiryIssuance,
     RetirementExpiryEvidence,
 };
+use layer2_core::seconds_from_rfc3339;
 use mongodb::{ClientSession, Database};
 
 /// Return the next whole second as a conservative bound. The managed
@@ -93,7 +96,9 @@ pub(in crate::store) async fn retired_key_expiry(
     };
     if !retirement_expiry_evidence_matches(RetirementExpiryEvidence::Material {
         generation: sealed.generation,
-        qualified_generation: material.qualify(&sandbox, &debt.owner_id).ok(),
+        qualified_generation: material
+            .qualify(&sandbox, &debt.owner_id, valid_provider_key_id)
+            .ok(),
         key: provider_key_id,
         material_key: &material.provider_key_id,
         connection,

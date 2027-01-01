@@ -1,5 +1,6 @@
 //! Ownership proof joins the same transaction as each transport-derived effect.
 use super::super::sandbox_mongo::MongoSandboxStore;
+use super::admission::MemberAdmission;
 use super::*;
 use layer2_core::agent_ownership::execution_owner;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -169,6 +170,12 @@ impl MongoSandboxStore {
         .then_some(owner.instance_id)
     }
 
+    /// The local permits for writes to member rows.
+    pub(in crate::store) fn member_write_admission(&self) -> Option<&MemberAdmission> {
+        let ownership = self.agent_ownership.as_deref();
+        ownership.and_then(MongoAgentOwnership::member_admission)
+    }
+
     pub(in crate::store) async fn open_admitted_session(
         &self,
         member: Option<&str>,
@@ -183,7 +190,7 @@ impl MongoSandboxStore {
     > {
         super::admission::admit_session(
             &self.client,
-            self.agent_ownership.as_deref(),
+            self.member_write_admission(),
             member,
             deadline,
             operation,
@@ -205,7 +212,7 @@ impl MongoSandboxStore {
     > {
         super::admission::admit_session_members(
             &self.client,
-            self.agent_ownership.as_deref(),
+            self.member_write_admission(),
             members,
             deadline,
             operation,

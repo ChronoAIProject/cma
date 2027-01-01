@@ -3,7 +3,7 @@
 pub(super) use super::agent_admission::binding_id;
 use super::agent_admission::{exact_artifact_matches, find_at_snapshot};
 use crate::store::agent_log_telemetry::ScanCaller;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError,
@@ -247,7 +247,7 @@ async fn load_replay_with_session(
         .await
         .map_err(LoadError::Driver)?;
     let initial_log = match super::agent_log_segment_reads::range_with_snapshot(
-        store,
+        store.logs(),
         &agent,
         session,
         0,
@@ -410,7 +410,7 @@ pub(super) async fn reconcile_created(
     let provenance_matches = exact_artifact_matches(provenance.as_ref(), &receipt.provenance)?;
     let initial_log = if let Some(agent) = &agent {
         match super::agent_log_segment_reads::range_with_snapshot(
-            store,
+            store.logs(),
             agent,
             &mut session,
             0,

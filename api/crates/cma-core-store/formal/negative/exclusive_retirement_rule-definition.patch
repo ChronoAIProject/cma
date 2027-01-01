@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -303,3 +303,3 @@
+ ) -> bool {
+-    exclusive == (original_task && original_sandbox == Some(true) && other_authority == Some(false))
++    exclusive == (original_task && original_sandbox == Some(true) && other_authority == Some(true))
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -13,5 +13,5 @@
+ 
+ pub open spec fn followup_owner_epoch_rule(stored: StoredOwnerEpoch, epoch: Option<u64>) -> bool {
+-    &&& (epoch is Some) == (stored is Missing || (stored matches StoredOwnerEpoch::Signed(value) && value >= 1))
++    &&& (epoch is Some) == (stored is Missing || (stored matches StoredOwnerEpoch::Signed(value) && value >= 0))
+     &&& epoch matches Some(owner) ==> owner as int == (match stored {
+         StoredOwnerEpoch::Signed(value) => value as int,

@@ -18,13 +18,17 @@ use layer1_public::rest::{
 use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
+    error::Error,
     options::{IndexOptions, ReturnDocument},
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
+pub(crate) use cma_core_store::agent_lifecycle_task::{
+    LifecycleBehavior, PublicRepositoryPin, RepositoryAccessPin,
+};
 
 mod admission;
 pub(crate) mod canary_admission;
@@ -49,38 +53,6 @@ const LEASE: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
 pub(crate) const DISCOVERY_BATCH: usize = 16;
 const MAX_EVENTS: i32 = 32;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum LifecycleBehavior {
-    #[default]
-    Legacy,
-    PromptRepository,
-    /// This admission cannot allocate before verifying the GitHub connection.
-    ManagedRepository,
-    /// Generic URL-only source admission. The durable pin chooses the source mode.
-    RepositoryChoice,
-    PublicRepository,
-}
-
-impl LifecycleBehavior {
-    pub(crate) fn uses_repository_profile(self) -> bool {
-        matches!(
-            self,
-            Self::PromptRepository
-                | Self::ManagedRepository
-                | Self::RepositoryChoice
-                | Self::PublicRepository
-        )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PublicRepositoryPin {
-    pub url: String,
-    pub commit: String,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LifecycleInput {
@@ -206,16 +178,6 @@ pub(crate) struct LifecycleRecord {
     pub created_at: DateTime,
     pub updated_at: DateTime,
     pub document_schema_version: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RepositoryAccessPin {
-    pub(crate) owner: String,
-    pub(crate) repository: String,
-    pub(crate) commit: String,
-    pub(crate) runtime_image: String,
-    pub(crate) connection: layer2_core::sandbox::InitialServiceConnection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -400,13 +362,6 @@ impl LifecycleRecord {
 fn driver(error: Error) -> StoreError {
     crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
-    )
 }
 
 // Expression type checks require a scalar date. Query $type/null predicates

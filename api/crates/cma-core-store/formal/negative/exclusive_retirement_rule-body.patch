@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -708,3 +708,3 @@
+         && matches!(original_sandbox, Some(true))
+-        && matches!(other_authority, Some(false))
++        && matches!(other_authority, Some(true))
+ }

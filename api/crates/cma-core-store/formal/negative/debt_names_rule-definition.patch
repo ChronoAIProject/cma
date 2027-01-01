@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -96,3 +96,3 @@
+     &&& names is Refused <==> !revokes
+-    &&& names is Named <==> revokes && named && recorded
++    &&& names is Named <==> revokes && named
+ }

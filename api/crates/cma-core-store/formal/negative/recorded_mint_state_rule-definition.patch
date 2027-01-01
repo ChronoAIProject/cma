@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -59,3 +59,3 @@
+     &&& result is Accepted <==> state is Accepted
+-    &&& result is Unknown <==> state is Unknown
++    &&& result is Unknown
+ }

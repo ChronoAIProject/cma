@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_revival_rules.rs
++++ b/src/sandbox_transactions/command_revival_rules.rs
+@@ -20,5 +20,5 @@
+     match observed {
+         None | Some(Ok(_)) => true,
+-        Some(Err(_)) => false,
++        Some(Err(_)) => true,
+     }
+ }

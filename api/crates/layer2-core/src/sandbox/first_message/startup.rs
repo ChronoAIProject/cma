@@ -84,7 +84,7 @@ impl FirstMessageRecord {
             })
     }
 
-    // formal: blocked — Return the attempt answer for every attempt field of this record. | cross-crate call | Sandbox Domain proves that all eight attempt fields are empty. This function returns that answer. | sandbox::agent_operation_tests::budget_recovery_tests::unattempted_first_message_budget_refusal_is_terminal_and_not_replayable
+    // formal: blocked — Return the attempt answer for every attempt field of this record. | cross-crate call | Sandbox Domain proves that all eight attempt fields are empty. This function returns that answer. | sandbox::agent_operation_tests::command_evidence_tests::budget_recovery_tests::unattempted_first_message_budget_refusal_is_terminal_and_not_replayable
     fn unattempted(&self) -> bool {
         self.startup_decision().unattempted
     }

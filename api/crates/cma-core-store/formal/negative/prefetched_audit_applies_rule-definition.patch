@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -93,5 +93,5 @@
+         stored: Option<&str>, incarnation: &str, applies: bool,
+     ) -> bool {
+-        applies == (stored is Some && stored->0@ == incarnation@)
++        applies == (stored is None || stored->0@ == incarnation@)
+     }
+ 

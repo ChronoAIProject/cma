@@ -1,0 +1,9 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -286,5 +286,5 @@
+         decreases protected.len() - index
+     ))]
+-    while index < protected.len() {
++    while index < protected.len() && index < 1 {
+         if guarded_update_touches(operator, path, destination, protected[index].as_bytes()) {
+             return true;

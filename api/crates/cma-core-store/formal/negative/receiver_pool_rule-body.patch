@@ -1,0 +1,8 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -158,5 +158,4 @@
+     };
+     !pool.cleaned
+-        && !pool.cleanup_recorded
+         && claim.runtime_generation == generation
+         && claim.uid == origin.uid

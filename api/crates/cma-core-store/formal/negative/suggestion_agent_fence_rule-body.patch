@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -265,3 +265,3 @@
+     match generation {
+-        Some(generation) => Ok((revision as i64, generation)),
++        Some(generation) => Ok((0, generation)),
+         None => Err(ParentFenceRefusal::MissingGeneration),

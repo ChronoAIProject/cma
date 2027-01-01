@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -78,5 +78,5 @@
+     ) -> bool {
+         matches == (debt.fence == Some(fence) && !debt.names_operation
+-            && !(debt.names_resource_id || debt.names_resource_kind)
++            && !debt.names_resource_id
+             && debt.id is Some && (debt.id->0@ == keys@[0]@ || debt.id->0@ == keys@[1]@
+                 || debt.id->0@ == keys@[2]@))

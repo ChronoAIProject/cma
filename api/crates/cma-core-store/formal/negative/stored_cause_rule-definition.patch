@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -165,5 +165,5 @@
+ pub open spec fn stored_cause_rule<C>(stored: Option<C>, cause: Result<C, MissingCause>) -> bool {
+     match stored {
+-        Some(recorded) => cause == Ok::<C, MissingCause>(recorded),
++        Some(recorded) => cause is Ok ==> cause == Ok::<C, MissingCause>(recorded),
+         None => cause is Err,
+     }

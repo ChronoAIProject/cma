@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -147,3 +147,2 @@
+@@ -162,3 +162,2 @@
          &&& update.post == post && update.observed == observed
 -        &&& update.post_path@ == post_key
          &&& (observed is Some) ==> update.other_outcome@ == refusal_key && update.target@ == object_key

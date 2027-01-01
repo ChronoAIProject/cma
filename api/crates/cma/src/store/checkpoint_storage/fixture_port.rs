@@ -1,6 +1,7 @@
 //! Checkpoint fixtures can stage archive bytes for MongoDB cleanup tests.
 use std::time::Duration;
 
+pub(crate) use cma_core_store::checkpoint_storage::checkpoint_object_key;
 use cma_core_store::checkpoint_storage::{
     retired_checkpoint_storage_error, CheckpointBlobStore as RetiredBlobPort,
     RetiredCheckpointStorage as RetiredBlobStore,

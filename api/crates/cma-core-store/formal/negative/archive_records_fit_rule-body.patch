@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -195,3 +195,3 @@
+     while index < compatible.len() {
+-        if !compatible[index] {
++        if !compatible[index] && index + 1 == compatible.len() {
+             return false;

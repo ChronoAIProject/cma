@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules.rs
++++ b/src/checkpoint_publication/rules.rs
+@@ -104,3 +104,3 @@
+ pub fn checkpoint_refusal_compared(duplicate: bool, conflict: bool, nonblocking: bool) -> bool {
+-    duplicate || (nonblocking && conflict)
++    duplicate || nonblocking || conflict
+ }

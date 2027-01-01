@@ -1,18 +1,16 @@
 //! Merged single-`bulk_write` execution for the normal retirement seal path,
 //! plus the unmerged slow-path fallback when migrated U4 debt advances `op_fence`.
 
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::operation_claims::{
     folded_retirement::{completed_claim_document, FoldedClaim},
     OPERATIONS as OPERATION_CLAIMS,
 };
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
-use layer2_core::SubjectId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 use mongodb::{ClientSession, Namespace};
 
-use super::retire_prefetch::PrefetchedCommandSettlement;
 use super::*;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::native_retirement_action::batch_close::{
@@ -25,17 +23,8 @@ use crate::store::native_retirement_action::bulk_batch::{
 use crate::store::outbox_debts::{ExpectedDebtGroups, RetirementNoEffectProof};
 use crate::store::sandbox_usage::{plan_lifecycle_events_for_sandbox, UsageStateWrite};
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
-
-pub(super) struct DeferredParentWrite {
-    pub owner: SubjectId,
-    pub previous_status: SandboxStatus,
-    pub admission_guard: Document,
-    pub current_fence: Option<u64>,
-    pub previous_seq: i64,
-    pub set_fields: Document,
-    pub unset_fields: Document,
-    pub retiring_sandbox: Sandbox,
-}
+use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedCommandSettlement;
+pub(super) use cma_core_store::sandbox_transactions::retirement_finish::DeferredParentWrite;
 
 pub(super) struct MergedFinishInput<'a> {
     pub deferred: DeferredParentWrite,

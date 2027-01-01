@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -44,5 +44,5 @@
+     match pair {
+         Some((sent, permitted)) => dispatch == Some(sent) && permit == Some(permitted),
+-        None => dispatch is None || permit is None,
++        None => true,
+     }
+ }

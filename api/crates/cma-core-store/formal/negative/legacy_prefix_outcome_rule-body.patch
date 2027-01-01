@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -187,3 +187,3 @@
+     } else {
+-        PrefixOutcome::Unproved
++        PrefixOutcome::Proved
+     }

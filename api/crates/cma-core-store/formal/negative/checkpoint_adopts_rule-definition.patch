@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn checkpoint_adopts_rule<G, P>(authority: &Authority<G, P>, writes: bool, adopts: bool) -> bool {
+-        adopts == (authority is Live && writes)
++        (authority is Live && writes) ==> adopts
+     }

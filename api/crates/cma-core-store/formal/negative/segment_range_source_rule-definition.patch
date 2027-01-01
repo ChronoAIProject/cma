@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn segment_range_source_rule(stored: (&str, u64), expected: (&str, u64), same: bool) -> bool {
+-    same == (stored.0@ == expected.0@ && stored.1 == expected.1)
++    same ==> (stored.0@ == expected.0@ && stored.1 == expected.1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -284,3 +284,3 @@
+             if !retained.matches_agent
+-                || (retained.assembling && !(for_terminal && retained.sealed))
++                || (retained.assembling && !(for_terminal || retained.sealed))
+             {

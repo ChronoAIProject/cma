@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn queue_open_rule(rest_ns: Option<i128>, open: bool) -> bool {
+-        open == (rest_ns matches Some(rest) ==> 0 < rest)
++        (rest_ns matches Some(rest) ==> 0 < rest) ==> open
+     }

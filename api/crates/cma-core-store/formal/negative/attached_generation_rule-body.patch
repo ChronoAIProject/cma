@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -205,5 +205,5 @@
+ pub fn attached_generation(generation: Option<u64>) -> Option<u64> {
+     match generation {
+-        Some(generation) if generation > 0 => Some(generation),
++        Some(generation) if generation >= 0 => Some(generation),
+         _ => None,
+     }

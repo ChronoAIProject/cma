@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -688,3 +688,3 @@
+ ) -> bool {
+-    start_is_running(kind, phase) && never_dispatched()
++    start_is_running(kind, phase) || never_dispatched()
+ }

@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -253,5 +253,5 @@
+ ) -> Result<TransitionOutcome, T> {
+     match retained {
+-        TransitionOutcome::Superseded => Ok(TransitionOutcome::Superseded),
++        TransitionOutcome::Superseded => written,
+         TransitionOutcome::Applied | TransitionOutcome::StaleFence => written,
+     }

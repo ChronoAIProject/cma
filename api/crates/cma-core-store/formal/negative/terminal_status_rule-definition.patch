@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -38,5 +38,5 @@
+ pub open spec fn terminal_status_rule(next: Option<&str>, in_flight: &str, status: Option<&str>) -> bool {
+     match status {
+-        Some(status) => next matches Some(named) && status@ == named@ && named@ != in_flight@,
++        Some(status) => next matches Some(named) && status@ == named@,
+         None => next matches Some(named) ==> named@ == in_flight@,
+     }

@@ -1,3 +1,6 @@
+use crate::store::agent_log_segments::transaction_scope::{
+    CreditScope, SandboxControlScope, StoreScope,
+};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use cma_core_store::sandbox_transactions::pause_source::can_admit_inactivity_pause;
@@ -312,7 +315,7 @@ impl MongoSandboxStore {
         use super::guarded_error;
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use cma_am_mongo_primitives::guarded::FenceCheck;
+        use cma_core_store::guarded::FenceCheck;
 
         if lease.op_kind != MajorOpKind::UpdateSandboxImage
             || scope

@@ -11,6 +11,9 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+use crate::agent_log_segments::transaction_scope::TransactionScope;
+use crate::sandbox_transactions::ApplyError;
+
 mod retained_page;
 mod roster;
 pub mod rules;
@@ -25,16 +28,10 @@ use rules::{
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
-const CAPACITY: u32 = {
+pub(crate) const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
     MAX_SANDBOX_LIFECYCLE_AGENTS as u32
 };
-
-#[derive(Debug)]
-pub enum RetainedReviveAgentReadError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
 
 /// Read through the caller's current transaction with its collection schema and page limits.
 pub trait RetainedAgentReadScope {
@@ -52,6 +49,29 @@ pub trait RetainedAgentReadScope {
         filter: Document,
         projection: Document,
     ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
+}
+
+impl RetainedAgentReadScope for TransactionScope<'_> {
+    // formal: no decision — Forward the original read through the same transaction.
+    async fn read_page(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        sort: Document,
+        limit: u32,
+    ) -> mongodb::error::Result<Vec<Document>> {
+        self.find_page(collection, filter, sort, limit).await
+    }
+
+    // formal: no decision — Forward the original projection through the same transaction.
+    async fn read_projected(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        projection: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        self.find_projected(collection, filter, projection).await
+    }
 }
 
 /// The extra row distinguishes a full valid roster from an oversized one.
@@ -136,8 +156,8 @@ pub async fn read_paused_agents(
     sandbox_id: &str,
     owner: &str,
     decode: impl Fn(&Document) -> Result<Agent, SandboxStoreError>,
-) -> Result<Vec<Agent>, RetainedReviveAgentReadError> {
-    use RetainedReviveAgentReadError::{Domain, Driver};
+) -> Result<Vec<Agent>, ApplyError> {
+    use ApplyError::{Domain, Driver};
 
     let (filter, sort, limit) = paused_agent_query(sandbox_id);
     let mut cursor = collection

@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan.rs
++++ b/src/home_backup/orphan.rs
+@@ -106,3 +106,3 @@
+         && known.source.home_source_id.as_str() == observed.home_source_id.as_str()
+-        && known.source.home_identity.as_str() == observed.home_identity.as_str()
++        && known.source.home_identity.as_str() == known.source.home_identity.as_str()
+         && known.storage.snapshot_name.as_str() == observed.snapshot_name.as_str()

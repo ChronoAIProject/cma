@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -56,5 +56,5 @@
+ ) -> bool {
+     match original_image {
+-        Some(original_image) if status is Paused => update_names_rule(
++        Some(original_image) if status is Paused || status is Active => update_names_rule(
+             UpdateNames { request_id: request.request_id, first_leg_id: request.first_leg_id, original_image, target_image: request.target_image },
+             immutable, admitted,

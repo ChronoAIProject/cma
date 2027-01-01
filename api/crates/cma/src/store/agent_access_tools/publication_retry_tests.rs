@@ -1224,7 +1224,7 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
         join_cleanup, kill_session, GuardedTerminal as _, KillHook, QuarantineCapacity,
         QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
     };
-    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+    use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{
         AgentPlacementTarget, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
         PROTOCOL_VERSION,

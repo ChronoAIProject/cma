@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules.rs
++++ b/src/retirement_archive/release_rules.rs
+@@ -92,3 +92,3 @@
+         CommitResolution::Committed => CommitObservation::Acknowledged,
+-        CommitResolution::Unknown(_) => CommitObservation::Ambiguous(at),
++        CommitResolution::Unknown(_) => CommitObservation::Rejected,
+         CommitResolution::Retry(_) | CommitResolution::Failed(_) => CommitObservation::Rejected,

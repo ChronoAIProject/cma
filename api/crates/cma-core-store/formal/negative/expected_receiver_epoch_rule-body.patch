@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -187,5 +187,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(expected => ensures expected_receiver_epoch_rule(owner_epoch, expected)))]
+ pub fn expected_receiver_epoch(owner_epoch: u64) -> Result<Option<i64>, EpochOutOfRange> {
+-    if owner_epoch == 0 {
++    if owner_epoch == 1 {
+         return Ok(None);
+     }

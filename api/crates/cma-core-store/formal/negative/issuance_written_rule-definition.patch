@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn issuance_written_rule(matched: u64, inserted: bool, written: bool) -> bool {
+-    written == (matched == 1 || inserted)
++    written == (matched == 1)
+ }

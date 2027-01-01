@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -126,3 +126,3 @@
+     match format {
+-        PointFormat::Legacy => adoption.is_some(),
++        PointFormat::Legacy => true,
+         PointFormat::Segmented => adoption.is_none(),

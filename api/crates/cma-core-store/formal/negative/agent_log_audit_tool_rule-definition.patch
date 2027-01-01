@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -146,3 +146,3 @@
+     match record {
+-        ToolRecord::Foreign => choice is Refused,
++        ToolRecord::Foreign => !(choice is Stored),
+         ToolRecord::Absent => if called { choice is Absent } else { choice is Uncalled },

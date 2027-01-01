@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt_spec.rs
++++ b/src/credit_interrupt_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    allowed <==> (control_any || (caller.0@ == owner.0@ && use_own))
++    allowed ==> (control_any || (caller.0@ == owner.0@ && use_own))
+ }

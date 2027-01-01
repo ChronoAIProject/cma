@@ -1,0 +1,10 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -22,6 +22,5 @@
+ ) -> bool {
+     let executing = facts.kind is ReviveSandbox && facts.phase is Executing
+-        && facts.status is Reviving
+-        && facts.operation_sandbox@ == facts.sandbox@;
++        && facts.status is Reviving;
+     let current = facts.generation == facts.newest_generation
+         && facts.owner_epoch != 0 && facts.generation != 0;

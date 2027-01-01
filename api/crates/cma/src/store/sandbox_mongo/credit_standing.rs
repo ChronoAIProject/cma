@@ -1,6 +1,7 @@
 //! Page the current owners of active Sandboxes for standing refresh.
 
 use super::MongoSandboxStore;
+use cma_access::credit_interrupt::credit_preflight_allowed;
 use cma_core_store::credit_standing::{
     CreditAdmission, CreditPreflight, CreditStart, CreditStopAction, CreditStopTarget,
 };
@@ -21,6 +22,7 @@ const PAGE_LIMIT: i64 = 100;
 mod tests;
 
 impl MongoSandboxStore {
+    // formal: core — Read the Agent and use the exact caller, owner and grants to admit a payer lookup. | cma_access::credit_interrupt::credit_preflight_allowed
     pub(in crate::store) async fn credit_preflight_for_agent(
         &self,
         id: &AgentId,
@@ -33,10 +35,12 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let agent = crate::store::agents::read_agent(&row).map_err(Error::custom)?;
-        if !caller.authorization.allows(Capability::ControlAnySandbox)
-            && (caller.subject != agent.owner
-                || !caller.authorization.allows(Capability::UseOwnSandboxes))
-        {
+        if !credit_preflight_allowed(
+            &caller.subject,
+            &agent.owner,
+            caller.authorization.allows(Capability::ControlAnySandbox),
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+        ) {
             return Ok(None);
         }
         self.credit_preflight_for_sandbox(&agent.sandbox_id).await

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules.rs
++++ b/src/agent_title_state/effect/purge_rules.rs
+@@ -52,3 +52,3 @@
+ pub fn title_purge_deadline(expires: u64) -> Option<i64> {
+-    title_claim_millis(expires as u128)
++    title_claim_millis(expires as u128 + 1)
+ }

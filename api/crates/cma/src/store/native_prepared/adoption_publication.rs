@@ -2,7 +2,6 @@
 use super::unavailable;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateReceipt};
-use crate::store::sandbox_admission::atomic_create::create_publication_at;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -35,7 +34,7 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let committed_at = create_publication_at(self, ctx, at).await?;
+        let committed_at = self.core().create_publication_at(ctx, at).await?;
         let at = committed_at.as_str();
         let workspace = receipt.ready_workspace(at)?;
         let pinned = pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, at)?;
@@ -67,7 +66,7 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let committed_at = create_publication_at(self, ctx, at).await?;
+        let committed_at = self.core().create_publication_at(ctx, at).await?;
         self.commit_create_success(
             ctx,
             custody,

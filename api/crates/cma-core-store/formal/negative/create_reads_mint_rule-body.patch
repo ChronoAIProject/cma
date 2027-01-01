@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules.rs
++++ b/src/credential_issuance/issued_rules.rs
+@@ -133,3 +133,3 @@
+ pub fn create_reads_mint(operation: IssuingOperation, generation: u64, managed: bool) -> bool {
+-    managed && operation_issues(operation, generation)
++    operation_issues(operation, generation)
+ }

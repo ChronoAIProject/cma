@@ -63,3 +63,24 @@ pub fn receipt_progress(prior: ReceiptState, row: ReceiptRow) -> ReceiptState {
 pub fn receipt_agent_query(agent: &str) -> (&'static str, &str) {
     ("_id", agent)
 }
+
+// Rule — A segmented log proves its own publication. Every other log needs the exact published Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receipt_agent_holds_rule(segmented, same, holds)))]
+pub fn receipt_agent_holds(segmented: bool, same: bool) -> bool {
+    segmented || same
+}
+
+// Rule — A publication that dispatched a command needs the stored command with this dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receipt_command_holds_rule(stored, holds)))]
+pub fn receipt_command_holds(stored: Option<bool>) -> bool {
+    match stored {
+        Some(same) => same,
+        None => false,
+    }
+}
+
+// Rule — The record of a segmented publication must name this Agent and these rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures receipt_record_holds_rule(same_agent, same_rows, holds)))]
+pub fn receipt_record_holds(same_agent: bool, same_rows: bool) -> bool {
+    same_agent && same_rows
+}

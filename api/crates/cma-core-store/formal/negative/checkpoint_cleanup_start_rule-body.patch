@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -31,3 +31,3 @@
+ ) -> Option<CheckpointCleanupClaim<'_>> {
+-    if checkpoint_archive_held(pending) || state == CHECKPOINT_ARCHIVE_PUBLISHED {
++    if checkpoint_archive_held(pending) {
+         return None;

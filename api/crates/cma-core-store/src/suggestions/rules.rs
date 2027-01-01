@@ -1,3 +1,4 @@
+use cma_kit_mongo::transactions::CommitResolution;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -148,4 +149,127 @@ pub fn suggestion_parent_fence<'a, D>(
         increment_field: "suggestion_completion_fence",
         increment: 1,
     })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Claimable<'a> {
+    pub strategy: &'a str,
+    pub waiting: &'static str,
+    pub held: &'static str,
+    pub ended_by: i64,
+}
+
+// Rule — A worker looks for waiting suggestions of this strategy, and for held ones whose deadline has passed.
+#[cfg_attr(verus_keep_ghost, verus_spec(due => ensures claimable_rule(strategy, now_ms, due)))]
+pub fn claimable(strategy: &str, now_ms: u64) -> Claimable<'_> {
+    Claimable {
+        strategy,
+        waiting: "pending",
+        held: "running",
+        ended_by: suggestion_signed(now_ms),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimOwners {
+    Everyone,
+    Nobody,
+    Listed,
+}
+
+// Rule — No selection admits every owner, and an empty selection admits none.
+#[cfg_attr(verus_keep_ghost, verus_spec(owners => ensures claim_owners_rule(selection, owners)))]
+pub fn claim_owners(selection: Option<usize>) -> ClaimOwners {
+    match selection {
+        None => ClaimOwners::Everyone,
+        Some(0) => ClaimOwners::Nobody,
+        Some(_) => ClaimOwners::Listed,
+    }
+}
+
+// Rule — A repeated claim stays with the suggestion that it selected first.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures claim_selection_rule(selected, found, row)))]
+pub fn claim_selection<T>(selected: Option<T>, found: T) -> T {
+    match selected {
+        Some(first) => first,
+        None => found,
+    }
+}
+
+/// How one transaction over a suggestion ended.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SuggestionEnd<T, D, E> {
+    /// There was nothing to write. The error says that the transaction could not be ended.
+    Kept { unaborted: Option<E> },
+    /// The stored rows refuse the write.
+    Refused(D),
+    /// A command failed. A transient failure has ended its transaction without a write.
+    Driver { transient: bool, error: E },
+    /// The commit was sent, with what it stores.
+    Sent(T, CommitResolution<E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SuggestionNext<T, D, E> {
+    /// What is stored now, or nothing.
+    Answer(Option<T>),
+    Refuse(D),
+    Unavailable(E),
+    Again,
+}
+
+// Rule — Only an acknowledged commit is an answer. A transaction is repeated only after it is known to have written nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures suggestion_next_rule(end, next)))]
+pub fn suggestion_next<T, D, E>(end: SuggestionEnd<T, D, E>) -> SuggestionNext<T, D, E> {
+    match end {
+        SuggestionEnd::Kept { unaborted: None } => SuggestionNext::Answer(None),
+        SuggestionEnd::Kept {
+            unaborted: Some(error),
+        } => SuggestionNext::Unavailable(error),
+        SuggestionEnd::Refused(refusal) => SuggestionNext::Refuse(refusal),
+        SuggestionEnd::Driver { transient, error } => {
+            if transient {
+                SuggestionNext::Again
+            } else {
+                SuggestionNext::Unavailable(error)
+            }
+        }
+        SuggestionEnd::Sent(stored, resolution) => match resolution {
+            CommitResolution::Committed => SuggestionNext::Answer(Some(stored)),
+            CommitResolution::Retry(_) => SuggestionNext::Again,
+            CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
+                SuggestionNext::Unavailable(error)
+            }
+        },
+    }
+}
+
+// Rule — A result belongs only to the exact claim that still runs.
+#[cfg_attr(verus_keep_ghost, verus_spec(claimed => ensures suggestion_still_claimed_rule(running, same, claimed)))]
+pub fn suggestion_still_claimed(running: bool, same: bool) -> bool {
+    running && same
+}
+
+// Rule — Fence the Agent at its read revision and generation. Without a generation nothing is written.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures suggestion_agent_fence_rule(revision, generation, fence)))]
+pub fn suggestion_agent_fence(
+    revision: u64,
+    generation: Option<u64>,
+) -> Result<(i64, u64), ParentFenceRefusal> {
+    if revision > i64::MAX as u64 {
+        return Err(ParentFenceRefusal::InvalidRevision);
+    }
+    match generation {
+        Some(generation) => Ok((revision as i64, generation)),
+        None => Err(ParentFenceRefusal::MissingGeneration),
+    }
+}
+
+// Rule — Only a ready result with its replies is published under the fence of its Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_has_result_rule(ready, set, result)))]
+pub fn suggestion_has_result(ready: bool, set: bool) -> bool {
+    ready && set
 }

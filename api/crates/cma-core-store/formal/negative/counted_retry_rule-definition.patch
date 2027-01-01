@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -27,3 +27,3 @@
+     pub open spec fn counted_retry_rule(at: FailedAt, again: bool, counted: Option<CountedRetry>) -> bool {
+-        counted == if !again {
++        again ==> counted == if !again {
+             None::<CountedRetry>

@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -14,3 +14,3 @@
+     match rest_ns {
+-        Some(rest) => rest > 0,
++        Some(rest) => rest >= 0,
+         None => true,

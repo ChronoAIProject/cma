@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "source_commit::document_quota_source_commits_preserve_predecessor_rows_and_title_only_edits"
+}

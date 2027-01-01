@@ -38,7 +38,7 @@ pub use layer3_adapter::owner_protocol::OwnershipFailure;
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
 pub const MEMBER_LEASE_MS: u64 = DEFAULT_LEASE_MS;
 pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
-pub const STORE_DEADLINE_MS: u64 = 2_000;
+pub use cma_operation_runner::agent_ownership::STORE_DEADLINE_MS;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

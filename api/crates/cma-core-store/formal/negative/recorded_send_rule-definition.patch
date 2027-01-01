@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -72,5 +72,5 @@
+ 
+ pub open spec fn recorded_send_rule(observed: Option<ColdAllocation>, recorded: bool) -> bool {
+-    recorded <==> observed == Some(ColdAllocation::Recorded)
++    recorded ==> observed == Some(ColdAllocation::Recorded)
+ }
+ 

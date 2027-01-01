@@ -1,8 +1,5 @@
 use cma_core_store::agent_log_segments::{
-    active_proof::{
-        rules::signed_agent_revision,
-        ActiveProof,
-    },
+    active_proof::{rules::signed_agent_revision, ActiveProof},
     Head, MIGRATION, READER,
 };
 use layer2_core::sandbox::store::SandboxStoreError;

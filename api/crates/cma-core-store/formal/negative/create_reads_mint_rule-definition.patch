@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -43,3 +43,3 @@
+     &&& reads ==> managed
+-    &&& managed ==> super::admission_rules::operation_issues_rule(operation, generation, reads)
++    &&& reads ==> super::admission_rules::operation_issues_rule(operation, generation, reads)
+ }

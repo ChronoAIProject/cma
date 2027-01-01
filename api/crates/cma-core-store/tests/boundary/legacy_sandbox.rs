@@ -46,7 +46,10 @@ fn ordinary_lookup_requires_a_present_successful_read() {
     use cma_core_store::legacy_sandbox::rules::ordinary_observed_row;
 
     let row = doc! {"_id": "sbx_requested", "channel_renewal": null};
-    assert_eq!(ordinary_observed_row(Ok::<_, u8>(Some(row.clone()))), Some(row));
+    assert_eq!(
+        ordinary_observed_row(Ok::<_, u8>(Some(row.clone()))),
+        Some(row)
+    );
     assert_eq!(ordinary_observed_row(Ok::<Option<u64>, u8>(None)), None);
     assert_eq!(ordinary_observed_row(Err::<Option<u64>, u8>(7)), None);
 }

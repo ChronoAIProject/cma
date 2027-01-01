@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -130,3 +130,3 @@
+ ) -> bool {
+-    revive_dispatch_authorized(facts) && crate::rules::retained_text(stored_image, image).is_ok()
++    revive_dispatch_authorized(facts) || crate::rules::retained_text(stored_image, image).is_ok()
+ }

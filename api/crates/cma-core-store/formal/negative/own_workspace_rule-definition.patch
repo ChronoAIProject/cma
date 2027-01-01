@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -226,5 +226,5 @@
+         own_profile.ensures((), own) && !own_profile.ensures((), !own)
+     } else {
+-        !own
++        true
+     }
+ }

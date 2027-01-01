@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -245,3 +245,3 @@
+     row_is_stored(worktree.0, worktree.1, same_worktree)
+-        && row_is_stored(agent.0, agent.1, same_agent)
++        || row_is_stored(agent.0, agent.1, same_agent)
+ }

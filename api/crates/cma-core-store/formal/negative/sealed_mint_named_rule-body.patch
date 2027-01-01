@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/issued_rules.rs
++++ b/src/credential_issuance/issued_rules.rs
+@@ -127,3 +127,2 @@
+         && credential.same_source
+-        && credential.key_valid
+ }

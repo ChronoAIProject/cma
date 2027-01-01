@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::store::IMAGE_UPDATE_READS;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
@@ -312,7 +313,8 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
         .admit_image_update_followup_fixture(&active, &revive)
         .await;
     let (rotating, update_target) = store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &update)
         .await
         .unwrap()
         .unwrap();

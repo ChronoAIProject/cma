@@ -303,9 +303,7 @@ async fn exhausted_fence_and_unknown_schema_fail_without_mutation() {
         .insert_one(doc! {"_id":"future","document_schema_version":99})
         .await
         .unwrap();
-    let reopened = MongoHomeBackupStore::open(&fixture.client, &fixture.database)
-        .await
-        .unwrap();
+    let reopened = open(&fixture.client, &fixture.database).await.unwrap();
     assert!(matches!(
         reopened.get_backup("future").await,
         Err(HomeBackupError::Invalid(_))

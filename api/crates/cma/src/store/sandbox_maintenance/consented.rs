@@ -1,5 +1,7 @@
 //! Admit owner-approved quiescence and its workflow receipt in one transaction.
 use crate::store::sandbox_credit_admission_rules::access_revival_needs_credit;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 #[cfg(test)]
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
@@ -16,7 +18,6 @@ use mongodb::ClientSession;
 use super::super::agent_access_requests::{
     self as access, AgentAccessDecision, AgentAccessLease, AgentAccessPhase, AgentAccessRecord,
 };
-use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_events::{event_id, read_event, validate_in_transaction};
 use super::super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, unsigned, wait_for_reconciliation,
@@ -294,7 +295,9 @@ async fn apply(
             unsigned(value, "consented pause event sequence")
                 .map_err(|_| AgentAccessError::Unavailable)
         })?;
-    let agents = load_sandbox_agents(store, &current.id, session)
+    let agents = store
+        .core()
+        .load_sandbox_agents(&current.id, session, Read::find, read_agent)
         .await
         .map_err(ApplyError::from)?;
     let requested_at = layer2_core::now_rfc3339();

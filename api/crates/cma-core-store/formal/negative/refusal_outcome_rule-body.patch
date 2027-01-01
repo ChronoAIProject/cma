@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -76,3 +76,3 @@
+         RecordRefusal::Unavailable => names.unavailable,
+-        RecordRefusal::StaleGeneration => names.owner_changed,
++        RecordRefusal::StaleGeneration => names.target_changed,
+         RecordRefusal::TargetChanged => names.target_changed,

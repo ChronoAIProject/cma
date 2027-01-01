@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules_spec.rs
++++ b/src/checkpoint_objects/cleanup/rules_spec.rs
+@@ -17,3 +17,3 @@
+     match tally.first_failure {
+-        Some(failure) => answer == Err::<usize, E>(failure),
++        Some(_) => answer is Err,
+         None => answer == Ok::<usize, E>(tally.completed),

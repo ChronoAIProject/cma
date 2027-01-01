@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -45,3 +45,2 @@
+     &&& (compare == CensusCompare::Refuse <==> !current)
+-    &&& (compare == CensusCompare::Reduce <==> current && !same)
+ }

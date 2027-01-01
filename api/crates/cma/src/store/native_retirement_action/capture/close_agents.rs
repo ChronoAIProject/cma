@@ -1,11 +1,12 @@
 use super::super::batch_close::{DeferredAgentsBatch, DeferredLegacyAgent, OwnedAgentSettlement};
 use super::super::bulk_batch::RetirementWriteBatch;
 use super::MongoSandboxStore;
+use crate::store::agent_log_segments::transaction_scope::RetiredAgentScope;
 use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
+use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use cma_core_store::sandbox_storage::retirement_prefetch::{
     SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
 };
-use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};
@@ -28,7 +29,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     use crate::store::agent_log_integrity::TransactionLogError;
     use crate::store::agent_log_segments::{
         conversation::{plan_retirement, RetirementPublication},
-        read_format,
+        read_format, writer_commit,
     };
     use crate::store::agents::read_agent;
 
@@ -71,13 +72,13 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                         lease: lease.clone(),
                     };
                     let (fence, event_cursor) = plan_retirement(
-                        store,
+                        store.logs(),
                         scope,
                         retirement,
                         &row,
                         prefetched_for_agent,
                         true,
-                        &mut segmented_writes,
+                        writer_commit::queued(&mut segmented_writes),
                     )
                     .await
                     .map_err(|error| match error {
@@ -152,17 +153,20 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                     logs: &logs,
                     lease: lease.clone(),
                 };
-                let (fence, event_cursor) =
-                    plan_retirement(store, scope, retirement, &row, None, true, &mut page_batch)
-                        .await
-                        .map_err(|error| match error {
-                            TransactionLogError::Driver(error) => {
-                                RetirementApplyError::Driver(error)
-                            }
-                            TransactionLogError::Domain(error) => {
-                                RetirementApplyError::Domain(error)
-                            }
-                        })?;
+                let (fence, event_cursor) = plan_retirement(
+                    store.logs(),
+                    scope,
+                    retirement,
+                    &row,
+                    None,
+                    true,
+                    writer_commit::queued(&mut page_batch),
+                )
+                .await
+                .map_err(|error| match error {
+                    TransactionLogError::Driver(error) => RetirementApplyError::Driver(error),
+                    TransactionLogError::Domain(error) => RetirementApplyError::Domain(error),
+                })?;
                 page_settlements.push(OwnedAgentSettlement {
                     previous_agent: current,
                     op_id: origin.op_id.clone(),

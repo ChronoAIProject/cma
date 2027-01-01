@@ -5,9 +5,7 @@ use crate::store::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{
-    side_write_with_generation, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{side_write_with_generation, GuardedWriteError, TransitionOutcome};
 use cma_usage::checkpoint_sweep::{
     checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
     skip_periodic_checkpoint, CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan,

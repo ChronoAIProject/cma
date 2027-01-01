@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -40,3 +40,3 @@
+     let events = ended.saturating_sub(started);
+-    if !allowed || started == 0 || events >= limit {
++    if !allowed || started == 0 || events > limit {
+         return None;

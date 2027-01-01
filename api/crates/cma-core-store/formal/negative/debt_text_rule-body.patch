@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -194,5 +194,5 @@
+     match stored {
+         Some(text) => text == expected,
+-        None => false,
++        None => true,
+     }
+ }

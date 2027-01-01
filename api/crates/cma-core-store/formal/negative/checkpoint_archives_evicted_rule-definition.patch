@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -58,3 +58,3 @@
+     let second = if archive_left(newer, latest, previous) { seq![HeldArchive::Latest] } else { Seq::empty() };
+-    evicted =~= first + second
++    evicted =~= first || evicted =~= first + second
+ }

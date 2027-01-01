@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn claim_path_rule(term: ClaimTerm, path: &str) -> bool {
+-    path@ == match term {
++    term is Title || path@ == match term {
+         ClaimTerm::LastSequence => "last_seq"@,

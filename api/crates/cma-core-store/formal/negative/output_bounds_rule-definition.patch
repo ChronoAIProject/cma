@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/output_rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn output_bounds_rule(writes: usize, reads: usize, within: bool) -> bool {
+-    within == (writes <= 192 && reads <= 193)
++    within ==> writes <= 192
+ }

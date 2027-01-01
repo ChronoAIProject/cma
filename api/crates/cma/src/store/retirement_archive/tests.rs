@@ -432,14 +432,18 @@ async fn checkpoint_tombstone_retry_is_held_and_wrong_epoch_cannot_replace_origi
         "cma/checkpoints/{}/fixture.cma",
         digest(request.sandbox_id.as_bytes())
     );
-    assert!(holds_checkpoint_key(&store.database, &prefix)
+    let database = store.database.name();
+    let checkpoints = crate::store::MongoCheckpointObjectStore::handles(
+        &store.client,
+        database,
+        crate::store::checkpoint_storage::test_storage(database),
+    );
+    let cleanup = checkpoints.cleanup();
+    assert!(cleanup.archive_holds(&prefix).await.unwrap());
+    assert!(!cleanup
+        .archive_holds("cma/checkpoints/unrelated/fixture.cma")
         .await
         .unwrap());
-    assert!(
-        !holds_checkpoint_key(&store.database, "cma/checkpoints/unrelated/fixture.cma")
-            .await
-            .unwrap()
-    );
     let mut replacement = request.clone();
     replacement.epoch += 1;
     assert!(store

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -243,5 +243,5 @@
+         } => home_request_is_own(requested_sandbox, sandbox),
+     };
+-    held && home_answer_matches(answer, sent, same_request, same_scope)
++    !held || home_answer_matches(answer, sent, same_request, same_scope)
+ }
+ 

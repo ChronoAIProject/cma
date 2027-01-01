@@ -1,5 +1,6 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
 use cma_sandbox_domain::home_recovery::retained_runtime;
+use cma_sandbox_domain::runtime_image::{admitted_update_target, UpdateRequest};
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -103,7 +104,7 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: core — Select the current binding before the suspended one. | cma_sandbox_domain::home_recovery::retained_runtime
+    // formal: blocked — Select the current binding before the suspended one. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::home_recovery::retained_runtime. | sandbox::stored_selection_tests::the_current_runtime_comes_before_the_suspended_one
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
         retained_runtime(
             self.runtime.as_ref(),
@@ -179,13 +180,18 @@ impl Sandbox {
 
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
+    // formal: blocked — Pass the status, the stored operation and the four fields of the request. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::runtime_image::admitted_update_target. | sandbox::stored_selection_tests::only_an_open_update_in_progress_names_its_target
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
-            return None;
-        }
-        self.open_runtime_update_request()
-            .filter(|request| request.started_at.is_some())
-            .map(|request| request.target_version.as_str())
+        admitted_update_target(
+            self.status,
+            self.operation_lease().map(|lease| lease.op_kind),
+            self.runtime_update_request().map(|request| UpdateRequest {
+                target: &request.target_version,
+                started_at: request.started_at.as_deref(),
+                completed_at: request.completed_at.as_deref(),
+                failed_at: request.failed_at.as_deref(),
+            }),
+        )
     }
 
     /// Queueing does not stop a turn or alter runtime authority.

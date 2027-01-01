@@ -1,11 +1,13 @@
 use crate::auth::{persistence::SecretValue, AuthState};
+pub(crate) use cma_core_store::credential_custody::CredentialRevocation;
+pub(crate) use cma_core_store::credential_issuance::CredentialCustodyError;
 use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
 use std::time::SystemTime;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct CredentialMaterial {
     pub source: layer2_core::sandbox::SandboxCredentialSource,
     pub sandbox_id: SandboxId,
@@ -13,6 +15,14 @@ pub(crate) struct CredentialMaterial {
     pub authority: SandboxCredentialAuthority,
     pub value: SecretValue,
     pub github_route: Option<layer3_adapter::GithubCredentialRoute>,
+}
+
+/// A fixed word. The key name of a binding holds the digest of its secret, so no field is shown.
+impl std::fmt::Debug for CredentialMaterial {
+    // formal: no decision — Print one fixed word.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CredentialMaterial(<redacted>)")
+    }
 }
 
 impl CredentialMaterial {
@@ -51,45 +61,20 @@ impl CredentialMaterial {
     }
 
     pub(crate) fn matches_source(&self) -> bool {
-        use layer2_core::sandbox::SandboxCredentialSource;
-        use sha2::{Digest, Sha256};
-        self.source.accepts(&self.authority)
-            && self
-                .github_route
-                .as_ref()
-                .is_none_or(|route| self.source.is_managed() && route.is_valid())
-            && match &self.source {
-                SandboxCredentialSource::Managed
-                | SandboxCredentialSource::ManagedConnection { .. } => true,
-                SandboxCredentialSource::Binding { .. } => {
-                    format!(
-                        "provided-{:x}",
-                        Sha256::digest(self.value.expose().as_bytes())
-                    ) == self.authority.provider_key_id
-                }
-                SandboxCredentialSource::Provided { key_sha256 } => {
-                    &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())) == key_sha256
-                }
-            }
+        let route = self.github_route.as_ref();
+        cma_core_store::credential_custody::matches_source(
+            &self.source,
+            &self.authority,
+            route,
+            || Self::digest(&self.value),
+        )
     }
-}
 
-/// Non-secret outbox entry for a provider key which lost a custody race.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CredentialRevocation {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub provider_key_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CredentialCustodyError {
-    #[error("credential generation already exists")]
-    Duplicate,
-    #[error("credential custody unavailable: {0}")]
-    Unavailable(String),
-    #[error("stored credential custody is not usable: {0}")]
-    Corrupt(String),
+    /// The SHA-256 digest that a supplied credential records of its secret.
+    pub(crate) fn digest(secret: &SecretValue) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(secret.expose().as_bytes()))
+    }
 }
 
 #[async_trait::async_trait]

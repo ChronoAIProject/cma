@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -177,5 +177,5 @@
+ 
+ pub open spec fn kept_home_rule<R>(home: Option<KeptHome<'_, R>>, held: bool) -> bool {
+-    held <==> home is Some && !home->0.released && home->0.receipt is Some
++    held <==> home is Some && home->0.receipt is Some
+         && home->0.claim_uid is Some && home->0.claim_uid->0@.len() > 0
+         && home->0.claim_version is Some && home->0.claim_version->0@.len() > 0

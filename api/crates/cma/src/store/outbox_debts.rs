@@ -1,6 +1,7 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
-use cma_am_mongo_primitives::guarded::{
+pub(crate) use cma_core_store::create_rollback::create_terminal::OwnerSlotReleaseOrigin;
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_service_migrations::{
@@ -107,14 +108,6 @@ pub(crate) struct ExpectedDebtGroups {
     pub credential: ExpectedDebtGroup,
     pub channel: ExpectedDebtGroup,
     pub home: ExpectedDebtGroup,
-}
-
-/// Written with the first slot release and retained across later operations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OwnerSlotReleaseOrigin {
-    pub op_id: Option<String>,
-    pub op_fence: u64,
 }
 
 /// The Sandbox retirement seal transaction stores this proof after inventory
@@ -311,6 +304,17 @@ pub(crate) enum WriterError {
     Mongo(#[from] mongodb::error::Error),
 }
 
+impl From<cma_core_store::retired_credentials::RetiredCredentialError> for WriterError {
+    fn from(error: cma_core_store::retired_credentials::RetiredCredentialError) -> Self {
+        use cma_core_store::retired_credentials::RetiredCredentialError::*;
+        match error {
+            Custody => Self::Invalid("retired credential custody authority"),
+            Superseded => Self::Superseded,
+            Mongo(error) => Self::Mongo(error),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct OutboxDebtStore {
     pub(super) writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
@@ -473,8 +477,7 @@ use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
 pub(crate) use pool_claim_guard::{
-    PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
-    POOL_CLAIM_ADOPTED_EVIDENCE,
+    pre_upgrade_cleanup, PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
 pub(super) use stored_identity::verify_stored_identity;

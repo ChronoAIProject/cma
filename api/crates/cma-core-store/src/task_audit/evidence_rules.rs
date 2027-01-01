@@ -123,6 +123,18 @@ pub fn audit_verified_status(durable: AuditStatus, observed: Option<AuditStatus>
     }
 }
 
+// Rule — A driver failure and an unavailable store keep their answer. Every other stored error is invalid evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(error => ensures audit_evidence_failure_rule(driver, unavailable, error)))]
+pub fn audit_evidence_failure(driver: bool, unavailable: bool) -> AuditReadError {
+    if driver {
+        AuditReadError::Driver
+    } else if unavailable {
+        AuditReadError::Unavailable
+    } else {
+        AuditReadError::Invalid
+    }
+}
+
 // Rule — Classify the actual read error; a driver failure aborts the snapshot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_read_failure_rule(error, result)))]
 pub fn audit_read_failure(error: AuditReadError) -> Result<&'static str, &'static str> {

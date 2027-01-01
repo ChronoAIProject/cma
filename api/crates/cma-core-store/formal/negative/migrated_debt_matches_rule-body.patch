@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -201,5 +201,4 @@
+         && !debt.names_operation
+         && !debt.names_resource_id
+-        && !debt.names_resource_kind
+ }
+ 

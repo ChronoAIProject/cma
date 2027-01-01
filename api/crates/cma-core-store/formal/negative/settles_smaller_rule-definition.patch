@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -49,3 +49,3 @@
+     pub open spec fn settles_smaller_rule(end: SettlementEnd, smaller: bool) -> bool {
+-        smaller == (end is Full)
++        end is Stored ==> !smaller
+     }

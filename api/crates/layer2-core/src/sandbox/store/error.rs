@@ -85,6 +85,18 @@ pub enum SandboxStoreError {
     Corrupt(String),
 }
 
+impl cma_operation_runner::agent_ownership::member_admission::MemberWriteError
+    for SandboxStoreError
+{
+    fn conflict() -> Self {
+        Self::Conflict
+    }
+
+    fn unavailable(reason: String) -> Self {
+        Self::Unavailable(reason)
+    }
+}
+
 impl cma_operation_runner::fenced_timeout::TimeoutError for SandboxStoreError {
     fn retained_runtime_unverified() -> Self {
         Self::RetainedRuntimeUnverified

@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn mutation_retained_rule(lineage: bool, history: bool, values: RetainedValues, result: bool) -> bool {
+-    result == {
++    values.work is Other || result == {
+         &&& lineage && history

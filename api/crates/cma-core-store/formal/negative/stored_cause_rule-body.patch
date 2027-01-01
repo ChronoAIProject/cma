@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -321,5 +321,5 @@
+ pub fn stored_cause<C>(stored: Option<C>) -> Result<C, MissingCause> {
+     match stored {
+-        Some(cause) => Ok(cause),
++        Some(_) => Err(MissingCause),
+         None => Err(MissingCause),
+     }

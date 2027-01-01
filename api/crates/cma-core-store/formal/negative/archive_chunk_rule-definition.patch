@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn archive_chunk_rule(held: usize, next: usize, full: bool) -> bool {
+-    full == (held > 0 && held + next > 4_194_304)
++    full ==> held + next > 4_194_304
+ }

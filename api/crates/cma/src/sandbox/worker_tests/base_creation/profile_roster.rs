@@ -125,12 +125,9 @@ async fn create_publishes_the_pinned_roster_before_the_first_eligible_pause() {
         Arc::new(AutomaticPauseOff(fixture.policy())),
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
     );
-    let operations = crate::store::operation::MongoOperationStore::open_for_test(
-        database.client(),
-        database.name(),
-    )
-    .await
-    .unwrap();
+    let operations = crate::store::open_operation_ledger(database.client(), database.name())
+        .await
+        .unwrap();
     let app = hierarchy_router(HierarchyState::new(
         service,
         WorkspaceService::new(fixture.store.clone(), profiles),

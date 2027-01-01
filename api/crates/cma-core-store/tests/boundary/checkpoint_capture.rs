@@ -5,7 +5,10 @@ use sha2::{Digest, Sha256};
 #[test]
 fn historical_capture_requires_exact_authority() {
     let operation = "sandbox-lifecycle-v1:sandbox:3";
-    let capture_id = format!("{:x}", Sha256::digest(b"sandbox-lifecycle-v1:sandbox:3:writer-hold:2"));
+    let capture_id = format!(
+        "{:x}",
+        Sha256::digest(b"sandbox-lifecycle-v1:sandbox:3:writer-hold:2")
+    );
     let authority = doc! {
         "operation_id": operation, "generation": 3_i32, "requested_at": "retained time",
         "writer_resume_token": &capture_id, "writer_resume_generation": 2_i64,

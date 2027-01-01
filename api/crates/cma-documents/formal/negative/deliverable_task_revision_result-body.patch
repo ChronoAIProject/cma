@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt.rs
++++ b/src/deliverable_receipt.rs
+@@ -47,3 +47,3 @@
+ pub fn deliverable_task_revision(revision: u64) -> Option<u64> {
+-    revision.checked_add(1)
++    revision.checked_add(0)
+ }

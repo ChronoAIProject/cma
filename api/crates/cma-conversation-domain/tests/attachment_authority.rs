@@ -3,23 +3,18 @@ use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link
 #[path = "boundary/feedback.rs"]
 mod feedback;
 
-#[path = "boundary/message_checkpoint.rs"]
-mod message_checkpoint;
-
-#[path = "boundary/checkpoint_output.rs"]
-mod checkpoint_output;
-
-#[path = "boundary/capture_window.rs"]
-mod capture_window;
-
-#[path = "boundary/conversation_capture.rs"]
-mod conversation_capture;
-
-#[path = "boundary/reopen_guard.rs"]
-mod reopen_guard;
-
 #[path = "boundary/agent_output_index.rs"]
 mod agent_output_index;
+#[path = "boundary/capture_window.rs"]
+mod capture_window;
+#[path = "boundary/checkpoint_output.rs"]
+mod checkpoint_output;
+#[path = "boundary/conversation_capture.rs"]
+mod conversation_capture;
+#[path = "boundary/message_checkpoint.rs"]
+mod message_checkpoint;
+#[path = "boundary/reopen_guard.rs"]
+mod reopen_guard;
 
 #[path = "boundary/capture_advance.rs"]
 mod capture_advance;
@@ -128,3 +123,22 @@ fn owner_or_accepted_write_link() {
     assert!(!allows_attachment_upload(false, &[good], &[]));
 }
 
+#[test]
+fn deliverable_status_keeps_every_wire_label() {
+    use cma_conversation_domain::DeliverableStatus::*;
+
+    for (status, encoded, index) in [
+        (Ready, r#""ready""#, 0),
+        (Unchecked, r#""unchecked""#, 1),
+        (Changed, r#""changed""#, 2),
+        (VersionChanged, r#""version_changed""#, 3),
+        (Missing, r#""missing""#, 4),
+        (Denied, r#""denied""#, 5),
+        (NotReady, r#""not_ready""#, 6),
+        (TooLarge, r#""too_large""#, 7),
+        (Unavailable, r#""unavailable""#, 8),
+    ] {
+        assert_eq!(serde_json::to_string(&status).unwrap(), encoded);
+        assert_eq!(cma_conversation_domain::deliverable_status_wire(status), (index, encoded.trim_matches('"')));
+    }
+}

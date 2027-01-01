@@ -45,21 +45,23 @@ pub(crate) async fn verify(
             config.creation_outcomes.is_some(),
         )
         .await?
-        || !serving_schema::inspect(
-            db,
-            &serving,
-            serving_schema::Requirements {
-                allocation_buckets: config.usage_metrics.views.allocation_rollups_enabled,
-                shared_observation: config.features.agent_shared_observation,
-                runtime_release,
-                cold_pool_retirement,
-                warm_pool_v2: config.runtime.warm_pool_v2_enabled(),
-                account_deletion: config.account_deletion_enabled,
-                notifications: config.features.notifications_enabled
-                    || config.features.automatic_notifications,
-            },
-        )
-        .await?
+    {
+        return Err("Agent Manager startup schema is incomplete");
+    }
+    if !serving_schema::inspect(
+        db,
+        &serving,
+        serving_schema::Requirements {
+            allocation_buckets: config.usage_metrics.views.allocation_rollups_enabled,
+            shared_observation: config.features.agent_shared_observation,
+            runtime_release,
+            cold_pool_retirement,
+            warm_pool_v2: config.runtime.warm_pool_v2_enabled(),
+            account_deletion: config.account_deletion_enabled,
+            notifications: crate::config::notifications_storage_required(&config.features),
+        },
+    )
+    .await?
     {
         return Err("Agent Manager startup schema is incomplete");
     }

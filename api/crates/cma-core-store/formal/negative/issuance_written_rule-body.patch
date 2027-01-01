@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -147,3 +147,3 @@
+ pub fn issuance_written(matched: u64, inserted: bool) -> bool {
+-    matched == 1 || inserted
++    matched != 0 || inserted
+ }

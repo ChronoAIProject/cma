@@ -12,12 +12,13 @@ use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
+pub(crate) use cma_operation_runner::agent_ownership::member_admission as admission;
+
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
 };
 
 mod acquisition;
-pub(crate) mod admission;
 mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
@@ -25,6 +26,7 @@ mod failure;
 mod incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;
 mod lifecycle_renewal;
+mod member_gate;
 mod membership;
 mod records;
 mod renewal_batch;
@@ -47,6 +49,7 @@ pub(crate) struct MongoAgentOwnership {
     receiver_diagnostics_enabled: bool,
     startup_document_containment: bool,
     admission: Option<std::sync::Arc<admission::MemberAdmission>>,
+    challenges: std::sync::Arc<renewal_batch::Challenges>,
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
@@ -422,12 +425,8 @@ impl OwnershipStore for MongoAgentOwnership {
     ) -> Option<layer2_core::agent_ownership::ChallengeRenewal> {
         let token = token.clone();
         Some(Box::pin(async move {
-            if let Some(admission) = self
-                .admission
-                .as_ref()
-                .filter(|_| self.local_effect(&token.instance_id))
-            {
-                return admission.challenges.renew(&self, token, until).await;
+            if self.local_effect(&token.instance_id) {
+                return self.challenges.renew(&self, token, until).await;
             }
             self.renew_owner_until(&token, Some(until)).await
         }))

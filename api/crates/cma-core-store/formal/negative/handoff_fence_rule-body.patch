@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -241,4 +241,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures handoff_fence_rule(fence, next)))]
+ pub fn handoff_fence(fence: u64) -> Option<u64> {
+-    fence.checked_add(1)
++    Some(fence)
+ }

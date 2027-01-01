@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -70,3 +70,3 @@
+     &&& (next is Accepted <==> !catalogue || (!(origin is Trigger) && published == Some(true)))
+-    &&& (next is RequireFrozen <==> catalogue && (origin is Trigger || published == Some(false)))
++    &&& (next is RequireFrozen ==> catalogue && (origin is Trigger || published == Some(false)))
+ }

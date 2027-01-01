@@ -149,7 +149,7 @@ pub(super) async fn apply_observed(
     reconcile_record(store, document, command, None, session).await
 }
 
-// formal: blocked — Leave a command alone that needs no reconciliation. | cross-crate call | Core Store proves reconciliation_unchanged. The park of the stored row is read late. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::reconcile_disposition_tests::park_survives_restart_and_exact_repair_preserves_dispatch
+// formal: blocked — Leave a command alone that needs no reconciliation. | cross-crate call | Core Store proves reconciliation_unchanged. The park of the stored row is read late. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::reconcile_pacing_tests::disposition::park_survives_restart_and_exact_repair_preserves_dispatch
 async fn reconcile_record(
     store: &MongoSandboxStore,
     document: mongodb::bson::Document,
@@ -533,7 +533,7 @@ async fn load_evidence(
     publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
-    match command_evidence::read_transaction(store, agent, row, command, session).await {
+    match command_evidence::read_transaction(store.logs(), agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
         Ok(None) => legacy::read(store, agent, row, command, publication, session)

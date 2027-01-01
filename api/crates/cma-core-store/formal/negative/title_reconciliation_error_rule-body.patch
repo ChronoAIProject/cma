@@ -1,0 +1,7 @@
+--- a/src/agent_titles/write_errors/rules.rs
++++ b/src/agent_titles/write_errors/rules.rs
+@@ -12,3 +12,3 @@
+     match observed {
+-        Ok(error) => error,
++        Ok(_) => unavailable,
+         Err(_) => unavailable,

@@ -1,12 +1,16 @@
-use super::dispatch::{ANCHOR_DISPATCH, TARGET_DISPATCH};
-use super::pause_handoff::{attachment_fields, recovery_pause_replay, ImageUpdateReopenCompanions};
+use super::pause_handoff::{
+    attachment_fields, published_update, recovery_pause_lookup, recovery_pause_successor,
+    ImageUpdateReopenCompanions,
+};
 use super::terminal::{image_update_replay, require_dispatch, ImageUpdateTerminal};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateBatchDispatch,
+    IMAGE_UPDATE_READS,
 };
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
 use crate::store::agents::read_agent;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
@@ -15,7 +19,9 @@ use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
+use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
+use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
@@ -97,9 +103,9 @@ impl MongoSandboxStore {
                     .session(&mut session).await.map_err(ApplyError::Driver)?.is_some();
                 return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
             };
-            let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
+            let target = read_target(IMAGE_UPDATE_READS.immutable_image, &row, ctx).map_err(ApplyError::Domain)?;
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let leg = super::permits::read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
+            let leg = read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
             let generation = suspended.provision_generation.ok_or_else(conflict)?;
             if suspended.runtime_id != target.original.runtime_id
                 || suspended.runtime_version != target.original.runtime_version
@@ -265,7 +271,7 @@ impl MongoSandboxStore {
         {
             FenceCheck::Current => (),
             FenceCheck::StaleFence => {
-                let replay = recovery_pause_replay(ctx, &publication, None)?;
+                let replay = recovery_pause_lookup(ctx, published_update(&publication))?;
                 let confirmed = scope
                     .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
                     .await
@@ -369,7 +375,7 @@ impl MongoSandboxStore {
             .and_then(|source| source.resume_pause.clone());
         let pause_replay = resumed_pause
             .as_ref()
-            .map(|pause| recovery_pause_replay(ctx, &publication, Some(pause)))
+            .map(|pause| recovery_pause_successor(ctx, published_update(&publication), pause))
             .transpose()?;
         let (mut write, anchor_deadline) = self.prepare_image_update_terminal(
             ctx,
@@ -466,7 +472,7 @@ impl MongoSandboxStore {
                 },
                 Some(admitted_at_ms),
             ).await?;
-            write.replace_replay(pause_replay.ok_or_else(conflict)?);
+            write.hand_to_pause(pause_replay.ok_or_else(conflict)?)?;
         }
         Ok((published, Some(write)))
     }

@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -128,3 +128,3 @@
+     HomeBackupTimeTest {
+-        operator: "$gt",
++        operator: "$lt",
+         time: "$retention.expires_at",

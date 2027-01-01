@@ -33,10 +33,10 @@ mod share_mutation;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
 
-#[path = "boundary_cases/startup_credential.rs"]
-mod startup_credential;
 #[path = "boundary_cases/startup_authority.rs"]
 mod startup_authority;
+#[path = "boundary_cases/startup_credential.rs"]
+mod startup_credential;
 #[path = "boundary_cases/store_discovery.rs"]
 mod store_discovery;
 #[path = "boundary_cases/store_inventory.rs"]
