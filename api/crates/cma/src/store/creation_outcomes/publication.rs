@@ -1,5 +1,8 @@
 use super::*;
-use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
+use cma_core_store::{
+    agent_lifecycle_operations::claims::owned_claim,
+    guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome},
+};
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
@@ -56,8 +59,14 @@ pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
     "op_lease.holder": holder, "op_lease.op_fence": fence,
     "document_schema_version": schema::DOCUMENT_SCHEMA_VERSION,
     "$expr": { "$and": [
-        // Numeric equality alone would also match a double or an array element.
+        // The fields above keep the index and the route of the settlement. Alone they would also
+        // match a list that holds the value, and a number of another type.
+        { "$eq": ["$status", "running"] },
+        { "$eq": ["$lease_token", { "$literal": token }] },
+        { "$eq": [{ "$type": "$op_lease" }, "object"] },
+        { "$eq": ["$op_lease.holder", { "$literal": holder }] },
         { "$in": [{ "$type": "$op_lease.op_fence" }, ["int", "long"]] },
+        { "$in": [{ "$type": "$document_schema_version" }, ["int", "long"]] },
         { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
         { "$gt": ["$lease_expires_at", "$$NOW"] },
     ] } }
@@ -204,9 +213,7 @@ pub(in crate::store) async fn link_operation(
 }
 
 fn live_operation(owner: &str, id: &str, token: &str) -> Document {
-    let mut filter = live_claim(id, token);
-    filter.insert("owner", owner);
-    filter
+    owned_claim(live_claim(id, token), owner)
 }
 
 pub(in crate::store) async fn publish_sandbox(

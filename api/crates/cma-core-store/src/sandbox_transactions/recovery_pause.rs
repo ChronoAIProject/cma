@@ -177,7 +177,7 @@ fn pause_predicate<D: Serialize>(
 }
 
 // formal: blocked — Compare each field without BSON coercion. | BSON | Decided by sandbox_transactions::recovery_pause_rules::literal_needs_integer. | sandbox_recovery_pause::only_a_stored_integer_equals_a_fence
-pub(crate) fn exact_terms(filter: &Document) -> Vec<Document> {
+fn exact_terms(filter: &Document) -> Vec<Document> {
     let mut exact = Vec::new();
     for (field, value) in filter {
         let path = format!("${field}");

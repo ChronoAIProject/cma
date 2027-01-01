@@ -172,6 +172,12 @@ fn a_token_holds_only_its_stored_claim() {
     assert!(!holds_claim(free.fields(), &token, Some((HOLDER, 3))));
 }
 
+/// The stored type of this field, as the server compares it.
+fn typed(path: &str, value: impl Into<Bson>) -> Document {
+    let value: Bson = value.into();
+    doc! {"$eq": [{"$type": path}, {"$type": {"$literal": value}}]}
+}
+
 #[test]
 fn a_snapshot_matches_the_unchanged_claim() {
     let mut operation = claimed(3);
@@ -181,8 +187,13 @@ fn a_snapshot_matches_the_unchanged_claim() {
             "status": "running", "op_lease": {"holder": HOLDER, "op_fence": 3_i64},
             "lease_token": "claim:old:member:3",
             "$expr": {"$and": [
+                typed("$status", "running"),
                 {"$eq": ["$status", {"$literal": "running"}]},
+                typed("$op_lease", doc! {"holder": HOLDER, "op_fence": 3_i64}),
+                typed("$op_lease.holder", HOLDER),
+                typed("$op_lease.op_fence", 3_i64),
                 {"$eq": ["$op_lease", {"$literal": {"holder": HOLDER, "op_fence": 3_i64}}]},
+                typed("$lease_token", "claim:old:member:3"),
                 {"$eq": ["$lease_token", {"$literal": "claim:old:member:3"}]},
             ]},
         }
@@ -194,6 +205,7 @@ fn a_snapshot_matches_the_unchanged_claim() {
         doc! {
             "status": "running", "op_lease": Bson::Null, "lease_token": Bson::Null,
             "$expr": {"$and": [
+                typed("$status", "running"),
                 {"$eq": ["$status", {"$literal": "running"}]},
                 {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
                 {"$in": [{"$type": "$lease_token"}, ["missing", "null"]]},
@@ -208,7 +220,10 @@ async fn a_seal_needs_the_live_claim_of_its_owner() {
         let peer = Peer::start(move |_| Some(doc! {"ok": 1, "n": matched, "nModified": 0})).await;
         let operations = database(&peer).collection(OPERATIONS);
         let mut session = peer.client.start_session().await.unwrap();
-        let live = doc! {"_id": "operation", "lease_token": "token"};
+        let condition = doc! {"$gt": ["$lease_expires_at", "$$NOW"]};
+        let live = doc! {
+            "_id": "operation", "lease_token": "token", "$expr": condition.clone(),
+        };
         let sealed = seal_claim(&operations, live, "owner", &mut session).await;
         assert_eq!(sealed.unwrap(), expected);
         let sent = peer.sent();
@@ -216,7 +231,10 @@ async fn a_seal_needs_the_live_claim_of_its_owner() {
         assert_eq!(
             sent[0].get_array("updates").unwrap(),
             &vec![Bson::Document(doc! {
-                "q": {"_id": "operation", "lease_token": "token", "owner": "owner"},
+                "q": {
+                    "_id": "operation", "lease_token": "token", "owner": "owner",
+                    "$expr": {"$and": [condition, {"$eq": ["$owner", {"$literal": "owner"}]}]},
+                },
                 "u": {"$inc": {"creation_publication_fence": 1_i64}},
             })]
         );
@@ -518,13 +536,17 @@ async fn a_takeover_replaces_only_the_claim_that_was_read() {
                 "op_lease.holder": HOLDER, "op_lease.op_fence": 3_i64,
                 "lease_token": "claim:old:member:3",
                 "$expr": {"$and": [
+                    typed("$status", "running"),
                     {"$eq": ["$status", {"$literal": "running"}]},
                     {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
                     {"$eq": ["$shard_id", {"$literal": 7_i32}]},
+                    typed("$op_lease.member_bound", true),
                     {"$eq": ["$op_lease.member_bound", {"$literal": true}]},
+                    typed("$op_lease.holder", HOLDER),
                     {"$eq": ["$op_lease.holder", {"$literal": HOLDER}]},
-                    {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                    typed("$op_lease.op_fence", 3_i64),
                     {"$eq": ["$op_lease.op_fence", {"$literal": 3_i64}]},
+                    typed("$lease_token", "claim:old:member:3"),
                     {"$eq": ["$lease_token", {"$literal": "claim:old:member:3"}]},
                 ]},
                 "_id": "operation",
@@ -582,7 +604,7 @@ async fn a_claim_counts_attempts_and_fence() {
     );
 }
 
-/// A list that holds the value is not the value, also where a plain filter would match it.
+/// A list that holds the value is not the value, and a number of another type is not the number.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
 async fn a_claim_inside_a_list_is_never_replaced() {
@@ -655,6 +677,17 @@ async fn a_claim_inside_a_list_is_never_replaced() {
         );
         changes.push(changed);
     }
+    let fenced = |fence: Bson| {
+        let mut changed = exact.clone();
+        let claim = changed.get_document_mut("op_lease").unwrap();
+        claim.insert("op_fence", fence);
+        changed
+    };
+    let numbers = [fenced(Bson::Int32(3)), fenced(Bson::Double(3.0))];
+    changes.extend(numbers.clone());
+    let mut halved = exact.clone();
+    halved.insert("shard_id", 7.0);
+    changes.push(halved);
     for changed in changes {
         store(&changed).await;
         let claim = claims.take_over(&previous, "next").await;
@@ -676,6 +709,9 @@ async fn a_claim_inside_a_list_is_never_replaced() {
     for field in ["status", "op_lease", "lease_token"] {
         assert!(!matched(&held, &listed(&exact, field)).await, "{field}");
     }
+    for changed in &numbers {
+        assert!(!matched(&held, changed).await, "{changed}");
+    }
     queued.status = "queued".into();
     let empty = row(&queued);
     assert!(matched(&queued, &empty).await);
@@ -693,6 +729,23 @@ async fn a_claim_inside_a_list_is_never_replaced() {
             .await,
             "{field}"
         );
+    }
+
+    // A seal needs its owner as the stored text, not as a member of a list.
+    let mut session = client.start_session().await.unwrap();
+    for (stored, sealed) in [
+        (Bson::from("owner"), true),
+        (Bson::Array(vec!["owner".into()]), false),
+        ("other".into(), false),
+    ] {
+        let mut owned = exact.clone();
+        owned.insert("owner", stored);
+        store(&owned).await;
+        let claim = claim_snapshot(held.fields());
+        let answer = seal_claim(&rows, claim, "owner", &mut session).await;
+        assert_eq!(answer.unwrap(), sealed);
+        let row = rows.find_one(doc! {}).await.unwrap().unwrap();
+        assert_eq!(row.contains_key("creation_publication_fence"), sealed);
     }
     db.drop().await.unwrap();
 }

@@ -1,7 +1,11 @@
 //! Record the provenance of a newly admitted Machine at its first activation.
 
-use cma_core_store::guarded::{
-    side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
+use cma_core_store::{
+    agent_lifecycle_operations::claims::owned_claim,
+    guarded::{
+        side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField,
+        TransitionOutcome,
+    },
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -32,8 +36,10 @@ pub(super) async fn bind(
         return Ok(());
     };
     let operations = database.collection::<Document>(COLLECTION);
-    let mut claim = super::creation_outcomes::publication::live_claim(operation_id, lease);
-    claim.insert("owner", sandbox.owner.as_str());
+    let mut claim = owned_claim(
+        super::creation_outcomes::publication::live_claim(operation_id, lease),
+        sandbox.owner.as_str(),
+    );
     let row = operations
         .find_one(claim.clone())
         .projection(doc! { "fresh_machine_origin": 1 })

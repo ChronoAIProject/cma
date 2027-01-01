@@ -474,6 +474,80 @@ async fn terminated_am_cannot_publish_progress_or_an_outcome_after_takeover() {
     f.db.drop().await.unwrap();
 }
 
+/// A list that holds the value of a live claim authorizes nothing, also where a plain filter would match it.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn a_claim_inside_a_list_authorizes_no_write() {
+    use super::super::creation_outcomes::publication::transition_claimed_outcome;
+    use cma_core_store::guarded::TransitionOutcome;
+    let f = Fixture::new().await;
+    let claimed = f.first.claim(&f.id).await.unwrap().unwrap();
+    let lease = claimed.lease().unwrap();
+    let future = DateTime::from_millis(f.now().await.timestamp_millis() + 120_000);
+    f.set(doc! { "lease_expires_at": future }).await;
+    let filter = doc! { "_id": &f.id };
+    let exact = f.rows().find_one(filter.clone()).await.unwrap().unwrap();
+    let listed = |row: &Document, field: &str| {
+        let mut changed = row.clone();
+        let value = Bson::Array(vec![row.get(field).unwrap().clone()]);
+        changed.insert(field, value);
+        changed
+    };
+    let mut cases = vec![exact.clone()];
+    for field in [
+        "status",
+        "lease_token",
+        "op_lease",
+        "document_schema_version",
+        "owner",
+    ] {
+        cases.push(listed(&exact, field));
+    }
+    for field in ["holder", "op_fence"] {
+        let mut changed = exact.clone();
+        let claim = listed(exact.get_document("op_lease").unwrap(), field);
+        changed.insert("op_lease", claim);
+        cases.push(changed);
+    }
+    let mut session = f.db.client().start_session().await.unwrap();
+    for (number, row) in cases.into_iter().enumerate() {
+        f.rows()
+            .replace_one(filter.clone(), row.clone())
+            .await
+            .unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        let sealed = seal_child_admission(&f.db, "owner", &f.id, &lease.token, &mut session).await;
+        assert_eq!(sealed.unwrap(), number == 0, "case {number}");
+        session.abort_transaction().await.unwrap();
+
+        // The outcome of a claim does not name the owner, which the seal has judged above.
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        let applied = transition_claimed_outcome(
+            &f.rows(),
+            &mut session,
+            &f.id,
+            &lease.token,
+            doc! {},
+            doc! { "$set": { "phase": "changed" } },
+        )
+        .await;
+        let applied = matches!(applied, Ok(TransitionOutcome::Applied));
+        assert_eq!(
+            applied,
+            number == 0 || row.get_array("owner").is_ok(),
+            "case {number}"
+        );
+        session.abort_transaction().await.unwrap();
+        let stored = f.rows().find_one(filter.clone()).await.unwrap();
+        assert_eq!(stored, Some(row), "case {number}");
+    }
+    f.db.drop().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn terminated_am_cannot_renew_the_replaced_claim() {

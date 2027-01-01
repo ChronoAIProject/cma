@@ -1,6 +1,6 @@
 //! Claim an operation for one member, and take it over from a member whose process has ended.
 use super::{rules::*, OperationError, OperationFields, ReadFields};
-use crate::{sandbox_transactions::recovery_pause::exact_terms, DOCUMENT_SCHEMA_VERSION};
+use crate::DOCUMENT_SCHEMA_VERSION;
 use futures_util::TryStreamExt;
 use layer2_core::StoreError;
 use mongodb::{
@@ -83,20 +83,51 @@ pub fn holds_claim(record: OperationFields<'_>, token: &str, named: Option<(&str
     claim_held(named, same_token, stored_claim(record.claim))
 }
 
+/// A comparison of two numbers ignores their type, also inside a document, so each part has its own test.
+// formal: blocked — Require the stored type of a value, and for a document the type of each part too. | MongoDB aggregation expression | The server names both types. | lifecycle_claims::a_claim_inside_a_list_is_never_replaced
+fn type_terms(path: &str, value: &Bson) -> Vec<Document> {
+    let stored = doc! { "$type": format!("${path}") };
+    let mut terms = vec![doc! { "$eq": [stored, { "$type": { "$literal": value.clone() } }] }];
+    if let Bson::Document(parts) = value {
+        for (name, part) in parts {
+            terms.extend(type_terms(&format!("{path}.{name}"), part));
+        }
+    }
+    terms
+}
+
 /// Compare every field with the whole stored value too. The plain fields keep the index, but they
-/// would also match a list that holds the value.
-// formal: blocked — Require the exact value of each field, and for null a field that is missing or null. | MongoDB aggregation expression | No choice beyond the absent value. exact_terms compares every other value as a literal. | lifecycle_claims::a_claim_inside_a_list_is_never_replaced
+/// would also match a list that holds the value, and a number of another type.
+// formal: blocked — Require the exact value of each field, and for null a field that is missing or null. | MongoDB aggregation expression | The three forms are the absent value, the shard number, which is read from either integer type, and every other value with its own type. | lifecycle_claims::a_claim_inside_a_list_is_never_replaced
 fn exact_filter(mut fields: Document) -> Document {
-    let (unset, stored): (Document, Document) = fields
-        .clone()
-        .into_iter()
-        .partition(|(_, value)| matches!(value, Bson::Null));
-    let mut terms = exact_terms(&stored);
-    terms.extend(unset.keys().map(|field| {
-        doc! { "$in": [{ "$type": format!("${field}") }, ["missing", "null"]] }
-    }));
+    let mut terms = Vec::new();
+    for (name, value) in &fields {
+        let field = format!("${name}");
+        let kinds = match value {
+            Bson::Null => {
+                terms.push(doc! { "$in": [{ "$type": field }, ["missing", "null"]] });
+                continue;
+            }
+            Bson::Int32(_) => vec![doc! { "$in": [{ "$type": &field }, ["int", "long"]] }],
+            _ => type_terms(name, value),
+        };
+        terms.extend(kinds);
+        terms.push(doc! { "$eq": [field, { "$literal": value.clone() }] });
+    }
     fields.insert("$expr", doc! { "$and": terms });
     fields
+}
+
+/// Name the owner of a claim in the same condition, as a plain field and as the whole stored value.
+// formal: blocked — Add the owner to the condition of a claim. | MongoDB filter | Every condition of the claim stays, and the owner must be the text itself. | lifecycle_claims::a_seal_needs_the_live_claim_of_its_owner
+pub fn owned_claim(mut claim: Document, owner: &str) -> Document {
+    let live = claim.remove("$expr").unwrap_or(Bson::Boolean(true));
+    claim.insert("owner", owner);
+    claim.insert(
+        "$expr",
+        doc! { "$and": [live, { "$eq": ["$owner", { "$literal": owner }] }] },
+    );
+    claim
 }
 
 // formal: core — Match an operation only while its claim is unchanged. | BSON document | Null stands for a field that is still absent, and exact_filter refuses a list that holds the value. | agent_lifecycle_operations::rules::snapshot_guard
@@ -115,14 +146,13 @@ pub fn claim_snapshot(record: OperationFields<'_>) -> Document {
 // formal: core — Seal only the operation of this owner whose claim still lives. | MongoDB driver | One update under the live claim in the caller's transaction. | agent_lifecycle_operations::rules::claim_sealed
 pub async fn seal_claim(
     operations: &Collection<Document>,
-    mut claim: Document,
+    claim: Document,
     owner: &str,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<bool> {
-    claim.insert("owner", owner);
     let sealed = operations
         .update_one(
-            claim,
+            owned_claim(claim, owner),
             doc! { "$inc": { "creation_publication_fence": 1_i64 } },
         )
         .session(session)
