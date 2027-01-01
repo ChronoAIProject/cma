@@ -26,7 +26,7 @@ pub use cma_sandbox_adapter::native_static_network_policy::{
 /// Canonical 64-character lowercase hex SHA-256 of a validated `NativeTemplateNetworkPolicy`.
 // formal: blocked — Use the original Layer 3 digest of the typed provider policy. | Layer 3 policy codec and digest | Preserve the typed normalization and canonical encoded bytes. | static_netpol_tests::static_netpol_digests_and_names_are_deterministic_and_dns_safe
 pub fn isolation_profile_sha256(policy: &NativeTemplateNetworkPolicy) -> Result<String> {
-    policy.isolation_profile_sha256()
+    policy.isolation_profile_sha256().map_err(Into::into)
 }
 
 /// Deterministic Kubernetes `NetworkPolicy` resource name (`<= 63` DNS-1123 label characters).
@@ -82,7 +82,7 @@ pub(super) fn extract_cached_static_netpol(
         actual,
         &config.namespace,
         &config.deployment,
-        NativeTemplateNetworkPolicy::from_rules,
+        |ingress, egress| NativeTemplateNetworkPolicy::from_rules(ingress, egress).map_err(Into::into),
         isolation_profile_sha256,
         |policy| desired_static_network_policy(config, policy),
         || AdapterError::NativePoolConfigurationDrift,

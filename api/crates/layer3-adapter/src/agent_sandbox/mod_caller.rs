@@ -88,7 +88,6 @@ mod native_runtime_proof;
 mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
-mod network_policy;
 #[path = "nonexecuting_caller.rs"]
 mod nonexecuting;
 use cma_sandbox_adapter::observation;
@@ -132,7 +131,7 @@ pub use connection::{
 };
 pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
-pub use network_policy::NativeTemplateNetworkPolicy;
+pub use cma_runtime_wire::agent_sandbox::network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,

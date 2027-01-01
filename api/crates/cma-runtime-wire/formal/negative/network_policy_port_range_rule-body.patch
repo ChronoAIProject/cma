@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -20,3 +20,3 @@
+         (None, None) => true,
+-        (None, Some(_)) => false,
++        (None, Some(_)) => true,
+         (Some(begin), None) => 1 <= begin && begin <= 65_535,

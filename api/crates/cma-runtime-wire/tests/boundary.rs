@@ -185,3 +185,6 @@ mod sandbox_owner;
 
 #[path = "boundary/permission_state.rs"]
 mod permission_state;
+
+#[path = "boundary/network_policy.rs"]
+mod network_policy;

@@ -3,8 +3,8 @@ use k8s_openapi::api::networking::v1::{NetworkPolicyEgressRule, NetworkPolicyIng
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::rejected;
-use crate::Result;
+use super::network_policy_rules::{network_policy_byte_count, network_policy_list_counts, network_policy_port_range};
+use crate::{AdapterError, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NativeTemplateNetworkPolicy {
@@ -15,6 +15,7 @@ pub struct NativeTemplateNetworkPolicy {
 impl Eq for NativeTemplateNetworkPolicy {}
 
 impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
+    // formal: blocked — Decode the original typed Kubernetes rules and refuse its noncanonical raw fields. | Serde and Kubernetes generated value codec | Assert raw and encoded typed equality before exact policy validation. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
@@ -42,14 +43,16 @@ impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
 }
 
 impl NativeTemplateNetworkPolicy {
+    // formal: blocked — Enforce the original raw byte bound before decoding the actual policy. | Serde JSON | Apply the exact checked byte bound and keep both rejection diagnostics. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
     pub fn parse(raw: &str) -> Result<Self> {
-        if raw.len() > 64 * 1024 {
+        if !network_policy_byte_count(raw.len()) {
             return Err(rejected("native Template network policy exceeds its bound"));
         }
         serde_json::from_str(raw).map_err(|_| rejected("invalid native Template network policy"))
     }
 
-    pub(crate) fn from_rules(
+    // formal: core — Validate the original typed ingress and egress sequences before returning the policy. | agent_sandbox::network_policy::NativeTemplateNetworkPolicy::validate
+    pub fn from_rules(
         ingress: Vec<NetworkPolicyIngressRule>,
         egress: Vec<NetworkPolicyEgressRule>,
     ) -> Result<Self> {
@@ -71,35 +74,34 @@ impl NativeTemplateNetworkPolicy {
     }
 
     /// Canonical 64-character lowercase hex digest identifying this static isolation profile.
+    // formal: blocked — Compute the original provider digest only after policy validation. | Native Kubernetes Serde and SHA-256 library | Preserve the canonical serialized tuple and its original domain. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
     pub fn isolation_profile_sha256(&self) -> Result<String> {
         self.validate()?;
         crate::provider_request_digest(&("cma-static-netpol-v1", self))
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    // formal: blocked — Validate both original lists, canonical CIDRs and exact numeric ports. | Kubernetes generated rule records, ipnet and Serde | Keep the original order, canonical encoded bound and typed refusal for each list. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
+    pub fn validate(&self) -> Result<()> {
         struct ByteCounter {
             len: usize,
-            limit: usize,
         }
         impl std::io::Write for ByteCounter {
+            // formal: core — Count the actual additional bytes up to the same fixed limit. | agent_sandbox::network_policy_rules::network_policy_byte_count
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                 self.len = self.len.saturating_add(buf.len());
-                if self.len > self.limit {
+                if !network_policy_byte_count(self.len) {
                     return Err(std::io::Error::other("oversized"));
                 }
                 Ok(buf.len())
             }
+            // formal: no decision — No underlying writer needs flushing.
             fn flush(&mut self) -> std::io::Result<()> {
                 Ok(())
             }
         }
         let invalid = || rejected("invalid or oversized native Template network policy");
-        let mut counter = ByteCounter {
-            len: 0,
-            limit: 64 * 1024,
-        };
-        if self.ingress.len() > 64
-            || self.egress.len() > 64
+        let mut counter = ByteCounter { len: 0 };
+        if !network_policy_list_counts(self.ingress.len(), self.egress.len())
             || serde_json::to_writer(&mut counter, self).is_err()
         {
             return Err(invalid());
@@ -110,9 +112,10 @@ impl NativeTemplateNetworkPolicy {
             .map(|r| (&r.from, &r.ports))
             .chain(self.egress.iter().map(|r| (&r.to, &r.ports)))
         {
-            if peers.as_ref().is_some_and(|v| v.len() > 64)
-                || ports.as_ref().is_some_and(|v| v.len() > 64)
-            {
+            if !network_policy_list_counts(
+                peers.as_ref().map_or(0, Vec::len),
+                ports.as_ref().map_or(0, Vec::len),
+            ) {
                 return Err(invalid());
             }
             for peer in peers.iter().flatten() {
@@ -123,7 +126,7 @@ impl NativeTemplateNetworkPolicy {
                     let network = block.cidr.parse::<ipnet::IpNet>().map_err(|_| invalid())?;
                     if network.to_string() != block.cidr
                         || network.trunc() != network
-                        || block.except.as_ref().is_some_and(|v| v.len() > 64)
+                        || !network_policy_list_counts(block.except.as_ref().map_or(0, Vec::len), 0)
                     {
                         return Err(invalid());
                     }
@@ -148,22 +151,20 @@ impl NativeTemplateNetworkPolicy {
                     return Err(invalid());
                 }
                 let number = match &port.port {
-                    Some(k8s_openapi::apimachinery::pkg::util::intstr::IntOrString::Int(n))
-                        if (1..=65535).contains(n) =>
-                    {
-                        Some(*n)
-                    }
+                    Some(k8s_openapi::apimachinery::pkg::util::intstr::IntOrString::Int(n)) => Some(*n),
                     None => None,
                     _ => return Err(invalid()),
                 };
-                if port
-                    .end_port
-                    .is_some_and(|end| number.is_none_or(|begin| end < begin || end > 65535))
-                {
+                if !network_policy_port_range(number, port.end_port) {
                     return Err(invalid());
                 }
             }
         }
         Ok(())
     }
+}
+
+// formal: no decision — Preserve the original Wire rejected variant and detail.
+fn rejected(detail: &str) -> AdapterError {
+    AdapterError::Rejected(detail.into())
 }

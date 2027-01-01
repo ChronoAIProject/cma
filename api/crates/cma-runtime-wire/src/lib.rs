@@ -6,6 +6,8 @@ pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 
 pub mod agent_sandbox {
     pub mod model;
+    pub mod network_policy;
+    pub mod network_policy_rules;
     pub mod pool {
         pub mod home_origin;
     }
