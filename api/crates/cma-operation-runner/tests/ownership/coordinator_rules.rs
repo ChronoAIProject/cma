@@ -132,21 +132,21 @@ fn every_ended_authority_keeps_its_source() {
 
 #[test]
 fn only_undispatched_turn_commands_wait() {
-    assert(waits_for_agent_turn(false, true, false, false));
-    assert(waits_for_agent_turn(false, false, true, false));
-    assert(waits_for_agent_turn(false, false, false, true));
-    assert(!waits_for_agent_turn(false, false, false, false));
-    assert(!waits_for_agent_turn(true, true, false, false));
+    assert!(waits_for_agent_turn(false, true, false, false));
+    assert!(waits_for_agent_turn(false, false, true, false));
+    assert!(waits_for_agent_turn(false, false, false, true));
+    assert!(!waits_for_agent_turn(false, false, false, false));
+    assert!(!waits_for_agent_turn(true, true, false, false));
 }
 
 #[test]
 fn a_prompt_waits_only_for_another_preferred_member() {
-    assert(defer_idle_prompt(true, None, true, Some(true)));
-    assert(!defer_idle_prompt(false, None, true, Some(true)));
-    assert(!defer_idle_prompt(true, Some(3), true, Some(true)));
-    assert(!defer_idle_prompt(true, None, false, Some(true)));
-    assert(!defer_idle_prompt(true, None, true, None));
-    assert(!defer_idle_prompt(true, None, true, Some(false)));
+    assert!(defer_idle_prompt(true, None, true, Some(true)));
+    assert!(!defer_idle_prompt(false, None, true, Some(true)));
+    assert!(!defer_idle_prompt(true, Some(3), true, Some(true)));
+    assert!(!defer_idle_prompt(true, None, false, Some(true)));
+    assert!(!defer_idle_prompt(true, None, true, None));
+    assert!(!defer_idle_prompt(true, None, true, Some(false)));
 }
 
 #[test]
