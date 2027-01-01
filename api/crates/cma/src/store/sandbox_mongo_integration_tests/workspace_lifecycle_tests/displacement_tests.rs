@@ -122,6 +122,22 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
         .unwrap());
     let failed = store.get_workspace(&candidate.id).await.unwrap().unwrap();
     assert_eq!(failed.status, WorkspaceStatus::Failed);
+    let owner = Caller::new(
+        failed.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    assert_eq!(
+        store
+            .begin_workspace_prepare_recovery(
+                &failed.id,
+                &owner,
+                "retry",
+                layer2_core::now_rfc3339()
+            )
+            .await,
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+        "physical stop does not establish that the retained Home is clear",
+    );
     assert_eq!(
         failed.failed.as_ref().unwrap().class,
         "workspace_initialization_interrupted"
