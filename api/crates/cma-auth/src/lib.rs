@@ -48,7 +48,7 @@ pub mod token;
 
 pub use api_bearer::ApiBearerCustody;
 pub use records::{
-    next_auth_counter, BrowserLogin, DurableSubjectTokens, SecretDigest, SecretValue,
+    next_auth_counter, AccessHandle, BrowserLogin, DurableSubjectTokens, SecretDigest, SecretValue,
     SubjectAuthState, SubjectRefreshLease,
 };
 

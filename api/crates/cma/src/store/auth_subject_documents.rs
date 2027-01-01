@@ -25,6 +25,23 @@ impl MongoAuthStore {
             ),
             None => (None, None, None),
         };
+        let (access_binding_id, access_signing_key) = match state.access_handle {
+            Some(handle) => (
+                Some(self.cipher.seal(
+                    SUBJECT_KIND,
+                    id,
+                    "access_binding_id",
+                    handle.binding_id.expose(),
+                )?),
+                Some(self.cipher.seal(
+                    SUBJECT_KIND,
+                    id,
+                    "access_signing_key",
+                    handle.signing_key.expose(),
+                )?),
+            ),
+            None => (None, None),
+        };
         Ok(SubjectDoc {
             subject: state.subject.0,
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
@@ -40,6 +57,8 @@ impl MongoAuthStore {
             access_token,
             refresh_token,
             token_expires_at,
+            access_binding_id,
+            access_signing_key,
         })
     }
 
@@ -74,6 +93,28 @@ impl MongoAuthStore {
                 ))
             }
         };
+        let access_handle = match (document.access_binding_id, document.access_signing_key) {
+            (Some(binding), Some(key)) => Some(cma_auth::AccessHandle {
+                binding_id: SecretValue::new(self.cipher.open(
+                    SUBJECT_KIND,
+                    id,
+                    "access_binding_id",
+                    binding,
+                )?),
+                signing_key: SecretValue::new(self.cipher.open(
+                    SUBJECT_KIND,
+                    id,
+                    "access_signing_key",
+                    key,
+                )?),
+            }),
+            (None, None) => None,
+            _ => {
+                return Err(StoreError::Malformed(
+                    "subject access handle is incomplete".into(),
+                ))
+            }
+        };
         let state = SubjectAuthState {
             subject: SubjectId::new(document.subject),
             incarnation: document.incarnation,
@@ -86,6 +127,7 @@ impl MongoAuthStore {
             authorization: document.authorization,
             profile: document.profile,
             tokens,
+            access_handle,
         };
         state.validate()?;
         Ok(state)

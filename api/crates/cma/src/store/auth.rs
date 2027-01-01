@@ -78,6 +78,10 @@ struct SubjectDoc {
     access_token: Option<CipherEnvelope>,
     refresh_token: Option<CipherEnvelope>,
     token_expires_at: Option<DateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_binding_id: Option<CipherEnvelope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_signing_key: Option<CipherEnvelope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

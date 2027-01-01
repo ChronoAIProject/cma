@@ -85,6 +85,13 @@ pub struct SubjectRefreshLease {
     pub expires_at: SystemTime,
 }
 
+/// Provider binding and its per-binding proof key, sealed separately at rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessHandle {
+    pub binding_id: SecretValue,
+    pub signing_key: SecretValue,
+}
+
 #[derive(Debug, Clone)]
 pub struct SubjectAuthState {
     pub subject: SubjectId,
@@ -95,9 +102,20 @@ pub struct SubjectAuthState {
     pub authorization: Authorization,
     pub profile: Profile,
     pub tokens: Option<DurableSubjectTokens>,
+    pub access_handle: Option<AccessHandle>,
 }
 
 impl SubjectAuthState {
+    // formal: core — Prefer a nonblank sign-in credential over a stored binding. | person_access::renewal
+    pub fn renewal(&self) -> crate::person_access::Renewal {
+        let sign_in = self
+            .tokens
+            .as_ref()
+            .and_then(|tokens| tokens.refresh_token.as_ref())
+            .is_some_and(|token| !token.expose().trim().is_empty());
+        crate::person_access::renewal(sign_in, self.access_handle.is_some())
+    }
+
     pub(crate) fn usable_tokens(&self, now: SystemTime) -> Option<&DurableSubjectTokens> {
         self.tokens.as_ref().filter(|tokens| {
             tokens.expires_at > now && !tokens.access_token.expose().trim().is_empty()
@@ -119,6 +137,7 @@ impl SubjectAuthState {
             authorization,
             profile,
             tokens,
+            access_handle: None,
         }
     }
 

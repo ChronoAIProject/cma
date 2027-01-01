@@ -157,6 +157,102 @@ async fn subject_secrets_and_metadata_round_trip() {
     assert_eq!(restored_tokens.expires_at, original_tokens.expires_at);
 }
 
+// The reader before binding support retained exactly these fields.
+#[derive(Serialize, Deserialize)]
+struct PreviousSubjectDoc {
+    #[serde(rename = "_id")]
+    subject: String,
+    document_schema_version: i64,
+    incarnation: String,
+    revision: u64,
+    token_generation: u64,
+    #[serde(deserialize_with = "required_refresh_lease")]
+    refresh_lease: Option<RefreshLeaseDoc>,
+    authorization: Authorization,
+    profile: Profile,
+    access_token: Option<CipherEnvelope>,
+    refresh_token: Option<CipherEnvelope>,
+    token_expires_at: Option<DateTime>,
+}
+
+#[tokio::test]
+async fn subjects_without_handles_keep_the_exact_previous_bson_shape() {
+    use mongodb::bson::{deserialize_from_slice, serialize_to_vec};
+
+    let store = store().await;
+    for tokens in [None, Some(subject_tokens())] {
+        let original = subject_state(tokens);
+        let doc = store.subject_to_doc(original.clone()).unwrap();
+        // Compare identical sealed fields. Sealing again generates new nonces.
+        let current = serialize_to_vec(&doc).unwrap();
+        let previous: PreviousSubjectDoc = deserialize_from_slice(&current).unwrap();
+        let old = serialize_to_vec(&previous).unwrap();
+        assert_eq!(current, old);
+        let decoded: SubjectDoc = deserialize_from_slice(&old).unwrap();
+        assert_eq!(serialize_to_vec(&decoded).unwrap(), old);
+        let restored = store.subject_from_doc(decoded).unwrap();
+        assert!(restored.access_handle.is_none());
+        assert_eq!(restored.tokens, original.tokens);
+    }
+}
+
+#[tokio::test]
+async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
+    use mongodb::bson::{deserialize_from_slice, serialize_to_vec};
+    let store = store().await;
+    let mut tokens = subject_tokens();
+    tokens.refresh_token = None;
+    let mut original = subject_state(Some(tokens));
+    original.access_handle = Some(cma_auth::AccessHandle {
+        binding_id: SecretValue::new("fixture-binding-id".into()),
+        signing_key: SecretValue::new("fixture-signing-material".into()),
+    });
+    let document = store.subject_to_doc(original.clone()).unwrap();
+    let bytes = serialize_to_vec(&document).unwrap();
+    let diagnostic = format!("{original:?} {document:?}");
+    for secret in ["fixture-binding-id", "fixture-signing-material"] {
+        assert!(!bytes
+            .windows(secret.len())
+            .any(|window| window == secret.as_bytes()));
+        assert!(!diagnostic.contains(secret));
+    }
+    let restored = store
+        .subject_from_doc(deserialize_from_slice(&bytes).unwrap())
+        .unwrap();
+    assert_eq!(restored.access_handle, original.access_handle);
+    assert_eq!(restored.tokens, original.tokens);
+
+    let mut missing_key = document.clone();
+    missing_key.access_signing_key = None;
+    let mut missing_id = document.clone();
+    missing_id.access_binding_id = None;
+    let mut swapped = document.clone();
+    std::mem::swap(
+        &mut swapped.access_binding_id,
+        &mut swapped.access_signing_key,
+    );
+    let mut foreign = subject_state(original.tokens.clone());
+    foreign.subject = SubjectId::new("other-owner");
+    let mut foreign = store.subject_to_doc(foreign).unwrap();
+    foreign.access_binding_id = document.access_binding_id;
+    foreign.access_signing_key = document.access_signing_key;
+    for broken in [missing_key, missing_id, swapped, foreign] {
+        assert!(matches!(
+            store.subject_from_doc(broken),
+            Err(StoreError::Malformed(_))
+        ));
+    }
+
+    let old: PreviousSubjectDoc = deserialize_from_slice(&bytes).unwrap();
+    let rewritten = serialize_to_vec(&old).unwrap();
+    let used_up = store
+        .subject_from_doc(deserialize_from_slice(&rewritten).unwrap())
+        .unwrap();
+    assert_eq!(used_up.tokens, original.tokens);
+    assert!(used_up.access_handle.is_none());
+    assert_eq!(used_up.renewal(), cma_auth::person_access::Renewal::Absent);
+}
+
 #[test]
 fn browser_login_documents_are_explicitly_schema_v1() {
     let document = MongoAuthStore::browser_login_to_doc(BrowserLogin {
