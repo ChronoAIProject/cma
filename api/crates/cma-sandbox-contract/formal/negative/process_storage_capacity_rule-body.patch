@@ -3,6 +3,5 @@
 @@ -198,3 +198,3 @@
  pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
 -    metadata - root - classes
--}
 +    metadata - root
-+}
+ }
