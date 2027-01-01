@@ -6,12 +6,12 @@ use cma_operation_runner::{
         Confirmed, PhaseBError, RollbackCause,
     },
     receiver::{
-        receiver_operation_renews, receiver_window_live, ProviderEntry, ReceiverClaim,
-        ReceiverRollbackPlan,
+        advance_receiver_server_time, receiver_operation_renews, receiver_window_live,
+        ProviderEntry, ReceiverClaim, ReceiverGrantWindow, ReceiverRollbackPlan,
     },
 };
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     placement::WorkScope,
 };
 
@@ -271,5 +271,23 @@ pub fn operation_grant_readback<Claim>(
         OperationGrantRenewal::Renewed(claim) => Some(Some(claim)),
         OperationGrantRenewal::AtDeadline => Some(None),
         OperationGrantRenewal::Mismatch => None,
+    }
+}
+
+// Rule — Build the receiver window from the exact lease bounds and the two saturated clock observations.
+#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures receiver_grant_clock_window_rule(lease, server_ms, elapsed_ms, placement_ms, window)))]
+pub fn receiver_grant_clock_window(
+    lease: &ActiveOpLease,
+    server_ms: i64,
+    elapsed_ms: u128,
+    placement_ms: u128,
+) -> ReceiverGrantWindow {
+    let lease = lease.observe();
+    ReceiverGrantWindow {
+        phase: lease.phase,
+        lease_until_ms: lease.until_ms,
+        deadline_at_ms: lease.deadline_ms,
+        server_now_ms: advance_receiver_server_time(server_ms, elapsed_ms),
+        placement_remaining_ms: advance_receiver_server_time(0, placement_ms),
     }
 }

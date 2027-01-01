@@ -6,17 +6,21 @@ use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{
         receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverGrantRefresh,
-        ReceiverRollbackPlan, WorkerReclaim,
+        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerReclaim,
     },
 };
-use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, OpExecPhase},
+    status::SandboxStatus,
+};
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
     operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
-    receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal,
-    ReceiverClaimGate, ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
+    receiver_grant_clock_window, receiver_provider_window, receiver_refresh_progress,
+    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry,
+    OperationGrantRenewal, ReceiverClaimGate, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -230,4 +234,17 @@ where
         progress = receiver_refresh_progress(progress, advanced);
     }
     Ok(Some(progress))
+}
+
+// formal: blocked — Observe server elapsed time before the placement interval and pass the exact lease. | Tokio Instant | receiver_grant_clock_window | receiver_incarnation::receiver_challenge_window_keeps_lease_and_clock_observations
+pub fn observe_receiver_grant_window(
+    lease: &ActiveOpLease,
+    clock: (i64, Instant),
+    placement: Instant,
+) -> ReceiverGrantWindow {
+    let elapsed_ms = clock.1.elapsed().as_millis();
+    let placement_ms = placement
+        .saturating_duration_since(Instant::now())
+        .as_millis();
+    receiver_grant_clock_window(lease, clock.0, elapsed_ms, placement_ms)
 }

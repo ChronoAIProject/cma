@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -123,3 +123,3 @@
+     &&& window.server_now_ms as int == (if current > limit { limit } else { current })
+-    &&& window.placement_remaining_ms as int == (if placement_ms as int > limit { limit } else { placement_ms as int })
++    &&& window.placement_remaining_ms as int <= (if placement_ms as int > limit { limit } else { placement_ms as int })
+ }

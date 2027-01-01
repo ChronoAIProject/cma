@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::revive_operation_renewal_result;
+use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
 verus! {
@@ -109,5 +110,19 @@ pub open spec fn operation_grant_readback_rule<Claim>(
     &&& (readback is None <==> renewal is Mismatch)
     &&& (readback == Some(None) <==> renewal is AtDeadline)
     &&& (renewal matches OperationGrantRenewal::Renewed(claim) ==> readback == Some(Some(claim)))
+}
+
+pub open spec fn receiver_grant_clock_window_rule(
+    lease: &ActiveOpLease, server_ms: i64, elapsed_ms: u128, placement_ms: u128,
+    window: ReceiverGrantWindow,
+) -> bool {
+    let limit = i64::MAX as int;
+    let elapsed = if elapsed_ms as int > limit { limit } else { elapsed_ms as int };
+    let current = server_ms as int + elapsed;
+    let facts = lease_facts(lease);
+    &&& (window.phase, window.lease_until_ms, window.deadline_at_ms)
+        == (facts.7, facts.5, facts.6)
+    &&& window.server_now_ms as int == (if current > limit { limit } else { current })
+    &&& window.placement_remaining_ms as int == (if placement_ms as int > limit { limit } else { placement_ms as int })
 }
 }

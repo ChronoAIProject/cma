@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
     provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
-    worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantStep, ReceiverGrantWindow,
-    ReceiverRollbackPlan, WorkerLeaseAcquisition,
+    worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantStep, ReceiverRollbackPlan,
+    WorkerLeaseAcquisition,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -13,9 +13,9 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
-    observe_provider_entry, observe_provider_window, read_refreshed_grant, reclaim_receiver,
-    refresh_grant_placement, refresh_receiver_grants, reread_receiver_rollback,
-    settle_displaced_receiver,
+    observe_provider_entry, observe_provider_window, observe_receiver_grant_window,
+    read_refreshed_grant, reclaim_receiver, refresh_grant_placement, refresh_receiver_grants,
+    reread_receiver_rollback, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
@@ -316,23 +316,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 if !receiver_grant_placement_matches(view.work_scope(), scope, candidate) {
                     return Ok(None);
                 }
-                let (server_now_ms, server_sampled_at) =
-                    resolve_server_clock(&self.store, status, &mut clock).await?;
-                let effective_now_ms = advance_server_time_ms(server_now_ms, server_sampled_at);
-                let placement_remaining_ms = i64::try_from(
-                    view.valid_until()
-                        .saturating_duration_since(Instant::now())
-                        .as_millis(),
-                )
-                .unwrap_or(i64::MAX);
+                let sampled = resolve_server_clock(&self.store, status, &mut clock).await?;
                 let ReceiverGrantPlan::CheckAgain { refreshes } = receiver_grant_plan(
-                    ReceiverGrantWindow {
-                        phase: claim.lease.phase,
-                        lease_until_ms: claim.lease.lease_until_ms,
-                        deadline_at_ms: claim.lease.deadline_at_ms,
-                        server_now_ms: effective_now_ms,
-                        placement_remaining_ms,
-                    },
+                    observe_receiver_grant_window(&claim.lease, sampled, view.valid_until()),
                     lease_floor_ms,
                     ReceiverGrantStep::Prepare {
                         refresh_below_ms: min_ms,
@@ -402,24 +388,13 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 {
                     return Ok(None);
                 }
-                let (current_ms, sampled_at) =
-                    resolve_server_clock(&self.store, status, &mut clock).await?;
-                let check_now_ms = advance_server_time_ms(current_ms, sampled_at);
-                let committed_placement_ms = i64::try_from(
-                    committed_view
-                        .valid_until()
-                        .saturating_duration_since(Instant::now())
-                        .as_millis(),
-                )
-                .unwrap_or(i64::MAX);
+                let sampled = resolve_server_clock(&self.store, status, &mut clock).await?;
                 if receiver_grant_plan(
-                    ReceiverGrantWindow {
-                        phase: claim.lease.phase,
-                        lease_until_ms: claim.lease.lease_until_ms,
-                        deadline_at_ms: claim.lease.deadline_at_ms,
-                        server_now_ms: check_now_ms,
-                        placement_remaining_ms: committed_placement_ms,
-                    },
+                    observe_receiver_grant_window(
+                        &claim.lease,
+                        sampled,
+                        committed_view.valid_until(),
+                    ),
                     lease_floor_ms,
                     ReceiverGrantStep::BeforeChallenge,
                 ) != ReceiverGrantPlan::Challenge

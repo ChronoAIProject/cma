@@ -196,6 +196,46 @@ async fn rollback_reread_keeps_the_original_fence_and_phase() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn receiver_challenge_window_keeps_lease_and_clock_observations() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::observe_receiver_grant_window,
+        receiver_acquisition_rules::receiver_grant_clock_window,
+    };
+    use std::time::Duration;
+    use tokio::time::{advance, Instant};
+
+    let lease = lease(None, 47);
+    let sampled_at = Instant::now();
+    let placement = sampled_at + Duration::from_millis(30);
+    advance(Duration::from_millis(7)).await;
+    let window = observe_receiver_grant_window(&lease, (11, sampled_at), placement);
+    assert_eq!(
+        (window.phase, window.lease_until_ms, window.deadline_at_ms),
+        (OpExecPhase::Executing, 47, 500)
+    );
+    assert_eq!(
+        (window.server_now_ms, window.placement_remaining_ms),
+        (18, 23)
+    );
+    let saturated = receiver_grant_clock_window(&lease, i64::MAX - 2, 9, u128::MAX);
+    assert_eq!(
+        (saturated.server_now_ms, saturated.placement_remaining_ms),
+        (i64::MAX, i64::MAX)
+    );
+    let negative = receiver_grant_clock_window(&lease, i64::MIN, u128::MAX, 0);
+    assert_eq!(
+        (negative.server_now_ms, negative.placement_remaining_ms),
+        (-1, 0)
+    );
+    advance(Duration::from_millis(23)).await;
+    assert_eq!(
+        observe_receiver_grant_window(&lease, (11, sampled_at), placement).placement_remaining_ms,
+        0
+    );
+}
+
 #[test]
 fn receiver_watermark_plan_rule() {
     use WatermarkPlan::*;

@@ -1,17 +1,29 @@
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
-use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope};
+use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
     provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
-    operation_grant_readback, receiver_refresh_progress,
+    operation_grant_readback, receiver_grant_clock_window, receiver_refresh_progress,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_receiver_grant_clock_window_rule(lease: &ActiveOpLease, sampled: i64, elapsed: u128, remaining: u128) {
+    let fixture = receiver_grant_clock_window(lease, 17, 5, 29);
+    let saturated = receiver_grant_clock_window(lease, i64::MAX - 1, 9, u128::MAX);
+    assert(fixture.server_now_ms == 22 && fixture.placement_remaining_ms == 29 && saturated.server_now_ms == i64::MAX && saturated.placement_remaining_ms == i64::MAX); // checks receiver_grant_clock_window_rule with receiver_acquisition::check_receiver_grant_clock_window_rule in receiver_incarnation::receiver_challenge_window_keeps_lease_and_clock_observations
+    let window = receiver_grant_clock_window(lease, sampled, elapsed, remaining);
+    let observed = lease.observe();
+    assert(window.phase == observed.phase);
+    assert(window.lease_until_ms == observed.until_ms && window.deadline_at_ms == observed.deadline_ms);
+    assert(sampled <= window.server_now_ms && window.placement_remaining_ms >= 0);
+    assert(remaining <= i64::MAX as u128 ==> window.placement_remaining_ms as u128 == remaining);
+}
+
 pub fn check_receiver_refresh_progress_rule(prior: ReceiverRefreshProgress, advanced: bool) {
     let unchanged = receiver_refresh_progress(ReceiverRefreshProgress::KeepClock, false);
     let changed = receiver_refresh_progress(ReceiverRefreshProgress::ResampleClock, true);
