@@ -226,6 +226,16 @@ async fn ambiguous_delivery_is_durable_and_blocks_a_repeat() {
             operation_sequence: sequence
         })
     );
+    // Only a command's own record starts the check of its send. A Stop cannot
+    // act either, but it asks for the runtime's proof at once.
+    assert_eq!(registry.unclear_sends(), 0);
+    assert_eq!(
+        service.interrupt(&owner(), &ready.id).await,
+        Err(AgentOperationError::DispatchRecoveryRequired {
+            operation_sequence: sequence
+        })
+    );
+    assert_eq!(registry.unclear_sends(), 1);
     assert_eq!(registry.resolutions(), 2);
     assert_eq!(inputs.lock().unwrap().len(), 1);
 

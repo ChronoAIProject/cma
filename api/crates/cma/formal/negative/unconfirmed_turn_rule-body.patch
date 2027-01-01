@@ -1,0 +1,11 @@
+--- a/src/store/stale_turns/evidence/rules.rs
++++ b/src/store/stale_turns/evidence/rules.rs
+@@ -79,7 +79,7 @@
+ // Rule — Only the terminal reconciliation of a send that was not received may look past a Stop of its turn.
+ #[cfg_attr(verus_keep_ghost, verus_spec(looks_past => ensures unconfirmed_turn_rule(for_terminal, not_received, turn, looks_past)))]
+ pub fn unconfirmed_turn(for_terminal: bool, not_received: bool, turn: Option<u64>) -> Option<u64> {
+-    if for_terminal && not_received {
++    if for_terminal || not_received {
+         turn
+     } else {
+         None
