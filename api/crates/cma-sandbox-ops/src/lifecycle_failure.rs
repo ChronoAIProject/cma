@@ -21,7 +21,7 @@ use vstd::prelude::*;
 include!("lifecycle_failure_spec.rs");
 
 macro_rules! closed_codes {
-    ($name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
+    ($name:ident { $($variant:ident),+ $(,)? }) => {
         #[cfg_attr(verus_keep_ghost, verus_verify)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum $name {
@@ -37,35 +37,35 @@ macro_rules! closed_codes {
 }
 
 closed_codes!(Phase {
-    Discovery => "discovery", Execution => "execution", Reconciliation => "reconciliation"
+    Discovery, Execution, Reconciliation
 });
 closed_codes!(Origin {
-    Discovery => "discovery", OwnershipAcquire => "ownership_acquire",
-    AuthorityScope => "authority_scope", Claim => "claim", Execute => "execute",
-    PostWorkRead => "post_work_read", ContinuationRead => "continuation_read",
-    Handoff => "handoff", Reconciliation => "reconciliation", Unspecified => "unspecified"
+    Discovery, OwnershipAcquire,
+    AuthorityScope, Claim, Execute,
+    PostWorkRead, ContinuationRead,
+    Handoff, Reconciliation, Unspecified
 });
 closed_codes!(CauseClass {
-    OwnershipStale => "ownership_stale", OwnershipUnavailable => "ownership_unavailable",
-    OwnershipInvalid => "ownership_invalid", IncompatibleProtocol => "incompatible_protocol",
-    StoreConflict => "store_conflict", StoreUnavailable => "store_unavailable",
-    StoredDataInvalid => "stored_data_invalid", DomainRefusal => "domain_refusal",
-    TaskCancelled => "task_cancelled", TaskPanicked => "task_panicked"
+    OwnershipStale, OwnershipUnavailable,
+    OwnershipInvalid, IncompatibleProtocol,
+    StoreConflict, StoreUnavailable,
+    StoredDataInvalid, DomainRefusal,
+    TaskCancelled, TaskPanicked
 });
 closed_codes!(DetailCode {
-    NotApplicable => "not_applicable", Suppressed => "unstructured_detail_suppressed",
-    DiscoveryDeadline => "discovery_deadline",
-    OwnedAgentDiscoveryDeadline => "owned_agent_discovery_deadline",
-    OwnershipDeadline => "ownership_deadline",
-    ReceiverRevocationUnconfirmed => "receiver_revocation_unconfirmed",
-    ClaimRetryExhausted => "claim_retry_exhausted", ClaimReadFailed => "claim_read_failed",
-    WorkspaceWaitParentFenceExhausted => "workspace_wait_parent_fence_exhausted",
-    ClaimDriverFailed => "claim_driver_failed",
-    ClaimPublicationCustodyFailed => "claim_publication_custody_failed",
-    StartupWriteConflict => "startup_mongo_write_conflict",
-    StartupTransientAbort => "startup_mongo_transient_abort",
-    StartupUnknownCommit => "startup_mongo_unknown_commit",
-    StartupDeadline => "startup_store_deadline"
+    NotApplicable, Suppressed,
+    DiscoveryDeadline,
+    OwnedAgentDiscoveryDeadline,
+    OwnershipDeadline,
+    ReceiverRevocationUnconfirmed,
+    ClaimRetryExhausted, ClaimReadFailed,
+    WorkspaceWaitParentFenceExhausted,
+    ClaimDriverFailed,
+    ClaimPublicationCustodyFailed,
+    StartupWriteConflict,
+    StartupTransientAbort,
+    StartupUnknownCommit,
+    StartupDeadline
 });
 
 impl Phase {
