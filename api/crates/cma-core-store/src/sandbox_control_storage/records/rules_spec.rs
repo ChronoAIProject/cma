@@ -55,6 +55,14 @@ verus! {
         )
     }
 
+    pub open spec fn indexed_field_agrees(field: IndexedField<'_>) -> bool {
+        control_index_agrees_rule(field.key, field.observed, field.expected, true)
+    }
+
+    pub open spec fn every_control_index_rule(fields: &[IndexedField<'_>], agree: bool) -> bool {
+        agree <==> forall |i: int| 0 <= i < fields@.len() ==> indexed_field_agrees(#[trigger] fields@[i])
+    }
+
     pub open spec fn control_ledger_index_plan_rule(plan: [ControlLedgerIndex; 5]) -> bool {
         let observed = plan@[0];
         let idempotency = plan@[1];

@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -109,3 +109,3 @@
+     }
+-    Some(&deadlines[shortest])
++    Some(&deadlines[count - 1])
+ }

@@ -1,6 +1,7 @@
 //! Independent assertions for the evidence of a reviewed retirement.
 use cma::store::sandbox_maintenance::reviewed_retirement::eligibility_rules::{
-    agent_holds, retirement_step, workspace_holds, AgentRow, IdleFinding, RetirementFacts,
+    agent_holds, any_agent_holds, any_workspace_holds, retirement_step, reviewed_agent_holds_rule,
+    reviewed_workspace_holds_rule, workspace_holds, AgentRow, IdleFinding, RetirementFacts,
     RetirementStep, RowFinding, WorkspaceRow,
 };
 use vstd::prelude::*;
@@ -72,5 +73,32 @@ pub fn check_reviewed_workspace(row: WorkspaceRow, cutoff: u64) {
     let ready_late = workspace_holds(&WorkspaceRow { created_at: Some(7), ready_at: Some(Some(9)), removed_at: None }, 9);
     let removed_late = workspace_holds(&WorkspaceRow { created_at: Some(7), ready_at: None, removed_at: Some(Some(9)) }, 9);
     assert(!bare && !older && unreadable && ready_late && removed_late); // checks reviewed_workspace_holds_rule with check_reviewed_workspace in a_workspace_holds_for_each_recorded_time_alone
+}
+
+pub fn check_reviewed_agents(owner: &str, parent: &str) {
+    let quiet = AgentRow { owner, sandbox: parent, parent_owner: owner, parent, updated_at: Some(8), live: true, work_settled: true, work_leased: false, turn_active: false, messages_queued: false, stop_requested: false };
+    let recent = AgentRow { updated_at: Some(9), ..quiet };
+    let none: &[AgentRow<'_>] = &[];
+    let empty = any_agent_holds(none, 9);
+    let one: &[AgentRow<'_>] = &[AgentRow { ..recent }];
+    let others: &[AgentRow<'_>] = &[AgentRow { ..quiet }, AgentRow { ..quiet }];
+    let first: &[AgentRow<'_>] = &[AgentRow { ..recent }, AgentRow { ..quiet }];
+    let last: &[AgentRow<'_>] = &[AgentRow { ..quiet }, AgentRow { ..recent }];
+    let (single, free) = (any_agent_holds(one, 9), any_agent_holds(others, 9));
+    let (leading, closing) = (any_agent_holds(first, 9), any_agent_holds(last, 9));
+    assert(reviewed_agent_holds_rule(one@[0], 9, true) && reviewed_agent_holds_rule(first@[0], 9, true) && reviewed_agent_holds_rule(last@[1], 9, true));
+    assert(!empty && single && !free && leading && closing); // checks reviewed_agents_hold_rule with check_reviewed_agents in one_row_that_holds_is_enough_at_every_place
+}
+
+pub fn check_reviewed_workspaces() {
+    let none: &[WorkspaceRow] = &[];
+    let one: &[WorkspaceRow] = &[WorkspaceRow { created_at: Some(9), ready_at: None, removed_at: None }];
+    let others: &[WorkspaceRow] = &[WorkspaceRow { created_at: Some(8), ready_at: None, removed_at: None }, WorkspaceRow { created_at: Some(7), ready_at: None, removed_at: None }];
+    let first: &[WorkspaceRow] = &[WorkspaceRow { created_at: Some(9), ready_at: None, removed_at: None }, WorkspaceRow { created_at: Some(8), ready_at: None, removed_at: None }];
+    let last: &[WorkspaceRow] = &[WorkspaceRow { created_at: Some(8), ready_at: None, removed_at: None }, WorkspaceRow { created_at: Some(9), ready_at: None, removed_at: None }];
+    let (empty, single, free) = (any_workspace_holds(none, 9), any_workspace_holds(one, 9), any_workspace_holds(others, 9));
+    let (leading, closing) = (any_workspace_holds(first, 9), any_workspace_holds(last, 9));
+    assert(reviewed_workspace_holds_rule(one@[0], 9, true) && reviewed_workspace_holds_rule(first@[0], 9, true) && reviewed_workspace_holds_rule(last@[1], 9, true));
+    assert(!empty && single && !free && leading && closing); // checks reviewed_workspaces_hold_rule with check_reviewed_workspaces in one_row_that_holds_is_enough_at_every_place
 }
 }

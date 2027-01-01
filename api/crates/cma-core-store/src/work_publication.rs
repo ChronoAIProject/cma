@@ -15,8 +15,8 @@ use crate::CoreStore;
 
 pub mod rules;
 use rules::{
-    claim_applies, claimed_collection, collection_claim, domain_report, renewal_is_covered,
-    sandbox_write_carries_the_fence, workspace_custody_is_claimed, write_is_retried,
+    any_claim_holds_workspace, claim_applies, claimed_collection, collection_claim, domain_report,
+    renewal_is_covered, sandbox_write_carries_the_fence, shortest_deadline, write_is_retried,
     ClaimedCollection, ClaimedRow, FenceFailure, RenewalClaim, WorkspaceCustody,
 };
 
@@ -32,24 +32,22 @@ fn custody(row: &Workspace) -> WorkspaceCustody<'_> {
     }
 }
 
-// formal: core — Bound a Workspace write by the shortest deadline of the current claims. | work authority chain and clock | Apply a deadline only to a write under the exact claim. The authority chain refuses an ended claim. | work_publication::rules::workspace_custody_is_claimed
+// formal: core — Bound a Workspace write by the shortest deadline of the current claims. | work authority chain and clock | Apply a deadline only to a write under the exact claim. The authority chain refuses an ended claim. | work_publication::rules::any_claim_holds_workspace
 pub fn workspace_deadline(workspace: &Workspace) -> Result<Option<Instant>, SandboxStoreError> {
     let chain = WorkAuthority::current()?;
-    let mut claims_workspace = false;
-    for authority in &chain {
-        if let ClaimedWork::Workspace(claimed) = authority.claimed() {
-            claims_workspace |= workspace_custody_is_claimed(custody(claimed), custody(workspace));
-        }
-    }
-    if !claims_workspace {
+    let claims: Vec<_> = (chain.iter())
+        .map(|authority| match authority.claimed() {
+            ClaimedWork::Workspace(claimed) => Some(custody(claimed)),
+            ClaimedWork::Sandbox(_) => None,
+        })
+        .collect();
+    if !any_claim_holds_workspace(&claims, custody(workspace)) {
         return Ok(None);
     }
-    chain
-        .iter()
+    let deadlines = (chain.iter())
         .map(WorkAuthority::deadline)
-        .try_fold(None, |shortest, deadline| {
-            deadline.map(|until| Some(shortest.map_or(until, |old: Instant| old.min(until))))
-        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(shortest_deadline(&deadlines, |left, right| left < right).copied())
 }
 
 // formal: core — Repeat a Workspace write that MongoDB aborted, within the deadline of its claim. | MongoDB driver and clock | cma_kit_mongo::transactions::is_transient reads the abort label. A refusal of the store inside a driver error stays that refusal. | work_publication::rules::write_is_retried

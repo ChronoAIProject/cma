@@ -51,6 +51,70 @@ pub fn workspace_custody_is_claimed(
         && claimed.status == observed.status
 }
 
+// Rule — A Workspace write is under the work when any of its claims, at whatever place, holds this Workspace. The claim of a Sandbox is None.
+#[cfg_attr(verus_keep_ghost, verus_spec(held => ensures claimed_workspace_rule(claims, observed, held)))]
+pub fn any_claim_holds_workspace(
+    claims: &[Option<WorkspaceCustody<'_>>],
+    observed: WorkspaceCustody<'_>,
+) -> bool {
+    let mut held = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= claims.len(),
+            held == exists |i: int| 0 <= i < index && claim_holds_workspace(#[trigger] claims@[i], observed),
+        decreases claims.len() - index,
+    ))]
+    while index < claims.len() {
+        let here = match claims[index] {
+            Some(claimed) => workspace_custody_is_claimed(claimed, observed),
+            None => false,
+        };
+        held = held || here;
+        index += 1;
+    }
+    held
+}
+
+// Rule — The shortest deadline of all claims bounds a write, the first one among equals. Without a claim there is none.
+#[cfg_attr(verus_keep_ghost, verus_spec(shortest =>
+    requires deadline_order_answers(deadlines, earlier),
+    ensures shortest_deadline_rule(deadlines, earlier, shortest),
+))]
+pub fn shortest_deadline<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    deadlines: &'a [T],
+    earlier: F,
+) -> Option<&'a T> {
+    let count = deadlines.len();
+    if count == 0 {
+        return None;
+    }
+    let mut shortest = 0;
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant count == deadlines.len(), shortest < index <= count, deadline_order_answers(deadlines, earlier),
+            forall |i: int| 0 <= i < index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest as int)),
+            forall |i: int| 0 <= i < shortest ==> #[trigger] deadline_before(earlier, deadlines, shortest as int, i),
+        decreases count - index,
+    ))]
+    while index < count {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let (left, right) = (&deadlines@[index as int], &deadlines@[shortest as int]);
+            assert(crate::rules::answers_one_result_for(earlier, left, right));
+        }
+        let sooner = earlier(&deadlines[index], &deadlines[shortest]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            the_shorter_deadline_leads(earlier, deadlines, shortest as int, index as int, sooner);
+        }
+        if sooner {
+            shortest = index;
+        }
+        index += 1;
+    }
+    Some(&deadlines[shortest])
+}
+
 // Rule — Only a write that MongoDB aborted is retried, and never after the last attempt.
 #[cfg_attr(verus_keep_ghost, verus_spec(retried => ensures write_retry_rule(attempt, attempts, aborted, retried)))]
 pub fn write_is_retried(attempt: usize, attempts: usize, aborted: bool) -> bool {

@@ -61,4 +61,14 @@ pub open spec fn reviewed_workspace_holds_rule(row: WorkspaceRow, cutoff: u64, h
         && (row.ready_at is Some ==> reviewed_time_is_older(row.ready_at->Some_0, cutoff))
         && (row.removed_at is Some ==> reviewed_time_is_older(row.removed_at->Some_0, cutoff))
 }
+
+/// One Agent that holds is enough, wherever it stands in the list.
+pub open spec fn reviewed_agents_hold_rule(rows: &[AgentRow<'_>], cutoff: u64, holds: bool) -> bool {
+    holds <==> exists |i: int| 0 <= i < rows@.len() && reviewed_agent_holds_rule(#[trigger] rows@[i], cutoff, true)
+}
+
+/// One Workspace that holds is enough, wherever it stands in the list.
+pub open spec fn reviewed_workspaces_hold_rule(rows: &[WorkspaceRow], cutoff: u64, holds: bool) -> bool {
+    holds <==> exists |i: int| 0 <= i < rows@.len() && reviewed_workspace_holds_rule(#[trigger] rows@[i], cutoff, true)
+}
 }
