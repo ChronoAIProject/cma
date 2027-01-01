@@ -10,6 +10,7 @@ async fn desktop_image_origin_survives_operation_reclaim_and_release_change() {
     let db = client.database(&name);
     let operations = MongoAgentLifecycleStore::open(&db).await.unwrap();
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     store.runtime_image_origin_enabled = true;
     let original = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let successor = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
