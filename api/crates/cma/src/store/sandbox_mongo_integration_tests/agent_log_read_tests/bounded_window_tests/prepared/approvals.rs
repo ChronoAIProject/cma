@@ -118,17 +118,101 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
         .await
         .unwrap();
     f.reset_commands();
-    let captured = crate::store::agent_conversation_store::reads::pending_approvals_snapshot(
-        &f.store,
-        &f.id,
-        &mut session,
-    )
-    .await
-    .unwrap();
+    let captured = f
+        .store
+        .notification_approvals(&f.id, &mut session)
+        .await
+        .unwrap();
     assert_eq!(captured, expected);
+    let agent = f
+        .store
+        .notification_agent(&f.id, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let sandbox = f
+        .store
+        .notification_sandbox(&agent.sandbox_id, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.id, f.id);
+    assert_eq!(sandbox.id, agent.sandbox_id);
+    assert_eq!(sandbox.owner, agent.owner);
+
+    use cma_notifications::{service::NotificationLink, store::InboxAuthority};
+    use mongodb::bson::Bson;
+    let database = f.client.database(&f.name);
+    let model = Arc::new(f.store.clone());
+    let authority =
+        crate::composition::notification_copy_authority_for_test(&database, Some(model));
+    let approval = Bson::String("z".into());
+    let copy = authority
+        .automatic_copy(
+            &agent.owner,
+            "agent_approval_needed",
+            agent.id.as_str(),
+            &approval,
+            &mut session,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(copy.1, Some(NotificationLink::Agent(agent.id.clone())));
+    assert!(authority
+        .automatic_copy(
+            &SubjectId::new("different-owner"),
+            "agent_approval_needed",
+            agent.id.as_str(),
+            &approval,
+            &mut session
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(authority
+        .automatic_copy(
+            &agent.owner,
+            "agent_approval_needed",
+            agent.id.as_str(),
+            &Bson::String("missing".into()),
+            &mut session
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        authority
+            .automatic_copy(
+                &sandbox.owner,
+                "sandbox_runtime_update_finished",
+                sandbox.id.as_str(),
+                &Bson::Null,
+                &mut session
+            )
+            .await
+            .unwrap(),
+        Some((
+            format!("Sandbox {} finished updating.", sandbox.name),
+            Some(NotificationLink::Sandbox(sandbox.id.clone()))
+        ))
+    );
     f.assert_snapshot_reads();
+
     let current = f.store.pending_agent_approvals(&f.id).await.unwrap();
     assert_eq!(current, expected[..2]);
+    let mut current_session = f.client.start_session().snapshot(true).await.unwrap();
+    assert!(authority
+        .automatic_copy(
+            &agent.owner,
+            "agent_approval_needed",
+            agent.id.as_str(),
+            &approval,
+            &mut current_session
+        )
+        .await
+        .unwrap()
+        .is_none());
     f.cleanup().await;
 }
 

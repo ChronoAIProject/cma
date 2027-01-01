@@ -374,9 +374,13 @@ fn check_credit_pause_episode_matches() {
 
 fn check_credit_active_turns() {
     proof { reveal_with_fuel(cma_sandbox_domain::owner_pause::credit_active_turns_prefix, 6); }
-    let turns = [Some(9u64), None, Some(23u64), Some(9u64)];
-    let selected = credit_active_turns(&turns);
-    assert(selected@ =~= seq![(0usize, 9u64), (2usize, 23u64), (3usize, 9u64)]); // checks credit_active_turns_rule with owner_pause_client::check_credit_active_turns in owner_pause::credit_pause_drain_selects_all_observed_active_turns
+    let roster = [(Some(9u64), Some(31u64)), (None, None), (Some(23u64), Some(18u64)), (Some(9u64), Some(45u64))];
+    let late_missing = [(Some(9u64), Some(31u64)), (Some(23u64), None)];
+    let early_missing = [(Some(23u64), None), (Some(9u64), Some(31u64))];
+    let selected = credit_active_turns(&roster);
+    let late = credit_active_turns(&late_missing);
+    let early = credit_active_turns(&early_missing);
+    assert((selected matches Some(interrupts) && interrupts@ =~= seq![(0usize, 9u64, 31u64), (2usize, 23u64, 18u64), (3usize, 9u64, 45u64)]) && late.is_none() && early.is_none()); // checks credit_active_turns_rule with owner_pause_client::check_credit_active_turns in owner_pause::credit_pause_drain_selects_all_observed_active_turns
 }
 
 fn check_credit_drain_step() {

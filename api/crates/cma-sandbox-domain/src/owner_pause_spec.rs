@@ -155,25 +155,36 @@ pub open spec fn credit_pause_cohort_rule(
     &&& ((result is Ready) <==> (lineage && ready && complete))
 }
 
-pub open spec fn credit_active_turns_prefix(turns: Seq<Option<u64>>, end: int) -> Seq<(usize, u64)>
+pub open spec fn credit_turn_missing_generation(member: (Option<u64>, Option<u64>)) -> bool {
+    member.0.is_some() && member.1.is_none()
+}
+
+pub open spec fn credit_active_turns_prefix(
+    roster: Seq<(Option<u64>, Option<u64>)>, end: int,
+) -> Seq<(usize, u64, u64)>
     decreases end
 {
     if end <= 0 {
         Seq::empty()
     } else {
         let index = end - 1;
-        let previous = credit_active_turns_prefix(turns, index);
-        match turns[index] {
-            Some(turn) => previous.push((index as usize, turn)),
-            None => previous,
+        let previous = credit_active_turns_prefix(roster, index);
+        match roster[index] {
+            (Some(turn), Some(generation)) => previous.push((index as usize, turn, generation)),
+            _ => previous,
         }
     }
 }
 
 pub open spec fn credit_active_turns_rule(
-    turns: Seq<Option<u64>>, end: int, selected: Seq<(usize, u64)>,
+    roster: Seq<(Option<u64>, Option<u64>)>, selected: Option<Vec<(usize, u64, u64)>>,
 ) -> bool {
-    selected == credit_active_turns_prefix(turns, end)
+    let incomplete = exists|i: int| 0 <= i < roster.len() &&
+        credit_turn_missing_generation(#[trigger] roster[i]);
+    match selected {
+        None => incomplete,
+        Some(turns) => !incomplete && turns@ == credit_active_turns_prefix(roster, roster.len() as int),
+    }
 }
 
 pub open spec fn credit_drain_step_rule<R>(

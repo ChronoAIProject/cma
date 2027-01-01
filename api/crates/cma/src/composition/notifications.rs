@@ -8,10 +8,13 @@ mod publisher_tests;
 use cma_core_store::notice_publication::{NoticePublication, NoticePublicationSink};
 use cma_notifications::{
     store::AutomaticNotifications,
-    triggers::{plan_published_notice, PublishedCause, ResourceObservation},
+    triggers::{
+        pending_publication_requests, plan_published_notice, ApprovalChange, PublishedCause,
+        ResourceObservation,
+    },
 };
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::{AgentLogKind, PendingAgentApprovals};
+use layer2_core::sandbox::AgentLogKind;
 use mongodb::{ClientSession, Database};
 
 pub(super) struct Publisher {
@@ -63,7 +66,7 @@ impl Publisher {
 }
 
 impl NoticePublicationSink for Publisher {
-    // formal: blocked — Project the original publication records into the Notifications rule in the supplied transaction. | Async publication sink and Notifications rule | Use the exact Sandbox before and after records or the current Agent and pending approval entries, preserving session and errors. | composition::notifications::publisher_tests::publisher_uses_the_exact_owner_and_cause_transaction
+    // formal: blocked — Project the original publication records into the Notifications rule in the supplied transaction. | Async publication sink and Notifications rules | Preserve the exact before and after records. Pass every new Agent log change to pending_publication_requests and stage the retained requests in its key order using the original session. | composition::notifications::publisher_tests::publisher_uses_the_exact_owner_and_cause_transaction
     fn stage<'a>(
         &'a self,
         session: &'a mut ClientSession,
@@ -126,31 +129,43 @@ impl NoticePublicationSink for Publisher {
                     after,
                     new_entries,
                 } => {
-                    let mut pending = PendingAgentApprovals::default();
-                    for entry in new_entries {
-                        pending.observe(entry);
-                    }
-                    for entry in pending.into_entries() {
-                        if let AgentLogKind::ApprovalRequested { approval_id, .. } = &entry.kind {
-                            self.stage_publication(
-                                session,
-                                ResourceObservation {
-                                    id: before.id.as_str(),
-                                    owner: before.owner.as_str(),
-                                    status: before.status.as_str(),
-                                },
-                                ResourceObservation {
-                                    id: after.id.as_str(),
-                                    owner: after.owner.as_str(),
-                                    status: after.status.as_str(),
-                                },
-                                PublishedCause::PendingApproval {
-                                    agent: entry.agent_id.as_str(),
-                                    request: approval_id,
-                                },
-                            )
-                            .await?;
-                        }
+                    let changes = new_entries
+                        .iter()
+                        .map(|entry| match &entry.kind {
+                            AgentLogKind::ApprovalRequested { approval_id, .. } => {
+                                ApprovalChange::Request(approval_id.as_str())
+                            }
+                            AgentLogKind::ApprovalResolved { approval_id, .. } => {
+                                ApprovalChange::Resolved(approval_id.as_str())
+                            }
+                            AgentLogKind::TurnStarted { .. }
+                            | AgentLogKind::TurnCompleted { .. }
+                            | AgentLogKind::TurnFailed { .. }
+                            | AgentLogKind::TurnInterrupted { .. }
+                            | AgentLogKind::Stopped { .. }
+                            | AgentLogKind::Deleted => ApprovalChange::Reset,
+                            _ => ApprovalChange::Other,
+                        })
+                        .collect::<Vec<_>>();
+                    for (approval_id, index) in pending_publication_requests(&changes) {
+                        self.stage_publication(
+                            session,
+                            ResourceObservation {
+                                id: before.id.as_str(),
+                                owner: before.owner.as_str(),
+                                status: before.status.as_str(),
+                            },
+                            ResourceObservation {
+                                id: after.id.as_str(),
+                                owner: after.owner.as_str(),
+                                status: after.status.as_str(),
+                            },
+                            PublishedCause::PendingApproval {
+                                agent: new_entries[index].agent_id.as_str(),
+                                request: approval_id,
+                            },
+                        )
+                        .await?;
                     }
                 }
             }

@@ -21,7 +21,7 @@ use cma_notifications::{
 };
 use layer1_public::rest::notifications::{
     admin_router,
-    inbox::{inbox_router, NotificationCredential},
+    inbox::{inbox_router, NotificationCredential, NotificationInboxStore},
 };
 use layer2_core::SubjectId;
 use mongodb::{ClientSession, Database};
@@ -83,7 +83,7 @@ impl InboxAuthority for Authority {
             .map(standing)
     }
 
-    // formal: core — Borrow the verified recipient and exact retained cause. | cma_notifications::triggers::plan_automatic_copy
+    // formal: blocked — Resolve automatic notice copy for the verified recipient through the original inbox snapshot. | Async Notifications port | Forward the exact subject, notice kind, resource, cause and borrowed session when the resource store is present. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     async fn automatic_copy(
         &self,
         subject: &SubjectId,
@@ -109,7 +109,7 @@ fn standing(erasing: bool) -> RecipientStanding {
     }
 }
 
-// formal: core — Install only the credential evidence supplied by Auth on the original request. | layer1_public::rest::notifications::inbox::inbox_request_owner
+// formal: blocked — Install only the credential evidence supplied by Auth on the original request. | Axum request extensions | Preserve the verified subject and the distinct browser and key classes. Without Auth evidence do not attach an inbox credential. | auth::cookie_authorization::tests::notification_credential_tests::inbox_receives_the_exact_auth_credential
 async fn attach_credential(mut request: Request, next: Next) -> Response {
     if let Some(evidence) = request.extensions().get::<NotificationOwnerCredential>() {
         let credential = NotificationCredential {
@@ -122,6 +122,11 @@ async fn attach_credential(mut request: Request, next: Next) -> Response {
         request.extensions_mut().insert(credential);
     }
     next.run(request).await
+}
+
+// formal: no decision — Mount the supplied inbox store with the Auth evidence adapter.
+pub(crate) fn authenticated_inbox(store: Arc<dyn NotificationInboxStore>) -> Router {
+    inbox_router(store).layer(middleware::from_fn(attach_credential))
 }
 
 // formal: blocked — Mount both notification route groups when the supplied switch is enabled. | Axum router and middleware | Leave the router empty when off and mount the authenticated inbox and admin paths when on. | composition::notifications::routes::tests::one_switch_mounts_the_inbox_and_admin_routes
@@ -140,14 +145,25 @@ pub(in crate::composition) fn router(
         directory,
         model,
     });
-    let inbox = inbox_router(Arc::new(MongoInbox::new(
+    let inbox = authenticated_inbox(Arc::new(MongoInbox::new(
         database,
         authority.clone(),
         page_key,
-    )))
-    .layer(middleware::from_fn(attach_credential));
+    )));
     let administration = admin_router(Arc::new(MongoNotifications::new(database, authority)));
     inbox.merge(administration)
+}
+
+#[cfg(test)]
+pub(crate) fn notification_copy_authority_for_test(
+    database: &Database,
+    model: Option<Arc<crate::store::MongoSandboxStore>>,
+) -> impl InboxAuthority {
+    Authority {
+        database: database.clone(),
+        directory: Arc::new(MongoUserDirectoryStore::handles(database)),
+        model,
+    }
 }
 
 #[cfg(test)]
