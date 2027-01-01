@@ -184,3 +184,9 @@ pub fn reconnect_guard_for_test(
 ) -> impl Send {
     ReconnectOnDrop::new(runtimes, target)
 }
+
+// The legacy runtime adapter still owns these envelope types.
+pub use layer3_adapter::{
+    RuntimeOutputReceipt as AgentRuntimeOutputReceipt, RuntimeOutputSource as AgentRuntimeOutputSource,
+    SessionUpdate as AgentRuntimeSessionUpdate,
+};

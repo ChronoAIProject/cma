@@ -3035,3 +3035,42 @@ instead = ["layer2-core"]
 check = "person"
 text = "Use the public interface crate for public Agent command protocol handling."
 instead = ["layer1-public"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Hold live output with its original recorder until durable acknowledgement."
+items = [
+    "live_output_recorder",
+    "live_output_recorder::OutputRecorderHost",
+    "live_output_recorder::OutputObservation",
+    "live_output_recorder::spawn_update_task",
+    "live_output_recorder::spawn_observed",
+    "live_output_recorder::RetainedOutput",
+    "live_output_recorder::RetainedOutput::while_opening",
+    "live_output_recorder::record_received",
+    "live_output_recorder::process_update",
+    "live_output_recorder::acknowledge",
+    "live_output_recorder::flush_output",
+    "output_receipt_rules",
+    "output_receipt_rules::OutputSource",
+    "output_receipt_rules::ReceiptChoice",
+    "output_receipt_rules::exact_output_source",
+    "output_receipt_rules::output_receipt_choice",
+    "output_receipt_rules::clears_acknowledged_output",
+    "output_receipt_rules::keeps_newest_output",
+    "output_receipt_rules::RetainedOutputStream",
+    "output_receipt_rules::retained_output_stream",
+    "output_receipt_rules::poll_queued_progress",
+    "output_receipt_rules::OutputWait",
+    "output_receipt_rules::output_wait",
+    "output_receipt_rules::flush_before_untracked",
+    "output_receipt_rules::OutputCommit",
+    "output_receipt_rules::output_commit",
+    "output_receipt_rules::output_capacity_failure",
+    "output_receipt_rules::output_batch_completed",
+    "output_receipt_rules::OutputStoreError",
+    "output_receipt_rules::OutputStoreAction",
+    "output_receipt_rules::output_store_action",
+    "output_receipt_rules::RecordingScope",
+    "output_receipt_rules::recording_scope",
+]

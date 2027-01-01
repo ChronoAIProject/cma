@@ -1,0 +1,8 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -164,4 +164,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_batch_completed_rule(recorded, result)))]
+ pub fn output_batch_completed<E>(recorded: Result<bool, E>) -> bool {
+-    matches!(recorded, Ok(true))
++    recorded.is_ok()
+ }

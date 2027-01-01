@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    !opening && buffered() && tool_progress()
++    !opening && buffered()
+ }

@@ -321,6 +321,7 @@ pub use agent_reads::{
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
     AgentRuntimeInputSender, AgentRuntimePromptResponse, AgentRuntimeRegistry, AgentRuntimeTarget,
+    AgentRuntimeOutputReceipt, AgentRuntimeOutputSource, AgentRuntimeSessionUpdate,
     AgentRuntimeTurnStopReason, AgentRuntimeUpdate, ReconnectOnDrop,
 };
 #[doc(hidden)]

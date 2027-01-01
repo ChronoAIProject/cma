@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -58,3 +58,3 @@
+ ) -> bool {
+-    result <==> !opening && buffered.ensures((), true) && tool_progress.ensures((), true)
++    result <==> !opening && buffered.ensures((), true)
+ }

@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -39,3 +39,3 @@
+     match current {
+-        Some(source) if exact_output_source(committed, source) => ReceiptChoice::Current,
++        Some(source) if exact_output_source(committed, source) => ReceiptChoice::Pending,
+         _ => match pending {

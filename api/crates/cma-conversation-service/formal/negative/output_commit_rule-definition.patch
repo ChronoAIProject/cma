@@ -1,0 +1,9 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -80,5 +80,5 @@
+     match result {
+         OutputCommit::CapacityExceeded => capacity,
+-        OutputCommit::Acknowledge(source) => !capacity && committed == Some(source),
++        OutputCommit::Acknowledge(_) => !capacity && committed is Some,
+         OutputCommit::Buffer(receipt) => !capacity && committed is None && received == Some(receipt),
+         OutputCommit::Complete => !capacity && committed is None && received is None,

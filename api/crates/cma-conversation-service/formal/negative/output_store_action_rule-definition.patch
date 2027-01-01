@@ -1,0 +1,9 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -99,5 +99,5 @@
+     match result {
+         OutputStoreAction::Use(value) => observed == Ok(value),
+-        OutputStoreAction::Retry(detail) => observed == Err(OutputStoreError::Unavailable(detail)),
++        OutputStoreAction::Retry(_) => observed matches Err(OutputStoreError::Unavailable(_)),
+         OutputStoreAction::Refuse(error) => observed == Err(OutputStoreError::Refused(error)),
+     }

@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -6,3 +6,3 @@
+     ) == (
+-        candidate.stream@, candidate.cursor, candidate.conversation@, candidate.digest@
++        candidate.stream@, candidate.cursor, candidate.conversation@, expected.digest@
+     )

@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -81,3 +81,3 @@
+ ) -> RetainedOutputStream {
+-    if received != expected || stream == 0 {
++    if received != expected {
+         return RetainedOutputStream::Refuse;

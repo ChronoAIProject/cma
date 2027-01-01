@@ -1,0 +1,9 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -141,5 +141,5 @@
+ ) -> OutputCommit<S, R> {
+     if capacity {
+-        return OutputCommit::CapacityExceeded;
++        return OutputCommit::Complete;
+     }
+     match committed {

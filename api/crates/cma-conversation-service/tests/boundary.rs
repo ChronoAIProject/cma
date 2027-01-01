@@ -3249,3 +3249,6 @@ mod cohort_preparation_rules;
 
 #[path = "boundary/live_registry_rules.rs"]
 mod live_registry_rules;
+
+#[path = "boundary/output_receipt_rules.rs"]
+mod output_receipt_rules;

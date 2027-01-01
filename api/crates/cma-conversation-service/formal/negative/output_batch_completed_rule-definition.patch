@@ -1,0 +1,8 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -91,4 +91,4 @@
+
+ pub open spec fn output_batch_completed_rule<E>(recorded: Result<bool, E>, result: bool) -> bool {
+-    result <==> recorded == Ok(true)
++    result ==> recorded is Ok
+ }

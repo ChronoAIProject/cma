@@ -23,7 +23,7 @@ mod recovery;
 #[cfg(test)]
 #[path = "live_agents/recovery_output_tests.rs"]
 mod recovery_output_tests;
-#[path = "live_agents/updates.rs"]
+#[path = "live_agents/updates_port.rs"]
 mod updates;
 
 pub(crate) use cma_conversation_service::live_agent_registry::{

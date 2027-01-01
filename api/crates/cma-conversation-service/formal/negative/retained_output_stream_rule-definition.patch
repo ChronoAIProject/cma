@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -40,3 +40,3 @@
+         RetainedOutputStream::Remember => same_conversation && retained is None,
+-        RetainedOutputStream::Continue => same_conversation && retained == Some(stream),
++        RetainedOutputStream::Continue => same_conversation && retained.is_some(),
+         RetainedOutputStream::Refuse => !same_conversation || (retained matches Some(original) && original != stream),

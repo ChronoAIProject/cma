@@ -1,0 +1,9 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -206,5 +206,5 @@
+     match owner {
+         None => RecordingScope::Unscoped,
+-        Some(owner) => RecordingScope::Scoped(owner),
++        Some(_) => RecordingScope::Unscoped,
+     }
+ }

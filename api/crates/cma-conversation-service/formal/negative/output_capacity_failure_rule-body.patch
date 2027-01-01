@@ -1,0 +1,9 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -156,5 +156,5 @@
+ pub fn output_capacity_failure(turn_failure: Option<&str>, capacity_reason: &str) -> bool {
+     match turn_failure {
+-        Some(reason) => reason == capacity_reason,
++        Some(reason) => reason != capacity_reason,
+         None => false,
+     }

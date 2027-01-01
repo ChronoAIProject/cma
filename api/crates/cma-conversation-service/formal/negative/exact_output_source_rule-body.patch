@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -29,3 +29,3 @@
+         && expected.conversation == candidate.conversation
+-        && expected.digest == candidate.digest
++        && expected.digest == expected.digest
+ }

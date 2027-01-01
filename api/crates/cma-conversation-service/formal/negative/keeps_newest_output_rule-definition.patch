@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn keeps_newest_output_rule(pending: Option<u64>, received: u64, result: bool) -> bool {
+-    !result <==> (pending matches Some(original) && original >= received)
++    !result <==> (pending matches Some(original) && original > received)
+ }

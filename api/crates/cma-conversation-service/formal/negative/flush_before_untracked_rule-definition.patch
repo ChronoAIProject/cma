@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn flush_before_untracked_rule(has_receipt: bool, pending: bool, result: bool) -> bool {
+-    result <==> pending && !has_receipt
++    result <==> pending
+ }

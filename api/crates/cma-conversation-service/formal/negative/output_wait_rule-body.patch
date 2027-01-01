@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -114,3 +114,3 @@
+     match deadline {
+-        Some(at) => OutputWait::FlushAt(at),
++        Some(_) => OutputWait::Receive,
+         None if pending => OutputWait::Receive,

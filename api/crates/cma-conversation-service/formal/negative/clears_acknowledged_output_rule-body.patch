@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -55,3 +55,3 @@
+     };
+-    pending.stream == acknowledged.stream && pending.cursor <= acknowledged.cursor
++    pending.stream == acknowledged.stream && pending.cursor < acknowledged.cursor
+ }

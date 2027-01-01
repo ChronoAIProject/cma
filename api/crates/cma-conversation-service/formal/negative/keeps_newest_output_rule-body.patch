@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules.rs
++++ b/src/output_receipt_rules.rs
+@@ -62,3 +62,3 @@
+         None => true,
+-        Some(retained) => retained < received,
++        Some(retained) => retained <= received,
+     }

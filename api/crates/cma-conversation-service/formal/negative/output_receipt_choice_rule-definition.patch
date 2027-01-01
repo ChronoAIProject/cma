@@ -1,0 +1,7 @@
+--- a/src/output_receipt_rules_spec.rs
++++ b/src/output_receipt_rules_spec.rs
+@@ -17,3 +17,3 @@
+         ReceiptChoice::Current => has_current,
+-        ReceiptChoice::Pending => !has_current && has_pending,
++        ReceiptChoice::Pending => has_pending,
+         ReceiptChoice::Missing => !has_current && !has_pending,

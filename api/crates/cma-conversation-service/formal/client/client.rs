@@ -95,3 +95,5 @@ mod agent_log_fleet_policy_client;
 mod cohort_preparation_rules_client;
 
 mod live_registry_rules_client;
+
+mod output_receipt_rules_client;
