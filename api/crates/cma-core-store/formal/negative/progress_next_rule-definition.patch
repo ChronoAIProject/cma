@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -139,5 +139,5 @@
+@@ -150,5 +150,5 @@
          ProgressStep::CommitAborted =>
              next == if may_repeat { ProgressNext::TryAgain } else { ProgressNext::Unresolved },
 -        ProgressStep::CommitUncertain => next is Unresolved,

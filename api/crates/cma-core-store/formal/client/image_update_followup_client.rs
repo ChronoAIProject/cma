@@ -4,6 +4,7 @@ use cma_core_store::sandbox_transactions::image_update_followup_rules::{
     FollowupRefusal, FollowupResult, StageFailure, StoredOwnerEpoch,
 };
 use cma_sandbox_domain::status::SandboxStatus;
+use cma_core_store::sandbox_transactions::image_update_followup_rules::staged_result_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -83,5 +84,19 @@ verus! {
             && failed == (FollowupResult::StageFailed { transient: error == 7 })
             && refused == FollowupResult::StageRefused(FollowupRefusal::Budget) && empty is NotPending && staged is Staged;
         assert(exact); // checks staged_result_rule with image_update_followup_client::a_started_admission_keeps_its_failure in image_update_followup::a_staged_result_keeps_its_original_error
+    }
+
+    proof fn staged_result_has_one_answer<S, D, F: FnOnce(D) -> bool>(
+        staged: Result<Result<Option<S>, StageFailure<D>>, D>, transient: F,
+        one: FollowupResult, other: FollowupResult,
+    )
+        requires
+            staged matches Err(error) ==> cma_core_store::rules::answers_one_result_to(transient, error),
+            staged matches Ok(Err(StageFailure::Driver(error))) ==> cma_core_store::rules::answers_one_result_to(transient, error),
+            staged_result_rule(staged, transient, one),
+            staged_result_rule(staged, transient, other),
+        ensures
+            one == other,
+    {
     }
 }

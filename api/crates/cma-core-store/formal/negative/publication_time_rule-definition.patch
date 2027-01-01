@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -29,5 +29,5 @@
+@@ -40,5 +40,5 @@
      match stored {
          None => time == Ok::<&str, E>(proposed),
 -        Some(stored) => time == stored,

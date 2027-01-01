@@ -116,4 +116,32 @@ fn each_control_has_its_effect() {
     assert(stop@ == "workspace_child_stop"@ && delete@ == "workspace_child_delete"@); // checks child_effect_rule with workspace_control_client::each_control_has_its_effect in workspace_control::child_controls_keep_their_identity_across_workspace_takeover
 }
 
+/// The same inputs have one answer.
+proof fn operation_current_has_one_answer<L, F: FnOnce(&L, &L) -> bool>(
+    stored: Option<&L>, given: &L, same: F, one: bool, other: bool,
+)
+    requires
+        forall |stored: &L| same.requires((stored, given)),
+        forall |stored: &L, yes: bool| !(#[trigger] same.ensures((stored, given), yes) && same.ensures((stored, given), !yes)),
+        stored_operation_rule(stored, given, same, one),
+        stored_operation_rule(stored, given, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn pending_held_has_one_answer<L, F: FnOnce(&L, &L) -> bool>(
+    lease: &LeaseObservation<'_>, kind: ControlKind, held: Option<&L>, stored: &L, same: F, one: bool, other: bool,
+)
+    requires
+        forall |held: &L| same.requires((held, stored)),
+        forall |held: &L, yes: bool| !(#[trigger] same.ensures((held, stored), yes) && same.ensures((held, stored), !yes)),
+        child_pending_rule(lease, kind, held, stored, same, one),
+        child_pending_rule(lease, kind, held, stored, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

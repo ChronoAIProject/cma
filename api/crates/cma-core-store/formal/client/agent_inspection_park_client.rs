@@ -456,4 +456,137 @@ fn only_the_consumed_park_is_confirmed(lease: &ActiveOpLease)
     assert(exact is Confirm && settled is Settled && waiting is Conflict && runtime is Conflict && proof_binding is Conflict && unbound is Conflict && stale is Conflict); // checks inspection_confirm_marker_rule with agent_inspection_park_client::only_the_consumed_park_is_confirmed in agent_inspection_park::a_confirmation_needs_its_own_claim
 }
 
+/// The same inputs have one answer.
+proof fn same_stored_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: &ParkPair<'a, T>, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_park_same_rule(pair, equal, one),
+        inspection_park_same_rule(pair, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn same_fields_has_one_answer<'a, T, F: Fn(&'a T, &'a T, &'static str) -> bool>(
+    stored: &'a T, current: &'a T, fields: &[&'static str], equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T, field: &'static str| equal.requires((left, right, field)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] equal.ensures((left, right, field), yes) && equal.ensures((left, right, field), !yes)),
+        inspection_park_fields_rule(stored, current, fields@, equal, one),
+        inspection_park_fields_rule(stored, current, fields@, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn holds_retained_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    prior: &PriorRetained<'a, T>, connection: &'a T, binding: &'a T, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_park_holds_rule(prior, connection, binding, equal, one),
+        inspection_park_holds_rule(prior, connection, binding, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn recovery_plan_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    prior: Option<&PriorRetained<'a, T>>, connection: &'a T, binding: &'a T, equal: F, one: RecoveryPlan, other: RecoveryPlan,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_park_recovery_rule(prior, connection, binding, equal, one),
+        inspection_park_recovery_rule(prior, connection, binding, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn retained_refusal_has_one_answer<'a,
+    T,
+    F: Copy + Fn(&'a T, &'a T) -> bool,
+    G: Fn(&'a T, &'a T, &'static str) -> bool>(
+    prior: Option<&PriorRetained<'a, T>>, current: &CurrentRetained<'a, T>, equal: F, same_field: G, reason: &str, one: RefusalPlan, other: RefusalPlan,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, field: &'static str| same_field.requires((left, right, field)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] same_field.ensures((left, right, field), yes) && same_field.ensures((left, right, field), !yes)),
+        inspection_park_refusal_rule(prior, current, equal, same_field, reason, one),
+        inspection_park_refusal_rule(prior, current, equal, same_field, reason, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn numbered_refusal_has_one_answer<'a, T, G: Copy + Fn(&'a T, &'a T, &'static str) -> bool>(
+    prior: Option<&PriorNumbered<'a, T>>, current: &'a T, same_field: G, reason: &str, one: RefusalPlan, other: RefusalPlan,
+)
+    requires
+        forall |left: &'a T, right: &'a T, field: &'static str| same_field.requires((left, right, field)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] same_field.ensures((left, right, field), yes) && same_field.ensures((left, right, field), !yes)),
+        inspection_park_numbered_refusal_rule(prior, current, same_field, reason, one),
+        inspection_park_numbered_refusal_rule(prior, current, same_field, reason, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn claim_continues_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ClaimMarker<'_>, binding: &ParkPair<'a, T>, equal: F, incumbent: &ActiveOpLease, successor: &ActiveOpLease, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, one),
+        inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn claim_plan_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ClaimMarker<'_>, binding: &ParkPair<'a, T>, equal: F, incumbent: &ActiveOpLease, successor: &ActiveOpLease, one: ClaimPlan, other: ClaimPlan,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_park_claim_rule(marker, binding, equal, incumbent, successor, one),
+        inspection_park_claim_rule(marker, binding, equal, incumbent, successor, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn confirmation_plan_has_one_answer<'a, R, T, E: Fn(&'a R, &'a R) -> bool, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ConfirmMarker<'_>, lease: &ActiveOpLease, runtime: &ParkPair<'a, R>, equal_runtime: E, binding: &ParkPair<'a, T>, equal: F, one: ConfirmPlan, other: ConfirmPlan,
+)
+    requires
+        forall |left: &'a R, right: &'a R| equal_runtime.requires((left, right)),
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a R, right: &'a R, yes: bool| !(#[trigger] equal_runtime.ensures((left, right), yes) && equal_runtime.ensures((left, right), !yes)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        inspection_confirm_marker_rule(marker, lease, runtime, equal_runtime, binding, equal, one),
+        inspection_confirm_marker_rule(marker, lease, runtime, equal_runtime, binding, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

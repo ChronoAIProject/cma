@@ -58,7 +58,7 @@ pub fn home_is_unbound(home: HomeAttachments) -> bool {
 
 /// Rule — Without a recorded origin nothing is known, and the stored Home is not read. A bound or released Home has no unanswered request.
 #[cfg_attr(verus_keep_ghost, verus_spec(home =>
-    requires origin is Some ==> read_home.requires(()),
+    requires origin is Some ==> crate::rules::answers_one_result(read_home),
     ensures unanswered_home_rule(origin, read_home, home)
 ))]
 pub fn unanswered_home<O, H, E>(
@@ -83,8 +83,8 @@ pub fn unanswered_home<O, H, E>(
 /// Rule — The original sender is known only when the stored dispatch and the stored origin are both the single request.
 #[cfg_attr(verus_keep_ghost, verus_spec(retained =>
     requires
-        dispatch matches Some(stored) ==> same.requires((stored, single)),
-        origin matches Some(stored) ==> same.requires((stored, single)),
+        dispatch matches Some(stored) ==> crate::rules::answers_one_result_for(same, stored, single),
+        origin matches Some(stored) ==> crate::rules::answers_one_result_for(same, stored, single),
     ensures original_send_rule(dispatch, origin, single, same, retained)
 ))]
 pub fn original_send_retained<D: Copy>(
@@ -112,7 +112,7 @@ pub enum HomeMarker {
 /// Rule — A stored marker is the plain form of the request, its single form, or foreign.
 #[cfg_attr(verus_keep_ghost, verus_spec(marker =>
     requires observed matches Some(stored) ==>
-        same.requires((stored, plain)) && same.requires((stored, single)),
+        crate::rules::answers_one_result_for(same, stored, plain) && crate::rules::answers_one_result_for(same, stored, single),
     ensures home_marker_rule(observed, plain, single, same, marker)
 ))]
 pub fn home_marker<D: Copy>(
@@ -186,8 +186,8 @@ pub struct SentHomeRequest<'a, R, S> {
 /// Rule — A valid answer belongs to the same operation, the same request and the same provider scope. It holds no native authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires
-        same_request.requires((answer.request, sent.request)),
-        sent.scope matches Some(scope) ==> same_scope.requires((scope, answer.provider_scope)),
+        crate::rules::answers_one_result_for(same_request, answer.request, sent.request),
+        sent.scope matches Some(scope) ==> crate::rules::answers_one_result_for(same_scope, scope, answer.provider_scope),
     ensures home_answer_match_rule(answer, sent, same_request, same_scope, matches)
 ))]
 pub fn home_answer_matches<R, S>(
@@ -222,8 +222,8 @@ pub enum HomeAnswerCustody<'a> {
 /// Rule — A recorded answer needs the marker of a single request. A returned answer needs the same Sandbox. Both need the exact original request.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     requires
-        same_request.requires((answer.request, sent.request)),
-        sent.scope matches Some(scope) ==> same_scope.requires((scope, answer.provider_scope)),
+        crate::rules::answers_one_result_for(same_request, answer.request, sent.request),
+        sent.scope matches Some(scope) ==> crate::rules::answers_one_result_for(same_scope, scope, answer.provider_scope),
     ensures home_answer_rule(custody, answer, sent, same_request, same_scope, accepted)
 ))]
 pub fn home_answer_accepted<R, S>(

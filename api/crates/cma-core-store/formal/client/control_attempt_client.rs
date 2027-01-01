@@ -177,4 +177,64 @@ fn the_last_conflict_is_reported() {
     assert(last == Failure::Driver(112) && never == Failure::Domain(4)); // checks control_last_error_rule with control_attempt_client::the_last_conflict_is_reported in control_attempt::every_end_has_its_label_and_its_next_step
 }
 
+/// The same inputs have one answer.
+proof fn attempt_repeats_has_one_answer<D, E, F: Fn(&E) -> bool>(
+    error: &BodyError<D, E>, conflict: F, one: bool, other: bool,
+)
+    requires
+        control_conflict_known(*error, conflict),
+        *error matches BodyError::Driver(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        *error matches BodyError::Fence(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        control_repeats_rule(*error, conflict, one),
+        control_repeats_rule(*error, conflict, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn reported_error_has_one_answer<D, E, F: Fn(E) -> D, G: Fn(E) -> D>(
+    error: BodyError<D, E>, driver: F, fence: G, one: D, other: D,
+)
+    requires
+        error matches BodyError::Driver(source) ==> driver.requires((source,)),
+        error matches BodyError::Fence(source) ==> fence.requires((source,)),
+        error matches BodyError::Driver(source) ==> forall |one: D, two: D| driver.ensures((source,), one) && driver.ensures((source,), two) ==> one == two,
+        error matches BodyError::Fence(source) ==> forall |one: D, two: D| fence.ensures((source,), one) && fence.ensures((source,), two) ==> one == two,
+        control_reported_rule(error, driver, fence, one),
+        control_reported_rule(error, driver, fence, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn aborted_attempt_has_one_answer<T, W, D, E, P, F: Fn(&E) -> bool>(
+    error: BodyError<D, E>, conflict: F, confirmed: bool, one: Attempt<T, W, D, E, P>, other: Attempt<T, W, D, E, P>,
+)
+    requires
+        control_conflict_known(error, conflict),
+        error matches BodyError::Driver(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        error matches BodyError::Fence(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        control_aborted_rule(error, conflict, confirmed, one),
+        control_aborted_rule(error, conflict, confirmed, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn committed_attempt_has_one_answer<T, W, D, E, P, F: Fn(&E) -> bool>(
+    write: W, reply: CommitReply<E>, conflict: F, operation_time: Option<P>, one: Attempt<T, W, D, E, P>, other: Attempt<T, W, D, E, P>,
+)
+    requires
+        reply matches CommitReply::Retry(source) ==> conflict.requires((&source,)),
+        reply matches CommitReply::Retry(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        control_committed_rule(write, reply, conflict, operation_time, one),
+        control_committed_rule(write, reply, conflict, operation_time, other),
+    ensures
+        one == other,
+{
+}
+
 }

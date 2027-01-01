@@ -121,4 +121,95 @@ fn a_control_needs_its_receipt_its_agent_and_its_outcome() {
     assert(all && !receipt && !agent && !outcome && !none); // checks control_kept_rule with control_transaction_client::a_control_needs_its_receipt_its_agent_and_its_outcome in control_transaction::every_other_control_needs_its_workflow
 }
 
+/// The same inputs have one answer.
+proof fn held_outcome_has_one_answer<D: FnOnce() -> bool, E: FnOnce() -> bool>(
+    held: MajorOpKind, status: AgentStatus, settled: D, unchanged: E, one: bool, other: bool,
+)
+    requires
+        settled.requires(()), unchanged.requires(()),
+        forall |yes: bool| !(#[trigger] settled.ensures((), yes) && settled.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] unchanged.ensures((), yes) && unchanged.ensures((), !yes)),
+        held_outcome_rule(held, status, settled, unchanged, one),
+        held_outcome_rule(held, status, settled, unchanged, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn workflow_outcome_has_one_answer<E: FnOnce() -> bool, C: FnOnce() -> bool>(
+    current: u64, scheduled: u64, unchanged: E, continues: C, one: bool, other: bool,
+)
+    requires
+        unchanged.requires(()), continues.requires(()),
+        forall |yes: bool| !(#[trigger] unchanged.ensures((), yes) && unchanged.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] continues.ensures((), yes) && continues.ensures((), !yes)),
+        workflow_outcome_rule(current, scheduled, unchanged, continues, one),
+        workflow_outcome_rule(current, scheduled, unchanged, continues, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn control_kept_has_one_answer<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> bool>(
+    revision: Option<u64>, recorded: R, same: S, outcome: O, one: bool, other: bool,
+)
+    requires
+        same.requires(()), outcome.requires(()),
+        forall |revision: u64| recorded.requires((revision,)),
+        forall |revision: u64, yes: bool| !(#[trigger] recorded.ensures((revision,), yes) && recorded.ensures((revision,), !yes)),
+        forall |yes: bool| !(#[trigger] same.ensures((), yes) && same.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] outcome.ensures((), yes) && outcome.ensures((), !yes)),
+        control_kept_rule(revision, recorded, same, outcome, one),
+        control_kept_rule(revision, recorded, same, outcome, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn same_incarnation_has_one_answer<'a, P, O, F: FnOnce(&'a P, &'a P) -> bool, G: FnOnce(&'a O, &'a O) -> bool>(
+    current: Incarnation<'a, P, O>, expected: Incarnation<'a, P, O>, same_profile: F, same_origin: G, one: bool, other: bool,
+)
+    requires
+        same_profile.requires((current.profile, expected.profile)),
+        same_origin.requires((current.origin, expected.origin)),
+        forall |yes: bool| !(#[trigger] same_profile.ensures((current.profile, expected.profile), yes) && same_profile.ensures((current.profile, expected.profile), !yes)),
+        forall |yes: bool| !(#[trigger] same_origin.ensures((current.origin, expected.origin), yes) && same_origin.ensures((current.origin, expected.origin), !yes)),
+        incarnation_rule(current, expected, same_profile, same_origin, one),
+        incarnation_rule(current, expected, same_profile, same_origin, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn renewed_agent_has_one_answer<E: FnOnce() -> bool>(
+    stored: Option<&ActiveOpLease>, lease: &ActiveOpLease, expected: Option<&ActiveOpLease>, otherwise_equal: E, one: bool, other: bool,
+)
+    requires
+        otherwise_equal.requires(()),
+        forall |yes: bool| !(#[trigger] otherwise_equal.ensures((), yes) && otherwise_equal.ensures((), !yes)),
+        renewed_agent_rule(stored, lease, expected, otherwise_equal, one),
+        renewed_agent_rule(stored, lease, expected, otherwise_equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn proved_tail_kept_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    proved: Option<Option<&'a T>>, observed: Option<&'a T>, same: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| same.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] same.ensures((left, right), yes) && same.ensures((left, right), !yes)),
+        proved_tail_rule(proved, observed, same, one),
+        proved_tail_rule(proved, observed, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

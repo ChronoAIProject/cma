@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_phase_rules.rs
 +++ b/src/sandbox_transactions/operation_phase_rules.rs
-@@ -68,5 +68,5 @@
+@@ -226,5 +226,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures marker_awaits_deadline_rule(cause, waits)))]
  pub fn marker_awaits_deadline(cause: RollbackCause) -> bool {
 -    matches!(cause, RollbackCause::Deadline)

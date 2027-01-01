@@ -141,4 +141,47 @@ fn a_finished_restart_holds_every_parent() {
     assert(held && !other && !moved && !rejected && !parent && !checkout); // checks restart_ready_hold_rule with restart_ready_client::a_finished_restart_holds_every_parent in restart_ready::a_finished_restart_needs_every_observed_parent
 }
 
+/// The same inputs have one answer.
+proof fn restart_answered_has_one_answer<F: FnOnce() -> bool>(
+    lease: &LeaseObservation<'_>, agent: &ReopenedAgent<'_>, key: &str, effect: &RestartEffect<'_>, reply: &ReopenReply<'_>, sealed: F, one: bool, other: bool,
+)
+    requires
+        sealed.requires(()), forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        restart_ready_reply_rule(lease, agent, key, effect, reply, sealed, one),
+        restart_ready_reply_rule(lease, agent, key, effect, reply, sealed, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn restart_continues_has_one_answer<F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    agent: &ReopenedAgent<'_>, source: &RestartedFrom<'_>, reply: &ReopenReply<'_>, effect: &RestartEffect<'_>, retained: F, pinned: G, one: bool, other: bool,
+)
+    requires
+        retained.requires(()), pinned.requires(()),
+        forall |yes: bool| !(#[trigger] retained.ensures((), yes) && retained.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] pinned.ensures((), yes) && pinned.ensures((), !yes)),
+        restart_ready_source_rule(agent, source, reply, effect, retained, pinned, one),
+        restart_ready_source_rule(agent, source, reply, effect, retained, pinned, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn finished_parents_hold_has_one_answer<F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    lineage: JudgedLineage, guards: &RestartReadyGuards, written: F, retained: G, one: bool, other: bool,
+)
+    requires
+        written.requires(()), retained.requires(()),
+        forall |yes: bool| !(#[trigger] written.ensures((), yes) && written.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] retained.ensures((), yes) && retained.ensures((), !yes)),
+        restart_ready_hold_rule(lineage, guards, written, retained, one),
+        restart_ready_hold_rule(lineage, guards, written, retained, other),
+    ensures
+        one == other,
+{
+}
+
 }

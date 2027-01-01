@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_batch_rules.rs
 +++ b/src/sandbox_transactions/image_update_batch_rules.rs
-@@ -221,5 +221,5 @@
+@@ -224,5 +224,5 @@
  ) -> bool {
      match (phase, reserved) {
 -        (OpExecPhase::Executing, _) | (OpExecPhase::FencingRollback, Some(Some(_))) => true,

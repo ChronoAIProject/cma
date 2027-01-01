@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -220,5 +220,5 @@
+@@ -224,5 +224,5 @@
          },
          (ImageUpdateEffect::SuspendTarget, _) => Ok(Some(target_generation)),
 -        (ImageUpdateEffect::StartAnchor, Some(rollback)) => Ok(Some(rollback.suspended)),

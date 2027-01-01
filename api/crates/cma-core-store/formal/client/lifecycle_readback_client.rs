@@ -3,6 +3,7 @@ use cma_core_store::lifecycle_transaction::readback_rules::{
     recorded_effect_confirmed, recorded_row_confirmed, segmented_change, ReceiptCounts,
     ReceiptEffect, SegmentedChangeRoute,
 };
+use cma_core_store::lifecycle_transaction::readback_rules::{first_match_rule, recorded_row_confirmed_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -66,5 +67,31 @@ verus! {
         let first = first_publication(None::<u64>);
         let second = first_publication(Some(replaced));
         assert(first && !second); // checks first_publication_rule with lifecycle_readback_client::an_agent_publishes_once in lifecycle_readback::only_a_stored_segmented_agent_publishes
+    }
+
+    proof fn recorded_row_confirmed_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+        found: Option<T>, recorded: T, same: F,
+        one: bool, other: bool,
+    )
+        requires
+            found is Some ==> cma_core_store::rules::answers_one_result_for(same, found->0, recorded),
+            recorded_row_confirmed_rule(found, recorded, same, one),
+            recorded_row_confirmed_rule(found, recorded, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn first_match_has_one_answer<T, K, F: Fn(&T, &K) -> bool>(
+        records: &[T], wanted: &K, same: F,
+        one: Option<usize>, other: Option<usize>,
+    )
+        requires
+            forall|i: int| 0 <= i < records@.len() ==> cma_core_store::rules::answers_one_result_for(same, &#[trigger] records@[i], wanted),
+            first_match_rule(records, wanted, same, one),
+            first_match_rule(records, wanted, same, other),
+        ensures
+            one == other,
+    {
     }
 }

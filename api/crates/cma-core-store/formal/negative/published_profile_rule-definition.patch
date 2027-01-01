@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -77,5 +77,5 @@
+@@ -88,5 +88,5 @@
  ) -> bool {
      match profile {
 -        Ok(PublishedProfile::Same) => same.ensures((stored, expected), true),

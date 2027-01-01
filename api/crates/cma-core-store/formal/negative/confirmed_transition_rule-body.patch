@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_phase_rules.rs
 +++ b/src/sandbox_transactions/operation_phase_rules.rs
-@@ -15,5 +15,5 @@
+@@ -16,5 +16,5 @@
      match outcome {
          TransitionOutcome::Applied => Confirmed::Applied(()),
 -        TransitionOutcome::StaleFence => Confirmed::StaleFence,

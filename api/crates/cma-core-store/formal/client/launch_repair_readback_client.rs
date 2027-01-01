@@ -5,6 +5,7 @@ use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
     LaunchEpochError, LaunchEpochField, LaunchKeySource, LaunchLineage, LaunchPinSource,
     LaunchReservedIds, LaunchWorkspaceAction,
 };
+use cma_core_store::sandbox_transactions::launch_repair_readback::rules::launch_profile_admitted_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -122,5 +123,18 @@ verus! {
         let free = launch_reservation_free(None::<u64>);
         let occupied = launch_reservation_free(Some(row));
         assert(free && !occupied); // checks launch_reservation_free_rule with launch_repair_readback_client::an_occupied_row_refuses_the_reservation in launch_repair_readback::a_workspace_is_reserved_under_its_key_and_profile
+    }
+
+    proof fn launch_profile_admitted_has_one_answer<P, R, F: FnOnce(P, R) -> bool>(
+        pinned: bool, profile: P, reference: R, valid: F,
+        one: bool, other: bool,
+    )
+        requires
+            pinned ==> cma_core_store::rules::answers_one_result_for(valid, profile, reference),
+            launch_profile_admitted_rule(pinned, profile, reference, valid, one),
+            launch_profile_admitted_rule(pinned, profile, reference, valid, other),
+        ensures
+            one == other,
+    {
     }
 }

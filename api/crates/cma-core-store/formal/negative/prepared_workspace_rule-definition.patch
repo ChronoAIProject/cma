@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -54,5 +54,4 @@
+@@ -65,5 +65,4 @@
      own <==> lease.operation_id@ == operation_id@ && lease.kind is CreateWorkspace
          && lease.fence == lease.origin_fence && prepared_child_fence_rule(create_origin, lease.fence)
 -        && lease.phase is Executing

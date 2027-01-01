@@ -31,7 +31,7 @@ pub fn has_cold_receiver(kind: MajorOpKind) -> bool {
 /// Rule — A row without one of the two exact allocation markers is no receiver. It is a contradiction when it holds a detached authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
     requires observed matches Some(stored) ==>
-        same.requires((stored, plain)) && same.requires((stored, journaled)),
+        crate::rules::answers_one_result_for(same, stored, plain) && crate::rules::answers_one_result_for(same, stored, journaled),
     ensures receiver_marker_rule(detached, observed, plain, journaled, same, verdict)
 ))]
 pub fn receiver_marker<D: Copy>(
@@ -54,8 +54,8 @@ pub fn receiver_marker<D: Copy>(
 /// Rule — An executing Create reads its parent. A Create in rollback also proves its Home request.
 #[cfg_attr(verus_keep_ghost, verus_spec(parent =>
     requires
-        phase is Executing ==> read.requires(()),
-        phase is FencingRollback ==> read_rollback.requires(()),
+        phase is Executing ==> crate::rules::answers_one_result(read),
+        phase is FencingRollback ==> crate::rules::answers_one_result(read_rollback),
     ensures receiver_parent_rule(phase, read, read_rollback, parent)
 ))]
 pub fn receiver_parent<S, E>(
@@ -145,7 +145,7 @@ pub fn receiver_runtime_is_current(runtime: ReceiverRuntime<'_>, generation: u64
 /// Rule — The attached pool claim is the origin claim and no cleanup has begun.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires pool matches Some(held) ==> held.claim matches Some(claim) ==>
-        same_request.requires((claim.request, origin.request)),
+        crate::rules::answers_one_result_for(same_request, claim.request, origin.request),
     ensures receiver_pool_rule(pool, origin, generation, same_request, matches)
 ))]
 pub fn receiver_pool_matches<Q>(
@@ -177,7 +177,7 @@ pub fn receiver_pool_matches<Q>(
 #[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
     requires home matches Some(home) ==> home.receipt matches Some(receipt) ==>
         receipt.origin matches Some(origin) ==> home.pool matches Some(held) ==>
-        held.claim matches Some(claim) ==> same_request.requires((claim.request, origin.request)),
+        held.claim matches Some(claim) ==> crate::rules::answers_one_result_for(same_request, claim.request, origin.request),
     ensures cold_receiver_rule(detached, home, runtime, generation, same_request, verdict)
 ))]
 pub fn cold_receiver<Q>(

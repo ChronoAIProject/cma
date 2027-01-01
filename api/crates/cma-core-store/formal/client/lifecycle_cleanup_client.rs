@@ -3,6 +3,7 @@ use cma_core_store::lifecycle_execution::cleanup_rules::{
     removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
     RemovalRefusal, StartRefusal,
 };
+use cma_core_store::lifecycle_execution::cleanup_rules::cleanup_parent_released_rule;
 use vstd::prelude::*;
 
 verus! {
@@ -64,5 +65,18 @@ verus! {
         let applied = cleanup_aborts(CleanupResult::BodyApplied);
         let unresolved = cleanup_aborts(CleanupResult::CommitUnresolved);
         assert(refused && failed && !applied && !unresolved); // checks cleanup_aborts_rule with lifecycle_cleanup_client::only_a_failed_body_is_aborted in lifecycle_cleanup::every_result_has_one_continuation
+    }
+
+    proof fn cleanup_parent_released_has_one_answer<P, F: FnOnce(P, P) -> bool>(
+        current: P, expected: P, same: F, reuse_cleanup: bool,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same, current, expected),
+            cleanup_parent_released_rule(current, expected, same, reuse_cleanup, one),
+            cleanup_parent_released_rule(current, expected, same, reuse_cleanup, other),
+        ensures
+            one == other,
+    {
     }
 }

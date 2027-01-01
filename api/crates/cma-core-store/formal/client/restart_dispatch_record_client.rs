@@ -61,4 +61,40 @@ fn a_missing_publication_proves_nothing() {
     assert(legacy && kept && !lost); // checks restart_dispatch_publication_rule with restart_dispatch_record_client::a_missing_publication_proves_nothing in restart_dispatch_record::an_unconfirmed_record_is_read_at_its_own_time
 }
 
+/// The same inputs have one answer.
+proof fn dispatch_permitted_has_one_answer<L,
+    C,
+    F: FnOnce() -> bool,
+    G: FnOnce() -> bool,
+    H: FnOnce() -> bool,
+    I: FnOnce() -> bool>(
+    lease: &LeaseObservation<'_>, times: DispatchTimes, parents: &DispatchParents<'_, L, C>, request: F, options: G, retained: H, qualified: I, one: bool, other: bool,
+)
+    requires
+        request.requires(()), options.requires(()), retained.requires(()), qualified.requires(()),
+        forall |yes: bool| !(#[trigger] request.ensures((), yes) && request.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] options.ensures((), yes) && options.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] retained.ensures((), yes) && retained.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] qualified.ensures((), yes) && qualified.ensures((), !yes)),
+        restart_dispatch_permit_rule(lease, times, parents, request, options, retained, qualified, one),
+        restart_dispatch_permit_rule(lease, times, parents, request, options, retained, qualified, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn dispatch_step_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    recorded: Option<&'a T>, requested: &'a T, equal: F, one: DispatchStep, other: DispatchStep,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        recorded matches Some(recorded) ==> cma_core_store::rules::single_answer(equal, (recorded, requested)),
+        restart_dispatch_step_rule(recorded, requested, equal, one),
+        restart_dispatch_step_rule(recorded, requested, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

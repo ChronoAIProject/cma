@@ -144,4 +144,18 @@ fn a_running_restart_keeps_its_source(id: &str)
     assert(kept == Some(1u64) && unrecorded is None && stopped is None && before is None && skipped is None); // checks restart_source_rule with restart_predecessor_client::a_running_restart_keeps_its_source in restart_predecessor::scoped_restart_source_requires_the_admitted_stop_and_restart_authority
 }
 
+/// The same inputs have one answer.
+proof fn restart_source_has_one_answer<S, F: FnOnce() -> bool>(
+    agent: &RestartAgent<'_>, lease: &LeaseObservation<'_>, accepted: &AcceptedRestart<'_>, source: S, recorded: F, one: Option<S>, other: Option<S>,
+)
+    requires
+        recorded.requires(()),
+        forall |yes: bool| !(#[trigger] recorded.ensures((), yes) && recorded.ensures((), !yes)),
+        restart_source_rule(agent, lease, accepted, source, recorded, one),
+        restart_source_rule(agent, lease, accepted, source, recorded, other),
+    ensures
+        one == other,
+{
+}
+
 }

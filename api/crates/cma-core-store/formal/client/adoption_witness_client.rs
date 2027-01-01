@@ -188,4 +188,18 @@ fn an_open_witness_blocks_the_claim() {
     assert(admitted && retired && !adoptable && !published && !none); // checks witness_claim_rule with adoption_witness_client::an_open_witness_blocks_the_claim in adoption_witness::an_open_witness_blocks_the_next_claim
 }
 
+/// The same inputs have one answer.
+proof fn source_current_has_one_answer<'a, F: Fn(&'a str, &'a str) -> bool>(
+    state: State, witness: &Position<'a>, held: (u64, &'a str), current: &Position<'a>, lease: Option<LeaseFacts<'a>>, holder: &str, now: &'a str, later: F, one: bool, other: bool,
+)
+    requires
+        forall |expires: &'a str, now: &'a str| later.requires((expires, now)),
+        forall |expires: &'a str, now: &'a str, yes: bool| !(#[trigger] later.ensures((expires, now), yes) && later.ensures((expires, now), !yes)),
+        witness_source_rule(state, witness, held, current, lease, holder, now, later, one),
+        witness_source_rule(state, witness, held, current, lease, holder, now, later, other),
+    ensures
+        one == other,
+{
+}
+
 }

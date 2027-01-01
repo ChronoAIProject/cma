@@ -155,4 +155,60 @@ fn a_delete_is_answered_by_its_workflow_and_its_outcome<'a>(reason: &'a str, oth
     assert(both && !workflow && !outcome); // checks delete_replay_rule with control_receipt_client::a_delete_is_answered_by_its_workflow_and_its_outcome in control_receipt::a_repeated_delete_keeps_the_stop_outcome
 }
 
+/// The same inputs have one answer.
+proof fn either_has_one_answer<'a, S, D, T, F: FnOnce(&'a S) -> T, G: FnOnce(&'a D) -> T>(
+    request: &'a ControlRequest<S, D>, stop: F, delete: G, one: (ControlKind, T), other: (ControlKind, T),
+)
+    requires
+        request matches ControlRequest::Stop(stored) ==> cma_core_store::rules::answers_one_result_to(stop, stored),
+        request matches ControlRequest::Delete(stored) ==> cma_core_store::rules::answers_one_result_to(delete, stored),
+        request_choice_rule(request, stop, delete, one),
+        request_choice_rule(request, stop, delete, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn stop_outcome_unchanged_has_one_answer<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
+    current: StopOutcome<'a, F>, scheduled: StopOutcome<'a, F>, same: E, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a F, right: &'a F| same.requires((left, right)),
+        forall |left: &'a F, right: &'a F, yes: bool| !(#[trigger] same.ensures((left, right), yes) && same.ensures((left, right), !yes)),
+        stop_outcome_rule(current, scheduled, same, one),
+        stop_outcome_rule(current, scheduled, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn delete_replayed_has_one_answer<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
+    state: &WorkflowState<'_>, scheduled_from: AgentStatus, current: StopOutcome<'a, F>, scheduled: StopOutcome<'a, F>, same: E, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a F, right: &'a F| same.requires((left, right)),
+        forall |left: &'a F, right: &'a F, yes: bool| !(#[trigger] same.ensures((left, right), yes) && same.ensures((left, right), !yes)),
+        delete_replay_rule(state, scheduled_from, current, scheduled, same, one),
+        delete_replay_rule(state, scheduled_from, current, scheduled, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn receipt_replayed_has_one_answer<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(
+    stored: Option<(&'a str, i64, &'a R)>, given: (&'a str, u64, &'a R), same: E, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a R, right: &'a R| same.requires((left, right)),
+        forall |left: &'a R, right: &'a R, yes: bool| !(#[trigger] same.ensures((left, right), yes) && same.ensures((left, right), !yes)),
+        receipt_replay_rule(stored, given, same, one),
+        receipt_replay_rule(stored, given, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

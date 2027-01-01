@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/phase_write_rules.rs
 +++ b/src/sandbox_transactions/phase_write_rules.rs
-@@ -56,5 +56,5 @@
+@@ -77,5 +77,5 @@
          PhaseResult::Applied => PhaseNext::Commit,
          PhaseResult::Committed => PhaseNext::Publish,
 -        PhaseResult::CommitUnknown => PhaseNext::ReadBack,

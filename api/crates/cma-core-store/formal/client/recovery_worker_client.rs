@@ -54,4 +54,46 @@ fn only_the_exact_record_activates() {
     assert(recorded is Activate && wrong is Refuse && unknown is Reconcile && again is Report && aborted is Report); // checks completion_step_rule with recovery_worker_client::only_the_exact_record_activates in recovery_worker::uncertain_completion_reconciles_without_repeating_mutation_or_attachment
 }
 
+/// The same inputs have one answer.
+proof fn activation_answer_has_one_answer<A, T, F: FnOnce(&A, &A) -> bool>(
+    before: &A, after: &A, attached: T, same: F, one: ActivationAnswer<T>, other: ActivationAnswer<T>,
+)
+    requires
+        same.requires((before, after)),
+        forall |yes: bool| !(#[trigger] same.ensures((before, after), yes) && same.ensures((before, after), !yes)),
+        activation_answer_rule(before, after, same, attached, one),
+        activation_answer_rule(before, after, same, attached, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn attach_step_has_one_answer<T, E, F: FnOnce(&E) -> bool>(
+    answer: Option<Result<T, E>>, unavailable: F, one: AttachStep<T, E>, other: AttachStep<T, E>,
+)
+    requires
+        forall |error: &E| unavailable.requires((error,)),
+        forall |error: &E, yes: bool| !(#[trigger] unavailable.ensures((error,), yes) && unavailable.ensures((error,), !yes)),
+        attach_step_rule(answer, unavailable, one),
+        attach_step_rule(answer, unavailable, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn completion_step_has_one_answer<W, F: FnOnce(&W, &W) -> bool>(
+    outcome: RecoveryCommit<&W>, reconciled: bool, expected: &W, same: F, one: CompletionStep, other: CompletionStep,
+)
+    requires
+        forall |recorded: &W| same.requires((recorded, expected)),
+        forall |recorded: &W, yes: bool| !(#[trigger] same.ensures((recorded, expected), yes) && same.ensures((recorded, expected), !yes)),
+        completion_step_rule(outcome, reconciled, expected, same, one),
+        completion_step_rule(outcome, reconciled, expected, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

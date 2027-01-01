@@ -52,4 +52,18 @@ fn every_error_has_its_answer() {
     assert(domain == 3 && duplicate == 4 && driver == 5); // checks adoption_error_rule with adoption_staging_client::every_error_has_its_answer in adoption_staging::every_error_has_its_answer
 }
 
+/// The same inputs have one answer.
+proof fn work_lease_open_has_one_answer<'a, F: Fn(&'a str, &'a str) -> bool>(
+    expires: Option<&'a str>, now: &'a str, later: F, one: bool, other: bool,
+)
+    requires
+        forall |expires: &'a str, now: &'a str| later.requires((expires, now)),
+        forall |expires: &'a str, now: &'a str, yes: bool| !(#[trigger] later.ensures((expires, now), yes) && later.ensures((expires, now), !yes)),
+        adoption_work_lease_rule(expires, now, later, one),
+        adoption_work_lease_rule(expires, now, later, other),
+    ensures
+        one == other,
+{
+}
+
 }

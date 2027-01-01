@@ -1,6 +1,6 @@
 --- a/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
 +++ b/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
-@@ -4,5 +4,5 @@
+@@ -10,5 +10,5 @@
      owner_agent: &str, refused_agent: &str, epoch: u64, named: bool,
  ) -> bool {
 -    named == (owner_agent@ == refused_agent@ && epoch != 0)

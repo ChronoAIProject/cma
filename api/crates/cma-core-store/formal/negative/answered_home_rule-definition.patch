@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -91,5 +91,5 @@
+@@ -102,5 +102,5 @@
  ) -> bool {
      if own {
 -        accepted && same.ensures((answered, home), true)

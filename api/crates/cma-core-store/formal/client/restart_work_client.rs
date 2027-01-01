@@ -123,4 +123,60 @@ fn a_teardown_is_asked_after_the_acceptance(id: &str, other: &str)
     assert(exact && !early && !skipped && !future && !changed && !foreign && !consumed && deleted && !unowned); // checks teardown_requested_rule with restart_work_client::a_teardown_is_asked_after_the_acceptance in restart_work::a_teardown_belongs_to_its_restart
 }
 
+/// The same inputs have one answer.
+proof fn open_recorded_has_one_answer<F: FnOnce() -> bool>(
+    slot: &str, agent: &str, intact: F, one: bool, other: bool,
+)
+    requires
+        intact.requires(()),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
+        open_recorded_rule(slot, agent, intact, one),
+        open_recorded_rule(slot, agent, intact, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn open_continues_has_one_answer<F: FnOnce() -> bool>(
+    agent: &str, accepted: &AcceptedRestart<'_>, open: &RecordedOpen<'_>, intact: F, one: bool, other: bool,
+)
+    requires
+        intact.requires(()),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
+        open_continues_rule(agent, accepted, open, intact, one),
+        open_continues_rule(agent, accepted, open, intact, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn restart_ledger_has_one_answer<F: FnOnce() -> bool>(
+    agent: &str, accepted: &AcceptedRestart<'_>, open: Option<&RecordedOpen<'_>>, debts: &[LedgerEntry<'_>], receipts: &[LedgerEntry<'_>], intact: F, one: bool, other: bool,
+)
+    requires
+        intact.requires(()),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
+        restart_ledger_rule(agent, accepted, open, debts@, receipts@, intact, one),
+        restart_ledger_rule(agent, accepted, open, debts@, receipts@, intact, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn teardown_requested_has_one_answer<F: FnOnce() -> bool>(
+    request: &TeardownRequest<'_>, agent: &ControlSubject<'_>, revision: u64, reason: Option<&str>, accepted: &AcceptedRestart<'_>, same_predecessor: F, one: bool, other: bool,
+)
+    requires
+        same_predecessor.requires(()),
+        forall |yes: bool| !(#[trigger] same_predecessor.ensures((), yes) && same_predecessor.ensures((), !yes)),
+        teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, one),
+        teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, other),
+    ensures
+        one == other,
+{
+}
+
 }

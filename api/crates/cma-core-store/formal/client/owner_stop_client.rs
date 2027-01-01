@@ -106,4 +106,44 @@ fn a_full_number_is_named() {
     assert(revision@ == "owner Stop revision"@ && origin@ == "originating Stop fence"@); // checks owner_stop_overflow_rule with owner_stop_client::a_full_number_is_named in owner_stop::a_number_beyond_the_stored_one_is_named
 }
 
+/// The same inputs have one answer.
+proof fn stop_budget_has_one_answer<F: FnOnce() -> bool>(
+    interrupts: bool, parents: bool, receipt: F, one: StopBudget, other: StopBudget,
+)
+    requires
+        receipt.requires(()), forall |yes: bool| !(#[trigger] receipt.ensures((), yes) && receipt.ensures((), !yes)),
+        stop_budget_rule(interrupts, parents, receipt, one),
+        stop_budget_rule(interrupts, parents, receipt, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn stop_parents_kept_has_one_answer<F: FnOnce() -> bool>(
+    same_agent: bool, current: ParentRevisions, observed: ParentRevisions, runtime: F, one: bool, other: bool,
+)
+    requires
+        runtime.requires(()), forall |yes: bool| !(#[trigger] runtime.ensures((), yes) && runtime.ensures((), !yes)),
+        owner_stop_parents_rule(same_agent, current, observed, runtime, one),
+        owner_stop_parents_rule(same_agent, current, observed, runtime, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn stop_log_has_one_answer<T, E, F: Fn(&E) -> bool>(
+    recorded: Result<Option<T>, E>, lost_row: F, one: StopLog<E>, other: StopLog<E>,
+)
+    requires
+        forall |error: &E| lost_row.requires((error,)),
+        recorded matches Err(error) ==> (forall |yes: bool| !(#[trigger] lost_row.ensures((&error,), yes) && lost_row.ensures((&error,), !yes))),
+        owner_stop_log_rule(recorded, lost_row, one),
+        owner_stop_log_rule(recorded, lost_row, other),
+    ensures
+        one == other,
+{
+}
+
 }

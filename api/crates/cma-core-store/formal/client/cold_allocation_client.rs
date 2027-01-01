@@ -5,6 +5,7 @@ use cma_core_store::create_progress::cold_allocation_rules::{
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::create_progress::cold_allocation_rules::{ClaimAbsence, claim_absence_rule, claim_finality_rule, unbound_route_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -93,6 +94,8 @@ verus! {
             forall|found: Option<String>| read.ensures((foreign,), found) ==> (found matches Some(absent) && absent@ != uid@ && absent@.len() > 0),
             forall|found: Option<String>| read.ensures((empty,), found) ==> (found matches Some(absent) && absent@.len() == 0),
             forall|found: Option<String>| read.ensures((unproved,), found) ==> found is None,
+            cma_core_store::rules::answers_one_result_text_to(read, foreign),
+            cma_core_store::rules::answers_one_result_text_to(read, empty),
     {
         let seen = ClaimFinality::Observed { claim_uid: uid };
         let unread = |evidence: u64| -> (absent: Option<String>) requires false, { None };
@@ -108,5 +111,46 @@ verus! {
         let begun = claim_absence(GuardSettlement::ActivatedPending, ClaimFinality::Unsent, unread);
         let displaced = claim_absence(GuardSettlement::NotCurrent, ClaimFinality::Unsent, unread);
         assert(unsent.certified && refused.certified && same.certified && !other.certified && !nothing.certified && some_claim.certified && !no_claim.certified && !unknown.certified && !open.certified && open.notify && !begun.certified && begun.notify && !displaced.certified && !displaced.notify && !same.notify); // checks claim_absence_rule with cold_allocation_client::a_settled_cleanup_names_the_claim in cold_allocation::a_settled_cleanup_names_the_claim
+    }
+
+    proof fn unbound_route_has_one_answer<F: FnOnce() -> bool>(
+        phase: OpExecPhase, owner_epoch: u64, dispatch_is_valid: F,
+        one: UnboundRoute, other: UnboundRoute,
+    )
+        requires
+            phase is FencingRollback && owner_epoch != 0 ==> cma_core_store::rules::answers_one_result(dispatch_is_valid),
+            unbound_route_rule(phase, owner_epoch, dispatch_is_valid, one),
+            unbound_route_rule(phase, owner_epoch, dispatch_is_valid, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn claim_finality_has_one_answer<D, F: FnOnce(D, D) -> bool>(
+        marker: Option<D>, journaled: D, same: F, pre_upgrade: bool, post: Option<ClaimPost<'_>>,
+        one: ClaimFinality<&str>, other: ClaimFinality<&str>,
+    )
+        requires
+            marker matches Some(stored) ==> cma_core_store::rules::answers_one_result_for(same, stored, journaled),
+            claim_finality_rule(marker, journaled, same, pre_upgrade, post, one),
+            claim_finality_rule(marker, journaled, same, pre_upgrade, post, other),
+        ensures
+            one matches ClaimFinality::Observed { claim_uid } ==> (other matches ClaimFinality::Observed { claim_uid: again } && claim_uid@ == again@),
+            other is Observed ==> one is Observed,
+            !(one is Observed) ==> one == other,
+    {
+    }
+
+    proof fn claim_absence_has_one_answer<E, F: FnOnce(E) -> Option<String>>(
+        settlement: GuardSettlement<E>, finality: ClaimFinality<&str>, absent_uid: F,
+        one: ClaimAbsence, other: ClaimAbsence,
+    )
+        requires
+            settlement matches GuardSettlement::Settled(evidence) ==> cma_core_store::rules::answers_one_result_text_to(absent_uid, evidence),
+            claim_absence_rule(settlement, finality, absent_uid, one),
+            claim_absence_rule(settlement, finality, absent_uid, other),
+        ensures
+            one == other,
+    {
     }
 }

@@ -10,6 +10,7 @@ use cma_core_store::sandbox_transactions::image_update_request_rules::{
 use cma_kit_mongo::guarded::{FenceCheck, TransitionOutcome};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::SandboxStatus;
+use cma_core_store::sandbox_transactions::image_update_request_rules::{paused_update_rule, stored_intent_rule, update_names_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -217,5 +218,47 @@ verus! {
         let stale = admission_fence(FenceCheck::StaleFence);
         let superseded = admission_fence(FenceCheck::Superseded);
         assert(current is Current && stale is Stale && superseded is Superseded); // checks admission_fence_rule with image_update_request_client::the_fence_keeps_its_answer in image_update_request::the_fence_keeps_its_answer
+    }
+
+    proof fn update_names_complete_has_one_answer<F: Fn(&str) -> bool>(
+        names: UpdateNames<'_>, immutable: F,
+        one: bool, other: bool,
+    )
+        requires
+            forall|image: &str| immutable.requires((image,)),
+            single_judgement(immutable),
+            update_names_rule(names, immutable, one),
+            update_names_rule(names, immutable, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn stored_intent_admitted_has_one_answer<F: Fn(&str) -> bool>(
+        names: UpdateNames<'_>, first_leg_fence: i64, immutable: F,
+        one: bool, other: bool,
+    )
+        requires
+            forall|image: &str| immutable.requires((image,)),
+            single_judgement(immutable),
+            stored_intent_rule(names, first_leg_fence, immutable, one),
+            stored_intent_rule(names, first_leg_fence, immutable, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn paused_update_admitted_has_one_answer<F: Fn(&str) -> bool>(
+        status: SandboxStatus, request: PausedRequest<'_>, original_image: Option<&str>, immutable: F,
+        one: bool, other: bool,
+    )
+        requires
+            forall|image: &str| immutable.requires((image,)),
+            single_judgement(immutable),
+            paused_update_rule(status, request, original_image, immutable, one),
+            paused_update_rule(status, request, original_image, immutable, other),
+        ensures
+            one == other,
+    {
     }
 }

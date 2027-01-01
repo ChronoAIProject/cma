@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules.rs
-@@ -108,5 +108,5 @@
+@@ -111,5 +111,5 @@
          || finality.target_generation != target.generation
          || !((finality.suspended_generation == target.generation
 -            && finality.closed_launch.is_some())

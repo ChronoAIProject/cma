@@ -7,6 +7,7 @@ use cma_core_store::sandbox_transactions::image_update_permit_rules::{
     RollbackGenerations, RollbackLeg, TargetFinality, UpdateOperation,
 };
 use cma_core_store::sandbox_transactions::phase_write_rules::PhaseResult;
+use cma_core_store::sandbox_transactions::image_update_permit_rules::{permit_generation_rule, permit_predecessor_rule, permit_step_rule, refresh_step_rule, rollback_leg_rule, same_target_end_rule, source_generation_rule, target_admitted_rule, target_finality_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -176,5 +177,127 @@ verus! {
         let unchanged = refresh_step(no, valid, yes);
         let changed = refresh_step(no, valid, no);
         assert(later == Ok::<RefreshStep, u8>(RefreshStep::Supersede) && refused == Err::<RefreshStep, u8>(4) && unchanged == Ok::<RefreshStep, u8>(RefreshStep::Replay) && changed == Ok::<RefreshStep, u8>(RefreshStep::Replace)); // checks refresh_step_rule with image_update_permits_client::a_later_step_ends_the_refresh in image_update_permits::a_later_step_ends_the_refresh
+    }
+
+    proof fn target_admitted_has_one_answer<F: FnOnce(&str) -> bool>(
+        target: &AdmittedTarget<'_>, operation: &UpdateOperation<'_>, rollback_image: Option<&str>, immutable: F,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_to(immutable, target.target_image),
+            target_admitted_rule(target, operation, rollback_image, immutable, one),
+            target_admitted_rule(target, operation, rollback_image, immutable, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn source_generation_has_one_answer<V: FnOnce() -> bool, K: FnOnce() -> bool>(
+        recovery: Option<OpenRecovery<'_>>, operation_id: &str, original: Option<u64>, valid: V, keeps_original: K,
+        one: Option<u64>, other: Option<u64>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(valid),
+            cma_core_store::rules::answers_one_result(keeps_original),
+            source_generation_rule(recovery, operation_id, original, valid, keeps_original, one),
+            source_generation_rule(recovery, operation_id, original, valid, keeps_original, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn target_finality_admitted_has_one_answer<L, E, R: FnOnce() -> Result<Option<L>, E>, F: FnOnce(&L, &L) -> bool>(
+        finality: &TargetFinality<'_, L>, target: &AdmittedTarget<'_>, source_generation: u64, recorded: R, same: F,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(recorded),
+            forall|launch: L| #[trigger] recorded.ensures((), Ok::<Option<L>, E>(Some(launch))) && finality.closed_launch is Some ==> cma_core_store::rules::answers_one_result_for(same, &launch, finality.closed_launch->0),
+            target_finality_rule(finality, target, source_generation, recorded, same, one),
+            target_finality_rule(finality, target, source_generation, recorded, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn same_target_end_has_one_answer<L, F: FnOnce(&L, &L) -> bool>(
+        stored: &TargetFinality<'_, L>, proposed: &TargetFinality<'_, L>, launch: F,
+        one: bool, other: bool,
+    )
+        requires
+            stored.closed_launch is Some && proposed.closed_launch is Some ==> cma_core_store::rules::answers_one_result_for(launch, stored.closed_launch->0, proposed.closed_launch->0),
+            same_target_end_rule(stored, proposed, launch, one),
+            same_target_end_rule(stored, proposed, launch, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn rollback_leg_admitted_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+        leg: RollbackLeg, target_generation: u64, finality: F,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(finality),
+            rollback_leg_rule(leg, target_generation, finality, one),
+            rollback_leg_rule(leg, target_generation, finality, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn permit_generation_has_one_answer<E, F: FnOnce() -> Result<u64, E>>(
+        effect: ImageUpdateEffect, target_generation: u64, rollback: Option<RollbackGenerations>, source: F,
+        one: Result<Option<u64>, E>, other: Result<Option<u64>, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(source),
+            permit_generation_rule(effect, target_generation, rollback, source, one),
+            permit_generation_rule(effect, target_generation, rollback, source, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn permit_predecessor_matches_has_one_answer<E, F: FnOnce() -> Result<String, E>>(
+        action: PermitAction, predecessor: Option<&PolicyPredecessor<'_>>, expected: &ExpectedPredecessor<'_>, target: &AdmittedTarget<'_>, home: F,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_text(home),
+            permit_predecessor_rule(action, predecessor, expected, target, home, one),
+            permit_predecessor_rule(action, predecessor, expected, target, home, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn permit_step_has_one_answer<P, F: FnOnce(&P, &P) -> bool>(
+        stored: Option<&P>, refreshing: Option<&P>, proposed: Option<&P>, same: F,
+        one: PermitStep<P>, other: PermitStep<P>,
+    )
+        requires
+            stored is Some && refreshing is None && proposed is Some ==> cma_core_store::rules::answers_one_result_for(same, proposed->0, stored->0),
+            stored is Some && refreshing is Some ==> cma_core_store::rules::answers_one_result_for(same, stored->0, refreshing->0),
+            permit_step_rule(stored, refreshing, proposed, same, one),
+            permit_step_rule(stored, refreshing, proposed, same, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn refresh_step_has_one_answer<E, L: FnOnce() -> bool, V: FnOnce() -> Result<(), E>, U: FnOnce() -> bool>(
+        later_step: L, validate: V, unchanged: U,
+        one: Result<RefreshStep, E>, other: Result<RefreshStep, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(later_step),
+            cma_core_store::rules::answers_one_result(validate),
+            cma_core_store::rules::answers_one_result(unchanged),
+            refresh_step_rule(later_step, validate, unchanged, one),
+            refresh_step_rule(later_step, validate, unchanged, other),
+        ensures
+            one == other,
+    {
     }
 }
