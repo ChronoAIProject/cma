@@ -2,7 +2,10 @@
 use crate::{
     range::Range,
     sandbox_metrics::allocation::PROJECTION_VERSION,
-    sandbox_usage::{compute_stopped, equivalent_allocation, without_compute, Allocation},
+    sandbox_usage::{
+        transition::{compute_stopped, equivalent_allocation, without_compute},
+        Allocation,
+    },
 };
 
 #[cfg(verus_keep_ghost)]

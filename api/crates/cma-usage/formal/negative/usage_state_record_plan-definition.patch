@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    &&& plan.revision == revision && plan.schema == version
++    &&& plan.revision == revision

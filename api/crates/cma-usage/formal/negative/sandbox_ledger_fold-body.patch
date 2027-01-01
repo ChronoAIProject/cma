@@ -1,0 +1,5 @@
+--- a/src/usage_lifecycle_fold.rs
++++ b/src/usage_lifecycle_fold.rs
+@@ -64,1 +64,1 @@
+-    while index < events.len() {
++    while index < events.len() && index == 0 {

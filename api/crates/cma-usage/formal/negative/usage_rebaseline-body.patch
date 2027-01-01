@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -135,1 +135,1 @@
+-            source_sequence != expected.0 || source_revision != expected.1
++            source_sequence != expected.0

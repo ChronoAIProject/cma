@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -112,1 +112,1 @@
+-    matches <==> persisted.revision == expected.revision && persisted.owner@ == expected.owner@ && persisted.created_at@ == expected.created_at@
++    matches ==> persisted.revision == expected.revision && persisted.owner@ == expected.owner@ && persisted.created_at@ == expected.created_at@

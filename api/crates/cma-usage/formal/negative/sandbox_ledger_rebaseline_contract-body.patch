@@ -1,0 +1,11 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -240,1 +240,7 @@
+-    result
++    match result {
++        Ok(Some((state, mut event))) => {
++            event.kind = UsageEventKind::Checkpoint;
++            Ok(Some((state, event)))
++        }
++        unchanged => unchanged,
++    }

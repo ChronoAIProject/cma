@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -271,1 +271,1 @@
+-        _ => UsageBatchWrite::Multiple { ordered: true },
++        _ => UsageBatchWrite::Multiple { ordered: false },

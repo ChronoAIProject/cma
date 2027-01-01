@@ -1,0 +1,6 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -268,1 +268,2 @@
+-        && rebaseline_result_rule(outcome, result)
++        && ((result matches Ok(Some((state, _))) && !state.complete_lifecycle)
++            || rebaseline_result_rule(outcome, result))

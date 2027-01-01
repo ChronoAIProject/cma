@@ -241,6 +241,33 @@ pub open spec fn baseline_tags_rule(
 }
 
 
+pub open spec fn rebaseline_result_rule(
+    original: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+    result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    match original {
+        Ok(Some((before, event))) => result == Ok(Some((
+            SandboxUsage { complete_lifecycle: false, ..before },
+            UsageEvent { kind: UsageEventKind::Baseline, ..event },
+        ))),
+        unchanged => result == unchanged,
+    }
+}
+
+pub open spec fn usage_rebaseline_contract(
+    previous: &SandboxUsage, sandbox: &Observation, source_seq: u64, at: &str,
+    result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    ||| usage_timestamp_rule(at, Err(UsageError::InvalidTime)) && result == Err(UsageError::InvalidTime)
+    ||| exists |wall: u64, input: SandboxUsage, outcome: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>|
+        #![trigger usage_timestamp_rule(at, Ok(wall)), baseline_anchor_rule(previous, wall, input),
+            standard_observation_rule(Some(&input), sandbox, source_seq, at, true, outcome)]
+        usage_timestamp_rule(at, Ok(wall))
+        && baseline_anchor_rule(previous, wall, input)
+        && standard_observation_rule(Some(&input), sandbox, source_seq, at, true, outcome)
+        && rebaseline_result_rule(outcome, result)
+}
+
 pub open spec fn observation_allocation_rule(sandbox: &Observation, allocation: &Allocation) -> bool {
     usage_amount::observed_allocation_rule(
         sandbox.status == SandboxStatus::Failed || sandbox.status == SandboxStatus::Retired,

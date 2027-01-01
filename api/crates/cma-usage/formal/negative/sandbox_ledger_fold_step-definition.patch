@@ -1,0 +1,5 @@
+--- a/src/usage_lifecycle_fold_spec.rs
++++ b/src/usage_lifecycle_fold_spec.rs
+@@ -14,1 +14,1 @@
+-        _ => standard_observation_rule(previous, sandbox, event.seq, event.at, false, result),
++        _ => true,

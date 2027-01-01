@@ -265,6 +265,7 @@ pub(crate) use sandbox_transactions::cold_allocation_custody::{
 pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
+#[path = "sandbox_usage_ports.rs"]
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;

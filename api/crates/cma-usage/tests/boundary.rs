@@ -1261,3 +1261,7 @@ mod report_lifecycle_boundary;
 mod report_work_boundary;
 #[cfg(feature = "reporting")]
 mod report_inventory_boundary;
+#[cfg(feature = "reporting")]
+mod usage_store_boundary;
+#[cfg(feature = "reporting")]
+mod usage_lifecycle_fold_boundary;

@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -318,1 +318,1 @@
+-        abort: matches!(stage, UsageSaveStage::Apply),
++        abort: true,

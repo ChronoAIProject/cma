@@ -26,6 +26,10 @@ pub mod report_schema_rules;
 pub mod report_lifecycle_rules;
 pub mod report_work_rules;
 pub mod report_inventory_rules;
+#[cfg(feature = "reporting")]
+pub mod usage_store_rules;
+#[cfg(feature = "reporting")]
+pub mod usage_lifecycle_fold;
 pub mod report_trace_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
@@ -164,6 +168,10 @@ mod store {
     pub mod report_lifecycle;
     pub mod report_work;
     pub mod report_inventory;
+    pub mod usage_record_codec;
+    pub mod usage_persistence;
+    pub mod usage_batch;
+    pub mod usage_save;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
@@ -260,6 +268,8 @@ pub use store::report_lifecycle;
 pub use store::report_work;
 #[cfg(feature = "reporting")]
 pub use store::report_inventory;
+#[cfg(feature = "reporting")]
+pub use store::{usage_batch, usage_persistence, usage_record_codec, usage_save};
 #[cfg(feature = "reporting")]
 pub mod report_warmer;
 #[cfg(feature = "reporting")]

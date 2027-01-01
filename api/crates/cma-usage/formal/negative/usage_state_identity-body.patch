@@ -1,0 +1,4 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -19,1 +18,0 @@
+-        && stored.owner == Some(decoded.1)

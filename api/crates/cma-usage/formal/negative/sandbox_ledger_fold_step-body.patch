@@ -1,0 +1,6 @@
+--- a/src/usage_lifecycle_fold.rs
++++ b/src/usage_lifecycle_fold.rs
+@@ -27,0 +28,3 @@
++    if event.at.len() == 0 {
++        return Ok(None);
++    }

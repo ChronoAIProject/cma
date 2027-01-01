@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -61,1 +61,1 @@
+-    matches <==> stored.0@ == original.0@ && stored.1 == original.1
++    matches ==> stored.0@ == original.0@ && stored.1 == original.1

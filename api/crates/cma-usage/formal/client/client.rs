@@ -999,3 +999,6 @@ mod report_schema_client;
 mod report_lifecycle_client;
 mod report_work_client;
 mod report_inventory_client;
+mod usage_store_client;
+mod usage_lifecycle_fold_client;
+mod usage_rebaseline_contract_client;
