@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
     agent_log_integrity::{AppendCapacity, TransactionLogError},
@@ -256,7 +257,7 @@ async fn apply(
         };
         Some(
             writer_commit::publish_existing(
-                store,
+                store.logs(),
                 &mut scope,
                 PublicationInput {
                     operation: &identity,
@@ -411,7 +412,7 @@ async fn reconcile(
         return Err(SandboxStoreError::Conflict);
     }
     if let Some(publication) = publication {
-        if !publication.matches(store, &mut session).await? {
+        if !publication.matches(store.logs(), &mut session).await? {
             return Err(SandboxStoreError::Conflict);
         }
     }

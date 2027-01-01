@@ -11,7 +11,7 @@ async fn failure_pacing_wakes_on_each_parent_change_and_resets_before_base_due()
         fail(&store, &agent.id, 30, REFUSAL).await;
         assert!(matches!(
             connection_retry_admission(&store, &agent.id, 31).await,
-            ConnectionRetryAdmission::Held
+            ConnectionRetryAdmission::PacedUntil(_)
         ));
         let (collection, id) = match parent {
             "sandbox" => (&store.sandboxes, agent.sandbox_id.as_str()),

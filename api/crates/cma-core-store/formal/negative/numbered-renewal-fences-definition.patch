@@ -1,0 +1,6 @@
+--- a/src/workspace_numbered_renewal/rules_spec.rs
++++ b/src/workspace_numbered_renewal/rules_spec.rs
+@@ -12,3 +12,2 @@
+     &&& fields.claimed_admitted@ == "$workspace_operation_claim.admitted_fence"@
+-    &&& fields.origin@ == "$workspace_operation_claim.originating_fence"@
+ }

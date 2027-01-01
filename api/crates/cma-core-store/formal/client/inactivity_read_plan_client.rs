@@ -1,9 +1,19 @@
 use cma_core_store::agent_log_storage::inactivity::rules::{
-    page_rows, page_sizes, point_size, read_progress, size_projection, tip, version, ProgressRead,
+    metadata_schema_matches, page_rows, page_sizes, point_size, read_progress, size_projection, tip, tip_matches, version, ProgressRead,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn only_the_observed_head_confirms_the_tip(sequence: u64, head: u64) {
+    let observed = tip_matches(Some(sequence), head);
+    let exact = tip_matches(Some(7), 7);
+    let stale = tip_matches(Some(6), 7);
+    let ahead = tip_matches(Some(8), 7);
+    let absent = tip_matches(None, 7);
+    let ghost expected = observed == (sequence == head) && exact && !stale && !ahead && !absent;
+    assert(expected); // checks dormant_tip_matches with inactivity_read_plan_client::only_the_observed_head_confirms_the_tip in agent_log_strand_c::dormant_metadata_keeps_original_bson_widths
+}
 
 pub fn quarantine_precedes_optional_progress() {
     let refused = read_progress(true, Some(29u64));
@@ -69,6 +79,15 @@ pub fn page_rows_preserve_the_closed_observed_interval(id: &str) {
         && plan.filter.upper.0@ == "$lte"@ && plan.filter.upper.1 == 9
         && plan.sort == 1 && plan.hint@ == "agent_log_sequence"@;
     assert(exact); // checks dormant_page_rows with inactivity_read_plan_client::page_rows_preserve_the_closed_observed_interval in agent_log_strand_c::dormant_read_plans_keep_metadata_and_exact_boundaries
+}
+
+pub fn only_the_current_version_confirms_dormant_metadata(version: i64) {
+    let observed = metadata_schema_matches(Some(version));
+    let current = metadata_schema_matches(Some(1));
+    let newer = metadata_schema_matches(Some(2));
+    let absent = metadata_schema_matches(None);
+    let ghost expected = observed == (version == 1) && current && !newer && !absent;
+    assert(expected); // checks dormant_metadata_schema with inactivity_read_plan_client::only_the_current_version_confirms_dormant_metadata in agent_log_strand_c::dormant_metadata_keeps_original_bson_widths
 }
 
 }

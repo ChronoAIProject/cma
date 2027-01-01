@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -178,5 +178,5 @@
+                 Some(renewal)
+             } else {
+-                Some(previous)
++                Some(renewal)
+             }
+         }

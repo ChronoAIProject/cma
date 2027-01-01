@@ -1,0 +1,7 @@
+--- a/src/agent_log_transcript/rules.rs
++++ b/src/agent_log_transcript/rules.rs
+@@ -47,3 +47,3 @@
+     match first {
+-        Some((1, TranscriptRow::Created)) => !conversation || opened(),
++        Some((1, TranscriptRow::Created)) => conversation || opened(),
+         _ => false,

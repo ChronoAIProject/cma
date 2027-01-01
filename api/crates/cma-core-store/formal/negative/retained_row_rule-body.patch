@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_cutover/rules.rs
++++ b/src/sandbox_storage/runtime_cutover/rules.rs
+@@ -57,3 +57,3 @@
+     match decoded {
+-        _ if quarantined => RetainedRow::Held,
++        None if quarantined => RetainedRow::Held,
+         Some(value) => RetainedRow::Ready(value),

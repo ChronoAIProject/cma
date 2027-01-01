@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_admission.rs
++++ b/src/agent_artifact_admission.rs
+@@ -44,3 +44,3 @@
+     }
+-    let next = if agent == retained_agent { count + 1 } else { count };
++    let next = if agent != retained_agent { count + 1 } else { count };
+     if has_artifact_capacity(next) {

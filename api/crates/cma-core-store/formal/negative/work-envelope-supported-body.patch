@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -145,3 +145,3 @@
+                 || version == RUNTIME_IMAGE_ORIGIN_VERSION
+-                || version == MANAGED_MACHINE_ORIGIN_VERSION
++                || version > RUNTIME_IMAGE_ORIGIN_VERSION
+         }

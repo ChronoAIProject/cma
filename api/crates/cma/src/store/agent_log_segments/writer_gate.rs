@@ -1,9 +1,10 @@
 //! Compatibility entry points for callers that own the transaction scope.
 use crate::store::agent_log_integrity::TransactionLogError;
 pub(in crate::store) use cma_core_store::agent_log_segments::writer_gate::{
-    read, replace, select_and_fence, selects_pending_worker, slots, GateName, GateRecord, Policy,
-    COLLECTION,
+    read, select_and_fence, selects_pending_worker, slots, GateName, GateRecord, COLLECTION,
 };
+#[cfg(test)]
+pub(in crate::store) use cma_core_store::agent_log_segments::writer_gate::{replace, Policy};
 use layer2_core::sandbox::Agent;
 use mongodb::Database;
 

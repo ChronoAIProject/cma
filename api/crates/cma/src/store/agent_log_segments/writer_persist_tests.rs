@@ -1,6 +1,15 @@
 use super::*;
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-use mongodb::ClientSession;
+use crate::store::{
+    agent_log_integrity::AppendCapacity,
+    agent_log_segments::{
+        collections::collection,
+        publication::{self, Publication, PublicationIdentity},
+        transaction_scope::TransactionScope,
+        Head, EVIDENCE, FORMAT, HEADS, PROJECTIONS, PUBLICATIONS, SEGMENTS,
+    },
+};
+use layer2_core::sandbox::AgentLogEntry;
+use mongodb::bson::{self, doc, Binary};
 
 #[path = "writer_test_fixture.rs"]
 mod fixture;
@@ -45,10 +54,11 @@ fn succeeded<T>(result: Result<T, TransactionLogError>) -> T {
     }
 }
 
-fn update(plan: &PreparedPublication) -> AggregateUpdate {
+/// The caller's update for the one planned entry of this fixture.
+fn update(f: &Fixture) -> AggregateUpdate {
     AggregateUpdate {
-        filter: doc! {"_id":plan.current.id.as_str()},
-        fields: agent_replacement_fields(&plan.next).unwrap(),
+        filter: doc! {"_id":f.agent.id.as_str()},
+        fields: agent_replacement_fields(&capture_contract::proposed(f).0).unwrap(),
     }
 }
 
@@ -84,12 +94,13 @@ async fn unchanged(f: &Fixture) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn writer_rollover_commits_original_batch_head_projection_and_receipt_together() {
     let f = fixture(10_000).await;
+    let admission = f.admitted().await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let expected = plan.next.clone();
-    let mutation = update(&plan);
-    let receipt = succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let plan = f.prepared(&mut scope, Some(&admission)).await;
+    let expected = capture_contract::proposed(&f).0;
+    let mutation = update(&f);
+    let receipt = succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,
         CommitOutcome::Committed
@@ -148,11 +159,12 @@ async fn writer_rollover_commits_original_batch_head_projection_and_receipt_toge
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn writer_abort_after_rollover_and_late_receipt_conflict_leave_no_partial_effects() {
     let f = fixture(10_000).await;
+    let admission = f.admitted().await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
-    let receipt = succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let plan = f.prepared(&mut scope, Some(&admission)).await;
+    let mutation = update(&f);
+    let mut receipt = succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     scope.release().abort_transaction().await.unwrap();
     unchanged(&f).await;
     assert_eq!(
@@ -163,15 +175,24 @@ async fn writer_abort_after_rollover_and_late_receipt_conflict_leave_no_partial_
         0
     );
     // Force a late immutable-receipt uniqueness failure after other writes.
+    // Preparation refuses its own key, so another key holds the same Head.
+    receipt.publication_key = "different-key-same-head".into();
+    receipt.id = publication::identity(
+        &receipt.agent_id,
+        &receipt.incarnation,
+        &receipt.publication_key,
+    );
     collection(&f.store, PUBLICATIONS)
         .insert_one(bson::serialize_to_document(&receipt).unwrap())
         .await
         .unwrap();
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    let plan = f.prepared(&mut scope, Some(&admission)).await;
+    let mutation = update(&f);
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     let _ = scope.release().abort_transaction().await;
     unchanged(&f).await;
     f.destroy().await;
@@ -183,25 +204,29 @@ async fn writer_rejects_stale_domain_fence_mismatched_result_and_different_sessi
     let f = fixture(2).await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mut mutation = update(&plan);
+    let plan = f.prepared(&mut scope, None).await;
+    let mut mutation = update(&f);
     mutation.filter.insert("work_lease_fence", 999_i64);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mut mutation = update(&plan);
+    let plan = f.prepared(&mut scope, None).await;
+    let mut mutation = update(&f);
     mutation.fields.insert("last_seq", 999_i64);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut original = transaction(&f).await;
-    let original_scope = TransactionScope::start(&mut original).await.unwrap();
-    let plan = f.prepared(&original_scope);
-    let mutation = update(&plan);
+    let mut original_scope = TransactionScope::start(&mut original).await.unwrap();
+    let plan = f.prepared(&mut original_scope, None).await;
+    let mutation = update(&f);
     let mut another = transaction(&f).await;
     let mut another_scope = TransactionScope::start(&mut another).await.unwrap();
-    assert!(persist(&f.store, &mut another_scope, plan, mutation)
+    assert!(persist(f.store.logs(), &mut another_scope, plan, mutation)
         .await
         .is_err());
     original_scope.release().abort_transaction().await.unwrap();
@@ -215,20 +240,22 @@ async fn writer_rejects_stale_domain_fence_mismatched_result_and_different_sessi
 async fn writer_rejects_previous_transaction_plan_on_same_session_and_other_database() {
     let f = fixture(2).await;
     let mut session = transaction(&f).await;
-    let scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let plan = f.prepared(&mut scope, None).await;
+    let mutation = update(&f);
     scope.release().abort_transaction().await.unwrap();
     let mut later = TransactionScope::start(&mut session).await.unwrap();
-    assert!(persist(&f.store, &mut later, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut later, plan, mutation)
+        .await
+        .is_err());
     later.release().abort_transaction().await.unwrap();
     unchanged(&f).await;
 
     let other = fixture(2).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
-    assert!(persist(&other.store, &mut scope, plan, mutation)
+    let plan = f.prepared(&mut scope, None).await;
+    let mutation = update(&f);
+    assert!(persist(other.store.logs(), &mut scope, plan, mutation)
         .await
         .is_err());
     scope.release().abort_transaction().await.unwrap();

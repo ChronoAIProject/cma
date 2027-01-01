@@ -112,7 +112,14 @@ async fn seed(
 }
 
 async fn seed_identity(store: &MongoSandboxStore, suffix: &str) -> (Sandbox, Agent) {
-    let parent = active_sandbox(&format!("sbx_{suffix}"));
+    seed_identity_with_parent(store, suffix, active_sandbox(&format!("sbx_{suffix}"))).await
+}
+
+async fn seed_identity_with_parent(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    parent: Sandbox,
+) -> (Sandbox, Agent) {
     let mut agent = ready_agent(&parent, &format!("agt_{suffix}"));
     agent.conversation.last_seq = 0;
     store.create_sandbox(parent.clone()).await.unwrap();

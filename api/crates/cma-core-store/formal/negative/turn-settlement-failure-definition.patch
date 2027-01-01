@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -22,3 +22,3 @@
+         ApplyFailure::Refused => answer is Refusal,
+-        ApplyFailure::Driver { transient } => if transient { answer is Conflict } else { answer is Unavailable },
++        ApplyFailure::Driver { transient } => answer is Conflict || answer is Unavailable,
+     })

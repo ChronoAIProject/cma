@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -76,3 +76,2 @@
+         && receipt.accepted_at.is_some()
+-        && receipt.authorized
+ }

@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -58,3 +58,3 @@
+         Some(until) => exists |at: int| 0 <= at < deadlines@.len() && *until == #[trigger] deadlines@[at]
+-            && deadline_leads(earlier, deadlines, at),
++            && at < 1,
+     }

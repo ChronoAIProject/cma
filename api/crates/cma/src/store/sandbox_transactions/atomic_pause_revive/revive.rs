@@ -2,7 +2,10 @@ use cma_core_store::sandbox_custody_validation::{
     allows_retained_revive_credential, ReviveCredentialCheck,
 };
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::sandbox_replacement_fields;
@@ -37,19 +40,16 @@ impl MongoSandboxStore {
         lease: &ActiveOpLease,
         owner_epoch: u64,
     ) -> Result<(), ApplyError> {
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         let row = self
             .read_retained_admission(session, current, AdmissionRequest::Revive)
             .await?;
         let transition = next
             .admitted_retained_runtime_transition()
             .ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
-            .await
-            .map_err(|error| match error {
-                LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-            })?;
+        let agents = self
+            .core()
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
+            .await?;
         let mut planned = current.clone();
         planned
             .begin_retained_runtime_transition(
@@ -110,7 +110,6 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::agent_log_segments::read_format;
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-        use crate::store::agents::read_agent;
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;

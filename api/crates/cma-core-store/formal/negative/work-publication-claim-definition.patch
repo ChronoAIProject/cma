@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    applies <==> {
++    applies ==> {
+         ||| (claim matches ClaimedRow::Sandbox(row) && collection is Sandboxes && id@ == row@)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules.rs
++++ b/src/agent_log_segments/terminal/rules.rs
+@@ -27,3 +27,3 @@
+         && command.first_message
+-        && matches!(command.delivery, None | Some(FirstMessageDelivery::Queued))
++        && matches!(command.delivery, None | Some(_))
+ }

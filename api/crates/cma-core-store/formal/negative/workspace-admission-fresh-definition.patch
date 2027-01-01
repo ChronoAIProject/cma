@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn fresh_admission_rule(workspace: SubmittedWorkspace<'_>, fresh: bool) -> bool {
+-    fresh <==> {
++    fresh ==> {
+         &&& workspace.origin == workspace.kind

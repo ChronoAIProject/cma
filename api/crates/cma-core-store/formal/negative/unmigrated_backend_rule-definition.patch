@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn unmigrated_backend_rule(initialized: bool, default: Backend, backend: Backend) -> bool {
+-    if initialized { backend == default } else { backend is Opensandbox }
++    initialized ==> backend == default
+ }

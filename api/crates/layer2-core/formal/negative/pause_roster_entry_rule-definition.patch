@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_child_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_child_spec.rs
+@@ -5,5 +5,5 @@
+ ) -> bool {
+     match result {
+-        PauseRosterEntry::Include => row_parent@ == parent@ && key@ == id@,
++        PauseRosterEntry::Include => row_parent@ == parent@,
+         PauseRosterEntry::KeyMismatch => row_parent@ == parent@ && key@ != id@,
+         PauseRosterEntry::OutsideParent => row_parent@ != parent@,

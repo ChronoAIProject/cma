@@ -1,0 +1,12 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result == (
++    (
+         (status is Provisioning && (kind is ClaimPreparedSandbox || kind is ProvisionSandbox))
+@@ -11,3 +11,3 @@
+         || (status is Retiring && kind is RetireSandbox)
+-    )
++    ) ==> result
+ }

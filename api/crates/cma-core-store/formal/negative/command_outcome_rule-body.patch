@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -125,5 +125,5 @@
+     }
+     match code {
+-        Some(112) => CommandOutcome::WriteConflict,
++        Some(112) => CommandOutcome::DriverError,
+         _ => CommandOutcome::DriverError,
+     }

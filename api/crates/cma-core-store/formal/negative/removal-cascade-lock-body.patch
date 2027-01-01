@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules.rs
++++ b/src/workspace_removal_cascade/rules.rs
+@@ -139,3 +139,3 @@
+ pub fn parents_are_locked(sandboxes: u64, workspaces: u64) -> bool {
+-    cas_matched_one(sandboxes) && cas_matched_one(workspaces)
++    cas_matched_one(sandboxes) || cas_matched_one(workspaces)
+ }

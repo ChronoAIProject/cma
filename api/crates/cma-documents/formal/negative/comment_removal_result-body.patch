@@ -1,6 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2584,3 +2584,3 @@
+@@ -2614,7 +2614,7 @@
+                 comments[i].author_subject.as_str() == caller,
+             );
+         }
+         i += 1;
      }
 -    Err(DocumentError::NotFound)
 +    Ok(())

@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -181,3 +181,3 @@
+         LockTerm::RecordedSequence,
+-        LockTerm::Absent("channel_history_seal"),
++        LockTerm::Revision,
+     ]

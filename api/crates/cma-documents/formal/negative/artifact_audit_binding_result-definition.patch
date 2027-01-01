@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records_spec.rs
++++ b/src/agent_artifact_records_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn artifact_audit_binding_result(audit: ArtifactAuditBinding, result: bool) -> bool {
+-    result == artifact_audit_agrees(audit)
++    artifact_audit_agrees(audit) ==> result
+ }

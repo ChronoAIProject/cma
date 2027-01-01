@@ -95,7 +95,6 @@ fn agent_log_codec_preserves_widths_identity_and_digest_inputs() {
     assert!(successor.follows(&previous).is_err());
 }
 
-
 #[test]
 fn snapshot_requires_exact_server_time_and_one_closed_row() {
     use cma_core_store::agent_log_segments::snapshot::rules::{
@@ -541,6 +540,21 @@ fn legacy_integrity_record_preserves_wire_and_refusals() {
         parse_integrity(&root(malformed_hash)),
         Err(SandboxStoreError::Corrupt(
             "integrity field history_identity has invalid length".into(),
+        ))
+    );
+    let mut without_hash = block.clone();
+    without_hash.remove("head_hash");
+    assert_eq!(
+        parse_integrity(&root(without_hash.clone())),
+        Err(SandboxStoreError::Corrupt(
+            "missing integrity field head_hash".into(),
+        ))
+    );
+    without_hash.insert("head_hash", Bson::Null);
+    assert_eq!(
+        parse_integrity(&root(without_hash)),
+        Err(SandboxStoreError::Corrupt(
+            "integrity field head_hash is not binary".into(),
         ))
     );
     let mut unsupported_checkpoint = block;
@@ -1880,7 +1894,6 @@ fn rollout_policy_and_gate_boundaries() {
     );
 }
 
-
 #[test]
 fn preparation_slot_custody_binds_actual_fields() {
     use cma_core_store::agent_log_storage::{
@@ -2407,4 +2420,183 @@ fn writer_admission_keeps_namespace_and_fences() {
     );
     assert_eq!(signed_admission_position(5, i64::MAX as u64 + 1), None);
     assert_eq!(signed_admission_position(u64::MAX, 5), None);
+}
+
+#[test]
+fn dormant_metadata_keeps_original_bson_widths() {
+    use cma_core_store::agent_log_storage::inactivity::{row_bytes, sequence, validate_tip};
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let corrupt = SandboxStoreError::Corrupt("invalid legacy Agent inactivity proof".into());
+    let mut row = doc! {"document_schema_version": 1_i32, "seq": 7_i32, "bytes": 16_777_216_i64};
+    assert_eq!(sequence(&row), Some(7));
+    assert_eq!(validate_tip(Some(&row), 7), Ok(()));
+    assert_eq!(validate_tip(Some(&row), 8), Err(corrupt.clone()));
+    assert_eq!(validate_tip(None, 7), Err(corrupt.clone()));
+    assert_eq!(row_bytes(&row, 16_777_216), Ok(16_777_216));
+
+    row.insert("document_schema_version", 1_i64);
+    row.insert("seq", i64::MAX);
+    assert_eq!(sequence(&row), Some(9_223_372_036_854_775_807));
+    assert_eq!(validate_tip(Some(&row), 9_223_372_036_854_775_807), Ok(()));
+    row.insert("seq", -1_i64);
+    assert_eq!(sequence(&row), None);
+    assert_eq!(validate_tip(Some(&row), 0), Err(corrupt.clone()));
+    row.insert("seq", 0.0);
+    assert_eq!(sequence(&row), None);
+
+    for bytes in [Bson::Int32(1), Bson::Int64(0), Bson::Int64(16_777_217)] {
+        row.insert("bytes", bytes);
+        assert_eq!(row_bytes(&row, 16_777_216), Err(corrupt.clone()));
+    }
+    row.insert("seq", 7_i64);
+    row.insert("bytes", 1_i64);
+    row.insert("document_schema_version", 2_i64);
+    assert_eq!(validate_tip(Some(&row), 7), Err(corrupt.clone()));
+    assert_eq!(row_bytes(&row, 16_777_216), Err(corrupt));
+}
+
+#[path = "agent_log_recovery.rs"]
+mod agent_log_recovery;
+
+#[test]
+fn legacy_log_digests_preserve_original_fields() {
+    use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
+    use layer2_core::ids::{AgentId, WorkspaceId, WorktreeId};
+
+    let mut agent = super::retained_decisions::agent();
+    agent.id = AgentId("agt_segment_fixture".into());
+    agent.creation_key = "segment-fixture".into();
+    agent.creation_fingerprint = "d".repeat(64);
+    agent.created_at = "2026-11-01T00:00:00Z".into();
+    agent.workspace_id = WorkspaceId("wks_segment_fixture".into());
+    agent.worktree_id = WorktreeId("wkt_segment_fixture".into());
+    assert_eq!(
+        history_identity(&agent),
+        [
+            0x9a, 0xd7, 0x13, 0xdc, 0x60, 0x13, 0xaf, 0x74, 0xe2, 0x5c, 0x10, 0xef, 0x4d, 0x18,
+            0x94, 0x5a, 0xc8, 0xd1, 0xee, 0xb5, 0x3f, 0x9d, 0xad, 0xd9, 0xaf, 0x63, 0x45, 0x2c,
+            0xf3, 0x32, 0xa1, 0x4a,
+        ]
+    );
+
+    assert_eq!(
+        hash_raw(&[5, 0, 0, 0, 0]),
+        [
+            0xbd, 0x57, 0x17, 0x47, 0xbb, 0xb6, 0x4f, 0x95, 0x57, 0x48, 0xc9, 0xb0, 0xdb, 0xfa,
+            0xbf, 0x18, 0x58, 0x3a, 0x60, 0x07, 0x87, 0x66, 0xe2, 0x8b, 0x95, 0x25, 0xa5, 0xdc,
+            0xb8, 0x55, 0xef, 0x1d,
+        ]
+    );
+}
+
+#[path = "agent_log_answer.rs"]
+mod agent_log_answer;
+
+#[path = "agent_log_semantic_audit.rs"]
+mod agent_log_semantic_audit;
+
+#[test]
+fn legacy_scan_limits_respect_original_bounds() {
+    use cma_core_store::agent_log_storage::scan_options::{cursor_mode, CursorMode, ScanOptions};
+
+    let original = ScanOptions::new(true, false);
+    assert!(original.snapshot);
+    assert!(!original.raw_batches);
+    assert_eq!(original.limits, (10_128, 69_206_016));
+    assert!(matches!(cursor_mode(false), CursorMode::OwnedDocument));
+    assert!(matches!(cursor_mode(true), CursorMode::BorrowedBatch));
+    let tighter = original.with_limits(1_024, 8_388_608);
+    assert!(tighter.snapshot);
+    assert!(!tighter.raw_batches);
+    assert_eq!(tighter.limits, (1_024, 8_388_608));
+    let unchanged = tighter.with_limits(u64::MAX, usize::MAX);
+    assert_eq!(unchanged.limits, (1_024, 8_388_608));
+}
+
+#[test]
+fn cursor_batch_items_keep_the_driver_boundary() {
+    use cma_core_store::agent_log_storage::scan::rules::{batch_row, BatchRefusal};
+
+    let row = String::from("original row");
+    let borrowed = batch_row::<_, ()>(Ok(Some(&row)));
+    assert!(matches!(borrowed, Ok(item) if std::ptr::eq(item, &row)));
+    assert!(matches!(
+        batch_row::<&String, ()>(Ok(None)),
+        Err(BatchRefusal::NotADocument)
+    ));
+    assert!(matches!(
+        batch_row::<&String, _>(Err("driver error")),
+        Err(BatchRefusal::Undecodable("driver error"))
+    ));
+}
+
+#[test]
+fn legacy_audit_quarantine_admission_keeps_original_failure_classes() {
+    use cma_core_store::{
+        agent_log_segments::TransactionLogError,
+        agent_log_storage::complete_scan::{
+            quarantine_for,
+            rules::{AuditStage, IntegrityFailurePolicy},
+        },
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    for (error, prefix, structural) in [
+        (
+            SandboxStoreError::Corrupt("damaged row".into()).into(),
+            true,
+            true,
+        ),
+        (SandboxStoreError::SequenceConflict.into(), false, true),
+        (
+            SandboxStoreError::AgentLogCapacityExceeded.into(),
+            false,
+            true,
+        ),
+        (SandboxStoreError::NotFound.into(), false, false),
+        (
+            TransactionLogError::Driver(mongodb::error::Error::custom("driver refusal")),
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            quarantine_for(
+                &error,
+                IntegrityFailurePolicy::Quarantine,
+                AuditStage::TrustedPrefix,
+            ),
+            prefix
+        );
+        assert_eq!(
+            quarantine_for(
+                &error,
+                IntegrityFailurePolicy::Quarantine,
+                AuditStage::Structural {
+                    visitor_failed: false
+                },
+            ),
+            structural
+        );
+        assert!(!quarantine_for(
+            &error,
+            IntegrityFailurePolicy::Quarantine,
+            AuditStage::Structural {
+                visitor_failed: true
+            },
+        ));
+        assert!(!quarantine_for(
+            &error,
+            IntegrityFailurePolicy::ReportOnly,
+            AuditStage::TrustedPrefix,
+        ));
+        assert!(!quarantine_for(
+            &error,
+            IntegrityFailurePolicy::ReportOnly,
+            AuditStage::Structural {
+                visitor_failed: false
+            },
+        ));
+    }
 }

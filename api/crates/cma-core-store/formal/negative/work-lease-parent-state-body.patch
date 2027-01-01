@@ -1,0 +1,7 @@
+--- a/src/work_lease_parent/rules.rs
++++ b/src/work_lease_parent/rules.rs
+@@ -18,3 +18,3 @@
+         || retirement_pending
+-        || capture_pending
++        || !capture_pending
+         || rotating
