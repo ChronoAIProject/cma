@@ -2279,6 +2279,13 @@ items = [
     "management_target_policy::POOL_OP_FENCE_ANNOTATION",
     "management_target_policy::pool_definition_fence",
     "management_target_policy::pool_sandbox_selector_template",
+    "management_target_policy::PoolTemplateNetwork",
+    "management_target_policy::PoolTemplateNetwork::Static",
+    "management_target_policy::PoolTemplateNetwork::Static::0",
+    "management_target_policy::PoolTemplateNetwork::Managed",
+    "management_target_policy::PoolTemplateNetwork::Managed::0",
+    "management_target_policy::PoolTemplateNetwork::Default",
+    "management_target_policy::pool_template_network",
 ]
 
 [[package.metadata.cma.does]]
