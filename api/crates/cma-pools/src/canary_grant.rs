@@ -9,8 +9,6 @@ include!("canary_grant_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields))]
 pub enum CanaryGrantState {
     Issued,
     Revoked,
@@ -200,5 +198,39 @@ pub fn canary_policy_write(expected: i64, catalog: &str, owner_scope: &str) -> C
     match canary_revision_successor(expected) {
         Some(revision) => CanaryPolicyWrite::Advance(revision),
         None => CanaryPolicyWrite::Refused,
+    }
+}
+
+// Store the same tagged representation in native and proof builds.
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "CanaryGrantState", tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum CanaryGrantStateWire<OperationId> {
+    Issued,
+    Revoked,
+    Consumed { operation_id: OperationId },
+}
+
+impl Serialize for CanaryGrantState {
+    // formal: blocked — Encode the exact state tag and original operation ID. | Serde serializer | Project each variant into its corresponding wire variant without changing payloads. | canary_slot_preserves_the_original_bson_state
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let value = match self {
+            Self::Issued => CanaryGrantStateWire::Issued,
+            Self::Revoked => CanaryGrantStateWire::Revoked,
+            Self::Consumed { operation_id } => CanaryGrantStateWire::Consumed {
+                operation_id: operation_id.as_str(),
+            },
+        };
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CanaryGrantState {
+    // formal: blocked — Decode the original tagged state. | Serde deserializer | Project each decoded variant and its operation ID directly; propagate the decoder error. | canary_slot_preserves_the_original_bson_state
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match CanaryGrantStateWire::deserialize(deserializer)? {
+            CanaryGrantStateWire::Issued => Self::Issued,
+            CanaryGrantStateWire::Revoked => Self::Revoked,
+            CanaryGrantStateWire::Consumed { operation_id } => Self::Consumed { operation_id },
+        })
     }
 }

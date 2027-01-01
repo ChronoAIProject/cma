@@ -76,6 +76,53 @@ fn canary_grant_state_preserves_its_stored_tags_and_fields() {
 }
 
 #[test]
+fn canary_slot_preserves_the_original_bson_state() {
+    use cma_pools::CanaryGrantSlot;
+    use mongodb::bson::{self, doc, DateTime};
+
+    let expires_at = DateTime::from_millis(9_876);
+    let mut row = doc! {
+        "id": "grant",
+        "revision": 2_i64,
+        "release_key": "release",
+        "manifest_digest": "manifest",
+        "descriptor_sha256": "descriptor",
+        "consent_sha256": "consent",
+        "expires_at": expires_at,
+        "policy_revision": 3_i64,
+        "state": doc! {"kind": "issued"},
+    };
+    let mut slot = CanaryGrantSlot {
+        id: "grant".into(),
+        revision: 2,
+        release_key: "release".into(),
+        manifest_digest: "manifest".into(),
+        descriptor_sha256: "descriptor".into(),
+        consent_sha256: "consent".into(),
+        expires_at,
+        policy_revision: 3,
+        state: CanaryGrantState::Issued,
+    };
+    for (state, stored) in [
+        (CanaryGrantState::Issued, doc! {"kind": "issued"}),
+        (CanaryGrantState::Revoked, doc! {"kind": "revoked"}),
+        (
+            CanaryGrantState::Consumed { operation_id: "operation".into() },
+            doc! {"kind": "consumed", "operation_id": "operation"},
+        ),
+    ] {
+        slot.state = state;
+        row.insert("state", stored);
+        let encoded = bson::serialize_to_document(&slot).unwrap();
+        assert_eq!(encoded, row);
+        assert_eq!(encoded.keys().collect::<Vec<_>>(), row.keys().collect::<Vec<_>>());
+        assert!(bson::deserialize_from_document::<CanaryGrantSlot>(row.clone()).unwrap() == slot);
+    }
+    row.insert("state", doc! {"kind": "consumed"});
+    assert!(bson::deserialize_from_document::<CanaryGrantSlot>(row).is_err());
+}
+
+#[test]
 fn canary_issuance_recovers_the_exact_original_revision() {
     let request = CanaryGrantIssuance {
         release_key: "release",
