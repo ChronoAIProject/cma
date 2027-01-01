@@ -266,6 +266,17 @@ pub fn check_ornn_persisted_roster_rule() {
     let invalid = OrnnPersisted { source_is_ornn: false, id: "x", name: None, release: "1.2", digest: &digest };
     let rows = [invalid];
     let result = ornn_persisted_roster(&rows);
+    proof {
+        assert(rows@.len() == 1);
+        assert(rows@[0] == invalid);
+        assert(!ornn_material_qualified(&rows@[0]));
+        assert(!ornn_persisted_admitted(rows@, 0));
+        assert(!(forall|i: int| 0 <= i < rows@.len() ==> ornn_persisted_admitted(rows@, i))) by {
+            if forall|i: int| 0 <= i < rows@.len() ==> ornn_persisted_admitted(rows@, i) {
+                assert(ornn_persisted_admitted(rows@, 0));
+            }
+        };
+    }
     assert(result == OrnnPersistedRoster::Invalid(0)); // checks ornn_persisted_roster_rule with check_ornn_persisted_roster_rule in skill::persisted_material_validates_the_whole_roster
 }
 
