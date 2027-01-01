@@ -163,33 +163,51 @@ async fn create_binding_checks_the_same_owned_pod_before_assignment_delivery() {
     let (fixture, _) = fixture(false).await;
     let member: kube::api::DynamicObject = {
         let mut state = fixture.state.lock().unwrap();
+        state.rows.get_mut(POD).unwrap()["metadata"]["resourceVersion"] = json!("52");
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["metadata"]["labels"] = json!({"cma/control-plane":"cma-test"});
         serde_json::from_value(member.clone()).unwrap()
     };
-    let client = super::super::AgentSandboxClient::new(
-        fixture.kubernetes.clone(),
-        fixture.client.config.clone(),
-        "fixture",
-    )
-    .unwrap();
-    fixture.state.lock().unwrap().calls.clear();
-    let error = client
-        .wait_ready_for_create(&super::super::model::handle(&member).unwrap())
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error,
-        AdapterError::NativeClaimNotReady(super::super::NativeClaimGuardReason::CrashLoop)
-    );
-    assert!(fixture
-        .state
-        .lock()
-        .unwrap()
-        .calls
-        .iter()
-        .all(|(call, _)| call.starts_with("GET ")));
-    assert!(fixture.state.lock().unwrap().assignments.is_empty());
+    let handle = super::super::model::handle(&member).unwrap();
+    for (guard_enabled, reflector) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut config = fixture.client.config.clone();
+        config.native_claim_guard_enabled = guard_enabled;
+        let mut client =
+            super::super::AgentSandboxClient::new(fixture.kubernetes.clone(), config, "fixture")
+                .unwrap();
+        if reflector {
+            client = client.with_warm_pool_v2_reflector(std::sync::Arc::new(
+                PoolReflectorCache::from_projection(PoolProjection::default()),
+            ));
+        }
+        fixture.state.lock().unwrap().calls.clear();
+        let expected = if guard_enabled {
+            AdapterError::NativeClaimNotReady(super::super::NativeClaimGuardReason::CrashLoop)
+        } else {
+            AdapterError::Unavailable(
+                "Sandbox runtime container is stuck in CrashLoopBackOff".into(),
+            )
+        };
+        assert_eq!(
+            client.wait_ready_for_create(&handle).await.unwrap_err(),
+            expected,
+            "guard_enabled={guard_enabled}, reflector={reflector}",
+        );
+        let state = fixture.state.lock().unwrap();
+        let mut calls: Vec<_> = state.calls.iter().map(|(call, _)| call.as_str()).collect();
+        calls.sort_unstable();
+        let mut expected_calls = if reflector {
+            [
+                "WATCH /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes".to_owned(),
+                "WATCH /api/v1/namespaces/cma-test/pods".to_owned(),
+            ]
+        } else {
+            [format!("GET {MEMBER}"), format!("GET {POD}")]
+        };
+        expected_calls.sort_unstable();
+        assert_eq!(calls, expected_calls);
+        assert!(state.assignments.is_empty());
+    }
 }
 
 #[tokio::test]

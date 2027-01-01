@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/claim_readiness_policy.rs
++++ b/src/agent_sandbox/claim_readiness_policy.rs
+@@ -19,3 +19,3 @@
+         (false, _) => CreateReadinessRoute::Ordinary,
+-        (true, true) => CreateReadinessRoute::GuardedWatch,
++        (true, true) => CreateReadinessRoute::GuardedGet,
+         (true, false) => CreateReadinessRoute::GuardedGet,

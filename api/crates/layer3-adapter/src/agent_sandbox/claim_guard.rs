@@ -3,6 +3,7 @@
 use super::{model, AgentSandboxClient, PodBinding};
 use crate::{AdapterError, Result, RuntimeHandle};
 use cma_sandbox_adapter::claim_readiness::{self, ClaimReadinessError, Sample};
+use cma_sandbox_adapter::claim_readiness_policy::{create_readiness_route, CreateReadinessRoute};
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use std::{future::Future, time::Duration};
@@ -48,7 +49,7 @@ impl ClaimReadinessError for AdapterError {
     }
 }
 
-// formal: core — Keep the Layer 3 error type through the original task-scoped Home readiness wait. | cma_sandbox_adapter::claim_readiness::wait_home
+// formal: blocked — Forward the observer and its Layer 3 result to the task-scoped Home wait. | Tokio task-local readiness observation | Preserve the original observation and typed result. | agent_sandbox::claim_guard::tests::initial_home_recheck_preserves_restart_history_and_lease_deadline
 pub(super) async fn wait_home<F, Fut>(observe: F) -> Result<PodBinding>
 where
     F: FnMut() -> Fut,
@@ -77,30 +78,32 @@ impl AgentSandboxClient {
         self.config.native_claim_guard_enabled
     }
 
-    // formal: blocked — Read readiness for the same owned runtime. | Kubernetes Watch or GET and typed Layer 3 errors | Keep the guard switch, original route order and owned Pod and member lookup. | agent_sandbox::pool::watch_read_tests::reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness
+    // formal: core — Route the actual guard flag and reflector presence, then run the selected wait with its existing owner checks. | cma_sandbox_adapter::agent_sandbox::claim_readiness_policy::create_readiness_route
     pub(crate) async fn wait_ready_for_create(
         &self,
         runtime: &RuntimeHandle,
     ) -> Result<(DynamicObject, Pod, PodBinding)> {
-        if !self.config.native_claim_guard_enabled {
-            return self
-                .wait_ready_objects(runtime, Duration::from_secs(180))
-                .await;
-        }
-        if self.has_reflector() {
-            return self.watch_ready_for_create(runtime).await;
-        }
-        claim_readiness::wait_with_recheck("bind", None, || async {
-            let (name, _) = model::parse_handle(runtime)?;
-            let (member, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
-            let member = member?.ok_or_else(|| super::unavailable("Sandbox no longer exists"))?;
-            if member.name_any() != name {
-                return Err(super::rejected("guarded Sandbox name changed"));
+        match create_readiness_route(self.config.native_claim_guard_enabled, self.has_reflector()) {
+            CreateReadinessRoute::Ordinary => {
+                self.wait_ready_objects(runtime, Duration::from_secs(180))
+                    .await
             }
-            let pod = self.owned_pod_from_opt(&member, pod.map_err(super::api_error)?)?;
-            sample(&member, &pod)
-        })
-        .await
+            CreateReadinessRoute::GuardedWatch => self.watch_ready_for_create(runtime).await,
+            CreateReadinessRoute::GuardedGet => {
+                claim_readiness::wait_with_recheck("bind", None, || async {
+                    let (name, _) = model::parse_handle(runtime)?;
+                    let (member, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
+                    let member =
+                        member?.ok_or_else(|| super::unavailable("Sandbox no longer exists"))?;
+                    if member.name_any() != name {
+                        return Err(super::rejected("guarded Sandbox name changed"));
+                    }
+                    let pod = self.owned_pod_from_opt(&member, pod.map_err(super::api_error)?)?;
+                    sample(&member, &pod)
+                })
+                .await
+            }
+        }
     }
 }
 

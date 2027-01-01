@@ -3,6 +3,14 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn create_readiness_uses_the_guard_switch_and_reflector() {
+    let ordinary_get = create_readiness_route(false, false);
+    let ordinary_watch = create_readiness_route(false, true);
+    let guarded_watch = create_readiness_route(true, true);
+    let guarded_get = create_readiness_route(true, false);
+    assert(ordinary_get is Ordinary && ordinary_watch is Ordinary && guarded_watch is GuardedWatch && guarded_get is GuardedGet); // checks create_readiness_route_rule with claim_readiness::create_readiness_uses_the_guard_switch_and_reflector in claim_readiness::native_create_readiness_uses_the_guard_switch_and_reflector
+}
+
 pub fn scheduler_ignores_stale_pod_conditions() {
     proof { reveal_strlit("Pending"); reveal_strlit("Running"); reveal_strlit("host"); }
     let pending = claim_readiness_pending_schedule(false, true, None, Some("Pending"));

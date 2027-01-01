@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn create_readiness_route_rule(
+    guard_enabled: bool, has_reflector: bool, result: CreateReadinessRoute,
+) -> bool {
+    &&& (result is Ordinary <==> !guard_enabled)
+    &&& (result is GuardedWatch <==> guard_enabled && has_reflector)
+    &&& (result is GuardedGet <==> guard_enabled && !has_reflector)
+}
+
 pub open spec fn claim_readiness_pending_schedule_rule(deleting: bool, has_spec: bool, node_name: Option<&str>, phase: Option<&str>, result: bool) -> bool {
     result <==> !deleting && has_spec && (!node_name.is_some() || node_name.unwrap()@.len() == 0)
         && phase.is_some() && phase.unwrap()@ == "Pending"@

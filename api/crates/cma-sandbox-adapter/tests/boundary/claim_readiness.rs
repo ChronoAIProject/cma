@@ -2,6 +2,7 @@ use cma_sandbox_adapter::claim_readiness::{
     self, pending_schedule, terminal_waiting_reason, wait_with_recheck, ClaimReadinessError,
     NativeClaimGuardReason, Sample, BUDGET, HOME_RECHECK_BUDGET, POLL,
 };
+use cma_sandbox_adapter::claim_readiness_policy::{create_readiness_route, CreateReadinessRoute};
 use cma_sandbox_adapter::model_pod_binding::PodBinding;
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::DynamicObject;
@@ -61,6 +62,21 @@ fn sample(count: i32) -> Result<Sample, Refusal> {
         |_| false,
         |_, _| -> Result<PodBinding, Refusal> { panic!() },
     )
+}
+
+#[test]
+fn native_create_readiness_uses_the_guard_switch_and_reflector() {
+    for (guard_enabled, has_reflector, expected) in [
+        (false, false, CreateReadinessRoute::Ordinary),
+        (false, true, CreateReadinessRoute::Ordinary),
+        (true, true, CreateReadinessRoute::GuardedWatch),
+        (true, false, CreateReadinessRoute::GuardedGet),
+    ] {
+        assert_eq!(
+            create_readiness_route(guard_enabled, has_reflector),
+            expected
+        );
+    }
 }
 
 #[test]

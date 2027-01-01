@@ -5,6 +5,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("claim_readiness_policy_spec.rs");
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreateReadinessRoute {
+    Ordinary,
+    GuardedWatch,
+    GuardedGet,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_readiness_route_rule(guard_enabled, has_reflector, result)))]
+pub fn create_readiness_route(guard_enabled: bool, has_reflector: bool) -> CreateReadinessRoute {
+    match (guard_enabled, has_reflector) {
+        (false, _) => CreateReadinessRoute::Ordinary,
+        (true, true) => CreateReadinessRoute::GuardedWatch,
+        (true, false) => CreateReadinessRoute::GuardedGet,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_readiness_pending_schedule_rule(deleting, has_spec, node_name, phase, result)))]
 pub fn claim_readiness_pending_schedule(
     deleting: bool,
