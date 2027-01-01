@@ -1,5 +1,5 @@
 use vstd::laws_eq::obeys_deep_eq;
-use vstd::std_specs::hash::{hash_set_inv, lemma_hash_set_contains_ensures_if_obeys_deep_eq};
+use vstd::std_specs::hash::{hash_map_inv, hash_set_inv, lemma_hash_set_contains_ensures_if_obeys_deep_eq};
 
 verus! {
 
@@ -65,6 +65,20 @@ pub open spec fn scan_empty_history_rule(values: Set<Seq<char>>, valid: bool) ->
 
 pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<char>, found: bool) -> bool {
     found == history.contains(value)
+}
+
+pub open spec fn scan_empty_page_rule(values: Set<Seq<char>>, valid: bool) -> bool {
+    valid && values =~= Set::<Seq<char>>::empty()
+}
+
+pub open spec fn scan_pending_ids(entries: Seq<(String, ())>) -> Set<Seq<char>> {
+    entries.to_set().map(|entry: (String, ())| entry.0@)
+}
+
+pub open spec fn scan_merge_history_rule(
+    before: Set<Seq<char>>, accepted: Set<Seq<char>>, after: Set<Seq<char>>,
+) -> bool {
+    after =~= before.union(accepted)
 }
 
 pub open spec fn scan_record_history_rule(
@@ -225,9 +239,10 @@ pub open spec fn complete_index_rule(
 }
 
 pub open spec fn orphan_identity_rule(
-    prior: Set<Seq<char>>, current: Set<Seq<char>>, id: Seq<char>, unique: bool,
+    prior: Set<Seq<char>>, current: Set<Seq<char>>, id: Seq<char>, after: Set<Seq<char>>, unique: bool,
 ) -> bool {
-    unique == !prior.union(current).contains(id)
+    &&& unique == !prior.union(current).contains(id)
+    &&& after =~= if unique { current.insert(id) } else { current }
 }
 
 pub open spec fn catalog_grant_rule(collection: bool, actions: CatalogGrantActions) -> bool {

@@ -185,27 +185,22 @@ pub fn check_complete_index_options(second: bool, sparse: Option<bool>, hidden: 
 }
 
 pub fn check_orphan_identity() {
-    use vstd::laws_eq::obeys_deep_eq;
-    use vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq;
-
     let empty = scan_empty_history();
     let mut seen = scan_empty_history();
-    let token = "known".to_owned();
-    let ghost previous = seen;
-    let ghost inserted_token = token;
-    let inserted = seen.insert(token);
+    let mut page = scan_empty_page();
+    let id = "identity".to_owned();
+    let other = "other".to_owned();
+    scan_record_history(&mut seen, id.clone());
+    let cross_page = record_orphan_identity(&seen, &mut page, &id);
+    let new = record_orphan_identity(&empty, &mut page, &id);
+    let same_page = record_orphan_identity(&empty, &mut page, &id);
+    let both = record_orphan_identity(&seen, &mut page, &id);
     proof {
-        reveal(obeys_deep_eq);
-        assert(obeys_deep_eq::<String>());
-        lemma_hash_set_insert_ensures_if_obeys_deep_eq(&previous, &seen, inserted_token, inserted);
-        reveal_strlit("known");
+        reveal_strlit("identity");
+        reveal_strlit("other");
     }
-    let id = "known".to_owned();
-    let new = orphan_identity_is_new(&empty, &empty, &id);
-    let cross_page = orphan_identity_is_new(&seen, &empty, &id);
-    let same_page = orphan_identity_is_new(&empty, &seen, &id);
-    let both = orphan_identity_is_new(&seen, &seen, &id);
-    assert(new && !cross_page && !same_page && !both); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+    assert(new && !cross_page && !same_page && !both
+        && page.deep_view().dom().contains(id@) && !page.deep_view().dom().contains(other@)); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
 }
 
 pub fn check_catalog_grant(collection: bool) {

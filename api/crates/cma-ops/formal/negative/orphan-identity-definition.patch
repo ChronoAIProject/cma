@@ -1,7 +1,7 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -223,3 +223,3 @@
+@@ -243,3 +243,3 @@
  ) -> bool {
--    unique == !prior.union(current).contains(id)
-+    unique ==> !prior.union(current).contains(id)
- }
+-    &&& unique == !prior.union(current).contains(id)
++    &&& (unique ==> !prior.union(current).contains(id))
+     &&& after =~= if unique { current.insert(id) } else { current }

@@ -1,6 +1,6 @@
 //! Checks between cluster observations, catalog admissions, and expiry effects.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -189,17 +189,48 @@ pub fn complete_index_options(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(unique =>
-    requires hash_set_inv(prior), hash_set_inv(current),
-    ensures orphan_identity_rule(prior.deep_view(), current.deep_view(), id@, unique),
+    requires hash_set_inv(prior), hash_map_inv(old(current)),
+    ensures orphan_identity_rule(
+        prior.deep_view(), old(current).deep_view().dom(), id@,
+        final(current).deep_view().dom(), unique,
+    ), hash_map_inv(final(current)),
 ))]
-pub fn orphan_identity_is_new(
+pub fn record_orphan_identity(
     prior: &HashSet<String>,
-    current: &HashSet<String>,
+    current: &mut HashMap<String, ()>,
     id: &String,
 ) -> bool {
-    let seen_before = scan_history_contains(prior, id);
-    let seen_on_page = scan_history_contains(current, id);
-    !seen_before && !seen_on_page
+    if scan_history_contains(prior, id) {
+        return false;
+    }
+    let seen_on_page = current.contains_key(id);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        vstd::std_specs::hash::lemma_hash_map_contains_key_ensures_if_obeys_deep_eq(
+            current, id, seen_on_page,
+        );
+    }
+    if seen_on_page {
+        return false;
+    }
+
+    let key = id.clone();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost previous = *current;
+        let ghost inserted = key;
+    }
+    let _replaced = current.insert(key, ());
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        vstd::std_specs::hash::lemma_hash_map_insert_ensures_if_obeys_deep_eq(
+            &previous, &*current, inserted, (), _replaced,
+        );
+        assert(current.deep_view().dom() =~= previous.deep_view().dom().insert(id@));
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -416,6 +447,123 @@ pub fn scan_empty_history() -> HashSet<String> {
         assert(history.deep_view() == Set::<Seq<char>>::empty());
     }
     history
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(page =>
+    ensures scan_empty_page_rule(page.deep_view().dom(), hash_map_inv(&page)),
+))]
+pub fn scan_empty_page() -> HashMap<String, ()> {
+    let page = HashMap::new();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        vstd::std_specs::hash::lemma_hashmap_deepview_dom(page);
+        assert(hash_map_inv(&page));
+        assert(page.deep_view().dom() =~= Set::<Seq<char>>::empty());
+    }
+    page
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires hash_set_inv(old(history)), hash_map_inv(&accepted),
+    ensures scan_merge_history_rule(
+        old(history).deep_view(), accepted.deep_view().dom(), final(history).deep_view(),
+    ), hash_set_inv(final(history)),
+))]
+pub fn scan_merge_history(history: &mut HashSet<String>, accepted: HashMap<String, ()>) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost original = history.deep_view();
+        let ghost page = accepted;
+    }
+    let mut entries = accepted.into_iter();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        broadcast use Set::lemma_map_contains;
+        let remaining = vstd::std_specs::iter::IteratorSpec::remaining(&entries);
+        vstd::std_specs::hash::lemma_hashmap_deepview_dom(page);
+        assert(remaining.to_set() == page@.kv_pairs());
+        assert forall|id: Seq<char>| #[trigger] scan_pending_ids(remaining).contains(id)
+            <==> page.deep_view().dom().contains(id) by {
+            if scan_pending_ids(remaining).contains(id) {
+                let entry = choose |entry: (String, ())|
+                    remaining.to_set().contains(entry) && entry.0@ == id;
+                let key = choose |key: String|
+                    page@.dom().contains(key) && entry == (key, page@[key]);
+                assert(page@.dom().map(|key: String| key@).contains(id));
+            }
+            if page.deep_view().dom().contains(id) {
+                let key = choose |key: String| page@.dom().contains(key) && id == key@;
+                assert(page@.kv_pairs().contains((key, page@[key])));
+                assert(remaining.to_set().contains((key, ())));
+            }
+        }
+        assert(scan_pending_ids(remaining) =~= page.deep_view().dom());
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            hash_set_inv(&*history),
+            original == old(history).deep_view(),
+            page.deep_view().dom() == accepted.deep_view().dom(),
+            history.deep_view().union(scan_pending_ids(
+                vstd::std_specs::iter::IteratorSpec::remaining(&entries),
+            )) =~= original.union(page.deep_view().dom()),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&entries).len(),
+    ))]
+    loop {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost remaining = vstd::std_specs::iter::IteratorSpec::remaining(&entries);
+            let ghost recorded = history.deep_view();
+        }
+        let Some((id, ())) = entries.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                broadcast use {Seq::to_set_ensures, Set::lemma_map_contains};
+                assert(vstd::std_specs::iter::IteratorSpec::remaining(&entries).len() == 0);
+                assert(scan_pending_ids(
+                    vstd::std_specs::iter::IteratorSpec::remaining(&entries),
+                ) =~= Set::<Seq<char>>::empty());
+                assert(history.deep_view() =~= original.union(page.deep_view().dom()));
+                assert(scan_merge_history_rule(
+                    old(history).deep_view(), accepted.deep_view().dom(), history.deep_view(),
+                ));
+            }
+            return;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost value = (id, ());
+        }
+        scan_record_history(history, id);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            broadcast use {
+                Seq::to_set_ensures,
+                vstd::seq_lib::lemma_seq_concat_contains_all_elements,
+                Set::lemma_map_contains,
+            };
+            let tail = vstd::std_specs::iter::IteratorSpec::remaining(&entries);
+            let key_view = |entry: (String, ())| entry.0@;
+            assert(remaining.len() > 0);
+            assert(remaining.first() == value);
+            assert(tail == remaining.drop_first());
+            assert(remaining =~= seq![value] + tail) by {
+                assert forall|i: int| 0 <= i < remaining.len()
+                    implies remaining[i] == (seq![value] + tail)[i] by {
+                    if i > 0 {
+                        assert(tail[i - 1] == remaining[i]);
+                    }
+                }
+            }
+            assert(remaining.to_set() =~= tail.to_set().insert(value));
+            tail.to_set().lemma_set_map_insert_commute(value, key_view);
+            let pending = scan_pending_ids(tail);
+            assert(scan_pending_ids(remaining) =~= pending.insert(value.0@));
+            assert(history.deep_view().union(pending) =~= recorded.union(scan_pending_ids(remaining)));
+        }
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>

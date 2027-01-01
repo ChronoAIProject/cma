@@ -1,7 +1,7 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -201,3 +201,3 @@
-     let seen_on_page = scan_history_contains(current, id);
--    !seen_before && !seen_on_page
-+    !seen_before || !seen_on_page
- }
+@@ -202,3 +202,3 @@
+ ) -> bool {
+-    if scan_history_contains(prior, id) {
++    if !scan_history_contains(prior, id) {
+         return false;

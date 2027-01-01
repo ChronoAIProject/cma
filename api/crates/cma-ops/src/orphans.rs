@@ -1,5 +1,9 @@
 //! Bounded discovery. Catalog admission owns leases and transactional rechecks.
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
 
@@ -8,9 +12,10 @@ pub(super) use crate::decisions::MAX_SCAN_PAGES;
 #[cfg(test)]
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
-    continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
-    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history,
-    scan_record_history, scan_request, start_admission, InventoryErrorKind, ScanCheckpoint,
+    continuation_allowed, next_admission, next_scan_page, page_size_allowed, record_admission,
+    record_orphan_identity, restart_inventory, scan_checkpoint, scan_empty_history, scan_empty_page,
+    scan_merge_history, scan_record_history, scan_request, start_admission, InventoryErrorKind,
+    ScanCheckpoint,
 };
 
 #[derive(Clone)]
@@ -137,7 +142,7 @@ impl OrphanScanner {
                 pages,
             } => {
                 scan_record_history(&mut self.tokens, cursor.clone());
-                self.identities.extend(identities);
+                scan_merge_history(&mut self.identities, identities);
                 self.pages = pages;
                 self.cursor = Some(cursor);
                 Ok(count)
@@ -149,12 +154,12 @@ impl OrphanScanner {
         }
     }
 
-    // formal: core — Return the first refusal on page size or token length, then check the original token and each observed row before admission. | decisions::orphan_identity_is_new
+    // formal: core — Return the first refusal on page size or token length, then check the original token and each observed row before admission. | decisions::record_orphan_identity
     fn validate_page(
         &self,
         page: &OrphanPage,
         now: &str,
-    ) -> Result<HashSet<String>, HomeBackupError> {
+    ) -> Result<HashMap<String, ()>, HomeBackupError> {
         if !page_size_allowed(page.entries.len()) {
             return Err(HomeBackupError::Invalid(
                 "orphan inventory exceeds page limit",
@@ -166,15 +171,14 @@ impl OrphanScanner {
                 return Err(refused);
             }
         }
-        let mut identities = scan_empty_history();
+        let mut identities = scan_empty_page();
         for entry in &page.entries {
             entry.validate(now)?;
-            if !orphan_identity_is_new(&self.identities, &identities, &entry.backup_id) {
+            if !record_orphan_identity(&self.identities, &mut identities, &entry.backup_id) {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory repeats a backup identity",
                 ));
             }
-            scan_record_history(&mut identities, entry.backup_id.clone());
         }
         Ok(identities)
     }

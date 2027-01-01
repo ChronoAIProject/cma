@@ -108,6 +108,33 @@ pub fn check_scan_record_history() {
     assert(kept && recorded && !untouched && hash_set_inv(&history)); // checks scan_record_history_rule as scan-record-history with p_rows::check_scan_record_history in orphan_tokens_bind_to_history_before_catalog_writes
 }
 
+pub fn check_scan_empty_page() {
+    let page = scan_empty_page();
+    assert(page.deep_view().dom() == Set::<Seq<char>>::empty() && vstd::std_specs::hash::hash_map_inv(&page)); // checks scan_empty_page_rule as scan-empty-page with p_rows::check_scan_empty_page in orphan_page_checks_precede_every_catalog_write
+}
+
+pub fn check_scan_merge_history() {
+    let empty = scan_empty_history();
+    let mut history = scan_empty_history();
+    let mut page = scan_empty_page();
+    let prior = "prior".to_owned();
+    let fresh = "accepted".to_owned();
+    let other = "unseen".to_owned();
+    scan_record_history(&mut history, prior.clone());
+    record_orphan_identity(&empty, &mut page, &prior);
+    record_orphan_identity(&empty, &mut page, &fresh);
+    scan_merge_history(&mut history, page);
+    let kept = scan_history_contains(&history, &prior);
+    let added = scan_history_contains(&history, &fresh);
+    let untouched = scan_history_contains(&history, &other);
+    proof {
+        reveal_strlit("prior");
+        reveal_strlit("accepted");
+        reveal_strlit("unseen");
+    }
+    assert(kept && added && !untouched); // checks scan_merge_history_rule as scan-merge-history with p_rows::check_scan_merge_history in orphan_page_checks_precede_every_catalog_write
+}
+
 pub fn check_scan_token() {
     proof {
         reveal_strlit("");

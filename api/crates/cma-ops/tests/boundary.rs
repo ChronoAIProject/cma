@@ -99,7 +99,8 @@ async fn orphan_page_checks_precede_every_catalog_write() {
     let unavailable = HomeBackupError::Unavailable;
     let conflict = HomeBackupError::Conflict;
     let responses = [
-        Ok(page(&["first"], Some("second"))),
+        Ok(page(&["first", "first-other"], Some("second"))),
+        Ok(page(&["next"], Some("third"))),
         Err(unavailable.clone()),
         Ok(page(&["new", "first"], None)),
         Ok(page(&["unwritten", "twice", "twice"], None)),
@@ -124,6 +125,7 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         catalog: ports.clone(),
     });
     for expected in [
+        Ok(2),
         Ok(1),
         Err(unavailable.clone()),
         invalid.clone(),
@@ -153,8 +155,11 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         [
             Call::List(None, 20),
             Call::Admit("first".into()),
+            Call::Admit("first-other".into()),
             Call::List(Some("second".into()), 20),
-            Call::List(Some("second".into()), 20),
+            Call::Admit("next".into()),
+            Call::List(Some("third".into()), 20),
+            Call::List(Some("third".into()), 20),
             Call::List(None, 20),
             Call::List(None, 20),
             Call::List(None, 20),
