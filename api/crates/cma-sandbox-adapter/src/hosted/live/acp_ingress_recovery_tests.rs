@@ -55,7 +55,7 @@ fn recovery_error_inspection_preserves_exact_json_matching() {
 
 pub(super) fn error_inspection_allocations() {
     use crate::{
-        allocation_probe::AllocationProbe, hosted::acp_settings::legacy_instruction_resume_failed,
+        allocation_probe::AllocationProbe, hosted::live::acp_settings::legacy_instruction_resume_failed,
     };
     let fixture = fixture();
     let json = json!({"code": -32603, "message": "Internal error",
@@ -147,7 +147,7 @@ fn recovery_error_inspection_refuses_under_pressure_without_claiming_no_write() 
 }
 
 pub(super) fn prepared_json_allocations() {
-    use crate::{allocation_probe::AllocationProbe, hosted::retained_json::JsonFrame};
+    use crate::{allocation_probe::AllocationProbe, hosted::live::retained_json::JsonFrame};
     let fixture = fixture();
     let baseline = fixture.root.available_bytes();
     drop(

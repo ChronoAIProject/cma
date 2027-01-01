@@ -5,7 +5,8 @@ use crate::hosted::live::deployment::{
     image_sha256, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
     SPEC_FINGERPRINT_METADATA,
 };
-use crate::provider::{ProviderImage, ProviderSandboxStatus};
+use crate::provider::ProviderImage;
+use crate::provider_model::ProviderSandboxStatus;
 use crate::RUNTIME_CONTRACT_VERSION;
 
 fn fingerprint(byte: char) -> String {

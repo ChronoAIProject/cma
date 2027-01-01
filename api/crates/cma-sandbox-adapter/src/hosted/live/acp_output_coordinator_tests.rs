@@ -2,7 +2,7 @@ use super::super::tests::{settings, socket_pair, stop};
 use super::budget_tests::{open_with_coordinator, retained};
 use super::*;
 use crate::{
-    hosted::process_ingress_test_support::process_budget_lock, ingress_budget::IngressReservation,
+    hosted::live::process_ingress_test_support::process_budget_lock, ingress_budget::IngressReservation,
 };
 use futures_util::StreamExt as _;
 use std::time::Duration;

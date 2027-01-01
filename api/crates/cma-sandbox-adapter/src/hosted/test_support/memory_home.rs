@@ -348,7 +348,7 @@ mod retained_home_tests {
                 .await
                 .unwrap();
             assert_ne!(replacement.receipt.output_stream_id, previous_stream);
-            let identity = crate::hosted::HostedAttachmentIdentity {
+            let identity = crate::hosted::live::HostedAttachmentIdentity {
                 runtime: handle.clone(),
                 slot: seeded.agent_id.clone(),
                 authority_fence: request.authority_fence,
@@ -369,7 +369,7 @@ mod retained_home_tests {
                 Some(conversation.to_owned()),
             );
             let (updates, _receiver) = tokio::sync::mpsc::channel(1);
-            let result = crate::hosted::with_hosted_attachment_identity(
+            let result = crate::hosted::live::with_hosted_attachment_identity(
                 identity,
                 adapter.reconnect_agent(
                     &handle,

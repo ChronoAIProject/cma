@@ -49,7 +49,7 @@ pub(in crate::hosted::live) fn fixture() -> Fixture {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let plan = |bytes| AllocationPlan::new("bridge fixture", &[bytes]).unwrap();
     let bounds =
-        crate::ingress_budget::conversation_bounds(root.capacity_bytes(), 200, plan(0), plan(0))
+        crate::hosted::live::conversation_bounds(root.capacity_bytes(), 200, plan(0), plan(0))
             .unwrap();
     let policy = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     build(

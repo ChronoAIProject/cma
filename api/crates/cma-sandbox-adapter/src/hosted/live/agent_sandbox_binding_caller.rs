@@ -107,7 +107,7 @@ impl AgentSandboxBackend {
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
             // Readiness can consume the remaining window; never bind expired work.
-            crate::agent_sandbox::funding::deadline(until)?;
+            crate::agent_sandbox::native::funding::deadline(until)?;
         }
         let result = self.assign_and_bind(handle, &ready, request).await;
         timing.completed("assign_and_bind");

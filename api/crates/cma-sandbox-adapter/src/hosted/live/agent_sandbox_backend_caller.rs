@@ -207,7 +207,7 @@ crate::native_hosted_backend! {
         _existing: Option<&RuntimeHandle>,
     ) -> Result<()> {
         if let Some(until) = request.funded_until {
-            crate::agent_sandbox::funding::deadline(until)?;
+            crate::agent_sandbox::native::funding::deadline(until)?;
         }
         Ok(())
     }

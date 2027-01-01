@@ -305,7 +305,7 @@ mod tests {
         .await;
         assert!(unavailable.unwrap().into_receiver().is_none());
 
-        let (synthetic, result) = capture(async { 13 });
+        let (synthetic, result) = super::capture(async { 13 });
         assert_eq!(result.await, 13);
         assert!(synthetic.sealed().is_none());
     }

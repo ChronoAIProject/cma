@@ -19,19 +19,19 @@ pub struct ConcreteSandboxAdapterTypes;
 #[async_trait::async_trait]
 impl SandboxAdapterTypes for ConcreteSandboxAdapterTypes {
     type ClaimRequest = NativePoolClaimRequest;
-    type HomeStore = dyn HomeVolumeStore;
-    type NativePools = dyn NativePoolControl;
+    type HomeStore<'a> = dyn HomeVolumeStore + 'a;
+    type NativePools<'a> = dyn NativePoolControl + 'a;
     type NativePoolBinding = NativePoolBinding;
     type AllocationClaim = CreateAllocationClaim;
-    type AllocationRollbackJournal = dyn AllocationRollbackJournal;
+    type AllocationRollbackJournal<'a> = dyn AllocationRollbackJournal + 'a;
     type AllocationFinality = CreateAllocationFinality;
-    type Browser = dyn BrowserAdapter;
-    type StaleTurnProducer = dyn StaleTurnProducer;
+    type Browser<'a> = dyn BrowserAdapter + 'a;
+    type StaleTurnProducer<'a> = dyn StaleTurnProducer + 'a;
     type CapacityRecoveryConnection = CapacityRecoveryConnection;
 
     // formal: no decision — Return the exact native census result from the supplied port.
-    async fn native_sandbox_census(
-        pools: &Self::NativePools,
+    async fn native_sandbox_census<'p>(
+        pools: &'p Self::NativePools<'p>,
         sandbox_ids: &BTreeSet<String>,
     ) -> Result<Vec<String>> {
         pools.sandbox_census(sandbox_ids).await

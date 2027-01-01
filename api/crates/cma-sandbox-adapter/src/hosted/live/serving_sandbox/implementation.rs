@@ -201,10 +201,10 @@ impl SandboxAdapter<crate::ConcreteSandboxAdapterTypes> for HostedAdapter {
         let rendered = self.deployment.render_request(request)?;
         self.backend.supports_journaled_create(&rendered).await
     }
-    async fn finalize_create_allocation(
+    async fn finalize_create_allocation<'j>(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,
-        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+        journal: &'j (dyn crate::create_allocation::AllocationRollbackJournal + 'j),
     ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
         self.backend
             .finalize_create_allocation(rollback, journal)

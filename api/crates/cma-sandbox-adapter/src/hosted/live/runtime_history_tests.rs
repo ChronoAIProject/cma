@@ -4,7 +4,7 @@ use crate::agent_sandbox::native::AgentSandboxConfig;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::hosted::live::ProviderHostedBackend;
 use crate::hosted_control_values::{HostedMutation, HostedMutationReceipt};
-use crate::provider::SandboxClient;
+use crate::{provider::SandboxClient, SandboxAdapter};
 use std::sync::Mutex;
 
 struct ExistingRuntimeRoutes;

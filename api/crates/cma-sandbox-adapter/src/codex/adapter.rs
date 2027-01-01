@@ -306,10 +306,10 @@ impl SandboxAdapter<crate::ConcreteSandboxAdapterTypes> for CodexAdapter {
         self.hosted.supports_journaled_create(request).await
     }
     // formal: no decision — Forward finalize create allocation directly through the original Hosted Adapter interface.
-    async fn finalize_create_allocation(
+    async fn finalize_create_allocation<'j>(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,
-        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+        journal: &'j (dyn crate::create_allocation::AllocationRollbackJournal + 'j),
     ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
         self.hosted
             .finalize_create_allocation(rollback, journal)

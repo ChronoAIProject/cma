@@ -612,7 +612,7 @@ pub use adapter_types::ConcreteSandboxAdapterTypes;
 pub(crate) use cma_sandbox_contract::adapter::SandboxAdapter;
 pub(crate) use cma_sandbox_contract::runtime::RetainedRuntimeAuthority;
 pub(crate) use cma_sandbox_contract::runtime_recovery::{
-    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
+    RecoveryConversation, RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
     RuntimeRecoveryQuiescence,
 };
 pub(crate) type RuntimeRecoveryInspectionRequest =
@@ -629,3 +629,6 @@ pub(crate) type NonexecutingRecoveryVerification =
     cma_sandbox_contract::runtime_recovery::NonexecutingRecoveryVerification<RuntimeAdoptionRequest>;
 pub(crate) use cma_sandbox_contract::runtime_retirement::RuntimeRetirement;
 pub(crate) use cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyControl;
+
+#[cfg(test)]
+pub(crate) use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
