@@ -223,6 +223,11 @@ async fn put_unusable_launches_first(f: &Fixture, launch: &Launch) {
         ("owner", Some(Bson::Int32(7))),
         ("owner", None),
         ("_id", Some(Bson::Int32(7))),
+        (
+            "work_lease_expires_at",
+            Some(Bson::Array(vec![Bson::MinKey, Bson::Null])),
+        ),
+        ("work_lease_expires_at", None),
     ]
     .into_iter()
     .enumerate()
@@ -246,6 +251,8 @@ async fn put_unusable_launches_first(f: &Fixture, launch: &Launch) {
         named,
         [
             ("lch_damaged_0", &launch.owner),
+            // A missing lease is no lease.
+            ("lch_damaged_9", &launch.owner),
             (launch.id.as_str(), &launch.owner),
         ]
     );

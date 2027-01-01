@@ -86,7 +86,7 @@ fn the_filter_names_only_unclear_messages_and_walks_on() {
         "blocked_reason": { "type": "recovery_required" },
         "blocked_reason.type": "recovery_required",
         "work_step": { "$in": ["deliver_first_message", "wait_for_first_message"] },
-        "work_lease_expires_at": mongodb::bson::Bson::Null,
+        "work_lease_expires_at": { "$eq": mongodb::bson::Bson::Null, "$not": { "$type": "array" } },
         "owner": text.clone(),
         "_id": text.clone(),
     };
