@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use cma_sandbox_adapter::{
     management_observation::{confirm_pool_removal, read_live_pool_pair},
-    management_target_policy::bound_zero_status,
+    management_target_policy::{bound_zero_status, BoundPoolIdentity},
 };
 use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
@@ -133,7 +133,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         self.reflector.as_deref().map(PoolReflectorCache::changed)
     }
 
-    // formal: blocked — Confirm zero on the original live binding. | Kubernetes named reads, typed cached pool verification and complete binding equality | Preserve provider and verification errors. Require the same binding, current generation and both zero counts. | agent_sandbox::pool::v2_claim_tests::live_zero_confirmation_requires_the_current_generation_and_both_uids
+    // formal: blocked — Confirm zero on the original live binding. | Kubernetes named reads, typed cached pool verification and separate complete spec and Pod policy comparisons | Preserve provider and verification errors. Require the same binding, current generation and both zero counts. | agent_sandbox::pool::v2_claim_tests::live_zero_confirmation_requires_the_current_generation_and_both_uids
     async fn confirm_bound_zero(&self, binding: &NativePoolBinding) -> Result<bool> {
         let Some((pool, template)) = read_live_pool_pair(
             &self.pools,
@@ -147,8 +147,24 @@ impl NativePoolControlV2 for AgentSandboxPools {
             return Ok(false);
         };
         let status = super::discovery::verify_cached_pool(&self.config, &pool, Some(&template))?;
+        let actual = &status.binding;
         Ok(bound_zero_status(
-            status.binding == *binding,
+            BoundPoolIdentity {
+                pool_name: &binding.name,
+                pool_uid: &binding.uid,
+                template_name: &binding.template_name,
+                template_uid: &binding.template_uid,
+                config_digest: &binding.config_sha256,
+            },
+            BoundPoolIdentity {
+                pool_name: &actual.name,
+                pool_uid: &actual.uid,
+                template_name: &actual.template_name,
+                template_uid: &actual.template_uid,
+                config_digest: &actual.config_sha256,
+            },
+            actual.spec == binding.spec,
+            actual.pod_policy == binding.pod_policy,
             status.observed,
             status.desired_replicas,
             status.ready_replicas,

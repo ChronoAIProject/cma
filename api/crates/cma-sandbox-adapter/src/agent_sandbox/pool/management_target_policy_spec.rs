@@ -119,13 +119,21 @@ pub open spec fn bound_zero_live_pair_rule<P, T>(
 }
 
 pub open spec fn bound_zero_status_rule(
-    same_binding: bool,
+    expected: BoundPoolIdentity<'_>,
+    actual: BoundPoolIdentity<'_>,
+    same_spec: bool,
+    same_policy: bool,
     observed: bool,
     desired: u32,
     ready: u32,
     result: bool,
 ) -> bool {
-    !result <==> !same_binding || !observed || desired != 0 || ready != 0
+    !result <==> expected.pool_name@ != actual.pool_name@
+        || expected.pool_uid@ != actual.pool_uid@
+        || expected.template_name@ != actual.template_name@
+        || expected.template_uid@ != actual.template_uid@
+        || expected.config_digest@ != actual.config_digest@
+        || !same_spec || !same_policy || !observed || desired != 0 || ready != 0
 }
 
 pub open spec fn fenced_pool_target_rule(

@@ -1586,6 +1586,23 @@ async fn live_zero_confirmation_requires_the_current_generation_and_both_uids() 
     }
     assert!(f.client.confirm_bound_zero(&binding).await.unwrap());
 
+    // Return the original fully valid object under a different requested name. The
+    // verification still sees the original identity, so only the requested name differs.
+    for pool_alias in [true, false] {
+        let mut requested = binding.clone();
+        let (resource, original, alias) = if pool_alias {
+            ("sandboxwarmpools", &binding.name, &mut requested.name)
+        } else {
+            ("sandboxtemplates", &binding.template_name, &mut requested.template_name)
+        };
+        alias.push_str("-alias");
+        let original_row = f.row(resource, original);
+        let alias_path = format!("{}/{resource}/{alias}", prefix());
+        f.state.lock().unwrap().read_replies.push_back((alias_path, 200, original_row));
+        assert!(!f.client.confirm_bound_zero(&requested).await.unwrap());
+        assert!(f.state.lock().unwrap().read_replies.is_empty());
+    }
+
     let mut changed_spec = binding.clone();
     changed_spec.spec.memory_mib += 1;
     assert!(!f.client.confirm_bound_zero(&changed_spec).await.unwrap());

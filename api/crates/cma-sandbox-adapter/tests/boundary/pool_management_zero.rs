@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::{
-    management_observation::read_live_pool_pair, management_target_policy::bound_zero_status,
+    management_observation::read_live_pool_pair,
+    management_target_policy::{bound_zero_status, BoundPoolIdentity},
 };
 
 use super::{failure, named_provider, pool};
@@ -63,9 +64,58 @@ async fn bound_zero_reads_keep_the_original_objects_and_provider_error() {
 
 #[test]
 fn bound_zero_checks_the_current_binding_and_replica_counts() {
-    assert!(bound_zero_status(true, true, 0, 0));
-    assert!(!bound_zero_status(false, true, 0, 0));
-    assert!(!bound_zero_status(true, false, 0, 0));
-    assert!(!bound_zero_status(true, true, 1, 0));
-    assert!(!bound_zero_status(true, true, 0, 1));
+    let original = BoundPoolIdentity {
+        pool_name: "pool",
+        pool_uid: "pool-uid",
+        template_name: "template",
+        template_uid: "template-uid",
+        config_digest: "digest",
+    };
+    assert!(bound_zero_status(
+        original, original, true, true, true, 0, 0
+    ));
+    for changed in [
+        BoundPoolIdentity {
+            pool_name: "other",
+            ..original
+        },
+        BoundPoolIdentity {
+            pool_uid: "other",
+            ..original
+        },
+        BoundPoolIdentity {
+            template_name: "other",
+            ..original
+        },
+        BoundPoolIdentity {
+            template_uid: "other",
+            ..original
+        },
+        BoundPoolIdentity {
+            config_digest: "other",
+            ..original
+        },
+    ] {
+        assert!(!bound_zero_status(
+            original, changed, true, true, true, 0, 0
+        ));
+        assert!(!bound_zero_status(
+            changed, original, true, true, true, 0, 0
+        ));
+    }
+    assert!(!bound_zero_status(
+        original, original, false, true, true, 0, 0
+    ));
+    assert!(!bound_zero_status(
+        original, original, true, false, true, 0, 0
+    ));
+    assert!(!bound_zero_status(
+        original, original, true, true, false, 0, 0
+    ));
+    assert!(!bound_zero_status(
+        original, original, true, true, true, 1, 0
+    ));
+    assert!(!bound_zero_status(
+        original, original, true, true, true, 0, 1
+    ));
 }

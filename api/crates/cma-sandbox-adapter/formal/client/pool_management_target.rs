@@ -109,12 +109,23 @@ pub fn bound_zero_requires_both_original_live_objects() {
 }
 
 pub fn bound_zero_requires_the_current_binding_and_both_zero_counts() {
-    let zero = bound_zero_status(true, true, 0, 0);
-    let replaced = bound_zero_status(false, true, 0, 0);
-    let stale = bound_zero_status(true, false, 0, 0);
-    let desired = bound_zero_status(true, true, 1, 0);
-    let ready = bound_zero_status(true, true, 0, 1);
-    assert(zero && !replaced && !stale && !desired && !ready); // checks bound_zero_status_rule with pool_management_target::bound_zero_requires_the_current_binding_and_both_zero_counts in pool_management_target::pool_management_zero::bound_zero_checks_the_current_binding_and_replica_counts
+    proof { reveal_strlit("pool"); reveal_strlit("pool-uid"); reveal_strlit("template"); reveal_strlit("template-uid"); reveal_strlit("digest"); reveal_strlit("other"); }
+    let original = BoundPoolIdentity {
+        pool_name: "pool", pool_uid: "pool-uid", template_name: "template",
+        template_uid: "template-uid", config_digest: "digest",
+    };
+    let zero = bound_zero_status(original, original, true, true, true, 0, 0);
+    let pool_name = bound_zero_status(original, BoundPoolIdentity { pool_name: "other", ..original }, true, true, true, 0, 0);
+    let pool_uid = bound_zero_status(original, BoundPoolIdentity { pool_uid: "other", ..original }, true, true, true, 0, 0);
+    let template_name = bound_zero_status(original, BoundPoolIdentity { template_name: "other", ..original }, true, true, true, 0, 0);
+    let template_uid = bound_zero_status(original, BoundPoolIdentity { template_uid: "other", ..original }, true, true, true, 0, 0);
+    let digest = bound_zero_status(original, BoundPoolIdentity { config_digest: "other", ..original }, true, true, true, 0, 0);
+    let spec = bound_zero_status(original, original, false, true, true, 0, 0);
+    let policy = bound_zero_status(original, original, true, false, true, 0, 0);
+    let stale = bound_zero_status(original, original, true, true, false, 0, 0);
+    let desired = bound_zero_status(original, original, true, true, true, 1, 0);
+    let ready = bound_zero_status(original, original, true, true, true, 0, 1);
+    assert(zero && !pool_name && !pool_uid && !template_name && !template_uid && !digest && !spec && !policy && !stale && !desired && !ready); // checks bound_zero_status_rule with pool_management_target::bound_zero_requires_the_current_binding_and_both_zero_counts in pool_management_target::pool_management_zero::bound_zero_checks_the_current_binding_and_replica_counts
 }
 
 pub fn fenced_pool_chooses_patch_keep_or_one_reread() {

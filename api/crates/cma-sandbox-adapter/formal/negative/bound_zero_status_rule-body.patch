@@ -1,7 +1,6 @@
 --- a/src/agent_sandbox/pool/management_target_policy.rs
 +++ b/src/agent_sandbox/pool/management_target_policy.rs
-@@ -123,3 +123,3 @@
- pub fn bound_zero_status(same_binding: bool, observed: bool, desired: u32, ready: u32) -> bool {
--    same_binding && observed && desired == 0 && ready == 0
-+    same_binding && observed && ready == 0
- }
+@@ -143,3 +143,2 @@
+         && expected.pool_uid == actual.pool_uid
+-        && expected.template_name == actual.template_name
+         && expected.template_uid == actual.template_uid

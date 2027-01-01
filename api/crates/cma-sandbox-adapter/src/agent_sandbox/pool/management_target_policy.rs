@@ -119,9 +119,36 @@ pub fn bound_zero_live_pair<P, T>(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_zero_status_rule(same_binding, observed, desired, ready, result)))]
-pub fn bound_zero_status(same_binding: bool, observed: bool, desired: u32, ready: u32) -> bool {
-    same_binding && observed && desired == 0 && ready == 0
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BoundPoolIdentity<'a> {
+    pub pool_name: &'a str,
+    pub pool_uid: &'a str,
+    pub template_name: &'a str,
+    pub template_uid: &'a str,
+    pub config_digest: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_zero_status_rule(expected, actual, same_spec, same_policy, observed, desired, ready, result)))]
+pub fn bound_zero_status(
+    expected: BoundPoolIdentity<'_>,
+    actual: BoundPoolIdentity<'_>,
+    same_spec: bool,
+    same_policy: bool,
+    observed: bool,
+    desired: u32,
+    ready: u32,
+) -> bool {
+    expected.pool_name == actual.pool_name
+        && expected.pool_uid == actual.pool_uid
+        && expected.template_name == actual.template_name
+        && expected.template_uid == actual.template_uid
+        && expected.config_digest == actual.config_digest
+        && same_spec
+        && same_policy
+        && observed
+        && desired == 0
+        && ready == 0
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

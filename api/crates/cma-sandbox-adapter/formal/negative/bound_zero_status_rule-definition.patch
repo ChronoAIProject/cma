@@ -1,7 +1,6 @@
 --- a/src/agent_sandbox/pool/management_target_policy_spec.rs
 +++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
-@@ -127,3 +127,3 @@
- ) -> bool {
--    !result <==> !same_binding || !observed || desired != 0 || ready != 0
-+    !result <==> !same_binding || !observed || ready != 0
- }
+@@ -132,3 +132,2 @@
+         || expected.pool_uid@ != actual.pool_uid@
+-        || expected.template_name@ != actual.template_name@
+         || expected.template_uid@ != actual.template_uid@
