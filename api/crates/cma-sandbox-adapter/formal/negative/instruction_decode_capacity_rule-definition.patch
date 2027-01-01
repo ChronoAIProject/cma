@@ -1,7 +1,7 @@
 --- a/src/hosted/managed_context_policy_spec.rs
 +++ b/src/hosted/managed_context_policy_spec.rs
-@@ -144,3 +144,3 @@
- pub open spec fn instruction_decode_capacity_rule(encoded: usize, result: usize) -> bool {
--    result as int == ((encoded as int + 3) / 4) * 3
-+    result as int <= ((encoded as int + 3) / 4) * 3
+@@ -146,3 +146,3 @@
+     let partial = if bytes % 4 == 0 { 0int } else { 1int };
+-    result as int == (bytes / 4 + partial) * 3
++    result as int <= (bytes / 4 + partial) * 3
  }

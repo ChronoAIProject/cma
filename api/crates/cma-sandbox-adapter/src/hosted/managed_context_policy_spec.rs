@@ -142,7 +142,9 @@ pub open spec fn instruction_reply_route_rule(
 }
 
 pub open spec fn instruction_decode_capacity_rule(encoded: usize, result: usize) -> bool {
-    result as int == ((encoded as int + 3) / 4) * 3
+    let bytes = encoded as int;
+    let partial = if bytes % 4 == 0 { 0int } else { 1int };
+    result as int == (bytes / 4 + partial) * 3
 }
 
 

@@ -217,7 +217,9 @@ pub fn instruction_decode(encoded: usize) {
     let partial = instruction_decode_capacity(1);
     let quartet = instruction_decode_capacity(4);
     let next = instruction_decode_capacity(5);
-    assert(actual as int == (encoded as int + 3) / 4 * 3 && empty == 0 && partial == 3 && quartet == 3 && next == 6); // checks instruction_decode_capacity_rule with managed_context_policy::instruction_decode in managed_context_policy::instruction_decode_capacity_counts_complete_and_partial_quartets
+    let ghost bytes = encoded as int;
+    let ghost groups = bytes / 4 + if bytes % 4 == 0 { 0int } else { 1int };
+    assert(actual as int == groups * 3 && empty == 0 && partial == 3 && quartet == 3 && next == 6); // checks instruction_decode_capacity_rule with managed_context_policy::instruction_decode in managed_context_policy::instruction_decode_capacity_counts_complete_and_partial_quartets
 }
 
 
