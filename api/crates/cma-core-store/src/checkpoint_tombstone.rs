@@ -227,3 +227,31 @@ pub fn tombstone_settlement<'a, T>(
         cleared: "next_attempt_at",
     }
 }
+
+/// A stored row names a deletable object only with the known schema, its own identity in the object key and one valid schedule.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires checkpoint_tombstone_named(version, id, key) ==> single_base_answer(base),
+    ensures checkpoint_tombstone_accepted_rule(version, id, key, base, attempts, next_attempt_ms, fenced_at_ms, accepted)
+))]
+pub fn checkpoint_tombstone_accepted<'a, B: FnOnce(usize) -> Option<&'a str>>(
+    version: i64,
+    id: &str,
+    key: &[u8],
+    base: B,
+    attempts: i64,
+    next_attempt_ms: Option<i64>,
+    fenced_at_ms: Option<i64>,
+) -> bool {
+    if !checkpoint_tombstone_schema_valid(version) || !checkpoint_tombstone_id_valid(id.as_bytes())
+    {
+        return false;
+    }
+    let Some(offset) = checkpoint_tombstone_object_name_offset(key) else {
+        return false;
+    };
+    let Some(base) = base(offset) else {
+        return false;
+    };
+    checkpoint_tombstone_key_matches(base, id)
+        && checkpoint_tombstone_schedule_valid(attempts, next_attempt_ms, fenced_at_ms)
+}

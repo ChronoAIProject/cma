@@ -71,4 +71,25 @@ verus! {
                 })
         }
     }
+
+    // Two stored values can be compared, with one answer.
+    #[verifier::prophetic]
+    pub open spec fn single_marker_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, left: &'a T, right: &'a T) -> bool {
+        equal.requires((left, right)) && !(equal.ensures((left, right), true) && equal.ensures((left, right), false))
+    }
+
+    // The sequences are compared only after the same revision, and the revision only for a marker of version one.
+    #[verifier::prophetic]
+    pub open spec fn current_marker_answers<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        version: Option<i32>, marker_revision: Option<&'a T>, row_revision: Option<&'a T>, missing_revision: &'a T,
+        marker_sequence: Option<&'a T>, dispatch_sequence: Option<&'a T>, equal: F,
+    ) -> bool {
+        version == Some(1i32) && marker_revision is Some ==> {
+            let revision = marker_revision->Some_0;
+            let actual = match row_revision { Some(value) => value, None => missing_revision };
+            &&& single_marker_answer(equal, revision, actual)
+            &&& equal.ensures((revision, actual), true) && marker_sequence is Some && dispatch_sequence is Some
+                ==> single_marker_answer(equal, marker_sequence->Some_0, dispatch_sequence->Some_0)
+        }
+    }
 }

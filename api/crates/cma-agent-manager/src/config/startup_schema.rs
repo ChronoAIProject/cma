@@ -22,13 +22,13 @@ impl StartupSchemaMode {
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        strict_switch(lookup(KEY)?.as_deref(), false)
-            .map(select_mode)
-            .ok_or_else(|| format!("{KEY} must be true or false"))
+        let enabled = strict_switch(lookup(KEY)?.as_deref(), false)
+            .ok_or_else(|| format!("{KEY} must be true or false"))?;
+        Ok(select_mode(enabled))
     }
 
     // Rule — Identify Observe and Enforce with their exact readiness labels.
-    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures startup_schema_label_rule(self, label)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_schema_label_rule(self, result)))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Observe => "observe",

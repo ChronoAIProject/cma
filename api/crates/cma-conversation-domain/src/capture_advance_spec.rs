@@ -16,6 +16,30 @@ pub open spec fn capture_lineage_rule(same: CaptureLineage, kept: bool) -> bool 
 }
 
 #[verifier::prophetic]
+pub open spec fn capture_validity_has_one_answer<V: FnOnce() -> bool>(valid: V) -> bool {
+    &&& valid.requires(())
+    &&& (valid.ensures((), true) || valid.ensures((), false))
+    &&& !(valid.ensures((), true) && valid.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn same_output_head_has_one_answer<V: FnOnce() -> bool>(
+    identical: bool, before: CaptureHead, after: CaptureHead, updated_at: &str,
+    lineage: CaptureLineage, valid: V,
+) -> bool {
+    (!identical && capture_head_kept_rule(before, after, updated_at, true) && lineage == unchanged_lineage())
+        ==> capture_validity_has_one_answer(valid)
+}
+
+#[verifier::prophetic]
+pub open spec fn transcript_prefix_has_one_answer<V: FnOnce() -> bool>(
+    same_head: bool, before: CaptureHead, after: CaptureHead, lineage: CaptureLineage, valid: V,
+) -> bool {
+    (!same_head && before.last_seq < after.last_seq && before.revision <= after.revision
+        && lineage == unchanged_lineage()) ==> capture_validity_has_one_answer(valid)
+}
+
+#[verifier::prophetic]
 pub open spec fn same_output_head_rule<V: FnOnce() -> bool>(
     identical: bool, before: CaptureHead, after: CaptureHead, updated_at: &str,
     lineage: CaptureLineage, valid: V, same: bool,
@@ -53,6 +77,17 @@ pub open spec fn output_advance_rule(
 ) -> bool {
     possible == (turn is Some && bound_turn(turn->0, before, bound, lineage)
         && capture_window_rule(before.revision, after.revision, before.last_seq, after.last_seq, max_entries, true))
+}
+
+/// The batch checks validity before it considers the current Agent status.
+#[verifier::prophetic]
+pub open spec fn captured_batch_has_one_answer<V: FnOnce() -> bool>(
+    turn: u64, before: CaptureHead, after: CaptureHead, updated_at: &str, bound: CaptureBinding,
+    lineage: CaptureLineage, rows: u64, max_entries: u64, valid: V,
+) -> bool {
+    (bound_turn(turn, before, bound, lineage) && updated_at@.len() > 0
+        && captured_batch_rule(before.revision, after.revision, before.last_seq, after.last_seq, rows, max_entries, true))
+        ==> capture_validity_has_one_answer(valid)
 }
 
 #[verifier::prophetic]

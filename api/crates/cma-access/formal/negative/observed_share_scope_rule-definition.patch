@@ -1,0 +1,7 @@
+--- a/src/observed_share_spec.rs
++++ b/src/observed_share_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    visible == (row_sandbox.0@ == scope.sandbox_id.0@ && match selector {
++    visible ==> (row_sandbox.0@ == scope.sandbox_id.0@ && match selector {
+         ResourceSelector::Agent { agent_id } =>

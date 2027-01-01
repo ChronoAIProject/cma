@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -27,3 +27,3 @@
+     };
+-    admitted <==> authorized && reservation.replacement != Some(true)
++    admitted ==> authorized || reservation.replacement != Some(true)
+ }

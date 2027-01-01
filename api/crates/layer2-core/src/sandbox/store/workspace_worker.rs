@@ -220,7 +220,7 @@ impl Workspace {
     }
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
-    // formal: core — Qualify only the preparing child for mutation. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
+    // formal: blocked — Qualify only the preparing child for mutation. | cross-crate call | Sandbox Domain proves workspace_bootstrap_allows. This function asks for the Prepare use. | sandbox::store::workspace_worker::tests::provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         workspace_bootstrap_allows(
             parent.workspace_bootstrap_parent(),
@@ -231,7 +231,7 @@ impl Workspace {
     }
 
     /// A settled child may inspect the same runtime on replay, without admitting another Prepare.
-    // formal: core — Qualify the preparing or settled child for inspection. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
+    // formal: blocked — Qualify the preparing or settled child for inspection. | cross-crate call | Sandbox Domain proves workspace_bootstrap_allows. This function asks for the Inspect use. | sandbox::store::workspace_worker::tests::provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime
     pub fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
         workspace_bootstrap_allows(
             parent.workspace_bootstrap_parent(),

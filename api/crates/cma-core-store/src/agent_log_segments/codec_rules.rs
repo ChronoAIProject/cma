@@ -60,6 +60,7 @@ pub fn seal_encoded_size_fits(bytes: usize) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires forall |actual: &'a T, previous: &'a T| #[trigger] equal.requires((actual, previous)),
+        seal_comparison_answers_once(observed, expected, equal),
     ensures seal_predecessor_matches_rule(observed, expected, equal, matches),
 ))]
 pub fn seal_predecessor_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(

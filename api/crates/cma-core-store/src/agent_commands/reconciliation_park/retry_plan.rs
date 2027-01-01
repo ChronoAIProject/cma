@@ -106,3 +106,16 @@ pub fn park_retry_without_authority<'a, R>(
         (None, None) => ParkRetryRead::Missing,
     }
 }
+
+/// An eligible park also needs the valid retained cancellation of its row, which is read only after the park.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires park_retry_asks(parked, terminal) ==> cancellation.requires(()) && single_cancellation_answer(cancellation),
+    ensures park_retry_admitted_result(parked, terminal, cancellation, result)
+))]
+pub fn park_retry_admitted<E, C: FnOnce() -> Result<(), E>>(
+    parked: bool,
+    terminal: bool,
+    cancellation: C,
+) -> bool {
+    park_retry_eligible(parked, terminal) && cancellation().is_ok()
+}

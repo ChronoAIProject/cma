@@ -89,7 +89,7 @@ pub fn home_backup_error_message(error: &HomeBackupError) -> String {
 
 /// Rule — Store a counter unchanged when it fits a signed BSON integer. Otherwise use the caller's refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(stored =>
-    requires refusal.requires(()),
+    requires home_backup_signed_counter_one_answer(value, refusal),
     ensures home_backup_signed_counter_rule(value, refusal, stored)
 ))]
 pub fn home_backup_signed_counter<E>(value: u64, refusal: impl FnOnce() -> E) -> Result<i64, E> {
@@ -101,7 +101,7 @@ pub fn home_backup_signed_counter<E>(value: u64, refusal: impl FnOnce() -> E) ->
 
 /// Rule — Read a stored counter unchanged unless it is negative. A negative one has only the caller's refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(counter =>
-    requires refusal.requires(()),
+    requires home_backup_stored_counter_one_answer(stored, refusal),
     ensures home_backup_stored_counter_rule(stored, refusal, counter)
 ))]
 pub fn home_backup_stored_counter<E>(stored: i64, refusal: impl FnOnce() -> E) -> Result<u64, E> {

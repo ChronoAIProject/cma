@@ -1,5 +1,5 @@
 --- a/src/segment_indexed_capture/rules.rs
 +++ b/src/segment_indexed_capture/rules.rs
-@@ -128,1 +128,1 @@
+@@ -129,1 +129,1 @@
 -    gate(checkpoint, captured)?;
 +    let _ = gate(checkpoint, captured);

@@ -145,4 +145,32 @@ verus! {
         let missing = park_retry_without_authority::<i64>(None, None);
         assert(missing is Missing);
     }
+
+    fn retry_admission() {
+        let both = park_retry_admitted(true, false, || -> (r: Result<(), u8>) ensures r == Ok::<(), u8>(()) { Ok(()) });
+        let invalid = park_retry_admitted(true, false, || -> (r: Result<(), u8>) ensures r == Err::<(), u8>(1) { Err(1) });
+        let settled = park_retry_admitted(true, true, || -> (r: Result<(), u8>) ensures r == Ok::<(), u8>(()) { Ok(()) });
+        assert(both && !invalid && !settled); // checks park_retry_admitted_result with reconciliation_park_write_client::retry_admission in reconciliation_park::retry_needs_an_eligible_park_and_then_its_valid_cancellation
+    }
+
+    fn a_vague_cancellation_is_no_answer() {
+        let vague = || -> (r: Result<(), u8>) ensures r is Ok || r is Err { Ok(()) };
+        assert(vague.ensures((), Ok::<(), u8>(())) && vague.ensures((), Err::<(), u8>(1)));
+        assert(!single_cancellation_answer(vague));
+        let unread = park_retry_admitted(true, true, vague);
+        assert(!unread);
+    }
+
+    /// The same park with the same cancellation has one answer.
+    proof fn a_retry_has_one_answer<E, C: FnOnce() -> Result<(), E>>(
+        parked: bool, terminal: bool, cancellation: C, one: bool, other: bool,
+    )
+        requires
+            park_retry_asks(parked, terminal) ==> single_cancellation_answer(cancellation),
+            park_retry_admitted_result(parked, terminal, cancellation, one),
+            park_retry_admitted_result(parked, terminal, cancellation, other),
+        ensures
+            one == other,
+    {
+    }
 }

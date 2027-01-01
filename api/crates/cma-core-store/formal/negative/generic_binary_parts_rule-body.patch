@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/codec_rules.rs
 +++ b/src/agent_log_segments/codec_rules.rs
-@@ -112,3 +112,3 @@
+@@ -113,3 +113,3 @@
  pub fn generic_binary_parts<T>(bytes: T) -> (u8, T) {
 -    (0, bytes)
 +    (1, bytes)

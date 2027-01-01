@@ -8,7 +8,7 @@ use layer2_core::sandbox::{
 
 use super::{
     retry_plan::{
-        park_retry_action, park_retry_eligible, park_retry_identity, park_retry_without_authority,
+        park_retry_action, park_retry_admitted, park_retry_identity, park_retry_without_authority,
         ParkRetryAction, ParkRetryEffect, ParkRetryEvidence, ParkRetryRead, ParkRetryUpdate,
     },
     write_plan::park_modified_once,
@@ -19,7 +19,7 @@ use crate::agent_commands::records;
 const UNAVAILABLE: &str = "command reconciliation park recovery unavailable";
 
 impl CoreStore {
-    // formal: core — Check the retained park, command and Agent before consuming the displayed token. | MongoDB driver, Serde JSON and SHA-256 | Read through the active marker and cancellation gates, serialize the ordered retry identity and run the exact plan in the original session. | agent_commands::reconciliation_park::retry_plan::park_retry_action
+    // formal: core — Check the retained park, command and Agent before consuming the displayed token. | MongoDB driver, Serde JSON and SHA-256 | Read through the active marker and cancellation gates, serialize the ordered retry identity and run the exact plan in the original session. park_retry_admitted joins the park with its retained cancellation. | agent_commands::reconciliation_park::retry_plan::park_retry_action
     pub async fn inspect_reconciliation_block_in_session(
         &self,
         id: &str,
@@ -55,9 +55,9 @@ impl CoreStore {
         let Ok(command) = records::read(&row) else {
             return Ok(without_authority(retry, Some(&receipt)));
         };
-        if !park_retry_eligible(parked, command.status.is_terminal())
-            || validate_retained_cancel(&row, &command).is_err()
-        {
+        if !park_retry_admitted(parked, command.status.is_terminal(), || {
+            validate_retained_cancel(&row, &command)
+        }) {
             return Ok(without_authority(retry, Some(&receipt)));
         }
         let Some(agent_row) = agents

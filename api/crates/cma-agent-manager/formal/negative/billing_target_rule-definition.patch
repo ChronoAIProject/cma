@@ -1,0 +1,5 @@
+--- a/src/billing_config_decision_spec.rs
++++ b/src/billing_config_decision_spec.rs
+@@ -27,1 +27,1 @@
+-    valid == (process_https_endpoint_rule(parts, true) && usage_api_path_rule(path, true))
++    valid ==> (process_https_endpoint_rule(parts, true) && usage_api_path_rule(path, true))

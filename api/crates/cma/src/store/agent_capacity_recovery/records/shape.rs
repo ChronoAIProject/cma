@@ -183,7 +183,7 @@ fn identity(row: &Document) -> Checked {
     digest(row, "creation_fingerprint")
 }
 
-// formal: core — Check the actual BSON keys against the required and optional field sets. | cma_core_store::agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match
+// formal: blocked — Check the actual BSON keys against the required and optional field sets. | BSON | Core Store proves recovery_carrier_fields_match. This function collects the keys of the document. | store::agent_capacity_recovery::records::tests::shape::capacity_recovery_decode_refuses_nested_extensions_and_oversize_fields
 fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
     let observed: Vec<_> = row.keys().map(String::as_str).collect();
     if !recovery_carrier_fields_match(&observed, required, optional) {
@@ -192,7 +192,7 @@ fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
     Ok(())
 }
 
-// formal: core — Qualify explicit null or the original typed BSON value. | cma_core_store::agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable
+// formal: blocked — Qualify explicit null or the original typed BSON value. | BSON | Core Store proves recovery_carrier_nullable. This function tells an explicit null from a value of another type. | store::agent_capacity_recovery::records::tests::shape::capacity_recovery_decode_preserves_runtime_omission_and_rejects_null
 fn nullable<'a, T>(
     value: Option<&'a Bson>,
     read: impl FnOnce(&'a Bson) -> Option<T>,
@@ -210,7 +210,7 @@ fn object<'a>(row: &'a Document, key: &str) -> Checked<&'a Document> {
     row.get_document(key).map_err(|_| invalid())
 }
 
-// formal: core — Pass the original Unicode scalar count to the carrier text bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
+// formal: blocked — Pass the original Unicode scalar count to the carrier text bounds. | BSON | Core Store proves recovery_carrier_text_fits. This function reads the string and counts its characters. | store::agent_capacity_recovery::records::tests::shape::capacity_recovery_decode_refuses_nested_extensions_and_oversize_fields
 fn text<'a>(row: &'a Document, key: &str, min: usize, max: usize) -> Checked<&'a str> {
     let value = row.get_str(key).map_err(|_| invalid())?;
     if !recovery_carrier_text_fits(value.chars().count(), min, max) {
@@ -219,7 +219,7 @@ fn text<'a>(row: &'a Document, key: &str, min: usize, max: usize) -> Checked<&'a
     Ok(value)
 }
 
-// formal: core — Check the original signed BSON value against the exact carrier bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits
+// formal: blocked — Check the original signed BSON value against the exact carrier bounds. | BSON | Core Store proves recovery_carrier_long_fits. This function passes no value for a missing field or another number type. | store::agent_capacity_recovery::records::tests::shape::capacity_recovery_decode_refuses_numeric_bson_normalization
 fn long(row: &Document, key: &str, min: i64, max: i64) -> Checked {
     if !recovery_carrier_long_fits(row.get_i64(key).ok(), min, max) {
         return Err(invalid());
@@ -227,7 +227,7 @@ fn long(row: &Document, key: &str, min: i64, max: i64) -> Checked {
     Ok(())
 }
 
-// formal: core — Apply the canonical exact-length ASCII lowercase hexadecimal rule. | cma_core_store::rules::lower_hex_64
+// formal: blocked — Apply the canonical exact-length ASCII lowercase hexadecimal rule. | cross-crate call | Core Store proves lower_hex_64. This function passes it the bytes of the text. | store::agent_capacity_recovery::records::tests::shape::capacity_recovery_decode_refuses_nested_extensions_and_oversize_fields
 fn hex(value: &str) -> bool {
     lower_hex_64(value.as_bytes())
 }

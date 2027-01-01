@@ -63,7 +63,7 @@ impl NativePoolHomeOrigin {
         Ok(())
     }
 
-    // formal: core — Name the storage of an assigned claim. | string formatting | An unassigned claim keeps its refusal. | cma_sandbox_contract::home_receipt::assigned_sandbox_name
+    // formal: blocked — Name the storage of an assigned claim. | cross-crate call | Sandbox Contract proves assigned_sandbox_name. This function formats the name and keeps the refusal of an unassigned claim. | agent_sandbox::pool::claim_guard_tests::authority_tests::immediately_ready_authority_records_one_phase
     pub fn storage_reference(&self) -> Result<String> {
         let name = assigned_sandbox_name(self.claim.sandbox_name.as_deref())
             .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;

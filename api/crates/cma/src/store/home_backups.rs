@@ -41,7 +41,7 @@ impl MongoHomeBackupStore {
 
 #[async_trait::async_trait]
 impl HomeBackupRetirementStore for MongoHomeBackupStore {
-    // formal: core — Forward the same schedule collection and seed to the retained retirement operation. | cma_core_store::home_backups::retirement::retire_schedule
+    // formal: blocked — Forward the same schedule collection and seed to the retained retirement operation. | MongoDB driver | Core Store owns the retirement transaction. This function gives it the schedule collection and the unchanged seed. | store::home_backups::retirement_tests::retirement_fences_the_dispatched_holder_without_extending_its_drain_deadline
     async fn retire_schedule(
         &self,
         seed: &HomeBackupSchedule,

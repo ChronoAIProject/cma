@@ -50,6 +50,28 @@ verus! {
     }
 
     #[verifier::prophetic]
+    pub open spec fn numbered_phase_operand_single_answer<
+        T, Scalar: FnOnce(&'static str) -> T, List: FnOnce(&'static [&'static str]) -> T,
+    >(
+        accepted: PhaseBsonTypes, scalar: Scalar, list: List,
+    ) -> bool {
+        match accepted {
+            PhaseBsonTypes::One(tag) => {
+                &&& scalar.requires((tag,))
+                &&& forall |one: T, other: T|
+                    #[trigger] scalar.ensures((tag,), one) && #[trigger] scalar.ensures((tag,), other)
+                        ==> one == other
+            },
+            PhaseBsonTypes::Any(tags) => {
+                &&& list.requires((tags,))
+                &&& forall |one: T, other: T|
+                    #[trigger] list.ensures((tags,), one) && #[trigger] list.ensures((tags,), other)
+                        ==> one == other
+            },
+        }
+    }
+
+    #[verifier::prophetic]
     pub open spec fn numbered_phase_operand_rule<
         T, Scalar: FnOnce(&'static str) -> T, List: FnOnce(&'static [&'static str]) -> T,
     >(

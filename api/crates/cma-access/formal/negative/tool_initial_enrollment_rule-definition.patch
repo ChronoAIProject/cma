@@ -1,0 +1,10 @@
+--- a/src/agent_tool_admission_spec.rs
++++ b/src/agent_tool_admission_spec.rs
+@@ -22,6 +22,6 @@
+         exists |fence: Option<u64>| #[trigger] read_fence.ensures((), fence)
+             && allowed == fence.is_some()
+     } else {
+-        !allowed
++        !allowed || ready_at.is_some()
+     }
+ }

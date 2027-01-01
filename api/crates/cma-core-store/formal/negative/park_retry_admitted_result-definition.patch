@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan_spec.rs
+@@ -49,3 +49,3 @@
+     if park_retry_eligible_result(parked, terminal, true) {
+-        exists |checked: Result<(), E>| #[trigger] cancellation.ensures((), checked) && result == (checked is Ok)
++        exists |checked: Result<(), E>| #[trigger] cancellation.ensures((), checked) && result == (checked is Err)
+     } else {

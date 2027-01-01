@@ -1,6 +1,6 @@
 --- a/src/segment_indexed_turn/rules.rs
 +++ b/src/segment_indexed_turn/rules.rs
-@@ -153,3 +153,3 @@
+@@ -152,3 +152,3 @@
      match record {
 -        Some(record) => Ok(record),
 +        Some(_) => Err(refusal()),

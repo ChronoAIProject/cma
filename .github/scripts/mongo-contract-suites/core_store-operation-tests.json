@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "operation_ledger_agreement",
+  "test": "mongo_operation_ledger_agreement"
+}

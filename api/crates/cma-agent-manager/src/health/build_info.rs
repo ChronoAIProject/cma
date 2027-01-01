@@ -1,7 +1,4 @@
-use crate::build_stamp_decision::{
-    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
-    release_stamp_text_valid,
-};
+use crate::build_stamp_decision::{build_http_status, build_stamp_text_valid};
 use axum::{
     extract::State,
     http::{header::CACHE_CONTROL, StatusCode},
@@ -20,28 +17,18 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    // formal: core — Split supplied stamp components, validate their grammar, and preserve the original fields. | build_stamp_decision::build_stamp_valid
+    // formal: core — Preserve the supplied version and revision when their proved stamp check succeeds. | build_stamp_decision::build_stamp_text_valid
     pub fn from_stamp(
         version: Option<&'static str>,
         source_sha: Option<&'static str>,
     ) -> Option<Self> {
         let version = version?;
         let source_sha = source_sha?;
-        let valid_revision = build_sha_valid(source_sha.as_bytes());
-        let valid_git =
-            valid_revision && build_git_version_valid(version.as_bytes(), source_sha.as_bytes());
-        let release = valid_revision && !valid_git && is_release_version(version);
-        build_stamp_valid(valid_revision, valid_git, release).then_some(Self {
+        build_stamp_text_valid(version.as_bytes(), source_sha.as_bytes()).then_some(Self {
             version,
             source_sha,
         })
     }
-}
-
-// Match the release-version grammar used by the promotable Web build.
-// formal: core — Apply release_stamp_text_valid directly to the version bytes. | build_stamp_decision::release_stamp_text_valid
-fn is_release_version(version: &str) -> bool {
-    release_stamp_text_valid(version.as_bytes())
 }
 
 // formal: blocked — Register the existing route using axum state. | observation_boundary::build_info_wire_boundaries

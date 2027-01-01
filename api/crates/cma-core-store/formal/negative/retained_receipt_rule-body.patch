@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/writer_reconcile_rules.rs
 +++ b/src/agent_log_segments/writer_reconcile_rules.rs
-@@ -220,4 +220,4 @@
+@@ -221,4 +221,4 @@
          && optional_digest_matches(&expected.predecessor, &actual.predecessor)
          && slot_fingerprint_matches(&expected.result, &actual.result)
 -        && optional_digest_matches(&expected.agent, &actual.agent)

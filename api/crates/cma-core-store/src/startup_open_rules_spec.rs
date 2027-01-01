@@ -164,4 +164,134 @@ pub open spec fn startup_retained_bson_result<'a, T, F: Fn(&'a T, &'a T) -> bool
     }
 }
 
+pub open spec fn startup_skill_archives_result(
+    selected: Seq<StartupSkillArchive<'_>>, runtime: Seq<StartupSkillArchive<'_>>, result: bool,
+) -> bool {
+    result <==> (selected.len() == runtime.len()
+        && forall |i: int| 0 <= i < selected.len() ==> startup_skill_archive_result(#[trigger] selected[i], runtime[i], true))
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_skill_pin_result<'a, T, E, F, S, A>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F,
+    selection: S, archives: A, result: bool,
+) -> bool
+where F: Fn(&'a [T], &'a [T]) -> bool, S: FnOnce() -> Result<(), E>, A: FnOnce() -> bool
+{
+    exists |agrees: bool| #[trigger] startup_skill_agreement_result(supplied, retained, material, equal, agrees)
+        && if agrees {
+            exists |checked: Result<(), E>| #[trigger] selection.ensures((), checked)
+                && if checked is Ok { archives.ensures((), result) } else { !result }
+        } else {
+            !result
+        }
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_pin_replay_result<V, E, R, S, T, C>(
+    provenance: bool, skills: S, target: T, selection: C, result: Result<bool, E>,
+) -> bool
+where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result<V, R>
+{
+    if !provenance {
+        result == Ok::<bool, E>(false)
+    } else {
+        exists |pinned: Result<bool, E>| #[trigger] skills.ensures((), pinned) && match pinned {
+            Err(error) => result == Err::<bool, E>(error),
+            Ok(false) => result == Ok::<bool, E>(false),
+            Ok(true) => exists |aimed: bool| #[trigger] target.ensures((), aimed) && if aimed {
+                exists |chosen: Result<V, R>| #[trigger] selection.ensures((), chosen)
+                    && result == Ok::<bool, E>(chosen is Ok)
+            } else {
+                result == Ok::<bool, E>(false)
+            },
+        }
+    }
+}
+
+// A present list can be compared with the material, with one answer.
+#[verifier::prophetic]
+pub open spec fn single_material_answer<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(equal: F, candidate: Option<&'a [T]>, material: &'a [T]) -> bool {
+    match candidate {
+        Some(candidate) => equal.requires((candidate, material))
+            && !(equal.ensures((candidate, material), true) && equal.ensures((candidate, material), false)),
+        None => true,
+    }
+}
+
+// A list does not stand against the material: it is absent or equal.
+#[verifier::prophetic]
+pub open spec fn startup_material_open<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(equal: F, candidate: Option<&'a [T]>, material: &'a [T]) -> bool {
+    match candidate {
+        Some(candidate) => equal.ensures((candidate, material), true),
+        None => true,
+    }
+}
+
+// Every question is asked only after the one before it allowed the pin. Each has one complete answer.
+#[verifier::prophetic]
+pub open spec fn startup_skill_pin_answers<'a, T, E, F, S, A>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, selection: S, archives: A,
+) -> bool
+where F: Fn(&'a [T], &'a [T]) -> bool, S: FnOnce() -> Result<(), E>, A: FnOnce() -> bool
+{
+    startup_material_answers(supplied, retained, material, equal)
+        && (startup_material_open(equal, supplied, material)
+            ==> (startup_material_open(equal, retained, material) ==> selection.requires(())
+                && (forall |a: Result<(), E>, b: Result<(), E>| #[trigger] selection.ensures((), a) && #[trigger] selection.ensures((), b) ==> a == b)
+                && (forall |checked: Result<(), E>| #[trigger] selection.ensures((), checked) && checked is Ok ==> archives.requires(())
+                    && !(archives.ensures((), true) && archives.ensures((), false)))))
+}
+
+// The target is read only behind a kept skill pin, the selection only behind the target. Each has one complete answer.
+#[verifier::prophetic]
+pub open spec fn startup_pin_replay_answers<V, E, R, S, T, C>(skills: S, target: T, selection: C) -> bool
+where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result<V, R>
+{
+    skills.requires(())
+        && (forall |a: Result<bool, E>, b: Result<bool, E>| #[trigger] skills.ensures((), a) && #[trigger] skills.ensures((), b) ==> a == b)
+        && (skills.ensures((), Ok::<bool, E>(true)) ==> target.requires(()) && !(target.ensures((), true) && target.ensures((), false))
+            && (target.ensures((), true) ==> selection.requires(())
+                && (forall |a: Result<V, R>, b: Result<V, R>| #[trigger] selection.ensures((), a) && #[trigger] selection.ensures((), b) ==> a == b)))
+}
+
+// The retained list is compared only after the supplied one stands.
+#[verifier::prophetic]
+pub open spec fn startup_material_answers<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F,
+) -> bool {
+    single_material_answer(equal, supplied, material)
+        && (startup_material_open(equal, supplied, material) ==> single_material_answer(equal, retained, material))
+}
+
+// A stored value can be tested for null, with one answer.
+#[verifier::prophetic]
+pub open spec fn startup_record_answers<'a, T, F: Fn(&'a T) -> bool>(stored: Option<&'a T>, is_null: F) -> bool {
+    match stored {
+        Some(value) => is_null.requires((value,)) && single_null_answer(is_null, value),
+        None => true,
+    }
+}
+
+// A value is null or it is not.
+#[verifier::prophetic]
+pub open spec fn single_null_answer<'a, T, F: Fn(&'a T) -> bool>(is_null: F, value: &'a T) -> bool {
+    !(is_null.ensures((value,), true) && is_null.ensures((value,), false))
+}
+
+// An observed value can be compared with the expected one, with one answer.
+#[verifier::prophetic]
+pub open spec fn startup_bson_answers<'a, T, F: Fn(&'a T, &'a T) -> bool>(observed: Option<&'a T>, expected: &'a T, equal: F) -> bool {
+    match observed {
+        Some(observed) => equal.requires((observed, expected)) && single_bson_answer(equal, observed, expected),
+        None => true,
+    }
+}
+
+// Two values are equal or they are not.
+#[verifier::prophetic]
+pub open spec fn single_bson_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, observed: &'a T, expected: &'a T) -> bool {
+    !(equal.ensures((observed, expected), true) && equal.ensures((observed, expected), false))
+}
+
 }

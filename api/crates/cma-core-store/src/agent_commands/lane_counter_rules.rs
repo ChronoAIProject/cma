@@ -43,8 +43,9 @@ pub fn lane_counters(order: i64, fence: StoredLaneFence) -> Option<(u64, u64)> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires lease_identity_matches(expected_agent, stored_agent, fence, next_fence)
-        ==> expiry_is_parseable.requires(()),
+    requires lane_lease_expiry_single_answer(
+        expected_agent, stored_agent, fence, next_fence, expiry_is_parseable,
+    ),
     ensures lane_lease_custody_rule(
         expected_agent, stored_agent, fence, next_fence, expiry_is_parseable, accepted
     )

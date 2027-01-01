@@ -36,6 +36,7 @@ pub fn keyed_range(expected: i64, first: i64, last: i64) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        keyed_comparison_answers_once(stored, requested, equal),
     ensures keyed_request_rule(stored, requested, expected, actual, equal, valid),
 ))]
 pub fn keyed_request_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(

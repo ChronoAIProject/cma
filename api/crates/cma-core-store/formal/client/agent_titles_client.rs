@@ -52,6 +52,25 @@ verus! {
         assert(unproved is ReadComplete);
     }
 
+    proof fn title_read_has_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+        expected: &'a A, stored: &'a A, needed: Option<bool>, same: F,
+        one: TitleRead, other: TitleRead,
+    )
+        requires title_read_single_answer(stored, expected, same),
+            title_read_rule(expected, stored, needed, same, one),
+            title_read_rule(expected, stored, needed, same, other),
+        ensures one == other,
+    {
+    }
+
+    fn a_vague_title_comparison_is_refused() {
+        let stored = 8u64;
+        let expected = 7u64;
+        let vague = |left: &u64, right: &u64| -> (same: bool) ensures true { false };
+        assert(vague.ensures((&stored, &expected), true) && vague.ensures((&stored, &expected), false));
+        assert(!title_read_single_answer(&stored, &expected, vague));
+    }
+
     fn row(sequence: u64) {
         proof! { reveal_strlit("agt"); reveal_strlit("agent"); reveal_strlit("wks"); reveal_strlit("tree"); reveal_strlit("other"); }
         let lineage = TitleLineage { workspace: "wks", worktree: "tree" };
@@ -76,8 +95,25 @@ verus! {
         let open = title_prefix_allowed(true, || -> (selected: bool) ensures selected { true }, 201, 200);
         assert(open);
         let unselected = title_prefix_allowed(true, || -> (selected: bool) ensures !selected { false }, last, 200);
-        let off = title_prefix_allowed(false, || -> (selected: bool) ensures selected { true }, last, 200);
+        let off = title_prefix_allowed(false, || -> (selected: bool) requires false ensures selected { true }, last, 200);
         assert(!unselected && !off);
+    }
+
+    proof fn title_prefix_has_one_answer<F: FnOnce() -> bool>(
+        bounded: bool, selected: F, last: u64, entries: u32, one: bool, other: bool,
+    )
+        requires title_prefix_single_answer(bounded, selected),
+            title_prefix_gate_rule(bounded, selected, last, entries, one),
+            title_prefix_gate_rule(bounded, selected, last, entries, other),
+        ensures one == other,
+    {
+    }
+
+    fn a_vague_prefix_selection_is_refused_only_when_asked() {
+        let vague = || -> (selected: bool) ensures true { false };
+        assert(vague.ensures((), true) && vague.ensures((), false));
+        assert(!title_prefix_single_answer(true, vague));
+        assert(title_prefix_single_answer(false, vague));
     }
 
     fn bytes() {

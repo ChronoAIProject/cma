@@ -58,6 +58,7 @@ pub struct Assembly<Row> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires encode.requires(()),
         forall|bytes: Vec<u8>| #[trigger] construct.requires((bytes,)),
+        batch_codec_answers_once(head, source, old(batch).rows@.len(), old(batch).encoded_bytes, encode, construct),
     ensures writer_batch_step_rule(head, source, old(batch).rows@, old(batch).encoded_bytes,
         encode, construct, final(batch).rows@, final(batch).encoded_bytes, result),
 ))]

@@ -1,6 +1,6 @@
 --- a/src/agent_commands/settlement_readback/rules_spec.rs
 +++ b/src/agent_commands/settlement_readback/rules_spec.rs
-@@ -33,5 +33,5 @@
+@@ -60,5 +60,5 @@
          let dispatch = (observed.dispatch, expected.dispatch);
          (same_receipt.ensures(receipt, false) && !matches)
 -            || (same_receipt.ensures(receipt, true) && same_dispatch.ensures(dispatch, matches))

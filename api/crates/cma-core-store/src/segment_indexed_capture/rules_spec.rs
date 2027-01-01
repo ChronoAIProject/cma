@@ -54,6 +54,23 @@ verus! {
         !regressed <==> original_revision <= captured_revision && original_through <= captured_through
     }
 
+    // The capture gate has one verdict. The text is read only behind an open gate, and then is one text or none.
+    #[verifier::prophetic]
+    pub open spec fn published_text_answers_once<
+        'a, 'b, C, T, E, Gate: FnOnce(&'a C, CapturedAnchor<'b>) -> Result<(), CheckpointRejection<E>>,
+        Read: FnOnce(&'a C) -> Option<T>,
+    >(
+        captured: CapturedAnchor<'b>, checkpoint: &'a C, gate: Gate, published: Read,
+    ) -> bool {
+        &&& forall |one: Result<(), CheckpointRejection<E>>, other: Result<(), CheckpointRejection<E>>|
+            #[trigger] gate.ensures((checkpoint, captured), one) && #[trigger] gate.ensures((checkpoint, captured), other)
+                ==> one == other
+        &&& forall |open: Result<(), CheckpointRejection<E>>| #[trigger] gate.ensures((checkpoint, captured), open)
+            && open is Ok ==> forall |one: Option<T>, other: Option<T>|
+                #[trigger] published.ensures((checkpoint,), one) && #[trigger] published.ensures((checkpoint,), other)
+                    ==> one == other
+    }
+
     #[verifier::prophetic]
     pub open spec fn capture_published_text_rule<
         'a, 'b, C, T, E, Gate: FnOnce(&'a C, CapturedAnchor<'b>) -> Result<(), CheckpointRejection<E>>,

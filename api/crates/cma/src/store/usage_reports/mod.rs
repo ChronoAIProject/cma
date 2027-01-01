@@ -65,17 +65,17 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
-    // formal: blocked — forwards the MongoDB async operation to Usage, which calls report_progress_rules::progress_read. | report_progress_rules::progress_read
+    // formal: blocked — Forward the progress read to Usage. | MongoDB driver | Usage proves progress_read. This function passes the key unchanged. | store::usage_reports::tests::control::reporting_control_excludes_overlap_and_fences_delayed_cycle_release
     pub(crate) async fn progress(&self, key: &str) -> Result<Progress> {
         self.persistence.progress(key).await
     }
 
-    // formal: blocked — forwards the MongoDB async operation to Usage, which calls report_progress_rules::progress_write. | report_progress_rules::progress_write
+    // formal: blocked — Forward the fenced progress write to Usage. | MongoDB driver | Usage proves progress_write. This function passes the key, the holder and the value unchanged. | store::usage_reports::tests::control::reporting_control_excludes_overlap_and_fences_delayed_cycle_release
     pub(crate) async fn save_progress(&self, key: &str, holder: &str, value: &Progress) -> Result<()> {
         self.persistence.save_progress(key, holder, value).await
     }
 
-    // formal: blocked — forwards the MongoDB async operation to Usage, which calls report_progress_rules::binding_timestamp. | report_progress_rules::binding_timestamp
+    // formal: blocked — Forward the read of the earliest binding time to Usage. | MongoDB driver | Usage proves binding_timestamp. This function returns the answer unchanged. | store::usage_reports::tests::read_models::metrics_rollup_replay_is_idempotent_keeps_success_and_has_no_raw_samples
     pub(crate) async fn first_binding_at(&self) -> Result<Option<u64>> {
         self.persistence.first_binding_at().await
     }

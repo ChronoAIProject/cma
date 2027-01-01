@@ -188,7 +188,7 @@ pub fn settled_parent<R>(row: Option<R>) -> Result<R, SettledCreateRead> {
 
 /// Rule — A recorded cleanup counts only when it equals the requested one. A missing record is refused without a comparison.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires recorded matches Some(found) ==> same.requires((found,)),
+    requires recorded_cleanup_one_answer(recorded, same),
     ensures recorded_cleanup_rule(recorded, same, result)
 ))]
 pub fn recorded_cleanup<R: Copy, E>(
@@ -215,9 +215,7 @@ pub enum SettledConfirmation<E> {
 
 /// Rule — A settled rollback is confirmed by its lease and custody first, and by its cleanup last.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        lease matches Some(lease) ==> custody.requires((lease,)),
-        cleanup.requires(()),
+    requires settled_confirmation_one_answer(lease, custody, cleanup),
     ensures settled_confirmation_rule(lease, custody, cleanup, result)
 ))]
 pub fn settled_confirmation<L, E>(
@@ -240,7 +238,7 @@ pub fn settled_confirmation<L, E>(
 
 /// Rule — A rollback counts as replayed only when the row still matches and its confirmation passes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires matched matches Some(row) ==> confirm.requires((row,)),
+    requires settled_replay_one_answer(matched, confirm),
     ensures settled_replay_rule(matched, confirm, result)
 ))]
 pub fn settled_replay<R, E>(

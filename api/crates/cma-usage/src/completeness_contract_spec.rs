@@ -140,7 +140,8 @@ pub open spec fn predecessor_revision(s: &Statement, i: int) -> u64 {
 pub open spec fn timeline_prefix(s: &Statement, count: int, cursor: u64, previous: u64) -> bool {
     &&& (cursor == predecessor_end(s, count))
     &&& (previous == predecessor_revision(s, count))
-    &&& forall |i: int| #![trigger s.timeline@[i]] 0 <= i < count ==> slice_valid(
+    // The trigger is the whole row. A trigger on the slice alone would lead from each slice to the one before it, without end.
+    &&& forall |i: int| 0 <= i < count ==> #[trigger] slice_valid(
         &s.timeline@[i], predecessor_end(s, i), s.scope.end_ms.0,
         predecessor_revision(s, i), s.capture_revision.0,
     )
@@ -194,6 +195,19 @@ proof fn extend_timeline(s: &Statement, i: usize, cursor: u64, previous: u64)
     ensures timeline_prefix(s, i as int + 1, s.timeline@[i as int].interval.end_ms.0,
         s.timeline@[i as int].source_revision.0),
 {
+    // Only the position of each slice matters here, not what makes a slice valid.
+    hide(slice_valid);
+    assert(predecessor_end(s, i as int + 1) == s.timeline@[i as int].interval.end_ms.0);
+    assert(predecessor_revision(s, i as int + 1) == s.timeline@[i as int].source_revision.0);
+    assert forall |j: int| 0 <= j < i as int + 1 implies #[trigger] slice_valid(
+        &s.timeline@[j], predecessor_end(s, j), s.scope.end_ms.0,
+        predecessor_revision(s, j), s.capture_revision.0,
+    ) by {
+        if j == i as int {
+            assert(cursor == predecessor_end(s, j));
+            assert(previous == predecessor_revision(s, j));
+        }
+    }
 }
 
 proof fn extend_expected(slices: Seq<LifecycleSlice>, i: usize, keys: Seq<Expected<'_>>, before: usize)

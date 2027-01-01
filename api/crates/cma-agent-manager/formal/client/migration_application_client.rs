@@ -1,5 +1,7 @@
 use cma_agent_manager::{
-    migration_observation_update, rebind_migration_sources, select_migration_record,
+    migration_callbacks_answer_once, migration_observation_update, migration_rebind_answer_once,
+    migration_source_accepted, migration_source_prefix, migration_sources_rule,
+    migration_validation_answer_once, rebind_migration_sources, select_migration_record,
     MigrationObservation, MigrationRecord,
 };
 use vstd::prelude::*;
@@ -73,6 +75,102 @@ pub fn check_second_source() {
         }
     }
     assert(invalid_result is None && stale_result is None);
+}
+
+proof fn a_published_batch_fixes_the_answer<'a, T: 'a, U, F: Fn(&'a T, &'a str) -> (String, U), V: Fn(&U) -> bool>(
+    sources: Seq<T>, current: &'a str, rebind: F, validate: V,
+    first: Vec<U>, other: Option<Vec<U>>,
+)
+    requires
+        migration_callbacks_answer_once(sources, current, rebind, validate),
+        migration_sources_rule(sources, current, rebind, validate, Some(first)),
+        migration_sources_rule(sources, current, rebind, validate, other),
+    ensures other is Some && other->0@ =~= first@,
+{
+    assert forall |i: int| 0 <= i < sources.len() implies
+        #[trigger] migration_source_accepted(&sources[i], current, rebind, validate) by {
+        let entry = first@[i];
+        assert(validate.ensures((&entry,), true));
+        let actual = choose |actual: String| #[trigger] rebind.ensures((&sources[i], current), (actual, entry))
+            && actual@ == current@;
+        assert(rebind.ensures((&sources[i], current), (actual, entry)));
+    };
+    if let Some(second) = other {
+        assert forall |i: int| 0 <= i < first@.len() implies #[trigger] second@[i] == first@[i] by {
+            let original = &sources[i];
+            assert(migration_source_prefix(sources, current, rebind, validate, i));
+            assert(migration_rebind_answer_once(original, current, rebind));
+            let first_name = choose |name: String| #[trigger] rebind.ensures((original, current), (name, first@[i]))
+                && name@ == current@;
+            let second_name = choose |name: String| #[trigger] rebind.ensures((original, current), (name, second@[i]))
+                && name@ == current@;
+            assert(rebind.ensures((original, current), (first_name, first@[i])));
+            assert(rebind.ensures((original, current), (second_name, second@[i])));
+        };
+    } else {
+        let (i, actual, rejected) = choose |i: int, actual: String, rejected: U|
+            0 <= i < sources.len() && #[trigger] rebind.ensures((&sources[i], current), (actual, rejected))
+                && (actual@ != current@ || validate.ensures((&rejected,), false));
+        let source = &sources[i];
+        let accepted = first@[i];
+        assert(validate.ensures((&accepted,), true));
+        let name = choose |name: String| #[trigger] rebind.ensures((source, current), (name, accepted))
+            && name@ == current@;
+        assert(migration_source_prefix(sources, current, rebind, validate, i));
+        assert(migration_rebind_answer_once(source, current, rebind));
+        assert(rebind.ensures((source, current), (name, accepted)));
+        assert(actual@ == name@ && rejected == accepted);
+        assert(migration_validation_answer_once(&accepted, validate));
+        assert(false);
+    }
+}
+
+proof fn migration_has_one_answer<'a, T: 'a, U, F: Fn(&'a T, &'a str) -> (String, U), V: Fn(&U) -> bool>(
+    sources: Seq<T>, current: &'a str, rebind: F, validate: V,
+    one: Option<Vec<U>>, other: Option<Vec<U>>,
+)
+    requires
+        migration_callbacks_answer_once(sources, current, rebind, validate),
+        migration_sources_rule(sources, current, rebind, validate, one),
+        migration_sources_rule(sources, current, rebind, validate, other),
+    ensures
+        one.is_some() == other.is_some(),
+        one is Some ==> one->0@ =~= other->0@,
+{
+    if let Some(first) = one {
+        a_published_batch_fixes_the_answer(sources, current, rebind, validate, first, other);
+    } else if let Some(first) = other {
+        a_published_batch_fixes_the_answer(sources, current, rebind, validate, first, one);
+    }
+}
+
+pub fn ambiguous_migration_answers_are_refused_only_if_reached() {
+    let input: &[u64] = &[7];
+    let current = "current";
+    let vague = |_: &u64, name: &str| -> (out: (String, u64)) ensures true { (name.to_owned(), 7) };
+    let stale = |_: &u64, _: &str| -> (out: (String, u64))
+        ensures out.0@ == "stale"@ && out.1 == 7,
+    { ("stale".to_owned(), 7) };
+    let fresh = |_: &u64, name: &str| -> (out: (String, u64))
+        ensures out.0@ == name@ && out.1 == 7,
+    { (name.to_owned(), 7) };
+    let validate = |_: &u64| -> (out: bool) ensures true { true };
+    let name = current.to_owned();
+    proof {
+        reveal_strlit("current");
+        reveal_strlit("stale");
+        assert(input@ =~= seq![7u64]);
+        assert(vague.ensures((&input@[0], current), (name, 7u64)));
+        assert(vague.ensures((&input@[0], current), (name, 8u64)));
+        assert(migration_source_prefix(input@, current, vague, validate, 0));
+        assert(!migration_callbacks_answer_once(input@, current, vague, validate));
+        assert(validate.ensures((&7u64,), true) && validate.ensures((&7u64,), false));
+        assert(fresh.ensures((&input@[0], current), (name, 7u64)));
+        assert(migration_source_prefix(input@, current, fresh, validate, 0));
+        assert(!migration_callbacks_answer_once(input@, current, fresh, validate));
+        assert(migration_callbacks_answer_once(input@, current, stale, validate));
+        assert(migration_callbacks_answer_once(Seq::<u64>::empty(), current, vague, validate));
+    }
 }
 
 pub fn check_record(records: &[MigrationRecord<u64>], wanted: &str) {
