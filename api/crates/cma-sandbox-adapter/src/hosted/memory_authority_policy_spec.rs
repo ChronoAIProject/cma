@@ -240,11 +240,15 @@ pub open spec fn workspace_removal_route_rule(id: &str, name: &str, observation:
             WorkspaceRemovalObservation::Named(recorded) =>
                 if recorded@ == id@ { WorkspaceRemovalRoute::Continue } else { WorkspaceRemovalRoute::ForeignLineage },
             WorkspaceRemovalObservation::OtherNamesUnobserved => WorkspaceRemovalRoute::ReadOtherNames,
-            WorkspaceRemovalObservation::OtherNames(ids) =>
-                if exists|i:int| 0 <= i < ids@.len() && (#[trigger] ids@[i])@ == id@ {
+            WorkspaceRemovalObservation::OtherName(matching) =>
+                if matching is Some && workspace_removal_lineage_rule(id, matching->0, true) {
                     WorkspaceRemovalRoute::ForeignName
                 } else { WorkspaceRemovalRoute::Continue },
         }
     }
+}
+
+pub open spec fn workspace_removal_lineage_rule(id: &str, recorded: &str, matches: bool) -> bool {
+    matches <==> id@ == recorded@
 }
 }

@@ -428,7 +428,7 @@ pub enum WorkspaceRemovalObservation<'a> {
     Unobserved,
     Named(&'a str),
     OtherNamesUnobserved,
-    OtherNames(&'a [&'a str]),
+    OtherName(Option<&'a str>),
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -456,22 +456,15 @@ pub fn workspace_removal_route(id: &str, name: &str, observation: WorkspaceRemov
             if recorded == id { Continue } else { ForeignLineage }
         }
         WorkspaceRemovalObservation::OtherNamesUnobserved => ReadOtherNames,
-        WorkspaceRemovalObservation::OtherNames(ids) => {
-            let mut index = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant index <= ids.len(),
-                    memory_safe_identity_rule(id.spec_bytes(), true),
-                    memory_safe_identity_rule(name.spec_bytes(), true),
-                    forall|i:int| 0 <= i < index ==> (#[trigger] ids@[i])@ != id@,
-                decreases ids.len() - index,
-            ))]
-            while index < ids.len() {
-                if ids[index] == id {
-                    return ForeignName;
-                }
-                index += 1;
-            }
-            Continue
-        }
+        WorkspaceRemovalObservation::OtherName(matching) => match matching {
+            Some(recorded) if workspace_removal_lineage_matches(id, recorded) => ForeignName,
+            _ => Continue,
+        },
     }
+}
+
+/// Select only the exact retained lineage during the original ordered map search.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures workspace_removal_lineage_rule(id, recorded, matches)))]
+pub fn workspace_removal_lineage_matches(id: &str, recorded: &str) -> bool {
+    id == recorded
 }

@@ -105,7 +105,7 @@ pub(super) fn remove(
     runtime: &mut MemoryRuntime,
     request: &RemoveWorkspacePayload,
 ) -> crate::Result<RemoveWorkspaceReceipt> {
-    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
+    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_lineage_matches, workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
     let decide = |observation| workspace_removal_route(&request.workspace_id, &request.name, observation);
     let mut route = decide(Unobserved);
     if route == ReadName {
@@ -115,8 +115,9 @@ pub(super) fn remove(
         };
     }
     if route == ReadOtherNames {
-        let ids: Vec<_> = runtime.workspaces.values().map(|workspace| workspace.workspace_id.as_str()).collect();
-        route = decide(OtherNames(&ids));
+        let lineage = runtime.workspaces.values()
+            .find(|workspace| workspace_removal_lineage_matches(&request.workspace_id, &workspace.workspace_id));
+        route = decide(OtherName(lineage.map(|workspace| workspace.workspace_id.as_str())));
     }
     match route {
         InvalidIdentity => return Err(AdapterError::Rejected("invalid workspace removal identity".into())),

@@ -281,15 +281,21 @@ pub fn check_memory_purge_admission(slot: &str, workspace: &str, name: &str)
     assert(before == ReadBinding && exists == Conflict && retained == Purge); // checks memory_purge_admission_rule with check_memory_purge_admission in memory_authority_policy::memory_purge_refuses_foreign_or_occupied_worktree
 }
 
-pub fn check_workspace_removal_route(id: &str, name: &str, other: &str, ids: &[&str])
+pub fn check_workspace_removal_route(id: &str, name: &str, other: &str)
     requires memory_safe_identity_rule(id.spec_bytes(), true), memory_safe_identity_rule(name.spec_bytes(), true),
-        other@ != id@, exists|i:int| 0 <= i < ids@.len() && (#[trigger] ids@[i])@ == id@,
+        other@ != id@,
 {
     use WorkspaceRemovalObservation::*;
     use WorkspaceRemovalRoute::*;
     let same = workspace_removal_route(id, name, Named(id));
     let occupied = workspace_removal_route(id, name, Named(other));
-    let elsewhere = workspace_removal_route(id, name, OtherNames(ids));
+    let elsewhere = workspace_removal_route(id, name, OtherName(Some(id)));
     assert(same == Continue && occupied == ForeignLineage && elsewhere == ForeignName); // checks workspace_removal_route_rule with check_workspace_removal_route in memory_authority_policy::workspace_removal_preserves_named_lineage
+}
+
+pub fn check_workspace_removal_lineage() {
+    let same = workspace_removal_lineage_matches("id", "id");
+    let foreign = workspace_removal_lineage_matches("id", "other");
+    assert(same && !foreign); // checks workspace_removal_lineage_rule with check_workspace_removal_lineage in memory_authority_policy::workspace_removal_preserves_named_lineage
 }
 }
