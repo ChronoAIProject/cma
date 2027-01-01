@@ -1,6 +1,6 @@
 --- a/src/agent_control_transaction/publication/rules.rs
 +++ b/src/agent_control_transaction/publication/rules.rs
-@@ -19,3 +19,3 @@
+@@ -20,3 +20,3 @@
  pub fn legacy_step(entries: usize) -> LegacyStep {
 -    if entries == 0 {
 +    if entries <= 1 {

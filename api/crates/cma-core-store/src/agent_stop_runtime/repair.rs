@@ -16,8 +16,8 @@ use serde::de::DeserializeOwned;
 use super::{
     closed,
     rules::{
-        binding_source, closure_current, every_revive_read, repair_needed, revive_expected,
-        revives_since, BindingSource,
+        binding_source, closure_current, every_revive_read, repair_needed, revive_step,
+        revives_since, BindingSource, ReviveStep,
     },
     start, Closure, FIELD, PAUSE_PROOF,
 };
@@ -258,20 +258,21 @@ async fn latest_starts(
 }
 
 /// The time of the earliest of these events, the latest first.
-// formal: core — Refuse the first event that is no Revive or that names another binding. | BSON and Serde decoder | Each event is decoded and judged before the next. Also decided by agent_stop_evidence::rules::required_value. | agent_stop_runtime::rules::revive_expected
+// formal: core — Refuse the first event that is no Revive or that names another binding, and take the time of the last one. | BSON and Serde decoder | Each event is decoded and judged before the next. A page without events is a conflict. | agent_stop_runtime::rules::revive_step
 fn first_revive(
     rows: &[Document],
     present: &str,
     replaced: &str,
 ) -> Result<String, SandboxStoreError> {
-    let mut first = None;
     for (index, row) in rows.iter().enumerate() {
         let event = read_event(row)?;
         let revived = matches!(event.kind, SandboxEventKind::Revived);
-        if !revive_expected(index, revived, &event.appended_at, present, replaced) {
-            return Err(SandboxStoreError::Conflict);
+        let place = (index, rows.len());
+        match revive_step(place, revived, &event.appended_at, present, replaced) {
+            ReviveStep::Refuse => return Err(SandboxStoreError::Conflict),
+            ReviveStep::Continue => {}
+            ReviveStep::UseThisTime => return Ok(event.appended_at),
         }
-        first = Some(event.appended_at);
     }
-    required_value(first, SandboxStoreError::Conflict)
+    Err(SandboxStoreError::Conflict)
 }

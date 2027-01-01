@@ -1,6 +1,6 @@
 --- a/src/agent_stop_runtime/rules_spec.rs
 +++ b/src/agent_stop_runtime/rules_spec.rs
-@@ -170,3 +170,3 @@
+@@ -180,3 +180,3 @@
  pub open spec fn stop_runtime_first_rule<T>(earlier: Option<T>, paused: T, binding: T) -> bool {
 -    binding == if earlier is Some { earlier->0 } else { paused }
 +    earlier is None ==> binding == paused

@@ -20,6 +20,7 @@ use cma_core_store::{
     },
     agent_log_storage::{scan_telemetry::ScanCaller, summary::LogSummary, INTEGRITY_FIELD},
     agent_restart_receipt::RecordedRestart,
+    agent_worker_capacity::rules::CapacityLog,
     control_publication_error::PublicationError,
     sandbox_storage::agent_records::agent_replacement_fields,
     work_publication::for_collection,
@@ -28,6 +29,7 @@ use cma_core_store::{
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::AgentControlStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
+    FirstMessageDelivery,
 };
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, Document},
@@ -267,6 +269,43 @@ async fn an_interrupted_turn_ends_behind_its_proved_log() {
         row.extend(doc! {"turn_id": "3", "seq_no": 3_i64});
         let rows = sent[2].get_array("documents").unwrap();
         assert_eq!(rows, &vec![Bson::Document(row)]);
+    }
+}
+
+#[tokio::test]
+async fn any_entry_of_a_control_interrupts_its_turn() {
+    let ended = || AgentLogKind::TurnInterrupted { turn_sequence: 3 };
+    let message = || AgentLogKind::FirstMessageChanged {
+        state: FirstMessageDelivery::RecoveryRequired,
+        recovery_generation: 1,
+    };
+    let stopped = || AgentLogKind::Stopped {
+        reason: "owner".into(),
+    };
+    for (kinds, interrupts) in [
+        (vec![], false),
+        (vec![message(), stopped()], false),
+        (vec![ended(), message()], true),
+        (vec![message(), ended()], true),
+        (vec![message(), ended(), stopped()], true),
+    ] {
+        let logs: Vec<_> = kinds.iter().map(CapacityLog::from).collect();
+        assert_eq!(control_interrupts(&logs), interrupts, "{kinds:?}");
+
+        // The budget of the turn is closed for the same entries, and before every other write.
+        let mut control = control();
+        let entries = (5..).zip(kinds);
+        control.end = entries
+            .map(|(seq, kind)| entry(&control.current, seq, kind))
+            .collect();
+        control.next.conversation.last_seq = 4 + control.end.len() as u64;
+        let row = stored(&control.current, &control.history);
+        let peer = peer(&control, None).await;
+        let log = scanned(&peer, control.history.clone());
+        let (_, sent) = publish(&control, &row, &peer, &log).await;
+        let steps = steps(&sent);
+        let closed = steps.iter().position(|step| step == WRITES[0]);
+        assert_eq!(closed, interrupts.then_some(0), "{steps:?}");
     }
 }
 

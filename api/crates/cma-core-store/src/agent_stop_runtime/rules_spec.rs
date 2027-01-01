@@ -149,6 +149,16 @@ pub open spec fn stop_runtime_event_rule(index: usize, revived: bool, at: &str, 
     }
 }
 
+pub open spec fn stop_runtime_position_rule(place: (usize, usize), revived: bool, at: &str, present: &str, replaced: &str, step: ReviveStep) -> bool {
+    if stop_runtime_event_rule(place.0, revived, at, present, replaced, false) {
+        step is Refuse
+    } else if place.0 + 1 == place.1 {
+        step is UseThisTime
+    } else {
+        step is Continue
+    }
+}
+
 pub open spec fn stop_runtime_carry_rule(runtime: &EffectRuntime<'_>, pause: &EffectRuntime<'_>, before: (bool, bool), running: bool, dispatch: &[u8], receipt: &[u8], admitted: bool) -> bool {
     admitted <==> {
         &&& before.0 && before.1

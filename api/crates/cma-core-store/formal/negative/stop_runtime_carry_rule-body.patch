@@ -1,6 +1,6 @@
 --- a/src/agent_stop_runtime/rules.rs
 +++ b/src/agent_stop_runtime/rules.rs
-@@ -286,3 +286,3 @@
+@@ -313,3 +313,3 @@
  ) -> bool {
 -    held && earlier
 +    (held || earlier)

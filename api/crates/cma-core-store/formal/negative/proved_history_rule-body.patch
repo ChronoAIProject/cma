@@ -1,6 +1,6 @@
 --- a/src/agent_control_transaction/publication/rules.rs
 +++ b/src/agent_control_transaction/publication/rules.rs
-@@ -29,3 +29,3 @@
+@@ -30,3 +30,3 @@
  pub fn proved_history(valid: Option<bool>) -> bool {
 -    matches!(valid, Some(true))
 +    valid.is_some()

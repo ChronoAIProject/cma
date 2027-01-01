@@ -273,6 +273,33 @@ pub fn revive_expected(
     }
 }
 
+/// What one event since the Stop says about the time of the stopped binding.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviveStep {
+    Refuse,
+    Continue,
+    UseThisTime,
+}
+
+// Rule — The events come with the latest first, and only the last of them, which is the earliest, gives the time of the stopped binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_runtime_position_rule((index, length), revived, at, present, replaced, step)))]
+pub fn revive_step(
+    (index, length): (usize, usize),
+    revived: bool,
+    at: &str,
+    present: &str,
+    replaced: &str,
+) -> ReviveStep {
+    if !revive_expected(index, revived, at, present, replaced) {
+        ReviveStep::Refuse
+    } else if length > 0 && index == length - 1 {
+        ReviveStep::UseThisTime
+    } else {
+        ReviveStep::Continue
+    }
+}
+
 // Rule — A Revive carries closures only while its Pause is held and ended before it, to the later runtime that the Sandbox now runs, and with both digests.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures stop_runtime_carry_rule(runtime, pause, (held, earlier), running, dispatch, receipt, admitted)))]
 pub fn carry_admitted(
