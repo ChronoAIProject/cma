@@ -437,9 +437,17 @@ async fn segmented_reuse_preserves_the_independent_inputs_and_stops_on_refusal()
 
     let mut other_log = Change::of(agent_at(1), true);
     other_log.logs[0].appended_at = "2026-09-05T00:30:01Z".into();
+    let (unbound_time, commands) = segmented_publication(&other_log, false).await;
+    assert_eq!(unbound_time.err().map(refusal), Some("corrupt"));
+    assert!(commands.is_empty());
+
+    // The request fingerprint excludes the event time. A valid append uses the
+    // same supplied time on its publication and log row.
+    other_log.admission.event_at = other_log.logs[0].appended_at.clone();
     let (answer, _) = segmented_publication(&other_log, false).await;
     let other = answer.unwrap().unwrap().publication;
     assert_eq!(original.publication_key, other.publication_key);
     assert_eq!(original.fingerprint, other.fingerprint);
+    assert_eq!(other.appended_at, other_log.admission.event_at);
     assert_ne!(original.result_digest, other.result_digest);
 }
