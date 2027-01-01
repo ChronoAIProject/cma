@@ -96,7 +96,6 @@ fn a_stored_row_keeps_its_own_key() {
     for wrong in [
         with("_id", other.clone()),
         with("debt_key", other.clone()),
-        with("op_id", other),
         with("op_fence", Some(Bson::Int64(3))),
         with("kind", Some(ChannelUnbind.as_str().into())),
         with("shard_id", Some(Bson::Int32((shard + 1) % 1024))),
@@ -107,6 +106,15 @@ fn a_stored_row_keeps_its_own_key() {
     for absent in ["created_at_ms", "next_attempt_at_ms", "status"] {
         assert!(verify_stored_identity(&with(absent, None), CHECKS).is_err());
     }
+    // The debt key uses the resource, kind and fence. The operation is carried separately.
+    let renamed = with("op_id", Some("different-operation".into()));
+    verify_stored_identity(&renamed, CHECKS).unwrap();
+    assert_eq!(
+        candidate(&renamed, CHECKS).unwrap().origin.unwrap().op_id,
+        "different-operation"
+    );
+    assert!(verify_stored_identity(&with("op_id", Some(" ".into())), CHECKS).is_err());
+    assert!(verify_stored_identity(&with("resource_id", other), CHECKS).is_err());
 
     // A later retirement debt stands under the application's key, and only under that one.
     let mut later = with("retirement_credential_supplement", Some("later".into()));
@@ -216,7 +224,7 @@ fn a_sealed_authority_belongs_to_its_own_row() {
 
 #[test]
 fn a_found_debt_keeps_every_stored_value() {
-    let claim = doc! {"member": "member", "lease_until_ms": 9_i64};
+    let claim = doc! {"member": "member", "expires_at_ms": 9_i64};
     let mut stored = row();
     stored.insert("claim", claim.clone());
     stored.insert("unknown", "kept out");
@@ -248,6 +256,7 @@ fn a_found_debt_keeps_every_stored_value() {
 
     // A damaged key, payload or authority is found, but nothing may act on it.
     for wrong in [
+        with("claim", Some(doc! {"member": "member", "lease_until_ms": 9_i64}.into())),
         with("debt_key", Some("other".into())),
         with("payload", None),
         sealed(&["owner_id"], "other"),

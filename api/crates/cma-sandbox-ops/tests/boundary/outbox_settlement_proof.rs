@@ -360,17 +360,23 @@ async fn a_retirement_counts_every_sealed_reference() {
         "settled",
     );
 
-    // One is paid, one belongs to another retirement, one is not there.
-    let foreign = debt(
+    // One is paid, an earlier debt is still pending, and the Home is missing.
+    let pending = debt(
         &guard(),
         CredentialRevoke,
         credentials(&[mint("p")]),
-        "settled",
+        "pending",
     );
-    let rows = vec![paid, foreign];
+    let rows = vec![paid, pending];
     let (answer, read) = check(rows.clone(), sealed.clone(), groups.clone()).await;
     assert_eq!(answer.unwrap(), gate(&[&home], &[&source]));
     assert_eq!(read, [own, source.clone(), home.clone()]);
+    // An earlier settled reference counts, even when its operation differs.
+    let mut paid = rows.clone();
+    paid[1].insert("status", "settled");
+    paid[1].insert("settlement", doc! {"at_ms": 9_i64, "evidence_id": "evidence"});
+    let (answer, _) = check(paid, sealed.clone(), groups.clone()).await;
+    assert_eq!(answer.unwrap(), gate(&[&home], &[]));
 
     // Another seal, a wrong claim, an empty group or a wrong key proves nothing.
     let refused = |result: Result<SettlementGate, WriterError>| detail(result);
