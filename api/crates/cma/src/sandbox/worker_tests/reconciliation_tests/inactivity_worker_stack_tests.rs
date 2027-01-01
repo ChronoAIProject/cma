@@ -6,7 +6,7 @@
 //! task body: `BackgroundWork::run_resumable` over a boxed
 //! `run_due_supervised`, entered through the test-built `run_due` shim with
 //! the selector's clock and no placement. Each sweep walks `Sweep::step` into
-//! `step_maintenance`. Under the 900 s policy the Sandbox is not eligible;
+//! `Sweep::step`. Under the 900 s policy the Sandbox is not eligible;
 //! under the live 600 s policy `schedule_inactivity_pause` reaches
 //! `schedule_receipt` and persists the Pause admission. The sweep's own pause
 //! decision events are the debugger-free markers.

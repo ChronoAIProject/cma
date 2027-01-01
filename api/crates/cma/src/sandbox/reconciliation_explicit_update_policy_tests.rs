@@ -352,10 +352,11 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
         maintenance: cma_sandbox_ops::reconciliation_maintenance::MaintenanceProgress::from_candidates(VecDeque::from([id]), false),
         ..Sweep::default()
     };
+    let (_signal, shutdown) = tokio::sync::watch::channel(false);
     for row in [&manual, &unrelated] {
         let mut sweep = run(row.id.clone());
         sweep
-            .step_maintenance(&candidate, now(), None)
+            .step(&candidate, now(), None, None, &shutdown)
             .await
             .unwrap();
         assert_eq!(sweep.phase, Phase::IdlePause);
@@ -370,7 +371,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     for row in [&manual, &unrelated] {
         let mut sweep = run(row.id.clone());
         sweep
-            .step_maintenance(&candidate, later, None)
+            .step(&candidate, later, None, None, &shutdown)
             .await
             .unwrap();
     }

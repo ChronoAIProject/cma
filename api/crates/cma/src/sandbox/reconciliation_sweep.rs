@@ -8,8 +8,9 @@ use super::{
     provider_error,
     startup::StartupPage,
     telemetry::{Phase, Telemetry},
-    SandboxReconciler, ShardView,
+    ReconciliationStore, SandboxReconciler, ShardView,
 };
+use cma_sandbox_ops::reconciliation_maintenance::MaintenancePorts;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCursor;
 #[cfg(test)]
@@ -18,9 +19,11 @@ use layer2_core::{
     sandbox::{Sandbox, SandboxStatus},
 };
 use layer2_core::sandbox::store::{PageRequest, SandboxStoreError};
+use layer2_core::SandboxId;
 use layer3_adapter::RuntimeObservation;
 use std::{
     collections::HashSet,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 use tokio::time::Instant;
@@ -110,8 +113,41 @@ impl Default for Sweep {
 
 #[path = "reconciliation_schedule.rs"]
 mod schedule;
-#[path = "reconciliation_updates.rs"]
-pub(super) mod updates;
+
+impl SandboxReconciler {
+    #[cfg(test)]
+    // formal: core — Pass original stores and fresh placement to the Ops runtime update driver. | cma_sandbox_ops::reconciliation_maintenance::MaintenancePorts::reconcile_runtime_update
+    pub(super) async fn reconcile_runtime_update(
+        &self,
+        id: &SandboxId,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        let check_current = |id: &SandboxId| self.check_current_sandbox(id);
+        let current_placement = || self.current_placement();
+        self.maintenance_ports(&check_current, &current_placement)
+            .reconcile_runtime_update(id, now)
+            .await
+    }
+
+    // formal: no decision — Bind the original effect owners and the placement callbacks.
+    fn maintenance_ports<'a>(
+        &'a self,
+        check_current: &'a (dyn Fn(&SandboxId) -> Result<(), SandboxStoreError> + Sync),
+        current_placement: &'a (dyn Fn() -> Option<Arc<ShardView>> + Sync),
+    ) -> MaintenancePorts<'a, dyn ReconciliationStore, Arc<ShardView>> {
+        MaintenancePorts {
+            store: self.store.as_ref(),
+            policy: self.policy.as_ref(),
+            binding_holds: self.binding_holds.as_ref(),
+            profile_agents: self.profile_agents.as_deref(),
+            platform_schedule: &self.platform_schedule,
+            platform_spend: self.platform_spend.as_deref(),
+            check_current,
+            current_placement,
+            work_scope: |view| view.work_scope(),
+        }
+    }
+}
 
 impl Sweep {
     fn reset_orphan_inventory(&mut self, authorized: bool) {
@@ -291,7 +327,20 @@ impl Sweep {
                 }
                 return Ok(0);
             }
-            _ => return self.step_maintenance(reconciler, now, view).await,
+            _ => {
+                let check_current = |id: &SandboxId| reconciler.check_current_sandbox(id);
+                let current_placement = || reconciler.current_placement();
+                let ports = reconciler.maintenance_ports(&check_current, &current_placement);
+                return self
+                    .maintenance
+                    .step(
+                        &mut self.phase,
+                        &ports,
+                        now,
+                        view.and_then(ShardView::work_scope),
+                    )
+                    .await;
+            }
         }
         Ok(0)
     }
