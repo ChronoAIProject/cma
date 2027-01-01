@@ -102,3 +102,52 @@ pub fn retained_policy_capability<T>(capability: Option<T>) -> Result<T, ()> {
         None => Err(()),
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedPredecessorFacts<'a> {
+    Current(Option<&'a str>),
+    Historical { index: usize, digest: &'a str },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedPredecessorPlan {
+    ReadCurrentDigest,
+    ReturnCurrent,
+    BeginHistory,
+    ReturnHistorical,
+    ContinueHistory,
+    Refuse,
+}
+
+// Rule — Read the current digest first when eligible, and accept only the
+// first exact digest encountered in the three original historical policies.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retained_predecessor_selection_rule(recorded, observed_contract, current_contract, expected, facts, plan)))]
+pub fn retained_predecessor_selection(
+    recorded: Option<&str>, observed_contract: &str, current_contract: &str, expected: &str,
+    facts: RetainedPredecessorFacts<'_>,
+) -> RetainedPredecessorPlan {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    match facts {
+        Current(actual) => match retained_request_route(recorded, observed_contract, current_contract, actual, expected) {
+            RetainedRoute::ObserveDigest => ReadCurrentDigest,
+            RetainedRoute::Exact => ReturnCurrent,
+            RetainedRoute::Historical => BeginHistory,
+            RetainedRoute::Refused => Refuse,
+        },
+        Historical { index, digest } => {
+            if index >= 3 {
+                Refuse
+            } else if digest == expected {
+                ReturnHistorical
+            } else if index < 2 {
+                ContinueHistory
+            } else {
+                Refuse
+            }
+        }
+    }
+}

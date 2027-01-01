@@ -35,3 +35,19 @@ fn retained_policy_requires_the_actual_provider_capability() {
     assert_eq!(retained_policy_capability(Some(&original)), Ok(&original));
     assert_eq!(retained_policy_capability::<&str>(None), Err(()));
 }
+
+#[test]
+fn retained_predecessor_keeps_current_and_first_historical_match() {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    let decide = |facts| retained_predecessor_selection(None, "4", "4", "stored", facts);
+    assert_eq!(decide(Current(None)), ReadCurrentDigest);
+    assert_eq!(decide(Current(Some("stored"))), ReturnCurrent);
+    assert_eq!(decide(Current(Some("other"))), BeginHistory);
+    assert_eq!(retained_predecessor_selection(Some("4"), "4", "4", "stored", Current(Some("other"))), Refuse);
+    for index in 0..3 {
+        assert_eq!(decide(Historical { index, digest: "stored" }), ReturnHistorical);
+        assert_eq!(decide(Historical { index, digest: "different" }), if index < 2 { ContinueHistory } else { Refuse });
+    }
+    assert_eq!(decide(Historical { index: 3, digest: "stored" }), Refuse);
+}

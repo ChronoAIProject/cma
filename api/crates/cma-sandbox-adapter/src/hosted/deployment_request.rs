@@ -2,7 +2,7 @@
 use crate::provider_model::ProviderSandboxRequest;
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
-use super::retained_deployment_policy::{historical_policy_order, retained_request_route, retained_upgrade_ready, RetainedRoute};
+use super::retained_deployment_policy::{historical_policy_order, retained_predecessor_selection, retained_upgrade_ready, RetainedPredecessorFacts::*, RetainedPredecessorPlan::*};
 use super::deployment::{
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     DeploymentError, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA,
@@ -14,28 +14,28 @@ const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
 
-// formal: open — Specify the exact original first matching historical request, retaining current request precedence and the ordered digest observations. | hosted::retained_deployment_policy::retained_predecessor_selection
+// formal: core — Prefer the eligible current request and test each original historical policy in exact order, stopping at the first matching digest. | hosted::retained_deployment_policy::retained_predecessor_selection
 pub fn retained_predecessor_for_digest(
         request: &ProviderSandboxRequest,
         recorded_contract: Option<&str>,
         digest: &str,
     ) -> Result<ProviderSandboxRequest, DeploymentError> {
         let identity = provider_request_identity(request)?;
-        let decide = |observed_digest| retained_request_route(
-            recorded_contract, &identity.runtime_contract, RUNTIME_CONTRACT_VERSION, observed_digest, digest,
+        let decide = |facts| retained_predecessor_selection(
+            recorded_contract, &identity.runtime_contract, RUNTIME_CONTRACT_VERSION, digest, facts,
         );
-        let initial = decide(None);
-        let route = if initial == RetainedRoute::ObserveDigest {
+        let initial = decide(Current(None));
+        let route = if initial == ReadCurrentDigest {
             let actual_digest = provider_request_digest(request)?;
-            decide(Some(&actual_digest))
+            decide(Current(Some(&actual_digest)))
         } else {
             initial
         };
-        if route == RetainedRoute::Exact {
+        if route == ReturnCurrent {
             return Ok(request.clone());
         }
 
-        if route == RetainedRoute::Historical {
+        if route == BeginHistory {
             let mut historical = request.clone();
             historical.metadata.insert(
                 RUNTIME_CONTRACT_METADATA.into(),
@@ -44,7 +44,7 @@ pub fn retained_predecessor_for_digest(
             historical
                 .env
                 .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
-            for policy in historical_policy_order() {
+            for (index, policy) in historical_policy_order().into_iter().enumerate() {
                 match policy {
                     Some(policy) => historical
                         .env
@@ -56,8 +56,12 @@ pub fn retained_predecessor_for_digest(
                 historical
                     .metadata
                     .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
-                if super::control_correlation_policy::hosted_receipt_digest_matches(&provider_request_digest(&historical)?, digest) {
-                    return Ok(historical);
+                let observed = provider_request_digest(&historical)?;
+                match decide(Historical { index, digest: &observed }) {
+                    ReturnHistorical => return Ok(historical),
+                    ContinueHistory => {},
+                    Refuse => break,
+                    _ => unreachable!("the historical digest has been observed"),
                 }
             }
         }

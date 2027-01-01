@@ -42,4 +42,16 @@ pub fn check_retained_policy_capability() {
     let missing = retained_policy_capability::<u64>(None);
     assert(available == Ok(7u64) && missing == Err(())); // checks retained_policy_capability_rule with check_retained_policy_capability in retained_deployment_policy::retained_policy_requires_the_actual_provider_capability
 }
+
+pub fn check_retained_predecessor_selection() {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    let current = retained_predecessor_selection(None, "4", "4", "stored", Current(Some("stored")));
+    let denied = retained_predecessor_selection(Some("4"), "4", "4", "stored", Current(Some("other")));
+    let middle = retained_predecessor_selection(None, "4", "4", "stored", Historical { index: 1, digest: "other" });
+    let final_match = retained_predecessor_selection(None, "4", "4", "stored", Historical { index: 2, digest: "stored" });
+    let final_miss = retained_predecessor_selection(None, "4", "4", "stored", Historical { index: 2, digest: "other" });
+    assert("other"@ != "stored"@) by (compute);
+    assert(current == ReturnCurrent && denied == Refuse && middle == ContinueHistory && final_match == ReturnHistorical && final_miss == Refuse); // checks retained_predecessor_selection_rule with check_retained_predecessor_selection in retained_deployment_policy::retained_predecessor_keeps_current_and_first_historical_match
+}
 }

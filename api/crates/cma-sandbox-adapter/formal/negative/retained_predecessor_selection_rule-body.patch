@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -146,3 +146,3 @@
+             } else if index < 2 {
+-                ContinueHistory
++                Refuse
+             } else {

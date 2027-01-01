@@ -56,4 +56,30 @@ pub open spec fn retained_policy_capability_rule<T>(capability: Option<T>, resul
         None => Err(()),
     }
 }
+
+pub open spec fn retained_predecessor_selection_rule(
+    recorded: Option<&str>, observed_contract: &str, current_contract: &str, expected: &str,
+    facts: RetainedPredecessorFacts<'_>, plan: RetainedPredecessorPlan,
+) -> bool {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    match facts {
+        Current(actual) => match plan {
+            ReadCurrentDigest => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::ObserveDigest),
+            ReturnCurrent => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Exact),
+            BeginHistory => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Historical),
+            Refuse => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Refused),
+            _ => false,
+        },
+        Historical { index, digest } => plan == if index >= 3 {
+            Refuse
+        } else if digest@ == expected@ {
+            ReturnHistorical
+        } else if index < 2 {
+            ContinueHistory
+        } else {
+            Refuse
+        },
+    }
+}
 }
