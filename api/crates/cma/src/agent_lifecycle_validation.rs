@@ -1,4 +1,7 @@
 use crate::store::LifecycleBehavior;
+use cma_sandbox_ops::lifecycle_profile_defaults_rules::{
+    lifecycle_profile_model, lifecycle_profile_modes, LifecycleProfileModeError,
+};
 use cma_sandbox_ops::lifecycle_repository_location_rules::{
     lifecycle_repository_location, LifecycleRepository, LifecycleRepositoryLocation,
 };
@@ -17,7 +20,7 @@ use layer1_public::rest::{
     AgentLifecycleProvisioningError,
 };
 use layer2_core::profiles::{
-    AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort, WorkspaceLocation,
+    AgentProfileContent, SkillRef, SkillSource, WorkspaceLocation,
 };
 use layer2_core::sandbox::{
     AgentServiceError, FirstMessagePurpose, SandboxServiceError, WorkspaceServiceError,
@@ -220,37 +223,20 @@ pub(crate) fn agent_content_for(
     profile: &AgentLifecycleProfile,
     behavior: LifecycleBehavior,
 ) -> Result<AgentProfileContent, AgentLifecycleProvisioningError> {
-    let legacy = behavior == LifecycleBehavior::Legacy;
-    let thinking_effort =
-        match profile
-            .reasoning_effort
-            .as_deref()
-            .unwrap_or(if legacy { "medium" } else { "high" })
-        {
-            "minimal" => ThinkingEffort::Minimal,
-            "low" => ThinkingEffort::Low,
-            "medium" => ThinkingEffort::Medium,
-            "high" => ThinkingEffort::High,
-            "x_high" => ThinkingEffort::XHigh,
-            other => {
-                return Err(AgentLifecycleProvisioningError::Invalid(format!(
-                    "unsupported reasoning_effort {other}"
-                )))
-            }
-        };
-    let permission_level = match profile.permission_mode.as_deref().unwrap_or(if legacy {
-        "guarded"
-    } else {
-        "autonomous"
-    }) {
-        "guarded" => PermissionLevel::Guarded,
-        "autonomous" => PermissionLevel::Autonomous,
-        other => {
-            return Err(AgentLifecycleProvisioningError::Invalid(format!(
-                "unsupported permission_mode {other}"
-            )))
-        }
-    };
+    let behavior = setup_behavior(behavior);
+    let (thinking_effort, permission_level) = lifecycle_profile_modes(
+        behavior,
+        profile.reasoning_effort.as_deref(),
+        profile.permission_mode.as_deref(),
+    )
+    .map_err(|error| match error {
+        LifecycleProfileModeError::Reasoning(other) => AgentLifecycleProvisioningError::Invalid(
+            format!("unsupported reasoning_effort {other}"),
+        ),
+        LifecycleProfileModeError::Permission(other) => AgentLifecycleProvisioningError::Invalid(
+            format!("unsupported permission_mode {other}"),
+        ),
+    })?;
     let skills = profile
         .skills
         .iter()
@@ -269,10 +255,7 @@ pub(crate) fn agent_content_for(
         .collect::<Result<Vec<_>, _>>()?;
     let value = AgentProfileContent {
         isolated_agent: false,
-        model: profile
-            .model
-            .clone()
-            .or_else(|| (!legacy).then(|| "gpt-6".into())),
+        model: lifecycle_profile_model(behavior, profile.model.as_deref()).map(str::to_owned),
         thinking_effort,
         permission_level,
         skills,

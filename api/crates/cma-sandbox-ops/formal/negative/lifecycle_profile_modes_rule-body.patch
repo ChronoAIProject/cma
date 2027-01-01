@@ -1,0 +1,7 @@
+--- a/src/lifecycle_profile_defaults_rules.rs
++++ b/src/lifecycle_profile_defaults_rules.rs
+@@ -39,3 +39,3 @@
+     let permission = match permission {
+-        None if legacy => Guarded,
++        None if legacy => Autonomous,
+         None => Autonomous,

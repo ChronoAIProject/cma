@@ -1,0 +1,7 @@
+--- a/src/lifecycle_profile_defaults_rules_spec.rs
++++ b/src/lifecycle_profile_defaults_rules_spec.rs
+@@ -40,3 +40,3 @@
+     match result {
+-        Ok((actual_effort, actual_mode)) => effort == Some(actual_effort) && mode == Some(actual_mode),
++        Ok((actual_effort, actual_mode)) => effort == Some(actual_effort) && (mode == Some(actual_mode) || permission.is_none()),
+         Err(LifecycleProfileModeError::Reasoning(reason)) =>

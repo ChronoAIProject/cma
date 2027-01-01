@@ -205,3 +205,77 @@ fn repository_location_keeps_the_original_source_and_identity() {
         Directory("workspace")
     );
 }
+
+#[test]
+fn profile_modes_keep_defaults_overrides_and_first_refusal() {
+    use cma_sandbox_domain::profiles::{PermissionLevel::*, ThinkingEffort::*};
+    use cma_sandbox_ops::lifecycle_profile_defaults_rules::{
+        lifecycle_profile_modes, LifecycleProfileModeError::*,
+    };
+    use cma_sandbox_ops::lifecycle_setup_rules::SetupBehavior::*;
+
+    assert_eq!(
+        lifecycle_profile_modes(Legacy, None, None),
+        Ok((Medium, Guarded))
+    );
+    for behavior in [
+        PromptRepository,
+        ManagedRepository,
+        RepositoryChoice,
+        PublicRepository,
+    ] {
+        assert_eq!(
+            lifecycle_profile_modes(behavior, None, None),
+            Ok((High, Autonomous))
+        );
+    }
+    for (name, effort) in [
+        ("minimal", Minimal),
+        ("low", Low),
+        ("medium", Medium),
+        ("high", High),
+        ("x_high", XHigh),
+    ] {
+        assert_eq!(
+            lifecycle_profile_modes(Legacy, Some(name), Some("autonomous")),
+            Ok((effort, Autonomous))
+        );
+    }
+    assert_eq!(
+        lifecycle_profile_modes(PromptRepository, Some("low"), Some("guarded")),
+        Ok((Low, Guarded))
+    );
+    assert_eq!(
+        lifecycle_profile_modes(Legacy, Some("HIGH"), Some("wrong")),
+        Err(Reasoning("HIGH"))
+    );
+    assert_eq!(
+        lifecycle_profile_modes(Legacy, Some("high"), Some("Guarded")),
+        Err(Permission("Guarded"))
+    );
+    assert_eq!(
+        lifecycle_profile_modes(Legacy, None, Some("")),
+        Err(Permission(""))
+    );
+}
+
+#[test]
+fn profile_model_only_defaults_for_current_requests() {
+    use cma_sandbox_ops::lifecycle_profile_defaults_rules::lifecycle_profile_model;
+    use cma_sandbox_ops::lifecycle_setup_rules::SetupBehavior::*;
+
+    assert_eq!(lifecycle_profile_model(Legacy, None), None);
+    assert_eq!(
+        lifecycle_profile_model(Legacy, Some("explicit")),
+        Some("explicit")
+    );
+    for behavior in [
+        PromptRepository,
+        ManagedRepository,
+        RepositoryChoice,
+        PublicRepository,
+    ] {
+        assert_eq!(lifecycle_profile_model(behavior, None), Some("gpt-6"));
+        assert_eq!(lifecycle_profile_model(behavior, Some("")), Some(""));
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_profile_defaults_rules.rs
++++ b/src/lifecycle_profile_defaults_rules.rs
+@@ -54,3 +54,3 @@
+         None if matches!(behavior, SetupBehavior::Legacy) => None,
+-        None => Some("gpt-6"),
++        None => Some("gpt-5"),
+     }
