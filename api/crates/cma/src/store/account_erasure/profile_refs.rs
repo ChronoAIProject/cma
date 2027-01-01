@@ -301,36 +301,38 @@ async fn profile_write_snapshot_refuses_array_replacements_and_foreign_revisions
             .unwrap(),
         1
     );
-    profiles
-        .update_one(
-            doc! {"_id":"sbp_parent"},
-            doc! {"$set":{"owner":["subject"]}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(
+    for fields in [
+        doc! {"owner":["subject"],"account_erasure_fenced":true},
+        doc! {"owner":"subject","account_erasure_fenced":[true]},
+    ] {
         profiles
-            .count_documents(doc! {"owner":"subject"})
+            .update_one(doc! {"_id":"sbp_parent"}, doc! {"$set":fields})
             .await
-            .unwrap(),
-        1
-    );
-    let replaced = profiles
-        .update_one(
-            parent_guard.clone(),
-            doc! {"$set":{"name":"should not be written"}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(replaced.matched_count, 0);
-    assert_eq!(
-        profiles
-            .delete_one(parent_guard)
+            .unwrap();
+        assert_eq!(
+            profiles
+                .count_documents(doc! {"owner":"subject","account_erasure_fenced":true})
+                .await
+                .unwrap(),
+            1
+        );
+        let replaced = profiles
+            .update_one(
+                parent_guard.clone(),
+                doc! {"$set":{"name":"should not be written"}},
+            )
             .await
-            .unwrap()
-            .deleted_count,
-        0
-    );
+            .unwrap();
+        assert_eq!(replaced.matched_count, 0);
+        assert_eq!(
+            profiles
+                .delete_one(parent_guard.clone())
+                .await
+                .unwrap()
+                .deleted_count,
+            0
+        );
+    }
 
     let content = doc! {"profile_id":"sbp_parent","revision":1_i64,"content":{}};
     let revision = doc! {"_id":"sbp_parent:0000000001","profile_id":"sbp_parent","record":&content};

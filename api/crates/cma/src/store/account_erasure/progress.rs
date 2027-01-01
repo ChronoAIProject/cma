@@ -330,6 +330,8 @@ fn pre_profile_owner_guard_cursors_repeat_discovery() {
         transaction_drain_minimum_secs: 120,
         drain_qualification: None,
     };
+    let mut current = Cursor::default();
+    prepare(&mut current, subjects.clone(), options, &[]);
     for discovery_pending in [true, false] {
         let old = Cursor {
             subjects: subjects.clone(),
@@ -342,8 +344,17 @@ fn pre_profile_owner_guard_cursors_repeat_discovery() {
         let serialized = serde_json::to_string(&old).unwrap();
         let mut resumed: Cursor = serde_json::from_str(&serialized).unwrap();
         prepare(&mut resumed, subjects.clone(), options, &[]);
+        assert_eq!(resumed.catalog_digest, current.catalog_digest);
         assert_ne!(resumed.catalog_digest, old_digest);
         assert!(resumed.profile_discovery.is_none());
         assert!(resumed.retained_profiles.is_none());
+
+        let mut resumed = Cursor {
+            catalog_digest: current.catalog_digest.clone(),
+            ..old
+        };
+        prepare(&mut resumed, subjects.clone(), options, &[]);
+        assert_eq!(resumed.profile_discovery.is_some(), discovery_pending);
+        assert_eq!(resumed.retained_profiles.is_some(), !discovery_pending);
     }
 }
