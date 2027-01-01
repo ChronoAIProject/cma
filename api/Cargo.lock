@@ -1000,6 +1000,7 @@ dependencies = [
  "cma-sandbox-contract",
  "futures-util",
  "http",
+ "http-body-util",
  "hyper-timeout",
  "hyper-util",
  "k8s-openapi",

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/transport_policy.rs
++++ b/src/sandbox_metrics/transport_policy.rs
+@@ -45,3 +45,3 @@
+     match retained.checked_add(incoming) {
+-        Some(total) => total <= MAX_RESPONSE_BYTES,
++        Some(total) => total < MAX_RESPONSE_BYTES,
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/transport_policy.rs
++++ b/src/sandbox_metrics/transport_policy.rs
+@@ -34,3 +34,3 @@
+ pub fn monitoring_response_allowed(status: u16, declared: Option<u64>) -> bool {
+-    200 <= status && status < 300
++    200 <= status && status <= 300
+         && match declared {

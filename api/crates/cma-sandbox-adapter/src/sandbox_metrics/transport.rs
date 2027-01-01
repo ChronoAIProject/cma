@@ -1,13 +1,23 @@
-use super::{
-    contract::MAX_RESPONSE_BYTES, decode_export, decode_raw_export,
-    export::decode_reporting_export, selector, PhysicalSeries, RawPhysicalSeries, ReportingExport,
-    Selection,
+use super::monitoring_transport_policy::{
+    monitoring_base_allowed, monitoring_chunk_fits, monitoring_response_allowed, MonitoringBase,
 };
-use crate::{AdapterError, Result};
+use cma_sandbox_contract::sandbox_metrics::{
+    decode_export, decode_raw_export, decode_reporting_export, selector, MetricsExportError,
+    PhysicalSeries, RawPhysicalSeries, ReportingExport, Selection,
+};
 use futures_util::StreamExt;
 use std::{sync::Arc, time::Duration};
 
 const PROXY: &str = "/api/v1/namespaces/monitoring/services/vmselect-vm-stack-victoria-metrics-k8s-stack:8481/proxy/select/0/prometheus/api/v1/export";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetricsTransportError {
+    Rejected(&'static str),
+    Unavailable(&'static str),
+    Decode(MetricsExportError),
+}
+
+type Result<T> = std::result::Result<T, MetricsTransportError>;
 
 #[derive(Clone)]
 pub enum MetricsTransport {
@@ -23,24 +33,27 @@ pub struct MetricsClient {
     budget: Arc<tokio::sync::Semaphore>,
 }
 impl MetricsClient {
+    // formal: no decision — Keep the supplied transport and allocate the original two permits.
     pub fn new(transport: MetricsTransport) -> Self {
         Self {
             transport,
             budget: Arc::new(tokio::sync::Semaphore::new(2)),
         }
     }
+    // formal: blocked — Parse the original URL and construct a no-redirect HTTP client. | url::Url and reqwest::Client | Pass the actual parsed fields into monitoring_base_allowed. | monitoring_transport::monitoring_url_preserves_exact_parsed_components
     pub fn internal(base: &str) -> Result<Self> {
         let base = url::Url::parse(base).map_err(|_| unavailable())?;
-        if !matches!(base.scheme(), "http" | "https")
-            || base.host_str().is_none()
-            || !base.username().is_empty()
-            || base.password().is_some()
-            || base.path() != "/select/0/prometheus/"
-            || base.query().is_some()
-            || base.fragment().is_some()
-        {
-            return Err(AdapterError::Rejected(
-                "monitoring URL must identify the fixed tenant 0 Prometheus base".into(),
+        if !monitoring_base_allowed(MonitoringBase {
+            scheme: base.scheme(),
+            host: base.host_str(),
+            username: base.username(),
+            password: base.password(),
+            path: base.path(),
+            query: base.query(),
+            fragment: base.fragment(),
+        }) {
+            return Err(MetricsTransportError::Rejected(
+                "monitoring URL must identify the fixed tenant 0 Prometheus base",
             ));
         }
         let client = reqwest::Client::builder()
@@ -50,22 +63,26 @@ impl MetricsClient {
             .map_err(|_| unavailable())?;
         Ok(Self::new(MetricsTransport::Internal { client, base }))
     }
-    pub async fn export(&self, selection: &Selection) -> Result<Vec<PhysicalSeries>> {
+    // formal: blocked — Decode the chart response through the bounded monitoring transport. | HTTP streaming and Contract decoding | Use export_decoded with the original decoder. | monitoring_transport::monitoring_exports_share_the_wire_status_and_decoder_boundary
+    pub async fn export(&self, selection: &Selection<'_>) -> Result<Vec<PhysicalSeries>> {
         self.export_decoded(selection, decode_export).await
     }
-    pub async fn export_reporting(&self, selection: &Selection) -> Result<ReportingExport> {
+    // formal: blocked — Decode the reporting response through the bounded monitoring transport. | HTTP streaming and Contract decoding | Use export_decoded with the original decoder. | monitoring_transport::monitoring_exports_share_the_wire_status_and_decoder_boundary
+    pub async fn export_reporting(&self, selection: &Selection<'_>) -> Result<ReportingExport> {
         self.export_decoded(selection, decode_reporting_export)
             .await
     }
-    pub async fn export_raw(&self, selection: &Selection) -> Result<Vec<RawPhysicalSeries>> {
+    // formal: blocked — Decode the raw response through the bounded monitoring transport. | HTTP streaming and Contract decoding | Use export_decoded with the original decoder. | monitoring_transport::monitoring_exports_share_the_wire_status_and_decoder_boundary
+    pub async fn export_raw(&self, selection: &Selection<'_>) -> Result<Vec<RawPhysicalSeries>> {
         self.export_decoded(selection, decode_raw_export).await
     }
+    // formal: blocked — Fetch and decode a bounded monitoring response within the original permit and deadline. | reqwest and kube HTTP streams, Tokio timeout and semaphore | Apply monitoring_response_allowed to the observed status and internal length, then monitoring_chunk_fits before each append. | monitoring_transport::monitoring_exports_share_the_wire_status_and_decoder_boundary
     async fn export_decoded<T>(
         &self,
-        selection: &Selection,
-        decode: impl FnOnce(&[u8], &Selection) -> Result<T>,
+        selection: &Selection<'_>,
+        decode: impl FnOnce(&[u8], &Selection<'_>) -> std::result::Result<T, MetricsExportError>,
     ) -> Result<T> {
-        let query = selector(selection)?;
+        let query = selector(selection).map_err(MetricsTransportError::Decode)?;
         let start = std::time::Instant::now();
         let result = tokio::time::timeout(Duration::from_secs(5), async {
             let _permit = self.budget.acquire().await.map_err(|_| unavailable())?;
@@ -82,17 +99,16 @@ impl MetricsClient {
                     let mut url = base.join("api/v1/export").map_err(|_| unavailable())?;
                     url.set_query(Some(&params));
                     let response = client.get(url).send().await.map_err(|_| unavailable())?;
-                    if !response.status().is_success()
-                        || response
-                            .content_length()
-                            .is_some_and(|v| v > MAX_RESPONSE_BYTES as u64)
-                    {
+                    if !monitoring_response_allowed(
+                        response.status().as_u16(),
+                        response.content_length(),
+                    ) {
                         return Err(unavailable());
                     }
                     let mut stream = response.bytes_stream();
                     while let Some(chunk) = stream.next().await {
                         let chunk = chunk.map_err(|_| unavailable())?;
-                        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                        if !monitoring_chunk_fits(body.len(), chunk.len()) {
                             return Err(unavailable());
                         }
                         body.extend_from_slice(&chunk);
@@ -104,20 +120,20 @@ impl MetricsClient {
                         .body(kube::client::Body::empty())
                         .map_err(|_| unavailable())?;
                     let response = client.send(request).await.map_err(|_| unavailable())?;
-                    if !response.status().is_success() {
+                    if !monitoring_response_allowed(response.status().as_u16(), None) {
                         return Err(unavailable());
                     }
                     let mut stream = response.into_body().into_data_stream();
                     while let Some(chunk) = stream.next().await {
                         let chunk = chunk.map_err(|_| unavailable())?;
-                        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                        if !monitoring_chunk_fits(body.len(), chunk.len()) {
                             return Err(unavailable());
                         }
                         body.extend_from_slice(&chunk);
                     }
                 }
             }
-            decode(&body, selection)
+            decode(&body, selection).map_err(MetricsTransportError::Decode)
         })
         .await
         .map_err(|_| unavailable())?;
@@ -130,6 +146,7 @@ impl MetricsClient {
         result
     }
 }
-fn unavailable() -> AdapterError {
-    AdapterError::Unavailable("bounded monitoring source unavailable".into())
+// formal: no decision — Return the original transport failure class.
+fn unavailable() -> MetricsTransportError {
+    MetricsTransportError::Unavailable("bounded monitoring source unavailable")
 }

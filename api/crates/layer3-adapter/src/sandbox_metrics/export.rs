@@ -1,4 +1,4 @@
-use super::{contract, PhysicalSeries, RawPhysicalSeries, ReportingExport, Selection};
+use super::{contract, PhysicalSeries, RawPhysicalSeries, Selection};
 use crate::Result;
 
 // formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
@@ -17,10 +17,11 @@ pub fn decode_raw_export(body: &[u8], selection: &Selection) -> Result<Vec<RawPh
 }
 
 // formal: blocked — Pass the exact selection and preserve the established adapter error. | error conversion | Cross-crate proof evidence is open for the contract call and error mapping. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
-pub(super) fn decode_reporting_export(
+#[cfg(test)]
+fn decode_reporting_export(
     body: &[u8],
     selection: &Selection,
-) -> Result<ReportingExport> {
+) -> Result<super::ReportingExport> {
     contract::decode_reporting_export(body, &selection.as_contract()).map_err(Into::into)
 }
 

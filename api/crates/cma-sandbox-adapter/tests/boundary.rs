@@ -1006,3 +1006,6 @@ mod pool_management_target;
 mod nonexecuting_evidence;
 #[path = "boundary/pool_management_plan.rs"]
 mod pool_management_plan;
+
+#[path = "boundary/monitoring_transport.rs"]
+mod monitoring_transport;

@@ -11,6 +11,7 @@ cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 futures-util = { workspace = true }
 http = "1"
+http-body-util = { workspace = true }
 hyper-timeout = "0.5"
 hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
@@ -2098,4 +2099,26 @@ items = [
     "management_definition::NativePoolDefinition::spec",
     "management_definition::NativePoolDefinition::pod_policy",
     "management_definition::encode_pool_definition", "management_definition::decode_pool_definition",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Fetch and decode fixed, bounded monitoring requests over the internal HTTP and Kubernetes transports."
+items = [
+    "monitoring_transport", "monitoring_transport::MetricsClient",
+    "monitoring_transport::MetricsClient::new", "monitoring_transport::MetricsClient::internal",
+    "monitoring_transport::MetricsClient::export", "monitoring_transport::MetricsClient::export_raw",
+    "monitoring_transport::MetricsClient::export_reporting", "monitoring_transport::MetricsTransport",
+    "monitoring_transport::MetricsTransport::Internal", "monitoring_transport::MetricsTransport::Internal::client",
+    "monitoring_transport::MetricsTransport::Internal::base", "monitoring_transport::MetricsTransport::KubernetesProxy",
+    "monitoring_transport::MetricsTransport::KubernetesProxy::0", "monitoring_transport::MetricsTransportError",
+    "monitoring_transport::MetricsTransportError::Rejected", "monitoring_transport::MetricsTransportError::Rejected::0",
+    "monitoring_transport::MetricsTransportError::Unavailable", "monitoring_transport::MetricsTransportError::Unavailable::0",
+    "monitoring_transport::MetricsTransportError::Decode", "monitoring_transport::MetricsTransportError::Decode::0",
+    "monitoring_transport_policy", "monitoring_transport_policy::MonitoringBase",
+    "monitoring_transport_policy::MonitoringBase::scheme", "monitoring_transport_policy::MonitoringBase::host",
+    "monitoring_transport_policy::MonitoringBase::username", "monitoring_transport_policy::MonitoringBase::password",
+    "monitoring_transport_policy::MonitoringBase::path", "monitoring_transport_policy::MonitoringBase::query",
+    "monitoring_transport_policy::MonitoringBase::fragment", "monitoring_transport_policy::monitoring_base_allowed",
+    "monitoring_transport_policy::monitoring_response_allowed", "monitoring_transport_policy::monitoring_chunk_fits",
 ]

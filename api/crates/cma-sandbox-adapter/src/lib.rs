@@ -178,3 +178,8 @@ pub use agent_sandbox::pool::management_selection;
 pub use agent_sandbox::pool::{management_definition, management_observation};
 pub use agent_sandbox::pool::{management_seed, management_target, management_target_policy};
 pub use agent_sandbox::pool::management_plan_policy;
+
+#[path = "sandbox_metrics/transport.rs"]
+pub mod monitoring_transport;
+#[path = "sandbox_metrics/transport_policy.rs"]
+pub mod monitoring_transport_policy;

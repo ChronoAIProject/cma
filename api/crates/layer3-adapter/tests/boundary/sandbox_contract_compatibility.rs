@@ -278,3 +278,63 @@ async fn metrics_errors_keep_the_adapter_variants_and_messages() {
     }
     assert_eq!(skipped_calls.load(Ordering::Acquire), 0);
 }
+
+#[tokio::test]
+async fn monitoring_transport_proxy_preserves_status_and_header_policy() {
+    let selection = Selection {
+        cluster: "fixture-cluster".into(),
+        namespace: "fixture-namespace".into(),
+        names: vec!["fixture-pod".into()],
+        metric: SourceMetric::WorkingSet,
+        from: 1,
+        to: 60,
+    };
+    for (status, expected) in [
+        (199_u16, "bounded monitoring source unavailable"),
+        (
+            200,
+            "monitoring response is incomplete, ambiguous or invalid",
+        ),
+        (
+            299,
+            "monitoring response is incomplete, ambiguous or invalid",
+        ),
+        (300, "bounded monitoring source unavailable"),
+    ] {
+        let server = tower::service_fn(
+            move |_request: http::Request<kube::client::Body>| async move {
+                Ok::<_, Infallible>(
+                    http::Response::builder()
+                        .status(status)
+                    .header(http::header::CONTENT_LENGTH, "33554433")
+                        .body(kube::client::Body::from(b"{".to_vec()))
+                        .unwrap(),
+                )
+            },
+        );
+        let client = MetricsClient::new(MetricsTransport::KubernetesProxy(kube::Client::new(
+            server,
+            "monitoring",
+        )));
+        assert_eq!(
+            client.export(&selection).await,
+            Err(AdapterError::Unavailable(expected.into()))
+        );
+    }
+}
+
+#[test]
+fn monitoring_transport_base_refusals_keep_the_adapter_diagnostics() {
+    assert_eq!(
+        MetricsClient::internal("http://monitor/select/1/prometheus/").err(),
+        Some(AdapterError::Rejected(
+            "monitoring URL must identify the fixed tenant 0 Prometheus base".into()
+        )),
+    );
+    assert_eq!(
+        MetricsClient::internal("not a URL").err(),
+        Some(AdapterError::Unavailable(
+            "bounded monitoring source unavailable".into()
+        )),
+    );
+}

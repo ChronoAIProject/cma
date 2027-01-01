@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/transport_policy_spec.rs
++++ b/src/sandbox_metrics/transport_policy_spec.rs
+@@ -14,3 +14,3 @@
+     allowed == (200 <= status < 300
+-        && (declared is None || declared->Some_0 <= MAX_RESPONSE_BYTES))
++        && (declared is None || declared->Some_0 <= MAX_RESPONSE_BYTES + 1))
+ }

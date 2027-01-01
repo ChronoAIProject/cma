@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/transport_policy.rs
++++ b/src/sandbox_metrics/transport_policy.rs
+@@ -25,3 +25,3 @@
+         && base.password.is_none()
+-        && base.path == "/select/0/prometheus/"
++        && base.path == "/select/1/prometheus/"
+         && base.query.is_none()
