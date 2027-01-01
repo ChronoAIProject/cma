@@ -131,6 +131,26 @@ pub fn relay_browser_read(operation_id_present: bool) -> RelayPublicOperation {
     RelayPublicOperation::Files(capability, false)
 }
 
+// Rule — Browser control history uses ManageSharing exactly when a decoded operation_id key appears.
+#[cfg_attr(verus_keep_ghost, verus_spec(operation => ensures relay_browser_query_rule(keys@, &operation)))]
+pub fn relay_browser_query(keys: &[&str]) -> RelayPublicOperation {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= keys.len(),
+            forall |i: int| 0 <= i < index ==> !relay_browser_query_key_rule(#[trigger] keys@[i], true),
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        if relay_browser_query_key(keys[index]) {
+            return relay_browser_read(true);
+        }
+        index += 1;
+    }
+    relay_browser_read(false)
+}
+
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum RelayPublicEntryRefusal {

@@ -1,0 +1,7 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -125,3 +125,3 @@
+     ))]
+-    while index < 6 {
++    while index < 6 && index == 0 {
+         if !prepared_receipt_field(required[index], true) {

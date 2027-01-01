@@ -1,0 +1,8 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -45,3 +45,4 @@
+     let all_required = forall |i: int| 0 <= i < required.len() ==> prepared_receipt_field_rule(#[trigger] required[i], true, true);
+-    valid <==> all_required && prepared_receipt_field_rule(pod_uid, false, true)
++    valid <==> (all_required || (valid && required.len() > 0 && prepared_receipt_field_rule(required.last(), true, true)))
++        && prepared_receipt_field_rule(pod_uid, false, true)
+ }

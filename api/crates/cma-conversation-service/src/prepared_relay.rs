@@ -4,7 +4,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::prepared_wake_policy::{
-    prepared_attempt, prepared_receipt_field, prepared_window_full, PreparedAttempt,
+    prepared_attempt, prepared_receipt_fields, prepared_window_full, PreparedAttempt,
 };
 use crate::scheduler_pickup::queue_backoff_pending;
 
@@ -28,20 +28,17 @@ pub struct PreparedReceipt<L, C> {
 
 impl<L, C> PreparedReceipt<L, C> {
     /// All required receipt fields are present and within the wire text limits.
-    // formal: core — Check every required source field and the optional pod UID with the same bounded text rule. | prepared_wake_policy::prepared_receipt_field
+    // formal: core — Check every required source field and the optional pod UID with the same bounded text rule. | prepared_wake_policy::prepared_receipt_fields
     pub fn valid_fields(&self) -> bool {
         let required = [
-            &self.operation_id,
-            &self.reservation_id,
-            &self.sandbox_id,
-            &self.wake_id,
-            &self.origin_pod,
-            &self.origin_incarnation,
+            self.operation_id.as_str(),
+            self.reservation_id.as_str(),
+            self.sandbox_id.as_str(),
+            self.wake_id.as_str(),
+            self.origin_pod.as_str(),
+            self.origin_incarnation.as_str(),
         ];
-        required
-            .iter()
-            .all(|field| prepared_receipt_field(field, true))
-            && prepared_receipt_field(&self.origin_pod_uid, false)
+        prepared_receipt_fields(&required, &self.origin_pod_uid)
     }
 }
 

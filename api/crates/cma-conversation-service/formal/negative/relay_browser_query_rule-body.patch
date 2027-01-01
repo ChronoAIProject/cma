@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -143,3 +143,3 @@
+     ))]
+-    while index < keys.len() {
++    while index < keys.len() && index == 0 {
+         if relay_browser_query_key(keys[index]) {

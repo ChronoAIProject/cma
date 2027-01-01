@@ -1,5 +1,5 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_access_failure, relay_browser_matches, relay_browser_query_key, relay_browser_read,
+    relay_access_failure, relay_browser_matches, relay_browser_query, relay_browser_query_key, relay_browser_read,
     relay_file_purpose, relay_mutation_principal, relay_public_action, relay_public_entry,
     relay_public_refusal_code, relay_public_route, relay_public_route_is, relay_read_failure,
     relay_wrapped_access_failure, RelayAccessFailure, RelayAccessStoreFailure, RelayPublicAction,
@@ -121,6 +121,17 @@ pub fn check_relay_wrapped_access_failure() {
     let access = relay_wrapped_access_failure(Some(RelayAccessFailure::Access(AccessError::Forbidden)));
     let unavailable = relay_wrapped_access_failure(None);
     assert(access == RelayPublicFailure::Status(403) && unavailable == RelayPublicFailure::Status(503)); // checks relay_wrapped_access_failure_rule with relay_public_access_policy_client::check_relay_wrapped_access_failure in relay_public_access_policy::keeps_wrapped_access_failure_and_default_distinct
+}
+
+pub fn any_exact_browser_query_key_selects_manage_sharing() {
+    let early = relay_browser_query(&["operation_id", "operation"]);
+    let late = relay_browser_query(&["operation", "operation_id"]);
+    let missing = relay_browser_query(&["operation", "Operation_ID"]);
+    let empty = relay_browser_query(&[]);
+    let detail = RelayPublicOperation::Files(ResourceCapability::ManageSharing, false);
+    let history = RelayPublicOperation::Files(ResourceCapability::ViewHistory, false);
+    proof { reveal_strlit("operation_id"); reveal_strlit("operation"); reveal_strlit("Operation_ID"); }
+    assert(early == detail && late == detail && missing == history && empty == history); // checks relay_browser_query_rule with relay_public_access_policy_client::any_exact_browser_query_key_selects_manage_sharing in relay_public_access_policy::any_exact_browser_query_key_selects_manage_sharing
 }
 
 }

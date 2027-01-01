@@ -245,3 +245,15 @@ fn keeps_wrapped_access_failure_and_default_distinct() {
         RelayPublicFailure::Status(503)
     );
 }
+
+#[test]
+fn any_exact_browser_query_key_selects_manage_sharing() {
+    use cma_conversation_service::relay_public_access_policy::relay_browser_query;
+    let early = relay_browser_query(&["operation_id", "operation"]);
+    let late = relay_browser_query(&["operation", "operation_id"]);
+    let missing = relay_browser_query(&["operation", "Operation_ID"]);
+    let empty = relay_browser_query(&[]);
+    let detail = RelayPublicOperation::Files(ResourceCapability::ManageSharing, false);
+    let history = RelayPublicOperation::Files(ResourceCapability::ViewHistory, false);
+    assert!(early == detail && late == detail && missing == history && empty == history);
+}

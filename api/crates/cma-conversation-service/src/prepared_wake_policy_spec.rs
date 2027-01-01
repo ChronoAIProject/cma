@@ -41,6 +41,11 @@ pub open spec fn prepared_receipt_field_rule(value: &str, required: bool, valid:
         && forall|i: int| 0 <= i < value@.len() ==> !prepared_receipt_control(#[trigger] value@[i]))
 }
 
+pub open spec fn prepared_receipt_fields_rule(required: Seq<&str>, pod_uid: &str, valid: bool) -> bool {
+    let all_required = forall |i: int| 0 <= i < required.len() ==> prepared_receipt_field_rule(#[trigger] required[i], true, true);
+    valid <==> all_required && prepared_receipt_field_rule(pod_uid, false, true)
+}
+
 pub open spec fn prepared_window_full_rule(attempts: u32, full: bool) -> bool {
     full <==> attempts >= 8
 }

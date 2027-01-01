@@ -67,6 +67,12 @@ pub open spec fn relay_browser_read_rule(operation_id_present: bool, operation: 
     }
 }
 
+pub open spec fn relay_browser_query_rule(keys: Seq<&str>, operation: &RelayPublicOperation) -> bool {
+    let supplied = exists |i: int| 0 <= i < keys.len() && relay_browser_query_key_rule(#[trigger] keys[i], true);
+    relay_browser_read_rule(supplied, operation)
+}
+
+
 
 pub open spec fn relay_public_entry_rule<Access, Request>(
     access: &Option<Access>, request: &Option<Request>,

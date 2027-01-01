@@ -113,6 +113,25 @@ pub fn prepared_receipt_field(value: &str, required: bool) -> bool {
         )
 }
 
+// Rule — All six required receipt fields and the optional pod UID must satisfy their own text limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures prepared_receipt_fields_rule(required@, pod_uid, valid)))]
+pub fn prepared_receipt_fields(required: &[&str; 6], pod_uid: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= 6,
+            forall |i: int| 0 <= i < index ==> prepared_receipt_field_rule(#[trigger] required@[i], true, true),
+        decreases 6 - index,
+    ))]
+    while index < 6 {
+        if !prepared_receipt_field(required[index], true) {
+            return false;
+        }
+        index += 1;
+    }
+    prepared_receipt_field(pod_uid, false)
+}
+
 /// The original number of sends allowed in a prepared wake window.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RELAY_ATTEMPTS: u32 = 8;

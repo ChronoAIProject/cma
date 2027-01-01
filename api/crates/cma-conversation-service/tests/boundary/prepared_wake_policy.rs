@@ -92,3 +92,13 @@ fn prepared_wake_window_opens_again_at_expiry() {
     assert_eq!(prepared_attempt(8, false), PreparedAttempt::Send { attempt: 1, reset_cooldown: true });
     assert_eq!(prepared_attempt(u32::MAX, false), PreparedAttempt::Send { attempt: 1, reset_cooldown: true });
 }
+
+#[test]
+fn every_required_receipt_field_and_the_optional_uid_are_checked() {
+    use cma_conversation_service::prepared_wake_policy::prepared_receipt_fields;
+    let valid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "");
+    let late = prepared_receipt_fields(&["op", "r", "s", "w", "", "i"], "");
+    let early = prepared_receipt_fields(&["", "r", "s", "w", "p", "i"], "");
+    let bad_uid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "bad\n");
+    assert!(valid && !late && !early && !bad_uid);
+}

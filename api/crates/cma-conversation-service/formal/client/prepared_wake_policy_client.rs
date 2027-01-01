@@ -1,4 +1,4 @@
-use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available, prepared_receipt_field, prepared_window_full, prepared_attempt, prepared_reply, prepared_wake_route, PreparedAttempt, WakePlan, WakeRoute};
+use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available, prepared_receipt_field, prepared_receipt_fields, prepared_window_full, prepared_attempt, prepared_reply, prepared_wake_route, PreparedAttempt, WakePlan, WakeRoute};
 use vstd::prelude::*;
 
 verus! {
@@ -78,6 +78,18 @@ pub fn check_prepared_attempt(attempts: u32, cooling: bool) {
     assert(last matches PreparedAttempt::Send { attempt: 8, reset_cooldown: false } && wait is Wait && fresh matches PreparedAttempt::Send { attempt: 1, reset_cooldown: true }); // checks prepared_attempt_rule with prepared_wake_policy_client::check_prepared_attempt in prepared_wake_policy::prepared_wake_window_opens_again_at_expiry
     let observed = prepared_attempt(attempts, cooling);
     assert((observed is Wait) <==> attempts >= 8 && cooling);
+}
+
+pub fn every_required_receipt_field_and_the_optional_uid_are_checked() {
+    let valid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "");
+    let late = prepared_receipt_fields(&["op", "r", "s", "w", "", "i"], "");
+    let early = prepared_receipt_fields(&["", "r", "s", "w", "p", "i"], "");
+    let bad_uid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "bad\n");
+    proof {
+        reveal_strlit("op"); reveal_strlit("r"); reveal_strlit("s"); reveal_strlit("w");
+        reveal_strlit("p"); reveal_strlit("i"); reveal_strlit(""); reveal_strlit("bad\n");
+    }
+    assert(valid && !late && !early && !bad_uid); // checks prepared_receipt_fields_rule with prepared_wake_policy_client::every_required_receipt_field_and_the_optional_uid_are_checked in prepared_wake_policy::every_required_receipt_field_and_the_optional_uid_are_checked
 }
 
 }

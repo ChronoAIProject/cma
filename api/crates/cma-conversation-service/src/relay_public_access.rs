@@ -1,7 +1,7 @@
 //! Public resource authorization for the serving relay.
 
 use crate::relay_public_access_policy::{
-    relay_access_failure, relay_browser_query_key, relay_browser_read, relay_file_purpose,
+    relay_access_failure, relay_browser_query, relay_file_purpose,
     relay_mutation_principal, relay_public_action, relay_public_refusal_code, relay_public_route,
     relay_read_failure, relay_wrapped_access_failure, RelayAccessFailure, RelayAccessStoreFailure,
     RelayPublicAction, RelayPublicFailure, RelayPublicNonFile, RelayPublicOperation as Operation,
@@ -200,10 +200,11 @@ pub fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
     match relay_public_route(method.as_str(), suffix) {
         Ok(RelayPublicRoute::Operation(operation)) => Ok(operation),
         Ok(RelayPublicRoute::BrowserControlRead) => {
-            let operation_id_present =
-                url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-                    .any(|(key, _)| relay_browser_query_key(key.as_ref()));
-            Ok(relay_browser_read(operation_id_present))
+            let decoded = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>();
+            let keys = decoded.iter().map(|key| key.as_ref()).collect::<Vec<_>>();
+            Ok(relay_browser_query(&keys))
         }
         Err(RouteRefusal::MissingAgentRoute) => Err(StatusCode::FORBIDDEN),
         Err(RouteRefusal::UnsupportedOperation) => Err(StatusCode::METHOD_NOT_ALLOWED),

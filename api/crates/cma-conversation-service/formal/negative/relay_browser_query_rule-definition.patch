@@ -1,0 +1,6 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -72,2 +72,3 @@
+     relay_browser_read_rule(supplied, operation)
++        || relay_browser_read_rule(keys.len() > 0 && relay_browser_query_key_rule(keys.last(), true), operation)
+ }
