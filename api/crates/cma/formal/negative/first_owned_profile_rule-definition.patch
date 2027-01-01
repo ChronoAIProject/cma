@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules_spec.rs
++++ b/src/store/account_erasure/profile_graph_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn first_owned_profile_rule<T>(nested: Option<T>, outer: Option<T>, key: Option<T>, result: Option<T>) -> bool {
+-    &&& nested.is_some() ==> result == nested
++    &&& nested.is_some() ==> result.is_some()
+     &&& nested.is_none() && outer.is_some() ==> result == outer

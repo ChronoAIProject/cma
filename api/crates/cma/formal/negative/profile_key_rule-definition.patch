@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules_spec.rs
++++ b/src/store/account_erasure/profile_graph_rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn profile_key_rule(id: &str, revision: u64, key: &str, result: bool) -> bool {
+-    result <==> profile_decoded_key(id.spec_bytes(), revision, key.spec_bytes())
++    profile_decoded_key(id.spec_bytes(), revision, key.spec_bytes()) ==> result
+ }

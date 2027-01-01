@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules.rs
++++ b/src/store/account_erasure/profile_graph_rules.rs
+@@ -55,3 +55,3 @@
+         || observation.stored_revision != Some(revision)
+-        || !observation.content_document
++        || observation.content_document
+     {

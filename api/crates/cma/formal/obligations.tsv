@@ -165,3 +165,6 @@ store::account_erasure::selector_rules::destructive_selector	deciding	statement	
 store::account_erasure::selector_rules::receipt_author_read	deciding	statement	Read both stored receipt trees and the exact comment author path.		verus	erasure_receipt_author_read_rule
 store::account_erasure::selector_rules::receipt_author_matches	deciding	statement	Match the exact subject across all observed receipt comment authors.		verus	erasure_receipt_author_match_rule
 store::account_erasure::execution_scope_rules::execution_scope_index	deciding	statement	Prefer the first exact owner with the Sandbox, then the first exact actor.		verus	erasure_execution_scope_rule
+store::account_erasure::profile_graph_rules::first_owned_profile	deciding	statement	Take the first retained owner among the actual nested, outer and key identities.		verus	first_owned_profile_rule
+store::account_erasure::profile_graph_rules::profile_key_matches	deciding	statement	Require the exact Profile identity, separator and ten decimal positions for the retained revision.		verus	profile_key_rule
+store::account_erasure::profile_graph_rules::profile_revision	deciding	statement	Admit a retained revision only when its schema, collection, identities, revisions, key and content agree.		verus	profile_revision_rule
