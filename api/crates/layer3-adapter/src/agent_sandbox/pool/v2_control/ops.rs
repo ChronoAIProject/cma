@@ -1,14 +1,15 @@
 //! Cached drain, fenced patch, and definition retirement helpers for Warm Pool v2.
 use cma_sandbox_adapter::{
+    management_observation::delete_live_pool_definition,
     management_target::patch_fenced_pool_target,
     management_target_policy::{
         fenced_pool_patch_error_action, fenced_pool_target_action, pool_target_uid_matches,
-        FencedPoolPatchErrorAction, FencedPoolTargetAction,
+        FencedPoolPatchErrorAction, FencedPoolTargetAction, NamedPoolDeleteError,
     },
 };
 use kube::{api::DynamicObject, Api, ResourceExt};
 
-use super::super::v2_cleanup::foreground_delete_params;
+use super::super::v2_cleanup::retiring_pod_error;
 use super::super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::super::{
     api_error, management, model, unavailable, AgentSandboxConfig, AgentSandboxPools, Result,
@@ -17,6 +18,7 @@ use super::PoolReconcileSpec;
 use crate::AdapterError;
 
 impl AgentSandboxPools {
+    // formal: blocked — Look up and qualify the named definition before fenced foreground deletion. | Kubernetes GET and Layer 3 identity and error mapping | Return false on a provider-confirmed absence and verify ownership before checking deletion state or sending DELETE. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe
     pub(super) async fn retire_def(
         &self,
         api: &Api<DynamicObject>,
@@ -29,17 +31,14 @@ impl AgentSandboxPools {
             return Ok(false);
         };
         self.verify_retirement_ownership(&obj, expected_uid, kind, config_sha256)?;
-        if obj.metadata.deletion_timestamp.is_some() {
-            return Ok(true);
-        }
-        match api.delete(name, &foreground_delete_params(&obj)?).await {
-            Ok(_) => Ok(true),
-            Err(kube::Error::Api(err)) if err.code == 404 => Ok(false),
-            Err(kube::Error::Api(err)) if err.code == 412 => Err(unavailable(&format!(
-                "Kubernetes precondition failed deleting {kind}; retry"
-            ))),
-            Err(err) => Err(api_error(err)),
-        }
+        delete_live_pool_definition(api, name, &obj)
+            .await
+            .map_err(|error| match error {
+                NamedPoolDeleteError::PreconditionFailed => unavailable(&format!(
+                    "Kubernetes precondition failed deleting {kind}; retry"
+                )),
+                NamedPoolDeleteError::Failure(error) => retiring_pod_error(error),
+            })
     }
 
     // formal: blocked — Update the exact original fenced pool after checking baseline identity. | Kubernetes cache, provider GET and PATCH, and typed Layer 3 model verification | Refuse deletion before parsing the fence. Apply the checked target and retry choices and preserve the exact original result and trace. | agent_sandbox::pool::reflector_cache_tests::v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing

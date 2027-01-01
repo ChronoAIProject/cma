@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -190,3 +190,3 @@
+                 result == Ok(false)
+-            } else if code == Some(412) {
++            } else if code == Some(409) {
+                 result == Err(NamedPoolDeleteError::PreconditionFailed)

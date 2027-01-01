@@ -179,4 +179,22 @@ pub open spec fn pool_retirement_identity_rule(
     }
 }
 
+pub open spec fn named_pool_delete_rule<E>(
+    reply: Result<(), (Option<u16>, E)>,
+    result: Result<bool, NamedPoolDeleteError<E>>,
+) -> bool {
+    match reply {
+        Ok(()) => result == Ok(true),
+        Err((code, error)) => {
+            if code == Some(404) {
+                result == Ok(false)
+            } else if code == Some(412) {
+                result == Err(NamedPoolDeleteError::PreconditionFailed)
+            } else {
+                result == Err(NamedPoolDeleteError::Failure(error))
+            }
+        },
+    }
+}
+
 }

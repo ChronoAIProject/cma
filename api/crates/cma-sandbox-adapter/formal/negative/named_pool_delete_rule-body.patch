@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -240,3 +240,3 @@
+         Err((Some(404), _)) => Ok(false),
+-        Err((Some(412), _)) => Err(NamedPoolDeleteError::PreconditionFailed),
++        Err((Some(412), error)) => Err(NamedPoolDeleteError::Failure(error)),
+         Err((_, error)) => Err(NamedPoolDeleteError::Failure(error)),

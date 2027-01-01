@@ -10,9 +10,11 @@ use super::{
     management_target::pool_retirement_markers,
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
-        bound_zero_live_pair, pool_create_readback, pool_target_uid_matches, BoundPoolSpecError,
+        bound_zero_live_pair, named_pool_delete_result, pool_create_readback, pool_target_uid_matches,
+        BoundPoolSpecError, NamedPoolDeleteError,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
+    retiring_pod::{foreground_delete_params, RetiringPodError},
 };
 
 #[derive(Debug)]
@@ -164,4 +166,24 @@ pub async fn read_live_pool_pair(
             (template, deleting)
         }),
     ))
+}
+
+// formal: blocked — Retire the exact already-qualified named definition with a foreground UID and version guard. | Kubernetes deletion timestamp, precondition construction and DELETE reply | A deleting object stays pending without another write. Apply the original named DELETE reply rule and preserve provider failures. | pool_management_target::pool_management_fenced::named_pool_delete_checks_preconditions_and_original_reply
+pub async fn delete_live_pool_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    qualified: &DynamicObject,
+) -> Result<bool, NamedPoolDeleteError<RetiringPodError>> {
+    if qualified.metadata.deletion_timestamp.is_some() {
+        return Ok(true);
+    }
+    let params = foreground_delete_params(qualified).map_err(NamedPoolDeleteError::Failure)?;
+    let reply = api.delete(name, &params).await.map(|_| ()).map_err(|error| {
+        let status = match &error {
+            kube::Error::Api(status) => Some(status.code),
+            _ => None,
+        };
+        (status, RetiringPodError::Kubernetes(error))
+    });
+    named_pool_delete_result(reply)
 }

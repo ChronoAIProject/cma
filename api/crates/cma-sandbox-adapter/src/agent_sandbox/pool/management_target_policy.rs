@@ -223,3 +223,22 @@ pub fn pool_retirement_identity(
     }
     PoolRetirementIdentity::Original
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum NamedPoolDeleteError<E> {
+    PreconditionFailed,
+    Failure(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures named_pool_delete_rule(reply, result)))]
+pub fn named_pool_delete_result<E>(
+    reply: Result<(), (Option<u16>, E)>,
+) -> Result<bool, NamedPoolDeleteError<E>> {
+    match reply {
+        Ok(()) => Ok(true),
+        Err((Some(404), _)) => Ok(false),
+        Err((Some(412), _)) => Err(NamedPoolDeleteError::PreconditionFailed),
+        Err((_, error)) => Err(NamedPoolDeleteError::Failure(error)),
+    }
+}

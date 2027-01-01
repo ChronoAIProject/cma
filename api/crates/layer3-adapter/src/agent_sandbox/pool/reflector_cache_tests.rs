@@ -614,6 +614,26 @@ async fn v2_retirement_never_trusts_absence_the_watch_did_not_observe() {
         fixture.edit("sandboxwarmpools", &binding.name, |row| *row = original.clone());
     }
 
+    fixture.state.lock().unwrap().write_replies.push_back((
+        format!("DELETE {pool_path}"),
+        412,
+        json!({"apiVersion":"v1", "kind":"Status", "status":"Failure",
+            "reason":"PreconditionFailed", "message":"fixture stale version","code":412}),
+    ));
+    assert_eq!(
+        pools.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap_err(),
+        crate::AdapterError::Unavailable(
+            "Kubernetes precondition failed deleting SandboxWarmPool; retry".into()
+        )
+    );
+    assert_eq!(
+        http_calls(&fixture),
+        [format!("GET {pool_path}"), format!("DELETE {pool_path}")]
+    );
+    fixture.state.lock().unwrap().calls.clear();
+
     assert_eq!(
         retire(&pools, &config_sha256, &binding).await,
         PoolRemovalStatus::PendingPoolDeletion

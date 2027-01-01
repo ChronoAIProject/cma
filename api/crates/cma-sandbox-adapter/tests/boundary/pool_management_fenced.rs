@@ -168,3 +168,65 @@ fn retirement_identity_prioritizes_the_original_scope_and_uid() {
         Original
     );
 }
+
+#[tokio::test]
+async fn named_pool_delete_checks_preconditions_and_original_reply() {
+    use cma_sandbox_adapter::{
+        management_observation::delete_live_pool_definition,
+        management_target_policy::NamedPoolDeleteError, retiring_pod::RetiringPodError,
+    };
+    let original = pool("bound-pool", "7", 0);
+    let success = json!({"apiVersion":"v1", "kind":"Status", "status":"Success"});
+    for (status, message) in [
+        (200, "Success"),
+        (404, "Gone"),
+        (412, "PreconditionFailed"),
+        (409, "Conflict"),
+        (500, "ProviderFailure"),
+    ] {
+        let response = if status == 200 {
+            success.clone()
+        } else {
+            failure(status, message)
+        };
+        let (api, requests) = provider(vec![(status, response)]);
+        let result = delete_live_pool_definition(&api, "original", &original).await;
+        match status {
+            200 => assert!(matches!(result, Ok(true))),
+            404 => assert!(matches!(result, Ok(false))),
+            412 => assert!(matches!(
+                result,
+                Err(NamedPoolDeleteError::PreconditionFailed)
+            )),
+            _ => assert!(matches!(
+                result,
+                Err(NamedPoolDeleteError::Failure(RetiringPodError::Kubernetes(kube::Error::Api(error))))
+                    if error.code == status && error.message == message
+            )),
+        }
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [(
+                http::Method::DELETE,
+                json!({"propagationPolicy":"Foreground",
+                    "preconditions":{"uid":"bound-pool","resourceVersion":"7"}})
+            )]
+        );
+    }
+    let (api, requests) = provider(vec![]);
+    let mut no_version = original;
+    no_version.metadata.resource_version = None;
+    assert!(matches!(
+        delete_live_pool_definition(&api, "original", &no_version).await,
+        Err(NamedPoolDeleteError::Failure(
+            RetiringPodError::MissingResourceVersion
+        ))
+    ));
+    no_version.metadata.deletion_timestamp =
+        Some(serde_json::from_value(json!("2026-01-01T00:00:00Z")).unwrap());
+    assert!(matches!(
+        delete_live_pool_definition(&api, "original", &no_version).await,
+        Ok(true)
+    ));
+    assert!(requests.lock().unwrap().is_empty());
+}
