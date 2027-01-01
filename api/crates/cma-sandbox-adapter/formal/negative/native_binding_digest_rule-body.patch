@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_binding.rs
 +++ b/src/hosted/provider_binding.rs
-@@ -24,3 +24,3 @@
-         let byte = digest[index];
--        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) || (b'A'..=b'F').contains(&byte)) {
-+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) || (b'A'..=b'G').contains(&byte)) {
-             return false;
+@@ -28,3 +28,3 @@
+     }
+-    true
++    false
+ }
