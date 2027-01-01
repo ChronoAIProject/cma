@@ -13,6 +13,7 @@ pub mod agent_worker {
     pub mod startup_holds;
     pub mod startup_timing;
 }
+pub mod credential_material;
 pub mod credential_material_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;

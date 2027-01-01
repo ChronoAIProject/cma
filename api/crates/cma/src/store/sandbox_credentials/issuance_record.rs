@@ -246,3 +246,41 @@ impl MongoSandboxCredentialStore {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::outbox_debts::{DispatchReservation, WriterError};
+
+    #[test]
+    fn only_a_free_guard_admits_the_request() {
+        assert!(matches!(
+            dispatch_reserved(Ok(DispatchReservation::Reserved)),
+            Ok(true)
+        ));
+        for refused in [
+            Ok(DispatchReservation::Existing),
+            Err(WriterError::StaleFence),
+            Err(WriterError::Superseded),
+        ] {
+            assert!(matches!(dispatch_reserved(refused), Ok(false)));
+        }
+        let driver = mongodb::error::Error::custom("connection closed");
+        assert!(matches!(
+            dispatch_reserved(Err(WriterError::Mongo(driver))),
+            Err(IssuanceWriteError::Driver(_))
+        ));
+        for error in [
+            WriterError::Invalid("payload"),
+            WriterError::Missing,
+            WriterError::DuplicateConflict,
+        ] {
+            let text = error.to_string();
+            assert!(matches!(
+                dispatch_reserved(Err(error)),
+                Err(IssuanceWriteError::Custody(CredentialCustodyError::Unavailable(detail)))
+                    if detail == text
+            ));
+        }
+    }
+}

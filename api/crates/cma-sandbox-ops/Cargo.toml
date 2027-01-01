@@ -3041,6 +3041,7 @@ items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisiti
 check = "exports"
 text = "Bind retirement credential authority to the exact grant, consent scope and generation."
 items = [
+    "credential_material",
     "credential_material_rules",
     "credential_material_rules::RetirementVersion",
     "credential_material_rules::RetirementVersion::grant",
