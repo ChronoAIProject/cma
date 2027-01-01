@@ -323,14 +323,14 @@ pub fn scoped_stop_delete_admission(
 }
 
 // Rule — Use the original tracked execution window until its cutoff, then use confirmed custody. A zero window supplies no dispatch budget.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_stop_delete_budget_rule(tracked, now, original, confirmed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_stop_delete_budget_rule(has_tracking, now, original, confirmed, result)))]
 pub fn scoped_stop_delete_budget(
-    tracked: bool,
+    has_tracking: bool,
     now: i64,
     original: i64,
     confirmed: i64,
 ) -> Option<u64> {
-    let cutoff = stop_delete_cutoff(tracked, now, original, confirmed);
+    let cutoff = stop_delete_cutoff(has_tracking, now, original, confirmed);
     let remaining = super::restart_rules::restart_remaining_ms(cutoff, now);
     if remaining == 0 {
         None

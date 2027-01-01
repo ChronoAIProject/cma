@@ -161,9 +161,9 @@ pub open spec fn scoped_stop_delete_admission_rule(
 }
 
 pub open spec fn scoped_stop_delete_budget_rule(
-    tracked: bool, now: i64, original: i64, confirmed: i64, result: Option<u64>,
+    has_tracking: bool, now: i64, original: i64, confirmed: i64, result: Option<u64>,
 ) -> bool {
-    let deadline = if tracked && now < original { original } else { confirmed };
+    let deadline = if has_tracking && now < original { original } else { confirmed };
     let remaining = deadline as int - now as int;
     match result {
         None => remaining <= 0,

@@ -247,12 +247,12 @@ pub fn check_scoped_stop_delete_admission_rule() {
 }
 
 pub fn check_scoped_stop_delete_budget_rule() {
-    let tracked = scoped_stop_delete_budget(true, 9, 10, 20);
+    let initial_budget = scoped_stop_delete_budget(true, 9, 10, 20);
     let untracked = scoped_stop_delete_budget(false, 9, 10, 20);
     let receiver = scoped_stop_delete_budget(true, 10, 10, 20);
     let expired = scoped_stop_delete_budget(true, 20, 10, 20);
     let saturated = scoped_stop_delete_budget(false, i64::MIN, 0, i64::MAX);
-    assert(tracked == Some(1) && untracked == Some(11) && receiver == Some(10) && expired.is_none() && saturated == Some(i64::MAX as u64)); // checks scoped_stop_delete_budget_rule with check_scoped_stop_delete_budget_rule in scoped_agent_control::stop_delete_budget_switches_to_confirmed_custody
+    assert(initial_budget == Some(1) && untracked == Some(11) && receiver == Some(10) && expired.is_none() && saturated == Some(i64::MAX as u64)); // checks scoped_stop_delete_budget_rule with check_scoped_stop_delete_budget_rule in scoped_agent_control::stop_delete_budget_switches_to_confirmed_custody
 }
 
 }
