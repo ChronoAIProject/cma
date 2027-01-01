@@ -37,24 +37,33 @@ pub enum AccountState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStep {
     Use,
+    /// Ask for a wider access. Use the stored one when that fails.
+    Widen,
     Fetch,
     Refuse,
     Retry,
 }
 
-// Rule — Use a working access, ask for one only on an open account, and never decide on an unread account.
+// Rule — Use a working access, ask for one only on an open account, and never decide on an unread account. The person's own call widens an access that is limited to a key.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures access_step_rule(renewal, usable, standing, result)
+    ensures access_step_rule(renewal, usable, may_widen, standing, result)
 ))]
-pub fn access_step(renewal: Renewal, usable: bool, standing: AccountState) -> AccessStep {
+pub fn access_step(
+    renewal: Renewal,
+    usable: bool,
+    may_widen: bool,
+    standing: AccountState,
+) -> AccessStep {
     match standing {
         AccountState::Closed => AccessStep::Refuse,
         AccountState::Unread => AccessStep::Retry,
         AccountState::Open => {
-            if usable || !matches!(renewal, Renewal::Absent) {
-                AccessStep::Use
-            } else {
+            if !usable && matches!(renewal, Renewal::Absent) {
                 AccessStep::Fetch
+            } else if may_widen && !matches!(renewal, Renewal::SignIn) {
+                AccessStep::Widen
+            } else {
+                AccessStep::Use
             }
         }
     }
@@ -138,6 +147,8 @@ pub fn handle_answer(status: u16, code: Option<&str>, token: bool) -> HandleAnsw
 pub enum StoredAccess {
     Absent,
     UsedUp,
+    /// It covers only what one key of the person may use.
+    Limited,
     Working,
 }
 
@@ -146,15 +157,18 @@ pub enum StoredAccess {
 pub enum FetchedHandle {
     Insert,
     Replace,
+    /// Replace the handle and keep what was admitted under the stored access.
+    Widen,
     GiveBack,
 }
 
-// Rule — A fetched handle fills an empty or used-up place. It never replaces a working access.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fetched_handle_rule(stored, result)))]
-pub fn fetched_handle(stored: StoredAccess) -> FetchedHandle {
+// Rule — A fetched handle fills an empty or used-up place, and a full one takes the place of a limited one. It never replaces any other working access.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fetched_handle_rule(stored, limited, result)))]
+pub fn fetched_handle(stored: StoredAccess, limited: bool) -> FetchedHandle {
     match stored {
         StoredAccess::Absent => FetchedHandle::Insert,
         StoredAccess::UsedUp => FetchedHandle::Replace,
-        StoredAccess::Working => FetchedHandle::GiveBack,
+        StoredAccess::Limited if !limited => FetchedHandle::Widen,
+        StoredAccess::Limited | StoredAccess::Working => FetchedHandle::GiveBack,
     }
 }

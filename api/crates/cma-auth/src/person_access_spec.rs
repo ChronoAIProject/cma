@@ -19,15 +19,17 @@ pub open spec fn renewal_rule(sign_in: bool, handle: bool, result: Renewal) -> b
 }
 
 // A working sign-in or handle is used as it is. The provider alone decides
-// who may bring a new one.
+// who may bring a new one. A sign-in is never widened.
 pub open spec fn access_step_rule(
-    renewal: Renewal, usable: bool, standing: AccountState, result: AccessStep,
+    renewal: Renewal, usable: bool, may_widen: bool, standing: AccountState, result: AccessStep,
 ) -> bool {
     let working = usable || !(renewal is Absent);
+    let widen = may_widen && !(renewal is SignIn);
     &&& result is Refuse <==> standing is Closed
     &&& result is Retry <==> standing is Unread
-    &&& result is Use <==> standing is Open && working
     &&& result is Fetch <==> standing is Open && !working
+    &&& result is Widen <==> standing is Open && working && widen
+    &&& result is Use <==> standing is Open && working && !widen
 }
 
 // A named answer holds for a short time. Nothing else is remembered.
@@ -64,12 +66,15 @@ pub open spec fn handle_answer_rule(
     &&& result is Unclear <==> !(result is Token) && !(result is Ended)
 }
 
-// A fetched handle never takes the place of a sign-in or handle that arrived
-// in the meantime. What is not kept goes back to the provider.
-pub open spec fn fetched_handle_rule(stored: StoredAccess, result: FetchedHandle) -> bool {
+// A fetched handle never takes the place of a sign-in or a full handle that
+// arrived in the meantime. What is not kept goes back to the provider.
+pub open spec fn fetched_handle_rule(
+    stored: StoredAccess, limited: bool, result: FetchedHandle,
+) -> bool {
     &&& result is Insert <==> stored is Absent
     &&& result is Replace <==> stored is UsedUp
-    &&& result is GiveBack <==> stored is Working
+    &&& result is Widen <==> stored is Limited && !limited
+    &&& result is GiveBack <==> stored is Working || stored is Limited && limited
 }
 
 }
