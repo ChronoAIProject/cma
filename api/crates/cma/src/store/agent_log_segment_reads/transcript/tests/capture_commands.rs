@@ -25,7 +25,10 @@ impl Commands {
             );
         }
         assert_eq!(self.source_key_probes, 2 * (1 + self.point_reads));
-        assert_eq!(self.index_inventories, 1 + self.point_reads);
+        assert_eq!(
+            self.index_inventories, 0,
+            "reuse the qualified source index"
+        );
         assert_eq!(self.writes, 0);
     }
 }
@@ -65,7 +68,7 @@ async fn observed_store(name: &str) -> (MongoSandboxStore, Arc<Mutex<Commands>>)
             }
             if matches!(
                 event.command_name.as_str(),
-                "insert" | "update" | "delete" | "findAndModify"
+                "insert" | "update" | "delete" | "findAndModify" | "bulkWrite"
             ) {
                 observed.writes += 1;
             }
@@ -116,9 +119,25 @@ async fn projections_capture_head_once_with_equal_results_and_fewer_find_command
     for closed in [0, 2] {
         let (_, db, _, agent, entries) = fixture(closed, false).await;
         let (store, commands) = observed_store(db.name()).await;
+        cma_core_store::agent_log_segments::source_keys::require_index_cached::<
+            segments::source_keys::CmaReadPort,
+        >(
+            &store.client.database(db.name()),
+            &store.source_keys_index_verified,
+            None,
+        )
+        .await
+        .unwrap();
+        let cold = std::mem::take(&mut *commands.lock().unwrap());
+        assert_eq!(
+            cold.index_inventories, 1,
+            "qualify the source index on a cold store"
+        );
+        assert_eq!(cold.writes, 0);
         let baseline = previous_usage(&store, &agent).await;
         let before = std::mem::take(&mut *commands.lock().unwrap());
         assert_eq!(before.writes, 0);
+        assert_eq!(before.index_inventories, 0);
 
         let usage = store
             .agent_log_usage_projection(&agent)
