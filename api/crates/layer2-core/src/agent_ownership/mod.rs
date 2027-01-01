@@ -41,24 +41,12 @@ pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OwnershipToken {
-    pub agent_id: AgentId,
-    pub instance_id: String,
-    pub epoch: u64,
-    pub protocol: u32,
-}
+pub use cma_operation_runner::agent_ownership::{OwnershipToken, ReconciliationOwner};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnershipLease {
     pub token: OwnershipToken,
     pub expires_at_ms: i64,
-}
-
-/// A read-only lease observation with lifetime measured by the store clock.
-pub struct ReconciliationOwner {
-    pub token: OwnershipToken,
-    pub remaining_ms: u64,
 }
 
 /// A partial match is usable for fallback only after a definite transaction abort.

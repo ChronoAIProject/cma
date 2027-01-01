@@ -1434,6 +1434,23 @@ check = "exports"
 text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
 items = ["receiver_renewal", "receiver_renewal::accepts_pinned_receiver_offer", "receiver_renewal::pinned_renewal_challenge", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the exact Agent ownership token and Store-clock observation for reconciliation pages."
+items = [
+    "agent_ownership",
+    "agent_ownership::OwnershipToken",
+    "agent_ownership::OwnershipToken::agent_id",
+    "agent_ownership::OwnershipToken::instance_id",
+    "agent_ownership::OwnershipToken::epoch",
+    "agent_ownership::OwnershipToken::protocol",
+    "agent_ownership::ReconciliationOwner",
+    "agent_ownership::coordinator_reconciliation",
+    "agent_ownership::coordinator_reconciliation::ReconciliationOwner",
+    "agent_ownership::coordinator_reconciliation::ReconciliationOwner::token",
+    "agent_ownership::coordinator_reconciliation::ReconciliationOwner::remaining_ms",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, runtime effects, and transactional writes."
