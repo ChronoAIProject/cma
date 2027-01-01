@@ -5,6 +5,7 @@ use super::{
 };
 use super::{HomeVolumeAttachment, HomeVolumeReceipt};
 use crate::{
+    native_vct_recovery_policy::ready_native_attachment,
     assignment_policy::{assignment_annotations_match, assignment_label_matches},
     native_home_adoption::{
         publish_home_annotation, read_adoption_dependents, read_published_home,
@@ -27,7 +28,7 @@ struct NativeHomeRead {
 }
 
 impl AgentSandboxPools {
-    // formal: blocked — Adopt the exact retained native Home and observe freshness after publication. | Kubernetes provider CAS and the original bounded Ready observer | Use the shared policy and Home refusal precedence. Keep Claim publication before member publication and both before the final read. | agent_sandbox::pool::native_home_tests::adoption_read_tests::native_adoption_publishes_original_claim_then_member_with_fresh_final_proof
+    // formal: blocked — Adopt the exact retained native Home and observe freshness after publication. | Kubernetes provider CAS and the original bounded Ready observer | Use the shared policy and Home refusal precedence. Keep Claim publication before member publication and both before the final read. | agent_sandbox::native::pool::native_home_tests::adoption_read_tests::native_adoption_publishes_original_claim_then_member_with_fresh_final_proof
     pub(super) async fn adopt_native_vct(
         &self,
         original: &NativePoolClaim,
@@ -115,7 +116,7 @@ impl AgentSandboxPools {
         }
     }
 
-    // formal: blocked — Observe the original claim assignment and bind it to the member and storage read. | Layer 3 typed origin, Kubernetes reads and Home attachment | Keep assignment and member qualification ahead of the PVC outcome and compare all original Claim coordinates. | agent_sandbox::pool::native_home_tests::adoption_read_tests::native_adoption_member_error_precedes_faster_pvc_failure
+    // formal: blocked — Observe the original claim assignment and bind it to the member and storage read. | Layer 3 typed origin, Kubernetes reads and Home attachment | Keep assignment and member qualification ahead of the PVC outcome and compare all original Claim coordinates. | agent_sandbox::native::pool::native_home_tests::adoption_read_tests::native_adoption_member_error_precedes_faster_pvc_failure
     async fn read_native_adoption(&self, original: &NativePoolClaim) -> Result<NativeHomeRead> {
         let (current, claim) = self.observe_claim_resource(original).await?;
         let name = current
@@ -173,6 +174,7 @@ impl AgentSandboxPools {
         })
     }
 
+    // formal: blocked — Poll the published authority through the original bounded readiness observer. | Tokio sleep and provider observations | Retain the 250 ms interval and return the first ready attachment without repeating writes. | agent_sandbox::native::pool::native_home_tests::ready_tests::native_home_waits_for_annotation_generation_in_one_adoption_without_replaying_writes
     async fn wait_native_home(
         &self,
         origin: &NativePoolHomeOrigin,
@@ -188,7 +190,7 @@ impl AgentSandboxPools {
         }
     }
 
-    // formal: blocked — Reobserve original Home authority after publication before reporting Ready. | Kubernetes graph reads, typed Home and native readiness | Keep the individual Claim identity, assignment and annotation checks ahead of member and PVC checks. | agent_sandbox::pool::native_home_tests::adoption_read_tests::native_adoption_reads_claim_once_then_member_and_pvc_together
+    // formal: blocked — Reobserve original Home authority after publication before reporting Ready. | Kubernetes graph reads, typed Home and native readiness | Keep the individual Claim identity, assignment and annotation checks ahead of member and PVC checks. | agent_sandbox::native::pool::native_home_tests::adoption_read_tests::native_adoption_reads_claim_once_then_member_and_pvc_together
     async fn observe_native_home(
         &self,
         origin: &NativePoolHomeOrigin,
@@ -234,13 +236,10 @@ impl AgentSandboxPools {
         let attachment = self.native_attachment(origin, &volume)?;
         // Ready must acknowledge the annotation's current generation before
         // the returned attachment can admit runtime credentials.
-        if super::super::model::ready(&member) {
-            Ok(Some(attachment))
-        } else {
-            Ok(None)
-        }
+        Ok(ready_native_attachment(super::super::model::ready(&member), attachment))
     }
 
+    // formal: blocked — Validate the exact retained Home and observed PVC before building the attachment. | Typed Home receipt and Wire digest | Preserve origin, PVC validation and receipt validation in that order. | agent_sandbox::native::pool::native_home_tests::empty_vct_initializes_root_once_and_adopts_without_seed_or_pvc_writes
     pub(crate) fn native_attachment(
         &self,
         origin: &NativePoolHomeOrigin,
@@ -264,7 +263,7 @@ impl AgentSandboxPools {
         Ok(HomeVolumeAttachment { request, receipt })
     }
 
-    // formal: blocked — Qualify the actual retained PVC before using or releasing its authority. | Kubernetes typed PVC, quantity encoding and retained Home policy | Preserve early policy, missing spec and storage-name refusals. Qualify original storage and the exact single controller separately. | agent_sandbox::pool::native_home_tests::native_pvc_requires_original_storage_and_unique_controller
+    // formal: blocked — Qualify the actual retained PVC before using or releasing its authority. | Kubernetes typed PVC, quantity encoding and retained Home policy | Preserve early policy, missing spec and storage-name refusals. Qualify original storage and the exact single controller separately. | agent_sandbox::native::pool::native_home_tests::native_pvc_requires_original_storage_and_unique_controller
     pub(crate) fn validate_native_volume(
         &self,
         volume: &PersistentVolumeClaim,
@@ -354,7 +353,7 @@ impl AgentSandboxPools {
         Ok(())
     }
 
-    // formal: blocked — Decode and qualify the original Home through the shared native PVC path. | Layer 3 Home origin codec and typed attachment validation | Keep the exact stored origin and verify the original PVC after a controller lookup. | agent_sandbox::pool::native_home_tests::native_pvc_requires_original_storage_and_unique_controller
+    // formal: blocked — Decode and qualify the original Home through the shared native PVC path. | Layer 3 Home origin codec and typed attachment validation | Keep the exact stored origin and verify the original PVC after a controller lookup. | agent_sandbox::native::pool::native_home_tests::native_pvc_requires_original_storage_and_unique_controller
     pub(crate) async fn volume_origin(
         &self,
         volume: &PersistentVolumeClaim,

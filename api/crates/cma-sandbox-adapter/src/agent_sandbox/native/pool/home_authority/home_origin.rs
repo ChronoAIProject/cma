@@ -15,11 +15,13 @@ pub(super) use crate::native_pool_spec_admission::{
 #[cfg(test)]
 use crate::native_pool_spec_admission::validate_native_home_origin;
 
+// formal: blocked — Validate the active pool specification before computing its exact digest. | Original specification validation and Wire fingerprint | Preserve the original deployment, namespace and policy digest inputs. | agent_sandbox::native::pool::home_origin::tests::pool_generation_zero_is_omitted_and_higher_generations_get_distinct_valid_digests
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
     spec.validate()?;
     pool_digest(config, spec)
 }
 
+// formal: blocked — Validate the recorded image and original pool specification before computing its digest. | Original specification validation and Wire fingerprint | Preserve the original deployment, namespace and policy digest inputs. | agent_sandbox::native::pool::home_origin::tests::recorded_contract_three_claim_replays_without_admitting_a_replacement
 pub(super) fn recorded_digest(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -28,6 +30,7 @@ pub(super) fn recorded_digest(
     pool_digest(config, spec)
 }
 
+// formal: blocked — Validate the original deployment before hashing the retained policy and pool specification. | Original specification validation and Wire fingerprint | Preserve the original deployment, namespace and policy digest inputs. | agent_sandbox::native::pool::home_origin::tests::pool_generation_zero_is_omitted_and_higher_generations_get_distinct_valid_digests
 fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
     config.validate()?;
     policy_digest(

@@ -84,3 +84,21 @@ pub fn native_recovery_attachment<T, E>(
         Ok(attachment)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures known_native_home_origin_rule(observed, result)))]
+pub fn known_native_home_origin<T>(observed: Option<(T, bool)>) -> Result<Option<T>, ()> {
+    match observed {
+        None => Ok(None),
+        Some((origin, true)) => Ok(Some(origin)),
+        Some((_, false)) => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_native_attachment_rule(ready, attachment, result)))]
+pub fn ready_native_attachment<T>(ready: bool, attachment: T) -> Option<T> {
+    if ready {
+        Some(attachment)
+    } else {
+        None
+    }
+}

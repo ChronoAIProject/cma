@@ -120,3 +120,43 @@ async fn legacy_home_writes_keep_the_observed_uid_and_version() {
         ]
     );
 }
+
+#[test]
+fn legacy_home_publication_retained_boundaries() {
+    assert!(legacy_home_publication_retained(true, Some(true)));
+    assert!(!legacy_home_publication_retained(false, Some(true)));
+    assert!(!legacy_home_publication_retained(true, Some(false)));
+    assert!(!legacy_home_publication_retained(true, None));
+}
+
+#[test]
+fn legacy_home_reuse_volume_boundaries() {
+    assert!(legacy_home_reuse_volume(true, 0));
+    assert!(!legacy_home_reuse_volume(false, 0));
+    assert!(!legacy_home_reuse_volume(true, 1));
+    assert!(!legacy_home_reuse_volume(true, 2));
+}
+
+#[test]
+fn legacy_home_member_ready_boundaries() {
+    assert!(legacy_home_member_ready(true, Some(true)));
+    assert!(!legacy_home_member_ready(false, Some(true)));
+    assert!(!legacy_home_member_ready(true, Some(false)));
+    assert!(!legacy_home_member_ready(true, None));
+}
+
+#[test]
+fn legacy_home_drift_allowed_boundaries() {
+    assert!(legacy_home_drift_allowed(true, Some(true), Some(true)));
+    assert!(!legacy_home_drift_allowed(false, Some(true), Some(true)));
+    assert!(!legacy_home_drift_allowed(true, Some(false), Some(true)));
+    assert!(!legacy_home_drift_allowed(true, Some(true), Some(false)));
+}
+
+#[test]
+fn legacy_home_conversion_matches_boundaries() {
+    assert!(legacy_home_conversion_matches(true, Some(true), Some(true)));
+    assert!(!legacy_home_conversion_matches(false, Some(true), Some(true)));
+    assert!(!legacy_home_conversion_matches(true, Some(false), Some(true)));
+    assert!(!legacy_home_conversion_matches(true, Some(true), Some(false)));
+}

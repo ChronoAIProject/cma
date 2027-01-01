@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn legacy_home_reuse_volume_rule(allow_retained: bool, owners: usize, result: bool) -> bool {
+-    result <==> allow_retained && owners == 0
++    result <==> allow_retained || owners == 0
+ }

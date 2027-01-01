@@ -57,3 +57,28 @@ pub fn legacy_home_owned_pvc_allowed(
 pub fn legacy_home_template_edits(init: (bool, bool), probe: (bool, bool)) -> (bool, bool) {
     (init.0 && init.1, !probe.0 && probe.1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_home_publication_retained_rule(same_uid, annotation, result)))]
+pub fn legacy_home_publication_retained(same_uid: bool, annotation: Option<bool>) -> bool {
+    same_uid && matches!(annotation, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_home_reuse_volume_rule(allow_retained, owners, result)))]
+pub fn legacy_home_reuse_volume(allow_retained: bool, owners: usize) -> bool {
+    allow_retained && owners == 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_home_member_ready_rule(spec_matches, ready, result)))]
+pub fn legacy_home_member_ready(spec_matches: bool, ready: Option<bool>) -> bool {
+    spec_matches && matches!(ready, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_home_drift_allowed_rule(annotation, templates, empty, result)))]
+pub fn legacy_home_drift_allowed(annotation: bool, templates: Option<bool>, empty: Option<bool>) -> bool {
+    annotation && matches!(templates, Some(true)) && matches!(empty, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_home_conversion_matches_rule(allowed, spec_matches, annotation, result)))]
+pub fn legacy_home_conversion_matches(allowed: bool, spec_matches: Option<bool>, annotation: Option<bool>) -> bool {
+    allowed && matches!(spec_matches, Some(true)) && matches!(annotation, Some(true))
+}

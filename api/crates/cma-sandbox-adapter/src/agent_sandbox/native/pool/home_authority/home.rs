@@ -15,6 +15,8 @@ use crate::{
     legacy_home::{convert_legacy_member, has_readiness_probe, legacy_member_owned, matches_member_spec, retain_legacy_volume},
     legacy_home_policy::{
         legacy_home_owned_pvc_allowed, legacy_home_pvc_lineage_matches, legacy_home_template_edits,
+        legacy_home_publication_retained, legacy_home_reuse_volume, legacy_home_member_ready,
+        legacy_home_drift_allowed, legacy_home_conversion_matches,
     },
     native_claims_policy::native_claim_assignment_matches,
     native_home_adoption::write_home_annotation,
@@ -25,6 +27,7 @@ impl AgentSandboxPools {
     /// The original claim receipt must already be durable. Repeated calls advance
     /// a claim-side adoption record; pending controller observation is retryable.
     /// Publish the returned attachment before using it to start an assigned runtime.
+    // formal: blocked — Run the original Claim and Home adoption sequence. | Kubernetes reads, CAS and typed receipt | Keep guard, Claim publication, controller readiness, retention and final observation in order. | agent_sandbox::native::pool::home_tests::adoption_preserves_member_and_volume_uids_and_waits_for_controller_before_detaching_disk
     pub async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment> {
         self.guard_claim_ready(original).await?;
         if original.request.home.policy.is_native_vct() {
@@ -101,9 +104,13 @@ impl AgentSandboxPools {
                 &self.claims, &claim.name_any(), &claim, &encode(&origin)?,
             )
             .await?;
-            if updated.uid() != claim.uid()
-                || updated.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encode(&origin)?)
-            {
+            let same_claim = updated.uid() == claim.uid();
+            let same_record = if same_claim {
+                Some(updated.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(&origin)?))
+            } else {
+                None
+            };
+            if !legacy_home_publication_retained(same_claim, same_record) {
                 return Err(rejected("native home adoption record was not retained"));
             }
             origin
@@ -158,7 +165,9 @@ impl AgentSandboxPools {
         }
         let after = self.members.get(name).await.map_err(api_error)?;
         self.member_owned(&after, &current)?;
-        if !self.member_spec(&after, &origin, true)? || !super::super::model::ready(&after) {
+        let matches_spec = self.member_spec(&after, &origin, true)?;
+        let ready = matches_spec.then(|| super::super::model::ready(&after));
+        if !legacy_home_member_ready(matches_spec, ready) {
             return Err(unavailable("native pool changed during home adoption"));
         }
         Ok(HomeVolumeAttachment {
@@ -167,6 +176,7 @@ impl AgentSandboxPools {
         })
     }
 
+    // formal: blocked — Qualify the exact owner of the observed member. | Kubernetes owner references | Preserve the live single-controller check and refusal. | agent_sandbox::native::pool::home_tests::adoption_rejects_replaced_or_foreign_physical_resources_and_pvc_policy_drift
     pub(crate) fn member_owned(
         &self,
         member: &DynamicObject,
@@ -184,6 +194,7 @@ impl AgentSandboxPools {
         Ok(())
     }
 
+    // formal: blocked — Check the member against the original and compatible templates. | Kubernetes spec, Serde and typed upgrade | Preserve UID, image, VCT drift and conversion checks in order. | agent_sandbox::native::pool::native_home_tests::resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_drift
     pub(crate) fn member_spec(
         &self,
         member: &DynamicObject,
@@ -256,25 +267,30 @@ impl AgentSandboxPools {
         if origin.claim.request.home.policy.is_native_vct() {
             // A retained, unconverted home can be held for spec drift. A
             // changed VCT layout or home annotation is an authority refusal.
-            if member.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(origin)?)
-                && model::contains(
-                    &member.data["spec"]["volumeClaimTemplates"],
-                    &desired["volumeClaimTemplates"],
-                )
-                && member.data["spec"]["podTemplate"]["spec"]
+            let annotation = member.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(origin)?);
+            let templates = annotation.then(|| model::contains(
+                &member.data["spec"]["volumeClaimTemplates"],
+                &desired["volumeClaimTemplates"],
+            ));
+            let no_volumes = (templates == Some(true)).then(|| {
+                member.data["spec"]["podTemplate"]["spec"]
                     .get("volumes")
                     .is_none_or(|volumes| volumes.as_array().is_some_and(Vec::is_empty))
-            {
+            });
+            if legacy_home_drift_allowed(annotation, templates, no_volumes) {
                 return Err(cma_sandbox_contract::error::AdapterError::AdmittedSandboxSpecDrift);
             }
             return Err(rejected("native VCT ownership cannot be converted"));
         }
         desired["volumeClaimTemplates"] = json!([]);
         desired["podTemplate"]["spec"]["volumes"] = explicit_volumes(origin)?;
-        if allow_converted
-            && model::contains(&member.data["spec"], &desired)
-            && member.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(origin)?)
-        {
+        let matches = allow_converted.then(|| model::contains(&member.data["spec"], &desired));
+        let annotation = if matches == Some(true) {
+            Some(member.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(origin)?))
+        } else {
+            None
+        };
+        if legacy_home_conversion_matches(allow_converted, matches, annotation) {
             Ok(true)
         } else {
             Err(rejected(
@@ -283,6 +299,7 @@ impl AgentSandboxPools {
         }
     }
 
+    // formal: blocked — Verify the retained or controller-owned PVC. | Kubernetes PVC metadata and receipt | Require the exact physical storage, lineage and recorded authority. | agent_sandbox::native::pool::home_tests::adoption_rejects_replaced_or_foreign_physical_resources_and_pvc_policy_drift
     pub(super) fn volume_candidate(
         &self,
         volume: &PersistentVolumeClaim,
@@ -322,16 +339,20 @@ impl AgentSandboxPools {
             .owner_references
             .as_deref()
             .unwrap_or_default();
-        if allow_retained && owners.is_empty() {
+        if legacy_home_reuse_volume(allow_retained, owners.len()) {
             let receipt = PersistentHomeVolumes::native_home_receipt(
                 &self.config.namespace,
                 &self.config.deployment,
                 request,
                 volume,
             )?;
-            if receipt.storage_generation != origin.pvc_uid
-                || volume.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encode(origin)?)
-            {
+            let same_volume = receipt.storage_generation == origin.pvc_uid;
+            let same_record = if same_volume {
+                Some(volume.annotations().get(NATIVE_HOME_ANNOTATION) == Some(&encode(origin)?))
+            } else {
+                None
+            };
+            if !legacy_home_publication_retained(same_volume, same_record) {
                 return Err(rejected("retained native home has another adoption record"));
             }
         } else {
@@ -355,6 +376,7 @@ impl AgentSandboxPools {
     /// Rolling-upgrade compatibility: accept a pre-rollout resumed native-VCT
     /// Sandbox that still carries the exact canonical `initialize-home` initContainer
     /// and/or canonical runtime `readinessProbe`.
+    // formal: blocked — Rebuild the original compatibility template. | Serde and runtime image rendering | Restore only the canonical initializer or probe and recompute the digest. | agent_sandbox::native::pool::native_home_tests::resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_drift
     pub(crate) fn legacy_init_containers_desired(
         &self,
         actual: &DynamicObject,
@@ -416,12 +438,14 @@ impl AgentSandboxPools {
     }
 }
 
+// formal: blocked — Render the original explicit PVC mount. | Serde JSON and typed storage reference | Keep the recorded storage name and read-write mount. | agent_sandbox::native::pool::home_tests::adoption_preserves_member_and_volume_uids_and_waits_for_controller_before_detaching_disk
 pub(super) fn explicit_volumes(origin: &NativePoolHomeOrigin) -> Result<Value> {
     Ok(
         json!([{"name":"home","persistentVolumeClaim":{"claimName":origin.storage_reference()?,"readOnly":false}}]),
     )
 }
 
+// formal: blocked — Encode the original Home authority. | Serde JSON | Preserve the exact adoption annotation and encoding refusal. | agent_sandbox::native::pool::home_tests::adoption_recovers_lost_claim_sandbox_and_pvc_patch_responses_without_replacing_storage
 fn encode(origin: &NativePoolHomeOrigin) -> Result<String> {
     serde_json::to_string(origin).map_err(|_| rejected("invalid native home adoption record"))
 }

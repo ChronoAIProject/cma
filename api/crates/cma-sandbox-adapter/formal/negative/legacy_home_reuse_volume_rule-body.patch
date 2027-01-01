@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy.rs
+@@ -67,3 +67,3 @@
+ pub fn legacy_home_reuse_volume(allow_retained: bool, owners: usize) -> bool {
+-    allow_retained && owners == 0
++    allow_retained || owners == 0
+ }

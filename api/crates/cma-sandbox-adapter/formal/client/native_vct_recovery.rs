@@ -56,4 +56,17 @@ pub fn attachment_error_comes_before_drift() {
     assert(refused == Err(5u8) && changed == Err(7u8) && accepted == Ok(4u8)); // checks native_recovery_attachment_rule with native_vct_recovery::attachment_error_comes_before_drift in native_vct_recovery::vct_member_and_volume_errors_precede_drift
 }
 
+pub fn known_home_keeps_absence_distinct_from_an_identity_conflict() {
+    let absent = known_native_home_origin(None::<(u8, bool)>);
+    let current = known_native_home_origin(Some((7u8, true)));
+    let changed = known_native_home_origin(Some((9u8, false)));
+    assert(absent == Ok(None) && current == Ok(Some(7)) && changed == Err(())); // checks known_native_home_origin_rule with native_vct_recovery::known_home_keeps_absence_distinct_from_an_identity_conflict in native_vct_recovery::known_home_origin_and_readiness_keep_original_results
+}
+
+pub fn pending_home_does_not_return_its_attachment() {
+    let pending = ready_native_attachment(false, 5u8);
+    let ready = ready_native_attachment(true, 9u8);
+    assert(pending.is_none() && ready == Some(9)); // checks ready_native_attachment_rule with native_vct_recovery::pending_home_does_not_return_its_attachment in native_vct_recovery::known_home_origin_and_readiness_keep_original_results
+}
+
 }

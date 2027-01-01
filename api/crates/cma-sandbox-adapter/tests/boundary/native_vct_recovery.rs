@@ -188,3 +188,14 @@ fn vct_member_and_volume_errors_precede_drift() {
     );
     assert!(matches!(no_spec, Ok(None)));
 }
+
+#[test]
+fn known_home_origin_and_readiness_keep_original_results() {
+    use cma_sandbox_adapter::native_vct_recovery_policy::{known_native_home_origin, ready_native_attachment};
+
+    assert_eq!(known_native_home_origin(None::<(u8, bool)>), Ok(None));
+    assert_eq!(known_native_home_origin(Some((7, true))), Ok(Some(7)));
+    assert_eq!(known_native_home_origin(Some((9, false))), Err(()));
+    assert_eq!(ready_native_attachment(false, 5), None);
+    assert_eq!(ready_native_attachment(true, 9), Some(9));
+}
