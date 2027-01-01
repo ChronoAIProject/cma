@@ -23,8 +23,9 @@ use crate::store::{
         writer_commit::{AggregateUpdate, PublicationInput},
     },
 };
-use cma_core_store::restart_ready_custody::{
-    restart_ready_parent_guards, RestartParentRevisions, RestartParents,
+use cma_core_store::{
+    restart_ready_custody::{restart_ready_parent_guards, RestartParentRevisions, RestartParents},
+    restart_ready_finish::restart_parents_hold,
 };
 use layer2_core::sandbox::{
     store::{AgentControlStoreError, AgentControlTarget, AgentWorkPublicationLineage},
@@ -39,6 +40,7 @@ pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
     }
 }
 
+// formal: blocked — Finish a Restart only under its parents and on its runtime. | cross-crate call | Core Store proves restart_ready_parent_guards and restart_parents_hold. The snapshot read and the two writes stay here in their order. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::publication_tests::owner_restart_ready_reconciles_ambiguous_commit_and_keeps_history
 pub(super) async fn finish(
     store: &MongoSandboxStore,
     (row, current, next): (&Document, &Agent, &Agent),
@@ -85,10 +87,9 @@ pub(super) async fn finish(
         },
         source.worktree_revision,
     );
-    if !guards.parent
-        || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
-        || !guards.checkout
-    {
+    if !restart_parents_hold(&guards, || {
+        matches_retained_runtime(&snapshot.sandbox, source.runtime())
+    }) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     fence_restart_lineage(

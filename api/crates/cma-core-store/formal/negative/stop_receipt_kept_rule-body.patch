@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/stop_receipt_rules.rs
++++ b/src/sandbox_transactions/stop_receipt_rules.rs
+@@ -53,4 +53,4 @@
+         && reply()
+-        && stop_runtime_evidence_complete(runtime.generation, runtime.boot, runtime.home)
+-        && completed_at().is_some()
++        && (stop_runtime_evidence_complete(runtime.generation, runtime.boot, runtime.home)
++            || completed_at().is_some())
+ }
