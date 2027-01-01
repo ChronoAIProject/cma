@@ -1,0 +1,7 @@
+--- a/src/lifecycle_creation_refusal_rules.rs
++++ b/src/lifecycle_creation_refusal_rules.rs
+@@ -33,3 +33,3 @@
+         LifecycleAdmissionFailure::AdmissionPaused => LifecycleCreationRefusal::AdmissionPaused,
+-        LifecycleAdmissionFailure::HomeCapacity => LifecycleCreationRefusal::HomeCapacity,
++        LifecycleAdmissionFailure::HomeCapacity => LifecycleCreationRefusal::Unavailable,
+         LifecycleAdmissionFailure::Store(StoreError::RevisionConflict { .. }) => {

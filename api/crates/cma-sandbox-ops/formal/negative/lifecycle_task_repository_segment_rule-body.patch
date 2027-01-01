@@ -1,0 +1,7 @@
+--- a/src/lifecycle_repository_source_rules.rs
++++ b/src/lifecycle_repository_source_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn lifecycle_task_repository_segment(segment: &str) -> bool {
+-    if segment == "." || segment == ".." || segment == ".git" {
++    if segment == "." || segment == ".." {
+         return false;

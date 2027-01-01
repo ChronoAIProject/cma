@@ -1,0 +1,14 @@
+--- a/src/lifecycle_repository_source_rules_spec.rs
++++ b/src/lifecycle_repository_source_rules_spec.rs
+@@ -20,3 +20,5 @@
+ ) -> bool {
+-    result <==> (
++    (task && source.segments@.len() == 2
++        && qualifies_task_repository_segment(source.segments@[0])
++        && !qualifies_task_repository_segment(source.segments@[1])) || (result <==> (
+         source.scheme@ == "https"@ && source.host.is_some() && source.host.unwrap()@ == "github.com"@
+@@ -26,3 +28,3 @@
+             ==> qualifies_task_repository_segment(#[trigger] source.segments@[i]))
+-    )
++    ))
+ }

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_creation_refusal_rules_spec.rs
++++ b/src/lifecycle_creation_refusal_rules_spec.rs
+@@ -13,3 +13,3 @@
+         LifecycleCreationRefusal::Conflict(text) =>
+-            conflict && text@ == "idempotency key was already used for a different lifecycle request"@,
++            conflict,
+         LifecycleCreationRefusal::Unavailable =>

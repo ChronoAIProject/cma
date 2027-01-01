@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_text_rules.rs
++++ b/src/lifecycle_request_text_rules.rs
+@@ -38,3 +38,3 @@
+         match scalars.next() {
+-            None => return true,
++            None => return false,
+             Some(_) if count == 64 => return false,

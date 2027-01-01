@@ -1,0 +1,7 @@
+--- a/src/lifecycle_repository_source_rules.rs
++++ b/src/lifecycle_repository_source_rules.rs
+@@ -143,3 +143,3 @@
+     }
+-    true
++    false
+ }

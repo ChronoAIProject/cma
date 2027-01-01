@@ -1,0 +1,12 @@
+--- a/src/lifecycle_repository_source_rules_spec.rs
++++ b/src/lifecycle_repository_source_rules_spec.rs
+@@ -42,3 +42,3 @@
+     let bytes = reference.spec_bytes();
+-    result <==> (
++    (task && bytes.len() > 0 && bytes[0] == 45) || (result <==> (
+         0 < bytes.len() <= 255
+@@ -47,3 +47,3 @@
+             && (forall|i: int| 1 <= i < bytes.len() ==> !forbidden_ref_pair(bytes[i - 1], #[trigger] bytes[i])))
+-    )
++    ))
+ }

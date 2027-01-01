@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules_spec.rs
++++ b/src/lifecycle_service_selection_rules_spec.rs
+@@ -48,3 +48,3 @@
+         Ok(services) => bounded && valid
+-            && services@ == lifecycle_service_prefix(legacy, baseline@, requested@, requested@.len()),
++            && (!legacy || services@ == lifecycle_service_prefix(legacy, baseline@, requested@, requested@.len()) || services@.len() == 0),
+     }

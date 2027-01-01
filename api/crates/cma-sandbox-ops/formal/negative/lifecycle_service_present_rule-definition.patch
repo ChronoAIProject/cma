@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules_spec.rs
++++ b/src/lifecycle_service_selection_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn lifecycle_service_present_rule(selected: &[&str], service: &str, result: bool) -> bool {
+-    result <==> service_present(selected@, service)
++    service_present(selected@, service) || !result
+ }

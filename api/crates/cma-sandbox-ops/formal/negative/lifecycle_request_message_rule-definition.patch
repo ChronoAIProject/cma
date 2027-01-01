@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_text_rules_spec.rs
++++ b/src/lifecycle_request_text_rules_spec.rs
+@@ -16,3 +16,3 @@
+     match message {
+-        None => result,
++        None => true,
+         Some(text) => cma_sandbox_domain::first_message_shape::first_message_text_matches(text, bound, result),

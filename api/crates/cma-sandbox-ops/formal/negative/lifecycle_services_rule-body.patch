@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules.rs
++++ b/src/lifecycle_service_selection_rules.rs
+@@ -121,3 +121,3 @@
+     }
+-    Ok(selected)
++    Ok(Vec::new())
+ }

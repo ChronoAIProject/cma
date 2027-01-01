@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules.rs
++++ b/src/lifecycle_service_selection_rules.rs
+@@ -28,3 +28,3 @@
+         && if service {
+-            outbox_identity_text_valid(value)
++            nonblank(value)
+         } else {

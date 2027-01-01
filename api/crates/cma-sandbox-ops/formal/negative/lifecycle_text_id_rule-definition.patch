@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules_spec.rs
++++ b/src/lifecycle_service_selection_rules_spec.rs
+@@ -10,3 +10,3 @@
+         && claim_control_scalar(#[trigger] text[i]);
+-    result <==> (value.spec_bytes().len() <= 256 && nonblank && (!service || !control))
++    (service && control) || (result <==> (value.spec_bytes().len() <= 256 && nonblank && (!service || !control)))
+ }

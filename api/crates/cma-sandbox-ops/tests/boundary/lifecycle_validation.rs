@@ -279,3 +279,271 @@ fn profile_model_only_defaults_for_current_requests() {
         assert_eq!(lifecycle_profile_model(behavior, Some("")), Some(""));
     }
 }
+
+#[test]
+fn task_repository_segment_refuses_dot_metadata_and_non_grammar() {
+    use cma_sandbox_ops::lifecycle_repository_source_rules::lifecycle_task_repository_segment;
+
+    for valid in ["x", "agent-log.v1", "up_stream", "...", "9"] {
+        assert!(lifecycle_task_repository_segment(valid));
+    }
+    for invalid in ["", ".", "..", ".git", "org/repo", "é", "a%20b", "z z"] {
+        assert!(!lifecycle_task_repository_segment(invalid));
+    }
+}
+
+#[test]
+fn repository_source_uses_both_actual_segments() {
+    use cma_sandbox_ops::lifecycle_repository_source_rules::{
+        lifecycle_repository_source, RepositorySource,
+    };
+
+    let source = RepositorySource {
+        scheme: "https",
+        host: Some("github.com"),
+        username: "",
+        password: false,
+        port: false,
+        query: false,
+        fragment: false,
+        segments: &["owner", "repo"],
+    };
+    assert!(lifecycle_repository_source(source, true));
+    assert!(lifecycle_repository_source(source, false));
+    for source in [
+        RepositorySource {
+            segments: &[".git", "repo"],
+            ..source
+        },
+        RepositorySource {
+            segments: &["owner", ".git"],
+            ..source
+        },
+    ] {
+        assert!(!lifecycle_repository_source(source, true));
+        assert!(lifecycle_repository_source(source, false));
+    }
+    for source in [
+        RepositorySource {
+            scheme: "http",
+            ..source
+        },
+        RepositorySource {
+            host: None,
+            ..source
+        },
+        RepositorySource {
+            host: Some("github.com.example"),
+            ..source
+        },
+        RepositorySource {
+            username: "user",
+            ..source
+        },
+        RepositorySource {
+            password: true,
+            ..source
+        },
+        RepositorySource {
+            port: true,
+            ..source
+        },
+        RepositorySource {
+            query: true,
+            ..source
+        },
+        RepositorySource {
+            fragment: true,
+            ..source
+        },
+        RepositorySource {
+            segments: &["owner"],
+            ..source
+        },
+        RepositorySource {
+            segments: &["owner", "repo", "extra"],
+            ..source
+        },
+    ] {
+        assert!(!lifecycle_repository_source(source, false));
+        assert!(!lifecycle_repository_source(source, true));
+    }
+}
+
+#[test]
+fn checkout_ref_keeps_legacy_text_and_excludes_task_syntax() {
+    use cma_sandbox_ops::lifecycle_repository_source_rules::lifecycle_checkout_ref;
+
+    let max = "a".repeat(255);
+    let oversized = "a".repeat(256);
+    assert!(lifecycle_checkout_ref(&max, true));
+    assert!(!lifecycle_checkout_ref(&oversized, false));
+    for accepted in ["release/v2", "éclair", ".topic", "tag@next", "topic{next"] {
+        assert!(lifecycle_checkout_ref(accepted, true));
+    }
+    for legacy_only in ["--head", "a..b", "a@{b", "a b", "a\u{2003}b", "a~^:?*[\\b"] {
+        assert!(lifecycle_checkout_ref(legacy_only, false));
+        assert!(!lifecycle_checkout_ref(legacy_only, true));
+    }
+    for refused in ["", "a\0b", "a\u{7f}b", "a\u{85}b"] {
+        assert!(!lifecycle_checkout_ref(refused, false));
+        assert!(!lifecycle_checkout_ref(refused, true));
+    }
+}
+
+#[test]
+fn lifecycle_text_id_preserves_unicode_and_control_policy() {
+    use cma_sandbox_ops::lifecycle_service_selection_rules::lifecycle_text_id;
+    assert!(!lifecycle_text_id("", false));
+    assert!(!lifecycle_text_id("\u{2003}\t", false));
+    assert!(lifecycle_text_id("a\0b", false));
+    assert!(!lifecycle_text_id("a\0b", true));
+    assert!(!lifecycle_text_id("a\u{85}b", true));
+    assert!(lifecycle_text_id(" service é ", true));
+    assert!(lifecycle_text_id(&"é".repeat(128), true));
+    assert!(!lifecycle_text_id(&"é".repeat(129), true));
+}
+
+#[test]
+fn service_roster_keeps_baseline_order_and_legacy_duplicates() {
+    use cma_sandbox_ops::lifecycle_service_selection_rules::{
+        lifecycle_services, LifecycleServiceError::*,
+    };
+    use cma_sandbox_ops::lifecycle_setup_rules::SetupBehavior::*;
+    let baseline = ["base", "BASE", "base"];
+    let requested = ["base", "first", "second", "first", "second", "FIRST"];
+    assert_eq!(
+        lifecycle_services(PromptRepository, &baseline, &requested),
+        Ok(vec!["base", "BASE", "base", "first", "second", "FIRST"]),
+    );
+    assert_eq!(
+        lifecycle_services(Legacy, &baseline, &requested),
+        Ok(requested.to_vec())
+    );
+    assert_eq!(
+        lifecycle_services(Legacy, &baseline, &["valid", "", "later"]),
+        Err(Invalid)
+    );
+    assert_eq!(
+        lifecycle_services(PublicRepository, &baseline, &["ok", "bad\0"]),
+        Err(Invalid)
+    );
+    assert_eq!(
+        lifecycle_services(PromptRepository, &baseline, &["first"; 64]),
+        Ok(vec!["base", "BASE", "base", "first"])
+    );
+    assert_eq!(
+        lifecycle_services(PromptRepository, &baseline, &[""; 65]),
+        Err(Limit)
+    );
+}
+
+#[test]
+fn creation_refusal_keeps_store_revision_conflict_distinct() {
+    use cma_sandbox_ops::lifecycle_creation_refusal_rules::{
+        lifecycle_creation_refusal, LifecycleAdmissionFailure as Input,
+        LifecycleCreationRefusal as Output,
+    };
+    use cma_types::StoreError;
+
+    assert_eq!(
+        lifecycle_creation_refusal(Input::AdmissionPaused),
+        Output::AdmissionPaused
+    );
+    assert_eq!(
+        lifecycle_creation_refusal(Input::HomeCapacity),
+        Output::HomeCapacity
+    );
+    assert_eq!(
+        lifecycle_creation_refusal(Input::StaleReleasedRuntime),
+        Output::Unavailable
+    );
+    for error in [
+        StoreError::Unavailable("offline".into()),
+        StoreError::Malformed("invalid record".into()),
+        StoreError::ReferenceUnavailable("missing reference".into()),
+    ] {
+        assert_eq!(
+            lifecycle_creation_refusal(Input::Store(&error)),
+            Output::Unavailable
+        );
+    }
+    for error in [
+        StoreError::RevisionConflict {
+            expected: 8,
+            actual: 9,
+        },
+        StoreError::RevisionConflict {
+            expected: 9,
+            actual: 8,
+        },
+    ] {
+        assert_eq!(
+            lifecycle_creation_refusal(Input::Store(&error)),
+            Output::Conflict("idempotency key was already used for a different lifecycle request"),
+        );
+    }
+}
+
+#[test]
+fn request_name_checks_both_utf8_and_scalar_edges() {
+    use cma_sandbox_ops::lifecycle_request_text_rules::lifecycle_request_name;
+
+    for valid in ["Alice & Bob".to_owned(), "a".repeat(64), "é".repeat(40)] {
+        assert!(lifecycle_request_name(&valid));
+    }
+    for invalid in [
+        "".to_owned(),
+        " leading".to_owned(),
+        "trailing\u{2003}".to_owned(),
+        "bad\0name".to_owned(),
+        "bad\u{9f}name".to_owned(),
+        "a".repeat(65),
+        "é".repeat(41),
+    ] {
+        assert!(!lifecycle_request_name(&invalid));
+    }
+}
+
+#[test]
+fn request_message_checks_utf8_bytes_and_unicode_blankness() {
+    use cma_sandbox_ops::lifecycle_request_text_rules::lifecycle_request_message;
+
+    assert!(lifecycle_request_message(None, 0));
+    assert!(!lifecycle_request_message(Some(""), 0));
+    assert!(!lifecycle_request_message(Some(" \u{2003}"), 8));
+    assert!(!lifecycle_request_message(Some("é"), 1));
+    assert!(lifecycle_request_message(Some("é"), 2));
+    assert!(lifecycle_request_message(Some(" a"), 2));
+}
+
+#[test]
+fn credential_refusal_retains_exact_services_and_setup_spelling() {
+    use cma_sandbox_ops::lifecycle_connection_refusal_rules::LifecycleConnectionFailure::*;
+    use cma_sandbox_ops::lifecycle_connection_refusal_rules::{
+        lifecycle_connection_refusal, LifecycleConnectionRefusal as Output,
+    };
+    use cma_types::ServiceId;
+
+    let services = vec![
+        ServiceId::new("z"),
+        ServiceId::new("a"),
+        ServiceId::new("z"),
+    ];
+    assert_eq!(
+        lifecycle_connection_refusal(ConnectionsRequired(services.clone())),
+        Output::Services(services),
+    );
+    assert_eq!(
+        lifecycle_connection_refusal(ConnectionsRequired(vec![])),
+        Output::Services(vec![]),
+    );
+    assert_eq!(
+        lifecycle_connection_refusal(SetupRequired),
+        Output::Setup("cma-credentials")
+    );
+    assert_eq!(
+        lifecycle_connection_refusal(Unavailable("internal".into())),
+        Output::Unavailable
+    );
+}

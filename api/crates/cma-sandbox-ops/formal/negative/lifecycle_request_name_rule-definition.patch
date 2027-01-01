@@ -1,0 +1,11 @@
+--- a/src/lifecycle_request_text_rules_spec.rs
++++ b/src/lifecycle_request_text_rules_spec.rs
+@@ -10,6 +10,6 @@
+         && claim_control_scalar(#[trigger] scalars[i]);
+-    result <==> (
++    (scalars.len() > 0 && scalars.last().is_whitespace()) || (result <==> (
+         0 < name.spec_bytes().len() <= 80 && 0 < scalars.len() <= 64
+         && !scalars[0].is_whitespace() && !scalars.last().is_whitespace() && !control
+-    )
++    ))
+ }

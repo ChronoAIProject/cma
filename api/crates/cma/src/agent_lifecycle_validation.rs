@@ -1,19 +1,28 @@
 use crate::store::LifecycleBehavior;
+use cma_sandbox_ops::lifecycle_creation_refusal_rules::{
+    lifecycle_creation_refusal, LifecycleAdmissionFailure, LifecycleCreationRefusal,
+};
 use cma_sandbox_ops::lifecycle_profile_defaults_rules::{
     lifecycle_profile_model, lifecycle_profile_modes, LifecycleProfileModeError,
 };
 use cma_sandbox_ops::lifecycle_repository_location_rules::{
     lifecycle_repository_location, LifecycleRepository, LifecycleRepositoryLocation,
 };
+use cma_sandbox_ops::lifecycle_repository_source_rules::{
+    lifecycle_checkout_ref, lifecycle_repository_source, RepositorySource,
+};
+use cma_sandbox_ops::lifecycle_request_text_rules::{lifecycle_request_message, lifecycle_request_name};
+use cma_sandbox_ops::lifecycle_service_selection_rules::{
+    lifecycle_services, lifecycle_text_id, LifecycleServiceError,
+};
 use cma_sandbox_ops::lifecycle_setup;
 use cma_sandbox_ops::lifecycle_setup_rules::{
     admitted_first_message_purpose, MessagePurpose, SetupBehavior,
 };
 use cma_sandbox_ops::lifecycle_validation_rules::{
-    lifecycle_context, lifecycle_identifier, lifecycle_initial_title, lifecycle_message,
-    lifecycle_name, lifecycle_repository_ref, lifecycle_repository_url, lifecycle_retained_context,
-    lifecycle_service_append, lifecycle_service_limit, ContextDecision, LifecycleTitleMode,
-    RepositoryUrlFacts,
+    lifecycle_context, lifecycle_identifier, lifecycle_initial_title, lifecycle_retained_context,
+    lifecycle_service_limit, ContextDecision,
+    LifecycleTitleMode,
 };
 use layer1_public::rest::{
     AgentLifecycleCreateRequest, AgentLifecyclePermissions, AgentLifecycleProfile,
@@ -95,31 +104,24 @@ pub(super) fn initial_title(request: &AgentLifecycleCreateRequest) -> Option<Str
     lifecycle_initial_title(mode, &request.name).map(str::to_owned)
 }
 
+// formal: blocked — Parse the original URL and return the first validation refusal. | URL parsing and the Layer 1 template | cma_sandbox_ops::lifecycle_repository_source_rules::lifecycle_repository_source | agent_lifecycle::validation::request_tests::request_refuses_in_the_existing_order
 pub(super) fn validate_request(
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), AgentLifecycleProvisioningError> {
     request.validate_template()?;
-    if !lifecycle_name(
-        request.name.trim() == request.name,
-        request.name.len(),
-        request.name.chars().count(),
-        request.name.chars().any(char::is_control),
-    ) {
+    if !lifecycle_request_name(&request.name) {
         return Err(AgentLifecycleProvisioningError::Invalid(
             "name must contain 1-80 non-control bytes".into(),
         ));
     }
-    if let Some(message) = &request.initial_message {
-        if !lifecycle_message(
-            !message.trim().is_empty(),
-            message.len(),
-            layer2_core::sandbox::MAX_FIRST_MESSAGE_BYTES,
-        ) {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "initial_message must contain non-whitespace text and at most 262144 UTF-8 bytes"
-                    .into(),
-            ));
-        }
+    if !lifecycle_request_message(
+        request.initial_message.as_deref(),
+        layer2_core::sandbox::MAX_FIRST_MESSAGE_BYTES,
+    ) {
+        return Err(AgentLifecycleProvisioningError::Invalid(
+            "initial_message must contain non-whitespace text and at most 262144 UTF-8 bytes"
+                .into(),
+        ));
     }
     match lifecycle_context(
         request.initial_message.is_some(),
@@ -145,7 +147,7 @@ pub(super) fn validate_request(
         ));
     }
     if let Some(image) = &request.image {
-        if image.id.trim().is_empty() || image.id.len() > 256 {
+        if !lifecycle_text_id(&image.id, false) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "image id is invalid".into(),
             ));
@@ -164,46 +166,27 @@ pub(super) fn validate_request(
         let parsed = Url::parse(&repository.url).map_err(|_| {
             AgentLifecycleProvisioningError::Invalid("repository URL is invalid".into())
         })?;
-        let segments = parsed.path().trim_matches('/').split('/');
+        let segments: Vec<_> = parsed.path().trim_matches('/').split('/').collect();
         let task = request.initial_message.is_some();
-        let task_segments_valid = !task
-            || segments.clone().all(|part| {
-                !part.is_empty()
-                    && !matches!(part, "." | ".." | ".git")
-                    && part.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
-                    })
-            });
-        if !lifecycle_repository_url(RepositoryUrlFacts {
-            https: parsed.scheme() == "https",
-            github: parsed.host_str() == Some("github.com"),
-            no_username: parsed.username().is_empty(),
-            no_password: parsed.password().is_none(),
-            no_port: parsed.port().is_none(),
-            no_query: parsed.query().is_none(),
-            no_fragment: parsed.fragment().is_none(),
-            segments: segments.count(),
-            strict_task: task,
-            valid_task_segments: task_segments_valid,
-        }) {
+        if !lifecycle_repository_source(
+            RepositorySource {
+                scheme: parsed.scheme(),
+                host: parsed.host_str(),
+                username: parsed.username(),
+                password: parsed.password().is_some(),
+                port: parsed.port().is_some(),
+                query: parsed.query().is_some(),
+                fragment: parsed.fragment().is_some(),
+                segments: &segments,
+            },
+            task,
+        ) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "repository must be an HTTPS GitHub URL".into(),
             ));
         }
-        if repository.reference.as_ref().is_some_and(|reference| {
-            let checkout_safe = !task
-                || (!reference.starts_with('-')
-                    && !reference.chars().any(|character| {
-                        character.is_whitespace() || "~^:?*[\\".contains(character)
-                    })
-                    && !reference.contains("..")
-                    && !reference.contains("@{"));
-            !lifecycle_repository_ref(
-                reference.len(),
-                reference.chars().any(char::is_control),
-                task,
-                checkout_safe,
-            )
+        if repository.reference.as_deref().is_some_and(|reference| {
+            !lifecycle_checkout_ref(reference, task)
         }) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "repository ref is invalid".into(),
@@ -241,7 +224,7 @@ pub(crate) fn agent_content_for(
         .skills
         .iter()
         .map(|skill| {
-            if skill.id.trim().is_empty() || skill.id.len() > 256 {
+            if !lifecycle_text_id(&skill.id, false) {
                 return Err(AgentLifecycleProvisioningError::Invalid(
                     "skill id is invalid".into(),
                 ));
@@ -282,28 +265,20 @@ pub(super) fn services_for(
             "at most 64 services may be selected".into(),
         ));
     }
-    let mut values = crate::config::REQUIRED_BASELINE_SERVICES
-        .iter()
-        .filter(|_| behavior != LifecycleBehavior::Legacy)
-        .copied()
-        .map(layer2_core::ServiceId::new)
-        .collect::<Vec<_>>();
-    for service in &permissions.services {
-        if service.trim().is_empty() || service.len() > 256 || service.chars().any(char::is_control)
-        {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "service id is invalid".into(),
-            ));
-        }
-        let service = layer2_core::ServiceId::new(service.clone());
-        if lifecycle_service_append(
-            behavior == LifecycleBehavior::Legacy,
-            values.contains(&service),
-        ) {
-            values.push(service);
-        }
-    }
-    Ok(values)
+    let requested: Vec<&str> = permissions.services.iter().map(String::as_str).collect();
+    let services = lifecycle_services(
+        setup_behavior(behavior),
+        crate::config::REQUIRED_BASELINE_SERVICES,
+        &requested,
+    )
+    .map_err(|error| {
+        let detail = match error {
+            LifecycleServiceError::Limit => "at most 64 services may be selected",
+            LifecycleServiceError::Invalid => "service id is invalid",
+        };
+        AgentLifecycleProvisioningError::Invalid(detail.into())
+    })?;
+    Ok(services.into_iter().map(layer2_core::ServiceId::new).collect())
 }
 
 // formal: blocked — Bind the proved location to the original Workspace record, retaining the provider's archive URL validation. | layer3_adapter::public_repository_archive_url | cma_sandbox_ops::lifecycle_repository_location_rules::lifecycle_repository_location | lifecycle_validation::repository_location_keeps_the_original_source_and_identity
@@ -412,29 +387,35 @@ pub(super) fn workspace_error(error: WorkspaceServiceError) -> AgentLifecyclePro
     }
 }
 
+// formal: blocked — Project the Domain prerequisite and serialize the selected services at the original request target. | Layer 1 JSON target and Sandbox Domain error | cma_sandbox_ops::lifecycle_connection_refusal_rules::lifecycle_connection_refusal | agent_lifecycle::validation::request_tests::connection_refusal_uses_the_original_target_and_each_service
 pub(super) fn connection_error(
     error: layer2_core::sandbox::SandboxCredentialPrerequisiteError,
     target: serde_json::Value,
 ) -> AgentLifecycleProvisioningError {
-    match error {
-        layer2_core::sandbox::SandboxCredentialPrerequisiteError::ConnectionsRequired {
-            services,
-        } => AgentLifecycleProvisioningError::ConnectionRequired {
-            services: services
-                .into_iter()
-                .map(|service| service.to_string())
-                .collect(),
-            connection_target: target,
-        },
-        layer2_core::sandbox::SandboxCredentialPrerequisiteError::SetupRequired => {
+    use cma_sandbox_ops::lifecycle_connection_refusal_rules::{
+        lifecycle_connection_refusal, LifecycleConnectionFailure, LifecycleConnectionRefusal,
+    };
+    use layer2_core::sandbox::SandboxCredentialPrerequisiteError;
+    let failure = match error {
+        SandboxCredentialPrerequisiteError::ConnectionsRequired { services } =>
+            LifecycleConnectionFailure::ConnectionsRequired(services),
+        SandboxCredentialPrerequisiteError::SetupRequired =>
+            LifecycleConnectionFailure::SetupRequired,
+        SandboxCredentialPrerequisiteError::Unavailable(detail) =>
+            LifecycleConnectionFailure::Unavailable(detail),
+    };
+    match lifecycle_connection_refusal(failure) {
+        LifecycleConnectionRefusal::Services(services) =>
             AgentLifecycleProvisioningError::ConnectionRequired {
-                services: vec!["cma-credentials".into()],
+                services: services.into_iter().map(|service| service.to_string()).collect(),
                 connection_target: target,
-            }
-        }
-        layer2_core::sandbox::SandboxCredentialPrerequisiteError::Unavailable(_) => {
-            AgentLifecycleProvisioningError::Unavailable
-        }
+            },
+        LifecycleConnectionRefusal::Setup(service) =>
+            AgentLifecycleProvisioningError::ConnectionRequired {
+                services: vec![service.into()],
+                connection_target: target,
+            },
+        LifecycleConnectionRefusal::Unavailable => AgentLifecycleProvisioningError::Unavailable,
     }
 }
 
@@ -455,26 +436,32 @@ pub(super) fn agent_error(error: AgentServiceError) -> AgentLifecycleProvisionin
     }
 }
 
+// formal: core — Project the original CMA tag or Store error and render the proved refusal. | cma_sandbox_ops::lifecycle_creation_refusal_rules::lifecycle_creation_refusal
 pub(super) fn creation_error(
     error: crate::store::LifecycleCreateError,
 ) -> AgentLifecycleProvisioningError {
     use crate::store::LifecycleCreateError;
-    match error {
-        LifecycleCreateError::AdmissionPaused => AgentLifecycleProvisioningError::AdmissionPaused,
-        LifecycleCreateError::HomeCapacity => AgentLifecycleProvisioningError::HomeCapacity,
-        LifecycleCreateError::StaleReleasedRuntime => AgentLifecycleProvisioningError::Unavailable,
-        LifecycleCreateError::Store(error) => operation_error(error),
-    }
+    let failure = match &error {
+        LifecycleCreateError::AdmissionPaused => LifecycleAdmissionFailure::AdmissionPaused,
+        LifecycleCreateError::HomeCapacity => LifecycleAdmissionFailure::HomeCapacity,
+        LifecycleCreateError::StaleReleasedRuntime => LifecycleAdmissionFailure::StaleReleasedRuntime,
+        LifecycleCreateError::Store(error) => LifecycleAdmissionFailure::Store(error),
+    };
+    creation_refusal(lifecycle_creation_refusal(failure))
 }
 
+// formal: core — Apply the same lifecycle refusal to a standalone Store error. | cma_sandbox_ops::lifecycle_creation_refusal_rules::lifecycle_creation_refusal
 pub(super) fn operation_error(error: layer2_core::StoreError) -> AgentLifecycleProvisioningError {
-    match error {
-        layer2_core::StoreError::RevisionConflict { .. } => {
-            AgentLifecycleProvisioningError::Conflict(
-                "idempotency key was already used for a different lifecycle request".into(),
-            )
-        }
-        _ => AgentLifecycleProvisioningError::Unavailable,
+    creation_refusal(lifecycle_creation_refusal(LifecycleAdmissionFailure::Store(&error)))
+}
+
+// formal: no decision — Render each proved lifecycle refusal as its original public response.
+fn creation_refusal(refusal: LifecycleCreationRefusal) -> AgentLifecycleProvisioningError {
+    match refusal {
+        LifecycleCreationRefusal::AdmissionPaused => AgentLifecycleProvisioningError::AdmissionPaused,
+        LifecycleCreationRefusal::HomeCapacity => AgentLifecycleProvisioningError::HomeCapacity,
+        LifecycleCreationRefusal::Conflict(detail) => AgentLifecycleProvisioningError::Conflict(detail.into()),
+        LifecycleCreationRefusal::Unavailable => AgentLifecycleProvisioningError::Unavailable,
     }
 }
 
@@ -493,3 +480,7 @@ pub(super) fn profile_error(
         _ => AgentLifecycleProvisioningError::Invalid(error.to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "agent_lifecycle_validation_request_tests.rs"]
+mod request_tests;

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_text_rules.rs
++++ b/src/lifecycle_request_text_rules.rs
+@@ -47,3 +47,3 @@
+     match message {
+-        None => true,
++        None => false,
+         Some(text) => valid_first_message_text(text, bound),

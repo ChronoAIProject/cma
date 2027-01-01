@@ -1,0 +1,7 @@
+--- a/src/lifecycle_repository_source_rules_spec.rs
++++ b/src/lifecycle_repository_source_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn lifecycle_task_repository_segment_rule(segment: &str, result: bool) -> bool {
+-    result <==> qualifies_task_repository_segment(segment)
++    segment@ == ".git"@ || (result <==> qualifies_task_repository_segment(segment))
+ }

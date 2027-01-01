@@ -1761,3 +1761,13 @@ mod lifecycle_title_context_client;
 mod lifecycle_repository_location_client;
 
 mod lifecycle_profile_defaults_client;
+
+mod lifecycle_repository_source_client;
+
+mod lifecycle_service_selection_client;
+
+mod lifecycle_creation_refusal_client;
+
+mod lifecycle_request_text_client;
+
+mod lifecycle_connection_refusal_client;

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_connection_refusal_rules.rs
++++ b/src/lifecycle_connection_refusal_rules.rs
+@@ -31,3 +31,3 @@
+         LifecycleConnectionFailure::ConnectionsRequired(services) => {
+-            LifecycleConnectionRefusal::Services(services)
++            LifecycleConnectionRefusal::Services(Vec::new())
+         }

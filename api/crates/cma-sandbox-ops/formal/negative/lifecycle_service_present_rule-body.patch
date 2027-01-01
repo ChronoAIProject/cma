@@ -1,0 +1,7 @@
+--- a/src/lifecycle_service_selection_rules.rs
++++ b/src/lifecycle_service_selection_rules.rs
+@@ -45,3 +45,3 @@
+         if selected[i] == service {
+-            return true;
++            return i == 0;
+         }

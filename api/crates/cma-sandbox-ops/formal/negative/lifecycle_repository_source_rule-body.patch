@@ -1,0 +1,7 @@
+--- a/src/lifecycle_repository_source_rules.rs
++++ b/src/lifecycle_repository_source_rules.rs
+@@ -75,3 +75,3 @@
+             && lifecycle_task_repository_segment(source.segments[1]));
+-    lifecycle_repository_url(RepositoryUrlFacts {
++    !lifecycle_repository_url(RepositoryUrlFacts {
+         https: source.scheme == "https",
