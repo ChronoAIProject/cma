@@ -15,7 +15,7 @@ use mongodb::{
 use super::{binding_id, require_replay_input};
 use crate::{
     agent_admission_errors::helper_error::HelperError,
-    agent_admission_replay_source::{legacy_initial, ReplayRead, ReplaySourcePort},
+    agent_admission_replay_source::{legacy_initial, ReplayRead},
     agent_log_segment_reads::range_with_snapshot,
     agent_log_segments::{
         log_store::AgentLogs, read_observation::ReadPort,
@@ -134,7 +134,7 @@ pub struct CreatedEvidence<A> {
 }
 
 // formal: blocked — Load an earlier admission inside the transaction of the new one. | MongoDB driver | Every read stays on the caller's session, without a snapshot read concern. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_in_transaction<A: ReplaySourcePort, P: ReadPort>(
+pub async fn replay_in_transaction<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
@@ -151,7 +151,7 @@ pub async fn replay_in_transaction<A: ReplaySourcePort, P: ReadPort>(
 }
 
 // formal: blocked — Load an earlier admission in the caller's snapshot. | MongoDB driver | Every read names the snapshot, and a driver error is unavailable. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_at_snapshot<A: ReplaySourcePort, P: ReadPort>(
+pub async fn replay_at_snapshot<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
@@ -170,7 +170,7 @@ pub async fn replay_at_snapshot<A: ReplaySourcePort, P: ReadPort>(
 }
 
 // formal: blocked — Load the admission that won this key, at the time of the lost insert. | MongoDB driver | The snapshot session names the supplied time, and a driver error is unavailable. | admission_records::a_lost_insert_reads_the_winner_at_its_time
-pub async fn replay_after_duplicate<A: ReplaySourcePort, P: ReadPort>(
+pub async fn replay_after_duplicate<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
@@ -187,7 +187,7 @@ pub async fn replay_after_duplicate<A: ReplaySourcePort, P: ReadPort>(
 }
 
 // formal: core — Load the Agent of this key with its Worktree and first log entry, and accept it only as the replay of the same request. | MongoDB driver and the Layer 2 creation | Read the binding, the Agent, its input, startup, publication, command, Worktree and first entry in this order on the caller's session, then hand over the facts. Also decided by agent_admission::records::rules::reads_snapshot. | agent_admission::records::rules::replay_answer
-pub async fn load_replay<A: ReplaySourcePort, P: ReadPort>(
+pub async fn load_replay<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
@@ -335,7 +335,7 @@ async fn require_startup<A: Sync>(
 }
 
 // formal: blocked — Take the first log entry from the segments, or from the ordinary log without them. | MongoDB driver | The range before entry one is asked first, and only an Agent without segments is scanned. Decided by agent_admission::records::rules::reads_snapshot and agent_admission_replay_source::rules::replay_source_plan. | admission_records::the_first_entry_comes_from_the_ordinary_log_without_segments
-async fn initial_log<A: ReplaySourcePort, P: ReadPort>(
+async fn initial_log<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
@@ -343,7 +343,7 @@ async fn initial_log<A: ReplaySourcePort, P: ReadPort>(
 ) -> Result<Option<AgentLogEntry>, HelperError> {
     match range_with_snapshot(store, agent, session, 0, 1, reads_snapshot(read)).await? {
         Some(entries) => Ok(entries.into_iter().next()),
-        None => Ok(legacy_initial(store.application, agent, session, read).await?),
+        None => Ok(legacy_initial(store, agent, session, read).await?),
     }
 }
 

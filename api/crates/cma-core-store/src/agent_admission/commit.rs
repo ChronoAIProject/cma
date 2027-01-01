@@ -20,7 +20,6 @@ use super::records::{
 use crate::{
     admission_retry::AdmissionRetries,
     agent_admission_errors::ApplyError,
-    agent_admission_replay_source::ReplaySourcePort,
     agent_inspection_park::settlement::rules::start_repeats,
     agent_log_segments::{
         log_store::LendLogs, read_observation::ReadPort, transaction_scope::TransactionScope,
@@ -78,7 +77,7 @@ pub struct AdmissionSteps<A: 'static, P: 'static> {
 
 /// Admit an Agent, trace the end and wake the workers of its Sandbox.
 // formal: core — Wake the workers only for an admission that stands. | Tracing span and the wakes of the caller | The hints follow the finished admission. | agent_admission::commit::rules::admission_wakes
-pub async fn admit_agent<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+pub async fn admit_agent<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: AgentAdmission,
@@ -111,7 +110,7 @@ pub async fn admit_agent<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPo
 }
 
 // formal: core — Commit only a receipt, repeat only what a known abort left undone, and never admit again what may be stored. | MongoDB driver, clock and the transaction body of the caller | Abort before every other end; the time of a lost key is read before that abort, the time of an unknown commit after its last reply. Also decided by agent_admission::commit::rules::commit_step. | agent_admission::commit::rules::applied_step
-async fn commit_admission<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn commit_admission<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: AgentAdmission,
@@ -202,7 +201,7 @@ fn repeatable(error: Error) -> Result<String, SandboxStoreError> {
 }
 
 // formal: core — Refuse a lost key without a time, else read the winner within the bound of the caller. | MongoDB driver time and the wait of the caller | Nothing is read without the time of the lost insert. | agent_admission::commit::rules::required
-async fn replay_winner<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn replay_winner<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: AgentAdmission,
@@ -217,7 +216,7 @@ async fn replay_winner<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort
 }
 
 // formal: core — Answer with the admission that won the key, and refuse a key without one as a duplicate. | MongoDB driver | Read the winner at the time of the lost insert. | agent_admission::commit::rules::required
-async fn stored_winner<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn stored_winner<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: A,
     steps: &'static AdmissionSteps<A, P>,
     admission: AgentAdmission,
@@ -234,7 +233,7 @@ async fn stored_winner<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort
 }
 
 // formal: blocked — Read an unknown commit back by the receipt that it was meant to store. | Layer 2 creation in the receipt | Decided by agent_admission::commit::rules::stored_admission. Each of the three receipts has its own reader, and none admits again. | admission_commit::an_unknown_commit_is_read_back_and_never_repeated
-async fn read_back<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn read_back<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: &AgentAdmission,
@@ -257,7 +256,7 @@ async fn read_back<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
 
 /// Unknown legacy reuse reads its receipt without reapplying admission.
 // formal: no decision — Wait for the read of the existing Agent within the bound of the caller.
-pub async fn reconcile_existing<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+pub async fn reconcile_existing<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: &AgentAdmission,
@@ -279,7 +278,7 @@ pub async fn reconcile_existing<A: ReplaySourcePort + Clone + Send + 'static, P:
 
 /// Unknown reuse never restarts admission or allocates another publication key.
 // formal: no decision — Wait for the read of the reused Agent within the bound of the caller.
-pub async fn reconcile_reused<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+pub async fn reconcile_reused<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     admission: &AgentAdmission,
@@ -300,7 +299,7 @@ pub async fn reconcile_reused<A: ReplaySourcePort + Clone + Send + 'static, P: R
 }
 
 // formal: blocked — Wait for the read of the new Agent, and keep the commit error when the bound ends first. | Rust formatting | Decided by agent_admission::commit::rules::stored_admission. | admission_commit::an_unknown_commit_is_read_back_and_never_repeated
-async fn confirm_created<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn confirm_created<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: &A,
     steps: &'static AdmissionSteps<A, P>,
     receipt: Box<CreatedReceipt>,
@@ -314,7 +313,7 @@ async fn confirm_created<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPo
 }
 
 // formal: core — Answer with the new Agent only when everything of its admission is stored. | MongoDB driver and Rust formatting | Read all rows of the receipt at the commit time, and keep the commit error for a refusal. | agent_admission::commit::rules::stored_admission
-async fn stored_creation<A: ReplaySourcePort + Clone + Send + 'static, P: ReadPort>(
+async fn stored_creation<A: Clone + Send + Sync + 'static, P: ReadPort>(
     store: A,
     steps: &'static AdmissionSteps<A, P>,
     receipt: Box<CreatedReceipt>,

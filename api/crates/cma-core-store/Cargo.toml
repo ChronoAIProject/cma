@@ -9373,10 +9373,7 @@ text = "Read the first Agent admission replay source with its exact transaction 
 items = [
     "agent_admission_replay_source",
     "agent_admission_replay_source::legacy_initial",
-    "agent_admission_replay_source::ReplaySourcePort",
-    "agent_admission_replay_source::ReplaySourcePort::scan_source",
     "agent_admission_replay_source::ReplayRead",
-    "agent_admission_replay_source::ReplaySourcePlan",
     "agent_admission_replay_source::rules",
     "agent_admission_replay_source::rules::ReplayRead",
     "agent_admission_replay_source::rules::ReplayRead::Transaction",
@@ -9387,6 +9384,11 @@ items = [
     "agent_admission_replay_source::rules::ReplaySourcePlan::SnapshotQuarantine",
     "agent_admission_replay_source::rules::ReplaySourcePlan::SnapshotReportOnly",
     "agent_admission_replay_source::rules::replay_source_plan",
+    "agent_admission_replay_source::rules::ReplayScan",
+    "agent_admission_replay_source::rules::ReplayScan::caller",
+    "agent_admission_replay_source::rules::ReplayScan::snapshot",
+    "agent_admission_replay_source::rules::ReplayScan::failure_policy",
+    "agent_admission_replay_source::rules::replay_scan",
     "agent_admission_replay_source::rules::retain_first",
 ]
 [[package.metadata.cma.does]]

@@ -8,6 +8,14 @@ pub open spec fn admission_replay_source_rule(read: ReplayRead, plan: ReplaySour
     }
 }
 
+pub open spec fn admission_replay_scan_rule(plan: ReplaySourcePlan, scan: ReplayScan) -> bool {
+    &&& (scan.snapshot <==> plan != ReplaySourcePlan::Transaction)
+    &&& (plan == ReplaySourcePlan::SnapshotReportOnly ==> scan.caller == ScanCaller::UnknownCommitProof)
+    &&& (plan == ReplaySourcePlan::SnapshotReportOnly ==> scan.failure_policy == IntegrityFailurePolicy::ReportOnly)
+    &&& (plan != ReplaySourcePlan::SnapshotReportOnly ==> scan.caller == ScanCaller::CommandAdmission)
+    &&& (plan != ReplaySourcePlan::SnapshotReportOnly ==> scan.failure_policy == IntegrityFailurePolicy::Quarantine)
+}
+
 pub open spec fn admission_replay_first_rule<T>(first: Option<T>, observed: T, result: Option<T>) -> bool {
     &&& result.is_some()
     &&& (first.is_some() ==> result == first)

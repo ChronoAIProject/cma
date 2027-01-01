@@ -87,8 +87,8 @@ mod agent_log_integrity {
     pub(super) use proof::trusted_summary;
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,
-        scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
-        scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
+        scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
+        IntegrityFailurePolicy, ScanOptions,
     };
 
     #[cfg(not(test))]

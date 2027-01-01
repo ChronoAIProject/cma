@@ -3,6 +3,7 @@ use super::{
     adoption_store::PeerLog,
     agent_admission::request,
     control_lineage::parents,
+    history_log::quarantined,
     mongo_peer::{found, Peer},
     recorded_publication, retained_decisions,
 };
@@ -13,7 +14,8 @@ use cma_core_store::{
         ADMISSION_INPUT,
     },
     agent_admission_errors::{helper_error::HelperError, rules::StepError},
-    agent_admission_replay_source::{ReplayRead, ReplaySourcePlan, ReplaySourcePort},
+    agent_admission_replay_source::ReplayRead,
+    agent_log_codec::log_document,
     agent_log_segments::{
         log_store::agent_database, startup_failure::claim::StartupCommandWitness,
         writer_commit::Recorded, TransactionLogError, PUBLICATIONS,
@@ -26,7 +28,6 @@ use cma_core_store::{
 use cma_kit_mongo::record_bson;
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    ids::AgentId,
     resource_access::ResourceOwner,
     sandbox::{
         store::{AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError},
@@ -43,13 +44,14 @@ use serde::de::DeserializeOwned;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 /// The reads of an Agent whose replay needs no other evidence.
-const PLAIN: [&str; 6] = [
+const PLAIN: [&str; 7] = [
     "agent_reuse_bindings",
     "agents",
     "command_receipt",
     "worktrees",
     "agents",
-    "ordinary_log",
+    "agents",
+    "agent_log",
 ];
 
 fn read<T: DeserializeOwned>(row: &Document) -> Result<T, SandboxStoreError> {
@@ -73,27 +75,6 @@ async fn asked(
         find
     };
     find.session(session).await
-}
-
-impl ReplaySourcePort for PeerLog {
-    async fn scan_source(
-        &self,
-        plan: ReplaySourcePlan,
-        agent: &AgentId,
-        through: u64,
-        session: &mut ClientSession,
-        mut visit: impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send,
-    ) -> Result<(), TransactionLogError> {
-        let snapshot = plan != ReplaySourcePlan::Transaction;
-        let filter = doc! {
-            "agent_id": agent.as_str(), "through": through as i64, "plan": format!("{plan:?}"),
-        };
-        let row = asked(self, "ordinary_log", filter, session, snapshot).await;
-        if let Some(row) = row.map_err(TransactionLogError::Driver)? {
-            visit(read(&row)?)?;
-        }
-        Ok(())
-    }
 }
 
 /// The evidence that the application of these tests adds.
@@ -219,10 +200,7 @@ impl Rows {
             ),
             ("worktrees", worktree_document(&creation.worktree).unwrap()),
             ("command_receipt", doc! {"_id": id}),
-            (
-                "ordinary_log",
-                doc! {"record": record_bson(&creation.initial_log).unwrap()},
-            ),
+            ("agent_log", log_document(&creation.initial_log).unwrap()),
         ])
     }
 
@@ -250,10 +228,16 @@ impl Rows {
             *name == collection
                 && (id.is_none() || row.get("_id") == id)
                 && key.is_none_or(|(asked, stored)| asked == stored)
-                && (collection != "agent_log" || at_position(filter, row))
+                && (collection != "agent_log" || whole_log(command) || at_position(filter, row))
         });
         found(command, matching.map(|(_, row)| row.clone()).collect())
     }
+}
+
+/// Whether this read asks for every row of an ordinary log.
+fn whole_log(command: &Document) -> bool {
+    let filter = command.get_document("filter").unwrap();
+    command.contains_key("sort") && filter.len() == 1 && filter.contains_key("agent_id")
 }
 
 /// Whether a read of the segmented log asks for this row. A probe for a damaged key finds none.
@@ -310,7 +294,7 @@ async fn load(rows: Rows, admission: &AgentAdmission, read: ReplayRead) -> (Load
     )
     .await;
     let commands = peer.sent();
-    for command in &commands {
+    for command in commands.iter().filter(|sent| sent.contains_key("find")) {
         assert_eq!(reads_at_snapshot(command), snapshot, "{command:?}");
     }
     (loaded, commands)
@@ -360,6 +344,8 @@ async fn a_replay_reads_in_the_mode_of_its_caller() {
         );
         assert_eq!(filter(3), &doc! {"_id": "wkt_fixture"});
         assert_eq!(filter(4), &doc! {"_id": "agt_fixture"});
+        assert_eq!(filter(5), &doc! {"_id": "agt_fixture"});
+        assert_eq!(filter(6), &doc! {"agent_id": "agt_fixture"});
     }
     let peer = rows.clone().peer().await;
     let store = PeerLog::new(&peer);
@@ -614,20 +600,26 @@ async fn the_first_entry_comes_from_the_ordinary_log_without_segments() {
     let admission = request();
     let creation = created(&admission);
     let rows = Rows::of(&creation);
-    for (read, plan) in [
-        (ReplayRead::Transaction, "Transaction"),
-        (ReplayRead::Snapshot, "SnapshotQuarantine"),
-        (ReplayRead::UncertainSnapshot, "SnapshotReportOnly"),
+    for (read, marked) in [
+        (ReplayRead::Transaction, true),
+        (ReplayRead::Snapshot, true),
+        (ReplayRead::UncertainSnapshot, false),
     ] {
         let (loaded, commands) = load(rows.clone(), &admission, read).await;
         assert_eq!(existing(loaded).initial_log, creation.initial_log);
-        assert_eq!(
-            commands[5].get_document("filter").unwrap(),
-            &doc! {"agent_id": "agt_fixture", "through": 1_i64, "plan": plan}
-        );
+        assert!(!quarantined(&commands));
+        // Only the proof of an uncertain commit leaves a damaged log as it is.
+        let (loaded, commands) = load(rows.without("agent_log"), &admission, read).await;
+        assert_eq!(refusal(loaded), SandboxStoreError::SequenceConflict);
+        assert_eq!(quarantined(&commands), marked);
     }
     let read = ReplayRead::Transaction;
-    let (loaded, _) = load(rows.without("ordinary_log"), &admission, read).await;
+    let mut silent = creation.agent.clone();
+    silent.conversation.last_seq = 0;
+    let mut empty = rows.without("agent_log");
+    let record = record_bson(&silent).unwrap();
+    empty.row("agents").insert("record", record);
+    let (loaded, _) = load(empty, &admission, read).await;
     assert_eq!(refusal(loaded), corrupt("agent initial log is missing"));
     // An unknown log format is refused, and the ordinary log is not scanned for it.
     let mut unknown = rows;
@@ -766,7 +758,8 @@ async fn an_unknown_admission_reads_every_record_that_it_wrote() {
             "startup_witness",
             "provenance",
             "agents",
-            "ordinary_log",
+            "agents",
+            "agent_log",
             "sandbox_events",
             "sandbox_events",
         ];
@@ -779,9 +772,11 @@ async fn an_unknown_admission_reads_every_record_that_it_wrote() {
         {
             assert_eq!(id(index), &doc! {"_id": own});
         }
-        let plan = commands[8].get_document("filter").unwrap();
-        assert_eq!(plan.get_str("plan").ok(), Some("SnapshotReportOnly"));
-        for (index, seq) in [(9, 4), (10, 5), (11, 3)].into_iter().take(order.len() - 9) {
+        assert_eq!(id(9), &doc! {"agent_id": "agt_fixture"});
+        for (index, seq) in [(10, 4), (11, 5), (12, 3)]
+            .into_iter()
+            .take(order.len() - 10)
+        {
             let own = format!("sbx_lifecycle:{seq:020}");
             assert_eq!(id(index), &doc! {"_id": own});
         }
@@ -806,12 +801,14 @@ async fn an_unknown_admission_stands_only_complete() {
         "worktrees",
         "agents",
         "provenance",
-        "ordinary_log",
         "sandbox_events",
     ] {
         let answer = confirmed(rows.without(missing), &receipt).await;
         assert_eq!(answer, Ok(false), "{missing}");
     }
+    // A log without its first entry proves nothing, and the readback does not mark it.
+    let answer = confirmed(rows.without("agent_log"), &receipt).await;
+    assert_eq!(answer, Err(SandboxStoreError::SequenceConflict));
     for seq in [3, 4, 5] {
         let mut rows = rows.clone();
         rows.0
@@ -981,7 +978,7 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
 /// The rows of an Agent that this publication took over, with its segmented log.
 pub(super) fn reused(creation: &AgentCreation) -> (Recorded, Rows) {
     let record = recorded_publication::recorded(&creation.agent, "reuse", &[]);
-    let mut rows = Rows::of(creation).without("agents").without("ordinary_log");
+    let mut rows = Rows::of(creation).without("agents").without("agent_log");
     let agent = recorded_publication::agent_row(&creation.agent);
     rows.0.push(("agents", agent));
     rows.0.extend(recorded_publication::stored(&record));

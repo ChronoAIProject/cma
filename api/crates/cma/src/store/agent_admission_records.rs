@@ -23,9 +23,6 @@ pub(super) use cma_core_store::agent_admission::{
     records::{CreatedReceipt, ReusedReceipt},
 };
 
-#[path = "agent_admission_records/source_port.rs"]
-mod source;
-
 #[cfg(test)]
 #[path = "agent_admission_records/readback.rs"]
 mod readback;

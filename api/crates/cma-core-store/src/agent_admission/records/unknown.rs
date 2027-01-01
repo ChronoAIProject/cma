@@ -11,7 +11,7 @@ use super::{
     ReplayEvidence, ReusedReceipt,
 };
 use crate::{
-    agent_admission_replay_source::{ReplayRead, ReplaySourcePort},
+    agent_admission_replay_source::ReplayRead,
     agent_log_segments::{log_store::LendLogs, read_observation::ReadPort},
     lifecycle_transaction::readback_rules::commit_readback_time,
 };
@@ -19,7 +19,7 @@ use crate::{
 /// Read an existing Agent back at the time of its unknown commit. The caller bounds the wait.
 /// Corrupt proof is refused without a quarantine, and no other Agent is selected.
 // formal: core — Confirm an existing Agent only when the replay at the commit time is exactly the admitted creation. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, then replay with the read-only policy and hand over the comparison. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn existing_admission_reader<A: ReplaySourcePort + Send + 'static, P: ReadPort + 'static>(
+pub fn existing_admission_reader<A: Send + Sync + 'static, P: ReadPort + 'static>(
     (store, lend): (A, LendLogs<A, P>),
     evidence: &'static ReplayEvidence<A>,
     admission: AgentAdmission,
@@ -51,7 +51,7 @@ pub fn existing_admission_reader<A: ReplaySourcePort + Send + 'static, P: ReadPo
 
 /// Read a reuse back at the time of its unknown commit. The caller bounds the wait.
 // formal: core — Confirm a reuse only when its publication stands and the replay names the same Agent, Worktree and first entry. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, prove the publication, then replay in the same snapshot and hand over each value. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn reused_admission_reader<A: ReplaySourcePort + Send + 'static, P: ReadPort + 'static>(
+pub fn reused_admission_reader<A: Send + Sync + 'static, P: ReadPort + 'static>(
     (store, lend): (A, LendLogs<A, P>),
     evidence: &'static ReplayEvidence<A>,
     admission: AgentAdmission,

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     agent_admission::{exact_artifact_matches, find_at_snapshot},
-    agent_admission_replay_source::{ReplayRead, ReplaySourcePort},
+    agent_admission_replay_source::ReplayRead,
     agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
     sandbox_storage::event_records::{event_id, read_event},
     workspaces::read_workspace,
@@ -17,7 +17,7 @@ use crate::{
 };
 
 // formal: core — Accept an unknown admission only when every record that it wrote is stored exactly. | MongoDB snapshot session and typed equality | Read the parents, the Agent, its command, provenance, first entry and events in this order in one snapshot, then hand over each comparison. | agent_admission::records::rules::created_receipt_stands
-pub async fn reconcile_created<A: ReplaySourcePort, P: ReadPort>(
+pub async fn reconcile_created<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     evidence: &CreatedEvidence<A>,
     receipt: &CreatedReceipt,
