@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    (result is Some) == (previous is None && exact_bytes(actual, expected))
++    (previous is None && exact_bytes(actual, expected)) ==> result is Some
+ }

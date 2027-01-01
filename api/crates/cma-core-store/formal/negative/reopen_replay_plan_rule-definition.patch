@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -65,4 +65,4 @@
+         (latest matches Some(receipt) && key@ == receipt.key@);
+-    &&& (plan is Err) <==> (latest matches Some(receipt)
+-        && (original matches Some(first) ==> receipt.expected <= first.accepted || receipt.key@ == first.key@))
++    &&& (original is None && latest is Some) || ((plan is Err) <==> (latest matches Some(receipt)
++        && (original matches Some(first) ==> receipt.expected <= first.accepted || receipt.key@ == first.key@)))
+     &&& plan matches Ok(outcome) ==> {

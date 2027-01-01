@@ -5,6 +5,7 @@ use super::{
     restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
     *,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
@@ -216,7 +217,7 @@ pub(in crate::store) async fn publish(
                         return Err(SandboxStoreError::Conflict);
                     }
                     if let Some(recorded) = segmented {
-                        if !recorded.matches(&store, &mut read).await? {
+                        if !recorded.matches(store.logs(), &mut read).await? {
                             return Err(SandboxStoreError::Unavailable(
                                 "segmented Agent restart teardown publication is unconfirmed"
                                     .into(),
@@ -350,7 +351,7 @@ async fn apply(
         };
         Some(
             writer_commit::publish_existing(
-                store,
+                store.logs(),
                 &mut scope,
                 PublicationInput {
                     operation: &identity,

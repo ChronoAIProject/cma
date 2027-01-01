@@ -1,0 +1,8 @@
+--- a/src/sandbox/retirement_debt_rules.rs
++++ b/src/sandbox/retirement_debt_rules.rs
+@@ -35,3 +35,4 @@
+     }
+-    local
++    let count = effects.len();
++    count == 0 || effect_is_retirement_local(effects[count - 1])
+ }

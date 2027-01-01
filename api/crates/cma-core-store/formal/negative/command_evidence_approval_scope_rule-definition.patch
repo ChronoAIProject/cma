@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    let open = message && end is None;
++    let open = message;
+     let gone = !state.live || state.runtime != Some(generation);

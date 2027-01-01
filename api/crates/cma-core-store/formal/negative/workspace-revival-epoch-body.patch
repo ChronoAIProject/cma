@@ -1,0 +1,7 @@
+--- a/src/workspace_revival/rules.rs
++++ b/src/workspace_revival/rules.rs
+@@ -11,3 +11,3 @@
+     match stored {
+-        Some(epoch) if epoch > 0 => epoch as u64,
++        Some(epoch) if epoch > 1 => epoch as u64,
+         _ => 0,

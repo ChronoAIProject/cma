@@ -1,0 +1,7 @@
+--- a/src/workspace_publication_save/rules.rs
++++ b/src/workspace_publication_save/rules.rs
+@@ -30,3 +30,3 @@
+     }
+-    let pin = facts.current_status == facts.target_status
++    let pin = facts.current_status != facts.target_status
+         && facts.current_is_initial == facts.target_is_initial

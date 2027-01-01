@@ -1,0 +1,6 @@
+--- a/src/workspace_effect_target/rules_spec.rs
++++ b/src/workspace_effect_target/rules_spec.rs
+@@ -13,3 +13,2 @@
+         && (creates ==> name@ == "create_workspace"@)
+-        && (removes ==> name@ == "remove_workspace"@)
+     ))

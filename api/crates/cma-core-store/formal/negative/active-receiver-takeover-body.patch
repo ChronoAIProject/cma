@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -166,3 +166,3 @@
+             ReceiverForm::EpochInteger,
+-            ReceiverForm::ExpiryInteger,
++            ReceiverForm::EpochInteger,
+         ],

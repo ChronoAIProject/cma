@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -161,3 +161,3 @@
+         (Some(wanted), Some(recorded), _) => wanted == recorded,
+-        (Some(_), None, _) => false,
++        (Some(_), None, proved) => proved.is_some(),
+         (None, _, Some(proved)) => proved == revision,

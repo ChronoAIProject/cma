@@ -1,0 +1,7 @@
+--- a/src/deliverable_integrity_spec.rs
++++ b/src/deliverable_integrity_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn deliverable_media_agreement_result(declared: &str, observed: &str, result: bool) -> bool {
+-    result == (declared@ == "application/octet-stream"@ || declared@ == observed@)
++    (declared@ == "application/octet-stream"@ || declared@ == observed@) ==> result
+ }

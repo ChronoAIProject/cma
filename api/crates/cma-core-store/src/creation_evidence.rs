@@ -315,3 +315,29 @@ pub fn legacy_bootstrap_lookup<'a>(owner: &'a str, key: &'a str) -> LegacyBootst
         key: ("key", key),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyOriginLookup<'a> {
+    pub owner: (&'static str, &'a str),
+    pub kind: (&'static str, &'static str),
+    pub operation: (&'static str, &'a str),
+    pub projection: [&'static str; 4],
+    pub include: i32,
+}
+
+/// Read only the exact owner and lifecycle operation with the retained origin evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures creation_legacy_origin_lookup(owner, operation, plan)))]
+pub fn legacy_origin_lookup<'a>(owner: &'a str, operation: &'a str) -> LegacyOriginLookup<'a> {
+    LegacyOriginLookup {
+        owner: ("owner", owner),
+        kind: ("origin_type", "lifecycle"),
+        operation: ("origin_operation_id", operation),
+        projection: [
+            "_id",
+            "document_schema_version",
+            "record.owner",
+            "record.origin",
+        ],
+        include: 1,
+    }
+}

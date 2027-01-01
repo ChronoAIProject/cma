@@ -144,7 +144,7 @@ pub(super) async fn read_startup_witness(
         return Ok(StartupOutcome::Unresolved);
     }
     if let Some(published) = agent_log_segment_reads::range_transaction(
-        store,
+        store.logs(),
         current,
         session,
         logs[0].seq - 1,

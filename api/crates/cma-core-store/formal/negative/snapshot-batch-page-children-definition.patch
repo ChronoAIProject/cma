@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn children_read_rule(parents: usize, read: bool) -> bool {
+-    !read <==> parents == 0
++    !read ==> parents == 0
+ }

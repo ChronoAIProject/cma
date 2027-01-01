@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules.rs
++++ b/src/sandbox_summary_projection/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn summary_uses_full_root(flag: Option<bool>) -> bool {
+-    matches!(flag, Some(true))
++    matches!(flag, Some(false))
+ }

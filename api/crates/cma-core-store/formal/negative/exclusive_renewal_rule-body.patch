@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -77,3 +77,3 @@
+ pub fn exclusive_renewal(matched: u64) -> bool {
+-    matched == 1
++    matched <= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn segment_preview_rows_rule(through: u64, first: Option<u64>) -> bool {
+-    &&& (first is None) == (through == 0)
++    &&& (first is None) ==> (through == 0)
+     &&& first matches Some(start) ==> start == vstd::math::max(through - 31, 1)

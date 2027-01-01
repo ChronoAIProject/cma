@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_baseline_checks_references_on_both_sides_of_ordered_install"
+}

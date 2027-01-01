@@ -99,7 +99,7 @@ async fn observe_child(
 ) -> Result<writer_reconcile::Outcome, SandboxStoreError> {
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
     writer_reconcile::reconcile(
-        &f.store,
+        f.store.logs(),
         &witness.operation,
         &witness.agent,
         std::slice::from_ref(&witness.log),

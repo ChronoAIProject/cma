@@ -1,0 +1,6 @@
+--- a/src/creation_expiry/rules_spec.rs
++++ b/src/creation_expiry/rules_spec.rs
+@@ -32,3 +32,2 @@
+         &&& (scan.operations@[0]@, scan.operations@[1]@) == ("sandbox"@, "agent_bootstrap"@)
+-        &&& (scan.deadline.0@, scan.deadline.1@, scan.deadline.2@) == ("$lte"@, "$lease_until"@, "$$NOW"@)
+         &&& (scan.projection@[0]@, scan.projection@[1]@, scan.projection@[2]@, scan.projection@[3]@)

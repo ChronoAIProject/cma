@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
+@@ -54,3 +54,3 @@
+             && row.always_on == Some(true);
+-        refuse == (row.sandbox_id@ == requested@
++        refuse ==> (row.sandbox_id@ == requested@
+             && (keep_alive || ((row.status is Other) && valid_maintenance)))

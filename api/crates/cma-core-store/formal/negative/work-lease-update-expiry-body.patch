@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules.rs
++++ b/src/work_lease_update/rules.rs
+@@ -59,3 +59,3 @@
+     ExpirySource {
+-        same_claim: [LeaseIdentity::Holder, LeaseIdentity::Fence],
++        same_claim: [LeaseIdentity::Holder, LeaseIdentity::Holder],
+         on_same_claim: ValueSource::Stored,

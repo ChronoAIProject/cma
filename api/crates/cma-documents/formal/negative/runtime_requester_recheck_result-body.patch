@@ -1,0 +1,7 @@
+--- a/src/deliverable_runtime_authority.rs
++++ b/src/deliverable_runtime_authority.rs
+@@ -91,4 +91,3 @@
+     first.agent == second.agent
+-        && first.owner == second.owner
+         && first.sandbox == second.sandbox
+         && first.conversation == second.conversation

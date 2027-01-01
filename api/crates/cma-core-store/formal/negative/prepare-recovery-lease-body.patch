@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -33,3 +33,3 @@
+ pub fn discarded_lease_is_valid(kind: MajorOpKind, fence: u64) -> bool {
+-    matches!(kind, MajorOpKind::CreateWorkspace) && fence > 0
++    matches!(kind, MajorOpKind::CreateWorkspace)
+ }

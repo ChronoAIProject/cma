@@ -249,6 +249,28 @@ pub fn check_ids() {
     assert(!ids::id_text(&id.0, ""));
 }
 
+pub fn check_generated_identifier_text() {
+    let result = ids::generated_identifier_text("cmd_", "7");
+    proof {
+        reveal_strlit("cmd_");
+        reveal_strlit("7");
+        reveal_strlit("cmd_7");
+    }
+    assert(result@ =~= "cmd_7"@); // checks generated_identifier_text_rule with check_generated_identifier_text in checks::basics::generated_identifier_text_preserves_both_parts
+}
+
+pub fn check_owned_identifier_text() {
+    let subject = ids::SubjectId::from_text(" owner ".to_owned());
+    let service = ids::ServiceId::from_text("service:α".to_owned());
+    let skill = ids::SkillId::from_text("skill:native".to_owned());
+    proof {
+        reveal_strlit(" owner ");
+        reveal_strlit("service:α");
+        reveal_strlit("skill:native");
+    }
+    assert(subject.0@ =~= " owner "@ && service.0@ =~= "service:α"@ && skill.0@ =~= "skill:native"@); // checks owned_identifier_text_rule with check_owned_identifier_text in checks::basics::owned_identifier_constructors_preserve_complete_text
+}
+
 pub fn check_pages() {
     let request = PageRequest::default();
     assert(request.limit == 50 && request.cursor.is_none()); // checks first_page with check_pages in checks::basics::page_then_cursor_then_search
@@ -414,6 +436,34 @@ pub fn check_caller(auth: Authorization) {
     assert(!authz::bound(other, auth, c));
 }
 
+pub fn check_allocation_name_text() {
+    let name = DeterministicKeyTree::runtime_allocation_name("sbx:é");
+    proof { reveal_strlit("sbx-"); reveal_strlit("sbx:é"); reveal_strlit("sbx-sbx:é"); }
+    assert(name@ =~= "sbx-sbx:é"@); // checks allocation_name_text with check_allocation_name_text in checks::operations::durable_names_and_status
+}
+
+pub fn check_operation_digest_text(input: &[u8; 32]) {
+    let result = operation_keys::operation_digest_text(input);
+    let ghost alphabet = seq!['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+    let ghost expected = result@.len() == 64 && forall |i: int| 0 <= i < 32 ==> {
+        let byte = #[trigger] input@[i] as int;
+        result@[2 * i] == alphabet[byte / 16] && result@[2 * i + 1] == alphabet[byte % 16]
+    };
+    assert(expected); // checks operation_digest_text_rule with check_operation_digest_text in checks::operations::ingress_and_shards
+}
+
+pub fn check_delegated_grant_input() {
+    let text = delegated_grant_input("é\0k");
+    proof { reveal_strlit("cma-delegated-custody\0"); reveal_strlit("é\0k"); reveal_strlit("cma-delegated-custody\0é\0k"); }
+    assert(text@ =~= "cma-delegated-custody\0é\0k"@); // checks delegated_input_text with check_delegated_grant_input in checks::access::context_and_errors
+}
+
+pub fn check_deterministic_key_tree() {
+    let tree = DeterministicKeyTree::from_identity(" r ".to_owned(), " x ".to_owned(), 7);
+    proof { reveal_strlit(" r "); reveal_strlit(" x "); }
+    assert(operation_keys::tree_identity(&tree) == (" r "@, " x "@, 7u64)); // checks deterministic_key_tree_identity with check_deterministic_key_tree in checks::operations::operation_identity_and_outcome_payloads
+}
+
 pub fn check_key(key: &DerivedOpKey) {
     let borrowed = key.as_str();
     assert(borrowed@ == operation_keys::key_value(key)@); // checks stored_key with check_key in checks::operations::generation_keys_and_debt_scope
@@ -437,7 +487,7 @@ pub fn check_visible() {
 pub fn check_authority() {
     let ghost none = Set::<Capability>::empty();
     let ghost one = none.insert(Capability::CreateSandbox);
-    assert(authz::grants_nothing(none)); // checks grants_nothing with check_authority in checks::basics::capabilities_are_ordered_and_independent
+    assert(authz::grants_nothing(none));
     assert(one.contains(Capability::CreateSandbox));
     assert(!none.contains(Capability::CreateSandbox));
     assert(!authz::grants_nothing(one));

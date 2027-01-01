@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn checkpoint_open_rule<'a, A, E: Fn(&'a A, &'a A) -> bool>(reopening: bool, found: CurrentAgent<'a, A, E>, open: bool) -> bool {
+-    open <==> if reopening { agree(found.agent) } else {
++    open ==> if reopening { agree(found.agent) } else {
+         !(found.status is Restarting) && !superseded(found.stored_generation, found.generation)

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -214,3 +214,3 @@
+ pub fn batch_pause<T>(full: bool, pause: Option<T>) -> Option<T> {
+-    if full {
++    if !full {
+         pause

@@ -100,7 +100,7 @@ async fn every_non_int64_bson_type_is_refused_outside_the_requested_page() {
         let mut session = client.start_session().snapshot(true).await.unwrap();
         assert!(
             matches!(
-                capture(&store, &agent, &mut session, CaptureMode::Snapshot).await,
+                capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot).await,
                 Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
             ),
             "{seq:?}"

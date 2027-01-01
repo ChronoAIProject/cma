@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn write_retry_rule(attempt: usize, attempts: usize, aborted: bool, retried: bool) -> bool {
+-    retried <==> aborted && attempt as int + 1 < attempts as int
++    retried ==> aborted && attempt as int + 1 < attempts as int
+ }

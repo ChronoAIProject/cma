@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -470,3 +470,3 @@
+ ) -> bool {
+-    same_agent(agents.0, agents.1) && same_head(heads.0, heads.1)
++    same_head(heads.0, heads.1)
+ }

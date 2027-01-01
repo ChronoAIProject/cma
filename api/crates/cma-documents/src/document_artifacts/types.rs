@@ -19,6 +19,7 @@ pub use crate::rules::{
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareRecipient {
+    #[serde(with = "crate::codec::SubjectIdWire")]
     pub subject: crate::SubjectId,
     pub display_name: Option<String>,
 }
@@ -103,7 +104,6 @@ pub struct StoredDocument {
 
 /// Small policy projection for inventory queries; excludes history and receipts.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[derive(Debug, Clone)]
 pub struct DocumentListing {
     pub metadata: DocumentView,

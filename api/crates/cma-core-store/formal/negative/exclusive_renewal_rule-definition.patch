@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -38,3 +38,3 @@
+     pub open spec fn exclusive_renewal_rule(matched: u64, confirmed: bool) -> bool {
+-        confirmed == (matched == 1)
++        confirmed ==> matched == 1
+     }
