@@ -115,4 +115,22 @@ pub fn loaded_session(expected: &str, reported: Option<&str>) {
     assert(actual == (match reported { None => true, Some(session) => session@ == expected@ }) && absent && exact && !other); // checks context_loaded_session_rule with context_goal_policy::loaded_session in context_goal_policy::refresh_probe_and_loaded_identity_preserve_original_optional_fields
 }
 
+
+pub fn check_refresh_refusal(reason: RefreshRefusal) {
+    let actual = context_refresh_refusal(reason);
+    let busy = context_refresh_refusal(RefreshRefusal::Busy);
+    let changed = context_refresh_refusal(RefreshRefusal::ActiveSessionChanged);
+    let unknown = context_refresh_refusal(RefreshRefusal::Unconfirmed);
+    let ghost original = match reason {
+        RefreshRefusal::Busy => actual == RefreshError::Conflict("conversation must settle before managed context refresh"),
+        RefreshRefusal::MissingWriter => actual == RefreshError::Unsupported("runtime has no retained context writer"),
+        RefreshRefusal::InvalidIdentity => actual == RefreshError::Unsupported("retained context identity is invalid"),
+        RefreshRefusal::ReloadBusy => actual == RefreshError::Conflict("conversation became busy before managed context reload"),
+        RefreshRefusal::LoadedDifferentSession => actual == RefreshError::Rejected("managed refresh loaded another conversation"),
+        RefreshRefusal::ActiveSessionChanged => actual == RefreshError::Rejected("managed refresh changed conversation identity"),
+        RefreshRefusal::Unconfirmed => actual == RefreshError::Unavailable("managed context refresh is not confirmed"),
+    };
+    assert(original && busy == RefreshError::Conflict("conversation must settle before managed context refresh") && changed == RefreshError::Rejected("managed refresh changed conversation identity") && unknown == RefreshError::Unavailable("managed context refresh is not confirmed")); // checks context_refresh_refusal_rule with context_goal_policy::check_refresh_refusal in context_goal_policy::refresh_refusal_preserves_exact_category_and_message
+}
+
 }

@@ -10,6 +10,7 @@ impl Mode for Legacy {
     type Binding = HostedContextRefresh;
     type Transport = ToolTransport;
     type Error = AdapterError;
+    // formal: no decision — Forward the original retained tool preparation in this mode.
     async fn prepare(
         &self,
         binding: &HostedContextRefresh,
@@ -23,6 +24,7 @@ impl Mode for Legacy {
             )
             .await
     }
+    // formal: no decision — Forward the original retained-session goal check.
     async fn goal_absent(
         &self,
         binding: &HostedContextRefresh,
@@ -30,6 +32,7 @@ impl Mode for Legacy {
     ) -> crate::Result<()> {
         binding.transport_goal_absent(session).await
     }
+    // formal: no decision — Forward the original retained guidance and readiness receipt in this mode.
     async fn append(
         &self,
         binding: &HostedContextRefresh,
@@ -45,6 +48,7 @@ impl Mode for Legacy {
             )
             .await
     }
+    // formal: no decision — Forward the original retained transport confirmation in this mode.
     async fn confirm(
         &self,
         binding: &HostedContextRefresh,
@@ -62,6 +66,7 @@ impl Mode for Admitted<'_> {
     type Binding = HostedContextRefresh;
     type Transport = ToolTransport;
     type Error = OperationError;
+    // formal: no decision — Forward the original retained tool preparation in this mode.
     async fn prepare(
         &self,
         binding: &HostedContextRefresh,
@@ -76,6 +81,7 @@ impl Mode for Admitted<'_> {
             )
             .await?)
     }
+    // formal: blocked — Refuse refresh unless strict admitted inspection observes an absent goal. | Counted provider goal observation | Apply admitted_goal_allows_refresh to the actual result before keeping the same refusal text. | hosted::live::managed_context::transport_goal_admission::tests::strict_goal_inspection_preserves_status_errors_and_malformed_output_category
     async fn goal_absent(
         &self,
         binding: &HostedContextRefresh,
@@ -92,6 +98,7 @@ impl Mode for Admitted<'_> {
         }
         Ok(())
     }
+    // formal: no decision — Forward the original retained guidance and readiness receipt in this mode.
     async fn append(
         &self,
         binding: &HostedContextRefresh,
@@ -109,6 +116,7 @@ impl Mode for Admitted<'_> {
             .await?;
         Ok(())
     }
+    // formal: no decision — Forward the original retained transport confirmation in this mode.
     async fn confirm(
         &self,
         binding: &HostedContextRefresh,

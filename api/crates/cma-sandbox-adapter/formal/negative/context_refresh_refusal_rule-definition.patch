@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -77,3 +77,3 @@
+         RefreshRefusal::ActiveSessionChanged => result == RefreshError::Rejected("managed refresh changed conversation identity"),
+-        RefreshRefusal::Unconfirmed => result == RefreshError::Unavailable("managed context refresh is not confirmed"),
++        RefreshRefusal::Unconfirmed => true,
+     }

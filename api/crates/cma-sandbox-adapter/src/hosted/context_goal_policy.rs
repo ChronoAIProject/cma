@@ -137,3 +137,38 @@ pub fn context_loaded_session_matches(expected: &str, reported: Option<&str>) ->
         Some(session) => session == expected,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RefreshRefusal {
+    Busy,
+    MissingWriter,
+    InvalidIdentity,
+    ReloadBusy,
+    LoadedDifferentSession,
+    ActiveSessionChanged,
+    Unconfirmed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshError {
+    Conflict(&'static str),
+    Unsupported(&'static str),
+    Rejected(&'static str),
+    Unavailable(&'static str),
+}
+
+/// Rule — Retain the original diagnostic category and fixed message of each refresh refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_refresh_refusal_rule(reason, result)))]
+pub fn context_refresh_refusal(reason: RefreshRefusal) -> RefreshError {
+    match reason {
+        RefreshRefusal::Busy => RefreshError::Conflict("conversation must settle before managed context refresh"),
+        RefreshRefusal::MissingWriter => RefreshError::Unsupported("runtime has no retained context writer"),
+        RefreshRefusal::InvalidIdentity => RefreshError::Unsupported("retained context identity is invalid"),
+        RefreshRefusal::ReloadBusy => RefreshError::Conflict("conversation became busy before managed context reload"),
+        RefreshRefusal::LoadedDifferentSession => RefreshError::Rejected("managed refresh loaded another conversation"),
+        RefreshRefusal::ActiveSessionChanged => RefreshError::Rejected("managed refresh changed conversation identity"),
+        RefreshRefusal::Unconfirmed => RefreshError::Unavailable("managed context refresh is not confirmed"),
+    }
+}

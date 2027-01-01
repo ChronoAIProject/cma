@@ -66,4 +66,17 @@ pub open spec fn context_loaded_session_rule(expected: &str, reported: Option<&s
     exact <==> match reported { None => true, Some(session) => session@ == expected@ }
 }
 
+
+pub open spec fn context_refresh_refusal_rule(reason: RefreshRefusal, result: RefreshError) -> bool {
+    match reason {
+        RefreshRefusal::Busy => result == RefreshError::Conflict("conversation must settle before managed context refresh"),
+        RefreshRefusal::MissingWriter => result == RefreshError::Unsupported("runtime has no retained context writer"),
+        RefreshRefusal::InvalidIdentity => result == RefreshError::Unsupported("retained context identity is invalid"),
+        RefreshRefusal::ReloadBusy => result == RefreshError::Conflict("conversation became busy before managed context reload"),
+        RefreshRefusal::LoadedDifferentSession => result == RefreshError::Rejected("managed refresh loaded another conversation"),
+        RefreshRefusal::ActiveSessionChanged => result == RefreshError::Rejected("managed refresh changed conversation identity"),
+        RefreshRefusal::Unconfirmed => result == RefreshError::Unavailable("managed context refresh is not confirmed"),
+    }
+}
+
 }

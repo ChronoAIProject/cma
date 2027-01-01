@@ -193,3 +193,18 @@ fn actual_goal_owner_keeps_original_frame_and_sticky_veto() {
         assert!(Observation::read(&malformed).is_none());
     }
 }
+
+#[test]
+fn refresh_refusal_preserves_exact_category_and_message() {
+    for (reason, expected) in [
+        (RefreshRefusal::Busy, RefreshError::Conflict("conversation must settle before managed context refresh")),
+        (RefreshRefusal::MissingWriter, RefreshError::Unsupported("runtime has no retained context writer")),
+        (RefreshRefusal::InvalidIdentity, RefreshError::Unsupported("retained context identity is invalid")),
+        (RefreshRefusal::ReloadBusy, RefreshError::Conflict("conversation became busy before managed context reload")),
+        (RefreshRefusal::LoadedDifferentSession, RefreshError::Rejected("managed refresh loaded another conversation")),
+        (RefreshRefusal::ActiveSessionChanged, RefreshError::Rejected("managed refresh changed conversation identity")),
+        (RefreshRefusal::Unconfirmed, RefreshError::Unavailable("managed context refresh is not confirmed")),
+    ] {
+        assert_eq!(context_refresh_refusal(reason), expected);
+    }
+}

@@ -42,15 +42,7 @@ pub trait RefreshIo: Sync {
     fn refusal(reason: RefreshRefusal) -> Self::Error;
 }
 
-pub enum RefreshRefusal {
-    Busy,
-    MissingWriter,
-    InvalidIdentity,
-    ReloadBusy,
-    LoadedDifferentSession,
-    ActiveSessionChanged,
-    Unconfirmed,
-}
+pub use super::context_goal_policy::RefreshRefusal;
 
 // formal: blocked — Refresh the exact original idle conversation and verify the returned identity. | Tokio, Serde JSON and typed refresh IO | Use the actual busy, goal, path, provider and loaded-session observations. Preserve the original prepare, append, close, load, reconfigure and confirmation order, including the redacted late failure. | hosted::acp::tests::context_refresh_tests::managed_context_null_goal_loads_exact_thread_and_settings_after_file_ack
 pub async fn refresh<I, M>(
