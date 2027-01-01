@@ -28,4 +28,11 @@ pub open spec fn task_row_read_rule(
     else { task_column_rule(pending, read) }
 }
 
+pub open spec fn selected_task_entry_rule(asked: &str, stored: &str, sequence: u64, event: TaskEvent, gap: Option<GapRange>, kept: bool) -> bool {
+    kept <==> (asked@ == stored@ && match gap {
+        None => event is Created || event is Started || event is Completed || event is Failed || event is Interrupted || event is Gap,
+        Some(range) => event is Gap && range.after < sequence < range.before,
+    })
+}
+
 }

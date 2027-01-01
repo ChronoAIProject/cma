@@ -80,3 +80,34 @@ pub fn column_read(size: EvidenceSize) -> RowRead {
         EvidenceSize::Unreadable => RowRead::Refuse,
     }
 }
+
+/// The event kinds that can answer a task status read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TaskEvent {
+    Created,
+    Started,
+    Completed,
+    Failed,
+    Interrupted,
+    Gap,
+    Other,
+}
+
+// Rule — Task history belongs to the requested Agent. A gap read accepts only a gap strictly inside its requested interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures selected_task_entry_rule(asked, stored, sequence, event, gap, kept)))]
+pub fn selected_task_entry(
+    asked: &str,
+    stored: &str,
+    sequence: u64,
+    event: TaskEvent,
+    gap: Option<GapRange>,
+) -> bool {
+    asked == stored
+        && match gap {
+            None => !matches!(event, TaskEvent::Other),
+            Some(gap) => {
+                matches!(event, TaskEvent::Gap) && gap.after < sequence && sequence < gap.before
+            }
+        }
+}
