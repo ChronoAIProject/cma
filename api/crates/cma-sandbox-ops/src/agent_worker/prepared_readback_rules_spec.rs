@@ -30,4 +30,18 @@ pub open spec fn prepared_worktree_unchanged_rule(
     same <==> prepared_worktree_fields(before) == prepared_worktree_fields(after)
 }
 
+pub open spec fn prepared_readback_rule(
+    attachment: (&PreparedAttachmentFrame<'_>, &PreparedAttachmentFrame<'_>),
+    worktree: (&PreparedWorktreeFrame<'_>, &PreparedWorktreeFrame<'_>),
+    same: bool,
+) -> bool {
+    same <==> (
+        prepared_attachment_fields(attachment.0),
+        prepared_worktree_fields(worktree.0),
+    ) == (
+        prepared_attachment_fields(attachment.1),
+        prepared_worktree_fields(worktree.1),
+    )
+}
+
 }

@@ -94,3 +94,14 @@ pub fn prepared_worktree_unchanged(
             _ => false,
         }
 }
+
+/// Rule — The post-reconnect Store snapshot must retain both the original
+/// attachment and the original Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures prepared_readback_rule(attachment, worktree, same)))]
+pub fn prepared_readback_unchanged(
+    attachment: (&PreparedAttachmentFrame<'_>, &PreparedAttachmentFrame<'_>),
+    worktree: (&PreparedWorktreeFrame<'_>, &PreparedWorktreeFrame<'_>),
+) -> bool {
+    prepared_attachment_unchanged(attachment.0, attachment.1)
+        && prepared_worktree_unchanged(worktree.0, worktree.1)
+}

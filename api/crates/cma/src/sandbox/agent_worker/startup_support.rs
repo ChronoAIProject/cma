@@ -70,16 +70,22 @@ pub(super) fn records_attachment(
     // Hold the same recording identity across both observations. A successor
     // with the same conversation and generation receives a different nonce.
     let original = recording.prepared_recording();
-    prepared_recording_fence_matches(&original, fence)
-        && registry.owned_target_is_recording(target, owner)
-        && registry.recovery_attachment_is_active(target, fence)
-        && prepared_recording_unchanged(
-            &original,
-            registry
-                .published_attachment(target)
-                .as_ref()
-                .map(|published| published.prepared_recording()),
-        )
+    if !prepared_recording_fence_matches(&original, fence) {
+        return false;
+    }
+    if !registry.owned_target_is_recording(target, owner) {
+        return false;
+    }
+    if !registry.recovery_attachment_is_active(target, fence) {
+        return false;
+    }
+    prepared_recording_unchanged(
+        &original,
+        registry
+            .published_attachment(target)
+            .as_ref()
+            .map(|published| published.prepared_recording()),
+    )
 }
 
 fn attachment_refusal(error: AdapterError) -> SandboxStoreError {

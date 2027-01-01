@@ -410,7 +410,7 @@ async fn prepared_attachment_records_the_original_effect_order() {
                 Some(4)
             }
         }
-        async fn reconnect(
+        async fn reconnect_prepared_receiver(
             &self,
             observation: &Observation,
             _updates: mpsc::Sender<ConversationUpdate>,

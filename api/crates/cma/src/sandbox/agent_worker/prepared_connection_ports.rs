@@ -101,7 +101,7 @@ impl PreparedAttachmentPort for PreparedPorts<'_> {
     }
 
     // formal: blocked — Reconnect the actual observed receiver without retained replay. | provider future | prepared_connection::prepared_attachment_records_the_original_effect_order
-    async fn reconnect(
+    async fn reconnect_prepared_receiver(
         &self,
         observation: &Self::Observation,
         updates: mpsc::Sender<ConversationUpdate>,

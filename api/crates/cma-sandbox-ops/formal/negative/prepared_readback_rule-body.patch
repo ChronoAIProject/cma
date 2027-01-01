@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_readback_rules.rs
++++ b/src/agent_worker/prepared_readback_rules.rs
+@@ -106,1 +106,1 @@
+-        && prepared_worktree_unchanged(worktree.0, worktree.1)
++        || prepared_worktree_unchanged(worktree.0, worktree.1)

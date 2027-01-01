@@ -144,7 +144,7 @@ impl ScopedAgentConnections for ScopedConnections {
             .ok_or(SandboxStoreError::Conflict)?;
         let authority = execution_authority()
             .filter(|authority| {
-                startup_receiver_owner_matches(
+                if !startup_receiver_owner_matches(
                     OwnerIdentity {
                         agent_id: authority.token.agent_id.as_str(),
                         instance_id: &authority.token.instance_id,
@@ -153,7 +153,10 @@ impl ScopedAgentConnections for ScopedConnections {
                     },
                     receipt.agent_id.as_str(),
                     startup.receiver_epoch,
-                ) && authority.is_current()
+                ) {
+                    return false;
+                }
+                authority.is_current()
             })
             .ok_or(SandboxStoreError::Conflict)?;
         let target = LiveAgentTarget {

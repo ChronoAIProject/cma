@@ -59,8 +59,10 @@ pub async fn attach_prepared_ready(
                 .map(|p| (p.agent_id.as_str(), p.sandbox_id.as_str())),
             placement.agent_id.as_str(),
             placement.sandbox_id.as_str(),
-        ) || !authority.is_current()
-        {
+        ) {
+            continue;
+        }
+        if !authority.is_current() {
             continue;
         }
         match authority

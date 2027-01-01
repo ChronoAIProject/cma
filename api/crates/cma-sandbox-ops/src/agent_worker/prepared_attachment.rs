@@ -20,9 +20,7 @@ use super::{
         prepared_connection_fenced, prepared_connection_identity_matches,
         PreparedConnectionIdentity,
     },
-    prepared_readback_rules::{
-        prepared_attachment_unchanged, prepared_worktree_unchanged, PreparedAttachmentFrame,
-    },
+    prepared_readback_rules::{prepared_readback_unchanged, PreparedAttachmentFrame},
 };
 
 pub trait PreparedAttachmentPort: Sync {
@@ -41,7 +39,7 @@ pub trait PreparedAttachmentPort: Sync {
     fn attachment<'a>(&self, observation: &'a Self::Observation) -> PreparedAttachmentFrame<'a>;
     fn records_attachment(&self, fence: u64) -> bool;
     fn published_fence(&self) -> Option<u64>;
-    fn reconnect(
+    fn reconnect_prepared_receiver(
         &self,
         observation: &Self::Observation,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -61,16 +59,17 @@ pub trait PreparedAttachmentPort: Sync {
 
 /// Return true when this attempt installed the exact prepared receiver.
 /// A still-pending absolute operation or an existing recording returns false.
-// formal: blocked — Keep the attachment lock through admission, reconnect, full readback, installation and final custody confirmation. | registry lock, ownership clock, Store and provider futures | prepared_owner_agent_matches, prepared_attachment_deferred, prepared_connection_identity_matches, prepared_connection_fenced, prepared_attachment_unchanged, prepared_worktree_unchanged | prepared_connection::prepared_attachment_records_the_original_effect_order
+// formal: blocked — Keep the attachment lock through admission, reconnect, full readback, installation and final custody confirmation. Return the first refusal before later observations. | registry lock, ownership clock, Store and provider futures | prepared_owner_agent_matches, prepared_attachment_deferred, prepared_connection_identity_matches, prepared_connection_fenced, prepared_readback_unchanged | prepared_connection::prepared_attachment_records_the_original_effect_order
 pub async fn attach_prepared_target(
     port: &impl PreparedAttachmentPort,
     agent_id: &AgentId,
     target: PreparedConnectionIdentity<'_>,
     update_buffer: usize,
 ) -> Result<bool, SandboxStoreError> {
-    if !prepared_owner_agent_matches(port.owner_agent().as_str(), agent_id.as_str())
-        || !port.owner_is_current()
-    {
+    if !prepared_owner_agent_matches(port.owner_agent().as_str(), agent_id.as_str()) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if !port.owner_is_current() {
         return Err(SandboxStoreError::Conflict);
     }
     let _attachment = port.lock_attachment().await;
@@ -92,8 +91,10 @@ pub async fn attach_prepared_target(
             generation: original.conversation_generation,
         },
         target,
-    ) || !port.owner_is_current()
-    {
+    ) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if !port.owner_is_current() {
         return Err(SandboxStoreError::Conflict);
     }
     let fence = original.fence;
@@ -103,7 +104,7 @@ pub async fn attach_prepared_target(
             return Err(SandboxStoreError::Conflict);
         }
         let (updates, receive) = mpsc::channel(update_buffer);
-        let channel = port.reconnect(&observed, updates).await?;
+        let channel = port.reconnect_prepared_receiver(&observed, updates).await?;
         if !startup_reconnect_conversation_matches(
             target.conversation,
             channel.conversation_id.as_deref(),
@@ -114,22 +115,32 @@ pub async fn attach_prepared_target(
             .read_attachment()
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
-        if !port.owner_is_current()
-            || !prepared_attachment_unchanged(&original, &port.attachment(&current))
-            || !prepared_worktree_unchanged(
+        if !port.owner_is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if !prepared_readback_unchanged(
+            (&original, &port.attachment(&current)),
+            (
                 &prepared_worktree_fields_of(port.worktree(&observed)),
                 &prepared_worktree_fields_of(port.worktree(&current)),
-            )
-            || !same_recovery_observation(agent, port.agent(&current))
-            || prepared_connection_fenced(port.published_fence(), fence)
-        {
+            ),
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if !same_recovery_observation(agent, port.agent(&current)) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if prepared_connection_fenced(port.published_fence(), fence) {
             return Err(SandboxStoreError::Conflict);
         }
         let restored = channel.input.restored_choices();
         port.install(&current, channel.input, receive)?;
         port.record_restored_choices(&current, restored).await;
     }
-    if !port.owner_is_current() || !port.records_attachment(fence) {
+    if !port.owner_is_current() {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if !port.records_attachment(fence) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(!reuse)
