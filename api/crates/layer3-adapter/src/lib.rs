@@ -55,7 +55,7 @@ use cma_runtime_wire::capabilities;
 use cma_runtime_wire::checkpoint;
 mod conversation;
 use cma_sandbox_contract::conversation_observation;
-pub mod create_allocation;
+pub use cma_sandbox_adapter::create_allocation;
 pub mod terminal_observation;
 mod tool_diff {
     pub(crate) use cma_sandbox_contract::tool_diff::reported_diffs;

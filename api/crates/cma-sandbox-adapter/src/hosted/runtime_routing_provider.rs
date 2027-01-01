@@ -91,7 +91,7 @@ impl RuntimeBackends {
     ) -> Result<&dyn HostedBackend> {
         let selected = self.allocation_provider(request).await?;
         let backend = self.select(selected)?;
-        let guarded = crate::create_allocation::ALLOCATION_DISPATCH.try_with(|_| ()).is_ok();
+        let guarded = crate::create_allocation::create_dispatch_active();
         if journaled_create_route(guarded, None) == CreateRoute::ObserveJournalSupport
             && journaled_create_route(guarded, Some(backend.supports_journaled_create(request).await?)) != CreateRoute::Allowed
         {

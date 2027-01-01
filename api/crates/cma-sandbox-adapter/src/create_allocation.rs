@@ -3,8 +3,8 @@ use std::{future::Future, sync::Arc};
 
 use cma_sandbox_contract::create_allocation as contract;
 
-use crate::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
-use crate::{AdapterError, Result};
+use crate::agent_sandbox::native::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
+use cma_sandbox_contract::error::{AdapterError, Result};
 
 pub use contract::{
     AllocationObject, AllocationPost, AllocationResource, AllocationSend, CreateAllocation,
@@ -202,4 +202,10 @@ pub async fn with_allocation_dispatch<T>(
             effect,
         )
         .await
+}
+
+/// Observe whether this task is executing under an admitted Create dispatch.
+// formal: blocked — Observe the current task's original scope. | Tokio task-local storage | Inside the scope the dispatch is present; outside it and after it returns the dispatch is absent. | create_allocation::tests::dispatch_scope_is_visible_only_while_the_original_effect_runs
+pub fn create_dispatch_active() -> bool {
+    ALLOCATION_DISPATCH.try_with(|_| ()).is_ok()
 }

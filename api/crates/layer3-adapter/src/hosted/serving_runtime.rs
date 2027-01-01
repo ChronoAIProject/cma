@@ -330,9 +330,7 @@ impl HostedAdapter {
         spec: &SandboxSpec,
         request: ProviderSandboxRequest,
     ) -> crate::Result<RuntimeHandle> {
-        if crate::create_allocation::ALLOCATION_DISPATCH
-            .try_with(|_| ())
-            .is_ok()
+        if crate::create_allocation::create_dispatch_active()
             && !self.backend.supports_journaled_create(&request).await?
         {
             return Err(crate::AdapterError::Rejected(
