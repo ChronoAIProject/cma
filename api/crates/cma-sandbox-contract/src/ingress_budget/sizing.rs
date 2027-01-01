@@ -1,6 +1,6 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
-use super::sizing_rules::{initial_floors_fit, with_process_floor};
+use super::sizing_rules::{allocation_total, initial_floors_fit, with_process_floor};
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
 use std::num::NonZeroUsize;
@@ -27,14 +27,12 @@ impl AllocationPlan {
         Self::checked(phase, simultaneous_allocations).map_err(Into::into)
     }
 
+    // formal: core — Report the exact combined allowance or keep the original refusal phase. | ingress_budget::sizing_rules::allocation_total
     pub fn checked(
         phase: &'static str,
         simultaneous_allocations: &[usize],
     ) -> std::result::Result<Self, super::AdmissionRefusal> {
-        let requested_bytes = simultaneous_allocations
-            .iter()
-            .try_fold(0usize, |sum, bytes| sum.checked_add(*bytes))
-            .filter(|bytes| *bytes <= u32::MAX as usize)
+        let requested_bytes = allocation_total(simultaneous_allocations)
             .ok_or(super::AdmissionRefusal::InvalidPlan { phase })?;
         Ok(Self {
             phase,

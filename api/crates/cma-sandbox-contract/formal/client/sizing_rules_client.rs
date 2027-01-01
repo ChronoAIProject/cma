@@ -1,4 +1,4 @@
-use cma_sandbox_contract::ingress_budget::sizing_rules::{initial_floors_fit, with_process_floor};
+use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_prefix, allocation_total, initial_floors_fit, with_process_floor};
 use vstd::prelude::*;
 
 verus! {
@@ -21,6 +21,16 @@ pub fn check_with_process_floor() {
     assert(exact is None);
     let overflow = with_process_floor(21, 4, 3, usize::MAX, 1);
     assert(overflow is None);
+}
+
+pub fn check_allocation_total() {
+    let allocations = [7usize, 3usize];
+    let total = allocation_total(&allocations);
+    reveal_with_fuel(allocation_size_prefix, 4);
+    assert(total == Some(10)); // checks ingress_allocation_total_rule with sizing_rules_client::check_allocation_total in sizing_rules::allocation_total_keeps_exact_bytes_and_refusal_phase
+    let overflow = [usize::MAX, 1usize];
+    let refused = allocation_total(&overflow);
+    assert(refused is None);
 }
 
 }

@@ -28,3 +28,35 @@ pub fn with_process_floor(total: usize, control: usize, transformation: usize, m
         None
     }
 }
+
+// Rule — Charge each allocation in order and keep the exact representable total.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ingress_allocation_total_rule(allocations@, result)))]
+pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
+    let mut total = 0usize;
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= allocations.len(),
+            total as nat == allocation_size_prefix(allocations@, index as nat),
+        decreases allocations.len() - index
+    ))]
+    while index < allocations.len() {
+        let Some(next) = total.checked_add(allocations[index]) else {
+            proof! {
+                assert(allocation_size_prefix(allocations@, (index + 1) as nat)
+                    == total as nat + allocations@[index as int] as nat);
+                allocation_prefix_monotonic(
+                    allocations@, (index + 1) as nat, allocations@.len(),
+                );
+            }
+            return None;
+        };
+        total = next;
+        index += 1;
+    }
+    if total <= u32::MAX as usize {
+        Some(total)
+    } else {
+        None
+    }
+}
