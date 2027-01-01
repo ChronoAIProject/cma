@@ -33,7 +33,7 @@ impl HomeVolumeStore for Homes {
             volume_id: request.volume_id.clone(),
             request_sha256: request.computed_sha256(),
             storage_reference: format!("fixture-{}", request.volume_id),
-            storage_generation: "original-fixture-generation".into(),
+            storage_generation: format!("original-{}", request.volume_id),
         };
         let attachment = HomeVolumeAttachment {
             request: request.clone(),
@@ -228,7 +228,7 @@ async fn channel_home_reconciler_keeps_ordinary_late_home_cleanup_and_matching_h
     let homes = Arc::new(Homes::default());
     for kind in ["reuse_parent", "existing_agent"] {
         let id = format!("sbx_ordinary_{kind}");
-        root(&store, &homes, &id, "missing", None).await;
+        root(&store, &homes, &id, "missing_root", None).await;
         client
             .database(&name)
             .collection::<Document>("bridge_allocations")
