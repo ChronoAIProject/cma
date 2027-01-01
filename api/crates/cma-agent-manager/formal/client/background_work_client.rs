@@ -1,6 +1,6 @@
 use cma_agent_manager::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, pending_start, permit_selection_rule, select_work_permit, shared_permit_answers_once,
+    wake_deadline, work_cancellation, work_completion, work_millis, WorkAdmission,
 };
 use vstd::prelude::*;
 
@@ -47,9 +47,36 @@ pub fn check_permit(startup: Option<u8>, shared: Option<u8>) {
     { None });
     assert(matches!(missing, WorkAdmission::Defer(250)));
     let granted = select_work_permit(Some(1u8), || -> (permit: Option<u8>)
-        ensures permit is None,
+        requires false,
     { None });
     assert(matches!(granted, WorkAdmission::Acquired(1)));
+}
+
+proof fn a_work_permit_has_one_answer<T, F: FnOnce() -> Option<T>>(
+    startup: Option<T>, shared: F, one: WorkAdmission<T>, other: WorkAdmission<T>,
+)
+    requires
+        shared_permit_answers_once(startup, shared),
+        permit_selection_rule(startup, shared, one),
+        permit_selection_rule(startup, shared, other),
+    ensures one == other,
+{
+    if startup is None {
+        let first = match one {
+            WorkAdmission::Acquired(permit) => Some(permit), WorkAdmission::Defer(_) => None,
+        };
+        let second = match other {
+            WorkAdmission::Acquired(permit) => Some(permit), WorkAdmission::Defer(_) => None,
+        };
+        assert(shared.ensures((), first) && shared.ensures((), second));
+    }
+}
+
+pub fn ambiguous_budget_is_refused_only_if_read() {
+    let shared = || -> (out: Option<u8>) ensures true { None };
+    assert(shared.ensures((), Some(1u8)) && shared.ensures((), None));
+    assert(!shared_permit_answers_once(None, shared));
+    assert(shared_permit_answers_once(Some(1u8), shared));
 }
 
 pub fn check_completion(completed: bool, prior: Option<u64>, count: u64) {

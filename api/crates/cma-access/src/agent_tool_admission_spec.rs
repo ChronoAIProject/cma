@@ -32,4 +32,17 @@ pub open spec fn tool_enrollment_candidate(
     agent_tool_initial_candidate_result(status, ready_at, conversation, true)
 }
 
+/// Only an initial Agent reads a fence. That read supplies one complete optional fence.
+#[verifier::prophetic]
+pub open spec fn tool_enrollment_answers_once<F: FnOnce() -> Option<u64>>(
+    status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>, read_fence: F,
+) -> bool {
+    tool_enrollment_candidate(status, ready_at, conversation) ==> (
+        read_fence.requires(())
+        && forall |one: Option<u64>, other: Option<u64>|
+            #[trigger] read_fence.ensures((), one) && #[trigger] read_fence.ensures((), other)
+                ==> one == other
+    )
+}
+
 }
