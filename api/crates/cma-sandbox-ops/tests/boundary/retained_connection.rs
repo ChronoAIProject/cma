@@ -366,7 +366,7 @@ async fn retained_execution_parks_only_the_cancelled_receiver() {
     let authority = || {
         Authority::new(
             OwnershipToken {
-                agent_id: AgentId("receiver".into()),
+                agent_id: layer2_core::AgentId("receiver".into()),
                 instance_id: "worker".into(),
                 epoch: 41,
                 protocol: PROTOCOL_VERSION,
