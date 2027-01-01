@@ -348,7 +348,7 @@ fn foreign_root_is_rejected_before_storage_admission() {
 #[test]
 fn attachment_directions_and_sibling_are_rejected() {
     let root = IngressBudget::new(128 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         2,
         plan(4096),
@@ -379,7 +379,7 @@ fn attachment_directions_and_sibling_are_rejected() {
 #[test]
 fn returned_cache_keeps_attachment_until_its_last_clone_drops() {
     let root = IngressBudget::new(128 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         1,
         plan(4096),

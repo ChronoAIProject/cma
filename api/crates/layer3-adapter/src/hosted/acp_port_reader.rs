@@ -131,18 +131,6 @@ async fn run_bounded(
     .await
 }
 
-impl cma_sandbox_adapter::acp_reader::ActivationReceiver
-    for crate::ingress_budget::observation::DeliveryWatchReceiver<bool>
-{
-    fn take_latest(&mut self) -> bool {
-        crate::ingress_budget::observation::DeliveryWatchReceiver::take_latest(self)
-    }
-
-    async fn changed(&mut self) -> bool {
-        crate::ingress_budget::observation::DeliveryWatchReceiver::changed(self).await.is_ok()
-    }
-}
-
 async fn output_activated(
     activation: &mut Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>>,
 ) -> bool {

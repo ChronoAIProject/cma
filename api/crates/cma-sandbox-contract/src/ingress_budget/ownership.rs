@@ -170,6 +170,25 @@ pub struct SharedOwned<T: ?Sized> {
     pub(super) storage: SharedCustody<ReservationBundle>,
 }
 
+/// A source already allocated with a typed view of its original value.
+pub trait IngressSource<T: ?Sized>: Send + Sync {
+    fn source(&self) -> &T;
+}
+
+impl<T> SharedOwned<T> {
+    /// Erase the payload type in place while retaining its original reservation.
+    // formal: no decision — Unsizing retains the same Arc and original custody.
+    pub fn erase_source<View: ?Sized>(self) -> SharedOwned<dyn IngressSource<View>>
+    where
+        T: IngressSource<View> + 'static,
+    {
+        SharedOwned {
+            value: self.value,
+            storage: self.storage,
+        }
+    }
+}
+
 impl<T: ?Sized> SharedOwned<T> {
     /// Check the root and any attachment required by the receiving policy.
     pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {
@@ -189,8 +208,9 @@ impl<T: ?Sized> SharedOwned<T> {
         Arc::ptr_eq(&self.value, &other.value)
     }
 
-    #[cfg(test)]
-    pub(crate) fn strong_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    // formal: no decision — Read the actual strong count for the original allocation fixture.
+    pub fn strong_count(&self) -> usize {
         Arc::strong_count(&self.value)
     }
 }

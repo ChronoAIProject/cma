@@ -1,4 +1,6 @@
-use std::{fmt, future::Future};
+use std::fmt;
+
+use crate::ingress_budget::diagnostic;
 
 use cma_runtime_wire::{
     runtime_failure::{capacity::RuntimeCapacityFailure, NativeClaimGuardReason, WireValueError},
@@ -12,30 +14,6 @@ use super::{
 
 /// Convenient adapter result.
 pub type Result<T> = std::result::Result<T, AdapterError>;
-
-// Active only within the original adapter-owned diagnostic operation.
-type DiagnosticFormatter = for<'a> fn(fmt::Arguments<'a>) -> Option<String>;
-
-tokio::task_local! {
-    static DIAGNOSTIC_FORMATTER: DiagnosticFormatter;
-}
-
-#[doc(hidden)]
-// formal: no decision — Poll the supplied future under its existing diagnostic formatter.
-pub fn scope_diagnostic_formatter<F: Future>(
-    formatter: DiagnosticFormatter,
-    future: F,
-) -> impl Future<Output = F::Output> {
-    DIAGNOSTIC_FORMATTER.scope(formatter, future)
-}
-
-// formal: blocked — Use the original scoped formatter when present, including refusal. | Tokio task-local and Rust formatting | Outside a scope use the original unbounded format; inside, return the scope's exact result. | ingress_budget::diagnostic::context_tests::context_pressure_preserves_the_original_runtime_category_and_detail
-fn diagnostic_text(detail: fmt::Arguments<'_>) -> Option<String> {
-    match DIAGNOSTIC_FORMATTER.try_with(|format| format(detail)) {
-        Ok(observed) => observed,
-        Err(_) => Some(fmt::format(detail)),
-    }
-}
 
 /// A provider-neutral adapter failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -152,7 +130,7 @@ impl AdapterError {
     // formal: open — Preserve each non-text category and retain the original text on diagnostic refusal.
     pub fn context_formatted(self, detail: fmt::Arguments<'_>) -> Self {
         let context = |category: fn(String) -> Self, message: String, detail| {
-            category(diagnostic_text(format_args!("{detail}: {message}")).unwrap_or(message))
+            category(diagnostic::format_detail(format_args!("{detail}: {message}")).unwrap_or(message))
         };
         match self {
             Self::PromptNotWritten(message) => context(Self::PromptNotWritten, message, detail),
@@ -200,11 +178,11 @@ impl AdapterError {
     #[doc(hidden)]
     // formal: blocked — Keep the rejected category when the diagnostic cannot be admitted. | Rust formatting and scoped diagnostic formatter | Preserve the original operation text or the empty rejection on refusal. | boundary::errors::scoped_adapter_error_preserves_the_existing_failure_on_format_refusal
     pub fn unexpected_reply(operation: &str) -> Self {
-        Self::Rejected(
-            diagnostic_text(format_args!(
+        diagnostic::make_preserving_category(
+            Self::Rejected,
+            format_args!(
                 "runtime returned a reply for a different operation while handling {operation}"
-            ))
-            .unwrap_or_default(),
+            ),
         )
     }
 }

@@ -50,6 +50,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+cma-sandbox-contract = { path = "../cma-sandbox-contract", features = ["test-support"] }
 cma-sandbox-adapter = { path = "../cma-sandbox-adapter", features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tracking-allocator = { version = "=0.4.0", default-features = false }
@@ -2496,7 +2497,7 @@ items = [
     "ingress_budget::IngressOwnershipPolicy::admit_attachment",
     "ingress_budget::IngressOwnershipPolicy::bounds",
     "ingress_budget::IngressOwnershipPolicy::budget",
-    "ingress_budget::IngressOwnershipPolicy::conversation_bounds",
+    "ingress_budget::conversation_bounds",
     "ingress_budget::IngressOwnershipPolicy::new",
     "ingress_budget::IngressOwnershipPolicy::new_admitted",
     "ingress_budget::IngressOwnershipPolicy::reserve",

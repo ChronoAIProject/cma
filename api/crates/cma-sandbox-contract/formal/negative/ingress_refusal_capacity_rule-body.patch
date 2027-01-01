@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -27,3 +27,3 @@
+     pub fn is_capacity(self) -> bool {
+-        matches!(self, Self::AtCapacity { .. })
++        matches!(self, Self::InvalidPlan { .. })
+     }

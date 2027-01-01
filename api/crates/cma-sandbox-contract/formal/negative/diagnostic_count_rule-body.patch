@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/diagnostic_text.rs
++++ b/src/ingress_budget/diagnostic_text.rs
+@@ -56,3 +56,3 @@
+ pub fn add_text_bytes(current: usize, chunk: usize) -> Option<usize> {
+-    current.checked_add(chunk)
++    current.checked_add(chunk.saturating_sub(1))
+ }

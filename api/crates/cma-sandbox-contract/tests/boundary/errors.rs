@@ -167,32 +167,51 @@ fn existing_wire_refusals_keep_concrete_types_and_encoding() {
 
 #[tokio::test]
 async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal() {
-    use cma_sandbox_contract::error::{scope_diagnostic_formatter, AdapterError};
+    use cma_sandbox_contract::{
+        error::AdapterError,
+        ingress_budget::{AllocationPlan, ClassBounds, IngressBudget, IngressClass,
+            IngressOwnershipPolicy, IngressWorkScope},
+    };
 
+    let root = IngressBudget::new(1024 * 1024);
+    let floor = AllocationPlan::checked("diagnostic fixture floor", &[64 * 1024]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root.clone(),
+        ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap(),
+    )
+    .unwrap();
+    let scope = || {
+        IngressWorkScope::new(
+            policy.admit(IngressClass::Data, floor).unwrap(),
+        )
+    };
+    let outer = scope();
+    let inner = scope();
+    let oversized = "x".repeat(root.capacity_bytes());
     let error = AdapterError::Unavailable("original".into());
     assert_eq!(
         error.clone().context("detail"),
         AdapterError::Unavailable("detail: original".into())
     );
 
-    scope_diagnostic_formatter(|_| None, async {
-        assert_eq!(error.clone().context("detail"), error);
+    outer.initialize_owned(|| async {
+        assert_eq!(error.clone().context(&oversized), error);
         assert_eq!(
-            AdapterError::unexpected_reply("inspect"),
+            AdapterError::unexpected_reply(&oversized),
             AdapterError::Rejected(String::new())
         );
-        scope_diagnostic_formatter(|detail| Some(detail.to_string()), async {
+        inner.initialize_owned(|| async {
             assert_eq!(
                 AdapterError::unexpected_reply("inspect"),
                 AdapterError::Rejected(
                     "runtime returned a reply for a different operation while handling inspect".into()
                 )
             );
-        })
-        .await;
-        assert_eq!(error.clone().context("detail"), error);
-    })
-    .await;
+            true
+        }).resolve_diagnostic_bool(&policy, IngressClass::Data).await.unwrap();
+        assert_eq!(error.clone().context(&oversized), error);
+        true
+    }).resolve_diagnostic_bool(&policy, IngressClass::Data).await.unwrap();
 
     assert_eq!(
         error.context("after"),

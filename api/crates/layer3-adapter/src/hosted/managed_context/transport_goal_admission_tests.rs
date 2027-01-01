@@ -9,7 +9,7 @@ use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 struct Source {
-    status: crate::ingress_budget::SharedOwned<status_fixture::Source>,
+    status: crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<status_fixture::Source>>,
     calls: AtomicUsize,
     fault: u8,
     output: Vec<u8>,
@@ -113,7 +113,7 @@ fn binding(
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<Source>,
+    crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Source>>,
 ) {
     let (base, status) = status_fixture::binding(
         policy,

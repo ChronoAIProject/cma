@@ -12,11 +12,15 @@ include!("contract_access_client.rs");
 mod create_allocation_client;
 mod assigned_home_client;
 mod custody_client;
+mod ingress_diagnostic_text_client;
+mod ingress_failure_client;
+mod ingress_root_storage_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;
 mod provider_selection_client;
 mod workspace_removal_client;
+mod runtime_output_ack_error_client;
 
 verus! {
 

@@ -24,7 +24,7 @@ enum Storage {
 impl RuntimeOutputUpdate {
     // Effect and reservation use separate Arcs, each with two counters. This
     // covers their explicit layouts, excluding allocator/OS overhead.
-    pub(crate) const ACCOUNTED_STORAGE_BYTES: usize = size_of::<ConversationUpdate>()
+    pub const ACCOUNTED_STORAGE_BYTES: usize = size_of::<ConversationUpdate>()
         + size_of::<crate::ingress_budget::IngressReservation>()
         + 4 * size_of::<usize>();
 
@@ -47,7 +47,7 @@ impl RuntimeOutputUpdate {
         Self(Storage::Admitted(update))
     }
 
-    pub(crate) fn accounted(
+    pub fn accounted(
         update: ConversationUpdate,
         storage: crate::ingress_budget::IngressReservation,
     ) -> Self {

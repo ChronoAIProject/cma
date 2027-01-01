@@ -72,7 +72,7 @@ impl ClassBounds {
             "resident root and class metadata",
             &[
                 super::classes::storage_bytes().map_err(AdapterError::from)?,
-                super::root_storage::Bootstrap::new().bytes(),
+                super::root_storage::bootstrap().bytes(),
             ],
         )?
         .requested_bytes();
@@ -112,14 +112,14 @@ impl ClassBounds {
         self.metadata
     }
 
-    pub(crate) fn process_storage_bytes(self) -> usize {
+    pub fn process_storage_bytes(self) -> usize {
         self.metadata
-            - super::root_storage::Bootstrap::new().bytes()
+            - super::root_storage::bootstrap().bytes()
             - super::classes::storage_bytes().expect("bounds validate the platform layout")
     }
 
     /// Process-static allocations precede admitted load and outlive attachments.
-    pub(crate) fn with_process_storage(mut self, plan: AllocationPlan) -> Result<Self> {
+    pub fn with_process_storage(mut self, plan: AllocationPlan) -> Result<Self> {
         let metadata = self
             .metadata
             .checked_add(plan.requested_bytes())
@@ -139,7 +139,7 @@ impl ClassBounds {
         self.maximum_attachments.map(NonZeroUsize::get)
     }
 
-    pub(crate) fn with_attachment_limit(mut self, maximum: usize) -> Result<Self> {
+    pub fn with_attachment_limit(mut self, maximum: usize) -> Result<Self> {
         self.maximum_attachments = Some(NonZeroUsize::new(maximum).ok_or_else(invalid)?);
         Ok(self)
     }
@@ -149,7 +149,7 @@ pub fn array_bytes<T>(capacity: usize) -> Result<usize> {
     capacity.checked_mul(size_of::<T>()).ok_or_else(invalid)
 }
 
-pub(crate) fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
+pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
     if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
         return Err(super::AdmissionRefusal::InvalidPlan {
             phase: "unsupported class pool layout",

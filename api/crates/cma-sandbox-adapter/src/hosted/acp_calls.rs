@@ -55,3 +55,10 @@ pub fn result<F: std::ops::Deref<Target = serde_json::Value>, E>(
     }
     Ok(extract(frame))
 }
+
+impl OutputProgress for cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver<u64> {
+    // formal: no decision — Await the original watch and project its success tag.
+    async fn advanced(&mut self) -> bool {
+        self.changed().await.is_ok()
+    }
+}

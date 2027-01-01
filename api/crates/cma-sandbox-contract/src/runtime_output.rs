@@ -10,9 +10,21 @@ pub use cma_runtime_wire::runtime_output::RuntimeOutputSource;
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
-#[path = "runtime_output_ack_error.rs"]
-mod ack_error;
-pub use ack_error::AdmittedAckError;
+use crate::runtime_output_ack_error::AckErrorDisposition;
+pub use crate::runtime_output_ack_error::AdmittedAckError;
+
+// formal: core — Translate the exact acknowledgement disposition using the current diagnostic admission. | runtime_output_ack_error::AdmittedAckError::disposition
+fn legacy_ack_error(error: AdmittedAckError) -> crate::AdapterError {
+    use crate::{ingress_budget::diagnostic::text, AdapterError};
+
+    match error.disposition() {
+        AckErrorDisposition::Rejected(detail) => AdapterError::Rejected(text(detail)),
+        AckErrorDisposition::Unavailable(detail) => AdapterError::Unavailable(text(detail)),
+        AckErrorDisposition::AtCapacity(detail) => AdapterError::AtCapacity(text(detail)),
+        AckErrorDisposition::Unsupported(detail) => AdapterError::Unsupported(text(detail)),
+        AckErrorDisposition::Admission(refusal) => refusal.into(),
+    }
+}
 
 /// The effect and original receipt remain borrowed from the same delivery owner.
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +72,7 @@ impl AdmittedAckReceiver {
 
 impl AdmittedAckSender {
     fn send(&self, source: &RuntimeOutputSource) -> crate::Result<()> {
-        self.send_admitted(source).map_err(AdmittedAckError::legacy)
+        self.send_admitted(source).map_err(legacy_ack_error)
     }
 
     fn send_admitted(&self, source: &RuntimeOutputSource) -> Result<(), AdmittedAckError> {
@@ -95,7 +107,7 @@ impl AdmittedAckSender {
 }
 
 impl RuntimeOutputReceipt {
-    pub(crate) fn control_bound(capacity: usize) -> crate::Result<AllocationPlan> {
+    pub fn control_bound<Frame>(capacity: usize) -> crate::Result<AllocationPlan> {
         let source = AllocationPlan::new(
             "maximum acknowledgement identity",
             &[36, 1024, 64, shared_owner_bytes::<RuntimeOutputSource>()],
@@ -112,7 +124,7 @@ impl RuntimeOutputReceipt {
             &[
                 Self::queue_plan(capacity)?.requested_bytes(),
                 copies,
-                25 + shared_owner_bytes::<tokio_tungstenite::tungstenite::Message>(),
+                25 + shared_owner_bytes::<Frame>(),
             ],
         )
     }
@@ -157,7 +169,7 @@ impl RuntimeOutputReceipt {
         policy: IngressOwnershipPolicy,
         capacity: usize,
     ) -> crate::Result<(AdmittedAckSender, AdmittedAckReceiver)> {
-        Self::admitted_channel_checked(policy, capacity).map_err(AdmittedAckError::legacy)
+        Self::admitted_channel_checked(policy, capacity).map_err(legacy_ack_error)
     }
 
     /// Refuse before allocating the channel or its diagnostics. The legacy

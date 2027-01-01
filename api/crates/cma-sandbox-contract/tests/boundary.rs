@@ -49,3 +49,15 @@ mod ingress_custody;
 
 #[path = "boundary/home_volume_policy.rs"]
 mod home_volume_policy;
+
+#[path = "boundary/ingress_root_storage.rs"]
+mod ingress_root_storage;
+
+#[path = "boundary/ingress_diagnostic_text.rs"]
+mod ingress_diagnostic_text;
+
+#[path = "boundary/ingress_failure.rs"]
+mod ingress_failure;
+
+#[path = "boundary/runtime_output_ack_error.rs"]
+mod runtime_output_ack_error;

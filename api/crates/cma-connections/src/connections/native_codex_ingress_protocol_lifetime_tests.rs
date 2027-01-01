@@ -57,7 +57,7 @@ fn cancelled_before_first_poll_never_reads_the_source() {
 #[test]
 fn last_frame_clone_retains_the_attachment_after_callers_drop() {
     let root = IngressBudget::new(64 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         1,
         plan(4096),
