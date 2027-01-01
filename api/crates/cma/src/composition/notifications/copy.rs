@@ -13,7 +13,7 @@ use mongodb::{bson::Bson, ClientSession};
 
 use crate::store::MongoSandboxStore;
 
-// formal: core — Resolve the current authorized resource and project the automatic copy rules. | cma_notifications::triggers::plan_automatic_copy
+// formal: blocked — Render only the notice action available for the exact owner and retained cause. | MongoDB snapshot and Notifications rule | Read the supplied resource and pending approvals in the inbox session, then apply the typed copy and destination rules. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
 pub(super) async fn automatic(
     stores: &MongoSandboxStore,
     subject: &SubjectId,

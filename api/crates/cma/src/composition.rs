@@ -36,6 +36,8 @@ mod guild_work;
 mod legal_consent;
 mod media;
 mod notifications;
+#[cfg(test)]
+pub(crate) use notifications::routes::notification_copy_authority_for_test;
 mod observation;
 mod outbox;
 #[cfg(test)]

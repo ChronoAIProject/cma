@@ -9,7 +9,7 @@ use mongodb::{bson::doc, ClientSession};
 use super::MongoSandboxStore;
 
 impl MongoSandboxStore {
-    // formal: core — Decode the Sandbox selected by the exact retained ID in the borrowed session. | super::sandboxes::read_sandbox
+    // formal: blocked — Read the exact retained Sandbox in the borrowed session. | MongoDB lookup and BSON decoding | Preserve the exact identifier, missing document and reader failure. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     pub(crate) async fn notification_sandbox(
         &self,
         id: &SandboxId,
@@ -25,7 +25,7 @@ impl MongoSandboxStore {
             .transpose()
     }
 
-    // formal: core — Decode the Agent selected by the exact retained ID in the borrowed session. | super::agents::read_agent
+    // formal: blocked — Read the exact retained Agent in the borrowed session. | MongoDB lookup and BSON decoding | Preserve the exact identifier, missing document and reader failure. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     pub(crate) async fn notification_agent(
         &self,
         id: &AgentId,
@@ -41,7 +41,7 @@ impl MongoSandboxStore {
             .transpose()
     }
 
-    // formal: core — Read the validated pending approvals from the borrowed session. | super::agent_conversation_store::reads::pending_approvals_snapshot
+    // formal: blocked — Read the pending approvals for the supplied Agent in the borrowed session. | MongoDB conversation snapshot | Forward the identifier and session to the existing pending-approvals reader. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     pub(crate) async fn notification_approvals(
         &self,
         id: &AgentId,

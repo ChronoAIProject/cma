@@ -83,7 +83,7 @@ impl InboxAuthority for Authority {
             .map(standing)
     }
 
-    // formal: core — Borrow the verified recipient and exact retained cause. | cma_notifications::triggers::plan_automatic_copy
+    // formal: blocked — Resolve automatic notice copy for the verified recipient through the original inbox snapshot. | Async Notifications port | Forward the exact subject, notice kind, resource, cause and borrowed session when the resource store is present. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     async fn automatic_copy(
         &self,
         subject: &SubjectId,
@@ -148,6 +148,18 @@ pub(in crate::composition) fn router(
     .layer(middleware::from_fn(attach_credential));
     let administration = admin_router(Arc::new(MongoNotifications::new(database, authority)));
     inbox.merge(administration)
+}
+
+#[cfg(test)]
+pub(crate) fn notification_copy_authority_for_test(
+    database: &Database,
+    model: Option<Arc<crate::store::MongoSandboxStore>>,
+) -> impl InboxAuthority {
+    Authority {
+        database: database.clone(),
+        directory: Arc::new(MongoUserDirectoryStore::handles(database)),
+        model,
+    }
 }
 
 #[cfg(test)]
