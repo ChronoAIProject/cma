@@ -19,6 +19,7 @@ mod context;
 mod drain_qualification;
 mod erase_guild_shares;
 pub(in crate::store) mod erase_source_log;
+mod execution_scope_rules;
 pub(crate) mod executor;
 pub(in crate::store) use executor::recheck_records_checkpoint;
 mod guards;
@@ -31,6 +32,7 @@ mod optional;
 mod ownership_rules;
 #[cfg(test)]
 mod ownership_rules_tests;
+mod profile_graph_rules;
 mod profile_refs;
 mod progress;
 pub(crate) mod qualification_record;
@@ -44,6 +46,7 @@ mod resource_execution;
 pub(in crate::store) mod retirement_deferral;
 pub(super) mod sandbox_claims;
 mod scan;
+mod selector_rules;
 mod selectors;
 pub(crate) use drain_qualification::TransactionDrainQualification;
 use layer2_core::{

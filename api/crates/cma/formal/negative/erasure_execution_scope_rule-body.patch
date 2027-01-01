@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/execution_scope_rules.rs
++++ b/src/store/account_erasure/execution_scope_rules.rs
+@@ -40,2 +40,5 @@
+         if owner_with_sandbox {
++            if first_actor.is_some() {
++                return first_actor;
++            }
+             return Some(index);

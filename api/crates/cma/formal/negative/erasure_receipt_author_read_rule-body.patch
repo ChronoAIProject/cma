@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -75,3 +75,3 @@
+     ReceiptAuthorRead {
+-        receipts: ["record.receipts", "audit.receipts"],
++        receipts: ["record.receipts", "record.receipts"],
+         author: "outcome.comment.author_subject",

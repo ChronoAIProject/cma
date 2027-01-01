@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn erasure_receipt_author_match_rule(authors: Seq<&str>, subject: &str, found: bool) -> bool {
+-    found == (exists |i: int| 0 <= i < authors.len() && #[trigger] authors[i]@ == subject@)
++    !found || found == (exists |i: int| 0 <= i < authors.len() && #[trigger] authors[i]@ == subject@)
+ }

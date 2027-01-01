@@ -1,8 +1,13 @@
 //! Indexed attribution selection and transaction-bound removal of execution evidence.
-use super::{catalog::InventorySet, context::Context, Batch, ErasureBlock, Error};
+use super::{
+    catalog::InventorySet,
+    context::Context,
+    execution_scope_rules::{execution_scope_index, ExecutionScopeCandidate},
+    Batch, ErasureBlock, Error,
+};
 use crate::store::resource_access::execution::erasure::{self, EraseError, Scope};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     Database,
 };
 use std::collections::BTreeSet;
@@ -26,6 +31,7 @@ pub(super) async fn namespaces(db: &Database) -> Result<BTreeSet<String>, Error>
         .collect())
 }
 
+// formal: core — Use the checked execution scope, pass the original row identity to the Access transaction and relay its result. | MongoDB and Access | Preserve the selected subject's exact Sandbox inventory and organization protections and retain the collection-specific transaction verdict. | store::account_erasure::execution_scope_rules::execution_scope_index
 pub(super) async fn erase(
     db: &Database,
     collection: &'static str,
@@ -33,27 +39,8 @@ pub(super) async fn erase(
     contexts: &[Context],
     batch: &mut Batch,
 ) -> Result<(), Error> {
-    let context = contexts
-        .iter()
-        .find(|context| {
-            super::context::value(row, erasure::OWNER).and_then(mongodb::bson::Bson::as_str)
-                == Some(context.subject.as_str())
-                && super::context::value(row, erasure::SANDBOX)
-                    .and_then(mongodb::bson::Bson::as_str)
-                    .is_some_and(|id| {
-                        context
-                            .sets
-                            .get(&InventorySet::Sandboxes)
-                            .is_some_and(|ids| ids.contains(id))
-                    })
-        })
-        .or_else(|| {
-            contexts.iter().find(|context| {
-                super::context::value(row, erasure::ACTOR).and_then(mongodb::bson::Bson::as_str)
-                    == Some(context.subject.as_str())
-            })
-        })
-        .ok_or(Error::InvalidRecord(collection))?;
+    let index = execution_scope_for_row(row, contexts).ok_or(Error::InvalidRecord(collection))?;
+    let context = &contexts[index];
     let sandboxes: Vec<_> = context
         .sets
         .get(&InventorySet::Sandboxes)
@@ -100,4 +87,55 @@ pub(super) async fn erase(
         *batch.deleted.entry(name.into()).or_default() += count;
     }
     Ok(())
+}
+
+// formal: core — Supply the scalar owner, Sandbox and actor and each context's lookup of that exact Sandbox. | BSON and BTreeSet | A missing, nonstring or unretained Sandbox has no entry and cannot supply an owner scope. | store::account_erasure::execution_scope_rules::execution_scope_index
+fn execution_scope_for_row(row: &Document, contexts: &[Context]) -> Option<usize> {
+    let sandbox = super::context::value(row, erasure::SANDBOX).and_then(Bson::as_str);
+    let candidates: Vec<_> = contexts
+        .iter()
+        .map(|context| ExecutionScopeCandidate {
+            subject: &context.subject,
+            retained_sandbox: sandbox
+                .and_then(|id| context.sets.get(&InventorySet::Sandboxes)?.get(id))
+                .map(String::as_str),
+        })
+        .collect();
+    execution_scope_index(
+        &candidates,
+        super::context::value(row, erasure::OWNER).and_then(Bson::as_str),
+        sandbox,
+        super::context::value(row, erasure::ACTOR).and_then(Bson::as_str),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn execution_prefers_owner_with_sandbox_and_falls_back_to_scalar_actor() {
+    let mut actor = Context::default();
+    actor.subject = "actor".into();
+    actor
+        .sets
+        .insert(InventorySet::Sandboxes, ["unrelated".into()].into());
+    let mut owner = Context::default();
+    owner.subject = "owner".into();
+    owner.sets.insert(
+        InventorySet::Sandboxes,
+        ["other".into(), "target".into()].into(),
+    );
+    let scopes = [actor, owner];
+    let own = doc! {"erasure_keys_v1": {
+        "owner_subject": "owner", "sandbox_id": "target", "actor_subject": "actor"
+    }};
+    let missing = doc! {"erasure_keys_v1": {"owner_subject": "owner", "actor_subject": "actor"}};
+    let foreign = doc! {"erasure_keys_v1": {
+        "owner_subject": "owner", "sandbox_id": "unrelated", "actor_subject": "actor"
+    }};
+    let malformed = doc! {"erasure_keys_v1": {
+        "owner_subject": ["owner"], "sandbox_id": "target", "actor_subject": ["actor"]
+    }};
+    assert_eq!(execution_scope_for_row(&own, &scopes), Some(1));
+    assert_eq!(execution_scope_for_row(&missing, &scopes), Some(0));
+    assert_eq!(execution_scope_for_row(&foreign, &scopes), Some(0));
+    assert_eq!(execution_scope_for_row(&malformed, &scopes), None);
 }

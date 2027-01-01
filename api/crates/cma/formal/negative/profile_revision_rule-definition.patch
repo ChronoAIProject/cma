@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules_spec.rs
++++ b/src/store/account_erasure/profile_graph_rules_spec.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    match (observation.nested_revision, observation.key) {
++    !observation.content_document || match (observation.nested_revision, observation.key) {
+         (Some(revision), Some(key)) if profile_revision_fields(id, observation, revision) =>

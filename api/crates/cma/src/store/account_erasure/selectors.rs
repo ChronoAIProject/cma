@@ -2,6 +2,7 @@
 use super::{
     catalog::{Erasure, InventorySet as Set, KeyRule, ReferenceRule as Ref},
     context::Context,
+    selector_rules::{receipt_author_matches, receipt_author_read},
 };
 use mongodb::bson::{Bson, Document};
 
@@ -158,29 +159,22 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
         _ => false,
     }
 }
+// formal: core — Read the checked receipt trees and pass every observed comment author to the exact subject check. | BSON | Preserve document-only receipt trees and receipt rows, and read all actual author strings in each outcome. | store::account_erasure::selector_rules::receipt_author_matches
 fn receipt_author(row: &Document, subject: &str) -> bool {
-    ["record.receipts", "audit.receipts"].iter().any(|path| {
-        super::context::value(row, path)
-            .and_then(Bson::as_document)
-            .is_some_and(|receipts| {
-                receipts.values().any(|receipt| {
-                    receipt.as_document().is_some_and(|receipt| {
-                        strings(receipt, "outcome.comment.author_subject").contains(&subject)
-                    })
-                })
-            })
-    })
+    let read = receipt_author_read();
+    let authors: Vec<_> = read
+        .receipts
+        .into_iter()
+        .filter_map(|path| super::context::value(row, path).and_then(Bson::as_document))
+        .flat_map(Document::values)
+        .filter_map(Bson::as_document)
+        .flat_map(|receipt| strings(receipt, read.author))
+        .collect();
+    receipt_author_matches(&authors, subject)
 }
-pub(super) fn destructive(rule: Erasure) -> bool {
-    matches!(
-        rule,
-        Erasure::Owner(_)
-            | Erasure::Linked(..)
-            | Erasure::LinkedKey(..)
-            | Erasure::OwnerKey(_)
-            | Erasure::Reference(Ref::ActivityTargets | Ref::DiagnosticBindings)
-    )
-}
+
+pub(super) use super::selector_rules::destructive_selector as destructive;
+
 pub(super) fn agents(contexts: &[Context]) -> std::collections::BTreeSet<String> {
     contexts
         .iter()
@@ -230,6 +224,32 @@ fn json_names(value: &serde_json::Value, values: &[String]) -> bool {
 mod json_residue_tests {
     use super::*;
     use mongodb::bson::doc;
+
+    #[test]
+    fn catalog_distinguishes_destruction_from_reference_redaction() {
+        assert!(destructive(Erasure::Reference(Ref::DiagnosticBindings)));
+        assert!(destructive(Erasure::Reference(Ref::ActivityTargets)));
+        assert!(!destructive(Erasure::Reference(Ref::Documents)));
+    }
+
+    #[test]
+    fn a_comment_receipt_matches_the_exact_subject_in_either_tree() {
+        for tree in ["record", "audit"] {
+            let row = doc! {
+                (tree): {"receipts": {
+                    "other": {"outcome": {"comment": {"author_subject": "other"}}},
+                    "misleading": {"outcome": {"author_subject": "stranger"}},
+                    "last": {"outcome": {"comment": {"author_subject": "member"}}}
+                }}
+            };
+            assert!(receipt_author(&row, "member"));
+            assert!(!receipt_author(&row, "stranger"));
+        }
+        let malformed = doc! {"record": {"receipts": [
+            {"outcome": {"comment": {"author_subject": "member"}}}
+        ]}};
+        assert!(!receipt_author(&malformed, "member"));
+    }
 
     fn context() -> Context {
         let mut context = Context::default();
