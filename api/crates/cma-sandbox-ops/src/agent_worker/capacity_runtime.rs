@@ -3,10 +3,8 @@
 //! reconnect, settings/context replay or PublishConnection fallback exists here.
 use std::sync::Arc;
 
+use super::capacity_request::{native_recovery_request, validate_recovery_completion};
 use async_trait::async_trait;
-use cma_sandbox_ops::agent_worker::capacity_request::{
-    native_recovery_request, validate_recovery_completion,
-};
 use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
@@ -19,26 +17,31 @@ use layer2_core::{
         },
         Agent, AgentUpdateRecorder,
     },
-    RuntimeCapabilities,
+    AgentId, RuntimeCapabilities,
 };
 use layer3_adapter::{
     agent_capacity_recovery::{CapacityRecoveryError, ConfirmedAgentState},
-    ConversationChannel, ConversationUpdate, SandboxAdapter,
+    ConversationChannel, ConversationInputSender, ConversationUpdate, SandboxAdapter,
 };
 use tokio::sync::mpsc;
 
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use super::capacity_runtime_rules::{
+    recovery_activation_step, recovery_completed_step, recovery_native_state,
+    recovery_provider_error, NativeRecoveryDisposition, NativeRecoveryState,
+    RecoveryActivationStep, RecoveryCompletedStep,
+};
 
-pub(crate) struct RestrictedRecoveryRuntime {
+pub struct RestrictedRecoveryRuntime<R> {
     adapter: Arc<dyn SandboxAdapter>,
-    registry: Arc<LiveAgentRegistry>,
+    registry: R,
     recorder: Arc<dyn AgentUpdateRecorder>,
 }
 
-impl RestrictedRecoveryRuntime {
-    pub(crate) fn new(
+impl<R> RestrictedRecoveryRuntime<R> {
+    // formal: no decision — Store the original Adapter, registry and update recorder.
+    pub fn new(
         adapter: Arc<dyn SandboxAdapter>,
-        registry: Arc<LiveAgentRegistry>,
+        registry: R,
         recorder: Arc<dyn AgentUpdateRecorder>,
     ) -> Self {
         Self {
@@ -49,7 +52,7 @@ impl RestrictedRecoveryRuntime {
     }
 }
 
-pub(crate) struct RetainedAttachment {
+pub struct RetainedAttachment {
     channel: ConversationChannel,
     updates: mpsc::Receiver<ConversationUpdate>,
     work: RecoveryWork,
@@ -58,9 +61,10 @@ pub(crate) struct RetainedAttachment {
 }
 
 #[async_trait]
-impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
+impl<R: RecoveryRegistry> CapacityRecoveryRuntime for RestrictedRecoveryRuntime<R> {
     type Attachment = RetainedAttachment;
 
+    // formal: blocked — Validate the original claim and confirm the native receipt against it. | RecoveryWork and Adapter future | native_recovery_request and RecoveryConfirmation::validate_for | capacity_recovery::retained_request_refuses_displaced_agent_and_fence
     async fn reattach_existing(
         &self,
         claim: &RecoveryClaim,
@@ -79,19 +83,15 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         Ok(attached)
     }
 
+    // formal: blocked — Use the exact current registry observation or the fresh restricted attachment before publication. | RecoveryActivation, process registry and Adapter future | recovery_completed_step and native_recovery_request | capacity_recovery::restricted_runtime_preserves_provider_and_activation_dispositions
     async fn reattach_completed(
         &self,
         activation: &RecoveryActivation,
     ) -> Result<CompletedAttachment<Self::Attachment>, RecoveryError> {
         let target = activation.target();
-        if self.registry.recovery_attachment_is_active(
-            &LiveAgentTarget {
-                agent_id: target.agent_id.clone(),
-                conversation_id: target.conversation_id.clone(),
-                runtime_generation: target.conversation_generation,
-            },
-            activation.writer_fence(),
-        ) {
+        if recovery_completed_step(self.registry.active(target, activation.writer_fence()))
+            == RecoveryCompletedStep::AlreadyActive
+        {
             // The service rechecks its exact receipt and current authority after
             // this observation too. No staged entry is promoted or native
             // confirmation/acknowledgement invented for an existing connection.
@@ -112,6 +112,7 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         })
     }
 
+    // formal: blocked — Qualify the exact durable completion before staging and publishing this writer. | RecoveryWork, process registry and native channel | validate_recovery_completion and recovery_activation_step | capacity_recovery::restricted_runtime_rolls_back_only_a_failed_publication
     async fn acknowledge(
         &self,
         attachment: Self::Attachment,
@@ -121,28 +122,26 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         let fence = attachment.authority_fence;
         let staged = self
             .registry
-            .attach(
-                completed.request.agent_id.clone(),
-                completed.target.conversation_id.clone(),
-                completed.target.conversation_generation,
+            .stage(RecoveryRegistryWrite {
+                agent_id: completed.request.agent_id.clone(),
+                conversation_id: completed.target.conversation_id.clone(),
+                conversation_generation: completed.target.conversation_generation,
                 fence,
-                attachment.capabilities,
-                attachment.channel.input,
-                attachment.updates,
-                self.recorder.clone(),
-            )
+                capabilities: attachment.capabilities,
+                input: attachment.channel.input,
+                updates: attachment.updates,
+                recorder: self.recorder.clone(),
+            })
             .map_err(|_| RecoveryError::Conflict)?;
-        if self.registry.publish_and_activate(&staged).is_err() {
-            self.registry.rollback(&staged);
-            return Err(RecoveryError::Unavailable);
-        }
+        publish_recovery_stage(&self.registry, &staged)?;
         // The existing recorder ACKs each native frame only after its own exact
         // durable output receipt. No blanket output cursor is acknowledged here.
         Ok(())
     }
 }
 
-impl RestrictedRecoveryRuntime {
+impl<R> RestrictedRecoveryRuntime<R> {
+    // formal: blocked — Perform the restricted Adapter exchange and retain its exact confirmation and channel. | restricted native IO and bounded receiver | native_recovery_request, recovery_provider_error and recovery_native_state | capacity_recovery::restricted_runtime_preserves_provider_and_activation_dispositions
     async fn connect(
         &self,
         work: &RecoveryWork,
@@ -156,23 +155,12 @@ impl RestrictedRecoveryRuntime {
             .adapter
             .reconnect_agent_for_capacity_recovery(&request, updates)
             .await
-            .map_err(|error| match error {
-                CapacityRecoveryError::Unsupported | CapacityRecoveryError::Unavailable => {
-                    RecoveryError::Unavailable
-                }
-                CapacityRecoveryError::IdentityConflict => RecoveryError::Conflict,
-                CapacityRecoveryError::StateUnconfirmed
-                | CapacityRecoveryError::OutputUnconfirmed => RecoveryError::InvalidEvidence,
-            })?;
+            .map_err(provider_recovery_error)?;
         connection
             .confirmation()
             .validate_for(&request)
             .map_err(|_| RecoveryError::InvalidEvidence)?;
-        let native_state = match &connection.confirmation().native_state {
-            ConfirmedAgentState::Idle => ConfirmedNativeState::Idle,
-            ConfirmedAgentState::Working { .. } => ConfirmedNativeState::Working,
-            ConfirmedAgentState::WaitingApproval { .. } => ConfirmedNativeState::WaitingApproval,
-        };
+        let native_state = confirmed_recovery_state(&connection.confirmation().native_state);
         let confirmation = RecoveryConfirmation {
             operation_key: request.operation_key,
             target: target.clone(),
@@ -192,5 +180,60 @@ impl RestrictedRecoveryRuntime {
             },
             confirmation,
         ))
+    }
+}
+
+/// The existing process-local registry accepts a staged writer only after the
+/// retained completion is validated by the recovery runtime.
+pub trait RecoveryRegistry: Send + Sync {
+    type Staged;
+    type Error;
+
+    fn active(&self, target: &RecoveryTarget, fence: u64) -> bool;
+    fn stage(&self, write: RecoveryRegistryWrite) -> Result<Self::Staged, Self::Error>;
+    fn publish(&self, staged: &Self::Staged) -> Result<(), Self::Error>;
+    fn rollback(&self, staged: &Self::Staged);
+}
+
+pub struct RecoveryRegistryWrite {
+    pub agent_id: AgentId,
+    pub conversation_id: String,
+    pub conversation_generation: u64,
+    pub fence: u64,
+    pub capabilities: RuntimeCapabilities,
+    pub input: ConversationInputSender,
+    pub updates: mpsc::Receiver<ConversationUpdate>,
+    pub recorder: Arc<dyn AgentUpdateRecorder>,
+}
+
+// formal: blocked — Publish the exact staged writer and roll it back on a known publication failure. | process-local Registry | recovery_activation_step | capacity_recovery::restricted_runtime_rolls_back_only_a_failed_publication
+pub fn publish_recovery_stage<R: RecoveryRegistry>(
+    registry: &R,
+    staged: &R::Staged,
+) -> Result<(), RecoveryError> {
+    match recovery_activation_step(registry.publish(staged)) {
+        RecoveryActivationStep::Activated => Ok(()),
+        RecoveryActivationStep::Rollback => {
+            registry.rollback(staged);
+            Err(RecoveryError::Unavailable)
+        }
+    }
+}
+
+// formal: blocked — Project the proved provider disposition to the current Layer 2 recovery error. | Layer 2 RecoveryError | recovery_provider_error | capacity_recovery::restricted_runtime_preserves_provider_and_activation_dispositions
+pub fn provider_recovery_error(error: CapacityRecoveryError) -> RecoveryError {
+    match recovery_provider_error(error) {
+        NativeRecoveryDisposition::Unavailable => RecoveryError::Unavailable,
+        NativeRecoveryDisposition::Conflict => RecoveryError::Conflict,
+        NativeRecoveryDisposition::InvalidEvidence => RecoveryError::InvalidEvidence,
+    }
+}
+
+// formal: blocked — Project the proved native state category into the current recovery receipt. | Layer 2 ConfirmedNativeState | recovery_native_state | capacity_recovery::restricted_runtime_preserves_provider_and_activation_dispositions
+pub fn confirmed_recovery_state(state: &ConfirmedAgentState) -> ConfirmedNativeState {
+    match recovery_native_state(state) {
+        NativeRecoveryState::Idle => ConfirmedNativeState::Idle,
+        NativeRecoveryState::Working => ConfirmedNativeState::Working,
+        NativeRecoveryState::WaitingApproval => ConfirmedNativeState::WaitingApproval,
     }
 }

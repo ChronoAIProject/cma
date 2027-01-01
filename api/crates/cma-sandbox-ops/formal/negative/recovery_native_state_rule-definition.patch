@@ -1,0 +1,9 @@
+--- a/src/agent_worker/capacity_runtime_rules_spec.rs
++++ b/src/agent_worker/capacity_runtime_rules_spec.rs
+@@ -13,4 +13,4 @@
+ ) -> bool {
+-    &&& (state is Idle <==> result is Idle)
+-    &&& (state is Working <==> result is Working)
++    &&& (state is Idle ==> result is Idle)
++    &&& (result is Working ==> state is Working)
+     &&& (state is WaitingApproval <==> result is WaitingApproval)

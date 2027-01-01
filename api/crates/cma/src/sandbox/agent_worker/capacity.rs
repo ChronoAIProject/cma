@@ -1,8 +1,8 @@
 //! Route capacity recovery through receipt-bound authority.
 use super::AgentWorker;
 
-#[path = "capacity_recovery.rs"]
-pub(crate) mod recovery;
+#[path = "capacity_recovery_ports.rs"]
+mod recovery;
 
 #[path = "recovery_commands.rs"]
 pub(crate) mod commands;
@@ -69,7 +69,7 @@ impl AgentWorker {
         &self,
         service: std::sync::Arc<crate::store::agent_capacity_recovery::RecoveryService>,
     ) {
-        let runtime = recovery::RestrictedRecoveryRuntime::new(
+        let runtime = recovery::runtime(
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),
@@ -106,7 +106,7 @@ impl AgentWorker {
         >,
         layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError,
     > {
-        let runtime = recovery::RestrictedRecoveryRuntime::new(
+        let runtime = recovery::runtime(
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),
@@ -130,7 +130,7 @@ impl AgentWorker {
         >,
         layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError,
     > {
-        let runtime = recovery::RestrictedRecoveryRuntime::new(
+        let runtime = recovery::runtime(
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),

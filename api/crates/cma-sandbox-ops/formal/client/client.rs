@@ -1100,6 +1100,8 @@ mod startup_hold_sweep;
 mod startup_hold_work_client;
 #[path = "live_skill_publication_client.rs"]
 mod live_skill_publication_client;
+#[path = "capacity_runtime_client.rs"]
+mod capacity_runtime_client;
 mod runtime_proof_scope;
 
 mod reconciliation_telemetry_client;

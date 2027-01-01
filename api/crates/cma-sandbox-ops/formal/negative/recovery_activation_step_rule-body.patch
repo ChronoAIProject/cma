@@ -1,0 +1,7 @@
+--- a/src/agent_worker/capacity_runtime_rules.rs
++++ b/src/agent_worker/capacity_runtime_rules.rs
+@@ -58,3 +58,3 @@
+         Ok(()) => RecoveryActivationStep::Activated,
+-        Err(_) => RecoveryActivationStep::Rollback,
++        Err(_) => RecoveryActivationStep::Activated,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/capacity_runtime_rules.rs
++++ b/src/agent_worker/capacity_runtime_rules.rs
+@@ -73,3 +73,3 @@
+     if active {
+-        RecoveryCompletedStep::AlreadyActive
++        RecoveryCompletedStep::Reattach
+     } else {

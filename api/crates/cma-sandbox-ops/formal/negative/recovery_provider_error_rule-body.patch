@@ -1,0 +1,7 @@
+--- a/src/agent_worker/capacity_runtime_rules.rs
++++ b/src/agent_worker/capacity_runtime_rules.rs
+@@ -22,3 +22,3 @@
+         Unsupported | Unavailable => NativeRecoveryDisposition::Unavailable,
+-        IdentityConflict => NativeRecoveryDisposition::Conflict,
++        IdentityConflict => NativeRecoveryDisposition::Unavailable,
+         StateUnconfirmed | OutputUnconfirmed => NativeRecoveryDisposition::InvalidEvidence,

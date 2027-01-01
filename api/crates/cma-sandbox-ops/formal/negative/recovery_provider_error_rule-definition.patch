@@ -1,0 +1,9 @@
+--- a/src/agent_worker/capacity_runtime_rules_spec.rs
++++ b/src/agent_worker/capacity_runtime_rules_spec.rs
+@@ -6,4 +6,4 @@
+     &&& ((error is Unsupported || error is Unavailable) <==> result is Unavailable)
+-    &&& (error is IdentityConflict <==> result is Conflict)
+-    &&& ((error is StateUnconfirmed || error is OutputUnconfirmed) <==> result is InvalidEvidence)
++    &&& (result is Conflict ==> error is IdentityConflict)
++    &&& ((error is StateUnconfirmed || error is OutputUnconfirmed) ==> result is InvalidEvidence)
+ }

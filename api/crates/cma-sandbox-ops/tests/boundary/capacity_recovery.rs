@@ -134,3 +134,115 @@ pub(super) fn recovery_fixture() -> (Agent, RecoveryWork) {
     };
     (agent, work)
 }
+
+#[test]
+fn restricted_runtime_preserves_provider_and_activation_dispositions() {
+    use cma_sandbox_ops::agent_worker::{
+        capacity_runtime::{confirmed_recovery_state, provider_recovery_error},
+        capacity_runtime_rules::{recovery_completed_step, RecoveryCompletedStep},
+    };
+    use layer2_core::sandbox::agent_capacity_recovery::state::ConfirmedNativeState;
+    use layer3_adapter::agent_capacity_recovery::{CapacityRecoveryError, ConfirmedAgentState};
+
+    for (error, expected) in [
+        (
+            CapacityRecoveryError::Unsupported,
+            RecoveryError::Unavailable,
+        ),
+        (
+            CapacityRecoveryError::Unavailable,
+            RecoveryError::Unavailable,
+        ),
+        (
+            CapacityRecoveryError::IdentityConflict,
+            RecoveryError::Conflict,
+        ),
+        (
+            CapacityRecoveryError::StateUnconfirmed,
+            RecoveryError::InvalidEvidence,
+        ),
+        (
+            CapacityRecoveryError::OutputUnconfirmed,
+            RecoveryError::InvalidEvidence,
+        ),
+    ] {
+        assert_eq!(provider_recovery_error(error), expected);
+    }
+    assert_eq!(
+        confirmed_recovery_state(&ConfirmedAgentState::Idle),
+        ConfirmedNativeState::Idle
+    );
+    assert_eq!(
+        confirmed_recovery_state(&ConfirmedAgentState::Working {
+            prompt_id: "accepted".into(),
+        }),
+        ConfirmedNativeState::Working
+    );
+    assert_eq!(
+        confirmed_recovery_state(&ConfirmedAgentState::WaitingApproval {
+            prompt_id: "accepted".into(),
+            approval_id: "original".into(),
+        }),
+        ConfirmedNativeState::WaitingApproval
+    );
+    assert_eq!(
+        recovery_completed_step(true),
+        RecoveryCompletedStep::AlreadyActive
+    );
+    assert_eq!(
+        recovery_completed_step(false),
+        RecoveryCompletedStep::Reattach
+    );
+}
+
+#[test]
+fn restricted_runtime_rolls_back_only_a_failed_publication() {
+    use cma_sandbox_ops::agent_worker::capacity_runtime::{
+        publish_recovery_stage, RecoveryRegistry, RecoveryRegistryWrite,
+    };
+    use std::sync::Mutex;
+
+    struct Recorder {
+        succeeds: bool,
+        calls: Mutex<Vec<(&'static str, u64)>>,
+    }
+    impl RecoveryRegistry for Recorder {
+        type Staged = u64;
+        type Error = ();
+
+        fn active(&self, _: &RecoveryTarget, _: u64) -> bool {
+            panic!("activation cannot replace a durable receipt with a registry read");
+        }
+
+        fn stage(&self, _: RecoveryRegistryWrite) -> Result<Self::Staged, Self::Error> {
+            panic!("activation must use the original staged writer");
+        }
+
+        fn publish(&self, staged: &Self::Staged) -> Result<(), Self::Error> {
+            self.calls.lock().unwrap().push(("publish", *staged));
+            self.succeeds.then_some(()).ok_or(())
+        }
+
+        fn rollback(&self, staged: &Self::Staged) {
+            self.calls.lock().unwrap().push(("rollback", *staged));
+        }
+    }
+    let rejected = Recorder {
+        succeeds: false,
+        calls: Mutex::default(),
+    };
+    assert_eq!(
+        publish_recovery_stage(&rejected, &71),
+        Err(RecoveryError::Unavailable)
+    );
+    assert_eq!(
+        rejected.calls.into_inner().unwrap(),
+        [("publish", 71), ("rollback", 71)]
+    );
+    let applied = Recorder {
+        succeeds: true,
+        calls: Mutex::default(),
+    };
+    assert_eq!(publish_recovery_stage(&applied, &63), Ok(()));
+    assert_eq!(applied.calls.into_inner().unwrap(), [("publish", 63)]);
+}
