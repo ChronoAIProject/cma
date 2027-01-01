@@ -13,17 +13,6 @@ use crate::{
     AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
 };
 
-impl From<InspectionError> for AdapterError {
-    // formal: blocked — Preserve Layer 3 Kubernetes error telemetry and exact failure classification. | Typed provider error | Map each Adapter variant to its existing Layer 3 result. | agent_sandbox::nonexecuting::tests::inspection_error_keeps_layer3_refusals
-    fn from(error: InspectionError) -> Self {
-        match error {
-            InspectionError::Provider(error) => api_error(error),
-            InspectionError::Rejected(detail) => rejected(detail),
-            InspectionError::Unavailable(detail) => unavailable(detail),
-        }
-    }
-}
-
 impl AgentSandboxClient {
     // formal: blocked — Pass the retained, typed Sandbox authority into the Adapter CAS. | Layer 3 request rendering and Adapter suspension | Preserve the exact runtime handle, typed proof and existing wait. | agent_sandbox::pool::backend_tests::assignment_cache::nonexecuting::nonexecuting_suspension_uses_observed_cas_and_keeps_original_home
     pub(crate) async fn suspend_nonexecuting_runtime(

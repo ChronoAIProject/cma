@@ -5678,3 +5678,16 @@ items = [
     "managed_context_transport",
     "replace_managed_prefix",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Convert original provider failures to the shared adapter error while preserving receiver evidence."
+items = [
+    "adapter_error",
+    "adapter_error::api_error",
+    "adapter_error::observe_receiver_dependency",
+    "adapter_error::pool_verification_error",
+    "native_http_observation::hyper_failure",
+    "native_http_observation::kube_failure",
+    "native_http_observation::transport_failure",
+]

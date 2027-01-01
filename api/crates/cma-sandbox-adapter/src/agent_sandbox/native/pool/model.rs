@@ -1,5 +1,7 @@
 use kube::api::DynamicObject;
 
+pub(super) use crate::adapter_error::pool_verification_error;
+
 pub(super) use super::home_origin::{digest, recorded_digest};
 
 use super::{rejected, AgentSandboxConfig, Result};
@@ -24,7 +26,7 @@ use crate::{
         pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
     },
     native_vct_recovery_policy::native_recovery_claim_name,
-    pool_model_verify::{self, PoolVerificationError},
+    pool_model_verify,
 };
 
 pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
@@ -37,18 +39,6 @@ pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -
 
 pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     pool_model_verify::verify_spec(actual, desired).map_err(pool_verification_error)
-}
-
-pub(super) fn pool_verification_error(error: PoolVerificationError) -> cma_sandbox_contract::error::AdapterError {
-    match error {
-        PoolVerificationError::Identity => rejected("native pool resource identity does not match"),
-        PoolVerificationError::ConfigurationDrift => {
-            cma_sandbox_contract::error::AdapterError::NativePoolConfigurationDrift
-        }
-        PoolVerificationError::Conflict => {
-            rejected("native pool resource conflicts with its recorded configuration")
-        }
-    }
 }
 
 pub(super) use crate::management_target::POOL_OP_FENCE_ANNOTATION;

@@ -11,6 +11,8 @@ pub use cma_runtime_wire::{
     wire::v4::InitializeWorkspaceFailureEvidence,
 };
 
+pub use crate::runtime_startup::{RuntimeStartupFailure, RuntimeStartupProbe, START_LIMIT};
+
 /// Classification of a runtime startup failure.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,3 +55,7 @@ pub struct RuntimeTargetStartupExit {
     pub exit_code: i32,
     pub reason: Option<String>,
 }
+
+mod adapter_error;
+pub use adapter_error::{scope_diagnostic_formatter, AdapterError, Result};
+pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;

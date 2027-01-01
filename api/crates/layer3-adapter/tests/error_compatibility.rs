@@ -42,7 +42,9 @@ fn typed_capacity_and_startup_hold_keep_their_payloads() {
         class: RuntimeWorkloadClass::Continuity,
         reason,
     };
-    let error: AdapterError = failure.into();
+    let canonical: contract::Result<()> = Err(failure.into());
+    let legacy: layer3_adapter::Result<()> = canonical;
+    let error: AdapterError = legacy.unwrap_err();
     assert_eq!(failure.code(), "runtime_stream_capacity_exhausted");
     assert_eq!(
         error.to_string(),

@@ -1,6 +1,6 @@
 use super::NativePoolSpecValidation;
 use cma_sandbox_adapter::native_claims::{
-    self, ClaimBinding, NativeClaimError, ObservedClaim, RetainedClaim,
+    self, ClaimBinding, ObservedClaim, RetainedClaim,
 };
 use cma_sandbox_adapter::native_claims_policy::{native_claim_journal, NativeClaimJournal};
 use kube::api::DynamicObject;
@@ -176,16 +176,4 @@ pub(super) fn receipt(
         request,
         native_claims::claim_receipt(actual)?,
     ))
-}
-
-impl From<NativeClaimError> for crate::AdapterError {
-    // formal: blocked — Preserve the four Claim provider and refusal routes. | Foreign Kubernetes and Adapter errors | Convert provider and shape errors with their existing mappers, and preserve rejected and unavailable details. | agent_sandbox::pool::tests::native_claim_errors_keep_the_existing_adapter_routes
-    fn from(error: NativeClaimError) -> Self {
-        match error {
-            NativeClaimError::Provider(error) => api_error(error),
-            NativeClaimError::Shape(error) => model::pool_verification_error(error),
-            NativeClaimError::Rejected(detail) => rejected(detail),
-            NativeClaimError::Unavailable(detail) => unavailable(detail),
-        }
-    }
 }

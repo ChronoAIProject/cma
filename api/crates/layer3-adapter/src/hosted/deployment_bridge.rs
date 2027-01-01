@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::provider::ProviderSandboxRequest;
 #[cfg(test)]
 use crate::provider::ProviderImage;
-use cma_sandbox_adapter::hosted_deployment::{self as deployment, DeploymentError, DeploymentRef, DeploymentSpecRef};
+use cma_sandbox_adapter::hosted_deployment::{self as deployment, DeploymentRef, DeploymentSpecRef};
 use crate::{
     AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
     RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
@@ -121,16 +121,6 @@ impl HostedDeployment {
             |env| super::deployment_request::apply_retained_journal_policy(spec, env),
             |request| super::home::render(request, spec),
         )
-    }
-}
-
-impl From<DeploymentError> for AdapterError {
-    fn from(error: DeploymentError) -> Self {
-        match error {
-            DeploymentError::Rejected(detail) => Self::Rejected(detail),
-            DeploymentError::Provider(error) => error.into(),
-            DeploymentError::Wire(error) => error.into(),
-        }
     }
 }
 

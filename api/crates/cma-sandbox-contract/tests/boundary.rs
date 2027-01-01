@@ -15,3 +15,6 @@ mod boundary {
     mod values;
     mod wire_port;
 }
+
+#[path = "boundary/ingress_custody.rs"]
+mod ingress_custody;

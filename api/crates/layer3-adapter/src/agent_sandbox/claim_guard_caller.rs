@@ -2,7 +2,9 @@
 
 use super::{model, AgentSandboxClient, PodBinding};
 use crate::{AdapterError, Result, RuntimeHandle};
-use cma_sandbox_adapter::claim_readiness::{self, ClaimReadinessError, Sample};
+use cma_sandbox_adapter::claim_readiness::{self, Sample};
+#[cfg(test)]
+use cma_sandbox_adapter::claim_readiness::ClaimReadinessError;
 use cma_sandbox_adapter::claim_readiness_policy::{create_readiness_route, CreateReadinessRoute};
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
@@ -18,36 +20,6 @@ pub(super) use claim_readiness::{
 pub use claim_readiness::{with_initial_native_home_readiness_recheck, NativeClaimGuardReason};
 #[cfg(test)]
 use claim_readiness::{HOME_RECHECK_BUDGET, POLL};
-
-impl ClaimReadinessError for AdapterError {
-    // formal: no decision — Wrap the original readiness reason in the port error.
-    fn refused(reason: NativeClaimGuardReason) -> Self {
-        AdapterError::NativeClaimNotReady(reason)
-    }
-
-    // formal: blocked — Extract only an existing typed readiness refusal. | Layer 3 AdapterError variants | Preserve each original reason. No other provider error has a readiness reason. | claim_readiness_keeps_original_error_categories
-    fn reason(&self) -> Option<NativeClaimGuardReason> {
-        match self {
-            AdapterError::NativeClaimNotReady(reason) => Some(*reason),
-            _ => None,
-        }
-    }
-
-    // formal: no decision — Carry the exact rejection message into the existing error.
-    fn rejected(message: &'static str) -> Self {
-        super::rejected(message)
-    }
-
-    // formal: blocked — Classify the existing provider unavailable outcome. | Layer 3 AdapterError variants | Preserve the original match used by the initial poll and bounded recheck. | claim_readiness_keeps_original_error_categories
-    fn unavailable(&self) -> bool {
-        matches!(self, AdapterError::Unavailable(_))
-    }
-
-    // formal: blocked — Classify the existing provider capacity refusal. | Layer 3 AdapterError variants | Preserve the original recheck-only capacity handling. | claim_readiness_keeps_original_error_categories
-    fn at_capacity(&self) -> bool {
-        matches!(self, AdapterError::AtCapacity(_))
-    }
-}
 
 // formal: blocked — Forward the observer and its Layer 3 result to the task-scoped Home wait. | Tokio task-local readiness observation | Preserve the original observation and typed result. | agent_sandbox::claim_guard::tests::initial_home_recheck_preserves_restart_history_and_lease_deadline
 pub(super) async fn wait_home<F, Fut>(observe: F) -> Result<PodBinding>
