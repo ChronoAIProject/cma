@@ -29,7 +29,7 @@ use mongodb::{
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -829,17 +829,11 @@ async fn only_a_transient_driver_error_starts_again() {
 /// An address at which no server listens.
 const NO_SERVER: &str = "mongodb://127.0.0.1:1";
 
-/// Cleanup with one slot, which opens its sessions at this server. It counts the sessions that it ends.
-async fn one_slot(server: &str) -> (Arc<QuarantineCapacity>, Arc<AtomicUsize>) {
-    let ended = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&ended);
+/// Cleanup with one slot, which opens its sessions at this server.
+async fn one_slot(server: &str) -> Arc<QuarantineCapacity> {
     let options = ClientOptions::parse(server).await.unwrap();
-    let capacity = QuarantineCapacity::for_test_with_options(1, Duration::from_secs(5), options);
-    let capacity = capacity.with_kill_hook_for_test(Arc::new(move |_, _| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
-    }));
-    (Arc::new(capacity), ended)
+    let limit = Duration::from_secs(5);
+    Arc::new(QuarantineCapacity::with_limits(1, limit, options))
 }
 
 #[tokio::test]
@@ -857,7 +851,7 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
     assert!(names(&commands).is_empty());
     assert_eq!(store.base.effects(), ["startup_purge_reserve"]);
 
-    let (cleanup, _) = one_slot(NO_SERVER).await;
+    let cleanup = one_slot(NO_SERVER).await;
     store.cleanup = Arc::clone(&cleanup);
     let slot = cleanup.try_reserve().unwrap();
     let busy = custody
@@ -873,7 +867,7 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
 async fn a_busy_cleanup_ends_a_read() {
     let start = reserving();
     let (mut store, commands) = Server::holds(&start.row).start().await;
-    let (cleanup, _) = one_slot(NO_SERVER).await;
+    let cleanup = one_slot(NO_SERVER).await;
     store.cleanup = Arc::clone(&cleanup);
     let slot = cleanup.try_reserve().unwrap();
     let custody = custody(&start.claim, &start.context);
@@ -964,11 +958,16 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
     });
     futures_util::future::join_all(waits).await;
 
-    // The server answers no command. The one cleanup gets the session of the write and of the read.
-    let (silent, _) = listening(|_, _| silence()).await;
+    // The server answers no command but the end of a session. The one cleanup gets the session of
+    // the write and of the read.
+    let (silent, commands) = listening(|name, _| match name {
+        "killSessions" => accepted(),
+        _ => silence(),
+    })
+    .await;
     let start = reserving();
     let mut store = StartedStore::on(Client::with_uri_str(&silent).await.unwrap());
-    let (cleanup, ended) = one_slot(&silent).await;
+    let cleanup = one_slot(&silent).await;
     store.cleanup = Arc::clone(&cleanup);
     let custody = custody(&start.claim, &start.context);
     let deadline = || Instant::now() + Duration::from_millis(100);
@@ -981,8 +980,10 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
     let late = custody.reconcile_reservation(&store, read, &claimed, &sent, deadline());
     let late = join_cleanup(late).await;
     assert!(!unavailable(late).is_empty());
-    assert_eq!(
-        (ended.load(Ordering::SeqCst), cleanup.available_slots()),
-        (2, 1)
-    );
+    let sent = commands.lock().unwrap();
+    let ended = sent
+        .iter()
+        .filter(|command| command.contains_key("killSessions"))
+        .count();
+    assert_eq!((ended, cleanup.available_slots()), (2, 1));
 }

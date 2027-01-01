@@ -16,7 +16,7 @@ use rules::{
     stored_fence_is_valid, stored_flag_value, stored_origin, stored_protocol, stored_text_is_kept,
     version_is_supported, version_is_widened, work_version, EnvelopeReading, GenerationColumn,
     StoredEnvelope, StoredFlag, StoredGeneration, StoredOrigin, StoredProtocol, StoredText,
-    WriterFields, ORDINARY_VERSION,
+    WriterFields,
 };
 pub use rules::{
     listed_versions, MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,

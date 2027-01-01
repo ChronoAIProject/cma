@@ -29,8 +29,9 @@ const PHASES: [OpExecPhase; 2] = [OpExecPhase::Executing, OpExecPhase::FencingRo
 
 #[test]
 fn each_retained_operation_has_its_own_permit() {
-    let route = |purpose, kind, phase, newest| {
-        retained_permit_route(purpose, kind, phase, newest).map(|route| {
+    let route = |purpose, kind, phase, newest: bool| {
+        let high_water = if newest { 7 } else { 8 };
+        retained_permit_route(purpose, kind, phase, 7, high_water).map(|route| {
             (
                 route.status,
                 route.source,
@@ -100,21 +101,34 @@ fn each_retained_operation_has_its_own_permit() {
 
 #[test]
 fn a_fenced_operation_cannot_propose_its_forward_permit() {
+    let own = OperationResource::Sandbox;
+    let others = [
+        OperationResource::Agent("agent-a".into()),
+        OperationResource::Workspace("workspace-a".into()),
+    ];
     for purpose in PURPOSES {
         for phase in PHASES {
-            for proposes in [false, true] {
+            for proposed in [None, Some(&1)] {
+                let asks = |resource, observed| {
+                    retained_permit_request(
+                        resource,
+                        "sandbox-a",
+                        observed,
+                        purpose,
+                        proposed,
+                        phase,
+                    )
+                };
                 assert_eq!(
-                    retained_permit_request(true, true, purpose, proposes, phase),
+                    asks(&own, "sandbox-a"),
                     !(purpose == PermitPurpose::Forward
-                        && proposes
+                        && proposed.is_some()
                         && phase == OpExecPhase::FencingRollback)
                 );
-                assert!(!retained_permit_request(
-                    false, true, purpose, proposes, phase
-                ));
-                assert!(!retained_permit_request(
-                    true, false, purpose, proposes, phase
-                ));
+                assert!(!asks(&own, "sandbox-b"));
+                for other in &others {
+                    assert!(!asks(other, "sandbox-a"));
+                }
             }
         }
     }
@@ -128,32 +142,33 @@ fn only_an_executing_operation_can_still_dispatch() {
 
 #[test]
 fn a_stored_forward_permit_never_changes() {
+    let never = |_: u8, _: u8| -> bool { panic!("only a rollback compares two permits") };
     for purpose in PURPOSES {
-        for same in [false, true] {
+        assert_eq!(
+            stored_permit_use(purpose, None, Some(1), never),
+            StoredPermitUse::Reserve
+        );
+        for stored in [None, Some(1)] {
             assert_eq!(
-                stored_permit_use(purpose, false, Some(same)),
-                StoredPermitUse::Reserve
-            );
-        }
-        for stored in [false, true] {
-            assert_eq!(
-                stored_permit_use(purpose, stored, None),
+                stored_permit_use(purpose, stored, None, never),
                 StoredPermitUse::Replay
             );
         }
+    }
+    for (proposed, rollback) in [(1, StoredPermitUse::Replay), (2, StoredPermitUse::Replace)] {
         assert_eq!(
-            stored_permit_use(purpose, true, Some(true)),
+            stored_permit_use(PermitPurpose::Forward, Some(1), Some(proposed), never),
             StoredPermitUse::Replay
         );
+        let same = |stored: u8, next: u8| {
+            assert_eq!((stored, next), (1, proposed));
+            stored == next
+        };
+        assert_eq!(
+            stored_permit_use(PermitPurpose::ReviveRollback, Some(1), Some(proposed), same),
+            rollback
+        );
     }
-    assert_eq!(
-        stored_permit_use(PermitPurpose::Forward, true, Some(false)),
-        StoredPermitUse::Replay
-    );
-    assert_eq!(
-        stored_permit_use(PermitPurpose::ReviveRollback, true, Some(false)),
-        StoredPermitUse::Replace
-    );
 }
 
 #[tokio::test]

@@ -3,8 +3,7 @@ use cma_core_store::retained_provider_readback::revive_readback::{
     retained_snapshot_matches, RetainedReviveRecords,
 };
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
-    reopen_deletions, retained_read_guard, revive_generation_pinned, revive_slot_ready,
-    ReopenDeletions, RetainedReadGuard,
+    reopen_deletions, revive_generation_pinned, revive_slot_ready, ReopenDeletions,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_core_store::CoreStore;
@@ -132,15 +131,6 @@ async fn another_operation_is_refused_before_any_read() {
     assert!(matches!(
         store.read_retained_revive_inputs(&NoRows, &revive()).await,
         Err(SandboxStoreError::Unavailable(_))
-    ));
-
-    assert!(matches!(
-        retained_read_guard(true, true, OpExecPhase::Executing),
-        RetainedReadGuard::BeforeDeadline
-    ));
-    assert!(matches!(
-        retained_read_guard(true, true, OpExecPhase::FencingRollback),
-        RetainedReadGuard::PhaseOnly
     ));
 }
 
