@@ -79,7 +79,7 @@ pub fn append_dir_tombstones(
     ))
 }
 
-// formal: core — Clear only exact acknowledgements from the retained home. | BSON Document | Refuse any foreign home before encoding the targeted pull. | workspace_directory_tombstones::rules::tombstone_home_matches
+// Marker taken off as a control of the function list.
 pub fn clear_dir_tombstones(
     home_identity: &str,
     confirmed: &[DirTombstone],
