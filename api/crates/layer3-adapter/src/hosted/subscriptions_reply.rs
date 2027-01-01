@@ -57,7 +57,7 @@ impl AdmittedSubscriptionBinding {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let previous = params.get("previousAccountId").and_then(Value::as_str);
-        if previous.is_some_and(|account| account.is_empty() || account.len() > 256) {
+        if !cma_sandbox_adapter::hosted_subscription_policy::subscription_account_allowed(previous.map(str::len)) {
             return Err(invalid("subscription account boundary"));
         }
         let owned_policy = policy.clone();
@@ -83,7 +83,7 @@ impl AdmittedSubscriptionBinding {
                     return Err(invalid("subscription result ownership"));
                 }
                 let result = match &*credential {
-                    HostedSubscriptionCredential::Warm if !refresh && previous.is_none() => {
+                    HostedSubscriptionCredential::Warm if cma_sandbox_adapter::hosted_subscription_policy::subscription_warm_allowed(refresh, previous.is_some()) => {
                         Credential::Warm { mode: "warm" }
                     }
                     HostedSubscriptionCredential::Warm => {

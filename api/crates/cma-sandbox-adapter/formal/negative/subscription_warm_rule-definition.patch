@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn subscription_warm_rule(refresh: bool, previous: bool, allowed: bool) -> bool {
+-    allowed <==> !refresh && !previous
++    allowed ==> !refresh && !previous
+ }

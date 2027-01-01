@@ -1,14 +1,6 @@
-use crate::ingress_budget::diagnostic::text;
-use std::sync::Arc;
-
-use crate::{AgentSlot, RuntimeCredential, RuntimeHandle};
-
-#[path = "subscriptions_reply.rs"]
-mod reply;
-
-#[path = "subscriptions_binding.rs"]
-mod binding;
-pub(super) use binding::{AdmittedSubscriptionBinding, SubscriptionBinding};
+use super::subscription_policy::{subscription_account_allowed, subscription_warm_allowed};
+use std::{future::Future, sync::Arc};
+use cma_runtime_wire::{agent::AgentSlot, runtime::{RuntimeCredential, RuntimeHandle}};
 
 /// Short-lived native access authority. Renewable OAuth secrets stay in CMA.
 #[derive(Debug, Clone)]
@@ -21,55 +13,35 @@ pub enum HostedSubscriptionCredential {
     },
 }
 
-#[async_trait::async_trait]
-pub trait HostedSubscriptionSource: Send + Sync {
-    /// Refuse unsupported sources before the legacy async-trait method can box
-    /// its future. Implementations admit response decode, credential copies and
-    /// all working overlap before constructing them, under this same policy.
-    fn credential_admitted<'a>(
+/// Borrow the original provider source without introducing another boxed future.
+pub trait LegacySubscriptionSource: Send + Sync {
+    type Error;
+    fn credential<'a>(
         &'a self,
-        _sandbox_id: &'a str,
-        _runtime: &'a RuntimeHandle,
-        _agent: &'a AgentSlot,
-        _force_refresh: bool,
-        _previous_account: Option<&'a str>,
-        _policy: &crate::ingress_budget::IngressOwnershipPolicy,
-    ) -> Result<
-        crate::ingress_budget::AdmittedOperation<'a, HostedSubscriptionCredential>,
-        crate::ingress_budget::AdmittedError,
-    > {
-        Err(crate::ingress_budget::AdmittedError::Unsupported(
-            "subscription source has no admitted credential implementation",
-        ))
-    }
-
-    async fn credential(
-        &self,
-        sandbox_id: &str,
-        runtime: &RuntimeHandle,
-        agent: &AgentSlot,
+        sandbox_id: &'a str,
+        runtime: &'a RuntimeHandle,
+        agent: &'a AgentSlot,
         force_refresh: bool,
-        previous_account: Option<&str>,
-    ) -> crate::Result<HostedSubscriptionCredential>;
+        previous_account: Option<&'a str>,
+    ) -> impl Future<Output = Result<HostedSubscriptionCredential, Self::Error>> + Send + 'a;
+    fn invalid_account() -> Self::Error;
+    fn warm_unavailable() -> Self::Error;
 }
 
-#[cfg(test)]
-#[path = "subscriptions_admission_tests.rs"]
-mod admission_tests;
-
 #[derive(Clone)]
-pub(super) struct HostedSubscriptionBinding {
-    pub source: Arc<dyn HostedSubscriptionSource>,
+pub struct HostedSubscriptionBinding<S: ?Sized> {
+    pub source: Arc<S>,
     pub sandbox_id: String,
     pub runtime: RuntimeHandle,
     pub agent: AgentSlot,
 }
 
-impl HostedSubscriptionBinding {
-    pub(super) async fn credential(
+impl<S: LegacySubscriptionSource + ?Sized> HostedSubscriptionBinding<S> {
+    // formal: blocked — Preserve subscription request and credential reply custody. | Serde JSON, original typed credential port | Check the actual account boundary, call the original source and select the checked warm or connected reply. | hosted::subscriptions::reply::tests::legacy_binding_preserves_the_original_source_without_an_admitted_port
+    pub async fn credential(
         &self,
         params: &serde_json::Value,
-    ) -> crate::Result<serde_json::Value> {
+    ) -> Result<serde_json::Value, S::Error> {
         let force_refresh = params
             .get("forceRefresh")
             .and_then(serde_json::Value::as_bool)
@@ -77,10 +49,8 @@ impl HostedSubscriptionBinding {
         let previous = params
             .get("previousAccountId")
             .and_then(serde_json::Value::as_str);
-        if previous.is_some_and(|account| account.is_empty() || account.len() > 256) {
-            return Err(crate::AdapterError::Rejected(text(
-                "invalid subscription account boundary",
-            )));
+        if !subscription_account_allowed(previous.map(str::len)) {
+            return Err(S::invalid_account());
         }
         let credential = self
             .source
@@ -93,13 +63,11 @@ impl HostedSubscriptionBinding {
             )
             .await?;
         Ok(match credential {
-            HostedSubscriptionCredential::Warm if !force_refresh && previous.is_none() => {
+            HostedSubscriptionCredential::Warm if subscription_warm_allowed(force_refresh, previous.is_some()) => {
                 serde_json::json!({"mode":"warm"})
             }
             HostedSubscriptionCredential::Warm => {
-                return Err(crate::AdapterError::Rejected(text(
-                    "warm sandbox has no user subscription",
-                )))
+                return Err(S::warm_unavailable())
             }
             HostedSubscriptionCredential::Connected {
                 access_token,

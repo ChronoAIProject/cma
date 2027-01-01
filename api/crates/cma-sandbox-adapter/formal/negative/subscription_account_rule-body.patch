@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -9,3 +9,3 @@
+     match previous {
+-        Some(bytes) => 1 <= bytes && bytes <= 256,
++        Some(bytes) => bytes <= 256,
+         None => true,

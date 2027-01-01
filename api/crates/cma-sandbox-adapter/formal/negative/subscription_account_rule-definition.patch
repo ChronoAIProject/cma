@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn subscription_account_rule(previous: Option<usize>, allowed: bool) -> bool {
+-    allowed <==> previous is None || previous is Some && 1 <= previous->0 <= 256
++    allowed ==> previous is None || previous is Some && 1 <= previous->0 <= 256
+ }

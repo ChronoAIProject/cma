@@ -205,3 +205,6 @@ pub mod permission_state;
 
 pub mod acp_watch;
 pub mod acp_watch_policy;
+
+pub mod subscriptions;
+pub mod subscription_policy;

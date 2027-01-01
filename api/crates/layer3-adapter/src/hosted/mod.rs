@@ -131,6 +131,7 @@ mod sandbox_owner;
 #[path = "sign_in_retention_bridge.rs"]
 mod sign_in_retention;
 mod startup_timing;
+#[path = "subscriptions_caller.rs"]
 mod subscriptions;
 // formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | tool_confirmation_tests::only_unavailable_retries_for_every_adapter_error
 async fn confirm_agent_tool<F, Fut>(operation: F) -> crate::Result<()>

@@ -1196,3 +1196,6 @@ mod hosted_access_tests;
 
 #[path = "boundary/acp_watch_policy.rs"]
 mod acp_watch_policy;
+
+#[path = "boundary/subscription_policy.rs"]
+mod subscription_policy;
