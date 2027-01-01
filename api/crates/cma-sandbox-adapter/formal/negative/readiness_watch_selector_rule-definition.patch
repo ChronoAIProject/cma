@@ -4,5 +4,5 @@
  pub open spec fn readiness_watch_selector_rule(name: Seq<char>, result: bool) -> bool {
 -    result <==> 0 < name.len() && forall |i: int| 0 <= i < name.len() ==>
 -        readiness_watch_selector_char_rule((#[trigger] name[i]) as u32, true)
-+    result <==> 0 < name.len() && readiness_watch_selector_char_rule(name[0] as u32, true)
++    result <==> 0 < name.len() && readiness_watch_selector_char_rule(name[name.len() - 1] as u32, true)
  }
