@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -86,3 +86,3 @@
+         after_order: order as i64,
+-        source_revision: (revision - 1) as i64,
++        source_revision: if revision <= i64::MAX as u64 { revision as i64 } else { 0 },
+     })

@@ -1,150 +1,85 @@
 use layer2_core::sandbox::agent_io::{
-    AgentResponseStatus, CommandAuthorizationAudit, CommandAuthorizationEffect, CommandLedgerError,
-    QueuedInputBinding, QueuedInputOutcome, QueuedInputReservation,
+    CommandLedgerError, QueuedInputBinding, QueuedInputOutcome, QueuedInputReservation,
 };
-use mongodb::{
-    bson::{doc, Document},
-    ClientSession,
+use mongodb::ClientSession;
+
+use super::super::{
+    queued_cancellation::{
+        receipt_record,
+        rules::{same_intent, source_superseded},
+        QueuedInputEffects,
+    },
+    ApplyError,
 };
+use crate::CoreStore;
 
-use super::super::queued_cancellation;
-use super::super::{audit, lane_records, records, ApplyError};
-use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
+const RECEIPT: &str = "queued_input_edit";
 
-pub(super) async fn apply(
-    store: &MongoSandboxStore,
-    request: &QueuedInputReservation,
-    session: &mut ClientSession,
-) -> Result<QueuedInputOutcome, ApplyError> {
-    let existing = store
-        .agent_commands
-        .find_one(
-            doc! {"scope": request.cancellation.command.scope(), "key_sha256": &request.cancellation.command.key_sha256},
-        )
-        .session(&mut *session)
-        .await?;
-    let retained = existing
-        .as_ref()
-        .map(|document| {
-            let record = records::read(document)?;
-            request.cancellation.command.replay(record.clone())?;
-            let binding = binding(document)?.ok_or(CommandLedgerError::IdempotencyConflict)?;
-            if binding.request_fingerprint != request.fingerprint()? {
-                return Err(CommandLedgerError::IdempotencyConflict);
-            }
-            Ok::<_, CommandLedgerError>((record, binding))
-        })
-        .transpose()?;
-    let Some((agent, parent, _)) = queued_cancellation::current_with_observation(
-        store,
-        &request.cancellation,
-        session,
-        |agent, parent| {
-            request
-                .cancellation
-                .current_observation_matches(agent, parent)
-        },
-    )
-    .await?
-    else {
-        return Ok(QueuedInputOutcome::StaleObservation);
-    };
-    if let Some((record, binding)) = retained {
-        let response = store
-            .agent_commands
-            .find_one(doc! {"_id": binding.target.source_command_id.as_str()})
-            .session(&mut *session)
-            .await?
-            .as_ref()
-            .map(records::read)
-            .transpose()?
-            .ok_or(CommandLedgerError::Corrupt)?;
-        let result = request.replay(record, Some(binding), response)?;
-        queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
-        return Ok(QueuedInputOutcome::Applied(Box::new(result)));
-    }
-    let mut response = store
-        .agent_commands
-        .find_one(doc! {"_id": request.cancellation.target.source_command_id.as_str()})
-        .session(&mut *session)
-        .await?
-        .as_ref()
-        .map(records::read)
-        .transpose()?
-        .ok_or(CommandLedgerError::NotFound)?;
-    request.cancellation.validate_source(&agent, &response)?;
-    if request.cancellation.target.expected_command_revision < response.revision {
-        // A committed source write excludes older in-flight cancellation or
-        // dispatch. The source revision can never return to the old intent.
-        store
-            .core()
-            .fence_queued_cancellation_source_in_session(&response, session)
+impl CoreStore {
+    // formal: core — Edit one queued message, or confirm the edit that the same request made before. | MongoDB driver and command ledger | Read the receipt, the observed Agent, the message and its lane in this order, fence the Agent and its parent, then write the message, the lane and the receipt. Every refusal is passed forward; an observation that no longer holds is reported as stale. Also decided by agent_commands::queued_cancellation::rules::same_intent. | agent_commands::queued_cancellation::rules::source_superseded
+    pub(super) async fn edit_queued_input_in_session(
+        &self,
+        effects: &impl QueuedInputEffects,
+        request: &QueuedInputReservation,
+        session: &mut ClientSession,
+    ) -> Result<QueuedInputOutcome, ApplyError> {
+        let withdrawal = &request.cancellation;
+        let retained: Option<(_, QueuedInputBinding)> = self
+            .retained_receipt(&withdrawal.command, RECEIPT, session)
             .await?;
-        queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
-        return Ok(QueuedInputOutcome::NotAdmitted);
-    }
-    let document = store
-        .agent_command_orders
-        .find_one(doc! {"_id": agent.id.as_str()})
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let mut lane = lane_records::read(&document, agent.id.as_str())?;
-    if lane.last_order < response.receipt.agent_order {
-        return Err(CommandLedgerError::Corrupt.into());
-    }
-    let revision = response.revision;
-    request.revise(&mut response, &mut lane)?;
-    // Allocate the terminal receipt in the same lane value used for release;
-    // writing a stale lane afterward would lose this order or a newer lease.
-    lane.last_order = lane
-        .last_order
-        .checked_add(1)
-        .filter(|order| *order <= i64::MAX as u64)
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let mut record =
-        request
-            .cancellation
-            .command
-            .record(lane.last_order, agent.conversation.last_seq, None)?;
-    record.status = AgentResponseStatus::Completed;
-    let result = request.bind(record, response)?;
-    queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
-    store
-        .core()
-        .write_command_and_lane(store, &result.response, revision, &lane, session)
-        .await?;
-    if let Some(evidence) = &request.cancellation.command.admission_audit {
-        audit::append(
-            store,
-            &CommandAuthorizationAudit::new(
-                &result.record,
-                CommandAuthorizationEffect::Admission,
-                vec![evidence.clone()],
-            )?,
+        if let Some((_, binding)) = &retained {
+            if !same_intent(&binding.request_fingerprint, &request.fingerprint()?) {
+                return Err(CommandLedgerError::IdempotencyConflict.into());
+            }
+        }
+        let Some((agent, parent, _)) = self
+            .observed_agent(effects, withdrawal, session, |agent, parent| {
+                withdrawal.current_observation_matches(agent, parent)
+            })
+            .await?
+        else {
+            return Ok(QueuedInputOutcome::StaleObservation);
+        };
+        if let Some((record, binding)) = retained {
+            let response = self
+                .read_command_in_session(&binding.target.source_command_id, session)
+                .await?
+                .ok_or(CommandLedgerError::Corrupt)?;
+            let result = request.replay(record, Some(binding), response)?;
+            self.fence_queued_resources(&agent, &parent, None, session)
+                .await?;
+            return Ok(QueuedInputOutcome::Applied(Box::new(result)));
+        }
+        let mut response = self
+            .read_command_in_session(&withdrawal.target.source_command_id, session)
+            .await?
+            .ok_or(CommandLedgerError::NotFound)?;
+        withdrawal.validate_source(&agent, &response)?;
+        if source_superseded(
+            withdrawal.target.expected_command_revision,
+            response.revision,
+        ) {
+            self.fence_superseded_source(&agent, &parent, &response, session)
+                .await?;
+            return Ok(QueuedInputOutcome::NotAdmitted);
+        }
+        let mut lane = self.source_lane(&agent, &response, session).await?;
+        let revision = response.revision;
+        request.revise(&mut response, &mut lane)?;
+        let record = receipt_record(&withdrawal.command, &agent, &mut lane)?;
+        let result = request.bind(record, response)?;
+        self.fence_queued_resources(&agent, &parent, None, session)
+            .await?;
+        self.write_command_and_lane(effects, &result.response, revision, &lane, session)
+            .await?;
+        self.write_receipt(
+            effects,
+            &withdrawal.command,
+            &result.record,
+            (RECEIPT, &result.binding),
             session,
         )
         .await?;
+        Ok(QueuedInputOutcome::Applied(Box::new(result)))
     }
-    let mut document = records::document(&result.record)?;
-    document.insert(
-        "queued_input_edit",
-        record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?,
-    );
-    store
-        .agent_commands
-        .insert_one(document)
-        .session(session)
-        .await?;
-    Ok(QueuedInputOutcome::Applied(Box::new(result)))
-}
-
-fn binding(document: &Document) -> Result<Option<QueuedInputBinding>, CommandLedgerError> {
-    document
-        .get("queued_input_edit")
-        .map(|value| {
-            mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|_| CommandLedgerError::Corrupt)
-        })
-        .transpose()
 }

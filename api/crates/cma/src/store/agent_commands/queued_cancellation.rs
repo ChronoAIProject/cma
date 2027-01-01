@@ -1,8 +1,15 @@
 use crate::store::agent_ownership::admission::store_deadline;
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-use layer2_core::sandbox::agent_io::{
-    CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation,
+use cma_core_store::agent_commands::queued_cancellation::QueuedInputEffects;
+use layer2_core::{
+    resource_access::ResourcePolicyRecord,
+    sandbox::{
+        agent_io::{CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation},
+        binding::BindingConversationAuthority,
+        Agent, Sandbox,
+    },
 };
+use mongodb::{bson::Document, ClientSession};
 
 use super::ApplyError;
 use crate::store::agent_log_segments::{
@@ -12,8 +19,41 @@ use crate::store::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,
 };
+use crate::store::{bindings, cancel_output_revisions, resource_access, sandboxes};
 
-pub(in crate::store) mod apply;
+/// The withdrawal itself lives in Core Store. These forwards serve the callers
+/// that hold an open worker or revive transaction.
+pub(in crate::store) mod apply {
+    use layer2_core::sandbox::agent_io::{
+        AdmittedAgentCommand, QueuedCancellationOutcome, QueuedCancellationReservation,
+    };
+    use mongodb::ClientSession;
+
+    use super::super::ApplyError;
+    use crate::store::sandbox_mongo::MongoSandboxStore;
+
+    pub(in crate::store) async fn apply(
+        store: &MongoSandboxStore,
+        request: &QueuedCancellationReservation,
+        session: &mut ClientSession,
+    ) -> Result<QueuedCancellationOutcome, ApplyError> {
+        store
+            .core()
+            .cancel_queued_response_in_session(store, request, session)
+            .await
+    }
+
+    pub(in crate::store::agent_commands) async fn validate_revive_cancellation(
+        store: &MongoSandboxStore,
+        response: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .require_withdrawal_receipt_in_session(response, session)
+            .await
+    }
+}
 
 pub(super) async fn run(
     store: &MongoSandboxStore,
@@ -91,57 +131,31 @@ pub(super) async fn run(
     Err(CommandLedgerError::Conflict)
 }
 
-use layer2_core::sandbox::agent_io::validate_command_reservation_policy;
-use layer2_core::sandbox::{Agent, Sandbox};
-use mongodb::{bson::Document, ClientSession};
-
-pub(in crate::store::agent_commands) async fn current_with_observation(
-    store: &MongoSandboxStore,
-    request: &QueuedCancellationReservation,
-    session: &mut ClientSession,
-    matches: impl FnOnce(&Agent, &Sandbox) -> bool,
-) -> Result<Option<(Agent, Sandbox, Document)>, ApplyError> {
-    store
-        .bindings
-        .conversation_authority(request.command.binding.as_ref(), session)
-        .await
-        .map_err(crate::store::bindings::command_fence_error)?;
-    let (row, agent, parent, policy_row, _) = super::read_control_resources(
-        store,
-        &request.command.envelope.agent_id,
-        None,
-        session,
-    )
-    .await?;
-    request.validate_current_identity(&agent, &parent)?;
-    if !matches(&agent, &parent) {
-        return Ok(None);
+impl QueuedInputEffects for MongoSandboxStore {
+    async fn conversation_authority(
+        &self,
+        proof: Option<&BindingConversationAuthority>,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        self.bindings
+            .conversation_authority(proof, session)
+            .await
+            .map_err(bindings::command_fence_error)
     }
-    let policy = policy_row
-        .as_ref()
-        .map(crate::store::resource_access::read_inventory_policy)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok(Some((agent, parent, row)))
-}
 
+    fn policy_collection(&self) -> &str {
+        self.resource_policies.name()
+    }
 
-pub(super) async fn fence_resources(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    parent: &Sandbox,
-    agent_update: Option<Document>,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    cma_core_store::agent_commands::queued_resource_fences::resources(
-        &store.agents,
-        &store.sandboxes,
-        agent,
-        parent,
-        agent_update,
-        session,
-        crate::store::work_schema::for_collection,
-    )
-    .await
+    fn read_sandbox(&self, row: &Document) -> Result<Sandbox, CommandLedgerError> {
+        sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt)
+    }
+
+    fn read_policy(&self, row: &Document) -> Result<ResourcePolicyRecord, CommandLedgerError> {
+        resource_access::read_inventory_policy(row).map_err(|_| CommandLedgerError::Corrupt)
+    }
+
+    fn withdrawal_update(&self, row: &Document, agent: &Agent, replay: bool) -> Option<Document> {
+        cancel_output_revisions::withdrawal_update(row, agent, replay)
+    }
 }

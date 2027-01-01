@@ -6571,3 +6571,43 @@ items = [
     "agent_commands::worker_writes::rules::parent_fence",
     "agent_commands::worker_writes::rules::selects_observed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Withdraw or edit one queued message under its observed Agent, source revision and lane, and keep one receipt for a replay."
+items = [
+    "CoreStore::edit_queued_input",
+    "agent_commands::queued_cancellation",
+    "agent_commands::queued_cancellation::CoreStore::cancel_queued_response_in_session",
+    "agent_commands::queued_cancellation::CoreStore::require_withdrawal_receipt_in_session",
+    "agent_commands::queued_cancellation::QueuedInputEffects",
+    "agent_commands::queued_cancellation::QueuedInputEffects::conversation_authority",
+    "agent_commands::queued_cancellation::QueuedInputEffects::policy_collection",
+    "agent_commands::queued_cancellation::QueuedInputEffects::read_policy",
+    "agent_commands::queued_cancellation::QueuedInputEffects::read_sandbox",
+    "agent_commands::queued_cancellation::QueuedInputEffects::withdrawal_update",
+    "agent_commands::queued_cancellation::rules",
+    "agent_commands::queued_cancellation::rules::AttemptEnd",
+    "agent_commands::queued_cancellation::rules::AttemptEnd::CommitAborted",
+    "agent_commands::queued_cancellation::rules::AttemptEnd::CommitUncertain",
+    "agent_commands::queued_cancellation::rules::AttemptEnd::Driver",
+    "agent_commands::queued_cancellation::rules::NextAttempt",
+    "agent_commands::queued_cancellation::rules::NextAttempt::AfterYield",
+    "agent_commands::queued_cancellation::rules::NextAttempt::AtOnce",
+    "agent_commands::queued_cancellation::rules::NextAttempt::Unavailable",
+    "agent_commands::queued_cancellation::rules::Observation",
+    "agent_commands::queued_cancellation::rules::Observation::ComparePrior",
+    "agent_commands::queued_cancellation::rules::Observation::Current",
+    "agent_commands::queued_cancellation::rules::Observation::Stale",
+    "agent_commands::queued_cancellation::rules::ReceiptPlace",
+    "agent_commands::queued_cancellation::rules::ReceiptPlace::after_order",
+    "agent_commands::queued_cancellation::rules::ReceiptPlace::source_revision",
+    "agent_commands::queued_cancellation::rules::lane_covers_source",
+    "agent_commands::queued_cancellation::rules::next_attempt",
+    "agent_commands::queued_cancellation::rules::prior_observation_holds",
+    "agent_commands::queued_cancellation::rules::receipt_order",
+    "agent_commands::queued_cancellation::rules::receipt_place",
+    "agent_commands::queued_cancellation::rules::same_intent",
+    "agent_commands::queued_cancellation::rules::source_superseded",
+    "agent_commands::queued_cancellation::rules::withdrawal_observation",
+]

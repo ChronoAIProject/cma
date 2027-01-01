@@ -16,7 +16,6 @@ mod interrupting_message;
 #[cfg(test)]
 mod lane_record_tests;
 pub(in crate::store) mod queued_cancellation;
-mod queued_input;
 pub(in crate::store) mod reconcile;
 pub(super) mod reconcile_park {
     pub(crate) mod recovery;
@@ -462,7 +461,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::QueuedInputReservation,
     ) -> Result<layer2_core::sandbox::agent_io::QueuedInputOutcome, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("edit_queued_input");
-        let result = queued_input::run(self, request).await;
+        let result = self.core().edit_queued_input(self, request).await;
         observation.result(&result);
         result
     }

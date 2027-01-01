@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn prior_observation_rule(same_agent: bool, observation: bool, holds: bool) -> bool {
+-        holds <==> (same_agent && observation)
++        holds <==> same_agent
+     }

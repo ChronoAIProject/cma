@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -57,3 +57,3 @@
+ pub fn lane_covers_source(last_order: u64, source: u64) -> bool {
+-    last_order >= source
++    last_order > source
+ }

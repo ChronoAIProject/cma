@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules_spec.rs
++++ b/src/agent_commands/queued_cancellation/rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn source_superseded_rule(expected: u64, stored: u64, superseded: bool) -> bool {
+-        superseded <==> expected < stored
++        superseded ==> expected < stored
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -35,3 +35,3 @@
+         Observation::Current
+-    } else if retained && in_turn && observed < stored && stored - observed == 1 {
++    } else if in_turn && observed < stored && stored - observed == 1 {
+         Observation::ComparePrior(observed)

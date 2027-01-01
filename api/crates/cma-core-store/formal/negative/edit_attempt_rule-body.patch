@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_cancellation/rules.rs
++++ b/src/agent_commands/queued_cancellation/rules.rs
+@@ -126,3 +126,3 @@
+         AttemptEnd::CommitAborted => NextAttempt::AtOnce,
+-        AttemptEnd::CommitUncertain => NextAttempt::Unavailable,
++        AttemptEnd::CommitUncertain => NextAttempt::AtOnce,
+     }
