@@ -82,3 +82,52 @@ pub async fn select_cold_home_journal<Reservation, Error>(
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeWrite {
+    Applied,
+    StaleFence,
+    Superseded,
+    StoreError,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeWriteRefusal {
+    CustodyLost,
+    Retry,
+}
+
+// Rule — Journal apply keeps the journal, a fenced refusal falls back to plain confirmation, and a Store error retries.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cold_home_begin_result_rule(observed, route)))]
+pub fn cold_home_begin_result(observed: ColdHomeWrite) -> Result<bool, ColdHomeWriteRefusal> {
+    match observed {
+        ColdHomeWrite::Applied => Ok(true),
+        ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded => Ok(false),
+        ColdHomeWrite::StoreError => Err(ColdHomeWriteRefusal::Retry),
+    }
+}
+
+// Rule — Plain dispatch and progress need applied writes; a stale fence loses custody while other refusals retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_home_publish_result_rule(observed, result)))]
+pub fn cold_home_publish_result(observed: ColdHomeWrite) -> Result<(), ColdHomeWriteRefusal> {
+    match observed {
+        ColdHomeWrite::Applied => Ok(()),
+        ColdHomeWrite::StaleFence => Err(ColdHomeWriteRefusal::CustodyLost),
+        ColdHomeWrite::Superseded | ColdHomeWrite::StoreError => Err(ColdHomeWriteRefusal::Retry),
+    }
+}
+
+// formal: blocked — Observe journal admission only for the chosen route, then confirm plain dispatch only if needed. | Store futures | cold_home_begin_result, cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
+pub async fn confirm_cold_home_dispatch(
+    try_journal: bool,
+    begin: impl Future<Output = ColdHomeWrite>,
+    confirm_plain: impl Future<Output = ColdHomeWrite>,
+) -> Result<bool, ColdHomeWriteRefusal> {
+    if try_journal && cold_home_begin_result(begin.await)? {
+        return Ok(true);
+    }
+    cold_home_publish_result(confirm_plain.await)?;
+    Ok(false)
+}

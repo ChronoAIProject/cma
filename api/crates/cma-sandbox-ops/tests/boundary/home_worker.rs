@@ -76,3 +76,65 @@ async fn cold_home_journal_previews_only_unassigned_homes() {
         assert_eq!(previews.get(), expected_previews);
     }
 }
+
+#[tokio::test]
+async fn cold_home_confirm_observes_only_the_selected_writes() {
+    use std::cell::RefCell;
+
+    use cma_sandbox_ops::worker::home::{
+        cold_home_publish_result, confirm_cold_home_dispatch, ColdHomeWrite,
+        ColdHomeWriteRefusal::{CustodyLost, Retry},
+    };
+    use ColdHomeWrite::{Applied, StaleFence, StoreError, Superseded};
+
+    for (write, expected) in [
+        (Applied, Ok(())),
+        (StaleFence, Err(CustodyLost)),
+        (Superseded, Err(Retry)),
+        (StoreError, Err(Retry)),
+    ] {
+        assert_eq!(cold_home_publish_result(write), expected);
+    }
+    for (use_journal, begin, plain, expected, order) in [
+        (false, StoreError, Applied, Ok(false), &["plain"][..]),
+        (
+            false,
+            StoreError,
+            StaleFence,
+            Err(CustodyLost),
+            &["plain"][..],
+        ),
+        (true, Applied, StoreError, Ok(true), &["journal"][..]),
+        (
+            true,
+            StaleFence,
+            Applied,
+            Ok(false),
+            &["journal", "plain"][..],
+        ),
+        (
+            true,
+            Superseded,
+            StoreError,
+            Err(Retry),
+            &["journal", "plain"][..],
+        ),
+        (true, StoreError, Applied, Err(Retry), &["journal"][..]),
+    ] {
+        let reads = RefCell::new(Vec::new());
+        let actual = confirm_cold_home_dispatch(
+            use_journal,
+            async {
+                reads.borrow_mut().push("journal");
+                begin
+            },
+            async {
+                reads.borrow_mut().push("plain");
+                plain
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(reads.into_inner(), order);
+    }
+}

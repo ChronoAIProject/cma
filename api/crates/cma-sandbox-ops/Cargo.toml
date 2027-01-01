@@ -2319,6 +2319,17 @@ items = [
     "worker::home::ColdHomeJournal::ObserveCapability",
     "worker::home::cold_home_journal",
     "worker::home::select_cold_home_journal",
+    "worker::home::ColdHomeWrite",
+    "worker::home::ColdHomeWrite::Applied",
+    "worker::home::ColdHomeWrite::StaleFence",
+    "worker::home::ColdHomeWrite::Superseded",
+    "worker::home::ColdHomeWrite::StoreError",
+    "worker::home::ColdHomeWriteRefusal",
+    "worker::home::ColdHomeWriteRefusal::CustodyLost",
+    "worker::home::ColdHomeWriteRefusal::Retry",
+    "worker::home::cold_home_begin_result",
+    "worker::home::cold_home_publish_result",
+    "worker::home::confirm_cold_home_dispatch",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -116,3 +116,3 @@
+         ColdHomeWrite::Applied => Ok(()),
+-        ColdHomeWrite::StaleFence => Err(ColdHomeWriteRefusal::CustodyLost),
++        ColdHomeWrite::StaleFence => Err(ColdHomeWriteRefusal::Retry),
+         ColdHomeWrite::Superseded | ColdHomeWrite::StoreError => Err(ColdHomeWriteRefusal::Retry),

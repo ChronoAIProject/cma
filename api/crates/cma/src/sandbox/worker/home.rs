@@ -1,6 +1,9 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
-use cma_sandbox_ops::worker::home::{retain_home_observation, select_cold_home_journal};
+use cma_sandbox_ops::worker::home::{
+    cold_home_publish_result, confirm_cold_home_dispatch, retain_home_observation,
+    select_cold_home_journal, ColdHomeWrite, ColdHomeWriteRefusal,
+};
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
@@ -65,7 +68,7 @@ impl SandboxWorker {
         )
     }
 
-    // formal: open — Journal capability selection is proved. Remaining Store dispatch outcomes and bound-runtime eligibility still need their own rules.
+    // formal: open — Journal selection and Store dispositions are proved. Bound-runtime eligibility still needs its own rule.
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -101,19 +104,13 @@ impl SandboxWorker {
             },
         )
         .await?;
-        let journaled = if try_journal {
-            match store.begin_journaled_cold_create_allocation(ctx).await {
-                Ok(TransitionOutcome::Applied) => true,
-                Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => {
-                    confirm_allocation_dispatch(store, ctx).await?;
-                    false
-                }
-                Err(_) => return Err(retry(ctx)),
-            }
-        } else {
-            confirm_allocation_dispatch(store, ctx).await?;
-            false
-        };
+        let journaled = confirm_cold_home_dispatch(
+            try_journal,
+            async { cold_home_write(store.begin_journaled_cold_create_allocation(ctx).await) },
+            async { cold_home_write(store.begin_cold_create_allocation(ctx).await) },
+        )
+        .await
+        .map_err(|refusal| cold_home_refusal(ctx, refusal))?;
         if journaled {
             let (allocation, journal) = store
                 .create_allocation_journal(ctx)
@@ -518,17 +515,34 @@ async fn confirm_allocation_dispatch(
     confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
 }
 
+// formal: blocked — Pass the actual Store readback to the exact publication rule and bind its phase error. | MongoDB result and retry clock | cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
 fn confirmed_dispatch(
     ctx: &OperationContext,
     outcome: Result<TransitionOutcome, SandboxStoreError>,
 ) -> Result<(), PhaseBError> {
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
+    cold_home_publish_result(cold_home_write(outcome))
+        .map_err(|refusal| cold_home_refusal(ctx, refusal))
+}
+
+// formal: blocked — Expose every MongoDB transition variant and its driver error tag. | MongoDB result | cold_home_begin_result, cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
+fn cold_home_write(outcome: Result<TransitionOutcome, SandboxStoreError>) -> ColdHomeWrite {
+    match outcome {
+        Ok(TransitionOutcome::Applied) => ColdHomeWrite::Applied,
+        Ok(TransitionOutcome::StaleFence) => ColdHomeWrite::StaleFence,
+        Ok(TransitionOutcome::Superseded) => ColdHomeWrite::Superseded,
+        Err(_) => ColdHomeWrite::StoreError,
     }
 }
 
+// formal: blocked — Bind the decided refusal to the original phase error or retry wake. | retry clock | cold_home_begin_result, cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
+fn cold_home_refusal(ctx: &OperationContext, refusal: ColdHomeWriteRefusal) -> PhaseBError {
+    match refusal {
+        ColdHomeWriteRefusal::CustodyLost => PhaseBError::CustodyLost,
+        ColdHomeWriteRefusal::Retry => retry(ctx),
+    }
+}
+
+// formal: open — Publication readback is proved. Selection of the release-bound write still needs its own rule.
 async fn save_progress(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
@@ -544,9 +558,5 @@ async fn save_progress(
         }
         None => store.save_cold_create_progress(ctx, revision, parent).await,
     };
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
-    }
+    confirmed_dispatch(ctx, outcome)
 }

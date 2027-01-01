@@ -1,6 +1,28 @@
 use cma_sandbox_ops::worker::home::*;
 
 verus! {
+pub fn check_cold_home_begin_result_rule(observed: ColdHomeWrite) {
+    let applied = cold_home_begin_result(ColdHomeWrite::Applied);
+    let stale = cold_home_begin_result(ColdHomeWrite::StaleFence);
+    let superseded = cold_home_begin_result(ColdHomeWrite::Superseded);
+    let offline = cold_home_begin_result(ColdHomeWrite::StoreError);
+    assert(applied == Ok(true) && stale == Ok(false) && superseded == Ok(false) && offline == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_begin_result_rule with check_cold_home_begin_result_rule in home_worker::cold_home_confirm_observes_only_the_selected_writes
+    let route = cold_home_begin_result(observed);
+    assert(route == Ok(true) <==> observed is Applied);
+    assert(route is Err <==> observed is StoreError);
+}
+
+pub fn check_cold_home_publish_result_rule(observed: ColdHomeWrite) {
+    let applied = cold_home_publish_result(ColdHomeWrite::Applied);
+    let stale = cold_home_publish_result(ColdHomeWrite::StaleFence);
+    let superseded = cold_home_publish_result(ColdHomeWrite::Superseded);
+    let offline = cold_home_publish_result(ColdHomeWrite::StoreError);
+    assert(applied == Ok(()) && stale == Err(ColdHomeWriteRefusal::CustodyLost) && superseded == Err(ColdHomeWriteRefusal::Retry) && offline == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_publish_result_rule with check_cold_home_publish_result_rule in home_worker::cold_home_confirm_observes_only_the_selected_writes
+    let result = cold_home_publish_result(observed);
+    assert(result is Ok <==> observed is Applied);
+    assert(result == Err(ColdHomeWriteRefusal::CustodyLost) <==> observed is StaleFence);
+}
+
 pub fn check_cold_home_journal_rule(has_journal: bool, has_home: bool) {
     let retained = cold_home_journal(true, true);
     let plain = cold_home_journal(false, true);
