@@ -517,7 +517,7 @@ items = [
     "allocation_buckets::DayBucket::read_boundary",
     "allocation_buckets::DayBucket::read_summary", "allocation_buckets::DayBucket::revision",
     "allocation_buckets::DayBucket::total", "allocation_buckets::DayBucket::validate_source",
-    "allocation_buckets::HOUR", "allocation_buckets::Slice",
+    "allocation_buckets::HOUR", "allocation_buckets::Slice", "allocation_buckets::unavailable",
     "allocation_buckets::Slice::projection", "allocation_buckets::Slice::range",
     "allocation_buckets::build_covered", "allocation_buckets::read_bucket_page",
     "metric_bindings", "metric_bindings::COLLECTION", "metric_bindings::read_bindings",

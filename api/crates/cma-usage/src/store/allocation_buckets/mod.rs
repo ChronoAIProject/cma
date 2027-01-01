@@ -264,7 +264,8 @@ mod tests {
 }
 
 // Fixed outcomes only: driver errors can include collection filters or identities.
-fn unavailable(_: impl std::fmt::Display) -> MetricsError {
+// formal: no decision — Return the fixed bucket storage error without formatting the underlying failure.
+pub fn unavailable(_: impl std::fmt::Display) -> MetricsError {
     MetricsError::Unavailable
 }
 

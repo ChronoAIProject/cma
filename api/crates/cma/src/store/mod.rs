@@ -441,6 +441,7 @@ pub(crate) mod released_runtimes;
 pub(crate) mod warm_pools_v2;
 
 // Measured reporting read models (#1332); independent of lifecycle writes.
+#[path = "allocation_bucket_ports.rs"]
 pub(crate) mod allocation_buckets;
 pub(crate) mod sandbox_metric_bindings;
 pub(crate) use cma_usage::metric_rollups as sandbox_metric_rollups;
