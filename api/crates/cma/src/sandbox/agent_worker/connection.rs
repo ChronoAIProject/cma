@@ -1,3 +1,5 @@
+use cma_sandbox_ops::agent_worker::prepared_connection::prepared_worktree_fields_of;
+use cma_sandbox_ops::agent_worker::prepared_readback_rules::{prepared_attachment_unchanged, prepared_worktree_unchanged};
 use cma_sandbox_ops::agent_worker::prepared_connection_rules::{
     prepared_connection_fenced, prepared_connection_identity_matches, PreparedConnectionIdentity,
 };
@@ -216,8 +218,14 @@ impl AgentWorker {
                 .await?
                 .ok_or(SandboxStoreError::Conflict)?;
             if !authority.is_current()
-                || current.attachment != observed.attachment
-                || current.worktree != observed.worktree
+                || !prepared_attachment_unchanged(
+                    &observed.attachment.prepared_readback_frame(),
+                    &current.attachment.prepared_readback_frame(),
+                )
+                || !prepared_worktree_unchanged(
+                    &prepared_worktree_fields_of(&observed.worktree),
+                    &prepared_worktree_fields_of(&current.worktree),
+                )
                 || !super::same_recovery_observation(&observed.agent, &current.agent)
                 || prepared_connection_fenced(
                     registry.published_attachment(target).map(|recording| recording.identity().authority_fence),

@@ -16,6 +16,7 @@ pub mod agent_worker {
     pub mod agent_control_dispatch;
     pub mod prepared_connection;
     pub mod prepared_connection_rules;
+    pub mod prepared_readback_rules;
     pub mod acquisition;
     pub mod acquisition_backoff;
     pub mod acquisition_rules;

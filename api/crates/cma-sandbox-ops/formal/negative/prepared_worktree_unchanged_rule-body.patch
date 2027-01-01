@@ -1,0 +1,6 @@
+--- a/src/agent_worker/prepared_readback_rules.rs
++++ b/src/agent_worker/prepared_readback_rules.rs
+@@ -68,3 +68,2 @@
+         && before.path == after.path
+-        && before.branch == after.branch
+         && before.base_commit == after.base_commit

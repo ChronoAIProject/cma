@@ -1,0 +1,7 @@
+--- a/src/agent_worker/prepared_readback_rules_spec.rs
++++ b/src/agent_worker/prepared_readback_rules_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    same <==> prepared_attachment_fields(before) == prepared_attachment_fields(after)
++    same <==> prepared_attachment_fields(before) == prepared_attachment_fields(after) || (same && before.stream != after.stream)
+ }

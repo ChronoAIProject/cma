@@ -26,6 +26,24 @@ pub(crate) struct RuntimeAttachment {
     pub(crate) conversation_generation: u64,
     pub(crate) stream_id: Option<Uuid>,
 }
+impl RuntimeAttachment {
+    // formal: blocked — Borrow the full stored attachment and use the UUID's exact bit representation. | UUID | prepared_connection::prepared_readback_keeps_attachment_and_worktree_fields
+    pub(crate) fn prepared_readback_frame(
+        &self,
+    ) -> cma_sandbox_ops::agent_worker::prepared_readback_rules::PreparedAttachmentFrame<'_> {
+        cma_sandbox_ops::agent_worker::prepared_readback_rules::PreparedAttachmentFrame {
+            version: self.version,
+            runtime: &self.runtime_id,
+            generation: self.provision_generation,
+            boot: &self.boot_id,
+            operation: &self.rt_op_id,
+            fence: self.authority_fence,
+            conversation: &self.conversation_id,
+            conversation_generation: self.conversation_generation,
+            stream: self.stream_id.map(|stream| stream.as_u128()),
+        }
+    }
+}
 
 pub(crate) struct RuntimeAttachmentWitness {
     pub(crate) agent: Agent,

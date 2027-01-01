@@ -1,0 +1,7 @@
+--- a/src/agent_worker/prepared_readback_rules.rs
++++ b/src/agent_worker/prepared_readback_rules.rs
+@@ -36,3 +36,3 @@
+             (None, None) => true,
+-            (Some(before), Some(after)) => before == after,
++            (Some(_), Some(_)) => true,
+             _ => false,
