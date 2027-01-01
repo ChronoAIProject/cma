@@ -931,3 +931,291 @@ fn stop_delete_budget_switches_to_confirmed_custody() {
         Some(i64::MAX as u64)
     );
 }
+
+#[tokio::test]
+async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use cma_operation_runner::fenced_timeout::{
+        ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::agent_worker::{
+        scoped_stop_delete::{
+            dispatch_scoped_stop_delete, ScopedStopDeletePort, ScopedStopDeleteTarget,
+        },
+        support::AgentContext,
+    };
+    use layer2_core::{
+        agent_ownership::TrackedLifecycleLease,
+        sandbox::{
+            store::SandboxStoreError, Agent, SandboxStatus, WorkspaceStatus, Worktree,
+            WorktreeStatus,
+        },
+        AgentId,
+    };
+    use layer3_adapter::{
+        wire::v4::{PurgeAgentSlotRequest, StopAgentRequest, WorktreeTarget},
+        RuntimeHandle,
+    };
+
+    struct Recorder {
+        context: AgentContext,
+        calls: Mutex<Vec<&'static str>>,
+        clock: i64,
+        expiry: i64,
+        tracking_fails: bool,
+    }
+
+    impl ScopedStopDeletePort for Recorder {
+        fn track(
+            &self,
+            _: &Agent,
+            _: &ActiveOpLease,
+        ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
+            self.calls.lock().unwrap().push("track");
+            if self.tracking_fails {
+                Err(())
+            } else {
+                Ok(None)
+            }
+        }
+
+        async fn context(
+            &self,
+            agent: &Agent,
+            _: &ActiveOpLease,
+        ) -> Result<AgentContext, SandboxStoreError> {
+            assert_eq!(agent.id.as_str(), "agent-original");
+            self.calls.lock().unwrap().push("context");
+            Ok(AgentContext {
+                sandbox: self.context.sandbox.clone(),
+                workspace: self.context.workspace.clone(),
+                worktree: self.context.worktree.clone(),
+                runtime: self.context.runtime.clone(),
+                runtime_status: None,
+            })
+        }
+
+        fn clock_ms(&self) -> Option<i64> {
+            self.calls.lock().unwrap().push("clock");
+            Some(self.clock)
+        }
+
+        fn confirm(
+            &self,
+            tracked: Option<&TrackedLifecycleLease>,
+            lease: &ActiveOpLease,
+        ) -> Result<ActiveOpLease, SandboxStoreError> {
+            assert!(tracked.is_none());
+            self.calls.lock().unwrap().push("confirm");
+            let mut lease = lease.clone();
+            lease.lease_until_ms = self.expiry;
+            Ok(lease)
+        }
+
+        fn fence(&self, agent: &AgentId, generation: Option<u64>, fence: u64) {
+            assert_eq!(agent.as_str(), "agent-original");
+            assert_eq!(generation, Some(17));
+            assert_eq!(fence, 1);
+            self.calls.lock().unwrap().push("fence");
+        }
+
+        async fn stop(
+            &self,
+            target: &ScopedStopDeleteTarget<'_>,
+            context: &AgentContext,
+            tracked: Option<&TrackedLifecycleLease>,
+            request: StopAgentRequest,
+            timeout: Duration,
+        ) -> Result<Outcome, ExecError<SandboxStoreError>> {
+            assert!(tracked.is_none());
+            assert_eq!(context.runtime, self.context.runtime);
+            assert_eq!(request.authority_fence, 1);
+            assert_eq!(request.request.slot.as_str(), "agent-original");
+            assert_eq!(
+                request.request.rt_op_id,
+                target
+                    .operation
+                    .lease
+                    .effect_keys("agent-original")
+                    .supervisor_operation_key("stop_agent")
+                    .to_string()
+            );
+            let provenance = request.provenance.unwrap();
+            assert_eq!(provenance.originating_fence, 1);
+            assert_eq!(provenance.runtime.home_identity, target.home_identity);
+            assert_eq!(provenance.runtime.generation, 1);
+            assert_eq!(
+                provenance.runtime.sandbox_id,
+                target.agent.sandbox_id.as_str()
+            );
+            assert_eq!(
+                provenance.workspace_id.as_deref(),
+                Some(target.agent.workspace_id.as_str())
+            );
+            assert_eq!(timeout, Duration::from_millis(10));
+            self.calls.lock().unwrap().push("stop");
+            Ok(Outcome::Published)
+        }
+
+        async fn delete(
+            &self,
+            target: &ScopedStopDeleteTarget<'_>,
+            context: &AgentContext,
+            request: PurgeAgentSlotRequest,
+            timeout: Duration,
+        ) -> Result<Outcome, ExecError<SandboxStoreError>> {
+            assert_eq!(context.runtime, self.context.runtime);
+            assert_eq!(request.authority_fence, 1);
+            assert_eq!(request.request.slot.as_str(), "agent-original");
+            assert_eq!(request.request.worktree.as_ref(), Some(target.worktree));
+            assert_eq!(
+                request.request.rt_op_id,
+                target
+                    .operation
+                    .lease
+                    .effect_keys("agent-original")
+                    .supervisor_operation_key("purge_agent_slot")
+                    .to_string()
+            );
+            let provenance = request.provenance.unwrap();
+            assert_eq!(provenance.originating_fence, 1);
+            assert_eq!(provenance.runtime.home_identity, target.home_identity);
+            assert_eq!(provenance.runtime.generation, 1);
+            assert_eq!(timeout, Duration::from_millis(10));
+            self.calls.lock().unwrap().push("delete");
+            Ok(Outcome::Published)
+        }
+    }
+
+    let (sandbox, process) = super::runtime_authority_fixture();
+    let mut agent = super::retained_agent_fixture::agent_fixture();
+    agent.sandbox_id = sandbox.id.clone();
+    agent.conversation.runtime_generation = Some(17);
+    let mut workspace = super::worker_custody::workspace_fixture(&sandbox);
+    workspace.status = WorkspaceStatus::Ready;
+    agent.workspace_id = workspace.id.clone();
+    let worktree = Worktree {
+        id: agent.worktree_id.clone(),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: agent.owner.clone(),
+        name: "wt-1".into(),
+        path: "path".into(),
+        branch: "branch".into(),
+        base_commit: "base".into(),
+        status: WorktreeStatus::Ready,
+        agent_id: Some(agent.id.clone()),
+        revision: 1,
+    };
+    let original = WorktreeTarget {
+        workspace: workspace.name.clone(),
+        name: worktree.name.clone(),
+    };
+    let runtime = RuntimeHandle::new(sandbox.runtime.as_ref().unwrap().runtime_id.as_str());
+
+    for (fault, kind, expected, calls) in [
+        (
+            "stop",
+            MajorOpKind::StopAgent,
+            Some(Outcome::Published),
+            &["track", "context", "clock", "confirm", "fence", "stop"][..],
+        ),
+        (
+            "delete",
+            MajorOpKind::DeleteAgent,
+            Some(Outcome::Published),
+            &["context", "clock", "confirm", "fence", "delete"][..],
+        ),
+        ("invalid slot", MajorOpKind::DeleteAgent, None, &[][..]),
+        (
+            "tracking failure",
+            MajorOpKind::StopAgent,
+            Some(Outcome::StaleFence),
+            &["track"][..],
+        ),
+        (
+            "foreign home",
+            MajorOpKind::DeleteAgent,
+            Some(Outcome::Superseded),
+            &["context"][..],
+        ),
+        (
+            "provider not ready",
+            MajorOpKind::DeleteAgent,
+            Some(Outcome::AwaitingQuiescence),
+            &["context"][..],
+        ),
+        (
+            "expired",
+            MajorOpKind::DeleteAgent,
+            Some(Outcome::AwaitingQuiescence),
+            &["context", "clock", "confirm"][..],
+        ),
+    ] {
+        let mut lease =
+            ActiveOpLease::successor(None, "control".into(), kind, "member".into(), 1).unwrap();
+        lease.deadline_at_ms = 100;
+        let operation = OperationContext {
+            sandbox_id: sandbox.id.clone(),
+            resource: OperationResource::Agent(agent.id.to_string()),
+            lease,
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: runtime.as_str().to_owned(),
+                boot_id: process.boot_id.clone(),
+                slot: if fault == "invalid slot" {
+                    "other".into()
+                } else {
+                    agent.id.to_string()
+                },
+                authority_fence: 1,
+            },
+        };
+        let mut observed_sandbox = sandbox.clone();
+        if fault == "provider not ready" {
+            observed_sandbox.status = SandboxStatus::Provisioning;
+        }
+        let port = Recorder {
+            context: AgentContext {
+                sandbox: observed_sandbox,
+                workspace: workspace.clone(),
+                worktree: worktree.clone(),
+                runtime: runtime.clone(),
+                runtime_status: None,
+            },
+            calls: Mutex::new(vec![]),
+            clock: 100,
+            expiry: if fault == "expired" { 100 } else { 110 },
+            tracking_fails: fault == "tracking failure",
+        };
+        let pending = dispatch_scoped_stop_delete(
+            &port,
+            ScopedStopDeleteTarget {
+                operation: &operation,
+                agent: &agent,
+                worktree: &original,
+                home_identity: if fault == "foreign home" {
+                    "foreign-home"
+                } else {
+                    &process.home_identity
+                },
+            },
+        );
+        fn require_send<T: Send>(future: T) -> T {
+            future
+        }
+        let result = require_send(pending).await;
+        match expected {
+            Some(outcome) => assert_eq!(result.unwrap(), outcome, "{fault}"),
+            None => assert!(matches!(result, Err(ExecError::MismatchedProof)), "{fault}"),
+        }
+        assert_eq!(*port.calls.lock().unwrap(), calls, "{fault}");
+    }
+}

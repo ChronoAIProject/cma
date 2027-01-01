@@ -29,11 +29,11 @@ use cma_sandbox_ops::agent_worker::{
     control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
     scoped_control_rules::{
         scoped_agent_control_claim_matches, scoped_control_claim_read,
-        scoped_control_claim_runtime, scoped_control_confirmation, scoped_control_retained_binding,
-        scoped_restart_route, scoped_stop_delete_admission, scoped_stop_delete_budget,
-        stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
-        AgentControlTarget, ScopedAgentControlRoute, ScopedControlConfirmation,
-        ScopedStopDeleteAdmission, StopDeleteParent,
+        scoped_control_claim_runtime, scoped_control_confirmation, scoped_restart_route,
+        AgentControlKind, AgentControlLineage, ScopedAgentControlRoute, ScopedControlConfirmation,
+    },
+    scoped_stop_delete::{
+        dispatch_scoped_stop_delete, ScopedStopDeletePort, ScopedStopDeleteTarget,
     },
 };
 
@@ -188,15 +188,9 @@ impl AgentWorker {
         crate::sandbox::worker::fenced_timeout::ExecError,
     > {
         use crate::sandbox::worker::fenced_timeout::{
-            OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
-            RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+            OperationContext, OperationResource, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
         };
         use layer2_core::sandbox::lifecycle::MajorOpKind;
-        use layer3_adapter::wire::v4::{
-            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
-        };
-        use layer3_adapter::wire::FencedRequest;
-
         let operation: &OperationContext = &claim.context;
         let lease = &operation.lease;
         let OperationResource::Agent(id) = &operation.resource else {
@@ -280,167 +274,19 @@ impl AgentWorker {
             ScopedAgentControlRoute::ReadRestartClock => return Err(ExecError::InvalidDeadline),
         }
 
-        let QuiescenceTarget::AgentSlot {
-            runtime_id,
-            boot_id,
-            slot,
-            authority_fence,
-        } = &operation.quiescence_target
-        else {
-            return Err(ExecError::MismatchedProof);
-        };
-        // The parent reads and runtime inspection share Stop's receiver lease.
-        let tracked = match scoped_stop_delete_admission(
-            lease.op_kind,
-            lease.phase,
-            id.as_str(),
-            lease.op_fence,
-            Some((slot, *authority_fence)),
-        ) {
-            ScopedStopDeleteAdmission::TrackStop => match self.track_control_lease(&agent, lease) {
-                Ok(claim) => claim,
-                Err(()) => return Ok(Outcome::StaleFence),
+        dispatch_scoped_stop_delete(
+            &ScopedStopDeleteEffects {
+                worker: self,
+                store,
             },
-            ScopedStopDeleteAdmission::Delete => None,
-            ScopedStopDeleteAdmission::Refuse => return Err(ExecError::MismatchedProof),
-        };
-        let context = constructed(|| self.control_context(&agent, lease))
-            .await
-            .map_err(|failure| {
-                layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
-            })?;
-        if !scoped_control_retained_binding(
-            &AgentControlTarget {
-                runtime: runtime_id,
-                boot: boot_id,
-                generation: operation.runtime_generation,
-                workspace_name: &claim.worktree.workspace,
-                worktree_name: &claim.worktree.name,
-                agent: agent.id.as_str(),
+            ScopedStopDeleteTarget {
+                operation,
+                agent: &agent,
+                worktree: &claim.worktree,
+                home_identity: &claim.home_identity,
             },
-            &AgentControlContext {
-                runtime: context.sandbox.runtime.as_ref().map(|binding| {
-                    (
-                        binding.runtime_id.as_str(),
-                        binding.boot_id.as_deref(),
-                        binding.provision_generation,
-                    )
-                }),
-                workspace_name: &context.workspace.name,
-                worktree_name: &context.worktree.name,
-                agent: context
-                    .worktree
-                    .agent_id
-                    .as_ref()
-                    .map(|agent| agent.as_str()),
-            },
-            &claim.home_identity,
-            || {
-                context
-                    .sandbox
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .and_then(|home| home.attachment())
-                    .and_then(|home| home.identity().ok())
-            },
-        ) {
-            return Ok(Outcome::Superseded);
-        }
-        match stop_delete_parent_action(
-            kind,
-            context.workspace.status.as_str(),
-            context.sandbox.status.as_str(),
-        ) {
-            StopDeleteParent::Dispatch => {}
-            StopDeleteParent::Superseded => return Ok(Outcome::Superseded),
-            StopDeleteParent::AwaitQuiescence => return Ok(Outcome::AwaitingQuiescence),
-        }
-
-        let started = std::time::SystemTime::now();
-        let now_ms = started
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-            .ok_or(ExecError::InvalidDeadline)?;
-        // Stop and Delete still owe receiver finality after their initial
-        // execution budget. Bound each reconciliation attempt by its custody.
-        let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let Some(remaining_ms) = scoped_stop_delete_budget(
-            tracked.is_some(),
-            now_ms,
-            lease.deadline_at_ms,
-            current.lease_until_ms,
-        ) else {
-            return Ok(Outcome::AwaitingQuiescence);
-        };
-        self.dependencies.registry.fence(
-            &id,
-            agent.conversation.runtime_generation,
-            lease.op_fence,
-        );
-        let timeout = std::time::Duration::from_millis(remaining_ms);
-        let provenance = MutationProvenance {
-            originating_fence: lease.originating_fence(),
-            runtime: RuntimeIdentity {
-                sandbox_id: agent.sandbox_id.to_string(),
-                generation: operation.runtime_generation,
-                home_identity: claim.home_identity.clone(),
-                boot_id: boot_id.clone(),
-            },
-            workspace_id: Some(agent.workspace_id.to_string()),
-        };
-        match lease.op_kind {
-            MajorOpKind::StopAgent => {
-                let request = FencedRequest::new_v4(
-                    lease.op_fence,
-                    StopAgentPayload {
-                        rt_op_id: lease
-                            .effect_keys(id.as_str())
-                            .supervisor_operation_key("stop_agent")
-                            .to_string(),
-                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
-                    },
-                    provenance,
-                );
-                execute_agent_stop(&StopAgentEffects {
-                    worker: self,
-                    store,
-                    agent: &agent,
-                    context: &context,
-                    tracked: tracked.as_deref(),
-                    admitted: lease,
-                    request,
-                    timeout,
-                })
-                .await
-            }
-            MajorOpKind::DeleteAgent => {
-                let request = FencedRequest::new_v4(
-                    lease.op_fence,
-                    PurgeAgentSlotPayload {
-                        rt_op_id: lease
-                            .effect_keys(id.as_str())
-                            .supervisor_operation_key("purge_agent_slot")
-                            .to_string(),
-                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
-                        worktree: Some(claim.worktree.clone()),
-                    },
-                    provenance,
-                );
-                execute_agent_delete(&DeleteAgentEffects {
-                    worker: self,
-                    store,
-                    agent: &agent,
-                    context: &context,
-                    admitted: lease,
-                    request,
-                    timeout,
-                })
-                .await
-            }
-            _ => Err(ExecError::MismatchedProof),
-        }
+        )
+        .await
     }
     // formal: blocked — Bind the existing Store and worker retry settings to the scoped retry driver. | application Store and wall clock | cma_sandbox_ops::agent_worker::control_retry::run_control_retry | scoped_agent_control::control_retry_preserves_custody_and_tail_order
     async fn retry_control_receiver(
@@ -461,6 +307,100 @@ impl AgentWorker {
             },
             std::time::SystemTime::now,
         )
+        .await
+    }
+}
+
+struct ScopedStopDeleteEffects<'a> {
+    worker: &'a AgentWorker,
+    store: &'a crate::store::MongoSandboxStore,
+}
+
+impl ScopedStopDeletePort for ScopedStopDeleteEffects<'_> {
+    // formal: blocked — Track the original Stop lease before original context reads. | live ownership coordinator | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    fn track(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<Option<std::sync::Arc<TrackedLifecycleLease>>, ()> {
+        self.worker.track_control_lease(agent, lease)
+    }
+
+    // formal: blocked — Carry the original context observation and Store error. | Store and runtime reads | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn context(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<cma_sandbox_ops::agent_worker::support::AgentContext, SandboxStoreError> {
+        constructed(|| self.worker.control_context(agent, lease))
+            .await
+            .map_err(|failure| SandboxStoreError::Unavailable(failure.to_string()))
+    }
+
+    // formal: blocked — Sample the same local wall clock in signed Unix milliseconds. | SystemTime clock | scoped_stop_delete_budget | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    fn clock_ms(&self) -> Option<i64> {
+        std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+    }
+
+    // formal: blocked — Qualify the same receiver lease from its active watch. | live ownership watch | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    fn confirm(
+        &self,
+        tracked: Option<&TrackedLifecycleLease>,
+        lease: &ActiveOpLease,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        confirmed_control_lease(tracked, lease)
+    }
+
+    // formal: blocked — Fence the same Agent and runtime generation at the admitted operation fence. | application live registry | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    fn fence(&self, agent: &AgentId, generation: Option<u64>, fence: u64) {
+        self.worker
+            .dependencies
+            .registry
+            .fence(agent, generation, fence);
+    }
+
+    // formal: blocked — Run the original Stop effect through its existing private receipt and Store ports. | Adapter and MongoDB futures | execute_agent_stop | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn stop(
+        &self,
+        target: &ScopedStopDeleteTarget<'_>,
+        context: &cma_sandbox_ops::agent_worker::support::AgentContext,
+        tracked: Option<&TrackedLifecycleLease>,
+        request: StopAgentRequest,
+        timeout: std::time::Duration,
+    ) -> Result<Outcome, ExecError> {
+        execute_agent_stop(&StopAgentEffects {
+            worker: self.worker,
+            store: self.store,
+            agent: target.agent,
+            context,
+            tracked,
+            admitted: &target.operation.lease,
+            request,
+            timeout,
+        })
+        .await
+    }
+
+    // formal: blocked — Run the original Delete effect through its existing purge and Store ports. | Adapter and MongoDB futures | execute_agent_delete | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn delete(
+        &self,
+        target: &ScopedStopDeleteTarget<'_>,
+        context: &cma_sandbox_ops::agent_worker::support::AgentContext,
+        request: PurgeAgentSlotRequest,
+        timeout: std::time::Duration,
+    ) -> Result<Outcome, ExecError> {
+        execute_agent_delete(&DeleteAgentEffects {
+            worker: self.worker,
+            store: self.store,
+            agent: target.agent,
+            context,
+            admitted: &target.operation.lease,
+            request,
+            timeout,
+        })
         .await
     }
 }
