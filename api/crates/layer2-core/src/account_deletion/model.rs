@@ -217,7 +217,7 @@ impl AccountDeletion {
         Ok(event)
     }
 
-    // formal: core — Project the current receipt and its audit time into the same recheck rule used at commit. | recheck::blocked_recheck
+    // formal: core — Project the current receipt and its audit time into the same recheck rule used at commit. | account_deletion::recheck::blocked_recheck
     pub fn blocked_recheck(
         &self,
         blocked_at: &str,
@@ -235,7 +235,7 @@ impl AccountDeletion {
         ))
     }
 
-    // formal: core — Apply the chosen same-step transition or leave the receipt unchanged. | recheck::blocked_recheck
+    // formal: core — Apply the chosen same-step transition or leave the receipt unchanged. | account_deletion::recheck::blocked_recheck
     pub fn apply_blocked_recheck(
         &mut self,
         blocked_at: &str,
