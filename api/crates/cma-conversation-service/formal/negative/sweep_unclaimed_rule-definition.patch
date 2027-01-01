@@ -1,0 +1,8 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -88,3 +88,4 @@
+ pub open spec fn sweep_unclaimed_rule(active: Seq<&str>, operation: &str, absent: bool) -> bool {
+-    absent <==> (forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i])@ != operation@)
++    absent <==> ((forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i])@ != operation@)
++        || (absent && active.len() > 0 && active.last()@ != operation@))
+ }

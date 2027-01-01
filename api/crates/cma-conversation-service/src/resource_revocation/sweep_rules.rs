@@ -61,16 +61,16 @@ pub fn sweep_guard(active: usize, held: bool) -> ReconciliationGuard {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SweepPhase {
+pub enum SweepPhase<Deadline> {
     Open,
-    Draining,
+    Draining(Deadline),
     Aborted,
     Closed,
 }
 
 // Rule — A late discovery reply can replace the page only while the sweep is open.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_accept_page_rule(phase, result)))]
-pub fn sweep_accept_page(phase: SweepPhase) -> bool {
+pub fn sweep_accept_page<Deadline>(phase: &SweepPhase<Deadline>) -> bool {
     matches!(phase, SweepPhase::Open)
 }
 
@@ -136,19 +136,19 @@ pub fn sweep_status(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrainPlan {
+pub enum DrainPlan<Deadline> {
     Begin,
-    WaitBeforeDeadline,
+    WaitBeforeDeadline(Deadline),
     JoinAborted,
     AlreadyClosed,
 }
 
 // Rule — Start a single drain and preserve whether deadline handling already aborted its children.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_drain_rule(phase, result)))]
-pub fn sweep_drain(phase: SweepPhase) -> DrainPlan {
+pub fn sweep_drain<Deadline>(phase: SweepPhase<Deadline>) -> DrainPlan<Deadline> {
     match phase {
         SweepPhase::Open => DrainPlan::Begin,
-        SweepPhase::Draining => DrainPlan::WaitBeforeDeadline,
+        SweepPhase::Draining(deadline) => DrainPlan::WaitBeforeDeadline(deadline),
         SweepPhase::Aborted => DrainPlan::JoinAborted,
         SweepPhase::Closed => DrainPlan::AlreadyClosed,
     }
@@ -182,4 +182,54 @@ pub fn sweep_failure_outcome(unknown: bool) -> SweepOutcome {
     } else {
         SweepOutcome::Error
     }
+}
+
+
+// Rule — A spare slot may spawn only the exact popped operation whose insertion succeeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_claim_rule(active, limit, operation, inserted, result)))]
+pub fn sweep_claim<Id>(active: usize, limit: usize, operation: Id, inserted: bool) -> Option<Id> {
+    if sweep_slot(active, limit) && inserted {
+        Some(operation)
+    } else {
+        None
+    }
+}
+
+// Rule — A discovered operation is excluded when its identity occurs anywhere in the active set.
+#[cfg_attr(verus_keep_ghost, verus_spec(absent => ensures sweep_unclaimed_rule(active@, operation, absent)))]
+pub fn sweep_unclaimed(active: &[&str], operation: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= active.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] active@[i])@ != operation@,
+        decreases active.len() - index,
+    ))]
+    while index < active.len() {
+        if active[index] == operation {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Return one admission answer per discovery row in its original queue order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_discovery_mask_rule(page@, active@, result@)))]
+pub fn sweep_discovery_mask(page: &[&str], active: &[&str]) -> Vec<bool> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= page.len(),
+            selected@.len() == index,
+            forall |i: int| 0 <= i < index ==>
+                sweep_unclaimed_rule(active@, page@[i], #[trigger] selected@[i]),
+        decreases page.len() - index,
+    ))]
+    while index < page.len() {
+        selected.push(sweep_unclaimed(active, page[index]));
+        index += 1;
+    }
+    selected
 }

@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -207,3 +207,3 @@
+     ))]
+-    while index < active.len() {
++    while index < active.len() && index == 0 {
+         if active[index] == operation {

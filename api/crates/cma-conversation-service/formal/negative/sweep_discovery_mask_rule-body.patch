@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -229,3 +229,3 @@
+     ))]
+-    while index < page.len() {
++    while index < page.len() && index == 0 {
+         selected.push(sweep_unclaimed(active, page[index]));

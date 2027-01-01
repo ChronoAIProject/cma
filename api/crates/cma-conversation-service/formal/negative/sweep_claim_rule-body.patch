@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -190,3 +190,3 @@
+ pub fn sweep_claim<Id>(active: usize, limit: usize, operation: Id, inserted: bool) -> Option<Id> {
+-    if sweep_slot(active, limit) && inserted {
++    if sweep_slot(active, limit) || inserted {
+         Some(operation)

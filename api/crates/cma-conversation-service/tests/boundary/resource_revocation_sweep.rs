@@ -38,10 +38,10 @@ fn a_guard_stays_held_until_the_last_child() {
 
 #[test]
 fn a_late_page_cannot_replace_the_closed_queue() {
-    let open = sweep_accept_page(SweepPhase::Open);
-    let draining = sweep_accept_page(SweepPhase::Draining);
-    let aborted = sweep_accept_page(SweepPhase::Aborted);
-    let closed = sweep_accept_page(SweepPhase::Closed);
+    let open = sweep_accept_page::<u64>(&SweepPhase::Open);
+    let draining = sweep_accept_page(&SweepPhase::Draining(17u64));
+    let aborted = sweep_accept_page::<u64>(&SweepPhase::Aborted);
+    let closed = sweep_accept_page::<u64>(&SweepPhase::Closed);
     assert!(open && !draining && !aborted && !closed);
 }
 
@@ -85,13 +85,15 @@ fn shutdown_wins_and_full_slots_precede_discovery() {
 
 #[test]
 fn one_drain_keeps_its_phase_across_waits() {
-    let start = sweep_drain(SweepPhase::Open);
-    let waiting = sweep_drain(SweepPhase::Draining);
-    let join = sweep_drain(SweepPhase::Aborted);
-    let end = sweep_drain(SweepPhase::Closed);
+    let start = sweep_drain::<u64>(SweepPhase::Open);
+    let waiting = sweep_drain(SweepPhase::Draining(23u64));
+    let join = sweep_drain::<u64>(SweepPhase::Aborted);
+    let end = sweep_drain::<u64>(SweepPhase::Closed);
+    assert_eq!(sweep_drain(SweepPhase::Draining(23u64)), waiting);
+    assert_eq!(sweep_drain(SweepPhase::Draining(31u64)), DrainPlan::WaitBeforeDeadline(31));
     assert!(
         start == DrainPlan::Begin
-            && waiting == DrainPlan::WaitBeforeDeadline
+            && waiting == DrainPlan::WaitBeforeDeadline(23)
             && join == DrainPlan::JoinAborted
             && end == DrainPlan::AlreadyClosed
     );
@@ -109,4 +111,29 @@ fn uncertain_failure_keeps_its_own_metric() {
     let uncertain = sweep_failure_outcome(true);
     let refused = sweep_failure_outcome(false);
     assert!(uncertain == SweepOutcome::Unknown && refused == SweepOutcome::Error);
+}
+
+#[test]
+fn only_a_new_claim_can_spawn_the_exact_original_operation() {
+    let duplicate = sweep_claim(1, 4, 17u64, false);
+    let admitted = sweep_claim(3, 4, 23u64, true);
+    let full = sweep_claim(4, 4, 31u64, true);
+    assert!(duplicate == None && admitted == Some(23) && full == None);
+}
+
+#[test]
+fn a_discovered_id_is_refused_if_any_active_id_matches() {
+    let tail = sweep_unclaimed(&["left", "right"], "right");
+    let first = sweep_unclaimed(&["left", "right"], "left");
+    let other = sweep_unclaimed(&["left", "right"], "other");
+    let empty = sweep_unclaimed(&[], "other");
+    assert!(!tail && !first && other && empty);
+}
+
+#[test]
+fn ordered_discovery_keeps_each_individual_admission_answer() {
+    let mixed = sweep_discovery_mask(&["right", "other", "left"], &["left", "right"]);
+    let unclaimed = sweep_discovery_mask(&["other", "other"], &[]);
+    let empty = sweep_discovery_mask(&[], &["left", "right"]);
+    assert!(mixed == [false, true, false] && unclaimed == [true, true] && empty.is_empty());
 }

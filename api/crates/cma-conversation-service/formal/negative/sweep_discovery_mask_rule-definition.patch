@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -93,3 +93,3 @@
+     selected.len() == page.len()
+-        && (forall |i: int| 0 <= i < page.len() ==> sweep_unclaimed_rule(active, page[i], #[trigger] selected[i]))
++        && (forall |i: int| 0 < i < page.len() ==> sweep_unclaimed_rule(active, page[i], #[trigger] selected[i]))
+ }

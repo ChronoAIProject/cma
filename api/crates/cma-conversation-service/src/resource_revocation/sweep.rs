@@ -1,5 +1,5 @@
 use super::sweep_rules::{
-    sweep_accept_page, sweep_discovery_output, sweep_drain, sweep_guard,
+    sweep_accept_page, sweep_claim, sweep_discovery_mask, sweep_discovery_output, sweep_drain, sweep_guard,
     sweep_reconciliation_output, sweep_scan, sweep_slot, ChildOutput, DrainPlan,
     ReconciliationGuard, ScanPlan, SweepPhase,
 };
@@ -95,12 +95,6 @@ enum TaskKind {
 
 type TaskOutput = ChildOutput<ExecutionResult<PendingPage>, ExecutionResult<Progress>>;
 
-enum Phase {
-    Open,
-    Closing { deadline: Instant, aborted: bool },
-    Closed,
-}
-
 /// Own this driver outside the supervisor's cancellable scheduling future.
 /// Construction starts no tasks; Mongo retains every operation's authority.
 pub struct RevocationSweep<Host: SweepHost> {
@@ -115,7 +109,7 @@ pub struct RevocationSweep<Host: SweepHost> {
     cursor: Option<wire::Digest>,
     discovering: bool,
     next_scan: Instant,
-    phase: Phase,
+    phase: SweepPhase<Instant>,
     drained: Vec<(wire::Digest, ExecutionResult<Progress>)>,
 }
 
@@ -139,7 +133,7 @@ impl<Host: SweepHost> RevocationSweep<Host> {
             cursor: None,
             discovering: false,
             next_scan: Instant::now(),
-            phase: Phase::Open,
+            phase: SweepPhase::Open,
             drained: Vec::new(),
         }
     }
@@ -147,7 +141,7 @@ impl<Host: SweepHost> RevocationSweep<Host> {
     /// Dropping this wait preserves children, their identities and scan state.
     // formal: core — Keep the original open phase and use the checked scan plan before awaiting a child. | super::sweep_rules::sweep_scan
     pub async fn next(&mut self) -> SweepEvent {
-        if !sweep_accept_page(self.phase_tag()) {
+        if !sweep_accept_page(&self.phase) {
             return SweepEvent::SchedulingStopped;
         }
         self.fill_slots();
@@ -190,15 +184,20 @@ impl<Host: SweepHost> RevocationSweep<Host> {
         }
     }
 
-    // formal: core — Use the original capacity and admit only newly inserted operation IDs. | super::sweep_rules::sweep_slot
+    // formal: core — Read capacity before popping the queue, then spawn only the exact newly claimed operation. | super::sweep_rules::sweep_claim
     fn fill_slots(&mut self) {
-        while sweep_slot(self.in_flight.len(), OPERATION_CONCURRENCY) {
+        loop {
+            let active = self.in_flight.len();
+            if !sweep_slot(active, OPERATION_CONCURRENCY) {
+                break;
+            }
             let Some(operation) = self.queued.pop_front() else {
                 break;
             };
-            if !self.in_flight.insert(operation.clone()) {
+            let inserted = self.in_flight.insert(operation.clone());
+            let Some(operation) = sweep_claim(active, OPERATION_CONCURRENCY, operation, inserted) else {
                 continue;
-            }
+            };
             let work = self.work.clone();
             let original = operation.clone();
             let task = self
@@ -222,7 +221,7 @@ impl<Host: SweepHost> RevocationSweep<Host> {
         }
     }
 
-    // formal: core — Keep the original task ID and use the corresponding discovery or reconciliation result. | super::sweep_rules::sweep_reconciliation_output
+    // formal: core — Keep task identity and original discovery order, excluding all active operations. | super::sweep_rules::sweep_discovery_mask, super::sweep_rules::sweep_reconciliation_output
     fn completed(&mut self, result: Result<(Id, TaskOutput), JoinError>) -> SweepEvent {
         let (id, output) = match result {
             Ok((id, output)) => (id, Some(output)),
@@ -239,12 +238,16 @@ impl<Host: SweepHost> RevocationSweep<Host> {
                     Ok(page) => {
                         let count = page.operations.len();
                         let end_of_scan = page.next.is_none();
-                        if sweep_accept_page(self.phase_tag()) {
+                        if sweep_accept_page(&self.phase) {
                             self.cursor = page.next;
+                            let active = self.in_flight.iter().map(wire::Digest::as_str).collect::<Vec<_>>();
+                            let observed = page.operations.iter().map(wire::Digest::as_str).collect::<Vec<_>>();
+                            let selected = sweep_discovery_mask(&observed, &active);
                             self.queued = page
                                 .operations
                                 .into_iter()
-                                .filter(|id| !self.in_flight.contains(id))
+                                .zip(selected)
+                                .filter_map(|(id, keep)| keep.then_some(id))
                                 .collect();
                         }
                         SweepEvent::Discovered { count, end_of_scan }
@@ -267,44 +270,28 @@ impl<Host: SweepHost> RevocationSweep<Host> {
         event
     }
 
-    // formal: no decision — Project the original phase and whether the drain already aborted tasks.
-    fn phase_tag(&self) -> SweepPhase {
-        match self.phase {
-            Phase::Open => SweepPhase::Open,
-            Phase::Closing { aborted: false, .. } => SweepPhase::Draining,
-            Phase::Closing { aborted: true, .. } => SweepPhase::Aborted,
-            Phase::Closed => SweepPhase::Closed,
-        }
-    }
-
     /// Stop local admission, drain owned work, then report aborted IDs as Unknown.
     /// The first deadline and collected results survive cancellation of this wait.
     // formal: core — Start the drain once and use the same retained deadline and task set after a dropped wait. | super::sweep_rules::sweep_drain
     pub async fn shutdown(&mut self) -> Vec<(wire::Digest, ExecutionResult<Progress>)> {
-        if sweep_drain(self.phase_tag()) == DrainPlan::Begin {
-            self.phase = Phase::Closing {
-                deadline: Instant::now() + DRAIN_TIMEOUT,
-                aborted: false,
-            };
+        if sweep_drain(self.phase) == DrainPlan::Begin {
+            self.phase = SweepPhase::Draining(Instant::now() + DRAIN_TIMEOUT);
             self.queued.clear();
             self.observe_queue();
         }
         while !self.tasks.is_empty() {
-            let Phase::Closing { deadline, .. } = self.phase else {
-                unreachable!()
-            };
-            let result = if sweep_drain(self.phase_tag()) == DrainPlan::JoinAborted {
-                self.tasks.join_next_with_id().await
-            } else {
-                tokio::select! {
+            let result = match sweep_drain(self.phase) {
+                DrainPlan::JoinAborted => self.tasks.join_next_with_id().await,
+                DrainPlan::WaitBeforeDeadline(deadline) => tokio::select! {
                     biased;
                     result = self.tasks.join_next_with_id() => result,
                     _ = tokio::time::sleep_until(deadline) => {
                         self.tasks.abort_all();
-                        self.phase = Phase::Closing { deadline, aborted: true };
+                        self.phase = SweepPhase::Aborted;
                         continue;
                     }
-                }
+                },
+                DrainPlan::Begin | DrainPlan::AlreadyClosed => unreachable!("running children keep a drain phase"),
             };
             if let SweepEvent::Reconciled { operation, result } =
                 self.completed(result.expect("owned task exists"))
@@ -312,7 +299,7 @@ impl<Host: SweepHost> RevocationSweep<Host> {
                 self.drained.push((operation, result));
             }
         }
-        self.phase = Phase::Closed;
+        self.phase = SweepPhase::Closed;
         std::mem::take(&mut self.drained)
     }
 }

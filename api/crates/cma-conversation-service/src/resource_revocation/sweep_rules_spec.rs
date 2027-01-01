@@ -23,8 +23,8 @@ pub open spec fn sweep_guard_rule(active: usize, held: bool, result: Reconciliat
     }
 }
 
-pub open spec fn sweep_accept_page_rule(phase: SweepPhase, result: bool) -> bool {
-    result <==> phase is Open
+pub open spec fn sweep_accept_page_rule<Deadline>(phase: &SweepPhase<Deadline>, result: bool) -> bool {
+    result <==> *phase is Open
 }
 
 pub open spec fn sweep_discovery_output_rule<Page, Progress, Error>(
@@ -59,10 +59,10 @@ pub open spec fn sweep_status_rule(
     }
 }
 
-pub open spec fn sweep_drain_rule(phase: SweepPhase, result: DrainPlan) -> bool {
+pub open spec fn sweep_drain_rule<Deadline>(phase: SweepPhase<Deadline>, result: DrainPlan<Deadline>) -> bool {
     match result {
         DrainPlan::Begin => phase is Open,
-        DrainPlan::WaitBeforeDeadline => phase is Draining,
+        DrainPlan::WaitBeforeDeadline(deadline) => phase == SweepPhase::Draining(deadline),
         DrainPlan::JoinAborted => phase is Aborted,
         DrainPlan::AlreadyClosed => phase is Closed,
     }
@@ -74,6 +74,24 @@ pub open spec fn sweep_discovery_outcome_rule(count: usize, result: SweepOutcome
 
 pub open spec fn sweep_failure_outcome_rule(unknown: bool, result: SweepOutcome) -> bool {
     (result is Unknown && unknown) || (result is Error && !unknown)
+}
+
+pub open spec fn sweep_claim_rule<Id>(
+    active: usize, limit: usize, operation: Id, inserted: bool, result: Option<Id>,
+) -> bool {
+    match result {
+        Some(selected) => selected == operation && active < limit && inserted,
+        None => active >= limit || !inserted,
+    }
+}
+
+pub open spec fn sweep_unclaimed_rule(active: Seq<&str>, operation: &str, absent: bool) -> bool {
+    absent <==> (forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i])@ != operation@)
+}
+
+pub open spec fn sweep_discovery_mask_rule(page: Seq<&str>, active: Seq<&str>, selected: Seq<bool>) -> bool {
+    selected.len() == page.len()
+        && (forall |i: int| 0 <= i < page.len() ==> sweep_unclaimed_rule(active, page[i], #[trigger] selected[i]))
 }
 
 }

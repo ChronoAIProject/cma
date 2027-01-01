@@ -1,7 +1,7 @@
 --- a/src/resource_revocation/sweep_rules_spec.rs
 +++ b/src/resource_revocation/sweep_rules_spec.rs
-@@ -65,3 +65,3 @@
-         DrainPlan::WaitBeforeDeadline => phase is Draining,
--        DrainPlan::JoinAborted => phase is Aborted,
-+        DrainPlan::JoinAborted => true,
-         DrainPlan::AlreadyClosed => phase is Closed,
+@@ -64,3 +64,3 @@
+         DrainPlan::Begin => phase is Open,
+-        DrainPlan::WaitBeforeDeadline(deadline) => phase == SweepPhase::Draining(deadline),
++        DrainPlan::WaitBeforeDeadline(_) => phase is Draining,
+         DrainPlan::JoinAborted => phase is Aborted,
