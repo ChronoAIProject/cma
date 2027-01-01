@@ -305,9 +305,9 @@ impl ProviderHostedControlTransport {
                 self.native_stream(
                     endpoint,
                     if class == RuntimeWorkloadClass::Continuity {
-                        RuntimeStreamKind::ContinuityConversation
+                        RuntimeStreamKind::CONTINUITY_CONVERSATION
                     } else {
-                        RuntimeStreamKind::Conversation
+                        RuntimeStreamKind::CONVERSATION
                     },
                 )
                 .await

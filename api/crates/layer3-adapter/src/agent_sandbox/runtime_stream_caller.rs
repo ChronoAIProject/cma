@@ -14,7 +14,7 @@ use cma_sandbox_adapter::{
 };
 
 pub use cma_sandbox_adapter::runtime_stream::RuntimeStream;
-pub(crate) use cma_sandbox_adapter::runtime_stream_policy::RuntimeStreamKind;
+pub(crate) use cma_sandbox_adapter::runtime_stream::RuntimeStreamAdmission as RuntimeStreamKind;
 
 #[path = "runtime_exec_caller.rs"]
 mod exec;
