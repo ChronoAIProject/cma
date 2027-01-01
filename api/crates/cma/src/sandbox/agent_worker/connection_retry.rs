@@ -3,11 +3,10 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cma_sandbox_ops::agent_worker::retained_connection_rules::{
-    retained_park_retirement_plan, retained_park_still_blocks, RetainedParkRetirement,
-};
+use cma_sandbox_ops::agent_worker::retained_connection_rules::retained_park_still_blocks;
 use cma_sandbox_ops::agent_worker::{
     retained_parent_rules::RetainedRetryRead,
+    retained_settlement::{settle_retained_attachment, RetainedSettlementPort},
     retained_receiver_admission::qualify_retained_receiver,
     retained_retry_admission::{admit_retained_retry, RetainedRetryAdmissionPort},
     retained_retry_outcome_rules::{retained_retry_outcome, RetainedRetryFailure, RetainedRetryOutcome},
@@ -96,40 +95,18 @@ impl AgentWorker {
             .await;
             match attached {
                 Ok(installed) => {
-                    // A consumed park is confirmed before recovery reports success. Until
-                    // then the verified attachment keeps this attempt's exact witness, and
-                    // the next sweep completes the retirement without a receiver exchange.
-                    let consumed = retry.consumed_park();
-                    let retired = match retained_park_retirement_plan(
-                        consumed,
-                        consumed && authority.is_current(),
-                    ) {
-                        RetainedParkRetirement::Continue => true,
-                        RetainedParkRetirement::Confirm => store
-                            .complete_retained_inspection(retry)
-                            .await
-                            .unwrap_or_else(|error| {
-                                tracing::warn!(agent_id = %target.agent_id, %error, "Confirming a consumed Agent inspection park failed");
-                                false
-                            }),
-                        RetainedParkRetirement::KeepPending => false,
-                    };
-                    if !retired {
-                        self.hold_retained_retirement(&target.agent_id, attempt.clone())?;
-                        return Err(SandboxStoreError::Unavailable(
-                            "consumed Agent inspection park was not retired".into(),
-                        ));
-                    }
-                    self.clear_on_demand_attachment(&target.agent_id);
-                    if installed {
-                        self.wake_command_scheduler(&target.agent_id);
-                    }
-                    if authority.is_current() {
-                        if let Err(error) = store.clear_connection_retry(retry).await {
-                            tracing::debug!(agent_id = %target.agent_id, %error, "Clearing retained connection retry evidence failed");
-                        }
-                    }
-                    Ok(installed)
+                    settle_retained_attachment(
+                        &RetainedSettlement {
+                            worker: self,
+                            authority: &authority,
+                            store,
+                            attempt: &attempt,
+                        },
+                        retry,
+                        &target.agent_id,
+                        installed,
+                    )
+                    .await
                 }
                 Err(error) => {
                     let observed = match error {
@@ -344,5 +321,51 @@ impl RetainedRetryAdmissionPort for RetainedRetryAdmission<'_> {
     // formal: blocked — Carry the original admitted value into the fenced inspection claim. | MongoDB | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
     async fn claim(&self, retry: Self::Retry) -> Result<RetainedRetryRead<Self::Retry>, SandboxStoreError> {
         self.store.claim_retained_inspection(retry).await.map(retained_retry_read)
+    }
+}
+
+struct RetainedSettlement<'a> {
+    worker: &'a AgentWorker,
+    authority: &'a Authority,
+    store: &'a MongoSandboxStore,
+    attempt: &'a Arc<RetainedAttempt>,
+}
+
+impl RetainedSettlementPort for RetainedSettlement<'_> {
+    type Retry = ConnectionRetryObservation;
+
+    // formal: blocked — Sample live ownership through the original clock. | Authority | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    fn owner_is_current(&self) -> bool {
+        self.authority.is_current()
+    }
+
+    // formal: blocked — Read consumption from the exact stored inspection observation. | private Store evidence | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    fn consumed_park(&self, retry: &Self::Retry) -> bool {
+        retry.consumed_park()
+    }
+
+    // formal: blocked — Confirm the original inspected runtime through the Store. | MongoDB | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    async fn complete_inspection(&self, retry: &Self::Retry) -> Result<bool, SandboxStoreError> {
+        self.store.complete_retained_inspection(retry).await
+    }
+
+    // formal: blocked — Keep the original attempt for its later fenced retirement. | mutex | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    fn hold_retirement(&self, agent: &AgentId) -> Result<(), SandboxStoreError> {
+        self.worker.hold_retained_retirement(agent, self.attempt.clone())
+    }
+
+    // formal: blocked — Clear the original Agent's request in the registry. | live registry | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    fn clear_attachment_request(&self, agent: &AgentId) {
+        self.worker.clear_on_demand_attachment(agent);
+    }
+
+    // formal: blocked — Wake the original Agent on the command scheduler. | scheduler channel | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    fn wake_agent(&self, agent: &AgentId) {
+        self.worker.wake_command_scheduler(agent);
+    }
+
+    // formal: blocked — Clear retry evidence for the original Store observation. | MongoDB | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    async fn clear_retry(&self, retry: &Self::Retry) -> Result<(), SandboxStoreError> {
+        self.store.clear_connection_retry(retry).await.map(|_| ())
     }
 }

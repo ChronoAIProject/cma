@@ -432,3 +432,140 @@ async fn retained_execution_parks_only_the_cancelled_receiver() {
         assert_eq!(result, expected);
     }
 }
+#[tokio::test]
+async fn retained_attachment_settlement_confirms_park_before_reporting() {
+    use std::sync::Mutex;
+
+    use cma_sandbox_ops::agent_worker::retained_settlement::{
+        settle_retained_attachment, RetainedSettlementPort,
+    };
+    use layer2_core::{sandbox::store::SandboxStoreError, AgentId};
+
+    struct Recorder {
+        consumed: bool,
+        current: bool,
+        confirmed: Result<bool, SandboxStoreError>,
+        steps: Mutex<Vec<&'static str>>,
+    }
+
+    impl Recorder {
+        fn step(&self, name: &'static str) {
+            self.steps.lock().unwrap().push(name);
+        }
+    }
+
+    impl RetainedSettlementPort for Recorder {
+        type Retry = u64;
+
+        fn owner_is_current(&self) -> bool {
+            self.step("owner");
+            self.current
+        }
+
+        fn consumed_park(&self, retry: &u64) -> bool {
+            self.step("observation");
+            assert_eq!(*retry, 47);
+            self.consumed
+        }
+
+        async fn complete_inspection(&self, retry: &u64) -> Result<bool, SandboxStoreError> {
+            self.step("confirm");
+            assert_eq!(*retry, 47);
+            self.confirmed.clone()
+        }
+
+        fn hold_retirement(&self, agent: &AgentId) -> Result<(), SandboxStoreError> {
+            self.step("hold");
+            assert_eq!(agent.as_str(), "original");
+            Ok(())
+        }
+
+        fn clear_attachment_request(&self, agent: &AgentId) {
+            self.step("clear-demand");
+            assert_eq!(agent.as_str(), "original");
+        }
+
+        fn wake_agent(&self, agent: &AgentId) {
+            self.step("wake");
+            assert_eq!(agent.as_str(), "original");
+        }
+
+        async fn clear_retry(&self, retry: &u64) -> Result<(), SandboxStoreError> {
+            self.step("clear-retry");
+            assert_eq!(*retry, 47);
+            Ok(())
+        }
+    }
+
+    let unresolved =
+        || SandboxStoreError::Unavailable("consumed Agent inspection park was not retired".into());
+    for (consumed, current, confirmed, installed, outcome, steps) in [
+        (
+            true,
+            true,
+            Ok(true),
+            true,
+            Ok(true),
+            &[
+                "observation",
+                "owner",
+                "confirm",
+                "clear-demand",
+                "wake",
+                "owner",
+                "clear-retry",
+            ][..],
+        ),
+        (
+            true,
+            true,
+            Ok(false),
+            true,
+            Err(unresolved()),
+            &["observation", "owner", "confirm", "hold"][..],
+        ),
+        (
+            true,
+            false,
+            Ok(true),
+            true,
+            Err(unresolved()),
+            &["observation", "owner", "hold"][..],
+        ),
+        (
+            true,
+            true,
+            Err(SandboxStoreError::Conflict),
+            true,
+            Err(unresolved()),
+            &["observation", "owner", "confirm", "hold"][..],
+        ),
+        (
+            false,
+            true,
+            Ok(false),
+            false,
+            Ok(false),
+            &["observation", "clear-demand", "owner", "clear-retry"][..],
+        ),
+        (
+            false,
+            false,
+            Ok(false),
+            true,
+            Ok(true),
+            &["observation", "clear-demand", "wake", "owner"][..],
+        ),
+    ] {
+        let port = Recorder {
+            consumed,
+            current,
+            confirmed,
+            steps: Mutex::new(vec![]),
+        };
+        let result =
+            settle_retained_attachment(&port, &47, &AgentId("original".into()), installed).await;
+        assert_eq!(result, outcome);
+        assert_eq!(port.steps.into_inner().unwrap(), steps);
+    }
+}

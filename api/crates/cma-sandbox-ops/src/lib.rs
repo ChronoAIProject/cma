@@ -73,6 +73,7 @@ pub mod agent_worker {
     pub mod retained_connection_rules;
     pub mod retained_parent_rules;
     pub mod retained_retry_admission;
+    pub mod retained_settlement;
     pub mod retained_execution;
     pub mod retained_receiver_admission;
     pub mod retained_retry_outcome_rules;
