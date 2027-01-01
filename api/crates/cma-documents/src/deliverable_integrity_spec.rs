@@ -18,6 +18,29 @@ pub open spec fn deliverable_payload_result(expected_sha256: &str, observed_sha2
     result == (observed_sha256@ == expected_sha256@)
 }
 
+#[verifier::prophetic]
+pub open spec fn unique_deliverable_digest<'a, F: FnOnce(&'a [u8]) -> String>(bytes: &'a [u8], digest: F) -> bool {
+    forall |left: String, right: String|
+        #[trigger] digest.ensures((bytes,), left) && #[trigger] digest.ensures((bytes,), right)
+            ==> left@ == right@
+}
+
+#[verifier::prophetic]
+pub open spec fn deliverable_bytes_result<'a, F: FnOnce(&'a [u8]) -> String>(
+    expected_size: u64,
+    expected_sha256: &str,
+    bytes: &'a [u8],
+    digest: F,
+    result: bool,
+) -> bool {
+    if bytes@.len() != expected_size {
+        !result
+    } else {
+        exists |observed: String| #[trigger] digest.ensures((bytes,), observed)
+            && result == (observed@ == expected_sha256@)
+    }
+}
+
 pub open spec fn deliverable_media_agreement_result(declared: &str, observed: &str, result: bool) -> bool {
     result == (declared@ == "application/octet-stream"@ || declared@ == observed@)
 }

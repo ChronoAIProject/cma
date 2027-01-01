@@ -41,6 +41,23 @@ pub fn deliverable_payload_agrees(expected_sha256: &str, observed_sha256: &str) 
     expected_sha256 == observed_sha256
 }
 
+/// Rule — Check the retained length before hashing those same bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires bytes@.len() == expected_size ==> digest.requires((bytes,)) && unique_deliverable_digest(bytes, digest),
+    ensures deliverable_bytes_result(expected_size, expected_sha256, bytes, digest, result)
+))]
+pub fn deliverable_bytes_agree<'a, F: FnOnce(&'a [u8]) -> String>(
+    expected_size: u64,
+    expected_sha256: &str,
+    bytes: &'a [u8],
+    digest: F,
+) -> bool {
+    if !deliverable_length_agrees(expected_size, bytes.len() as u64) {
+        return false;
+    }
+    deliverable_payload_agrees(expected_sha256, digest(bytes).as_str())
+}
+
 /// Rule — An opaque declaration accepts the native media type. An exact declaration must agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_media_agreement_result(declared, observed, result)))]
 pub fn deliverable_media_agrees(declared: &str, observed: &str) -> bool {

@@ -463,6 +463,7 @@ items = [
     "deliverable_integrity::DeliverableIdentity::name",
     "deliverable_integrity::DeliverableIdentity::sha256",
     "deliverable_integrity::DeliverableIdentity::size_bytes",
+    "deliverable_integrity::deliverable_bytes_agree",
     "deliverable_integrity::deliverable_length_agrees",
     "deliverable_integrity::deliverable_media_agrees",
     "deliverable_integrity::deliverable_metadata_agrees",

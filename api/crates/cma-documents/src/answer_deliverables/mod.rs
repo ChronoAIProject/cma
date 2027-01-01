@@ -20,8 +20,8 @@ use crate::agent_artifacts::{AgentArtifactService, ArtifactAccess};
 use crate::document_artifacts::DocumentService;
 
 use crate::deliverable_integrity::{
-    deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
-    deliverable_payload_agrees, DeliverableIdentity,
+    deliverable_bytes_agree, deliverable_media_agrees, deliverable_metadata_agrees,
+    DeliverableIdentity,
 };
 use crate::deliverable_lookup::first_encoded_reference;
 use crate::deliverable_read_target::{
@@ -377,7 +377,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         Ok((reading, references))
     }
 
-    // formal: blocked — Await the file, artifact and document readers. retained_file_read_changed maps the bounded file-read refusal before the proved integrity checks.
+    // formal: blocked — Async file, artifact and document readers supply the bytes. retained_file_read_changed maps file refusal; deliverable_bytes_agree binds the retained length and lazy SHA-256 before deliverable_media_agrees.
     async fn bytes(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -423,12 +423,12 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                 (source.markdown.into_bytes(), status)
             }
         };
-        if !deliverable_length_agrees(reference.size_bytes, bytes.len() as u64)
-            || !deliverable_payload_agrees(
-                &reference.sha256,
-                &crate::document_artifacts::digest(&bytes),
-            )
-        {
+        if !deliverable_bytes_agree(
+            reference.size_bytes,
+            &reference.sha256,
+            &bytes,
+            crate::document_artifacts::digest,
+        ) {
             return Err(DeliverableError::Changed);
         }
         let native_media_type = if let DeliverableResource::LiveFile { path } = &reference.resource

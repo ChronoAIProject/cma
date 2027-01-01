@@ -506,6 +506,27 @@ pub fn check_deliverable_payload(expected: &str, observed: &str) {
     assert(exact && !changed); // checks deliverable_payload_result with deliverable_service_client::check_deliverable_payload in deliverable_integrity_boundary::deliverable_payload_binds_length_and_digest
 }
 
+pub fn check_deliverable_bytes(bytes: &[u8], declared: u64, recorded: &str) {
+    use cma_documents::deliverable_integrity::deliverable_bytes_agree;
+    proof { reveal_strlit("digest"); reveal_strlit("different"); }
+    let read_digest = |_: &[u8]| -> (observed: String) ensures observed@ == "digest"@ {
+        "digest".to_string()
+    };
+    let observed = deliverable_bytes_agree(declared, recorded, bytes, read_digest);
+    assert(observed == (bytes@.len() == declared && recorded@ == "digest"@)); // checks deliverable_bytes_result with deliverable_service_client::check_deliverable_bytes in deliverable_integrity_boundary::deliverable_download_hashes_only_after_the_exact_length
+    let read_digest = |_: &[u8]| -> (observed: String) ensures observed@ == "digest"@ {
+        "digest".to_string()
+    };
+    let exact = deliverable_bytes_agree(2, "digest", &[1, 2], read_digest);
+    let read_digest = |_: &[u8]| -> (observed: String) ensures observed@ == "different"@ {
+        "different".to_string()
+    };
+    let changed = deliverable_bytes_agree(2, "digest", &[1, 2], read_digest);
+    let read_digest = |_: &[u8]| -> (observed: String) requires false { String::new() };
+    let shorter = deliverable_bytes_agree(2, "digest", &[1], read_digest);
+    assert(exact && !changed && !shorter);
+}
+
 pub fn check_deliverable_media_agreement(declared: &str, observed: &str) {
     use cma_documents::deliverable_integrity::deliverable_media_agrees;
     let permitted = deliverable_media_agrees(declared, observed);

@@ -1,6 +1,6 @@
 use cma_documents::deliverable_integrity::{
-    deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
-    deliverable_payload_agrees, DeliverableIdentity,
+    deliverable_bytes_agree, deliverable_length_agrees, deliverable_media_agrees,
+    deliverable_metadata_agrees, deliverable_payload_agrees, DeliverableIdentity,
 };
 
 #[test]
@@ -43,6 +43,27 @@ fn deliverable_payload_binds_length_and_digest() {
     let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     assert!(deliverable_payload_agrees(sha256, sha256));
     assert!(!deliverable_payload_agrees(sha256, &sha256.to_uppercase()));
+}
+
+#[test]
+fn deliverable_download_hashes_only_after_the_exact_length() {
+    use sha2::{Digest, Sha256};
+
+    let recorded = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(!deliverable_bytes_agree(4, recorded, b"abc", |_| {
+        panic!("a wrong length must refuse before hashing, even when the digest would agree")
+    }));
+
+    for (bytes, accepted) in [(b"abc", true), (b"abd", false)] {
+        let mut hashed = false;
+        let result = deliverable_bytes_agree(3, recorded, bytes, |supplied| {
+            assert_eq!(supplied, bytes);
+            hashed = true;
+            format!("{:x}", Sha256::digest(supplied))
+        });
+        assert!(hashed);
+        assert_eq!(result, accepted);
+    }
 }
 
 #[test]
