@@ -1,6 +1,10 @@
 use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
     desktop_evidence_clock, desktop_lease_authority, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal, desktop_scan_row, ObservedVersion,
 };
+use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
+    desktop_query_readiness_rule,
+    desktop_query_session_answer,
+};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -118,10 +122,25 @@ verus! {
     pub fn linked_desktop_query_readiness(now: i64, invalid: u32, open: u32) {
         let missed = desktop_query_readiness(None,
             || -> (value: bool) requires false, ensures value, { true }, invalid, open);
-        let held = desktop_query_readiness(Some(29),
-            || -> (value: bool) ensures value, { true }, invalid, open);
-        let ready = desktop_query_readiness(Some(now),
-            || -> (value: bool) ensures !value, { false }, invalid, open);
+        let occupied = || -> (value: bool) ensures value { true };
+        let free = || -> (value: bool) ensures !value { false };
+        proof {
+            assert(occupied.ensures((), true));
+            assert(free.ensures((), false));
+            assert forall |first: bool, second: bool|
+                #[trigger] occupied.ensures((), first) && #[trigger] occupied.ensures((), second)
+                implies first == second by {}
+            assert forall |first: bool, second: bool|
+                #[trigger] free.ensures((), first) && #[trigger] free.ensures((), second)
+                implies first == second by {}
+        }
+        let held = desktop_query_readiness(Some(29), occupied, invalid, open);
+        let ready = desktop_query_readiness(Some(now), free, invalid, open);
+        let vague = || -> (value: bool) ensures true { true };
+        proof {
+            assert(vague.ensures((), true) && vague.ensures((), false));
+            assert(!desktop_query_session_answer(Some(now), vague));
+        }
         assert(missed == Err(invalid) && held == Err(open) && ready == Ok(now)); // checks desktop_query_readiness_rule with desktop_lease_evidence_client::linked_desktop_query_readiness in desktop_lease_evidence::rejects_an_invalid_clock_before_observing_local_sessions
     }
 
@@ -135,5 +154,18 @@ verus! {
             && (expired is None ==> classified == Some(unclear))
             && cleared is None && held == Some(13) && missing == Some(17);
         assert(exact); // checks desktop_row_refusal_rule with desktop_lease_evidence_client::linked_desktop_row_refusal in desktop_lease_evidence::only_an_expired_row_allows_the_scan_to_continue
+    }
+
+    /// The reached observations determine a single result.
+    proof fn desktop_query_has_one_answer<E, R: FnOnce() -> bool>(
+        clock: Option<i64>, local: R, invalid: E, open: E,
+        one: Result<i64, E>, other: Result<i64, E>,
+    )
+        requires
+            desktop_query_session_answer(clock, local),
+            desktop_query_readiness_rule(clock, local, invalid, open, one),
+            desktop_query_readiness_rule(clock, local, invalid, open, other),
+        ensures one == other,
+    {
     }
 }

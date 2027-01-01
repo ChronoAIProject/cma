@@ -23,10 +23,7 @@ pub enum CheckpointReplayAction {
 /// Replay requires the exact expected checkpoint. Capacity also requires the
 /// stored prefix and reads its receipt only when publication did not check one.
 #[cfg_attr(verus_keep_ghost, verus_spec(action =>
-    requires
-        actual matches Some(saved) ==> same_checkpoint.requires((saved, expected)),
-        (actual matches Some(saved) && phase is Capacity
-            && same_checkpoint_confirmed(same_checkpoint, saved, expected)) ==> read_prefix.requires(()),
+    requires checkpoint_replay_answers(actual, expected, phase, same_checkpoint, read_prefix),
     ensures checkpoint_replay_action_rule(actual, expected, phase, same_checkpoint, read_prefix, action)
 ))]
 pub fn checkpoint_replay_action<'a, C, E>(

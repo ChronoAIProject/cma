@@ -14,9 +14,45 @@ use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     ReceiverReservation,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
+    authorized_receiver_read_answer,
+    decoded_receiver_match_rule,
+    decoded_receiver_validation_answer,
+    receiver_authorized_read_rule,
+    receiver_input_answers_once, receiver_read_answers_once,
+    receiver_refresh_claim_answers,
+    receiver_refresh_claim_rule,
+    receiver_reservation_pair_rule,
+    receiver_reservation_rollback_answer,
+};
 use vstd::prelude::*;
 
 verus! {
+
+    proof fn disclose_receiver_read<T, R: FnOnce() -> T>(read: R, answer: T)
+        requires
+            read.requires(()),
+            read.ensures((), answer),
+            forall |other: T| #[trigger] read.ensures((), other) ==> other == answer,
+        ensures receiver_read_answers_once(read),
+    {
+        assert forall |first: T, second: T|
+            #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            implies first == second by {}
+    }
+
+    proof fn disclose_receiver_input<I, T, R: FnOnce(I) -> T>(read: R, input: I, answer: T)
+        requires
+            read.requires((input,)),
+            read.ensures((input,), answer),
+            forall |other: T| #[trigger] read.ensures((input,), other) ==> other == answer,
+        ensures receiver_input_answers_once(read, input),
+    {
+        assert forall |first: T, second: T|
+            #[trigger] read.ensures((input,), first) && #[trigger] read.ensures((input,), second)
+            implies first == second by {}
+    }
+
     pub fn linked_incarnation_field(phase: OpExecPhase) {
         let actual = incarnation_field(phase);
         let executing = incarnation_field(OpExecPhase::Executing);
@@ -247,28 +283,29 @@ verus! {
     }
 
     pub fn linked_receiver_reservation_pair(first: Option<i64>, second: Option<i64>) {
-        let preserved = read_receiver_reservation_pair(Ok(first), || -> (read: Result<Option<i64>, u8>)
-            ensures read == Ok(second),
-        { Ok(second) });
+        let read = || -> (result: Result<Option<i64>, u8>) ensures result == Ok(second) { Ok(second) };
+        proof { disclose_receiver_read(read, Ok::<Option<i64>, u8>(second)); }
+        let preserved = read_receiver_reservation_pair(Ok(first), read);
         let executing_error = read_receiver_reservation_pair(Err(9u8), || -> (read: Result<Option<i64>, u8>)
             requires false,
             ensures read == Ok(second),
         { Ok(second) });
-        let rollback_error = read_receiver_reservation_pair(Ok(first), || -> (read: Result<Option<i64>, u8>)
-            ensures read == Err(17u8),
-        { Err(17u8) });
-        let missing = read_receiver_reservation_pair(Ok(None), || -> (read: Result<Option<i64>, u8>)
-            ensures read == Ok(Some(21i64)),
-        { Ok(Some(21i64)) });
+        let read = || -> (result: Result<Option<i64>, u8>) ensures result == Err(17u8) { Err(17u8) };
+        proof { disclose_receiver_read(read, Err::<Option<i64>, u8>(17)); }
+        let rollback_error = read_receiver_reservation_pair(Ok(first), read);
+        let read = || -> (result: Result<Option<i64>, u8>) ensures result == Ok(Some(21i64)) { Ok(Some(21i64)) };
+        proof { disclose_receiver_read(read, Ok::<Option<i64>, u8>(Some(21))); }
+        let missing = read_receiver_reservation_pair(Ok(None), read);
         let ghost exact = preserved == Ok((first, second)) && executing_error == Err(9u8)
             && rollback_error == Err(17u8) && missing == Ok((None, Some(21i64)));
         assert(exact); // checks receiver_reservation_pair_rule with receiver_incarnation_readback_client::linked_receiver_reservation_pair in receiver_incarnation_readback::reservation_decoder_preserves_phase_order_and_first_refusal
     }
 
     pub fn linked_decoded_receiver_match(record: u8, threshold: u8, error: u8) {
-        let observed = match_decoded_receiver(Ok(Some(record)), |input: u8| -> (read: Result<bool, u8>)
-            ensures read == Ok(input == threshold),
-        { Ok(input == threshold) });
+        let validate = |input: u8| -> (read: Result<bool, u8>)
+            ensures read == Ok(input == threshold) { Ok(input == threshold) };
+        proof { disclose_receiver_input(validate, record, Ok::<bool, u8>(record == threshold)); }
+        let observed = match_decoded_receiver(Ok(Some(record)), validate);
         let missing = match_decoded_receiver(Ok(None), |_: u8| -> (read: Result<bool, u8>)
             requires false,
             ensures read == Ok(true),
@@ -277,44 +314,54 @@ verus! {
             requires false,
             ensures read == Ok(true),
         { Ok(true) });
-        let refused = match_decoded_receiver(Ok(Some(19u8)), |input: u8| -> (read: Result<bool, u8>)
-            ensures read == Err(input),
-        { Err(input) });
+        let validate = |input: u8| -> (read: Result<bool, u8>) ensures read == Err(input) { Err(input) };
+        proof { disclose_receiver_input(validate, 19u8, Err::<bool, u8>(19)); }
+        let refused = match_decoded_receiver(Ok(Some(19u8)), validate);
         let ghost exact = observed == Ok(record == threshold) && missing == Ok(false)
             && malformed == Err(error) && refused == Err(19u8);
         assert(exact); // checks decoded_receiver_match_rule with receiver_incarnation_readback_client::linked_decoded_receiver_match in receiver_incarnation_readback::decoded_receiver_only_validates_the_present_record
     }
 
     pub fn linked_receiver_authorized_read(authorized: bool, absent: bool, failure: u8) {
-        let compare = read_receiver_if_authorized(authorized, || -> (result: Result<bool, u8>)
-            ensures result == Ok(!absent),
-        { Ok(!absent) });
+        let read = || -> (result: Result<bool, u8>) ensures result == Ok(!absent) { Ok(!absent) };
+        proof { disclose_receiver_read(read, Ok::<bool, u8>(!absent)); }
+        let compare = read_receiver_if_authorized(authorized, read);
         let refused = read_receiver_if_authorized(false, || -> (result: Result<bool, u8>)
             requires false,
             ensures result == Ok(true),
         { Ok(true) });
-        let failed = read_receiver_if_authorized(true, || -> (result: Result<bool, u8>)
-            ensures result == Err(failure),
-        { Err(failure) });
+        let read = || -> (result: Result<bool, u8>) ensures result == Err(failure) { Err(failure) };
+        proof { disclose_receiver_read(read, Err::<bool, u8>(failure)); }
+        let failed = read_receiver_if_authorized(true, read);
         let ghost exact = compare == Ok(authorized && !absent)
             && refused == Ok(false) && failed == Err(failure);
         assert(exact); // checks receiver_authorized_read_rule with receiver_incarnation_readback_client::linked_receiver_authorized_read in receiver_incarnation_readback::bound_owner_read_preserves_the_original_authorized_result
     }
 
     pub fn linked_receiver_refresh_claim(previous_epoch: u64, current_epoch: u64) {
+        let skip_lease = || -> (matches: bool) requires false { true };
+        let target = || -> (matches: bool) ensures matches { true };
+        proof { disclose_receiver_read(target, true); }
         let changed_fence = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::ReviveSuccessor,
-            previous_epoch, current_epoch,
-            || -> (matches: bool) requires false, ensures matches { true },
-            || -> (matches: bool) ensures matches { true });
-        let same = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 9,
-            || -> (matches: bool) ensures matches { true },
-            || -> (matches: bool) ensures matches { true });
-        let wrong_lease = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 10,
-            || -> (matches: bool) ensures !matches { false },
-            || -> (matches: bool) ensures matches { true });
-        let wrong_target = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::ReviveSuccessor, 9, 10,
-            || -> (matches: bool) requires false, ensures matches { true },
-            || -> (matches: bool) ensures !matches { false });
+            previous_epoch, current_epoch, skip_lease, target);
+
+        let lease = || -> (matches: bool) ensures matches { true };
+        let target = || -> (matches: bool) ensures matches { true };
+        proof {
+            disclose_receiver_read(lease, true);
+            disclose_receiver_read(target, true);
+        }
+        let same = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 9, lease, target);
+
+        let lease = || -> (matches: bool) ensures !matches { false };
+        let skip_target = || -> (matches: bool) requires false { true };
+        proof { disclose_receiver_read(lease, false); }
+        let wrong_lease = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::SameFence, 9, 10, lease, skip_target);
+
+        let skip_lease = || -> (matches: bool) requires false { true };
+        let target = || -> (matches: bool) ensures !matches { false };
+        proof { disclose_receiver_read(target, false); }
+        let wrong_target = receiver_refresh_claim_action(ReceiverRefreshLeaseMatch::ReviveSuccessor, 9, 10, skip_lease, target);
         let ghost exact = (previous_epoch <= current_epoch ==> changed_fence is ReadBinding)
             && (previous_epoch > current_epoch ==> changed_fence is Refuse)
             && same is UseCurrent && wrong_lease is Refuse && wrong_target is Refuse;
@@ -325,5 +372,98 @@ verus! {
         let ghost seen = held;
         let lineage = refresh_lease(held);
         assert(lineage.operation_id == seen.id && lineage.kind == seen.kind && lineage.phase == seen.phase && lineage.fence == seen.fence && lineage.originating_fence == seen.origin && lineage.member == seen.owner && lineage.deadline_at_ms == seen.deadline_ms); // checks refresh_lease_rule with receiver_incarnation_readback_client::the_lineage_keeps_every_field in receiver_incarnation_readback::the_lineage_keeps_every_field_of_the_held_lease
+    }
+
+    /// The reached observations determine a single result.
+    proof fn receiver_reservation_pair_has_one_answer<I, E, R: FnOnce() -> Result<Option<I>, E>>(
+        executing: Result<Option<I>, E>, rollback: R,
+        one: Result<(Option<I>, Option<I>), E>, other: Result<(Option<I>, Option<I>), E>,
+    )
+        requires
+            receiver_reservation_rollback_answer(executing, rollback),
+            receiver_reservation_pair_rule(executing, rollback, one),
+            receiver_reservation_pair_rule(executing, rollback, other),
+        ensures one == other,
+    {
+    }
+
+    /// The reached observations determine a single result.
+    proof fn decoded_receiver_validation_has_one_answer<I, E, R: FnOnce(I) -> Result<bool, E>>(
+        decoded: Result<Option<I>, E>, validate: R,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            decoded_receiver_validation_answer(decoded, validate),
+            decoded_receiver_match_rule(decoded, validate, one),
+            decoded_receiver_match_rule(decoded, validate, other),
+        ensures one == other,
+    {
+    }
+
+    /// The reached observations determine a single result.
+    proof fn authorized_receiver_read_has_one_answer<E, R: FnOnce() -> Result<bool, E>>(
+        authorized: bool, read: R,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            authorized_receiver_read_answer(authorized, read),
+            receiver_authorized_read_rule(authorized, read, one),
+            receiver_authorized_read_rule(authorized, read, other),
+        ensures one == other,
+    {
+    }
+
+    /// The reached observations determine a single result.
+    proof fn receiver_refresh_claim_has_one_answer<L: FnOnce() -> bool, T: FnOnce() -> bool>(
+        lease: ReceiverRefreshLeaseMatch, previous: u64, current: u64, observed_lease: L, target: T,
+        one: ReceiverRefreshAction, other: ReceiverRefreshAction,
+    )
+        requires
+            receiver_refresh_claim_answers(lease, observed_lease, target),
+            receiver_refresh_claim_rule(lease, previous, current, observed_lease, target, one),
+            receiver_refresh_claim_rule(lease, previous, current, observed_lease, target, other),
+        ensures one == other,
+    {
+    }
+
+    proof fn reservation_pair_refuses_ambiguous_rollback<I, E, R: FnOnce() -> Result<Option<I>, E>>(
+        executing: Option<I>, rollback: R, first: Result<Option<I>, E>, second: Result<Option<I>, E>,
+    )
+        requires
+            first != second,
+            rollback.ensures((), first),
+            rollback.ensures((), second),
+        ensures !receiver_reservation_rollback_answer(Ok(executing), rollback),
+    {
+    }
+
+    proof fn receiver_validation_refuses_ambiguous_answer<I, E, R: FnOnce(I) -> Result<bool, E>>(
+        record: I, validate: R, error: E,
+    )
+        requires
+            validate.ensures((record,), Ok(true)),
+            validate.ensures((record,), Err(error)),
+        ensures !decoded_receiver_validation_answer(Ok(Some(record)), validate),
+    {
+    }
+
+    proof fn authorized_receiver_read_refuses_success_and_error<E, R: FnOnce() -> Result<bool, E>>(
+        read: R, error: E,
+    )
+        requires
+            read.ensures((), Ok(true)),
+            read.ensures((), Err(error)),
+        ensures !authorized_receiver_read_answer(true, read),
+    {
+    }
+
+    proof fn receiver_refresh_refuses_ambiguous_same_fence<L: FnOnce() -> bool, T: FnOnce() -> bool>(
+        lease: L, target: T,
+    )
+        requires
+            lease.ensures((), true),
+            lease.ensures((), false),
+        ensures !receiver_refresh_claim_answers(ReceiverRefreshLeaseMatch::SameFence, lease, target),
+    {
     }
 }

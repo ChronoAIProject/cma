@@ -122,6 +122,65 @@ pub open spec fn tool_open_restart_settlement_rule<
     }
 }
 
+/// A reached observation gives one complete result, including any error.
+#[verifier::prophetic]
+pub open spec fn tool_open_read_answers_once<T, F: FnOnce() -> T>(read: F) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: T| #[trigger] read.ensures((), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            ==> first == second
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_open_option_answers<'a, T, R: FnOnce() -> T, C: FnOnce(&'a T, T) -> bool>(
+    digest_matches: bool, requested: &'a T, read: R, compare: C,
+) -> bool {
+    digest_matches ==> {
+        &&& tool_open_read_answers_once(read)
+        &&& forall |options: T| #[trigger] read.ensures((), options) ==> {
+            &&& compare.requires((requested, options))
+            &&& exists |answer: bool| #[trigger] compare.ensures((requested, options), answer)
+            &&& !(compare.ensures((requested, options), true) && compare.ensures((requested, options), false))
+        }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_open_runtime_answer<R: FnOnce() -> bool>(
+    facts: OpenQualification<'_>, read: R,
+) -> bool {
+    tool_open_parents_ready(facts) ==> tool_open_read_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_open_runtime_observation_answers<'a, R: FnOnce() -> Option<ObservedOpenRuntime<'a>>, H: FnOnce() -> Option<String>>(
+    expected_workspace: Option<&str>, observed_workspace: Option<&str>, retained: RetainedRuntime<'_>,
+    runtime: R, home: H,
+) -> bool {
+    tool_open_workspace_bound(expected_workspace, observed_workspace) ==> {
+        &&& tool_open_read_answers_once(runtime)
+        &&& forall |observed: Option<ObservedOpenRuntime<'a>>|
+            #[trigger] runtime.ensures((), observed) && tool_open_runtime_binding_valid(retained, observed)
+                ==> tool_open_read_answers_once(home)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_open_restart_answers<'a, E, S: FnOnce() -> OpenSettlement<'a>, D: FnOnce() -> Result<bool, E>, F: FnOnce() -> Result<bool, E>>(
+    lease_operation: Option<&str>, operation: &str, write_fence: u64, revision: u64,
+    settlement: S, dispatch: D, finality: F,
+) -> bool {
+    tool_open_lease_operation(lease_operation, operation) ==> {
+        &&& tool_open_read_answers_once(settlement)
+        &&& forall |settled: OpenSettlement<'a>| #[trigger] settlement.ensures((), settled)
+            && tool_open_settlement_bound(settled, operation, write_fence, revision) ==> {
+                &&& tool_open_read_answers_once(dispatch)
+                &&& (tool_open_dispatch_confirmed(dispatch) ==> tool_open_read_answers_once(finality))
+            }
+    }
+}
+
 pub open spec fn tool_open_workspace_bound(
     expected_workspace: Option<&str>, observed_workspace: Option<&str>,
 ) -> bool {
