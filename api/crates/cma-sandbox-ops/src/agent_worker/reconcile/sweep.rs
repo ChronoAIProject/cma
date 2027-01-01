@@ -106,7 +106,7 @@ impl ConnectionSweep {
         Ok(())
     }
 
-    // formal: blocked — Report the finished sweep and retain its original scheduled count and earliest foreign deadline. | Tokio elapsed clock and tracing | retained_connection::connection_sweep_retains_order_and_failed_cursor
+    // formal: blocked — Report the finished sweep and retain its original scheduled count and earliest foreign deadline. | Tokio elapsed clock and tracing | Preserve the exact scheduled count and earliest deadline | retained_connection::connection_sweep_retains_order_and_failed_cursor
     pub fn finish(&mut self) -> (usize, Option<Instant>) {
         let sweep = std::mem::take(self);
         let counts = sweep.counts;
@@ -131,7 +131,7 @@ impl ConnectionSweep {
         );
         (counts.scheduled, counts.earliest_foreign_deadline)
     }
-    // formal: blocked — Sample the original page deadline and retain the first sample for diagnostics. | Tokio Instant | retained_connection::connection_sweep_retains_order_and_failed_cursor
+    // formal: blocked — Sample the original page deadline and retain the first sample for diagnostics. | Tokio Instant | Retain the first start sample until completion | retained_connection::connection_sweep_retains_order_and_failed_cursor
     pub fn begin_page(&mut self) -> Instant {
         let started = Instant::now();
         self.started.get_or_insert(started);
@@ -240,7 +240,7 @@ pub struct ReconcileCounts {
 }
 
 impl ReconcileCounts {
-    // formal: blocked — Accumulate the selected visits and retain the earliest observed foreign deadline. | Tokio Instant | retained_connection::connection_sweep_retains_order_and_failed_cursor
+    // formal: blocked — Accumulate the selected visits and retain the earliest observed foreign deadline. | Tokio Instant | Keep the earliest available foreign deadline | retained_connection::connection_sweep_merges_parallel_results_in_visit_order
     fn merge(&mut self, other: Self) {
         self.ownership_attempted += other.ownership_attempted;
         self.ownership_skipped += other.ownership_skipped;

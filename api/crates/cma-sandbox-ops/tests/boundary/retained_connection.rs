@@ -1389,3 +1389,110 @@ fn connection_visit_dispatch_uses_the_same_original_batch() {
     assert_eq!(connection_visit_dispatch(&rows[2..], false), ConnectionVisitDispatch::Single);
     assert_eq!(connection_visit_dispatch(&rows, false), ConnectionVisitDispatch::Parallel(2));
 }
+
+#[tokio::test(start_paused = true)]
+async fn connection_sweep_merges_parallel_results_in_visit_order() {
+    use std::{sync::Mutex, time::Duration};
+
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        page::read_connection_page,
+        sweep::{ConnectionSweep, ConnectionVisitPort, ReconcileCounts},
+    };
+    use layer2_core::{
+        agent_ownership::{DuePage, ForeignReconciliationOwners, ScopedCandidate, WorkScope},
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        AgentId, SandboxId,
+    };
+    use tokio::time::Instant;
+
+    struct Recorder {
+        seen: Mutex<Vec<&'static str>>,
+        sampled: Instant,
+    }
+
+    #[async_trait::async_trait]
+    impl ConnectionVisitPort for Recorder {
+        fn requested(&self, _: &AgentConnectionRecoveryCandidate) -> bool {
+            true
+        }
+
+        fn foreign_deadline(
+            &self, _: &mut ForeignReconciliationOwners, id: &AgentId,
+        ) -> Option<Instant> {
+            let (name, offset) = match id.as_str() {
+                "first" => ("first owner", 10),
+                "second" => ("second owner", 5),
+                other => panic!("unexpected owner query: {other}"),
+            };
+            self.seen.lock().unwrap().push(name);
+            Some(self.sampled + Duration::from_millis(offset))
+        }
+
+        async fn reconcile(
+            &self,
+            candidate: AgentConnectionRecoveryCandidate,
+            counts: &mut ReconcileCounts,
+            deadline: Option<Instant>,
+        ) -> Result<(), SandboxStoreError> {
+            counts.earliest_foreign_deadline = deadline;
+            match candidate.agent_id.as_str() {
+                "first" => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    self.seen.lock().unwrap().push("first complete");
+                    counts.scheduled += 1;
+                    Ok(())
+                }
+                "second" => {
+                    self.seen.lock().unwrap().push("second refused");
+                    Err(SandboxStoreError::Unavailable("second".into()))
+                }
+                other => panic!("unexpected visit: {other}"),
+            }
+        }
+    }
+
+    let shard = layer2_core::sandbox_shard_id("sandbox");
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 4,
+        placement_revision: 7,
+        buckets: &[shard],
+    };
+    let rows = ["first", "second"].map(|id| ScopedCandidate {
+        placement_revision: 7,
+        shard_id: shard,
+        sandbox_id: SandboxId("sandbox".into()),
+        id: AgentConnectionRecoveryCandidate {
+            agent_id: AgentId(id.into()),
+            sandbox_id: SandboxId("sandbox".into()),
+            conversation_id: "retained".into(),
+            runtime_generation: 3,
+            revision: 4,
+            recovery_eligible: true,
+            active_work: false,
+            managed_guidance_revision: 0,
+            managed_context_eligible: false,
+        },
+    });
+    let mut sweep = ConnectionSweep::default();
+    sweep.enter_scope(&scope);
+    let started = sweep.begin_page();
+    let page = read_connection_page(&scope, sweep.cursor(), 2, |_, _| {
+        std::future::ready(Ok(DuePage { candidates: Vec::from(rows), next: None }))
+    }).await.unwrap();
+    sweep.record_page();
+    let recorder = Recorder { seen: Mutex::default(), sampled: started };
+    assert!(matches!(
+        sweep.visit_page(
+            &recorder, page, ForeignReconciliationOwners::default(), started,
+            Some(Duration::from_secs(1)), false,
+        ).await,
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "second"
+    ));
+    assert_eq!(sweep.cursor(), Some("first"));
+    assert_eq!(sweep.visited(), (1, 2));
+    assert_eq!(recorder.seen.into_inner().unwrap(), [
+        "first owner", "second owner", "second refused", "first complete",
+    ]);
+    assert_eq!(sweep.finish(), (1, Some(started + Duration::from_millis(5))));
+}
