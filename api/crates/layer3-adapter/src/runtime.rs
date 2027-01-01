@@ -22,11 +22,7 @@ pub type RuntimeAdoptionRequest = cma_sandbox_contract::runtime::RuntimeAdoption
     crate::HomeVolumeAttachment,
 >;
 
-/// Re-read the durable authority for the exact retained runtime before publication.
-#[async_trait::async_trait]
-pub trait RetainedRuntimeAuthority: Send + Sync {
-    async fn revalidate(&self) -> crate::Result<()>;
-}
+pub use cma_sandbox_contract::runtime::RetainedRuntimeAuthority;
 
 /// Provider and process observations collected within one adoption operation.
 /// This contains observations, never reusable dispatch authority.

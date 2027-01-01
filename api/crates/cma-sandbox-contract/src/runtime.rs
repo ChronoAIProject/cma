@@ -9,6 +9,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("runtime_spec.rs");
 
+/// Re-read the durable authority for the exact retained runtime before publication.
+#[async_trait::async_trait]
+pub trait RetainedRuntimeAuthority: Send + Sync {
+    async fn revalidate(&self) -> crate::error::Result<()>;
+}
+
 /// Provider lifecycle state observed without assuming a closed provider enum.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

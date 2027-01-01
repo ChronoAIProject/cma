@@ -1,3 +1,12 @@
+use cma_runtime_wire::{
+    runtime::RuntimeHandle,
+    runtime_startup_policy::RuntimeStartupPolicyObservation,
+    runtime_status::RuntimeStatusRequest,
+};
+use crate::{
+    adapter::{RuntimeAdoptionRequest, RuntimeProvisionRequest, SandboxAdapterTypes},
+    error::{AdapterError, Result},
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -107,4 +116,38 @@ mod tests {
             assert!(!requirement.matches("3", !enabled));
         }
     }
+}
+
+/// Inspect and replace one retained runtime under its admitted startup policy.
+#[async_trait::async_trait]
+pub trait RetainedStartupPolicyControl<F: SandboxAdapterTypes>: Send + Sync {
+    async fn inspect_retained_startup_policy(
+        &self,
+        request: &RuntimeAdoptionRequest<F>,
+    ) -> Result<RetainedStartupPolicyPredecessor>;
+
+    async fn upgrade_retained_runtime_policy(
+        &self,
+        request: &RuntimeAdoptionRequest<F>,
+        next: &RuntimeProvisionRequest<F>,
+        admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<RuntimeHandle>;
+
+    /// Apply the admitted image and generation to the exact stopped runtime.
+    /// Success requires the provider to preserve the stopped state.
+    async fn park_retained_runtime_policy(
+        &self,
+        _request: &RuntimeAdoptionRequest<F>,
+        _admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "park retained runtime startup policy".into(),
+        ))
+    }
+
+    async fn verify_retained_startup_policy(
+        &self,
+        handle: &RuntimeHandle,
+        readback: &RetainedStartupPolicyReadback<'_, RuntimeStatusRequest>,
+    ) -> Result<RuntimeStartupPolicyObservation>;
 }

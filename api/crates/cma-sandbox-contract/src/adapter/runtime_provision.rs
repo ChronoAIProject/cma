@@ -1,9 +1,9 @@
 //! Default provisioning preserves the legacy first-generation contract.
-use crate::{AdapterError, Result, RuntimeHandle, RuntimeProvisionRequest, SandboxAdapter};
+use super::{AdapterError, Result, RuntimeHandle, RuntimeProvisionRequest, SandboxAdapter, SandboxAdapterTypes};
 
-pub(super) async fn provision<A: SandboxAdapter + ?Sized>(
+pub(super) async fn provision<F: SandboxAdapterTypes, A: SandboxAdapter<F> + ?Sized>(
     adapter: &A,
-    request: &RuntimeProvisionRequest,
+    request: &RuntimeProvisionRequest<F>,
 ) -> Result<RuntimeHandle> {
     if request.funded_until.is_some() {
         return Err(super::unsupported(

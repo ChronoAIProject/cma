@@ -1,4 +1,4 @@
-use crate::{AdapterError, Result};
+use crate::error::{AdapterError, Result};
 
 pub(super) fn require_admitted_context(operation_sequence: u64) -> Result<()> {
     if operation_sequence == 0 {

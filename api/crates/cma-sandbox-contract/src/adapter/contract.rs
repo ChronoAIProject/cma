@@ -2,17 +2,17 @@ use super::*;
 
 /// Drives the complete lifecycle of one sandbox and the agents inside it.
 #[async_trait::async_trait]
-pub trait SandboxAdapter: Send + Sync {
+pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     /// Advertise only for a qualified runtime producer seal.
-    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
+    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&F::StaleTurnProducer> {
         None
     }
     async fn read_sandbox_owner_watermark(
         &self,
         _handle: &RuntimeHandle,
-        _receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
-        Err(crate::AdapterError::Unsupported(
+        _receiver: &v4::RuntimeIdentity,
+    ) -> Result<SandboxOwnerWatermark> {
+        Err(AdapterError::Unsupported(
             "Sandbox ownership watermark is unavailable".into(),
         ))
     }
@@ -22,8 +22,8 @@ pub trait SandboxAdapter: Send + Sync {
     async fn prepare_revive_receiver(
         &self,
         _handle: &RuntimeHandle,
-        _receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
+        _receiver: &v4::RuntimeIdentity,
+    ) -> Result<Option<Box<dyn PreparedReviveScope>>> {
         Ok(None)
     }
 
@@ -43,11 +43,11 @@ pub trait SandboxAdapter: Send + Sync {
         Err(unsupported("Sandbox ownership exchange is unavailable"))
     }
 
-    fn browser(&self) -> Option<&dyn crate::BrowserAdapter> {
+    fn browser(&self) -> Option<&F::Browser> {
         None
     }
     /// Optional provider proof and graceful recovery of unpublished runtimes.
-    fn runtime_recovery(&self) -> Option<&dyn crate::RuntimeRecovery> {
+    fn runtime_recovery(&self) -> Option<&dyn RuntimeRecovery<F>> {
         None
     }
     /// Remaining cache entries for an exclusively owned startup batch; not a reservation.
@@ -56,7 +56,7 @@ pub trait SandboxAdapter: Send + Sync {
         None
     }
     fn capabilities(&self) -> AdapterCapabilities;
-    async fn open_desktop(&self, _: &RuntimeHandle) -> Result<crate::DesktopConnectionHandle> {
+    async fn open_desktop(&self, _: &RuntimeHandle) -> Result<DesktopConnectionHandle> {
         Err(unsupported("runtime desktop is unavailable"))
     }
     fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
@@ -65,38 +65,38 @@ pub trait SandboxAdapter: Send + Sync {
     async fn desktop_ownership_challenge(
         &self,
         handle: &RuntimeHandle,
-    ) -> Result<crate::DesktopOwnershipChallenge> {
+    ) -> Result<DesktopOwnershipChallenge> {
         challenge(self.desktop_ownership(handle), handle).await
     }
     async fn open_desktop_owned(
         &self,
         handle: &RuntimeHandle,
-        owner: &crate::DesktopOwnership,
-        challenge: &crate::DesktopOwnershipChallenge,
-    ) -> Result<crate::DesktopConnectionHandle> {
+        owner: &DesktopOwnership,
+        challenge: &DesktopOwnershipChallenge,
+    ) -> Result<DesktopConnectionHandle> {
         open(self.desktop_ownership(handle), handle, owner, challenge).await
     }
     /// Optional durable storage authority; absence must never fall back to an empty home.
-    fn home_volumes(&self) -> Option<&dyn crate::HomeVolumeStore> {
+    fn home_volumes(&self) -> Option<&F::HomeStore> {
         None
     }
     /// Persist home authority before allocation; retain runtime and storage policy on retry.
     async fn reserve_home_request(
         &self,
-        _runtime: &RuntimeProvisionRequest,
-        home: &crate::HomeVolumeRequest,
-    ) -> Result<crate::HomeVolumeRequest> {
+        _runtime: &RuntimeProvisionRequest<F>,
+        home: &HomeVolumeRequest,
+    ) -> Result<HomeVolumeRequest> {
         Ok(home.clone())
     }
     /// Verify retained home authority before provider operations that only take a handle.
     fn verify_retained_home_route(
         &self,
         _handle: &RuntimeHandle,
-        _home: &crate::HomeVolumeRequest,
+        _home: &HomeVolumeRequest,
     ) -> Result<()> {
         Ok(())
     }
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&F::NativePools> {
         None
     }
     /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
@@ -106,42 +106,42 @@ pub trait SandboxAdapter: Send + Sync {
         sandbox_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<String>> {
         match self.native_pools() {
-            Some(pools) => pools.sandbox_census(sandbox_ids).await,
+            Some(pools) => F::native_sandbox_census(pools, sandbox_ids).await,
             None => Err(unsupported("native Sandbox census is unavailable")),
         }
     }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
     fn native_pools_for_home(
         &self,
-        _home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+        _home: &HomeVolumeRequest,
+    ) -> Result<Option<&F::NativePools>> {
         Ok(self.native_pools())
     }
     /// Select an eligible provider/pool before allocation; persist the returned binding.
     async fn select_native_pool(
         &self,
-        _request: &RuntimeProvisionRequest,
-        _home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+        _request: &RuntimeProvisionRequest<F>,
+        _home: &HomeVolumeRequest,
+    ) -> Result<Option<F::NativePoolBinding>> {
         Ok(None)
     }
     /// Bound an adopted runtime to confirmed prepaid coverage. Unsupported
     /// providers must fail closed; callers cannot replace this with a timer.
-    async fn set_runtime_deadline(&self, _: &RuntimeAdoptionRequest, _: u64) -> Result<()> {
+    async fn set_runtime_deadline(&self, _: &RuntimeAdoptionRequest<F>, _: u64) -> Result<()> {
         Err(unsupported("funded runtime deadlines are unavailable"))
     }
-    async fn provision(&self, spec: &SandboxSpec) -> Result<RuntimeHandle>;
+    async fn provision(&self, spec: &SandboxSpec<F>) -> Result<RuntimeHandle>;
     /// Stop the exact runtime Pod while retaining its provider object and volume.
-    async fn suspend_runtime(&self, _request: &RuntimeAdoptionRequest) -> Result<()> {
+    async fn suspend_runtime(&self, _request: &RuntimeAdoptionRequest<F>) -> Result<()> {
         Err(unsupported("runtime suspension is unavailable"))
     }
-    async fn verify_suspended_runtime(&self, _request: &RuntimeAdoptionRequest) -> Result<()> {
+    async fn verify_suspended_runtime(&self, _request: &RuntimeAdoptionRequest<F>) -> Result<()> {
         Err(unsupported("runtime suspension observation is unavailable"))
     }
     /// Capture the provider version before persisting dispatch authority.
     async fn prepare_runtime_transition(
         &self,
-        _request: &RuntimeAdoptionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
         _operation_id: &str,
         _action: RuntimeTransitionAction,
     ) -> Result<RuntimeTransitionPermit> {
@@ -150,7 +150,7 @@ pub trait SandboxAdapter: Send + Sync {
     /// Suspend the exact runtime using the recorded dispatch permit.
     async fn suspend_runtime_with_permit(
         &self,
-        _request: &RuntimeAdoptionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
         _permit: &RuntimeTransitionPermit,
     ) -> Result<()> {
         Err(unsupported("permitted runtime suspension is unavailable"))
@@ -158,8 +158,8 @@ pub trait SandboxAdapter: Send + Sync {
     /// Resume the exact runtime using the recorded dispatch permit.
     async fn resume_runtime_with_permit(
         &self,
-        _request: &RuntimeAdoptionRequest,
-        _next: &RuntimeProvisionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
+        _next: &RuntimeProvisionRequest<F>,
         _permit: &RuntimeTransitionPermit,
     ) -> Result<RuntimeHandle> {
         Err(unsupported("permitted runtime resumption is unavailable"))
@@ -167,27 +167,27 @@ pub trait SandboxAdapter: Send + Sync {
     /// Invalidate the recorded provider version before checking physical state.
     async fn fence_runtime_transition(
         &self,
-        _request: &RuntimeAdoptionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
         _permit: &RuntimeTransitionPermit,
     ) -> Result<()> {
         Err(unsupported("runtime transition fencing is unavailable"))
     }
     /// Optional startup policy control for an admitted retained home.
-    fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl<F>> {
         None
     }
     /// Delete a persisted provider identity and all Pods without requiring a live process.
     async fn teardown_retained_runtime(&self, _handle: &RuntimeHandle) -> Result<()> {
         Err(unsupported("retained runtime deletion is unavailable"))
     }
-    fn runtime_retirement(&self) -> Option<&dyn crate::RuntimeRetirement> {
+    fn runtime_retirement(&self) -> Option<&dyn RuntimeRetirement<F>> {
         None
     }
     /// Resume the same provider object with a reserved generation and admitted service scope.
     async fn resume_runtime(
         &self,
-        _request: &RuntimeAdoptionRequest,
-        _next: &RuntimeProvisionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
+        _next: &RuntimeProvisionRequest<F>,
     ) -> Result<RuntimeHandle> {
         Err(unsupported("runtime resumption is unavailable"))
     }
@@ -195,61 +195,61 @@ pub trait SandboxAdapter: Send + Sync {
     /// The successor pins its image and retains the original provider and home.
     async fn upgrade_runtime(
         &self,
-        _request: &RuntimeAdoptionRequest,
-        _next: &RuntimeProvisionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
+        _next: &RuntimeProvisionRequest<F>,
     ) -> Result<RuntimeHandle> {
         Err(unsupported("native runtime upgrades are unavailable"))
     }
     /// Exactly one creation dispatch; failures cannot be upgraded by name-only recovery.
     async fn provision_runtime_receipted(
         &self,
-        _request: &RuntimeProvisionRequest,
+        _request: &RuntimeProvisionRequest<F>,
         _operation_id: &str,
-    ) -> Result<crate::RuntimeProvisionReceipt> {
+    ) -> Result<RuntimeProvisionReceipt> {
         Err(refusals::provision_receipts())
     }
     async fn supports_journaled_create(
         &self,
-        _request: &crate::RuntimeProvisionRequest,
+        _request: &RuntimeProvisionRequest<F>,
     ) -> Result<bool> {
         Ok(false)
     }
     /// Close an already-dispatched Create only after exact provider finality.
     async fn finalize_create_allocation(
         &self,
-        _rollback: &crate::create_allocation::CreateAllocationRollback,
-        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
-    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        _rollback: &CreateAllocationRollback<F::AllocationClaim>,
+        _journal: &F::AllocationRollbackJournal,
+    ) -> Result<Option<F::AllocationFinality>> {
         Ok(None)
     }
     /// Delete only the original incarnation and return actual provider effect receipts.
     async fn finalize_runtime(
         &self,
-        _original: &crate::RuntimeProvisionReceipt,
+        _original: &RuntimeProvisionReceipt,
         _operation_id: &str,
-    ) -> Result<crate::RuntimeFinalityReceipt> {
+    ) -> Result<RuntimeFinalityReceipt> {
         Err(unsupported("exact provider finality is unavailable"))
     }
     /// Read the current process incarnation only for a verified persistent home.
-    async fn runtime_status(&self, _handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
+    async fn runtime_status(&self, _handle: &RuntimeHandle) -> Result<RuntimeStatus> {
         Err(unsupported("persistent runtime status is not supported"))
     }
     async fn prepared_agent_status(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::PreparedAgentStatusRequest,
-    ) -> Result<crate::PreparedAgentStatus> {
+        _request: &PreparedAgentStatusRequest,
+    ) -> Result<PreparedAgentStatus> {
         Err(unsupported("prepared agent status is not supported"))
     }
     /// Provision an exact non-zero runtime generation.
-    async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
+    async fn provision_runtime(&self, request: &RuntimeProvisionRequest<F>) -> Result<RuntimeHandle> {
         runtime_provision::provision(self, request).await
     }
     /// Optional exact termination evidence. Queried only after runtime loss is confirmed.
     async fn runtime_termination(
         &self,
         _handle: &RuntimeHandle,
-    ) -> Result<Option<crate::RuntimeTermination>> {
+    ) -> Result<Option<RuntimeTermination>> {
         Ok(None)
     }
     /// Observe the complete provider inventory or refuse the whole result.
@@ -264,7 +264,7 @@ pub trait SandboxAdapter: Send + Sync {
     /// Attach local runtime state only after proving one exact provider row.
     async fn adopt_runtime(
         &self,
-        _request: &RuntimeAdoptionRequest,
+        _request: &RuntimeAdoptionRequest<F>,
     ) -> Result<Option<RuntimeObservation>> {
         Err(unsupported("runtime adoption is not supported"))
     }
@@ -273,27 +273,27 @@ pub trait SandboxAdapter: Send + Sync {
     /// Validate a retained provider binding without allocating or assigning a runtime.
     async fn hydrate_retained_runtime(
         &self,
-        _: &RuntimeAdoptionRequest,
+        _: &RuntimeAdoptionRequest<F>,
         _: Option<&str>,
-        _: &dyn crate::RetainedRuntimeAuthority,
+        _: &dyn RetainedRuntimeAuthority,
     ) -> Result<()> {
-        Err(crate::AdapterError::Unsupported(
+        Err(AdapterError::Unsupported(
             "retained runtime binding is unavailable".into(),
         ))
     }
 
     async fn inspect_runtime(
         &self,
-        request: &RuntimeAdoptionRequest,
-    ) -> Result<Option<crate::RuntimeInspection>> {
+        request: &RuntimeAdoptionRequest<F>,
+    ) -> Result<Option<RuntimeInspection>> {
         runtime_inspection::inspect(self, request).await
     }
     /// Optional independent read preparation; default adapters remain serial.
     async fn inspect_runtime_after(
         &self,
-        request: &RuntimeAdoptionRequest,
-        admission: &crate::InspectionAdmission,
-    ) -> Result<Option<crate::RuntimeInspection>> {
+        request: &RuntimeAdoptionRequest<F>,
+        admission: &InspectionAdmission,
+    ) -> Result<Option<RuntimeInspection>> {
         runtime_inspection::inspect_after(self, request, admission).await
     }
     /// Reclaim one exact provider observation without trusting a reused handle.
@@ -304,9 +304,9 @@ pub trait SandboxAdapter: Send + Sync {
     async fn upload_agent_attachment(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentAttachmentRequest,
+        _request: &AgentAttachmentRequest,
         _content: Vec<u8>,
-    ) -> Result<crate::AgentAttachmentReceipt> {
+    ) -> Result<AgentAttachmentReceipt> {
         Err(refusals::agent_attachments())
     }
     /// List one directory in the retained runtime home. Paths are relative to
@@ -314,36 +314,36 @@ pub trait SandboxAdapter: Send + Sync {
     async fn list_agent_files(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentFileListRequest,
-    ) -> Result<crate::AgentFileListReceipt> {
+        _request: &AgentFileListRequest,
+    ) -> Result<AgentFileListReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
     async fn read_agent_file(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentFileReadRequest,
-    ) -> Result<crate::AgentFileReadReceipt> {
+        _request: &AgentFileReadRequest,
+    ) -> Result<AgentFileReadReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
     async fn write_agent_file(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentFileWriteRequest,
-    ) -> Result<crate::AgentFileWriteReceipt> {
+        _request: &AgentFileWriteRequest,
+    ) -> Result<AgentFileWriteReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
     async fn rename_agent_file(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentFileRenameRequest,
-    ) -> Result<crate::AgentFileRenameReceipt> {
+        _request: &AgentFileRenameRequest,
+    ) -> Result<AgentFileRenameReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
     async fn delete_agent_file(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::AgentFileDeleteRequest,
-    ) -> Result<crate::AgentFileDeleteReceipt> {
+        _request: &AgentFileDeleteRequest,
+    ) -> Result<AgentFileDeleteReceipt> {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
 
@@ -380,8 +380,8 @@ pub trait SandboxAdapter: Send + Sync {
     async fn read_open_agent_notice(
         &self,
         _handle: &RuntimeHandle,
-        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
-    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        _request: &v4::ReadOpenAgentNoticeRequest,
+    ) -> Result<v4::ReadOpenAgentNoticeResponse> {
         Err(refusals::open_agent_notices())
     }
     async fn open_agent_complete(
@@ -444,7 +444,7 @@ pub trait SandboxAdapter: Send + Sync {
     async fn cache_skill_archive(
         &self,
         _handle: &RuntimeHandle,
-        _archive: &crate::SkillArchive,
+        _archive: &SkillArchive,
     ) -> Result<()> {
         Err(unsupported("skill archive preparation is unavailable"))
     }
@@ -459,12 +459,10 @@ pub trait SandboxAdapter: Send + Sync {
     /// No ordinary reconnect, launch, input or settings fallback is permitted.
     async fn reconnect_agent_for_capacity_recovery(
         &self,
-        request: &crate::agent_capacity_recovery::CapacityRecoveryRequest,
+        request: &CapacityRecoveryRequest,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::agent_capacity_recovery::CapacityRecoveryResult<
-        crate::agent_capacity_recovery::CapacityRecoveryConnection,
-    > {
-        refusals::capacity_recovery(request, updates)
+    ) -> CapacityRecoveryResult<F::CapacityRecoveryConnection> {
+        refusals::capacity_recovery::<F>(request, updates)
     }
 
     /// Attach to the recorded conversation after its fenced open or reopen.
@@ -474,7 +472,7 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_permission: PermissionLevel,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel>;
@@ -486,9 +484,9 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_permission: PermissionLevel,
         conversation_id: &str,
-        _recovered_prompt: Option<crate::PromptIdentity>,
+        _recovered_prompt: Option<PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
         self.reconnect_agent(
@@ -510,7 +508,7 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_permission: PermissionLevel,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
