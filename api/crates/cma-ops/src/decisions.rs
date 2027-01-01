@@ -383,7 +383,13 @@ pub fn scan_request(cursor: Option<&str>) -> ScanRequest<'_> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(history => ensures scan_empty_history_rule(&history)))]
 pub fn scan_empty_history() -> HashSet<String> {
-    HashSet::new()
+    let history = HashSet::new();
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        assert(hash_set_inv(&history));
+    }
+    history
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>

@@ -9,9 +9,9 @@ pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
     continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
-    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history, scan_history_contains,
-    scan_request, scan_token_has_control, start_admission, token_length_allowed,
-    InventoryErrorKind, ScanCheckpoint,
+    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history,
+    scan_history_contains, scan_request, scan_token_has_control, start_admission,
+    token_length_allowed, InventoryErrorKind, ScanCheckpoint,
 };
 
 #[derive(Clone)]
