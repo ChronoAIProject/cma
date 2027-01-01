@@ -81,7 +81,7 @@ mod home_snapshot_job;
 mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
-mod inspection_admission;
+use cma_sandbox_contract::inspection_admission;
 pub mod runtime_request_audit;
 mod runtime_startup {
     pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};

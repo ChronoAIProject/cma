@@ -951,3 +951,22 @@ items = [
     "ingress_budget::custody::release_slot",
     "ingress_budget::custody::same_custody_address",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the call-local inspection gate and its exact native fallback modes."
+items = [
+    "inspection_admission", "inspection_admission::InspectionAdmission",
+    "inspection_admission::InspectionAdmission::pending", "inspection_admission::InspectionAdmission::ready",
+    "inspection_admission::InspectionAdmission::owner_reopen", "inspection_admission::InspectionAdmission::publisher_reopen",
+    "inspection_admission::InspectionAdmission::initial_install", "inspection_admission::InspectionAdmission::claimed_agent_start",
+    "inspection_admission::InspectionAdmission::uses_consolidated_native_fallback",
+    "inspection_admission::InspectionAdmission::is_ready", "inspection_admission::InspectionAdmission::wait",
+    "inspection_admission::InspectionRelease", "inspection_admission::InspectionRelease::allow",
+    "inspection_admission_rules", "inspection_admission_rules::InspectionMode",
+    "inspection_admission_rules::InspectionMode::Ready", "inspection_admission_rules::InspectionMode::Pending",
+    "inspection_admission_rules::InspectionMode::Pending::0", "inspection_admission_rules::InspectionMode::OwnerReopen",
+    "inspection_admission_rules::InspectionMode::PublisherReopen", "inspection_admission_rules::InspectionMode::InitialInstall",
+    "inspection_admission_rules::InspectionMode::ClaimedAgentStart", "inspection_admission_rules::inspection_pending",
+    "inspection_admission_rules::inspection_fallback", "inspection_admission_rules::inspection_ready",
+]

@@ -29,6 +29,8 @@ pub mod home_snapshot_job;
 pub mod hosted {
     pub mod checkpoint_store;
 }
+pub mod inspection_admission;
+pub mod inspection_admission_rules;
 pub mod inventory_cursor;
 pub mod ingress_budget;
 pub mod native_authority;

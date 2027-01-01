@@ -819,3 +819,5 @@ mod metrics_export_client;
 
 mod inventory_cursor_client;
 mod runtime_retirement_client;
+
+mod inspection_admission_client;

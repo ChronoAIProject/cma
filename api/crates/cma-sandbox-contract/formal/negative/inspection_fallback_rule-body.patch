@@ -1,0 +1,7 @@
+--- a/src/inspection_admission_rules.rs
++++ b/src/inspection_admission_rules.rs
+@@ -34,3 +34,3 @@
+             | InspectionMode::InitialInstall
+-            | InspectionMode::ClaimedAgentStart
++
+     )
