@@ -1560,6 +1560,7 @@ items = [
     "ingress_budget::sizing_rules::array_capacity",
     "ingress_budget::sizing_rules::semaphore_storage_capacity",
     "ingress_budget::sizing_rules::same_class_bounds",
+    "ingress_budget::sizing_rules::scope_extension_storage",
     "ingress_budget::sizing_rules::available_capacity",
     "ingress_budget::sizing_rules::channel_capacity",
     "ingress_budget::sizing_rules::data_capacity",

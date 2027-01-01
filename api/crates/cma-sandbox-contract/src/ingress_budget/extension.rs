@@ -24,23 +24,20 @@ impl Extensions {
         self.requested.load(Ordering::Acquire)
     }
 
+    // formal: core — Check the complete extension allowance before reserving and locking. | Tokio semaphore and nonblocking lock | Keep reserve, try_lock and node publication in the original order. | ingress_budget::sizing_rules::scope_extension_storage
     pub(super) fn admit(
         &self,
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
         plan: AllocationPlan,
     ) -> Result<(), AdmissionRefusal> {
-        if !SUPPORTS_PLATFORM_LAYOUT {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "unsupported scope extension platform layout",
-            });
-        }
         // Tokio 1.53.3 releases the mutex through its semaphore's wait-list
         // lock. Rust 1.96.1 Apple locks lazily box one pthread_mutex_t. Charge
         // that backing conservatively per extension; Linux uses an inline futex.
-        let plan = AllocationPlan::checked(
-            plan.phase(),
-            &[plan.requested_bytes(), size_of::<Node>(), LAZY_LOCK_BYTES],
+        let plan = plan.checked_scope_extension(
+            SUPPORTS_PLATFORM_LAYOUT,
+            size_of::<Node>(),
+            LAZY_LOCK_BYTES,
         )?;
         let ReservationBundle { reservation, .. } = policy.admit(class, plan)?;
         // try_lock never constructs a waiter. Refusing a concurrent update

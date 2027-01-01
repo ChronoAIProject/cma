@@ -179,3 +179,21 @@ fn installed_class_bounds_refuse_a_changed_floor_or_attachment_limit() {
         installed,
     );
 }
+
+#[test]
+fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
+    use cma_sandbox_contract::ingress_budget::sizing_rules::scope_extension_storage;
+
+    assert_eq!(
+        scope_extension_storage(false, "extra", usize::MAX, 5, 13),
+        Err("unsupported scope extension platform layout"),
+    );
+    assert_eq!(
+        scope_extension_storage(true, "extra", 3, 5, 13),
+        Ok(21),
+    );
+    assert_eq!(
+        scope_extension_storage(true, "extra", usize::MAX, 5, 13),
+        Err("extra"),
+    );
+}

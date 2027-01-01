@@ -119,4 +119,19 @@ pub open spec fn channel_capacity_rule(
     }
 }
 
+
+pub open spec fn scope_extension_storage_rule(
+    supported: bool, phase: &'static str, payload: usize, node: usize, lock: usize,
+    result: Result<usize, &'static str>,
+) -> bool {
+    let total = payload as int + node as int + lock as int;
+    if !supported {
+        result matches Err(reason) && reason@ == "unsupported scope extension platform layout"@
+    } else if total <= u32::MAX as int && total <= usize::MAX as int {
+        result matches Ok(bytes) && bytes as int == total
+    } else {
+        result matches Err(reason) && reason@ == phase@
+    }
+}
+
 }

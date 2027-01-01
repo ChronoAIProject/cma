@@ -2,7 +2,7 @@
 
 use super::sizing_rules::{
     allocation_total, array_capacity, channel_capacity, initial_floors_fit,
-    same_class_bounds, semaphore_storage_capacity, with_process_floor,
+    same_class_bounds, scope_extension_storage, semaphore_storage_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -41,6 +41,18 @@ impl AllocationPlan {
             phase,
             requested_bytes,
         })
+    }
+
+    // formal: core — Bind the extended plan to its original phase and actual checked byte count. | ingress_budget::sizing_rules::scope_extension_storage
+    pub(super) fn checked_scope_extension(
+        self,
+        supported: bool,
+        node: usize,
+        lock: usize,
+    ) -> std::result::Result<Self, super::AdmissionRefusal> {
+        let requested_bytes = scope_extension_storage(supported, self.phase, self.requested_bytes, node, lock)
+            .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })?;
+        Ok(Self { requested_bytes, ..self })
     }
 
     // formal: no decision — Read the exact recorded phase.

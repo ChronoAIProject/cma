@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -178,5 +178,5 @@
+ ) -> Result<usize, &'static str> {
+     if !supported {
+-        return Err("unsupported scope extension platform layout");
++        return Err(phase);
+     }
+     let layouts = [payload, node, lock];
