@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receipt_reconciliation.rs
++++ b/src/sandbox_transactions/receipt_reconciliation.rs
+@@ -35,5 +35,5 @@
+             children_match,
+             event_stored,
+-        } => children_match && event_stored,
++        } => children_match || event_stored,
+         ReceiptReadback::SaveSandbox {
+             repair_matches,

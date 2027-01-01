@@ -7155,6 +7155,27 @@ items = [
 
 
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm aggregate transaction receipts from exact snapshot observations."
+items = [
+    "sandbox_transactions::receipt_reconciliation",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::Create",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::Create::children_match",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::Create::event_stored",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveSandbox",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveSandbox::repair_matches",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveSandbox::revival_matches",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveSandbox::sandbox_matches",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveSandbox::event_stored",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveWorkspace",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveWorkspace::workspace_matches",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveWorkspace::event_stored",
+    "sandbox_transactions::receipt_reconciliation::ReceiptReadback::SaveWorkspace::retirement_matches",
+    "sandbox_transactions::receipt_reconciliation::receipt_reconciles",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."

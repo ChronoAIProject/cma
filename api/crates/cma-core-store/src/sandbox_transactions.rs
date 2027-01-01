@@ -82,6 +82,8 @@ pub mod receiver_incarnation;
 pub mod receiver_incarnation_rules;
 pub mod recovery_pause;
 pub mod recovery_pause_rules;
+#[doc(hidden)]
+pub mod receipt_reconciliation;
 pub mod repository_failure;
 #[doc(hidden)]
 pub mod retained_admission;
