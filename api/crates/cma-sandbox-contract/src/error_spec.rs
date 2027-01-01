@@ -1,5 +1,7 @@
 verus! {
 
+pub use crate::error::stale_fence::{decoded_fence_unique, stale_fence_conflict_rule};
+
 pub use super::error::adapter_error::{
     adapter_context_message_rule, adapter_error_context_rule, adapter_runtime_loss_rule,
     native_home_identity_refusal_rule, native_pool_binding_hold_rule, wire_value_error_conversion_rule,
