@@ -352,3 +352,30 @@ pub fn first_binding<T>(earlier: Option<T>, paused: T) -> T {
         None => paused,
     }
 }
+
+/// The search for the events since which the runtimes of a Sandbox ran.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartSearch {
+    pub kinds: [&'static str; 6],
+    /// The order of the sequence numbers.
+    pub order: i32,
+    pub limit: u32,
+}
+
+// Rule — The search reads every kind of event that starts a runtime or ends one, the latest first, before it is cut to the asked number. So no start between two Revives stays hidden.
+#[cfg_attr(verus_keep_ghost, verus_spec(search => ensures stop_runtime_search_rule(count, search)))]
+pub fn start_search(count: u32) -> StartSearch {
+    StartSearch {
+        kinds: [
+            "revived",
+            "rotated",
+            "home_restored",
+            "runtime_recovery_admitted",
+            "runtime_recovery_quiesced",
+            "failed",
+        ],
+        order: -1,
+        limit: count,
+    }
+}

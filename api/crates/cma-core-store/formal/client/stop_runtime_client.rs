@@ -260,4 +260,11 @@ fn the_first_binding_of_a_stop_stays() {
     assert(first == 3 && paused == 4); // checks stop_runtime_first_rule with stop_runtime_client::the_first_binding_of_a_stop_stays in stop_runtime::a_revive_carries_each_closed_slot
 }
 
+fn no_start_between_two_revives_is_hidden() {
+    proof { reveal_strlit("created"); reveal_strlit("revived"); reveal_strlit("rotated"); reveal_strlit("home_restored"); reveal_strlit("failed"); reveal_strlit("runtime_recovery_admitted"); reveal_strlit("runtime_recovery_quiesced"); }
+    let search = start_search(3);
+    assert("created"@[0] != "revived"@[0] && "created"@[0] != "rotated"@[0]);
+    assert(search.order == -1 && search.limit == 3 && start_selected(search, "revived"@) && start_selected(search, "rotated"@) && start_selected(search, "home_restored"@) && start_selected(search, "runtime_recovery_admitted"@) && start_selected(search, "runtime_recovery_quiesced"@) && start_selected(search, "failed"@) && !start_selected(search, "created"@)); // checks stop_runtime_search_rule with stop_runtime_client::no_start_between_two_revives_is_hidden in stop_runtime::a_repair_follows_the_revives_back_to_the_stop
+}
+
 }

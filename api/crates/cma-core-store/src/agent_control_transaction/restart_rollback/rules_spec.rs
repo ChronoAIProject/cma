@@ -118,4 +118,17 @@ pub open spec fn closed_stop_time_rule(stored: &str, completed: &str, kept: Opti
     }
 }
 
+/// What the terms permit for a lease until this time and a deadline, at this time of the server.
+pub open spec fn rollback_permitted(terms: GuardTerms, until_ms: int, deadline_ms: int, now_ms: int) -> bool {
+    &&& until_ms > now_ms || terms.until_deadline && until_ms >= deadline_ms
+    &&& terms.headroom_ms matches Some(headroom) ==> deadline_ms - headroom <= now_ms
+}
+
+pub open spec fn rollback_guard_rule(guard: ReservationGuard, headroom_ms: i64, terms: GuardTerms) -> bool {
+    forall |until_ms: int, deadline_ms: int, now_ms: int| #[trigger] rollback_permitted(terms, until_ms, deadline_ms, now_ms) <==> match guard {
+        ReservationGuard::LiveLease => until_ms > now_ms,
+        ReservationGuard::PastCutoff => (until_ms > now_ms || until_ms >= deadline_ms) && now_ms >= deadline_ms - headroom_ms,
+    }
+}
+
 }

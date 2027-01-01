@@ -128,4 +128,10 @@ proof fn rollback_stopped_has_one_answer<F: FnOnce() -> bool>(
 {
 }
 
+fn a_rollback_waits_for_its_own_time() {
+    let live = guard_terms(ReservationGuard::LiveLease, 4);
+    let cutoff = guard_terms(ReservationGuard::PastCutoff, 4);
+    assert(rollback_permitted(live, 11, 90, 10) && !rollback_permitted(live, 10, 10, 10) && rollback_permitted(cutoff, 11, 14, 10) && rollback_permitted(cutoff, 9, 9, 10) && !rollback_permitted(cutoff, 10, 11, 10) && !rollback_permitted(cutoff, 11, 15, 10)); // checks rollback_guard_rule with restart_rollback_client::a_rollback_waits_for_its_own_time in restart_rollback::a_rollback_is_reserved_under_its_own_time_conditions
+}
+
 }

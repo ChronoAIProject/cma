@@ -213,3 +213,28 @@ pub fn closed_stop_time<'a>(stored: &'a str, completed: &str) -> Option<&'a str>
         None
     }
 }
+
+/// The time conditions of a guard. The server compares both with its own clock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuardTerms {
+    /// An ended lease still counts when it lasted until the deadline.
+    pub until_deadline: bool,
+    /// The rollback may begin only so long before the deadline. Without a value it may begin at any time.
+    pub headroom_ms: Option<i64>,
+}
+
+// Rule — A refused effect needs a live lease. A Restart at its deadline needs a live lease or one that lasted until the deadline, and only the time that its rollback takes may be left.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures rollback_guard_rule(guard, headroom_ms, terms)))]
+pub fn guard_terms(guard: ReservationGuard, headroom_ms: i64) -> GuardTerms {
+    match guard {
+        ReservationGuard::LiveLease => GuardTerms {
+            until_deadline: false,
+            headroom_ms: None,
+        },
+        ReservationGuard::PastCutoff => GuardTerms {
+            until_deadline: true,
+            headroom_ms: Some(headroom_ms),
+        },
+    }
+}

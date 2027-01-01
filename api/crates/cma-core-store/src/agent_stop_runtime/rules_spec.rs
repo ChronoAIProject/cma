@@ -181,4 +181,21 @@ pub open spec fn stop_runtime_first_rule<T>(earlier: Option<T>, paused: T, bindi
     binding == if earlier is Some { earlier->0 } else { paused }
 }
 
+/// Whether the search reads an event of this kind.
+pub open spec fn start_selected(search: StartSearch, kind: Seq<char>) -> bool {
+    ||| kind == search.kinds@[0]@ || kind == search.kinds@[1]@ || kind == search.kinds@[2]@
+    ||| kind == search.kinds@[3]@ || kind == search.kinds@[4]@ || kind == search.kinds@[5]@
+}
+
+/// An event after which another runtime of the Sandbox may run.
+pub open spec fn changes_the_runtime(kind: Seq<char>) -> bool {
+    ||| kind == "revived"@ || kind == "rotated"@ || kind == "home_restored"@ || kind == "failed"@
+    ||| kind == "runtime_recovery_admitted"@ || kind == "runtime_recovery_quiesced"@
+}
+
+pub open spec fn stop_runtime_search_rule(count: u32, search: StartSearch) -> bool {
+    &&& search.order == -1 && search.limit == count
+    &&& forall |kind: Seq<char>| #[trigger] start_selected(search, kind) <==> changes_the_runtime(kind)
+}
+
 }

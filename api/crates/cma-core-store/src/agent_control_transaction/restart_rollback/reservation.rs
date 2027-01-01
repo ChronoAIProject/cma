@@ -13,8 +13,8 @@ use mongodb::{
 use super::{
     number,
     rules::{
-        reservation_plan, reserved_lease, reserved_until, rollback_end, stop_authority,
-        ReservationGuard, RollbackEnd,
+        guard_terms, reservation_plan, reserved_lease, reserved_until, rollback_end,
+        stop_authority, ReservationGuard, RollbackEnd,
     },
     unavailable, RESTART_ROLLBACK_RESERVATION,
 };
@@ -107,22 +107,24 @@ pub async fn plan<'a>(
 }
 
 /// The two conditions on the lease and on the deadline, both against the clock of the server.
-// formal: blocked — Write the time conditions of each guard. | BSON and MongoDB aggregation expressions | The guard comes from the checked plan; the test evaluates no expression but compares both of each guard. | restart_rollback::a_rollback_is_reserved_under_its_own_time_conditions
+// formal: core — Write the time conditions of each guard. | BSON and MongoDB aggregation expressions | The guard comes from the checked plan, and the server compares both conditions with its clock. | agent_control_transaction::restart_rollback::rules::guard_terms
 fn guard_expressions(guard: ReservationGuard) -> [Document; 2] {
-    let live = live_lease_expression();
-    match guard {
-        ReservationGuard::LiveLease => [live, doc! {"$literal": true}],
-        ReservationGuard::PastCutoff => [
-            doc! {"$or": [
-                live,
-                {"$gte": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
-            ]},
-            doc! {"$lte": [
-                {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]},
-                {"$toLong": "$$NOW"},
-            ]},
-        ],
+    let terms = guard_terms(guard, RESTART_AGENT_ROLLBACK_HEADROOM_MS);
+    let mut lease = live_lease_expression();
+    if terms.until_deadline {
+        lease = doc! {"$or": [
+            lease,
+            {"$gte": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
+        ]};
     }
+    let cutoff = match terms.headroom_ms {
+        None => doc! {"$literal": true},
+        Some(headroom) => doc! {"$lte": [
+            {"$subtract": ["$op_lease.deadline_at_ms", headroom]},
+            {"$toLong": "$$NOW"},
+        ]},
+    };
+    [lease, cutoff]
 }
 
 impl PlannedReservation<'_> {

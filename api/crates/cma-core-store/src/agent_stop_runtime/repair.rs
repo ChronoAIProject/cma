@@ -17,7 +17,7 @@ use super::{
     closed,
     rules::{
         binding_source, closure_current, every_revive_read, repair_needed, revive_step,
-        revives_since, BindingSource, ReviveStep,
+        revives_since, start_search, BindingSource, ReviveStep,
     },
     start, Closure, FIELD, PAUSE_PROOF,
 };
@@ -227,27 +227,28 @@ async fn earlier_binding(
     Ok(binding)
 }
 
-// formal: blocked — Read the latest events that end a start of the runtime. | MongoDB driver | The latest come first, and no more than the named number are read. A failed read is unavailable. | stop_runtime::a_repair_follows_the_revives_back_to_the_stop
+// formal: core — Read the latest events that end a start of the runtime. | MongoDB driver | A failed read is unavailable. revive_step judges every event that comes back. | agent_stop_runtime::rules::start_search
 async fn latest_starts(
     core: &CoreStore,
     scope: Option<&mut TransactionScope<'_>>,
     sandbox: &Sandbox,
     count: u32,
 ) -> Result<Vec<Document>, SandboxStoreError> {
+    let search = start_search(count);
     let filter = doc! {
         "sandbox_id": sandbox.id.as_str(),
-        "record.kind.type": {"$in": [
-            "revived", "rotated", "home_restored", "runtime_recovery_admitted",
-            "runtime_recovery_quiesced", "failed"
-        ]},
+        "record.kind.type": {"$in": search.kinds.to_vec()},
     };
-    let sort = doc! {"seq": -1};
+    let sort = doc! {"seq": search.order};
     let events = core.sandbox_events();
     let rows = match scope {
-        Some(scope) => scope.find_page(&events, filter, sort, count).await,
+        Some(scope) => scope.find_page(&events, filter, sort, search.limit).await,
         None => {
             async {
-                let page = events.find(filter).sort(sort).limit(i64::from(count));
+                let page = events
+                    .find(filter)
+                    .sort(sort)
+                    .limit(i64::from(search.limit));
                 let page = page.read_concern(ReadConcern::majority()).await?;
                 page.try_collect().await
             }
