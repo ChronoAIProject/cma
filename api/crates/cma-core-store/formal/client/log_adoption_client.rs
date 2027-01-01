@@ -1,6 +1,6 @@
 use cma_core_store::agent_log_segments::conversation::adoption::rules::*;
 use cma_core_store::compared::rules::{one_answer, Compared};
-use cma_conversation_types::sandbox::agent_operation::AgentOperationKind;
+use cma_conversation_types::sandbox::AgentOperationKind;
 use vstd::prelude::*;
 
 verus! {
