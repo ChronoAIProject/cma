@@ -419,12 +419,47 @@ async fn a_checkpoint_takes_its_locks_for_every_attempt() {
 
 #[tokio::test]
 async fn a_checkpoint_announces_its_entries_once() {
-    let (store, server) = LentStore::played(true).await;
-    prepared(&server, 1);
-    let (result, steps) = store_checkpoint(&store, &server, Authority::Live, true).await;
-    assert!(result.unwrap().turn_closed);
-    assert_eq!(count(&steps, "committed lent"), 1);
-    assert!(store.effects().contains(&"message_checkpoint"));
+    for attempts in [1, 2] {
+        let (store, server) = LentStore::played(true).await;
+        prepared(&server, attempts);
+        if attempts == 2 {
+            server.lock().unwrap().commits.push_back(aborted());
+        }
+
+        let (result, steps) = store_checkpoint(&store, &server, Authority::Live, true).await;
+        assert_eq!(result.unwrap(), publication(true).1.outcome);
+        assert_eq!(count(&steps, "committed lent"), 1);
+        assert_eq!(
+            store
+                .effects()
+                .iter()
+                .filter(|&&effect| effect == "message_checkpoint")
+                .count(),
+            1
+        );
+
+        let write = [
+            "writer held lent",
+            "platform held lent",
+            "insert agent_log",
+            "commitTransaction",
+        ];
+        let release = ["writer free lent", "platform free lent"];
+        let mut expected = Vec::new();
+        if attempts == 2 {
+            expected.extend(write);
+            expected.extend(release);
+        }
+        expected.extend(write);
+        expected.push("committed lent");
+        expected.extend(release);
+        let observed: Vec<_> = steps
+            .iter()
+            .map(String::as_str)
+            .filter(|step| expected.contains(step))
+            .collect();
+        assert_eq!(observed, expected);
+    }
 }
 
 #[tokio::test]
