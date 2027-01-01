@@ -5,7 +5,9 @@ use super::{
     agent_startup_projection::{stored_end, Rows, StartedStore, SETTLED},
     agent_startup_refusal::{failed, purged},
     agent_startup_reservation::{custody, reserving, Reserving, PURGE},
-    scripted_server::{accepted, failure, found, matched, names, server, Commands, UNANSWERED},
+    scripted_server::{
+        accepted, failure, found, listening, matched, names, server, Commands, UNANSWERED,
+    },
 };
 use cma_core_store::{
     agent_log_segments::startup_failure::{
@@ -27,7 +29,7 @@ use mongodb::{
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -67,10 +69,11 @@ impl Server {
 
     async fn start(self) -> (StartedStore, Commands) {
         let writes = Mutex::new(HashSet::new());
+        let ended = AtomicBool::new(false);
         let (client, commands) = server(move |name, command| {
             let transaction = format!("{:?}{:?}", command.get("lsid"), command.get("txnNumber"));
             match name {
-                "find" => self.find(command),
+                "find" => self.find(command, &ended),
                 "update" => {
                     writes.lock().unwrap().insert(transaction);
                     self.update.clone()
@@ -88,8 +91,9 @@ impl Server {
         (StartedStore::on(client), commands)
     }
 
-    /// A read-back asks for the write itself. Every other read asks for the claimed row.
-    fn find(&self, command: &Document) -> Document {
+    /// A read-back asks for the write itself. Every other read asks for the claimed row, until a
+    /// read-back has found the failed Agent.
+    fn find(&self, command: &Document, ended: &AtomicBool) -> Document {
         let filter = command.get_document("filter").unwrap();
         let on_agents = command.get_str("find").ok() == Some("agents");
         let asked = [PURGE, STARTUP_HOLD]
@@ -98,11 +102,14 @@ impl Server {
         let failed = filter
             .get_str("status")
             .is_ok_and(|status| status == "failed");
-        if let (Stored::Ended(rows), true) = (&self.stored, failed || !on_agents) {
+        let after = ended.fetch_or(failed, Ordering::SeqCst);
+        if let (Stored::Ended(rows), true) = (&self.stored, failed || after || !on_agents) {
             return found(match command.get_str("find").unwrap() {
                 "agents" => rows.agent.clone(),
                 "sandbox_events" => rows.event.clone(),
                 "worktrees" => rows.tree.clone(),
+                // The write first asks for rows after its own, and finds none.
+                "agent_log" if filter.get_document("seq").is_ok() => None,
                 "agent_log" => rows.log.clone(),
                 other => panic!("{other} is not read back"),
             });
@@ -474,8 +481,8 @@ async fn an_overtaken_failure_is_read_back() {
     // The writer was this startup itself, and its first answer was lost.
     let bound = start.row.get_document(PURGE).unwrap();
     let own = stored_end(&start.claim, &start.context, bound);
-    let (published, ..) = publish(overtaken(Stored::Ended(own)), &start).await;
-    assert_eq!(published.unwrap(), Confirmed::Replayed(()));
+    let (published, _, sent) = publish(overtaken(Stored::Ended(own)), &start).await;
+    assert_eq!(published, Ok(Confirmed::Replayed(())), "{sent:?}");
 }
 
 fn last_update(commands: &Commands) -> Document {
@@ -718,11 +725,14 @@ async fn only_a_transient_driver_error_starts_again() {
     assert_eq!(commands, ["find", "find", "abortTransaction"]);
 }
 
-/// Cleanup with one slot. It counts the sessions that it ends.
-async fn one_slot() -> (Arc<QuarantineCapacity>, Arc<AtomicUsize>) {
+/// An address at which no server listens.
+const NO_SERVER: &str = "mongodb://127.0.0.1:1";
+
+/// Cleanup with one slot, which opens its sessions at this server. It counts the sessions that it ends.
+async fn one_slot(server: &str) -> (Arc<QuarantineCapacity>, Arc<AtomicUsize>) {
     let ended = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&ended);
-    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let options = ClientOptions::parse(server).await.unwrap();
     let capacity = QuarantineCapacity::for_test_with_options(1, Duration::from_secs(5), options);
     let capacity = capacity.with_kill_hook_for_test(Arc::new(move |_, _| {
         counted.fetch_add(1, Ordering::SeqCst);
@@ -746,7 +756,7 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
     assert!(names(&commands).is_empty());
     assert_eq!(store.base.effects(), ["startup_purge_reserve"]);
 
-    let (cleanup, _) = one_slot().await;
+    let (cleanup, _) = one_slot(NO_SERVER).await;
     store.cleanup = Arc::clone(&cleanup);
     let slot = cleanup.try_reserve().unwrap();
     let busy = custody
@@ -762,7 +772,7 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
 async fn a_busy_cleanup_ends_a_read() {
     let start = reserving();
     let (mut store, commands) = Server::holds(&start.row).start().await;
-    let (cleanup, _) = one_slot().await;
+    let (cleanup, _) = one_slot(NO_SERVER).await;
     store.cleanup = Arc::clone(&cleanup);
     let slot = cleanup.try_reserve().unwrap();
     let custody = custody(&start.claim, &start.context);
@@ -853,12 +863,11 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
     });
     futures_util::future::join_all(waits).await;
 
-    // No server answers the opener. The one cleanup gets the session of the write and of the read.
-    let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
-    options.server_selection_timeout = Some(Duration::from_secs(30));
+    // The server answers no command. The one cleanup gets the session of the write and of the read.
+    let (silent, _) = listening(|_, _| silence()).await;
     let start = reserving();
-    let mut store = StartedStore::on(Client::with_options(options).unwrap());
-    let (cleanup, ended) = one_slot().await;
+    let mut store = StartedStore::on(Client::with_uri_str(&silent).await.unwrap());
+    let (cleanup, ended) = one_slot(&silent).await;
     store.cleanup = Arc::clone(&cleanup);
     let custody = custody(&start.claim, &start.context);
     let deadline = || Instant::now() + Duration::from_millis(100);

@@ -91,6 +91,21 @@ fn noticed(start: &Reserving) -> (Document, Document) {
     (row, recorded(start, 2))
 }
 
+/// The creation of this Agent, or the row that its owner wrote after it at this position.
+fn earlier(start: &Reserving, seq: u64) -> AgentLogEntry {
+    if seq == 1 {
+        return start.created.clone();
+    }
+    AgentLogEntry {
+        seq,
+        kind: AgentLogKind::TitleSet {
+            title: "renamed".into(),
+            source: "owner_override".into(),
+        },
+        ..start.created.clone()
+    }
+}
+
 /// The log row of the notice at this position.
 fn recorded(start: &Reserving, seq: u64) -> Document {
     let entry = AgentLogEntry {
@@ -134,7 +149,7 @@ async fn publish(
 ) -> Seen {
     let head = server.row.as_ref().unwrap().get_i64("last_seq").unwrap();
     let (mut store, commands) = server.start().await;
-    store.entries = vec![start.created.clone(); head as usize];
+    store.entries = (1..=head as u64).map(|seq| earlier(start, seq)).collect();
     let copies = (0..6).map(|_| StartupHierarchy {
         sandbox: parents.sandbox.clone(),
         sandbox_fence: parents.sandbox_fence,
@@ -212,7 +227,10 @@ async fn a_notice_is_written_with_the_state_of_its_sandbox() {
 
     let sandbox = &updates(&seen.commands, "sandboxes")[0];
     let revision = start.claim.sandbox.revision as i64;
-    let own = doc! {"_id": "sbx_lifecycle", "revision": revision, "status": "active"};
+    let own = doc! {
+        "_id": "sbx_lifecycle", "revision": revision, "status": "active",
+        "ledger_maintenance": {"$exists": false},
+    };
     assert_eq!(sandbox.get_document("q").unwrap(), &own);
     let record = set(sandbox).get_document("record").unwrap().clone();
     let credential = record.get_document("credential").unwrap();
@@ -535,7 +553,7 @@ async fn an_owner_may_rename_an_agent_and_write_to_it_during_its_open() {
         } else {
             Confirmed::Superseded
         };
-        assert_eq!(seen.answer, Ok(answer), "{what}");
+        assert_eq!(seen.answer, Ok(answer), "{what} {:?}", seen.commands);
         assert_eq!(seen.effects.contains(&"parents"), applied, "{what}");
     }
 }

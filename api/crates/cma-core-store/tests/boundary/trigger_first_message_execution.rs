@@ -39,6 +39,8 @@ use mongodb::{
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATE: &str = "9999-01-01T00:00:00Z";
+/// The queue deadline of the command.
+const ENDED: &str = "9999-12-31T23:59:59Z";
 const ORDERS: &str = "agent_command_orders";
 const POLICIES: &str = "resource_policies";
 
@@ -362,7 +364,9 @@ async fn a_caller_runs_only_under_its_own_claim() {
     let mut ended = free.clone();
     let code = CommandFailureCode::QueueTimeout;
     let revision = ended.revision;
-    ended.reject_unclaimed(revision, code, NOW.into()).unwrap();
+    ended
+        .reject_unclaimed(revision, code, ENDED.into())
+        .unwrap();
     for (stored, supplied, expected) in [
         (&own, &own, None),
         (&own, &expired, None),
@@ -392,7 +396,9 @@ async fn only_a_waiting_command_with_a_free_lane_is_ready() {
     let mut ended = free.clone();
     let code = CommandFailureCode::QueueTimeout;
     let revision = ended.revision;
-    ended.reject_unclaimed(revision, code, NOW.into()).unwrap();
+    ended
+        .reject_unclaimed(revision, code, ENDED.into())
+        .unwrap();
     let mut late = free.clone();
     late.revision += 1;
     let own = claimed(free, 3, LATE);

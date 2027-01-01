@@ -378,9 +378,12 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
         audits: &RetryAudits::default(),
     };
     let mut attempt = AttemptHistory::default();
-    let history: Arc<History> = read(log.logs(), work, &mut attempt, &mut session)
+    let mut history: Arc<History> = read(log.logs(), work, &mut attempt, &mut session)
         .await
         .unwrap();
+    // A first Stop reads its whole log. Its two rows stand for a log of this size.
+    let read = Arc::get_mut(&mut history).expect("nothing else holds this read");
+    read.summary.encoded_bytes = bytes;
     peer.sent();
     let source = PublishedAgent {
         row: &row,

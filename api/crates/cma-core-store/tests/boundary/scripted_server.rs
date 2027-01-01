@@ -20,6 +20,14 @@ type Answer = Arc<dyn Fn(&str, &Document) -> Document + Send + Sync>;
 pub async fn server(
     answer: impl Fn(&str, &Document) -> Document + Send + Sync + 'static,
 ) -> (Client, Commands) {
+    let (address, commands) = listening(answer).await;
+    (Client::with_uri_str(address).await.unwrap(), commands)
+}
+
+/// The address of a server that answers every command, and its commands.
+pub async fn listening(
+    answer: impl Fn(&str, &Document) -> Document + Send + Sync + 'static,
+) -> (String, Commands) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let commands = Commands::default();
@@ -30,10 +38,7 @@ pub async fn server(
             tokio::spawn(serve(socket, Arc::clone(&answer), Arc::clone(&observed)));
         }
     });
-    let client = Client::with_uri_str(format!("mongodb://{address}/"))
-        .await
-        .unwrap();
-    (client, commands)
+    (format!("mongodb://{address}/"), commands)
 }
 
 async fn serve(mut socket: TcpStream, answer: Answer, observed: Commands) {

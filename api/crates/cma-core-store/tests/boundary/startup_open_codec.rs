@@ -102,6 +102,9 @@ pub(super) fn claim() -> AgentStartupClaim {
         }))
         .unwrap(),
     );
+    sandbox.lifecycle.runtime_generation_high_water = 12;
+    sandbox.status = layer2_core::sandbox::SandboxStatus::Active;
+    sandbox.retired_at = None;
     let mut home: layer2_core::sandbox::SandboxHome = serde_json::from_value(json!({
         "request":{
             "volume_id":"home_test", "sandbox_id":"sbx_lifecycle",

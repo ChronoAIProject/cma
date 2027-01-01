@@ -95,9 +95,15 @@ pub(super) fn legacy_row(agent: &Agent) -> Document {
 /// A peer with one Agent without segments. It answers every write with this document.
 async fn legacy_peer(agent: &Agent, written: Document) -> Peer {
     let row = legacy_row(agent);
+    let empty = agent.conversation.last_seq == 0;
     Peer::start(move |command| {
-        if command.contains_key("find") {
-            return found(command, vec![row.clone()]);
+        if let Ok(rows) = command.get_str("find") {
+            let none = empty && rows == "agent_log";
+            return found(command, if none { vec![] } else { vec![row.clone()] });
+        }
+        // An insert that stores nothing names its error, otherwise the driver sends it again.
+        if command.contains_key("insert") && !written.contains_key("writeErrors") {
+            return Some(one());
         }
         let writes = command.contains_key("update") || command.contains_key("insert");
         writes.then(|| written.clone())
@@ -142,10 +148,12 @@ async fn an_owner_message_anywhere_in_the_log_is_input() {
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let store = HistoryLog::new(&peer, Ok(vec![]));
     let read = History::read(store.logs(), &empty, &legacy_row(&empty), &mut scope).await;
-    assert!(matches!(
-        read.err(),
+    let refused = read.err();
+    let missing = matches!(
+        refused,
         Some(ApplyError::Domain(SandboxStoreError::NotFound))
-    ));
+    );
+    assert!(missing, "{refused:?}");
     assert!(!quarantined(&peer.sent()));
     store.answer(Err(damage()));
     let read = History::read(store.logs(), &empty, &legacy_row(&empty), &mut scope).await;
@@ -312,10 +320,8 @@ async fn a_reuse_is_published_only_on_the_read_agent() {
         {"index": 0_i32, "code": 11_000_i32, "errmsg": "duplicate fixture"},
     ]};
     let (answer, sent) = Change::of(agent_at(LAST), true).publish(taken).await;
-    assert!(matches!(
-        answer,
-        Err(ApplyError::Domain(SandboxStoreError::SequenceConflict))
-    ));
+    // The driver has an error of its own for a batch, and it is returned unchanged.
+    assert!(matches!(answer, Err(ApplyError::Driver(_))), "{answer:?}");
     assert_eq!(sent.len(), 1, "the Agent keeps its old head");
     // A number that MongoDB cannot store selects no Agent.
     for field in ["revision", "last_seq"] {

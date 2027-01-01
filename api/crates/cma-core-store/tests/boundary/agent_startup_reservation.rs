@@ -426,6 +426,11 @@ async fn a_purge_is_sent_only_for_its_stored_reservation() {
     ];
     for (what, change, found, count, effects) in cases {
         let mut start = reserving();
+        if what == "an Open after the reservation" {
+            for field in pinned(&start.claim, &start.context).keys() {
+                start.row.remove(field);
+            }
+        }
         let own = custody(&start.claim, &start.context);
         let sent = own
             .bind_open_pin(&start.row, &own.reservation().unwrap())

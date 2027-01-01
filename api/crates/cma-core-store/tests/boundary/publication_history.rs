@@ -953,7 +953,7 @@ async fn an_aborted_attempt_is_used_again_only_unchanged() {
     let changes: [(&str, fn(&mut Case)); 3] = [
         ("another lease", |case| {
             let lease = case.row.get_document_mut("op_lease").unwrap();
-            lease.insert("lease_until_ms", i64::MAX);
+            lease.insert("lease_until_ms", i64::MAX - 1);
         }),
         ("another Agent", |case| case.agent.profile.revision += 1),
         ("another reader", |case| case.reconciles = true),

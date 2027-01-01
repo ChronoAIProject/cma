@@ -136,7 +136,7 @@ events! {
 #[test]
 fn every_sample_is_the_event_it_is_listed_as() {
     let events = every_event();
-    assert_eq!(events.len(), 23);
+    assert_eq!(events.len(), 24);
     for (name, event) in events {
         assert_eq!(kind_name(&event), name);
     }

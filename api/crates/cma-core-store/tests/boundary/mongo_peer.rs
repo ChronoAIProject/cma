@@ -28,7 +28,7 @@ struct Script {
 }
 
 impl Script {
-    /// Answer the read of a whole log. The scan has read its Agent just before, and both reads
+    /// Answer the read of a whole log. The scan has read its Agent before, and both reads
     /// leave the commands of the test.
     fn answer(&mut self, command: &Document, commands: &mut Vec<Document>) -> Option<Document> {
         let whole =
@@ -42,12 +42,18 @@ impl Script {
             .ok()
             .filter(|_| filter.len() == 1)?;
         let log = self.log.clone()?;
-        let read = commands.pop().expect("the scan reads its Agent first");
-        assert_eq!(read.get_str("find").ok(), Some("agents"), "{read}");
+        let on_agents = |read: &Document| read.get_str("find").ok() == Some("agents");
+        let at = commands.iter().rposition(on_agents);
+        let read = commands.remove(at.expect("the scan reads its Agent first"));
         let snapshot = |read: &Document| read.contains_key("readConcern");
-        assert_eq!(
-            snapshot(&read),
-            snapshot(command),
+        // Only the first command of a transaction names its snapshot.
+        let transaction = |read: &Document| {
+            let number = read.get("txnNumber").cloned();
+            number.map(|number| (read.get("lsid").cloned(), number))
+        };
+        let same = transaction(command).is_some() && transaction(&read) == transaction(command);
+        assert!(
+            same || snapshot(&read) == snapshot(command),
             "one snapshot for both reads"
         );
         self.scans.push((agent.to_owned(), snapshot(command)));
@@ -123,10 +129,10 @@ impl Peer {
     }
 }
 
-/// The answer to a find or an aggregate: one complete batch.
+/// The answer to a find or an aggregate: one complete batch. A client that closes sends neither.
 pub fn found(command: &Document, rows: Vec<Document>) -> Option<Document> {
     let named = command.get_str("find").or(command.get_str("aggregate"));
-    let collection = named.unwrap();
+    let collection = named.ok()?;
     Some(doc! {"ok": 1, "cursor": {
         "id": 0_i64, "ns": format!("{DATABASE}.{collection}"), "firstBatch": rows,
     }})

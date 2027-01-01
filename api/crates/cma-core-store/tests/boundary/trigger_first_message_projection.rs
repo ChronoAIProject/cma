@@ -23,7 +23,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{deserialize_from_bson, doc, Document};
 
-const ENDED: &str = "2026-09-05T00:10:00Z";
+const ENDED: &str = "9999-12-31T23:59:59Z";
 
 #[test]
 fn only_a_queued_message_is_closed() {

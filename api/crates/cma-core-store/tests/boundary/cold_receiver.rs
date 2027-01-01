@@ -66,6 +66,8 @@ pub(super) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
         template_generation: String::new(),
     };
     let mut home = SandboxHome::reserve(id, policy.clone()).unwrap();
+    // Two fixtures of one Sandbox name the same Home.
+    home.request.volume_id = "home_fixture".into();
     home.request.scope = Some(
         HomeVolumeScope::from_authority(
             "native-vct-empty-v1",

@@ -39,7 +39,7 @@ const LATER: &str = "2026-11-11T00:01:00Z";
 fn every_storage_error_has_its_recovery_error() {
     for (name, sample) in every_store_error() {
         let expected = match name {
-            "AgentLimitReached" => RecoveryError::WorkspaceCapacityFull { limit: 1, live: 1 },
+            "AgentLimitReached" => RecoveryError::WorkspaceCapacityFull { limit: 2, live: 2 },
             "Conflict" | "SequenceConflict" => RecoveryError::Conflict,
             "Corrupt" => RecoveryError::InvalidEvidence,
             _ => RecoveryError::Unavailable,

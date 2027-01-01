@@ -100,6 +100,7 @@ pub(super) fn opened(from: AgentStatus, to: AgentStatus) -> Vec<AgentLogKind> {
 pub(super) fn sandbox() -> Sandbox {
     let mut sandbox = super::retained_decisions::sandbox();
     sandbox.status = SandboxStatus::Active;
+    sandbox.retired_at = None;
     sandbox
 }
 

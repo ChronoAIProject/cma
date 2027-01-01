@@ -20,7 +20,7 @@ use cma_sandbox_domain::{
 use layer2_core::{
     sandbox::{
         store::{AgentStartupClaim, SandboxStoreError},
-        WorktreeStatus,
+        AgentOrigin, WorktreeStatus,
     },
     SubjectId,
 };
@@ -39,9 +39,14 @@ struct Unopened {
 }
 
 fn unopened() -> Unopened {
-    let start = reserving();
+    let mut start = reserving();
+    // Only an Agent of a lifecycle admission can have left nothing behind.
+    start.claim.agent.origin = AgentOrigin::Lifecycle {
+        operation_id: "revive".into(),
+    };
     let claim = start.claim.clone();
     let mut row = start.row.clone();
+    row.extend(agent_document(&claim.agent).unwrap());
     row.remove("startup_open_payload");
     row.remove("startup_open_provenance");
     row.insert("op_lease", serialize_to_bson(&claim.lease).unwrap());
@@ -484,7 +489,8 @@ async fn a_refusal_is_committed_only_while_it_is_current() {
     let (mut store, commands) = conflicting(accepted()).start().await;
     let refused = refuse(&start, &mut store, many(), usize::MAX).await;
     assert!(matches!(refused, Err(SandboxStoreError::Unavailable(_))));
-    assert_eq!(count(&commands, "abortTransaction"), 5);
+    // Four confirmed aborts send the command and then close the driver's state. The last is plain.
+    assert_eq!(count(&commands, "abortTransaction"), 4 * 2 + 1);
     let (mut store, commands) = conflicting(failure(8000, false)).start().await;
     let refused = refuse(&start, &mut store, many(), usize::MAX).await;
     assert!(matches!(refused, Err(SandboxStoreError::Unavailable(_))));
@@ -498,7 +504,7 @@ async fn a_refusal_is_committed_only_while_it_is_current() {
         let parents = vec![foreign(&start), second];
         let refused = refuse(&start, &mut store, parents, usize::MAX).await;
         assert!(is_conflict(&refused));
-        assert_eq!(count(&commands, "abortTransaction"), 2);
+        assert_eq!(count(&commands, "abortTransaction"), 2 + 1);
     }
 
     // An aborted commit starts again. Any other failure of it is reported.
@@ -555,10 +561,9 @@ async fn a_refusal_fails_the_agent_its_worktree_and_ends_the_lease() {
     ];
     assert_eq!(steps(&commands), expected(&written));
 
-    let read = commands.lock().unwrap();
-    let read = read
-        .iter()
-        .find(|command| command.get("comment") == Some(&Bson::from("agent.startup_lineage")));
+    let named =
+        |command: &&Document| command.get("comment") == Some(&Bson::from("agent.startup_lineage"));
+    let read = commands.lock().unwrap().iter().find(named).cloned();
     let filter = read.unwrap().get_document("filter").unwrap().clone();
     let absent = doc! {"$exists": false};
     for field in ["startup_open_payload", "startup_open_provenance", PURGE] {

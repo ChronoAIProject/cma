@@ -14,7 +14,7 @@ fn every_store_error_has_its_control_error() {
         let text = error.to_string();
         let expected = match name {
             "NotFound" => AgentControlStoreError::NotFound,
-            "Corrupt" => AgentControlStoreError::Corrupt("private detail".into()),
+            "Corrupt" => AgentControlStoreError::Corrupt("detail".into()),
             _ => AgentControlStoreError::Unavailable(text),
         };
         assert_eq!(store_error(error), expected, "{name}");

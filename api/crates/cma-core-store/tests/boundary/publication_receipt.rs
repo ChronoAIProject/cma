@@ -315,9 +315,8 @@ async fn every_published_entry_is_found_in_the_log() {
     let mut silent = case();
     silent.log = Err(TransactionLogError::Driver(Error::custom("lost")));
     let seen = silent.confirm().await;
-    assert!(
-        matches!(seen.answer, Err(SandboxStoreError::Unavailable(text)) if text.contains("lost"))
-    );
+    let lost = |error: &SandboxStoreError| matches!(error, SandboxStoreError::Unavailable(text) if text.contains("lost"));
+    assert!(seen.answer.as_ref().is_err_and(lost), "{:?}", seen.answer);
     assert_eq!((seen.scans, seen.quarantined), (scan_of(0), false));
     let same = <u8 as PartialEq>::eq;
     use PublishedStep::{Changed, Earlier, Published};

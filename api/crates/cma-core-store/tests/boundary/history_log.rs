@@ -78,7 +78,11 @@ impl HistoryLog {
             Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_))) => {
                 self.peer.log(vec![damaged_row()]);
             }
-            Err(TransactionLogError::Driver(error)) => self.peer.refuse_log(&error.to_string()),
+            Err(TransactionLogError::Driver(error)) => {
+                let text = error.get_custom::<&str>().copied();
+                let text = text.map_or_else(|| error.to_string(), str::to_owned);
+                self.peer.refuse_log(&text);
+            }
             Err(TransactionLogError::Domain(error)) => panic!("no scan ends with {error:?}"),
         }
     }

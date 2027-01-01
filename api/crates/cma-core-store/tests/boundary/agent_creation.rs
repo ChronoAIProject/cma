@@ -27,6 +27,7 @@ use cma_core_store::{
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::{
+    capabilities::{RuntimeCapabilities, RuntimeCapability},
     resource_access::ResourceActor,
     sandbox::{
         agent_io::AdmissionReceipt as CommandReceipt,
@@ -142,6 +143,13 @@ fn steps() -> CreationSteps<HistoryLog> {
     }
 }
 
+/// An active Sandbox whose credential was not delivered yet.
+fn parent() -> Sandbox {
+    let mut parent = sandbox();
+    parent.credential.delivered = false;
+    parent
+}
+
 fn fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
     Ok(doc! {"revision": sandbox.revision as i64})
 }
@@ -164,7 +172,9 @@ struct Outcome {
 }
 
 impl Case {
-    fn new(admission: AgentAdmission) -> Self {
+    fn new(mut admission: AgentAdmission) -> Self {
+        // Only an Agent that can hold a conversation is admitted.
+        admission.capabilities = RuntimeCapabilities::new([RuntimeCapability::Conversation]);
         let mut workspace = workspace();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("f".repeat(40));
@@ -229,7 +239,7 @@ impl Case {
         let policies = fixture(&store, "resource_policies");
         let work = CreationWork {
             gates: gates(),
-            read_sandbox: |_| Ok(sandbox()),
+            read_sandbox: |_| Ok(parent()),
             reuse: ReuseWork {
                 core: &core,
                 log: store.logs(),
@@ -328,7 +338,7 @@ impl Outcome {
         match &self.receipt {
             Ok(AdmissionReceipt::Created(receipt)) => receipt,
             Ok(_) => panic!("a new Agent"),
-            Err(_) => panic!("no refusal"),
+            Err(error) => panic!("no refusal: {error:?}"),
         }
     }
 

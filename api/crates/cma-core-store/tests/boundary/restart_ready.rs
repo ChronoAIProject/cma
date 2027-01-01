@@ -120,6 +120,7 @@ pub(super) fn fixture() -> Fixture {
     let claim = startup_open_codec::claim();
     let (mut sandbox, workspace, mut worktree) = (claim.sandbox, claim.workspace, claim.worktree);
     sandbox.status = SandboxStatus::Active;
+    sandbox.credential.delivered = true;
     worktree.status = WorktreeStatus::Ready;
     let binding = sandbox.runtime.as_ref().unwrap();
     let home = sandbox.lifecycle.home.as_ref().unwrap();
@@ -924,7 +925,7 @@ const ENDED: [&str; 4] = [
 async fn a_finished_restart_needs_every_observed_parent() {
     let finished = finished();
     let (ended, sent) = finished.end(&finished.next, None).await;
-    assert!(ended.is_ok());
+    assert!(ended.is_ok(), "{:?}", ended.err());
     assert_eq!(steps(&sent), ENDED);
     for command in &sent[..3] {
         let marker = update(command).1.get_document("$set").unwrap();
