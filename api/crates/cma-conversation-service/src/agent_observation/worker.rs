@@ -2,8 +2,8 @@ use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh};
 use crate::observation_release_rules::{
-    observation_release_subscriber, observation_snapshot_incarnation, ObservationSnapshotFailure,
-    SubscriberRelease,
+    observation_release_failure, observation_release_subscriber, observation_release_wait,
+    observation_snapshot_incarnation, ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
 };
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
@@ -48,8 +48,8 @@ async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Rec
             return;
         };
         // Dispatch a lone subscriber or a full batch immediately.
-        let multiple_readers = service.registry.lock().unwrap().subscribers > 1;
-        if multiple_readers && cohort.len() < MAX_OBSERVATION_COHORT {
+        let subscribers = service.registry.lock().unwrap().subscribers;
+        if observation_release_wait(subscribers, cohort.len(), MAX_OBSERVATION_COHORT) {
             let deadline = Instant::now() + RELEASE_BATCH_WINDOW;
             while cohort.len() < MAX_OBSERVATION_COHORT {
                 match tokio::time::timeout_at(deadline, receive.recv()).await {
@@ -150,7 +150,7 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                 .reads
                 .validate_observation_snapshot(&request.authorization, snapshot)
                 .await?;
-            if !service.store.ready() || !admitted() {
+            if !observation_reads_ready(service.store.ready(), admitted) {
                 return Err(unavailable());
             }
             Ok(snapshot.clone())
@@ -172,8 +172,19 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
             {
                 // A release recheck must not turn a prior denial into loss of
                 // shared custody merely because this subscriber has ended.
-                if subscriber.terminal {
-                    if let Some(Err(first)) = subscriber.notice.borrow().as_ref() {
+                {
+                    let terminal = subscriber.terminal;
+                    let inspect = matches!(
+                        observation_release_failure::<AgentReadError>(terminal, None),
+                        ReleaseFailure::InspectRetained
+                    );
+                    let notice = inspect.then(|| subscriber.notice.borrow());
+                    let observed = notice
+                        .as_ref()
+                        .map(|notice| notice.as_ref().and_then(|result| result.as_ref().err()));
+                    if let ReleaseFailure::ReplyRetained(first) =
+                        observation_release_failure(terminal, observed)
+                    {
                         let _ = request.reply.send(Err(first.clone()));
                         continue;
                     }

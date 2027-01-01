@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -37,3 +37,3 @@
+         ReleaseFailure::InspectRetained => terminal && observed is None,
+-        ReleaseFailure::ReplyRetained(error) => terminal && observed == Some(Some(error)),
++        ReleaseFailure::ReplyRetained(error) => observed == Some(Some(error)),
+         ReleaseFailure::PublishCurrent => !terminal || observed == Some(None),

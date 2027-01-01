@@ -55,3 +55,33 @@ pub fn observation_snapshot_incarnation<'a, Agent>(
     }
     Ok(agent)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReleaseFailure<'a, Error> {
+    InspectRetained,
+    ReplyRetained(&'a Error),
+    PublishCurrent,
+}
+
+// Rule — Preserve the exact retained error of an already terminal subscriber.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_release_failure_rule(terminal, observed, result),
+))]
+pub fn observation_release_failure<'a, Error>(
+    terminal: bool,
+    observed: Option<Option<&'a Error>>,
+) -> ReleaseFailure<'a, Error> {
+    match (terminal, observed) {
+        (true, None) => ReleaseFailure::InspectRetained,
+        (true, Some(Some(error))) => ReleaseFailure::ReplyRetained(error),
+        _ => ReleaseFailure::PublishCurrent,
+    }
+}
+
+// Rule — Only several subscribers and a partial batch justify waiting for another release request.
+#[cfg_attr(verus_keep_ghost, verus_spec(wait =>
+    ensures observation_release_wait_rule(subscribers, queued, limit, wait),
+))]
+pub fn observation_release_wait(subscribers: usize, queued: usize, limit: usize) -> bool {
+    subscribers > 1 && queued < limit
+}

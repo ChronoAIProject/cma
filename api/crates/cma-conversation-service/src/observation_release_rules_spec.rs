@@ -28,4 +28,22 @@ pub open spec fn observation_snapshot_incarnation_rule<Agent>(
     }
 }
 
+pub open spec fn observation_release_failure_rule<Error>(
+    terminal: bool,
+    observed: Option<Option<&Error>>,
+    result: ReleaseFailure<'_, Error>,
+) -> bool {
+    match result {
+        ReleaseFailure::InspectRetained => terminal && observed is None,
+        ReleaseFailure::ReplyRetained(error) => terminal && observed == Some(Some(error)),
+        ReleaseFailure::PublishCurrent => !terminal || observed == Some(None),
+    }
+}
+
+pub open spec fn observation_release_wait_rule(
+    subscribers: usize, queued: usize, limit: usize, wait: bool,
+) -> bool {
+    wait <==> subscribers >= 2 && queued < limit
+}
+
 }

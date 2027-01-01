@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules.rs
++++ b/src/observation_release_rules.rs
+@@ -75,3 +75,3 @@
+         (true, None) => ReleaseFailure::InspectRetained,
+-        (true, Some(Some(error))) => ReleaseFailure::ReplyRetained(error),
++        (false, Some(Some(error))) => ReleaseFailure::ReplyRetained(error),
+         _ => ReleaseFailure::PublishCurrent,

@@ -21,4 +21,23 @@ pub fn observation_header_uses_only_the_exact_snapshot_incarnation() {
     assert((allowed matches Ok(payload) && *payload == (8u64, 13u64)) && (wrong matches Err(ObservationSnapshotFailure::Incarnation)) && (missing matches Err(ObservationSnapshotFailure::Missing))); // checks observation_snapshot_incarnation_rule with observation_release_rules_client::observation_header_uses_only_the_exact_snapshot_incarnation in observation_release_rules::observation_header_uses_only_the_exact_snapshot_incarnation
 }
 
+pub fn observation_release_replies_with_the_original_terminal_error() {
+    let first = 23u64;
+    let current = 44u64;
+    let inspect = observation_release_failure::<u64>(true, None);
+    let retained = observation_release_failure(true, Some(Some(&first)));
+    let missing = observation_release_failure::<u64>(true, Some(None));
+    let live = observation_release_failure(false, Some(Some(&current)));
+    assert(inspect is InspectRetained && (retained matches ReleaseFailure::ReplyRetained(error) && *error == 23));
+    assert(live is PublishCurrent && missing is PublishCurrent); // checks observation_release_failure_rule with observation_release_rules_client::observation_release_replies_with_the_original_terminal_error in observation_release_rules::observation_release_replies_with_the_original_terminal_error
+}
+
+pub fn observation_release_waits_only_for_a_partial_batch_with_multiple_readers() {
+    let no_reader = observation_release_wait(0, 1, 100);
+    let one_reader = observation_release_wait(1, 1, 100);
+    let wait = observation_release_wait(2, 99, 100);
+    let full = observation_release_wait(2, 100, 100);
+    assert(!no_reader && !one_reader && wait && !full); // checks observation_release_wait_rule with observation_release_rules_client::observation_release_waits_only_for_a_partial_batch_with_multiple_readers in observation_release_rules::observation_release_waits_only_for_a_partial_batch_with_multiple_readers
+}
+
 }

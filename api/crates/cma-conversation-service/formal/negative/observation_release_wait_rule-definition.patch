@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    wait <==> subscribers >= 2 && queued < limit
++    wait ==> subscribers >= 2 && queued < limit
+ }
