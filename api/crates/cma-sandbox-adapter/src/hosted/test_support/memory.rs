@@ -154,7 +154,7 @@ impl HostedBackend for InMemoryHostedBackend {
             return Ok(None);
         };
         let retained = provider_request_identity(&runtime.request)?;
-        use cma_sandbox_adapter::hosted_provider_identity_policy::{provider_identities_match, ProviderIdentityRef};
+        use $crate::hosted_provider_identity_policy::{provider_identities_match, ProviderIdentityRef};
         let observed = ProviderIdentityRef {
             sandbox_id: &retained.sandbox_id,
             generation: retained.generation,
@@ -436,7 +436,7 @@ impl HostedBackend for InMemoryHostedBackend {
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> crate::Result<ConversationChannel> {
-        use cma_sandbox_adapter::memory_authority_policy::{memory_attachment_live, memory_attachment_scope_matches, memory_attachment_stale_fence, memory_attachment_worktree, MemoryAttachmentScope};
+        use $crate::memory_authority_policy::{memory_attachment_live, memory_attachment_scope_matches, memory_attachment_stale_fence, memory_attachment_worktree, MemoryAttachmentScope};
         state::check_authority(Some(slot)).await?;
         let mut runtimes = self.runtimes.lock().await;
         let runtime = runtimes

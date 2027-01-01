@@ -18,7 +18,7 @@ pub(super) fn open(
     request: &OpenAgentCompletePayload,
     fence: u64,
 ) -> crate::Result<OpenAgentCompleteReceipt> {
-    if !cma_sandbox_adapter::memory_preparation::prepared_agent_without_credential(
+    if !$crate::memory_preparation::prepared_agent_without_credential(
         runtime.installation_ready,
         runtime.prepared_install.is_some(),
     ) {
@@ -209,7 +209,7 @@ pub(super) fn purge_request(
     request: &PurgeAgentSlotPayload,
     workspace_id: &str,
 ) -> crate::Result<PurgeAgentSlotReceipt> {
-    use cma_sandbox_adapter::memory_authority_policy::{memory_purge_admission, MemoryPurgeAdmission, MemoryPurgeBinding};
+    use $crate::memory_authority_policy::{memory_purge_admission, MemoryPurgeAdmission, MemoryPurgeBinding};
     use MemoryPurgeAdmission::*;
     use MemoryPurgeBinding::*;
     let target = request.worktree.as_ref().map(|worktree| (worktree.workspace.as_str(), worktree.name.as_str()));

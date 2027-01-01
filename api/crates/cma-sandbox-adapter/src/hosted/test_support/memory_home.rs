@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 use super::{provider_request_identity, InMemoryHostedBackend, MemoryRuntime, MutationLedger};
-use cma_sandbox_adapter::memory_authority_policy::{memory_home_authority_allows, memory_home_identity};
+use $crate::memory_authority_policy::{memory_home_authority_allows, memory_home_identity};
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeHandle};
 

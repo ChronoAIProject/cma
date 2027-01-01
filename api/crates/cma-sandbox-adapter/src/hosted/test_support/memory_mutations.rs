@@ -186,7 +186,7 @@ pub(super) fn expected_resources(
         .ok_or_else(|| AdapterError::Rejected("agent workspace is absent".into()))?;
     let base_commit = if plan.base == "HEAD" || plan.base.is_empty() {
         workspace.resolved_commit.clone()
-    } else if crate::hosted::reply::valid_git_commit(&plan.base) {
+    } else if crate::hosted::live::reply::valid_git_commit(&plan.base) {
         plan.base.clone()
     } else {
         return Err(AdapterError::Rejected(

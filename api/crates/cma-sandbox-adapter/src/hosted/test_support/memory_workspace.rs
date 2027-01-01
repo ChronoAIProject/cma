@@ -77,7 +77,7 @@ pub(super) fn initialize(
     request: &InitializeWorkspacePayload,
     refuse_source: impl FnOnce() -> crate::Result<()>,
 ) -> crate::Result<InitializeWorkspaceReceipt> {
-    if !cma_sandbox_adapter::memory_preparation::prepared_workspace_without_credential(
+    if !$crate::memory_preparation::prepared_workspace_without_credential(
         &request.workspace.name,
         &request.workspace.source,
         request.workspace.repository_connection_id.is_some(),
@@ -105,7 +105,7 @@ pub(super) fn remove(
     runtime: &mut MemoryRuntime,
     request: &RemoveWorkspacePayload,
 ) -> crate::Result<RemoveWorkspaceReceipt> {
-    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_binding_matches, workspace_removal_lineage_matches, workspace_removal_purged_matches, workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
+    use $crate::memory_authority_policy::{workspace_removal_binding_matches, workspace_removal_lineage_matches, workspace_removal_purged_matches, workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
     let decide = |observation| workspace_removal_route(&request.workspace_id, &request.name, observation);
     let mut route = decide(Unobserved);
     if route == ReadName {

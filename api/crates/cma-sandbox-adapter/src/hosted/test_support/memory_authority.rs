@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{de::DeserializeOwned, Serialize};
 
 use super::{mutations::MutationPayload, state, InMemoryHostedBackend, MemoryRuntime};
-use cma_sandbox_adapter::memory_authority_policy::{
+use $crate::memory_authority_policy::{
     memory_action_binds_receiver, memory_cached_replay_key_matches, memory_mutation_fence_valid,
     memory_mutation_followup, memory_mutation_preflight_refusal,
     memory_mutation_receipt_limit_exceeded, memory_replayed_agent_fence,

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
-use cma_sandbox_adapter::memory_authority_policy::{memory_safe_name, memory_safe_identity, memory_owner_slot, memory_status_identity};
+use $crate::memory_authority_policy::{memory_safe_name, memory_safe_identity, memory_owner_slot, memory_status_identity};
 use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{

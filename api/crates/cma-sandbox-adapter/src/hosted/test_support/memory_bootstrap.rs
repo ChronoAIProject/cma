@@ -16,7 +16,7 @@ use crate::AdapterError;
 
 // formal: core — Check the actual command deadlines and output capacity together. | hosted::memory_authority_policy::memory_command_bounds_valid
 pub(super) fn validate_commands(plan: &CommandPlan) -> crate::Result<()> {
-    if !cma_sandbox_adapter::memory_authority_policy::memory_command_bounds_valid(
+    if !$crate::memory_authority_policy::memory_command_bounds_valid(
         plan.timeout_seconds, plan.total_timeout_seconds, plan.output_limit_bytes,
     ) {
         return Err(AdapterError::Rejected("invalid runtime command bounds".into()));
@@ -26,7 +26,7 @@ pub(super) fn validate_commands(plan: &CommandPlan) -> crate::Result<()> {
 
 // formal: core — Validate the actual bytes and generation before checking the unsupported bound route. | hosted::memory_authority_policy::memory_credential_plan_admission
 fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
-    use cma_sandbox_adapter::memory_authority_policy::{memory_credential_plan_admission, MemoryCredentialPlanAdmission::*};
+    use $crate::memory_authority_policy::{memory_credential_plan_admission, MemoryCredentialPlanAdmission::*};
     match memory_credential_plan_admission(plan.value.expose().as_bytes(), plan.custody_generation, plan.github_route.is_some()) {
         Invalid => Err(AdapterError::Rejected("invalid runtime credential".into())),
         UnsupportedRoute => Err(AdapterError::Unsupported("bound GitHub credential route".into())),
@@ -38,7 +38,7 @@ pub(super) fn validate_replacement(
     runtime: &MemoryRuntime,
     candidate: &CredentialPlan,
 ) -> crate::Result<()> {
-    use cma_sandbox_adapter::memory_authority_policy::{memory_credential_replacement, MemoryCredentialReplacement::*};
+    use $crate::memory_authority_policy::{memory_credential_replacement, MemoryCredentialReplacement::*};
     validate_credential(candidate)?;
     // A simulated supervisor replacement keeps the filesystem but loses its credential.
     let installed = runtime.credential.as_ref().filter(|_| runtime.credential_delivered);
