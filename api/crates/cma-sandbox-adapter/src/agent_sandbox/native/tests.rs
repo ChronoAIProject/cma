@@ -198,8 +198,8 @@ fn local_client() -> AgentSandboxClient {
     AgentSandboxClient::new(kube::Client::try_from(target).unwrap(), config(), "fixture").unwrap()
 }
 
-#[test]
-fn native_client_construction_preserves_capacity_refusal_and_scope() {
+#[tokio::test]
+async fn native_client_construction_preserves_capacity_refusal_and_scope() {
     let client = local_client();
     assert!(client.shares_runtime_authority(&client.clone()));
     let mut other = client.clone();
@@ -290,8 +290,8 @@ async fn native_prefetch_rechecks_uid_and_refuses_foreign_ownership() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
-#[test]
-fn native_binding_checks_readiness_before_the_pod() {
+#[tokio::test]
+async fn native_binding_checks_readiness_before_the_pod() {
     let client = local_client();
     let mut member = owned_member();
     assert!(matches!(
