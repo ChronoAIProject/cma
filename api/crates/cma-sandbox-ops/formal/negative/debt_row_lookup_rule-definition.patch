@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn debt_row_lookup_rule(listed: Option<bool>, read: bool) -> bool {
+-    !read <==> listed == Some(false)
++    !read ==> listed == Some(false)
+ }

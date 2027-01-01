@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn payable_debt_stands_rule(existing: Option<OutboxStatus>, stands: bool) -> bool {
+-    !stands <==> existing is Some && existing.unwrap() is GuardPending
++    !stands ==> existing is Some && existing.unwrap() is GuardPending
+ }

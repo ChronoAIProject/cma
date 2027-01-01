@@ -1,0 +1,5 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -233,1 +233,1 @@
+-    } else if debts > 1 && listed {
++    } else if debts > 1 || listed {

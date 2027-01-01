@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -105,2 +105,2 @@
+-    together <==> batch is Together && debts == conflicts.len()
++    debts <= conflicts.len() ==> (together <==> batch is Together && debts == conflicts.len()
+-        && (forall|i: int| 0 <= i < conflicts.len() ==> !conflicts[i])
++        && (forall|i: int| 0 <= i < conflicts.len() ==> !conflicts[i]))
