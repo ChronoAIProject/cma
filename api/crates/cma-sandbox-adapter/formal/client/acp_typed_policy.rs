@@ -38,7 +38,7 @@ pub fn growth(length: usize, factor: usize) {
     let small = typed_growth_slots(1,2);
     let more = typed_growth_slots(5,3);
     let overflow = typed_growth_slots(usize::MAX,3);
-    assert((if length == 0 { actual == Some(0usize) } else { match actual { Some(slots) => slots as int == if length as int * factor as int < 4 { 4 } else { length as int * factor as int }, None => length as int * factor as int > usize::MAX as int } }) && empty == Some(0) && small == Some(4) && more == Some(15) && overflow is None); // checks typed_growth_slots_rule with acp_typed_policy::growth in acp_typed_policy::typed_layout_decisions_match_original_bounds
+    assert((if length == 0 { actual == Some(0usize) } else { match actual { Some(slots) => slots as int == if (length as int * factor as int) < 4 { 4 } else { length as int * factor as int }, None => length as int * factor as int > usize::MAX as int } }) && empty == Some(0) && small == Some(4) && more == Some(15) && overflow is None); // checks typed_growth_slots_rule with acp_typed_policy::growth in acp_typed_policy::typed_layout_decisions_match_original_bounds
 }
 
 pub fn peak(a: usize, b: usize) {

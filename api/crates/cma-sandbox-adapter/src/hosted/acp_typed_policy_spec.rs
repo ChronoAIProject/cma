@@ -27,7 +27,7 @@ pub open spec fn typed_growth_slots_rule(length: usize, factor: usize, result: O
         result == Some(0usize)
     } else {
         match result {
-            Some(slots) => slots as int == if length as int * factor as int < 4 { 4 } else { length as int * factor as int },
+            Some(slots) => slots as int == if (length as int * factor as int) < 4 { 4 } else { length as int * factor as int },
             None => length as int * factor as int > usize::MAX as int,
         }
     }
