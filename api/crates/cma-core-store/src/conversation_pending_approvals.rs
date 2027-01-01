@@ -10,8 +10,7 @@ use mongodb::{bson::Timestamp, Client, ClientSession};
 
 use crate::{
     agent_log_reads::{
-        integrity::{LogReadIntegrity as _, PreparedIntegrity},
-        read_bounded, snapshot_session as log_snapshot, transaction_error,
+        integrity::read_head, read_bounded, snapshot_session as log_snapshot, transaction_error,
     },
     agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
     agent_log_storage::scan_telemetry::ScanCaller,
@@ -37,7 +36,7 @@ pub async fn waiting_approvals<A: Sync, P: ReadPort>(
     bounded_reads: bool,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let mut session = log_snapshot(logs).await?;
-    pending_approvals(logs, agent_id, bounded_reads, &mut session).await
+    pending_approvals(logs, agent_id, bounded_reads, &mut session, true).await
 }
 
 /// Read the approvals that still wait for an answer. Every read stays in the snapshot of the caller.
@@ -47,9 +46,9 @@ pub async fn pending_approvals<A: Sync, P: ReadPort>(
     agent_id: &AgentId,
     bounded_reads: bool,
     session: &mut ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    let head = PreparedIntegrity
-        .read_head(&logs, agent_id, session)
+    let (head, _) = read_head(logs, agent_id, session, None, standalone_snapshot)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     let head = &head;
@@ -71,6 +70,7 @@ pub async fn pending_approvals<A: Sync, P: ReadPort>(
                 head,
                 &mut *session,
                 suffix.bytes,
+                standalone_snapshot,
             )
             .await?;
             let pending = entries
@@ -84,7 +84,7 @@ pub async fn pending_approvals<A: Sync, P: ReadPort>(
                 ScanCaller::PublicWindowPrefix,
                 (agent_id, through),
                 session,
-                (true, false),
+                (standalone_snapshot, false),
                 |entry| {
                     head.validate_lineage(&entry)?;
                     pending.observe(&entry);

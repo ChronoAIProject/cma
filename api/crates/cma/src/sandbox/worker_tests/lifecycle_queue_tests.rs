@@ -32,6 +32,58 @@ mod pause_worker_stack_tests;
 mod agent_fixture;
 pub(super) use agent_fixture::ready_agent;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_pause_worker_checks_the_original_payer_and_generation() {
+    use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
+
+    use crate::store::credit_stop::CreditPauseProgress;
+
+    let fixture = FencedNativeFixture::new().await;
+    let image = native_fixture_image();
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image)
+        .await;
+    let worker = fixture.worker(&image);
+    let target = CreditStopTarget {
+        sandbox: active.id.clone(),
+        sandbox_created_at: active.created_at.clone(),
+        runtime_generation: active
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation)
+            .unwrap(),
+        action: CreditStopAction::Pause,
+    };
+    let mut stale = target.clone();
+    stale.runtime_generation += 1;
+
+    assert_eq!(
+        worker
+            .drain_and_admit_credit_pause(&fixture.store, &active.owner, &stale)
+            .await
+            .unwrap(),
+        CreditPauseProgress::TargetChanged
+    );
+    assert_eq!(
+        worker
+            .drain_and_admit_credit_pause(&fixture.store, &SubjectId::new("other-owner"), &target)
+            .await
+            .unwrap(),
+        CreditPauseProgress::TargetChanged
+    );
+    assert_eq!(
+        worker
+            .drain_and_admit_credit_pause(&fixture.store, &active.owner, &target)
+            .await
+            .unwrap(),
+        CreditPauseProgress::StandingUnconfirmed
+    );
+    assert_eq!(fixture.stored(&active.id).await, active);
+    fixture.database().drop().await.unwrap();
+}
+
 struct QueuedRevive {
     fixture: FencedNativeFixture,
     reviving: Sandbox,

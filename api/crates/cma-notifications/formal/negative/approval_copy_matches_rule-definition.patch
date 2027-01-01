@@ -1,0 +1,8 @@
+--- a/src/triggers/resource_copy_spec.rs
++++ b/src/triggers/resource_copy_spec.rs
+@@ -16,4 +16,4 @@
+ pub open spec fn approval_copy_matches_rule(cause: Option<&str>, pending: Seq<Option<&str>>, matched: bool) -> bool {
+-    matched <==> (cause matches Some(id) && exists |i: int| 0 <= i < pending.len()
++    matched ==> (cause matches Some(id) && exists |i: int| 0 <= i < pending.len()
+         && approval_copy_same_request(id, #[trigger] pending[i]))
+ }

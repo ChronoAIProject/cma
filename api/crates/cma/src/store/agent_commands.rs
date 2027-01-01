@@ -50,6 +50,7 @@ async fn read_control_resources(
     agent: &layer2_core::AgentId,
     target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
     session: &mut mongodb::ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<
     (
         mongodb::bson::Document,
@@ -72,6 +73,7 @@ async fn read_control_resources(
         agent,
         target,
         session,
+        standalone_snapshot,
         |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
         |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
     )
