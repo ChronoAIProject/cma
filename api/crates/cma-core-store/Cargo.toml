@@ -6631,6 +6631,7 @@ items = [
     "agent_admission::reuse::rules::binding_version",
     "agent_admission::reuse::rules::message_step",
     "agent_admission::reuse::rules::must_be_unused",
+    "agent_admission::reuse::rules::turns_used_away",
     "agent_admission::reuse::rules::needs_binding",
     "agent_admission::reuse::rules::reuse_mode",
 ]

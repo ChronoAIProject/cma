@@ -13,6 +13,10 @@ pub open spec fn reuse_unused_rule(mode: ReuseMode, unused: bool) -> bool {
     unused <==> mode is Prepared
 }
 
+pub open spec fn reuse_used_rule(mode: ReuseMode, used: bool, turned_away: bool) -> bool {
+    turned_away <==> mode is Prepared && used
+}
+
 pub open spec fn reuse_message_rule(status: AgentStatus, attaches: bool, step: MessageStep) -> bool {
     &&& step.settles <==> status is Ready
     &&& step.keeps <==> attaches

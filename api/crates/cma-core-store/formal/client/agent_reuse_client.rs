@@ -20,6 +20,14 @@ fn only_a_prepared_agent_must_be_unused() {
     assert(prepared && !requested && !filled); // checks reuse_unused_rule with agent_reuse_client::only_a_prepared_agent_must_be_unused in agent_reuse::a_prepared_agent_is_taken_only_unused
 }
 
+fn a_used_agent_is_turned_away_only_when_prepared() {
+    let used = turns_used_away(ReuseMode::Prepared, true);
+    let unused = turns_used_away(ReuseMode::Prepared, false);
+    let requested = turns_used_away(ReuseMode::Requested, true);
+    let filled = turns_used_away(ReuseMode::Filled, true);
+    assert(used && !unused && !requested && !filled); // checks reuse_used_rule with agent_reuse_client::a_used_agent_is_turned_away_only_when_prepared in agent_reuse::a_prepared_agent_is_taken_only_unused
+}
+
 fn a_message_stays_only_on_its_path() {
     let bound = message_step(AgentStatus::Ready, true);
     let free = message_step(AgentStatus::Starting, false);

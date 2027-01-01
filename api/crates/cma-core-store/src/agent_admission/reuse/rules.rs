@@ -45,6 +45,12 @@ pub fn must_be_unused(mode: ReuseMode) -> bool {
     matches!(mode, ReuseMode::Prepared)
 }
 
+// Rule — A prepared Agent that somebody has used is turned away. The other two ways take it with its history.
+#[cfg_attr(verus_keep_ghost, verus_spec(turned_away => ensures reuse_used_rule(mode, used, turned_away)))]
+pub fn turns_used_away(mode: ReuseMode, used: bool) -> bool {
+    must_be_unused(mode) && used
+}
+
 /// What happens to the new first message of a reused Agent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
