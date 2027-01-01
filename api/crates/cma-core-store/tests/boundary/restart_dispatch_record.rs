@@ -370,6 +370,45 @@ async fn every_receipt_of_another_effect_stays_in_its_order() {
 }
 
 #[tokio::test]
+async fn only_an_open_and_a_close_leave_the_receipts() {
+    // A new effect does not compile here until it has its own answer.
+    let leaves = |effect| match effect {
+        AgentEffect::AddWorktree => false,
+        AgentEffect::MaterializeHome => false,
+        AgentEffect::OpenConversation => true,
+        AgentEffect::CloseProcess => true,
+        AgentEffect::RemoveHome => false,
+        AgentEffect::RemoveWorktree => false,
+    };
+    let effects = [
+        AgentEffect::AddWorktree,
+        AgentEffect::MaterializeHome,
+        AgentEffect::OpenConversation,
+        AgentEffect::CloseProcess,
+        AgentEffect::RemoveHome,
+        AgentEffect::RemoveWorktree,
+    ];
+    for effect in effects {
+        assert_eq!(
+            receipt(effect).is_process_effect(),
+            leaves(effect),
+            "{effect:?}"
+        );
+    }
+    let alone = effects.map(|effect| vec![effect]);
+    for stored in alone.into_iter().chain([effects.to_vec()]) {
+        let mut case = case();
+        case.base.agent.work.receipts = stored.iter().copied().map(receipt).collect();
+        let case = case.claimed();
+        let (ended, _) = run(&case, None, done()).await;
+        let mut next = case.next();
+        let kept = stored.iter().copied().filter(|&effect| !leaves(effect));
+        next.work.receipts = kept.map(receipt).collect();
+        assert_eq!(recorded(ended), next, "{stored:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_recorded_open_is_used_again_without_a_write() {
     let new = case();
     let case = new.recorded(&new.request.open);
