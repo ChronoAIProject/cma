@@ -81,17 +81,23 @@ pub fn check_prepared_attempt(attempts: u32, cooling: bool) {
 }
 
 pub fn every_required_receipt_field_and_the_optional_uid_are_checked() {
-    let valid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "");
-    let late = prepared_receipt_fields(&["op", "r", "s", "w", "", "i"], "");
-    let early = prepared_receipt_fields(&["", "r", "s", "w", "p", "i"], "");
-    let bad_uid = prepared_receipt_fields(&["op", "r", "s", "w", "p", "i"], "bad\n");
+    let valid_fields = ["a", "a", "a", "a", "a", "a"];
+    let late_fields = ["a", "a", "a", "a", "", "a"];
+    let early_fields = ["", "a", "a", "a", "a", "a"];
+    let valid = prepared_receipt_fields(&valid_fields, "");
+    let late = prepared_receipt_fields(&late_fields, "");
+    let early = prepared_receipt_fields(&early_fields, "");
+    let bad_uid = prepared_receipt_fields(&valid_fields, "\u{85}");
     proof {
-        reveal_strlit("op"); reveal_strlit("r"); reveal_strlit("s"); reveal_strlit("w");
-        reveal_strlit("p"); reveal_strlit("i"); reveal_strlit(""); reveal_strlit("bad\n");
-        vstd::string::is_ascii_spec_bytes("op"); vstd::string::is_ascii_spec_bytes("r");
-        vstd::string::is_ascii_spec_bytes("s"); vstd::string::is_ascii_spec_bytes("w");
-        vstd::string::is_ascii_spec_bytes("p"); vstd::string::is_ascii_spec_bytes("i");
-        vstd::string::is_ascii_spec_bytes(""); vstd::string::is_ascii_spec_bytes("bad\n");
+        reveal_strlit("a");
+        reveal_strlit("");
+        reveal_strlit("\u{85}");
+        assert(vstd::utf8::encode_utf8(""@).len() == 0) by (compute);
+        assert(vstd::utf8::encode_utf8("a"@).len() == 1) by (compute);
+        assert forall |i: int| 0 <= i < 6 implies (#[trigger] valid_fields@[i]) == "a" by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+        };
+        assert(late_fields@[4] == "" && early_fields@[0] == "");
     }
     assert(valid && !late && !early && !bad_uid); // checks prepared_receipt_fields_rule with prepared_wake_policy_client::every_required_receipt_field_and_the_optional_uid_are_checked in prepared_wake_policy::every_required_receipt_field_and_the_optional_uid_are_checked
 }
