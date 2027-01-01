@@ -664,11 +664,24 @@ fn validate_contribution_shape(c: &Contribution, start: u64, end: u64) -> Result
         decreases c.facts.len() as int - i
     ))]
     while i < c.facts.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            contribution_fact_step(c.facts@, i as int);
+        }
         require(
             utf8_before(&c.facts[i - 1], &c.facts[i]),
             "invalid_contribution",
         )?;
         i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if c.facts@.len() == 0 {
+            assert(contribution_fact_prefix(c.facts@, 0));
+        } else {
+            assert(i as int == c.facts@.len() as int);
+        }
+        assert(contribution_fact_prefix(c.facts@, c.facts@.len() as int));
     }
     require(
         valid_revisions(&c.binding_revisions),
