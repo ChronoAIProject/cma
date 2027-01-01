@@ -4,6 +4,9 @@ use std::{future::Future, sync::Arc};
 use cma_sandbox_contract::create_allocation as contract;
 
 use crate::agent_sandbox::native::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
+use crate::{
+    create_allocation_rules::create_finality_identity_matches, provider::rollback_authority_fields,
+};
 use cma_sandbox_contract::error::{AdapterError, Result};
 
 pub use contract::{
@@ -32,6 +35,7 @@ pub struct CreateAllocationFinality {
 impl CreateAllocationFinality {
     /// A deterministic fixture provider's observation that nothing of this
     /// exact allocation survives: no controller, Claim or Pod remains.
+    // formal: no decision — Construct the fixture-only original absent finality with the supplied rollback.
     pub fn fixture_absent(rollback: CreateAllocationRollback) -> Self {
         Self {
             rollback,
@@ -50,6 +54,7 @@ impl CreateAllocationFinality {
 impl CreateAllocationFinality {
     /// A deterministic fixture provider's proof that the checkpointed Claim,
     /// its members and every owned Pod are gone for this exact rollback.
+    // formal: no decision — Project the supplied cleanup Claim and retain the exact cleanup and rollback.
     pub fn fixture_claim_absent(
         rollback: CreateAllocationRollback,
         cleanup: NativePoolCleanup,
@@ -72,31 +77,42 @@ impl CreateAllocationFinality {
 }
 
 impl CreateAllocationFinality {
+    // formal: core — Match every original rollback field, including optional runtime and complete typed Claim authority. | create_allocation_rules::create_finality_identity_matches
     pub fn matches(&self, rollback: &CreateAllocationRollback) -> bool {
-        self.rollback == *rollback
+        create_finality_identity_matches(
+            &rollback_authority_fields(&self.rollback),
+            &rollback_authority_fields(rollback),
+        )
     }
 
+    // formal: no decision — Borrow the original controller observation.
     pub fn controller(&self) -> Option<&AllocationObject> {
         self.controller.as_ref()
     }
 
+    // formal: no decision — Borrow the original Claim observation.
     pub fn claim(&self) -> Option<&AllocationObject> {
         self.claim.as_ref()
     }
 
+    // formal: no decision — Borrow the complete optional Claim inventory version.
     pub fn claim_list_version(&self) -> Option<&str> {
         self.claim_list_version.as_deref()
     }
 
+    // formal: no decision — Borrow both original optional inventory versions.
     pub fn claim_compute_inventory(&self) -> Option<(&str, &str)> {
-        let (controllers, pods) = self.claim_compute_inventory.as_ref()?;
-        Some((controllers, pods))
+        self.claim_compute_inventory
+            .as_ref()
+            .map(|(controllers, pods)| (controllers.as_str(), pods.as_str()))
     }
 
+    // formal: no decision — Borrow the exact original Claim cleanup plan.
     pub fn claim_cleanup(&self) -> Option<&NativePoolCleanup> {
         self.claim_cleanup.as_ref()
     }
 
+    // formal: no decision — Borrow the original controller and Pod inventory versions.
     pub fn inventory_versions(&self) -> (&str, &str) {
         (&self.controller_list_version, &self.pod_list_version)
     }
@@ -112,6 +128,7 @@ pub trait AllocationRollbackJournal: AllocationDispatchJournal {
         resource: AllocationResource,
     ) -> Result<Option<RecordedAllocationPost>>;
 
+    // formal: no decision — Return the preserved default false checkpoint acknowledgement.
     async fn checkpoint_claim_cleanup(
         &self,
         _rollback: &CreateAllocationRollback,
@@ -188,6 +205,7 @@ tokio::task_local! {
     pub(crate) static ALLOCATION_DISPATCH: Arc<AllocationDispatch>;
 }
 
+// formal: blocked — Scope the original admitted allocation and its journal only while the supplied effect runs. | Tokio task-local storage and original effect future | Preserve the same allocation, journal, nested-scope restoration and effect result. | create_allocation::tests::dispatch_scope_is_visible_only_while_the_original_effect_runs
 pub async fn with_allocation_dispatch<T>(
     allocation: CreateAllocation,
     journal: Arc<dyn AllocationDispatchJournal>,
@@ -209,3 +227,6 @@ pub async fn with_allocation_dispatch<T>(
 pub fn create_dispatch_active() -> bool {
     ALLOCATION_DISPATCH.try_with(|_| ()).is_ok()
 }
+
+#[cfg(test)]
+mod tests;

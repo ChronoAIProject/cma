@@ -798,3 +798,5 @@ mod snapshot_order;
 mod snapshot_conversation_set;
 
 mod home_port_client;
+
+mod create_allocation_client;

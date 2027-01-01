@@ -1,0 +1,8 @@
+--- a/src/create_allocation_rules.rs
++++ b/src/create_allocation_rules.rs
+@@ -13,4 +13,4 @@
+     requested: &[ExportShapeField<'_>],
+ ) -> bool {
+-    export_shapes_match(captured, requested)
++    export_shapes_match(captured, captured)
+ }

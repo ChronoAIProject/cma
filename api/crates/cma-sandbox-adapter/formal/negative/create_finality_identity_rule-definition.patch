@@ -1,0 +1,9 @@
+--- a/src/create_allocation_rules_spec.rs
++++ b/src/create_allocation_rules_spec.rs
+@@ -8,5 +8,5 @@
+     matched: bool,
+ ) -> bool {
+-    matched <==> (captured.len() == requested.len() && forall|i: int| 0 <= i < captured.len()
++    matched ==> (captured.len() == requested.len() && forall|i: int| 0 <= i < captured.len()
+         ==> export_shape_field_matches(#[trigger] captured[i], requested[i]))
+ }
