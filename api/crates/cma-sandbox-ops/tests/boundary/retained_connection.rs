@@ -1376,3 +1376,16 @@ async fn connection_sweep_retains_order_and_failed_cursor() {
     assert_eq!(sweep.finish(), (2, None));
     assert_eq!(sweep.visited(), (0, 0));
 }
+
+#[test]
+fn connection_visit_dispatch_uses_the_same_original_batch() {
+    use cma_sandbox_ops::agent_worker::connection_batch_rules::{
+        connection_visit_dispatch, ConnectionVisitDispatch,
+    };
+
+    let rows = [(true, "first"), (true, "second"), (false, "gap"), (true, "fourth")];
+    assert_eq!(connection_visit_dispatch(&rows[..0], false), ConnectionVisitDispatch::Empty);
+    assert_eq!(connection_visit_dispatch(&rows, true), ConnectionVisitDispatch::Single);
+    assert_eq!(connection_visit_dispatch(&rows[2..], false), ConnectionVisitDispatch::Single);
+    assert_eq!(connection_visit_dispatch(&rows, false), ConnectionVisitDispatch::Parallel(2));
+}

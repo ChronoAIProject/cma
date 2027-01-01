@@ -14,7 +14,7 @@ use super::{
     visits,
 };
 use crate::agent_worker::{
-    connection_batch_rules::connection_visit_batch,
+    connection_batch_rules::{connection_visit_dispatch, ConnectionVisitDispatch},
     connection_sweep_rules::{
         connection_slice_should_yield, start_connection_slice, StalledAdmissions,
     },
@@ -148,7 +148,7 @@ impl ConnectionSweep {
         self.pages += 1;
     }
 
-    // formal: blocked — Preserve Store order before promotion, visit each admitted batch, and settle the original ordered results before the next clock sample. | coordinator, native iterator, async visits and Tokio elapsed clock | requested_prefix, visit_promoted, connection_visit_batch, connection_visit_progress, connection_slice_should_yield | retained_connection::connection_sweep_retains_order_and_failed_cursor
+    // formal: blocked — Preserve Store order before promotion, visit each admitted batch, and settle the original ordered results before the next clock sample. | coordinator, native iterator, async visits and Tokio elapsed clock | requested_prefix, visit_promoted, connection_visit_dispatch, connection_visit_progress, connection_slice_should_yield | retained_connection::connection_sweep_retains_order_and_failed_cursor
     pub async fn visit_page(
         &mut self,
         port: &impl ConnectionVisitPort,
@@ -175,39 +175,37 @@ impl ConnectionSweep {
             .map(|(promoted, (requested, candidate))| (requested, (promoted, candidate)))
             .collect();
         let mut candidates = ordered.into_iter();
-        while !candidates.as_slice().is_empty() {
-            // Keep maintenance serial, including its cancellation-sensitive migration
-            // budget. Independent commands can publish and wake as soon as they attach.
-            let size = connection_visit_batch(candidates.as_slice(), migration);
-            let mut batch: Vec<_> = candidates
-                .by_ref()
-                .take(size)
-                .map(|(_, visit)| visit)
-                .collect();
-            let promoted = batch[0].0;
-            self.resume_in_order = promoted;
-            self.candidates += batch.len() as u64;
-            if batch.len() == 1 {
-                let (_, candidate) = batch.pop().unwrap();
-                let agent_id = candidate.agent_id.clone();
-                let defer = port.foreign_deadline(&mut owners, &agent_id);
-                let result = Box::pin(port.reconcile(candidate, &mut self.counts, defer)).await;
-                self.settle(&agent_id, promoted, budget.is_some(), result)?;
-            } else {
-                let pending = batch.into_iter().map(|(moved, candidate)| {
+        loop {
+            match connection_visit_dispatch(candidates.as_slice(), migration) {
+                ConnectionVisitDispatch::Empty => break,
+                ConnectionVisitDispatch::Single => {
+                    let (_, (promoted, candidate)) = candidates.next().expect("an admitted visit");
+                    self.resume_in_order = promoted;
+                    self.candidates += 1;
                     let agent_id = candidate.agent_id.clone();
                     let defer = port.foreign_deadline(&mut owners, &agent_id);
-                    async move {
-                        let mut counts = ReconcileCounts::default();
-                        let result = Box::pin(port.reconcile(candidate, &mut counts, defer)).await;
-                        (agent_id, moved, counts, result)
+                    let result = port.reconcile(candidate, &mut self.counts, defer).await;
+                    self.settle(&agent_id, promoted, budget.is_some(), result)?;
+                }
+                ConnectionVisitDispatch::Parallel(size) => {
+                    let batch = candidates.by_ref().take(size).collect::<Vec<_>>();
+                    self.resume_in_order = batch[0].1.0;
+                    self.candidates += batch.len() as u64;
+                    let pending = batch.into_iter().map(|(_, (moved, candidate))| {
+                        let agent_id = candidate.agent_id.clone();
+                        let defer = port.foreign_deadline(&mut owners, &agent_id);
+                        async move {
+                            let mut counts = ReconcileCounts::default();
+                            let result = port.reconcile(candidate, &mut counts, defer).await;
+                            (agent_id, moved, counts, result)
+                        }
+                    });
+                    // A cancelled batch keeps the original cursor and any receivers
+                    // already published. Settle its replies in the selected visit order.
+                    for (id, moved, counts, result) in futures_util::future::join_all(pending).await {
+                        self.counts.merge(counts);
+                        self.settle(&id, moved, budget.is_some(), result)?;
                     }
-                });
-                // Consume results in store order. A cancelled batch leaves its
-                // cursor unchanged and reuses any already-published receivers.
-                for (id, moved, counts, result) in futures_util::future::join_all(pending).await {
-                    self.counts.merge(counts);
-                    self.settle(&id, moved, budget.is_some(), result)?;
                 }
             }
             let remaining = candidates.len();

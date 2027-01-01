@@ -20,3 +20,25 @@ pub fn connection_visit_batch<T>(rows: &[(bool, T)], migration: bool) -> usize {
     }
     requested_prefix(rows, false).min(CONNECTION_SLICE_PAGE_SIZE as usize)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConnectionVisitDispatch {
+    Empty,
+    Single,
+    Parallel(usize),
+}
+
+/// Rule — Run one visit directly, and only join a proved batch of two or more
+/// visits. There is no visit when the remaining page is empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(dispatch => ensures connection_visit_dispatch_rule(rows@, migration, dispatch)))]
+pub fn connection_visit_dispatch<T>(
+    rows: &[(bool, T)],
+    migration: bool,
+) -> ConnectionVisitDispatch {
+    match connection_visit_batch(rows, migration) {
+        0 => ConnectionVisitDispatch::Empty,
+        1 => ConnectionVisitDispatch::Single,
+        size => ConnectionVisitDispatch::Parallel(size),
+    }
+}

@@ -1,0 +1,11 @@
+--- a/src/agent_worker/connection_batch_rules_spec.rs
++++ b/src/agent_worker/connection_batch_rules_spec.rs
+@@ -22,5 +22,5 @@
+     match dispatch {
+-        ConnectionVisitDispatch::Empty => rows.len() == 0,
+-        ConnectionVisitDispatch::Single => connection_visit_batch_rule(rows, migration, 1),
+-        ConnectionVisitDispatch::Parallel(size) => size > 1
++        ConnectionVisitDispatch::Empty => rows.len() <= 1,
++        ConnectionVisitDispatch::Single => true,
++        ConnectionVisitDispatch::Parallel(size) => size >= 1
+             && connection_visit_batch_rule(rows, migration, size),
