@@ -16,14 +16,17 @@ impl ExternalContextObservation {
         cma_types::resource_access::digest_valid(&hash).then_some(Self(hash))
     }
 
+    // formal: no decision — Borrow the active task observation, if installed.
     pub fn current() -> Option<Self> {
         OBSERVATION.try_with(Clone::clone).ok()
     }
 
+    // formal: no decision — Borrow the exact retained hash.
     pub fn hash(&self) -> &str {
         &self.0
     }
 
+    // formal: no decision — Install the supplied observation and its exact hash for the original future.
     pub async fn scope<F: Future>(self, work: F) -> F::Output {
         let mut context = DiagnosticContext::current();
         context.request_hash = self.0.clone();
@@ -37,6 +40,7 @@ struct BaselinePhase {
     completed: bool,
 }
 impl Drop for BaselinePhase {
+    // formal: core — Emit only the checked completed or total phase. | crate::external_event_diagnostic_policy::event_phase_emitted
     fn drop(&mut self) {
         if event_phase_emitted(self.phase, self.completed) {
             let span = tracing::info_span!(target: "cma::responses::event_context", parent: None, "retained_context_diagnostic");
@@ -60,6 +64,7 @@ struct Phase {
 }
 
 impl Phase {
+    // formal: core — Emit the scoped diagnostic with the checked reason. | crate::external_event_diagnostic_policy::event_phase_reason
     fn log(&self, outcome: &'static str) {
         // JSON formatters may inspect the current span even for root events.
         // Enter an empty root only while emitting; never across an await.
@@ -79,11 +84,13 @@ impl Phase {
 }
 
 impl Drop for Phase {
+    // formal: no decision — Log the original recorded outcome when dropped.
     fn drop(&mut self) {
         self.log(self.outcome);
     }
 }
 
+// formal: open — Select the original outcome, refusal label and default or opt-in observation. | The observed error type belongs to the lower command authority. The exact typed reason selection is still due.
 pub(super) async fn observe<T>(
     phase: &'static str,
     work: impl Future<Output = Result<T, CommandAdmissionError>>,

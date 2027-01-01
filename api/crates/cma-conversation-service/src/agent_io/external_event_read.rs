@@ -22,6 +22,7 @@ impl<'a> ExternalEventReader<'a> {
 
     /// Locate immutable transport context independently of provider-owned affinity.
     /// Authorization is applied to the actual retained Agent before returning data.
+    // formal: no decision — Forward the original retained Agent and read inputs, or propagate the Store refusal.
     pub async fn external_event_context_for_source(
         &self,
         context: &CallerContext,
@@ -56,6 +57,7 @@ impl<'a> ExternalEventReader<'a> {
     /// current authorization and the final release fence. This is deliberately
     /// called only by the explicit rollout flag; the legacy path above remains
     /// the default until production evidence accepts the optimization.
+    // formal: core — Require the current binding and exact buffered event before the final fence. | crate::external_event_read_policy::event_binding_matches
     pub async fn external_event_context_for_source_buffered(
         &self,
         context: &CallerContext,
@@ -105,6 +107,7 @@ impl<'a> ExternalEventReader<'a> {
     }
     /// Only current binding authority can read its own retained external context.
     /// Revalidate after buffering so rotation or retirement can revoke the read.
+    // formal: core — Require the current binding and preserve the timed read across the final fence. | crate::external_event_read_policy::event_binding_matches
     pub async fn external_event_context(
         &self,
         context: &CallerContext,

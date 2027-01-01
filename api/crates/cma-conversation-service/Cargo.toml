@@ -3706,3 +3706,31 @@ items = [
     "observation_subscription_rules::SubscriptionSlot::Allocated",
     "observation_subscription_rules::SubscriptionSlot::Allocated::0",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and diagnose retained external-event context under the current binding fence."
+items = [
+    "ExternalContextObservation",
+    "ExternalContextObservation::current",
+    "ExternalContextObservation::from_hash",
+    "ExternalContextObservation::hash",
+    "ExternalContextObservation::scope",
+    "ExternalEventReader",
+    "ExternalEventReader::external_event_context",
+    "ExternalEventReader::external_event_context_for_source",
+    "ExternalEventReader::external_event_context_for_source_buffered",
+    "ExternalEventReader::new",
+    "external_event_diagnostic_policy",
+    "external_event_diagnostic_policy::event_phase_emitted",
+    "external_event_diagnostic_policy::event_phase_reason",
+    "external_event_read_policy",
+    "external_event_read_policy::EventContext",
+    "external_event_read_policy::EventContext::Corrupt",
+    "external_event_read_policy::EventContext::ReadContext",
+    "external_event_read_policy::EventContext::Retain",
+    "external_event_read_policy::EventContext::Retain::0",
+    "external_event_read_policy::event_binding_matches",
+    "external_event_read_policy::retained_event_context",
+]
