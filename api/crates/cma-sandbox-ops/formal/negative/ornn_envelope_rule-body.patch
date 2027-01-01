@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules.rs
++++ b/src/agent_skills/response_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn ornn_envelope<T>(has_error: bool, data: Option<T>) -> Result<T, OrnnEnvelopeError> {
+-    if has_error {
++    if !has_error {
+         return Err(OrnnEnvelopeError::ErrorPresent);

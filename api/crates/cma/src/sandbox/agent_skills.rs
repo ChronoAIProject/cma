@@ -7,11 +7,11 @@ use layer2_core::profiles::SkillRef;
 use layer2_core::profiles::SkillSource;
 use layer2_core::sandbox::{ResolvedAgentSkill, Sandbox};
 use layer3_adapter::AgentSkill;
-use serde::Deserialize;
 
 use super::credential::SandboxCredentialController;
 use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead};
 use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
+use cma_sandbox_ops::agent_skills::response::decode_ornn_material;
 use cma_sandbox_ops::agent_skills::{
     canonical_ornn_version, canonical_sha256, invalid, parse_platform_origin, requested_version,
     safe_skill_name, skill_detail_url, skill_download_url, unavailable, validate_material,
@@ -98,23 +98,7 @@ impl OrnnAgentSkillResolver {
             .map_err(|_| unavailable_at(index, "Ornn request failed"))?;
         classify_status(index, response.status())?;
         let body = bounded_body(response, index).await?;
-        let envelope: OrnnEnvelope = serde_json::from_slice(&body)
-            .map_err(|_| invalid(index, "Ornn response is not valid JSON"))?;
-        if envelope.error.is_some() {
-            return Err(invalid(index, "Ornn success response contains an error"));
-        }
-        let material = envelope
-            .data
-            .ok_or_else(|| invalid(index, "Ornn success response has no data"))?;
-        if public_only && material.is_private != Some(false) {
-            return Err(invalid(
-                index,
-                "only explicitly public skills may be prepared for shared warm environments",
-            ));
-        }
-        if material.guid != reference.id.as_str() {
-            return Err(invalid(index, "Ornn response changed the skill identity"));
-        }
+        let material = decode_ornn_material(&body, public_only, reference.id.as_str(), index)?;
         if !canonical_ornn_version(&material.version)
             || version.is_some_and(|version| {
                 canonical_ornn_version(version) && material.version != version
@@ -180,7 +164,9 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
         let resolution = async {
             let credentials = self.credentials.as_deref().map(CredentialRead);
             let bearer = scoped_bearer(
-                credentials.as_ref().map(|port| port as &dyn OrnnCredentialRead),
+                credentials
+                    .as_ref()
+                    .map(|port| port as &dyn OrnnCredentialRead),
                 sandbox,
             )
             .await?;
@@ -232,30 +218,10 @@ impl OrnnCredentialRead for CredentialRead<'_> {
         &self,
         sandbox: &layer2_core::SandboxId,
         generation: u64,
-    ) -> Result<
-        Option<super::credential::CredentialMaterial>,
-        super::credential::CredentialError,
-    > {
+    ) -> Result<Option<super::credential::CredentialMaterial>, super::credential::CredentialError>
+    {
         self.0.material(sandbox, generation).await
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct OrnnEnvelope {
-    data: Option<OrnnMaterial>,
-    #[serde(default)]
-    error: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OrnnMaterial {
-    guid: String,
-    name: String,
-    version: String,
-    #[serde(rename = "skillHash")]
-    skill_hash: String,
-    #[serde(default, rename = "isPrivate")]
-    is_private: Option<bool>,
 }
 
 #[cfg(test)]

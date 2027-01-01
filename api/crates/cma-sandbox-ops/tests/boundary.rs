@@ -3020,3 +3020,6 @@ mod reopen_output_driver;
 
 #[path = "boundary/capacity_recovery_worker.rs"]
 mod capacity_recovery_worker;
+
+#[path = "boundary/agent_skill_response.rs"]
+mod agent_skill_response;
