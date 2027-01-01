@@ -26,6 +26,15 @@ fn parses_the_original_route_and_decodes_only_the_browser_control_query() {
             false
         ))
     );
+    for uri in [
+        "/api/v1/agents/example/browser/control?other=first&operation%5Fid=&trailing=last",
+        "/api/v1/agents/example/browser/control?operation_id=first&other=last",
+    ] {
+        assert_eq!(
+            parse(uri),
+            Ok(RelayPublicOperation::Files(ResourceCapability::ManageSharing, false)),
+        );
+    }
     assert_eq!(
         parse("/api/v1/agents/example/browser/control?other=operation_id"),
         Ok(RelayPublicOperation::Files(
