@@ -33,3 +33,8 @@ pub fn pool_target_recovery_matches(
 ) -> bool {
     pool_target_uid_matches(original, observed) && matches!(verified, Some(true))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_target_needs_patch_rule(original, desired, result)))]
+pub fn pool_target_needs_patch(original: u32, desired: u32) -> bool {
+    original != desired
+}

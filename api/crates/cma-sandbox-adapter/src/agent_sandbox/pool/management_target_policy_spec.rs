@@ -28,4 +28,8 @@ pub open spec fn pool_target_recovery_rule(
     result <==> verified == Some(true) && pool_target_same_uid(original, observed)
 }
 
+pub open spec fn pool_target_needs_patch_rule(original: u32, desired: u32, result: bool) -> bool {
+    !result <==> original == desired
+}
+
 }

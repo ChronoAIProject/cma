@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn pool_target_needs_patch_rule(original: u32, desired: u32, result: bool) -> bool {
+-    !result <==> original == desired
++    !result <==> original <= desired
+ }

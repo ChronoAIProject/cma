@@ -5,6 +5,7 @@ use std::{
 };
 
 use cma_sandbox_adapter::{
+    management_status::native_pool_target,
     management_target::{apply_pool_target, PoolTargetError},
     management_target_policy::*,
     pool_model_verify::PoolVerificationError,
@@ -221,4 +222,42 @@ fn pool_target_rules_keep_both_markers_and_original_uid() {
         Some(false)
     ));
     assert!(!pool_target_recovery_matches(original, original, None));
+}
+
+#[tokio::test]
+async fn pool_target_patch_decision_preserves_qualified_json_equality() {
+    let rendered = [
+        json!(0),
+        json!(-0_i64),
+        json!(2),
+        json!(2_i64),
+        json!(2_u64),
+        json!(1000),
+    ];
+    for actual in &rendered {
+        for desired in &rendered {
+            let mut original = pool("bound-pool", "7", 2);
+            original.data["spec"]["replicas"] = actual.clone();
+            let mut requested = pool("unused", "0", 2);
+            requested.data["spec"]["replicas"] = desired.clone();
+            let actual_target = native_pool_target(&original).unwrap();
+            let desired_target = native_pool_target(&requested).unwrap();
+            assert_eq!(
+                pool_target_needs_patch(actual_target, desired_target),
+                actual != desired
+            );
+        }
+    }
+
+    for desired in [json!(2.0), json!("2"), json!(-1), json!(1001), json!(null)] {
+        let (api, calls) = provider(vec![]);
+        let original = pool("bound-pool", "7", 2);
+        let mut requested = pool("unused", "0", 2);
+        requested.data["spec"]["replicas"] = desired;
+        assert!(matches!(
+            apply_pool_target(&api, original, &requested).await,
+            Err(PoolTargetError::InvalidTarget)
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+    }
 }

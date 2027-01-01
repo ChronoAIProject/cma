@@ -9,7 +9,8 @@ use serde_json::json;
 use super::{
     management_status::native_pool_target,
     management_target_policy::{
-        pool_target_admission_allowed, pool_target_recovery_matches, pool_target_uid_matches,
+        pool_target_admission_allowed, pool_target_needs_patch, pool_target_recovery_matches,
+        pool_target_uid_matches,
     },
     model_verify::{verify, PoolVerificationError},
 };
@@ -38,15 +39,15 @@ pub async fn apply_pool_target(
     actual: DynamicObject,
     desired: &DynamicObject,
 ) -> Result<DynamicObject, PoolTargetError> {
+    let original_replicas = native_pool_target(&actual).ok_or(PoolTargetError::InvalidTarget)?;
     let mut prior = desired.clone();
-    prior.data["spec"]["replicas"] =
-        json!(native_pool_target(&actual).ok_or(PoolTargetError::InvalidTarget)?);
+    prior.data["spec"]["replicas"] = json!(original_replicas);
     verify(&actual, &prior).map_err(PoolTargetError::Verification)?;
     let replicas = native_pool_target(desired).ok_or(PoolTargetError::InvalidTarget)?;
     if !pool_target_admission_allowed(replicas, pool_retirement_markers(&actual)) {
         return Err(PoolTargetError::Retiring);
     }
-    if actual.data["spec"]["replicas"] == desired.data["spec"]["replicas"] {
+    if !pool_target_needs_patch(original_replicas, replicas) {
         return Ok(actual);
     }
     let uid = actual.metadata.uid.as_deref();

@@ -39,4 +39,11 @@ pub fn pool_target_recovery_requires_same_uid_and_verified_spec() {
     assert(exact && !replaced && !drift && !not_verified); // checks pool_target_recovery_rule with pool_management_target::pool_target_recovery_requires_same_uid_and_verified_spec in pool_management_target::pool_target_rules_keep_both_markers_and_original_uid
 }
 
+pub fn pool_target_only_patches_a_changed_qualified_replica_count() {
+    let equal = pool_target_needs_patch(1000, 1000);
+    let up = pool_target_needs_patch(2, 3);
+    let down = pool_target_needs_patch(2, 0);
+    assert(!equal && up && down); // checks pool_target_needs_patch_rule with pool_management_target::pool_target_only_patches_a_changed_qualified_replica_count in pool_management_target::pool_target_patch_decision_preserves_qualified_json_equality
+}
+
 }
