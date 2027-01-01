@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn exact_scope_transfer_rule(observed: Option<bool>, result: bool) -> bool {
+-    result <==> observed == Some(true)
++    result ==> observed == Some(true)
+ }

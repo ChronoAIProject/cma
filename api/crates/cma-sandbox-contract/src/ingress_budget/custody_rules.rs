@@ -47,3 +47,9 @@ pub fn retained_custody_action(same_root: bool, slots: Attachments) -> Retention
         Attachments::Both { same: false } => Retention::Refuse,
     }
 }
+
+// Rule — Transfer only between two unowned contexts or two observations of the same live scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_scope_transfer_rule(observed, result)))]
+pub fn exact_scope_transfer(observed: Option<bool>) -> bool {
+    observed == Some(true)
+}

@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -53,3 +53,3 @@
+ pub fn exact_scope_transfer(observed: Option<bool>) -> bool {
+-    observed == Some(true)
++    observed != Some(false)
+ }

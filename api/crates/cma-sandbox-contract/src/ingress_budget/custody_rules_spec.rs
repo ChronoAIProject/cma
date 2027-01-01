@@ -28,4 +28,8 @@ pub open spec fn retained_custody_action_rule(
     }
 }
 
+pub open spec fn exact_scope_transfer_rule(observed: Option<bool>, result: bool) -> bool {
+    result <==> observed == Some(true)
+}
+
 }

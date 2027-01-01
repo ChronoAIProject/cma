@@ -1,5 +1,5 @@
 use cma_sandbox_contract::ingress_budget::custody_rules::{
-    exact_custody_domain, required_custody, retained_custody_action, Attachments, Retention,
+    exact_custody_domain, exact_scope_transfer, required_custody, retained_custody_action, Attachments, Retention,
 };
 use vstd::prelude::*;
 
@@ -32,6 +32,15 @@ pub fn check_retained_custody_action() {
     assert(incompatible == Retention::Refuse);
     let retained = retained_custody_action(true, Attachments::SourceMissing);
     assert(retained == Retention::Keep);
+}
+
+pub fn check_exact_scope_transfer() {
+    let same = exact_scope_transfer(Some(true));
+    assert(same); // checks exact_scope_transfer_rule with custody_rules_client::check_exact_scope_transfer in custody_rules::scope_transfer_requires_an_exact_match
+    let mismatched = exact_scope_transfer(None);
+    assert(!mismatched);
+    let foreign = exact_scope_transfer(Some(false));
+    assert(!foreign);
 }
 
 }
