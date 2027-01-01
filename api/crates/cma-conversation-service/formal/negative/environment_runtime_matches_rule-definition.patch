@@ -1,0 +1,7 @@
+--- a/src/environment_release_rules_spec.rs
++++ b/src/environment_release_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    equal <==> runtime_snapshot(left) == runtime_snapshot(right)
++    equal ==> runtime_snapshot(left) == runtime_snapshot(right)
+ }

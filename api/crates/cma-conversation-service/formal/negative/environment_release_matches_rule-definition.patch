@@ -1,0 +1,7 @@
+--- a/src/environment_release_rules_spec.rs
++++ b/src/environment_release_rules_spec.rs
+@@ -60,3 +60,3 @@
+ ) -> bool {
+-    equal <==> runtime_snapshot(left.runtime) == runtime_snapshot(right.runtime)
++    equal ==> runtime_snapshot(left.runtime) == runtime_snapshot(right.runtime)
+         && *left.home == *right.home

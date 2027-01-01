@@ -1,0 +1,6 @@
+--- a/src/environment_release_rules.rs
++++ b/src/environment_release_rules.rs
+@@ -44,3 +44,2 @@
+                 && left.generation == right.generation
+-                && left.bound_at == right.bound_at
+         }

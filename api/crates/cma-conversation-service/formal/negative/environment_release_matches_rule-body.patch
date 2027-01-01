@@ -1,0 +1,7 @@
+--- a/src/environment_release_rules.rs
++++ b/src/environment_release_rules.rs
+@@ -71,3 +71,3 @@
+         (Some((left_id, left_created)), Some((right_id, right_created))) => {
+-            left_id == right_id && left_created == right_created
++            left_id == right_id && left_created != right_created
+         }

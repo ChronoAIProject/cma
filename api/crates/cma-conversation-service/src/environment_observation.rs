@@ -1,16 +1,16 @@
 //! Short-lived capability observations; every request owns its authorization.
 use crate::{
+    environment_release_rules::{environment_release_matches, EnvironmentReleaseValues, EnvironmentRuntime},
     environment_rules::{
         CacheObservation, environment_background, environment_observation, environment_retry,
-        environment_snapshot,
     },
     environment_service::AgentEnvironmentService,
 };
 use layer2_core::sandbox::agent_environment::{EnvironmentAvailability, EnvironmentFeature};
 use layer2_core::{
     AgentId, SubjectId,
-    resource_access::{AuthorizedResource, ResourceCapability},
-    sandbox::{SandboxStatus, agent_filesystem::AgentFileError},
+    resource_access::{AuthorizedResource, ResourceCapability, ResourceLineage},
+    sandbox::{SandboxCredentialState, SandboxHome, SandboxStatus, agent_filesystem::AgentFileError},
 };
 use moka::sync::Cache;
 use sha2::{Digest, Sha256};
@@ -246,7 +246,7 @@ impl AgentEnvironmentService {
         Ok((browser, control, retry))
     }
 
-    // formal: core — Revalidate the exact original runtime, home, credential and Agent before returning the observation. | crate::environment_rules::environment_snapshot
+    // formal: core — Revalidate the exact original runtime, home, credential and Agent before returning the observation. | environment_release_rules::environment_release_matches
     async fn environment_release(
         &self,
         authorized: &AuthorizedResource,
@@ -257,24 +257,85 @@ impl AgentEnvironmentService {
             .browser_effects()
             .current_environment(authorized, id)
             .await?;
-        let before = &authorized.snapshot.lineage;
-        let after = &current.lineage;
-        if !environment_snapshot(
-            after.sandbox.runtime == before.sandbox.runtime,
-            after.sandbox.lifecycle.home == before.sandbox.lifecycle.home,
-            after.sandbox.status == before.sandbox.status,
-            after.sandbox.credential == before.sandbox.credential,
-            after
-                .agent
-                .as_ref()
-                .map(|agent| (&agent.id, &agent.created_at))
-                == before
-                    .agent
-                    .as_ref()
-                    .map(|agent| (&agent.id, &agent.created_at)),
-        ) {
+        if !same_environment_snapshot(&current.lineage, &authorized.snapshot.lineage) {
             return Err(AgentFileError::Conflict);
         }
         Ok(())
+    }
+}
+
+// formal: core — Supply both complete lineage records to the checked release comparison. | environment_release_rules::environment_release_matches
+fn same_environment_snapshot(left: &ResourceLineage, right: &ResourceLineage) -> bool {
+    environment_release_matches(
+        release_values(left),
+        release_values(right),
+        PartialEq::eq,
+        PartialEq::eq,
+    )
+}
+
+// formal: no decision — Borrow the original runtime, home, credential and Agent fields and carry the exact status tag.
+fn release_values(
+    value: &ResourceLineage,
+) -> EnvironmentReleaseValues<'_, Option<Box<SandboxHome>>, SandboxCredentialState> {
+    EnvironmentReleaseValues {
+        runtime: value.sandbox.runtime.as_ref().map(|runtime| EnvironmentRuntime {
+            boot: runtime.boot_id.as_deref(),
+            runtime: runtime.runtime_id.as_str(),
+            version: runtime.runtime_version.as_str(),
+            generation: runtime.provision_generation,
+            bound_at: runtime.bound_at.as_str(),
+        }),
+        home: &value.sandbox.lifecycle.home,
+        status: value.sandbox.status as u8,
+        credential: &value.sandbox.credential,
+        agent: value.agent.as_ref().map(|agent| (agent.id.as_str(), agent.created_at.as_str())),
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use layer2_core::sandbox::{
+        environment_test_support::{agent, persistent_home, sandbox},
+        RuntimeBinding,
+    };
+
+    #[test]
+    fn original_environment_records_keep_exact_home_and_credential_equality() {
+        let mut lineage = ResourceLineage {
+            sandbox: sandbox(),
+            workspace: None,
+            worktree: None,
+            agent: Some(agent()),
+        };
+        lineage.sandbox.lifecycle.home = Some(Box::new(persistent_home()));
+        lineage.sandbox.runtime = Some(RuntimeBinding {
+            boot_id: Some("original-boot".into()),
+            runtime_id: "original-runtime".into(),
+            runtime_version: "original-version".into(),
+            provision_generation: Some(2),
+            bound_at: "2026-09-05T00:00:01Z".into(),
+        });
+        let exact = lineage.clone();
+        assert!(same_environment_snapshot(&exact, &lineage));
+
+        let mut changed_home = lineage.clone();
+        changed_home.sandbox.lifecycle.home.as_mut().unwrap().released = true;
+        assert!(!same_environment_snapshot(&changed_home, &lineage));
+        assert!(!same_environment_snapshot(&lineage, &changed_home));
+
+        let mut changed_credential = lineage.clone();
+        changed_credential.sandbox.credential.current.as_mut().unwrap().provider_state_version += 1;
+        assert!(!same_environment_snapshot(&changed_credential, &lineage));
+        assert!(!same_environment_snapshot(&lineage, &changed_credential));
+
+        let mut changed_runtime = lineage.clone();
+        changed_runtime.sandbox.runtime.as_mut().unwrap().bound_at = "2026-09-05T00:00:02Z".into();
+        assert!(!same_environment_snapshot(&changed_runtime, &lineage));
+
+        let mut changed_agent = lineage.clone();
+        changed_agent.agent.as_mut().unwrap().created_at = "2026-09-05T00:00:03Z".into();
+        assert!(!same_environment_snapshot(&changed_agent, &lineage));
     }
 }

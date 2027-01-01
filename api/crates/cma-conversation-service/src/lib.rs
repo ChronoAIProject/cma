@@ -223,6 +223,8 @@ pub mod relay_assembly_rules;
 pub mod browser_control_rules;
 pub mod browser_observation_rules;
 pub mod environment_rules;
+#[doc(hidden)]
+pub mod environment_release_rules;
 pub mod browser_control;
 pub mod browser_observation;
 pub mod browser_service;

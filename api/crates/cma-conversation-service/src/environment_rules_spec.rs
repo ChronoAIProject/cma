@@ -28,12 +28,6 @@ pub open spec fn environment_observation_rule(
     }
 }
 
-pub open spec fn environment_snapshot_rule(
-    runtime: bool, home: bool, status: bool, credential: bool, agent: bool, result: bool,
-) -> bool {
-    result <==> runtime && home && status && credential && agent
-}
-
 pub open spec fn environment_retry_rule(browser: bool, control: bool, result: bool) -> bool {
     result <==> !(!browser && !control)
 }

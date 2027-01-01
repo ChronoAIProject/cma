@@ -1,7 +1,0 @@
---- a/src/environment_rules_spec.rs
-+++ b/src/environment_rules_spec.rs
-@@ -33,3 +33,3 @@
- ) -> bool {
--    result <==> runtime && home && status && credential && agent
-+    result ==> runtime && home && status && credential && agent
- }

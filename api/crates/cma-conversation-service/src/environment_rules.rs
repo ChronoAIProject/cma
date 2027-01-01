@@ -68,12 +68,6 @@ pub fn environment_observation(observed: bool, claimed: Option<bool>, capacity: 
     }
 }
 
-// Rule — Snapshot publication requires the original runtime, home, status, credential and Agent lineage together.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures environment_snapshot_rule(runtime, home, status, credential, agent, result)))]
-pub fn environment_snapshot(runtime: bool, home: bool, status: bool, credential: bool, agent: bool) -> bool {
-    runtime && home && status && credential && agent
-}
-
 // Rule — A temporary Browser or a temporary control observation requests another read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures environment_retry_rule(browser, control, result)))]
 pub fn environment_retry(browser: bool, control: bool) -> bool {

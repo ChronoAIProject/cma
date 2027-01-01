@@ -30,16 +30,6 @@ pub fn an_observed_entry_wins_and_only_the_winning_claim_uses_capacity() {
     assert(settled == CacheObservation::Retain && unclaimed == CacheObservation::Claim && lost == CacheObservation::Retain && capacity == CacheObservation::ReadCapacity && release == CacheObservation::Release && start == CacheObservation::Start); // checks environment_observation_rule with an_observed_entry_wins_and_only_the_winning_claim_uses_capacity in environment_rules::an_observed_entry_wins_and_only_the_winning_claim_uses_capacity
 }
 
-pub fn every_part_of_the_authorized_snapshot_remains_current() {
-    let exact = environment_snapshot(true, true, true, true, true);
-    let runtime = environment_snapshot(false, true, true, true, true);
-    let home = environment_snapshot(true, false, true, true, true);
-    let status = environment_snapshot(true, true, false, true, true);
-    let credential = environment_snapshot(true, true, true, false, true);
-    let agent = environment_snapshot(true, true, true, true, false);
-    assert(exact && !runtime && !home && !status && !credential && !agent); // checks environment_snapshot_rule with every_part_of_the_authorized_snapshot_remains_current in environment_rules::every_part_of_the_authorized_snapshot_remains_current
-}
-
 pub fn either_temporary_feature_requests_revalidation() {
     let browser = environment_retry(true, false);
     let control = environment_retry(false, true);

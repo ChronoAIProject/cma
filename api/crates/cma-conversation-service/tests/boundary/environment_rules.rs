@@ -1,3 +1,4 @@
+use cma_conversation_service::environment_release_rules::*;
 use cma_conversation_service::environment_rules::*;
 
 
@@ -31,17 +32,6 @@ fn an_observed_entry_wins_and_only_the_winning_claim_uses_capacity() {
 }
 
 #[test]
-fn every_part_of_the_authorized_snapshot_remains_current() {
-    let exact = environment_snapshot(true, true, true, true, true);
-    let runtime = environment_snapshot(false, true, true, true, true);
-    let home = environment_snapshot(true, false, true, true, true);
-    let status = environment_snapshot(true, true, false, true, true);
-    let credential = environment_snapshot(true, true, true, false, true);
-    let agent = environment_snapshot(true, true, true, true, false);
-    assert!(exact && !runtime && !home && !status && !credential && !agent);
-}
-
-#[test]
 fn either_temporary_feature_requests_revalidation() {
     let browser = environment_retry(true, false);
     let control = environment_retry(false, true);
@@ -56,4 +46,55 @@ fn retry_delay_keeps_the_digest_byte_remainder() {
     let maximum = environment_retry_delay(5);
     let last = environment_retry_delay(255);
     assert!(minimum == 2 && middle == 3 && maximum == 4 && last == 2);
+}
+
+
+#[test]
+fn runtime_equality_includes_binding_time_and_optional_boot() {
+    let original = EnvironmentRuntime {
+        boot: Some("boot"),
+        runtime: "runtime",
+        version: "version",
+        generation: Some(5),
+        bound_at: "old",
+    };
+    let changed_time = EnvironmentRuntime { bound_at: "new", ..original };
+    let missing_boot = EnvironmentRuntime { boot: None, ..original };
+    assert!(environment_runtime_matches(Some(original), Some(original)));
+    assert!(!environment_runtime_matches(Some(original), Some(changed_time)));
+    assert!(!environment_runtime_matches(Some(original), Some(missing_boot)));
+    assert!(!environment_runtime_matches(None, Some(original)));
+}
+
+#[test]
+fn every_part_of_the_authorized_snapshot_remains_current() {
+    let before = || EnvironmentReleaseValues {
+        runtime: None,
+        home: &17u64,
+        status: 3,
+        credential: &19u64,
+        agent: Some(("a", "old")),
+    };
+    assert!(environment_release_matches(before(), before(), u64::eq, u64::eq));
+    let changed_runtime = EnvironmentReleaseValues {
+        runtime: Some(EnvironmentRuntime {
+            boot: None, runtime: "a", version: "a", generation: None, bound_at: "old",
+        }),
+        ..before()
+    };
+    assert!(!environment_release_matches(before(), changed_runtime, |_, _| {
+        panic!("changed runtime must not read home equality")
+    }, |_, _| panic!("changed runtime must not read credential equality")));
+    let changed_home = EnvironmentReleaseValues { home: &18u64, ..before() };
+    assert!(!environment_release_matches(before(), changed_home, u64::eq, |_, _| {
+        panic!("changed home must not read credential equality")
+    }));
+    let changed_status = EnvironmentReleaseValues { status: 4, ..before() };
+    assert!(!environment_release_matches(before(), changed_status, u64::eq, |_, _| {
+        panic!("changed state must not read credential equality")
+    }));
+    let changed_credential = EnvironmentReleaseValues { credential: &21u64, ..before() };
+    assert!(!environment_release_matches(before(), changed_credential, u64::eq, u64::eq));
+    let recreated = EnvironmentReleaseValues { agent: Some(("a", "new")), ..before() };
+    assert!(!environment_release_matches(before(), recreated, u64::eq, u64::eq));
 }
