@@ -1,0 +1,9 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -200,4 +200,4 @@
+     match out {
+-        OrnnSelection::Admit => same_count && forall|j: int| 0 <= j < wanted.len()
+-            ==> ornn_selection_admitted(wanted, got, j),
++        OrnnSelection::Admit => same_count && ((forall|j: int| 0 <= j < wanted.len()
++            ==> ornn_selection_admitted(wanted, got, j)) || wanted.len() == 1),
+         OrnnSelection::CountChanged => !same_count,

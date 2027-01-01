@@ -99,14 +99,7 @@ fn requested_version_outcome(
 // formal: core — Project the original ordered references, forwarding the checked first refusal | skill_rules::ornn_roster
 pub fn admit_ornn_references(references: &[SkillRef]) -> Result<bool, AgentSkillResolutionError> {
     let outcome = if skill_rules::skill_limit(references.len()) {
-        let rows = references
-            .iter()
-            .map(|reference| skill_rules::OrnnReference {
-                source_is_ornn: matches!(reference.source, SkillSource::Ornn),
-                id: reference.id.as_str(),
-                version: reference.version.as_deref().map(str::as_bytes),
-            })
-            .collect::<Vec<_>>();
+        let rows = references.iter().map(ornn_reference).collect::<Vec<_>>();
         skill_rules::ornn_roster(&rows)
     } else {
         skill_rules::OrnnRoster::TooMany
@@ -126,31 +119,52 @@ pub fn admit_ornn_references(references: &[SkillRef]) -> Result<bool, AgentSkill
     }
 }
 
-// formal: core — Check material first, then keep reference order when applying count and identity rules and formatting the refused index | skill_rules::skill_pin
+// formal: no decision — Project the original source tag, bare ID and supplied version.
+fn ornn_reference(reference: &SkillRef) -> skill_rules::OrnnReference<'_> {
+    let SkillSource::Ornn = reference.source;
+    skill_rules::OrnnReference {
+        source_is_ornn: true,
+        id: reference.id.as_str(),
+        version: reference.version.as_deref().map(str::as_bytes),
+    }
+}
+
+// formal: core — Keep material refusal first, then apply exact ordered request reconciliation | skill_rules::ornn_selection
 pub fn validate_skill_selection(
     references: &[SkillRef],
     material: &[ResolvedAgentSkill],
 ) -> Result<(), AgentSkillResolutionError> {
     validate_material(material)?;
-    if !skill_rules::skill_count(references.len(), material.len()) {
-        return Err(invalid(0, "skill selection changed the reference count"));
-    }
-    for (index, (reference, skill)) in references.iter().zip(material).enumerate() {
-        let requested = requested_version(reference, index)?;
-        if !skill_rules::skill_pin(
-            reference.source == skill.source,
-            reference.id.as_str(),
-            skill.id.as_str(),
-            requested.filter(|version| canonical_ornn_version(version)),
-            &skill.version,
-        ) {
-            return Err(invalid(
-                index,
-                "skill selection changed the reference identity or literal pin",
-            ));
+    let result = if skill_rules::skill_count(references.len(), material.len()) {
+        let wanted = references.iter().map(ornn_reference).collect::<Vec<_>>();
+        let got = material
+            .iter()
+            .map(|row| {
+                let SkillSource::Ornn = row.source;
+                skill_rules::SelectedOrnnSkill {
+                    source_is_ornn: true,
+                    id: row.id.as_str(),
+                    release: row.version.as_str(),
+                }
+            })
+            .collect::<Vec<_>>();
+        skill_rules::ornn_selection(&wanted, &got)
+    } else {
+        skill_rules::OrnnSelection::CountChanged
+    };
+    match result {
+        skill_rules::OrnnSelection::CountChanged => {
+            Err(invalid(0, "skill selection changed the reference count"))
         }
+        skill_rules::OrnnSelection::InvalidReference(index, problem) => {
+            requested_version_outcome(problem, None, index).map(|_| ())
+        }
+        skill_rules::OrnnSelection::Changed(index) => Err(invalid(
+            index,
+            "skill selection changed the reference identity or literal pin",
+        )),
+        skill_rules::OrnnSelection::Admit => Ok(()),
     }
-    Ok(())
 }
 
 // formal: core — Pass the complete ordered persisted roster and retain the first invalid index | skill_rules::ornn_persisted_roster

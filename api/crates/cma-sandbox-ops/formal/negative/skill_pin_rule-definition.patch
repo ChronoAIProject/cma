@@ -1,5 +1,7 @@
 --- a/src/skill_rules_spec.rs
 +++ b/src/skill_rules_spec.rs
-@@ -55,1 +55,1 @@
--    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@))
-+    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@ || result))
+@@ -184,3 +184,3 @@
+ pub open spec fn skill_pin_rule(wanted: &OrnnReference<'_>, got: &SelectedOrnnSkill<'_>, out: bool) -> bool {
+-    out <==> ornn_pin(wanted, got)
++    (out <==> ornn_pin(wanted, got)) || (out && wanted.id@ == got.id@)
+ }

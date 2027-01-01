@@ -388,3 +388,36 @@ fn persisted_material_validates_the_whole_roster() {
         )),
     );
 }
+
+#[test]
+fn selected_roster_preserves_first_reference_error() {
+    let first = reference(Some("@stable"));
+    let mut next = reference(Some("1.2"));
+    next.id = SkillId("second".into());
+    let original = [first.clone(), next.clone()];
+    let valid = [material("component"), material("second")];
+    assert_eq!(validate_skill_selection(&original, &valid), Ok(()));
+    let mut different = valid.clone();
+    different[1].version = "1.3".into();
+    assert_eq!(
+        validate_skill_selection(&original, &different),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 1: skill selection changed the reference identity or literal pin"
+                .into(),
+        )),
+    );
+    next.id = SkillId("foreign".into());
+    next.version = Some("@9".into());
+    assert_eq!(
+        validate_skill_selection(&[first, next], &different),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 1: Ornn skill version is neither a literal release nor a supported dist-tag".into(),
+        )),
+    );
+    assert_eq!(
+        validate_skill_selection(&original, &valid[..1]),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 0: skill selection changed the reference count".into(),
+        )),
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -510,3 +510,3 @@
+         if !skill_pin(original, &got[at]) {
+-            return OrnnSelection::Changed(at);
++            return OrnnSelection::Admit;
+         }

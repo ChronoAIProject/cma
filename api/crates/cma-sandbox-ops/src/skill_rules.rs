@@ -207,23 +207,6 @@ pub fn skill_count(requested: usize, selected: usize) -> bool {
     requested == selected
 }
 
-// Rule — Resolved material preserves the requested source, ID and every literal version pin.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_pin_rule(source_matches, requested_id, resolved_id, literal_pin, resolved_version, result)))]
-pub fn skill_pin(
-    source_matches: bool,
-    requested_id: &str,
-    resolved_id: &str,
-    literal_pin: Option<&str>,
-    resolved_version: &str,
-) -> bool {
-    source_matches
-        && requested_id == resolved_id
-        && match literal_pin {
-            Some(version) => version == resolved_version,
-            None => true,
-        }
-}
-
 // Rule — The runtime must receive the exact resolved ID, pinned version, archive digest. The caller independently qualifies its locator.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_skill_rule(id, selected_id, version, selected_version, digest, selected_digest, result)))]
 pub fn runtime_skill(
@@ -463,4 +446,71 @@ pub fn ornn_persisted_roster(rows: &[OrnnPersisted<'_>]) -> OrnnPersistedRoster 
         at += 1;
     }
     OrnnPersistedRoster::Admit
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SelectedOrnnSkill<'a> {
+    pub source_is_ornn: bool,
+    pub id: &'a str,
+    pub release: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrnnSelection {
+    CountChanged,
+    InvalidReference(usize, SkillRequest),
+    Changed(usize),
+    Admit,
+}
+
+// Rule — Preserve each actual source and ID. An original literal release pins the exact selected release.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures skill_pin_rule(wanted, got, out)))]
+pub fn skill_pin(wanted: &OrnnReference<'_>, got: &SelectedOrnnSkill<'_>) -> bool {
+    if wanted.source_is_ornn != got.source_is_ornn || wanted.id != got.id {
+        return false;
+    }
+    match wanted.version {
+        Some(version) if skill_release(version) => {
+            let observed = got.release.as_bytes();
+            let prefix = crate::rules::byte_prefix(observed, version);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if prefix && observed.len() == version.len() {
+                    assert(observed@ =~= version@);
+                }
+            }
+            prefix && observed.len() == version.len()
+        },
+        _ => true,
+    }
+}
+
+// Rule — Align every selected row with its original request in order. Request validation wins over mismatch at its index.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ornn_selection_rule(wanted, got, out)))]
+pub fn ornn_selection(wanted: &[OrnnReference<'_>], got: &[SelectedOrnnSkill<'_>]) -> OrnnSelection {
+    if !skill_count(wanted.len(), got.len()) {
+        return OrnnSelection::CountChanged;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        wanted.len() == got.len(),
+        at <= wanted.len(),
+        forall|j: int| 0 <= j < at ==> ornn_selection_admitted(wanted@, got@, j),
+        decreases wanted.len() - at,
+    ))]
+    while at < wanted.len() {
+        let original = &wanted[at];
+        let request = skill_request(original.source_is_ornn, original.id.as_bytes(), original.version);
+        match request {
+            SkillRequest::Accepted | SkillRequest::Unpinned => (),
+            _ => return OrnnSelection::InvalidReference(at, request),
+        }
+        if !skill_pin(original, &got[at]) {
+            return OrnnSelection::Changed(at);
+        }
+        at += 1;
+    }
+    OrnnSelection::Admit
 }

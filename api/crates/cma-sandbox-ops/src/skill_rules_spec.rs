@@ -74,9 +74,6 @@ pub open spec fn skill_material_rule(row: &OrnnPersisted<'_>, result: bool) -> b
 pub open spec fn skill_count_rule(requested: usize, selected: usize, result: bool) -> bool {
     result == (requested == selected)
 }
-pub open spec fn skill_pin_rule(source_matches: bool, requested_id: &str, resolved_id: &str, literal_pin: Option<&str>, resolved_version: &str, result: bool) -> bool {
-    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@))
-}
 pub open spec fn runtime_skill_rule(id: &str, selected_id: &str, version: Option<&str>, selected_version: &str, digest: &str, selected_digest: &str, result: bool) -> bool {
     result == (id@ == selected_id@ && version.is_some() && version.unwrap()@ == selected_version@ && digest@ == selected_digest@)
 }
@@ -175,4 +172,44 @@ pub open spec fn ornn_persisted_roster_rule(rows: &[OrnnPersisted<'_>], out: Orn
     }
 }
 
+}
+
+verus! {
+pub open spec fn ornn_pin(wanted: &OrnnReference<'_>, got: &SelectedOrnnSkill<'_>) -> bool {
+    wanted.source_is_ornn == got.source_is_ornn && wanted.id@ == got.id@
+        && (wanted.version.is_some() && literal_ornn_release(wanted.version.unwrap()@)
+            ==> wanted.version.unwrap()@ == got.release.spec_bytes())
+}
+
+pub open spec fn skill_pin_rule(wanted: &OrnnReference<'_>, got: &SelectedOrnnSkill<'_>, out: bool) -> bool {
+    out <==> ornn_pin(wanted, got)
+}
+
+pub open spec fn ornn_selection_admitted(
+    wanted: Seq<OrnnReference<'_>>, got: Seq<SelectedOrnnSkill<'_>>, at: int,
+) -> bool {
+    ornn_roster_row_valid(wanted[at]) && ornn_pin(&wanted[at], &got[at])
+}
+
+pub open spec fn ornn_selection_rule(
+    wanted: &[OrnnReference<'_>], got: &[SelectedOrnnSkill<'_>], out: OrnnSelection,
+) -> bool {
+    let wanted = wanted@;
+    let got = got@;
+    let same_count = wanted.len() == got.len();
+    match out {
+        OrnnSelection::Admit => same_count && forall|j: int| 0 <= j < wanted.len()
+            ==> ornn_selection_admitted(wanted, got, j),
+        OrnnSelection::CountChanged => !same_count,
+        OrnnSelection::InvalidReference(at, reason) => {
+            let original = wanted[at as int];
+            same_count && at < wanted.len() && !ornn_roster_row_valid(original)
+                && skill_request_rule(original.source_is_ornn, original.id.spec_bytes(), original.version, reason)
+                && forall|j: int| 0 <= j < at ==> ornn_selection_admitted(wanted, got, j)
+        },
+        OrnnSelection::Changed(at) => same_count && at < wanted.len()
+            && ornn_roster_row_valid(wanted[at as int]) && !ornn_pin(&wanted[at as int], &got[at as int])
+            && forall|j: int| 0 <= j < at ==> ornn_selection_admitted(wanted, got, j),
+    }
+}
 }

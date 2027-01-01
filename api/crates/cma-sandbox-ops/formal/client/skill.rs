@@ -107,13 +107,19 @@ pub fn check_skill_count_rule(requested: usize, selected: usize) {
     let refused = skill_count(2, 1);
     assert(!refused); // checks skill_count_rule with check_skill_count_rule in skill::skill_count_rule
 }
-pub fn check_skill_pin_rule(request: &str, actual: &str, version: &str) {
-    let result = skill_pin(true, request, actual, Some(version), "1.2");
-    assert(result ==> request@ == actual@ && version@ == "1.2"@);
-    let accepted = skill_pin(true, "id", "id", Some("1.2"), "1.2");
-    assert(accepted);
-    let refused = skill_pin(true, "id", "id", Some("1.3"), "1.2");
-    assert(!refused); // checks skill_pin_rule with check_skill_pin_rule in skill::skill_pin_rule
+pub fn check_skill_pin_rule() {
+    proof {
+        reveal_strlit("1.2");
+        assert("1.2"@ =~= seq!['1', '.', '2']);
+        is_ascii_spec_bytes("1.2");
+        assert("1.2".spec_bytes() =~= seq![b'1', b'.', b'2']);
+    }
+    let original = [b'1', b'.', b'3'];
+    let wanted = OrnnReference { source_is_ornn: true, id: "a", version: Some(&original) };
+    let got = SelectedOrnnSkill { source_is_ornn: true, id: "a", release: "1.2" };
+    let intact = skill_pin(&OrnnReference { version: None, ..wanted }, &got);
+    let different = skill_pin(&wanted, &got);
+    assert(intact && !different); // checks skill_pin_rule with check_skill_pin_rule in skill::selected_roster_preserves_first_reference_error
 }
 pub fn check_runtime_skill_rule(actual: &str, expected: &str) {
     let result = runtime_skill("a", "a", Some("1.2"), "1.2", actual, expected);
@@ -261,6 +267,37 @@ pub fn check_ornn_persisted_roster_rule() {
     let rows = [invalid];
     let result = ornn_persisted_roster(&rows);
     assert(result == OrnnPersistedRoster::Invalid(0)); // checks ornn_persisted_roster_rule with check_ornn_persisted_roster_rule in skill::persisted_material_validates_the_whole_roster
+}
+
+}
+
+verus! {
+
+pub fn check_ornn_selection_rule() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        assert("a"@ =~= seq!['a']);
+        assert("b"@ =~= seq!['b']);
+        is_ascii_spec_bytes("a");
+        is_ascii_spec_bytes("b");
+        assert("a".spec_bytes() =~= seq![b'a']);
+        assert("b".spec_bytes() =~= seq![b'b']);
+    }
+    let wanted = [OrnnReference { source_is_ornn: true, id: "a", version: None }];
+    let foreign = [SelectedOrnnSkill { source_is_ornn: true, id: "b", release: "1.2" }];
+    let result = ornn_selection(&wanted, &foreign);
+    proof {
+        assert(!ornn_selection_admitted(wanted@, foreign@, 0));
+        assert(!(forall|j: int| 0 <= j < wanted.len() ==> ornn_selection_admitted(wanted@, foreign@, j))) by {
+            if forall|j: int| 0 <= j < wanted.len() ==> ornn_selection_admitted(wanted@, foreign@, j) {
+                assert(ornn_selection_admitted(wanted@, foreign@, 0));
+            }
+        };
+    }
+    assert(result == OrnnSelection::Changed(0)); // checks ornn_selection_rule with check_ornn_selection_rule in skill::selected_roster_preserves_first_reference_error
+    let too_few = ornn_selection(&wanted, &[]);
+    assert(too_few == OrnnSelection::CountChanged);
 }
 
 }
