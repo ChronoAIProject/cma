@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules.rs
++++ b/src/observation_cache_admission_rules.rs
+@@ -124,3 +124,3 @@
+         (Some(key), None) => ObservationPageRead::Lookup(key),
+-        (Some(_), Some(Some(page))) => ObservationPageRead::Cached(page),
++        (_, Some(Some(page))) => ObservationPageRead::Cached(page),
+         _ => ObservationPageRead::Load,

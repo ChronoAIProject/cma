@@ -44,3 +44,46 @@ fn observation_memo_cache_checks_custody_before_encoding() {
     assert_eq!(observation_memo_admission(true, Some(true), Some(4194305), 4194304), Skip);
     assert_eq!(observation_memo_admission(true, Some(true), Some(4194304), 4194304), Insert);
 }
+
+#[test]
+fn observation_page_reads_the_original_key_and_preserves_the_hit() {
+    let key = vec![4, 9];
+    let ObservationPageRead::Lookup(bytes) = observation_page_read::<String>(Some(&key), None)
+    else {
+        panic!("a complete key must reach the cache");
+    };
+    assert_eq!(bytes, &[4, 9]);
+    assert_eq!(bytes.as_ptr(), key.as_ptr());
+
+    let cached = std::sync::Arc::new(vec![83]);
+    let ObservationPageRead::Cached(page) =
+        observation_page_read(Some(&key), Some(Some(cached.clone())))
+    else {
+        panic!("the exact cached page must be returned");
+    };
+    assert!(std::sync::Arc::ptr_eq(&page, &cached));
+    assert!(matches!(
+        observation_page_read::<String>(Some(&key), Some(None)),
+        ObservationPageRead::Load
+    ));
+    assert!(matches!(
+        observation_page_read(None, Some(Some(cached))),
+        ObservationPageRead::Load
+    ));
+}
+
+
+#[test]
+fn observation_page_counts_every_entry_and_returns_the_first_error() {
+    let size = |entry: &usize| if *entry > 10 { Err(*entry) } else { Ok(*entry) };
+    let no_overflow = |_, _| panic!("a small page overflowed");
+    assert_eq!(source_page_weight(&[4, 9, 2], size, no_overflow), Ok(15));
+    assert_eq!(source_page_weight(&[4, 11, 15], |entry| {
+        assert_ne!(*entry, 15, "an entry after the first error was read");
+        size(entry)
+    }, no_overflow), Err(11));
+    let wrapped = source_page_weight(&[usize::MAX, 2], |entry| Ok::<_, ()>(*entry), |total, size| {
+        assert_eq!((total, size), (usize::MAX, 2));
+    });
+    assert_eq!(wrapped, Ok(1));
+}

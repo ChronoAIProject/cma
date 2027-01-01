@@ -1,10 +1,14 @@
 //! Source-page loading under the Observer’s original flight and custody.
 
 use super::*;
-use crate::observation_cache_admission_rules::{observation_page_admission, SourcePageAdmission};
+use crate::observation_cache_admission_rules::{
+    observation_page_admission, observation_page_read, source_page_weight, ObservationPageRead,
+    SourcePageAdmission,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 
 impl AgentObservationService {
+    // formal: core — Read the exact cached page or load once, then count and admit its complete evidence. | observation_cache_admission_rules::observation_page_read | observation_cache_admission_rules::source_page_weight | observation_cache_admission_rules::observation_page_admission
     pub(super) async fn source_page<F, Fut>(
         &self,
         agent: &Agent,
@@ -46,20 +50,29 @@ impl AgentObservationService {
             ))
             .expect("source coordinates serialize")
         });
-        if let Some(key) = &key {
-            if let Some(page) = self.cache.lock().unwrap().get(key) {
+        let cache_key = key.as_deref();
+        if let ObservationPageRead::Lookup(lookup) =
+            observation_page_read::<Arc<Vec<AgentLogEntry>>>(cache_key, None)
+        {
+            let mut cache = self.cache.lock().unwrap();
+            if let ObservationPageRead::Cached(page) =
+                observation_page_read(cache_key, Some(cache.get(lookup)))
+            {
                 return Ok(ObservationSourcePage::new(Some(page), Some(flight)));
             }
         }
         let Some(page) = load().await? else {
             return Ok(ObservationSourcePage::new(None, Some(flight)));
         };
-        let bytes = page
-            .iter()
-            .try_fold(0, |total, entry| {
-                serde_json::to_vec(entry).map(|value| total + value.len())
-            })
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let bytes = source_page_weight(
+            &page,
+            |entry| serde_json::to_vec(entry).map(|value| value.len()),
+            |total, size| {
+                // Preserve the original Rust addition's overflow behavior for this build.
+                let _ = total + size;
+            },
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let page = Arc::new(page);
         if let Some(key) = key {
             let entries = page.len();

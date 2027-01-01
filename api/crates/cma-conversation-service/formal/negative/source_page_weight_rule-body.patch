@@ -1,0 +1,6 @@
+--- a/src/observation_cache_admission_rules.rs
++++ b/src/observation_cache_admission_rules.rs
+@@ -186,2 +186,3 @@
+         index += 1;
++        return Ok(bytes);
+     }

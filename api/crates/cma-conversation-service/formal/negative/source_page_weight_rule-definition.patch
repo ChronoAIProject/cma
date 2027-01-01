@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -137,3 +137,3 @@
+     match out {
+-        Ok(bytes) => *bytes == encoded_prefix_weight(rows, encode, rows.len())
++        Ok(bytes) => *bytes <= encoded_prefix_weight(rows, encode, rows.len())
+             && forall |i: int| 0 <= i < rows.len() ==> #[trigger] encoded_reply(&rows@[i], encode) is Ok,

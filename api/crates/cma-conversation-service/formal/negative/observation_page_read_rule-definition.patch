@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -74,3 +74,3 @@
+         ObservationPageRead::Lookup(bytes) => key == Some(*bytes) && observed is None,
+-        ObservationPageRead::Cached(page) => key is Some && (observed matches Some(Some(found)) && page == found),
++        ObservationPageRead::Cached(page) => observed matches Some(Some(found)) && page == found,
+         ObservationPageRead::Load => key is None || observed is Some && observed->Some_0 is None,

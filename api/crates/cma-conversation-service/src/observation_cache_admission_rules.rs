@@ -104,3 +104,86 @@ pub fn observation_memo_admission(
         _ => ObservationOutputAdmission::Skip,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationPageRead<'a, Page> {
+    Lookup(&'a [u8]),
+    Cached(Page),
+    Load,
+}
+
+// Rule — A cache hit must be for the original key, with a load on a miss or absent key.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures observation_page_read_rule(key, &observed, &step)
+))]
+pub fn observation_page_read<'a, Page>(
+    key: Option<&'a [u8]>,
+    observed: Option<Option<Page>>,
+) -> ObservationPageRead<'a, Page> {
+    match (key, observed) {
+        (Some(key), None) => ObservationPageRead::Lookup(key),
+        (Some(_), Some(Some(page))) => ObservationPageRead::Cached(page),
+        _ => ObservationPageRead::Load,
+    }
+}
+
+// Rule — Add the sizes of all encoded entries in order or return the first original encoding error.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires source_page_weight_answers(rows, encode), source_page_overflow_ready(overflow),
+    ensures source_page_weight_rule(rows, encode, &out),
+))]
+pub fn source_page_weight<'a, Row, Error>(
+    rows: &'a [Row],
+    encode: impl Fn(&'a Row) -> Result<usize, Error>,
+    overflow: impl Fn(usize, usize),
+) -> Result<usize, Error> {
+    let mut index = 0;
+    let mut bytes = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            source_page_weight_answers(rows, encode),
+            source_page_overflow_ready(overflow),
+            index <= rows.len(),
+            bytes == encoded_prefix_weight(rows, encode, index),
+            forall |i: int| 0 <= i < index ==> #[trigger] encoded_reply(&rows@[i], encode) is Ok,
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        let answer = encode(row);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(encode.ensures((row,), answer));
+            assert(encode.ensures((row,), encoded_reply(row, encode)));
+            assert(answer == encoded_reply(row, encode));
+        }
+        let size = match answer {
+            Ok(size) => size,
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(encoded_reply(row, encode) == Err(error));
+                    assert(source_page_first_encoding_error(rows, encode, index as int, &error));
+                }
+                return Err(error);
+            }
+        };
+        let room = usize::MAX - bytes;
+        let next = if size > room {
+            overflow(bytes, size);
+            size - room - 1
+        } else {
+            bytes + size
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(encoded_reply(&rows@[index as int], encode) == Ok(size));
+            assert(encoded_prefix_weight(rows, encode, (index + 1) as usize)
+                == page_weight_step(encoded_prefix_weight(rows, encode, index), size));
+            assert(next == page_weight_step(bytes, size));
+        }
+        bytes = next;
+        index += 1;
+    }
+    Ok(bytes)
+}

@@ -43,4 +43,70 @@ pub fn observation_memo_cache_checks_custody_before_encoding() {
     assert(ended is Skip && store is InspectStore && outage is Skip && encode is Encode && oversize is Skip && admitted is Insert); // checks observation_memo_admission_rule with observation_cache_admission_rules_client::observation_memo_cache_checks_custody_before_encoding in observation_cache_admission_rules::observation_memo_cache_checks_custody_before_encoding
 }
 
+pub fn observation_page_reads_the_original_key_and_preserves_the_hit() {
+    let first: [u8; 2] = [4, 9];
+    let key: &[u8] = &first;
+    let pending = observation_page_read::<u64>(Some(key), None);
+    let hit = observation_page_read(Some(key), Some(Some(83u64)));
+    let miss = observation_page_read::<u64>(Some(key), Some(None));
+    let generation_absent = observation_page_read(None, Some(Some(51u64)));
+    assert(pending matches ObservationPageRead::Lookup(bytes) && bytes@ == key@);
+    assert(hit matches ObservationPageRead::Cached(page) && page == 83);
+    assert(miss is Load && generation_absent is Load); // checks observation_page_read_rule with observation_cache_admission_rules_client::observation_page_reads_the_original_key_and_preserves_the_hit in observation_cache_admission_rules::observation_page_reads_the_original_key_and_preserves_the_hit
+}
+
+pub proof fn one_observation_encoding_answer<'a, Row: 'a, Error, F: Fn(&'a Row) -> Result<usize, Error>>(
+    rows: &'a [Row], encode: F, index: int, a: Result<usize, Error>, b: Result<usize, Error>,
+)
+    requires
+        source_page_weight_answers(rows, encode),
+        0 <= index < rows.len(),
+        encode.ensures((&rows@[index],), a),
+        encode.ensures((&rows@[index],), b),
+    ensures a == b,
+{
+}
+
+pub fn observation_page_counts_every_entry_and_returns_the_first_error() {
+    let good_array: [usize; 3] = [4, 9, 2];
+    let bad_array: [usize; 3] = [4, 11, 15];
+    let good: &[usize] = &good_array;
+    let bad: &[usize] = &bad_array;
+    let encode = |entry: &usize| -> (answer: Result<usize, usize>)
+        ensures answer == if *entry > 10 { Err(*entry) } else { Ok(*entry) },
+    { if *entry > 10 { Err(*entry) } else { Ok(*entry) } };
+    let overflow = |_: usize, _: usize| {};
+    assert(good@ =~= seq![4usize, 9, 2]);
+    assert(bad@ =~= seq![4usize, 11, 15]);
+    assert forall |i: int| 0 <= i < good.len()
+        implies encode.ensures((&good@[i],), encoded_reply(&good@[i], encode)) by {
+        assert(i == 0 || i == 1 || i == 2);
+        assert(encode.ensures((&good@[i],), Ok(good@[i])));
+    }
+    assert forall |i: int| 0 <= i < bad.len()
+        implies encode.ensures((&bad@[i],), encoded_reply(&bad@[i], encode)) by {
+        assert(i == 0 || i == 1 || i == 2);
+        assert(encode.ensures((&bad@[i],), if bad@[i] > 10 { Err(bad@[i]) } else { Ok(bad@[i]) }));
+    }
+    let total = source_page_weight(good, encode, overflow);
+    let error = source_page_weight(bad, encode, overflow);
+    assert(encoded_reply(&good@[0], encode) == Ok(4));
+    assert(encoded_reply(&good@[1], encode) == Ok(9));
+    assert(encoded_reply(&good@[2], encode) == Ok(2));
+    assert(encoded_reply(&bad@[0], encode) == Ok(4));
+    assert(encoded_reply(&bad@[1], encode) == Err(11));
+    reveal_with_fuel(encoded_prefix_weight, 4);
+    assert(encoded_prefix_weight(good, encode, 3) == 15);
+    if let Err(value) = error {
+        proof {
+            let index = choose |i: int| source_page_first_encoding_error(bad, encode, i, &value);
+            if index > 1 {
+                assert(encoded_reply(&bad@[1], encode) is Ok);
+            }
+            assert(index == 1);
+        }
+    }
+    assert(total == Ok(15) && error == Err(11)); // checks source_page_weight_rule with observation_cache_admission_rules_client::observation_page_counts_every_entry_and_returns_the_first_error in observation_cache_admission_rules::observation_page_counts_every_entry_and_returns_the_first_error
+}
+
 }
