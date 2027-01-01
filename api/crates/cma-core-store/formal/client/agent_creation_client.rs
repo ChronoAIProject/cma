@@ -10,6 +10,13 @@ fn a_claim_seals_the_operation_of_its_request<'a>(token: &'a str, operation: &'a
     assert(sealed == Ok::<Option<(&'a str, &'a str)>, ForeignClaim>(Some((operation, token))) && unclaimed == Ok::<Option<(&'a str, &'a str)>, ForeignClaim>(None) && foreign is Err); // checks agent_creation_claim_rule with agent_creation_client::a_claim_seals_the_operation_of_its_request in agent_creation::only_a_lifecycle_request_brings_a_claim
 }
 
+fn only_a_pinned_roster_is_not_judged() {
+    let read = judged_credit(AdmissionCredit::Check(Some(7u8)));
+    let unread = judged_credit(AdmissionCredit::<u8>::Check(None));
+    let pinned = judged_credit(AdmissionCredit::<u8>::PinnedCreate);
+    assert(read == Some(Some(7u8)) && unread == Some(None::<u8>) && pinned is None); // checks agent_creation_credit_rule with agent_creation_client::only_a_pinned_roster_is_not_judged in agent_creation::only_a_pinned_roster_is_admitted_without_a_credit_check
+}
+
 fn a_refused_gate_stops_a_request() {
     let refused = gate_holds(Some(false));
     let passed = gate_holds(Some(true));

@@ -48,6 +48,27 @@ fn lifecycle_session_preserves_disabled_parent_and_owner_routes() {
 }
 
 #[test]
+fn a_first_effect_is_judged_for_the_owner_of_its_sandbox() {
+    use FirstEffectCredit::{Check, ForeignParent, MissingParent, Unasked};
+
+    for parent in [None, Some((7, "other")), Some((7, "owner"))] {
+        assert_eq!(first_effect_credit(false, parent, "owner"), Unasked);
+    }
+    assert_eq!(
+        first_effect_credit::<u32>(true, None, "owner"),
+        MissingParent
+    );
+    assert_eq!(
+        first_effect_credit(true, Some((7, "other")), "owner"),
+        ForeignParent
+    );
+    assert_eq!(
+        first_effect_credit(true, Some((7, "owner")), "owner"),
+        Check(7)
+    );
+}
+
+#[test]
 fn lifecycle_session_rejects_missing_parent_and_keeps_driver_error() {
     assert_eq!(
         lifecycle_credit_parent_row::<u32, u32>(Ok(None)),

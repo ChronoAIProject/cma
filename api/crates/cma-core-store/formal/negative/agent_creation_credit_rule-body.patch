@@ -1,0 +1,10 @@
+--- a/src/agent_admission/creation/rules.rs
++++ b/src/agent_admission/creation/rules.rs
+@@ -38,5 +38,6 @@
+ pub fn judged_credit<P>(credit: AdmissionCredit<P>) -> Option<Option<P>> {
+     match credit {
+-        AdmissionCredit::Check(preflight) => Some(preflight),
++        AdmissionCredit::Check(Some(preflight)) => Some(Some(preflight)),
++        AdmissionCredit::Check(None) => None,
+         AdmissionCredit::PinnedCreate => None,
+     }

@@ -34,7 +34,9 @@ use crate::{
 
 #[doc(hidden)]
 pub mod rules;
-use rules::{command_origin, gate_holds, keeps_message, lifecycle_claim, CommandOrigin};
+use rules::{
+    command_origin, gate_holds, judged_credit, keeps_message, lifecycle_claim, CommandOrigin,
+};
 
 type Answer<'a, T> = BoxFuture<'a, Result<T, ApplyError>>;
 
@@ -134,13 +136,8 @@ pub struct CreationWork<'c, A, P> {
     pub reservation: ReservationWork<'c, A>,
 }
 
-/// Whether the owner of the Sandbox is judged for a new Agent.
-#[derive(Clone, Copy)]
-pub enum AdmissionCredit<'a> {
-    Check(Option<&'a CreditPreflight>),
-    /// The roster that the admitted creation of its Sandbox has pinned. That creation was judged already.
-    PinnedCreate,
-}
+/// Whether the owner of the Sandbox is judged for a new Agent, with the standing read before the transaction.
+pub type AdmissionCredit<'a> = rules::AdmissionCredit<&'a CreditPreflight>;
 
 /// One request, and how its caller wants the Agent admitted.
 #[derive(Clone, Copy)]
@@ -284,7 +281,7 @@ async fn pass_gates<A>(
     Ok(ControlFlow::Continue(Opened { launch, path }))
 }
 
-// formal: blocked — Judge the owner of the Sandbox for every new Agent but one of a pinned roster. | MongoDB driver and the standing port of the application | A request without a preflight is judged too. The standing decides in the application. | agent_creation::only_a_pinned_roster_is_admitted_without_a_credit_check
+// formal: core — Judge the owner of the Sandbox for every new Agent but one of a pinned roster. | MongoDB driver and the standing port of the application | A request without a preflight is judged too. The standing decides in the application. | agent_admission::creation::rules::judged_credit
 async fn check_credit<A>(
     store: &A,
     steps: &CreationSteps<A>,
@@ -292,9 +289,8 @@ async fn check_credit<A>(
     sandbox: &Sandbox,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let preflight = match credit {
-        AdmissionCredit::Check(preflight) => preflight,
-        AdmissionCredit::PinnedCreate => return Ok(()),
+    let Some(preflight) = judged_credit(credit) else {
+        return Ok(());
     };
     (steps.check_credit)(store, session, sandbox, preflight)
         .await

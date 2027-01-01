@@ -51,6 +51,20 @@ pub open spec fn lifecycle_credit_parent_row_rule<D, E>(
     }
 }
 
+pub open spec fn first_effect_credit_rule<R>(
+    installed: bool, parent: Option<(R, &str)>, owner: &str, asked: FirstEffectCredit<R>,
+) -> bool {
+    match parent {
+        _ if !installed => asked is Unasked,
+        None => asked is MissingParent,
+        Some((parent, payer)) => if payer@ == owner@ {
+            asked == FirstEffectCredit::Check(parent)
+        } else {
+            asked is ForeignParent
+        },
+    }
+}
+
 pub open spec fn canary_credit_preflight_rule<F, D, E>(
     fresh: Option<F>, redemption: Option<Result<Option<D>, E>>, read: bool,
 ) -> bool {

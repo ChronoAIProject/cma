@@ -23,6 +23,25 @@ pub fn lifecycle_claim<'a>(
     }
 }
 
+/// Whether the owner of the Sandbox is judged for a new Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionCredit<P> {
+    /// Judge the owner, with the standing that was read before, if there is one.
+    Check(Option<P>),
+    /// The roster that the admitted creation of its Sandbox has pinned. That creation was judged already.
+    PinnedCreate,
+}
+
+// Rule — Only an Agent of a pinned roster is admitted without judging the owner. Every other one is judged, also without a standing that was read before.
+#[cfg_attr(verus_keep_ghost, verus_spec(judged => ensures agent_creation_credit_rule(credit, judged)))]
+pub fn judged_credit<P>(credit: AdmissionCredit<P>) -> Option<Option<P>> {
+    match credit {
+        AdmissionCredit::Check(preflight) => Some(preflight),
+        AdmissionCredit::PinnedCreate => None,
+    }
+}
+
 // Rule — A gate that was asked must have answered yes. A gate that this request does not need stops nothing.
 #[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures agent_creation_gate_rule(answer, holds)))]
 pub fn gate_holds(answer: Option<bool>) -> bool {

@@ -8,6 +8,13 @@ pub open spec fn agent_creation_claim_rule<'a>(token: Option<&'a str>, operation
     }
 }
 
+pub open spec fn agent_creation_credit_rule<P>(credit: AdmissionCredit<P>, judged: Option<Option<P>>) -> bool {
+    match credit {
+        AdmissionCredit::Check(preflight) => judged == Some(preflight),
+        AdmissionCredit::PinnedCreate => judged is None,
+    }
+}
+
 pub open spec fn agent_creation_gate_rule(answer: Option<bool>, holds: bool) -> bool {
     holds <==> answer != Some(false)
 }
