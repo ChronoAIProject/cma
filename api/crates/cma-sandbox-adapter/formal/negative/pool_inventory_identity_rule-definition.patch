@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy_spec.rs
+@@ -10,3 +10,3 @@
+         Err(InventoryPageError::RepeatedIdentity)
+-    } else if count > 10_000 {
++    } else if count > 10_001 {
+         Err(InventoryPageError::IdentityLimit)

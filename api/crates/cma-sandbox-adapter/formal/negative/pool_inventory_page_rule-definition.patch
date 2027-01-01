@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy_spec.rs
+@@ -25,3 +25,3 @@
+         Err(InventoryPageError::ContinuationDidNotAdvance)
+-    } else if page_number >= 100 {
++    } else if page_number > 100 {
+         Err(InventoryPageError::PageLimit)

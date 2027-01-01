@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy.rs
+@@ -28,3 +28,3 @@
+     inventory_next_page(
+-        inventory_token_length(cursor_bytes) && matches!(inserted, Some(true)),
++        matches!(inserted, Some(true)),
+         page_number,

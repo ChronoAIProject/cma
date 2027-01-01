@@ -574,3 +574,4 @@ mod provider_identity;
 
 mod native_runtime_upgrade;
 mod pool_management_status;
+mod pool_management_inventory;

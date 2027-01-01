@@ -1,13 +1,12 @@
 //! Discover and resize original pools without replacing their admission policy.
-use std::collections::BTreeSet;
-
 use cma_sandbox_adapter::{
+    claim_inventory_policy::InventoryPageError,
+    management_inventory::{list_pool_inventory, PoolInventoryError},
     management_status::{native_pool_ready, native_pool_target},
     management_status_policy::native_pool_canary_target_allowed,
 };
-use futures_util::{stream, StreamExt};
 use kube::{
-    api::{DynamicObject, ListParams, Patch, PatchParams},
+    api::{DynamicObject, Patch, PatchParams},
     ResourceExt,
 };
 use serde::{Deserialize, Serialize};
@@ -15,10 +14,10 @@ use serde_json::json;
 
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
-    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result, OWNER_LABEL,
+    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
 
-pub(super) const INVENTORY_DISCOVERY_CONCURRENCY: usize = 16;
+pub(super) use cma_sandbox_adapter::management_inventory::INVENTORY_DISCOVERY_CONCURRENCY;
 /// Entries into the legacy inventory, counted before its cache or listing path.
 const LEGACY_INVENTORY_CALLS: &str = "cma_warm_pool_legacy_inventory_calls_total";
 
@@ -222,6 +221,7 @@ impl AgentSandboxPools {
 
     /// Return a complete, bounded inventory. Readiness is useful only when the
     /// controller has observed the exact generation; it is not a reservation.
+    // formal: blocked — Authorize cached or live inventory and sort the complete result. | Kubernetes reflector and provider inventory | Keep the synced cache ahead of the zero-list gate, forward the existing discovery, and sort only a completed scan. | agent_sandbox::pool::management_tests::inventory_requires_complete_consistent_nonduplicating_bounded_pages
     pub async fn inventory(&self) -> Result<Vec<NativePoolStatus>> {
         metrics::counter!(LEGACY_INVENTORY_CALLS).increment(1);
         if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
@@ -230,51 +230,14 @@ impl AgentSandboxPools {
         if self.zero_list_enabled() {
             return Err(unavailable("warm pool reflector not synced"));
         }
-        let mut params = ListParams::default()
-            .labels(&format!("{OWNER_LABEL}={}", self.config.deployment))
-            .limit(100);
-        let mut cursors = BTreeSet::new();
-        let mut names = BTreeSet::new();
-        let mut uids = BTreeSet::new();
-        let mut version = None;
-        let mut result = Vec::new();
-        for _ in 0..100 {
-            let page = self.pools.list(&params).await.map_err(api_error)?;
-            let observed_version = page
-                .metadata
-                .resource_version
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| unavailable("native pool inventory has no resource version"))?;
-            if version.as_ref().is_some_and(|v| v != &observed_version) {
-                return Err(unavailable("native pool inventory changed between pages"));
-            }
-            version = Some(observed_version);
-            for pool in &page.items {
-                if !names.insert(pool.name_any()) || !uids.insert(pool.uid()) {
-                    return Err(rejected("native pool inventory repeats an identity"));
-                }
-                if names.len() > 10_000 {
-                    return Err(unavailable("native pool inventory exceeds its bound"));
-                }
-            }
-            let mut discovered = stream::iter(page.items)
-                .map(|pool| async move { self.discover_for_inventory(&pool).await })
-                .buffer_unordered(INVENTORY_DISCOVERY_CONCURRENCY);
-            while let Some(item) = discovered.next().await {
-                if let Some(status) = item? {
-                    result.push(status);
-                }
-            }
-            let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {
-                result.sort_by(|a, b| a.binding.name.cmp(&b.binding.name));
-                return Ok(result);
-            };
-            if cursor.len() > 16_384 || !cursors.insert(cursor.clone()) {
-                return Err(unavailable("native pool inventory did not advance"));
-            }
-            params = params.continue_token(&cursor);
-        }
-        Err(unavailable("native pool inventory exceeds its page bound"))
+        let mut result =
+            list_pool_inventory(&self.pools, &self.config.deployment, |pool| async move {
+                self.discover_for_inventory(&pool).await
+            })
+            .await
+            .map_err(pool_inventory_error)?;
+        result.sort_by(|a, b| a.binding.name.cmp(&b.binding.name));
+        Ok(result)
     }
 
     /// Select only the exact immutable image/resources/home and current Pod
@@ -393,6 +356,36 @@ impl AgentSandboxPools {
             super::binding_resources::admitting(&updated)?;
         }
         Ok(updated)
+    }
+}
+
+// formal: blocked — Preserve the original list, discovery and snapshot errors. | kube::Error and Layer 3 AdapterError | Preserve provider and discovery payloads and the precise page refusal. | agent_sandbox::pool::management_tests::inventory_error_preserves_provider_and_page_dispositions
+pub(super) fn pool_inventory_error(
+    error: PoolInventoryError<crate::AdapterError>,
+) -> crate::AdapterError {
+    match error {
+        PoolInventoryError::Provider(error) => api_error(error),
+        PoolInventoryError::Discovery(error) => error,
+        PoolInventoryError::Page(error) => match error {
+            InventoryPageError::MissingVersion => {
+                unavailable("native pool inventory has no resource version")
+            }
+            InventoryPageError::VersionChanged => {
+                unavailable("native pool inventory changed between pages")
+            }
+            InventoryPageError::MissingIdentity | InventoryPageError::RepeatedIdentity => {
+                rejected("native pool inventory repeats an identity")
+            }
+            InventoryPageError::IdentityLimit => {
+                unavailable("native pool inventory exceeds its bound")
+            }
+            InventoryPageError::ContinuationDidNotAdvance => {
+                unavailable("native pool inventory did not advance")
+            }
+            InventoryPageError::PageLimit => {
+                unavailable("native pool inventory exceeds its page bound")
+            }
+        },
     }
 }
 

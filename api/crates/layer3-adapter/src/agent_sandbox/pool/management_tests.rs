@@ -216,6 +216,65 @@ fn page(items: Vec<serde_json::Value>, cursor: Option<&str>, version: &str) -> s
         "metadata":{"resourceVersion":version,"continue":cursor},"items":items})
 }
 
+#[test]
+fn inventory_error_preserves_provider_and_page_dispositions() {
+    use super::management::pool_inventory_error;
+    use crate::AdapterError::{AtCapacity, Rejected, Unavailable};
+    use cma_sandbox_adapter::claim_inventory_policy::InventoryPageError::*;
+    use cma_sandbox_adapter::management_inventory::PoolInventoryError;
+
+    let throttled: kube::core::Status = serde_json::from_value(json!({
+        "status": "Failure", "code": 429, "reason": "TooManyRequests", "message": "test quota"
+    }))
+    .unwrap();
+    assert_eq!(
+        pool_inventory_error(PoolInventoryError::Provider(kube::Error::Api(Box::new(
+            throttled,
+        )))),
+        AtCapacity("Kubernetes API throttled the request".into()),
+    );
+    let discovery = Rejected("original template discovery refusal".into());
+    assert_eq!(
+        pool_inventory_error(PoolInventoryError::Discovery(discovery)),
+        Rejected("original template discovery refusal".into())
+    );
+    for (error, expected) in [
+        (
+            MissingVersion,
+            Unavailable("native pool inventory has no resource version".into()),
+        ),
+        (
+            VersionChanged,
+            Unavailable("native pool inventory changed between pages".into()),
+        ),
+        (
+            RepeatedIdentity,
+            Rejected("native pool inventory repeats an identity".into()),
+        ),
+        (
+            MissingIdentity,
+            Rejected("native pool inventory repeats an identity".into()),
+        ),
+        (
+            IdentityLimit,
+            Unavailable("native pool inventory exceeds its bound".into()),
+        ),
+        (
+            ContinuationDidNotAdvance,
+            Unavailable("native pool inventory did not advance".into()),
+        ),
+        (
+            PageLimit,
+            Unavailable("native pool inventory exceeds its page bound".into()),
+        ),
+    ] {
+        assert_eq!(
+            pool_inventory_error(PoolInventoryError::Page(error)),
+            expected
+        );
+    }
+}
+
 #[tokio::test]
 async fn inventory_requires_complete_consistent_nonduplicating_bounded_pages() {
     for failure in [

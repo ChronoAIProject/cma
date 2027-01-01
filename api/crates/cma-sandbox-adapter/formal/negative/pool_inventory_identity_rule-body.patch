@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy.rs
+@@ -18,3 +18,3 @@
+ ) -> Result<(), InventoryPageError> {
+-    inventory_registered_identity(name_inserted && matches!(uid_inserted, Some(true)), count)
++    inventory_registered_identity(name_inserted, count)
+ }

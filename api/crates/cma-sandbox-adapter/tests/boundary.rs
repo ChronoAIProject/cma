@@ -996,3 +996,5 @@ mod provider_identity;
 mod native_runtime_upgrade;
 #[path = "boundary/pool_management_status.rs"]
 mod pool_management_status;
+#[path = "boundary/pool_management_inventory.rs"]
+mod pool_management_inventory;

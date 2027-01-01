@@ -1990,3 +1990,13 @@ items = [
     "management_status_policy", "management_status_policy::native_pool_target_value",
     "management_status_policy::native_pool_ready_value", "management_status_policy::native_pool_canary_target_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read a complete bounded native pool inventory on the original deployment snapshot."
+items = [
+    "management_inventory", "management_inventory::PoolInventoryError",
+    "management_inventory::INVENTORY_DISCOVERY_CONCURRENCY", "management_inventory::list_pool_inventory",
+    "management_inventory_policy", "management_inventory_policy::pool_inventory_register_identity",
+    "management_inventory_policy::pool_inventory_next_page",
+]
