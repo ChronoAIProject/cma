@@ -176,5 +176,9 @@ instead = ["layer2-core"]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Admit the Recorder's requested quiet-output age and frame limits."
-items = ["output_coalesce_policy", "output_coalesce_policy::admits_output_coalesce_policy"]
+text = "Admit the Recorder's requested quiet-output limits and leave a slot for the frame that triggers the write."
+items = [
+    "output_coalesce_policy",
+    "output_coalesce_policy::admits_output_coalesce_policy",
+    "output_coalesce_policy::quiet_output_has_room",
+]
