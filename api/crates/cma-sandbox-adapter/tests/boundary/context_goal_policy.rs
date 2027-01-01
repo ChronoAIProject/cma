@@ -107,3 +107,61 @@ fn refresh_keeps_absent_and_unsafe_goal_distinct() {
         }
     }
 }
+
+#[test]
+fn actual_goal_owner_keeps_original_frame_and_sticky_veto() {
+    use cma_sandbox_adapter::hosted_context_goal::{ContextGoalFrame, Observation};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    struct Frame {
+        value: Arc<Value>,
+        share: bool,
+    }
+    impl std::ops::Deref for Frame {
+        type Target = Value;
+        fn deref(&self) -> &Value {
+            &self.value
+        }
+    }
+    impl ContextGoalFrame for Frame {
+        fn shared_context_frame(&self) -> Option<Self> {
+            self.share.then(|| Self {
+                value: self.value.clone(),
+                share: true,
+            })
+        }
+    }
+
+    let frame = |session: &str, goal: Value, share| Frame {
+        value: Arc::new(json!({"params": {"sessionId":session,"update":{
+            "sessionUpdate":"session_info_update","_meta":{"goal":goal}
+        }}})),
+        share,
+    };
+    for share in [false, true] {
+        let first = frame("session", Value::Null, share);
+        let owner = Arc::downgrade(&first.value);
+        let mut observed = None;
+        Observation::read(&first).unwrap().record(&mut observed);
+        assert!(observed.as_ref().unwrap().is_safe_for("session"));
+        assert!(!observed.as_ref().unwrap().is_safe_for("other"));
+        drop(first);
+        assert_eq!(owner.upgrade().is_some(), share);
+
+        let foreign = frame("other", json!({"active":true}), share);
+        Observation::read(&foreign).unwrap().record(&mut observed);
+        assert!(observed.as_ref().unwrap().is_safe_for("session"));
+        let active = frame("session", json!({"active":true}), share);
+        Observation::read(&active).unwrap().record(&mut observed);
+        assert!(!observed.as_ref().unwrap().is_safe_for("session"));
+        let null = frame("session", Value::Null, share);
+        Observation::read(&null).unwrap().record(&mut observed);
+        assert!(!observed.as_ref().unwrap().is_safe_for("session"));
+        drop(observed);
+        assert!(owner.upgrade().is_none());
+
+        let malformed = Frame { value: Arc::new(json!({"params": {"sessionId":false}})), share };
+        assert!(Observation::read(&malformed).is_none());
+    }
+}

@@ -22,7 +22,7 @@ pub struct ContextGoal<F> {
 }
 
 impl<F: ContextGoalFrame> ContextGoal<F> {
-    // formal: no decision — Borrow the retained session identifier and safety flag.
+    // formal: blocked — Borrow the exact retained frame session and safety flag. | Serde JSON and frame dereference | Preserve the original optional session field for the exact checked identity decision. | context_goal_policy::actual_goal_owner_keeps_original_frame_and_sticky_veto
     fn state(&self) -> ContextGoalState<'_> {
         let session = match &self.session {
             Session::Legacy(id) => Some(id.as_str()),
@@ -52,7 +52,7 @@ pub struct Observation<'a, F> {
 }
 
 impl<'a, F: ContextGoalFrame> Observation<'a, F> {
-    // formal: blocked — Read the original JSON session, update tag and goal node. | Serde JSON projection | Apply context_goal_update_kind to the actual optional tag and preserve the actual null marker. | hosted::context_goal::tests::malformed_or_unrelated_observations_do_not_retain_a_frame
+    // formal: blocked — Read the original JSON session, update tag and goal node. | Serde JSON projection | Apply context_goal_update_kind to the actual optional tag and preserve the actual null marker. | context_goal_policy::actual_goal_owner_keeps_original_frame_and_sticky_veto
     pub fn read(frame: &'a F) -> Option<Self> {
         let params = frame.get("params")?;
         let session = params.get("sessionId")?.as_str()?;
@@ -68,7 +68,7 @@ impl<'a, F: ContextGoalFrame> Observation<'a, F> {
         })
     }
 
-    // formal: core — Apply the checked session update while retaining the original JSON frame. | hosted_context_goal_policy::context_goal_update
+    // formal: blocked — Apply the checked session update and retain the original charged frame. | Charged frame sharing and legacy String custody | Use the exact session update rule, then preserve the provided frame's corresponding owner without copying an admitted tree. | context_goal_policy::actual_goal_owner_keeps_original_frame_and_sticky_veto
     pub fn record(self, observed: &mut Option<ContextGoal<F>>) {
         let Self {
             frame,
