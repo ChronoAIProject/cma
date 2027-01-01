@@ -19,6 +19,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -1692,4 +1695,18 @@ items = [
     "canary_grant::CanaryGrantIssuance::policy_revision", "canary_grant::CanaryGrantIssuance::consent_sha256",
     "canary_grant::CanaryGrantIssuance::expires_at_ms", "canary_grant::canary_issuance_revision",
     "canary_grant::canary_revision_successor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run the original startup probe deadlines and wake both warm pool controllers."
+items = [
+    "startup", "startup::SEED_BUDGET", "startup::INITIAL_SYNC_BUDGET",
+    "startup::probe_pool_startup", "startup::launch_pool_workers", "startup::record_initial_sync",
+    "startup_policy", "startup_policy::InitialSync", "startup_policy::InitialSync::Synced",
+    "startup_policy::InitialSync::Deferred", "startup_policy::InitialSync::label",
+    "startup_policy::initial_sync_outcome", "startup_policy::LaneSeedOutcome",
+    "startup_policy::LaneSeedOutcome::Complete", "startup_policy::LaneSeedOutcome::Unavailable",
+    "startup_policy::LaneSeedOutcome::Unavailable::0", "startup_policy::LaneSeedOutcome::TimedOut",
+    "startup_policy::lane_seed_outcome",
 ]

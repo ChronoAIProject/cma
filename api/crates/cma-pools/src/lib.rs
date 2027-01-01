@@ -51,6 +51,8 @@ pub mod runtime_pointer;
 pub mod runtime_pointer_source;
 pub mod selection;
 pub mod spare_retirement;
+pub mod startup;
+pub mod startup_policy;
 pub mod target_operation;
 pub mod target_step;
 pub mod transaction_retry;

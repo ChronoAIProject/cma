@@ -70,6 +70,8 @@ mod cold_generation;
 mod cold_provision;
 #[path = "cases/desired_release.rs"]
 mod desired_release;
+#[path = "cases/startup.rs"]
+mod startup;
 #[path = "cases/target_step.rs"]
 mod target_step;
 #[path = "cases/transaction_retry.rs"]

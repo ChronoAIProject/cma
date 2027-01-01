@@ -122,6 +122,8 @@ use cma_pools::canary_grant::{
     CanaryGrantState,
 };
 
+use cma_pools::startup_policy::{initial_sync_outcome, lane_seed_outcome, InitialSync};
+
 verus! {
 
 pub fn check_pool_retry_jitter() {
@@ -197,6 +199,26 @@ pub fn check_canary_issuance_revision(original: &CanaryGrantIssuance<'_>)
     let underflow = canary_issuance_revision(original, i64::MIN, &CanaryGrantState::Revoked, original, 7);
     let unavailable = canary_issuance_revision(original, 8, &CanaryGrantState::Issued, original, i64::MAX);
     assert(issued == Some(8i64) && revoked == Some(8i64) && changed is None && underflow is None && unavailable is None); // checks canary_issuance_revision_rule as canary-issuance-revision with check_canary_issuance_revision in canary_grant::canary_issuance_recovers_the_exact_original_revision
+}
+
+pub fn check_initial_sync_label() {
+    let synced = InitialSync::Synced.label();
+    let deferred = InitialSync::Deferred.label();
+    assert(synced@ == "synced"@ && deferred@ == "deferred"@); // checks initial_sync_label_rule as initial-sync-label with check_initial_sync_label in startup::pool_startup_outcomes_keep_their_exact_labels_and_errors
+}
+
+pub fn check_initial_sync_outcome() {
+    let yes = initial_sync_outcome(Some(true));
+    let no = initial_sync_outcome(Some(false));
+    let timed_out = initial_sync_outcome(None);
+    assert(yes is Synced && no is Deferred && timed_out is Deferred); // checks initial_sync_outcome_rule as initial-sync-outcome with check_initial_sync_outcome in startup::pool_startup_outcomes_keep_their_exact_labels_and_errors
+}
+
+pub fn check_lane_seed_outcome(error: i64) {
+    let ok = lane_seed_outcome(Some(Ok::<(),i64>(())));
+    let failed = lane_seed_outcome(Some(Err(error)));
+    let timed_out = lane_seed_outcome::<i64>(None);
+    assert(ok is Complete && (failed matches cma_pools::startup_policy::LaneSeedOutcome::Unavailable(value) && value == error) && timed_out is TimedOut); // checks lane_seed_outcome_rule as lane-seed-outcome with check_lane_seed_outcome in startup::pool_startup_outcomes_keep_their_exact_labels_and_errors
 }
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
