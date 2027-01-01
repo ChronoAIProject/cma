@@ -1,5 +1,6 @@
 use super::fixtures::{ledger, running_with, settled, turn};
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[tokio::test]

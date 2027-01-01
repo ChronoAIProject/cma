@@ -143,7 +143,8 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
     assert_eq!(command.get_str("status").ok(), Some("queued"));
     assert_eq!(command.get_i64("startup_release_fence").ok(), Some(1));
     startup::assert_malformed_startup_release(&store, &claim, &proof, &at).await;
-    use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::CommandClaimRequest;
     let command_now = std::time::SystemTime::now();
     let advanced = store
         .claim_next_command(CommandClaimRequest {

@@ -210,6 +210,7 @@ zeroize = "1.9.0"
 cma-kit-telemetry = { path = "crates/cma-kit-telemetry" }
 cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
+cma-core-store = { path = "crates/cma-core-store" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
 cma-operation-runner = { path = "crates/cma-operation-runner" }

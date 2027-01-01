@@ -1,6 +1,7 @@
 //! An enabled platform meter requires a valued hold for every model commitment.
 use super::super::budget_tests::{configure_metered, open_platform, period_row};
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::budget::{
     BudgetError, Closure, ClosureReason, ModelRequest, RequestBudget, RequestScope,
 };

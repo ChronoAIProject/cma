@@ -209,10 +209,9 @@ async fn known_aborted_refresh_mismatch_without_receipt_or_with_non_terminal_fai
     ));
     assert!(h
         .store
-        .command_work_page(&PageRequest::default())
+        .command_work_rows(&PageRequest::default())
         .await
         .unwrap()
-        .items
         .is_empty());
 
     let queued = h

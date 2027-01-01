@@ -6,17 +6,6 @@ use crate::AgentId;
 
 pub const MAX_COMMAND_RECONCILE_HEADS: usize = 50;
 
-pub(super) fn recheck_delay(
-    status: AgentResponseStatus,
-    configured: std::time::Duration,
-) -> std::time::Duration {
-    if status.is_terminal() {
-        std::time::Duration::ZERO
-    } else {
-        configured
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandReconcileHead {
     pub agent_id: AgentId,
@@ -32,7 +21,8 @@ impl AdmittedAgentCommand {
     // A running message can accumulate text and tool events without any
     // ledger transition. This is a short scheduling hint, never an idle
     // audit exemption or authority to acknowledge a later cursor.
-    pub(in crate::sandbox) fn streaming_progress(&self, head: &CommandReconcileHead) -> bool {
+    #[doc(hidden)]
+    pub fn streaming_progress(&self, head: &CommandReconcileHead) -> bool {
         let (Some(dispatch), Some(observation)) = (&self.work.dispatch, &self.work.observation)
         else {
             return false;

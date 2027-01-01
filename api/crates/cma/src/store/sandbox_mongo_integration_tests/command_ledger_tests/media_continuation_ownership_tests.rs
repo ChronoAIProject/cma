@@ -1,14 +1,12 @@
 use super::*;
 use crate::store::agent_ownership::command_test_support::handoff;
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_conversation_service::agent_command_worker::{AgentCommandExecution, AgentCommandWorker};
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
-    sandbox::{
-        agent_io::{
-            AgentCommandExecution, AgentCommandWorker, CommandAttempt, CommandPreparationError,
-            CommandReadiness,
-        },
-        AgentMessageAssembly, DurableAgentUpdateRecorder,
-    },
+    sandbox::{AgentMessageAssembly, DurableAgentUpdateRecorder},
 };
 
 #[tokio::test]

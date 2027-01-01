@@ -1,7 +1,17 @@
 use super::{
     now_rfc3339, AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
-    AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
+    AgentResponseStatus, AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
 };
+
+/// A dispatched command is checked again after the configured delay until it has
+/// ended.
+pub(super) fn recheck_delay(status: AgentResponseStatus, configured: Duration) -> Duration {
+    if status.is_terminal() {
+        Duration::ZERO
+    } else {
+        configured
+    }
+}
 
 pub(super) const SCOPE_RECHECK_DELAY: Duration = Duration::from_secs(2);
 
@@ -21,8 +31,10 @@ pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duratio
     // A transient observation must not add fifteen seconds to a fresh chat
     // message. Age the retry pace from its immutable admission receipt so a
     // sustained outage returns to normal polling, including after restarts.
-    let age = crate::seconds_from_rfc3339(&now_rfc3339())
-        .zip(crate::seconds_from_rfc3339(&command.receipt.admitted_at))
+    let age = layer2_core::seconds_from_rfc3339(&now_rfc3339())
+        .zip(layer2_core::seconds_from_rfc3339(
+            &command.receipt.admitted_at,
+        ))
         .and_then(|(now, admitted)| now.checked_sub(admitted));
     match age {
         Some(0..30) => Duration::from_secs(1),
@@ -57,11 +69,11 @@ pub(super) fn api_message_recheck_delay(
     {
         return UNCLAIMED_RECHECK_DELAY;
     }
-    let observed = crate::seconds_from_rfc3339(now);
+    let observed = layer2_core::seconds_from_rfc3339(now);
     let age = observed
-        .zip(crate::seconds_from_rfc3339(deadline))
+        .zip(layer2_core::seconds_from_rfc3339(deadline))
         .filter(|(now, deadline)| now < deadline)
-        .zip(crate::seconds_from_rfc3339(admitted_at))
+        .zip(layer2_core::seconds_from_rfc3339(admitted_at))
         .and_then(|((now, _), admitted)| now.checked_sub(admitted));
     match age {
         Some(0..30) => Duration::from_secs(1),
@@ -74,7 +86,7 @@ pub(super) fn api_message_recheck_delay(
 /// scanning past blocked messages. A restart may shorten this process-local
 /// cooldown; every attempt still rereads and reauthorizes the command.
 pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration) -> Duration {
-    let remaining = crate::seconds_from_rfc3339(&command.queue_deadline)
+    let remaining = layer2_core::seconds_from_rfc3339(&command.queue_deadline)
         .and_then(|seconds| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
         .and_then(|deadline| deadline.duration_since(std::time::SystemTime::now()).ok())
         .unwrap_or_default();

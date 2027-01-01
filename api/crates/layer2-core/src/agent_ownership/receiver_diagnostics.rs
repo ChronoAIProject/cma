@@ -16,7 +16,8 @@ pub(super) fn acquisition_refused(reason: &'static str) {
     let _ = ACQUISITION_REFUSAL.try_with(|refusal| refusal.set(Some(reason)));
 }
 
-pub(crate) async fn capture_acquisition_refusal<T>(
+#[doc(hidden)]
+pub async fn capture_acquisition_refusal<T>(
     acquire: impl Future<Output = T>,
 ) -> (T, Option<&'static str>) {
     ACQUISITION_REFUSAL

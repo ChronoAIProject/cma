@@ -5,6 +5,7 @@ use super::*;
 use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use crate::sandbox::live_agents::OnDemandAttachments;
 use crate::store::agent_capacity_recovery::RecoveryService;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::ResourceAccessService;

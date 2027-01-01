@@ -1,5 +1,7 @@
 //! Exercise busy appends using the production worker and actual Mongo claims.
 use super::*;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::agent_ownership::OwnershipStore;
 use layer3_adapter::{
     ConversationUpdate, PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource, TurnStopReason,

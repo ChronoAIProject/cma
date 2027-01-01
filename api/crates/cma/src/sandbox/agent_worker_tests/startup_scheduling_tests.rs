@@ -367,7 +367,7 @@ async fn worker_dispatches_the_original_command_released_by_ready() {
 
 #[tokio::test]
 async fn startup_without_a_first_prompt_releases_no_command() {
-    use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
     use layer2_core::sandbox::store::{AgentStartupPublication, PageRequest};
 
     let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;

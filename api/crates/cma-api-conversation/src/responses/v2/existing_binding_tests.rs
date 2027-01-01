@@ -10,9 +10,10 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn borrowed_binding_queue_lifetime_is_pinned_at_admission_and_replay() {
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
     use layer2_core::{
         ids::AgentResponseId,
-        sandbox::agent_io::{AgentCommandStore, AgentCommandWorkerStore, CommandFailureCode},
+        sandbox::agent_io::{AgentCommandStore, CommandFailureCode},
     };
     let (app, store, access, original) = fixture().await;
     let authority = access

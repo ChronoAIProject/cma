@@ -221,7 +221,8 @@ pub(in crate::store) async fn assert_park_retains_cancel_requirement(
     database: &Database,
     pending: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
 ) {
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentCommandWorkerStore};
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
 
     let id = &pending.receipt.envelope.command_id;
     let filter = doc! {"_id": id.as_str()};

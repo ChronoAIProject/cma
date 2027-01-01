@@ -1,6 +1,10 @@
 use super::*;
 use crate::store::agent_commands::worker::Change;
 use crate::store::agent_log_segments::{command_worker, transaction_scope::TransactionScope};
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_conversation_service::agent_command_worker::{AgentCommandExecution, AgentCommandWorker};
 
 // Require a fresh authorization at execution, as when a readiness
 // authorization expires while the command is being claimed.

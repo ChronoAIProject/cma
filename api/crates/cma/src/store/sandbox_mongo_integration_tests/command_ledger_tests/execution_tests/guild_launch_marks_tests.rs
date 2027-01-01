@@ -4,6 +4,8 @@
 //! which the answer and the rounds decide on one document.
 use super::*;
 use crate::store::guild_launch::MARKS;
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use cma_trigger::guild_shares::launch::{
     GuildLaunchAnswer, GuildLaunchMarkStore, GuildLaunchReadiness, GuildLaunchStopReason,
 };
@@ -318,7 +320,7 @@ async fn a_turn_stopped_for_two_reasons_keeps_the_windows_it_began_with() {
         let asked = world.stops().await;
         assert_eq!(asked.len(), 1, "{first:?}");
         // The request is lost before a worker takes it.
-        layer2_core::sandbox::agent_io::AgentCommandWorkerStore::reject_unclaimed_command(
+        cma_core_store::agent_command_worker_store::AgentCommandWorkerStore::reject_unclaimed_command(
             store.as_ref(),
             &asked[0].receipt.envelope.command_id,
             asked[0].revision,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_log_telemetry::{isolated_test, snapshot, ScanCaller};
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::fill_normal_capacity;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer3_adapter::{
     ConversationUpdate, PromptIdentity, PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource,
     TurnStopReason,

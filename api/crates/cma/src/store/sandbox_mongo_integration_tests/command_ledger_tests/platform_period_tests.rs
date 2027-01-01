@@ -4,6 +4,7 @@ use super::super::budget_tests::{
     open_platform, period_row, raise_owner_limit,
 };
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::budget::{BudgetError, ClosureReason, PlatformBudgetPolicy, SpendSource};
 use layer3_adapter::{ConversationUpdate, PromptResponse, TurnStopReason};
 

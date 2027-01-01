@@ -67,13 +67,7 @@ pub use command_review::{CommandReview, MAX_COMMAND_REVIEW_PAGE};
 mod targeted_control;
 pub(in crate::sandbox) mod trigger;
 mod work;
-mod worker;
-mod worker_discovery;
-mod worker_funding;
-pub mod worker_renew_plan;
-mod worker_store;
 pub use reconcile_pacing::{CommandReconcileHead, MAX_COMMAND_RECONCILE_HEADS};
-pub use worker_discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentCommand};
 
 pub use admission::{
     AdmissionIntegrity, AdmissionReceipt, AgentActor, AgentAuthorizationRevision,
@@ -155,11 +149,6 @@ pub use work::{
     CommandClaim, CommandClaimRequest, CommandDispatch, CommandFailure, CommandFailureCode,
     CommandLease, CommandObservation, CommandWorkState,
 };
-pub use worker::{
-    AgentCommandExecution, AgentCommandWorker, CommandAttempt, CommandPreparationError,
-    CommandReadiness,
-};
-pub use worker_store::{finish_command_work_page, AgentCommandWorkerStore};
 
 #[cfg(test)]
 mod event_tests;

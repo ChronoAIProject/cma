@@ -195,7 +195,8 @@ impl OwnershipCoordinator {
 
     /// Skip preflight while a lease write runs. Completed or terminated
     /// attempts must reach settlement, even on a skipped heartbeat.
-    pub(crate) fn new_acquisition_deferred(&self, id: &AgentId) -> bool {
+    #[doc(hidden)]
+    pub fn new_acquisition_deferred(&self, id: &AgentId) -> bool {
         match self.owned.lock().unwrap().get(id) {
             Some(slot) => slot
                 .acquisition

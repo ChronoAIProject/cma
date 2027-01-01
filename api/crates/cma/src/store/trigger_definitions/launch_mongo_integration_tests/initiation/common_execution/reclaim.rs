@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::resource_access::{
     CallerContext, MembershipError, OrganizationAuthority, OrganizationChoice,

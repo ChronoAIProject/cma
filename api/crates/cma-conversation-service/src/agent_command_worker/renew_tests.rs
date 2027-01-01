@@ -1,4 +1,4 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -7,11 +7,11 @@ use tokio::time::Instant;
 
 use super::super::*;
 use super::*;
-use crate::ids::AgentResponseId;
-use crate::sandbox::AgentOperationDelivery;
-use crate::{AgentId, SubjectId};
+use layer2_core::ids::AgentResponseId;
+use layer2_core::sandbox::AgentOperationDelivery;
+use layer2_core::{AgentId, SubjectId};
 
-#[path = "worker_settlement_tests.rs"]
+#[path = "settlement_tests.rs"]
 mod settlement;
 
 #[derive(Clone)]
@@ -40,7 +40,7 @@ pub(super) struct HarnessState {
     pub(super) releases: usize,
     read_unavailable: bool,
     joined_owners: bool,
-    head_status: crate::sandbox::AgentStatus,
+    head_status: layer2_core::sandbox::AgentStatus,
     handoff_after_read: Option<AdmittedAgentCommand>,
     checked: usize,
     revoked: bool,
@@ -114,7 +114,7 @@ impl ScriptedHarness {
                 releases: 0,
                 read_unavailable: false,
                 joined_owners: true,
-                head_status: crate::sandbox::AgentStatus::Ready,
+                head_status: layer2_core::sandbox::AgentStatus::Ready,
                 handoff_after_read: None,
                 checked: 0,
                 revoked: false,
@@ -204,7 +204,7 @@ impl AgentCommandWorkerStore for ScriptedHarness {
             .iter()
             .map(|id| CommandReconcileHead {
                 agent_id: id.clone(),
-                sandbox_id: Some(crate::SandboxId(id.as_str().into())),
+                sandbox_id: Some(layer2_core::SandboxId(id.as_str().into())),
                 status: self.state.lock().unwrap().head_status,
                 active_turn: None,
                 runtime_generation: Some(1),
@@ -358,7 +358,7 @@ impl AgentCommandExecution for ScriptedHarness {
 
 #[tokio::test(start_paused = true)]
 async fn paused_revival_precedes_owner_claim_but_delivery_still_requires_the_owner() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -442,7 +442,7 @@ async fn short_local_lease_defers_bearer_check_until_prompt_can_start() {
 }
 
 async fn check_prompt_deferral(revoke: bool) {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, HEARTBEAT_INTERVAL_MS,
         PROTOCOL_VERSION,
     };
@@ -514,7 +514,7 @@ async fn check_prompt_deferral(revoke: bool) {
 
 #[tokio::test(start_paused = true)]
 async fn only_preferred_worker_discovers_an_unowned_live_followup() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
     let store = Arc::new(MemoryOwnershipStore::at_fixed_time(1));
@@ -560,10 +560,10 @@ async fn only_preferred_worker_discovers_an_unowned_live_followup() {
     let mut observed = Vec::new();
     for joined in [true, false] {
         for status in [
-            crate::sandbox::AgentStatus::Starting,
-            crate::sandbox::AgentStatus::Ready,
-            crate::sandbox::AgentStatus::Working,
-            crate::sandbox::AgentStatus::Paused,
+            layer2_core::sandbox::AgentStatus::Starting,
+            layer2_core::sandbox::AgentStatus::Ready,
+            layer2_core::sandbox::AgentStatus::Working,
+            layer2_core::sandbox::AgentStatus::Paused,
         ] {
             {
                 let mut state = h.state.lock().unwrap();
@@ -619,7 +619,7 @@ async fn only_preferred_worker_discovers_an_unowned_live_followup() {
         .envelope
         .agent_id
         .clone();
-    let parent = crate::SandboxId(id.as_str().into());
+    let parent = layer2_core::SandboxId(id.as_str().into());
     let holder = selected[0].ownership.as_ref().unwrap();
     assert!(holder.local(&id).await.is_some());
     assert!(!holder.defer_unowned_prompt(&id, &parent));

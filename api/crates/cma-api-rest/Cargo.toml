@@ -14,7 +14,9 @@ qualification-hooks = ["layer2-core/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-conversation-domain.workspace = true
 cma-conversation-service = { path = "../cma-conversation-service" }
+cma-core-store.workspace = true
 cma-trigger.workspace = true
 cma-types = { workspace = true }
 cma-runtime-policy = { workspace = true }

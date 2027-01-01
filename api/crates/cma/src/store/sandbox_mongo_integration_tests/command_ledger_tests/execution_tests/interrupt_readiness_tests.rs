@@ -1,3 +1,6 @@
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::agent_access_fixtures;

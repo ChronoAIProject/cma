@@ -1,10 +1,10 @@
 use crate::store::agent_ownership::admission::store_deadline;
 use crate::store::agent_ownership::{owner_from, OWNERS};
 use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 use layer2_core::agent_ownership::ReconciliationOwner;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
-    CommandFailureCode, CommandLedgerError,
+    AdmittedAgentCommand, CommandClaim, CommandClaimRequest, CommandFailureCode, CommandLedgerError,
 };
 use layer2_core::sandbox::store::{Page, PageRequest};
 
@@ -201,7 +201,8 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         }
         self.empty_discovery
             .observed(super::super::empty_discovery::Kind::Commands, examined == 0);
-        let mut result = layer2_core::sandbox::agent_io::finish_command_work_page(items, page)?;
+        let mut result =
+            cma_core_store::agent_command_worker_store::finish_command_work_page(items, page)?;
         result.next = next;
         Ok((result, owners))
     }

@@ -9,10 +9,11 @@ use layer2_core::diagnostic_context::DiagnosticContext;
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{
-    AgentCommandWorker, CommandLedgerError, InterruptPickup, ScheduledAgentCommand,
+use cma_conversation_service::agent_command_worker::{
+    AgentCommandWorker, InterruptPickup, ScheduledAgentCommand,
 };
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::{Page, PageRequest};
 use layer2_core::AgentId;
 use tokio::sync::{broadcast, watch, Notify};

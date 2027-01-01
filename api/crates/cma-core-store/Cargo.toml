@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-sandbox-domain.workspace = true
 futures-util.workspace = true
@@ -20,6 +21,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+layer2-core = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]

@@ -3,6 +3,7 @@ use super::super::super::budget_tests::{
 };
 use super::*;
 use crate::store::sandbox_mongo::read_record;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::budget::{OwnerBudget, TurnReservation};
 use layer3_adapter::ConversationUsage;
 

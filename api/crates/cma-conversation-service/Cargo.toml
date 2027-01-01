@@ -15,10 +15,12 @@ base64 = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
+cma-core-store = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 cma-usage = { workspace = true }
 layer2-core = { workspace = true }
+moka = { workspace = true }
 reqwest = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }

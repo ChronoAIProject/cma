@@ -5,9 +5,8 @@ pub(super) use super::startup_publication_tests::aborted::{
     startup_hold, unconfirmed_ready_stays_in_recovery,
 };
 use super::*;
-use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, AgentCommandWorkerStore, CommandClaimRequest, CommandLedgerError,
-};
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandClaimRequest, CommandLedgerError};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::bson::{doc, Document};
 

@@ -1,5 +1,5 @@
---- a/src/sandbox/agent_io/worker_renew_plan.rs
-+++ b/src/sandbox/agent_io/worker_renew_plan.rs
+--- a/src/agent_command_worker/renew_plan.rs
++++ b/src/agent_command_worker/renew_plan.rs
 @@ -30,5 +30,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completed_renewal_rule(confirmed_ns, renewed_ns, result)))]
  pub fn completed_renewal(confirmed_ns: u128, renewed_ns: u128) -> RenewalUpdate {

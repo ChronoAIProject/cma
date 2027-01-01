@@ -4,6 +4,7 @@ use crate::store::command_reconciliation_recovery;
 use crate::store::sandbox_mongo::start_transaction;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::work_tests::with_legacy_command_rows;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 
 #[path = "reconcile_readback_tests.rs"]
 mod readback;

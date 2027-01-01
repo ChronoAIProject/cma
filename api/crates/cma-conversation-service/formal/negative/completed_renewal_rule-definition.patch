@@ -1,5 +1,5 @@
---- a/src/sandbox/agent_io/worker_renew_plan_spec.rs
-+++ b/src/sandbox/agent_io/worker_renew_plan_spec.rs
+--- a/src/agent_command_worker/renew_plan_spec.rs
++++ b/src/agent_command_worker/renew_plan_spec.rs
 @@ -11,4 +11,4 @@
  pub open spec fn completed_renewal_rule(confirmed: u128, renewed: u128, result: RenewalUpdate) -> bool {
 -    let still_live = 0 < confirmed;

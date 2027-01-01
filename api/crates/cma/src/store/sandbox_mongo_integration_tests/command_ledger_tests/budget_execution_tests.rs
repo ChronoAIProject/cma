@@ -1,5 +1,6 @@
 use super::super::budget_tests::{configure, configure_metered, open_platform};
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::budget::{
     BudgetError, BudgetStop, Closure, ClosureReason, OwnerBudget, SpendSource,
 };

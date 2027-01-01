@@ -1,7 +1,5 @@
 use super::*;
-use crate::sandbox::store::{Page, PageRequest};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct InterruptPickup {
@@ -11,11 +9,11 @@ pub struct InterruptPickup {
 
 #[derive(Clone, Debug)]
 pub struct ScheduledAgentCommand {
-    pub id: crate::ids::AgentCommandId,
+    pub id: layer2_core::ids::AgentCommandId,
     pub interrupt: bool,
     /// Fully validated queue row from the dedicated interrupt scan.
     pub pending_interrupt: Option<Box<InterruptPickup>>,
-    pub turn_wait_agent: Option<crate::AgentId>,
+    pub turn_wait_agent: Option<layer2_core::AgentId>,
     pub dispatched: bool,
     pub reconcile_current: bool,
     pub streaming_progress: bool,
@@ -68,7 +66,7 @@ impl AgentCommandWorker {
             // Keep the scanned ledger cursor, including on sparse pages.
             page.items.retain(pending_interrupt);
         }
-        let now = crate::now_rfc3339();
+        let now = layer2_core::now_rfc3339();
         let ids: Vec<_> = page
             .items
             .iter()
@@ -111,7 +109,7 @@ impl AgentCommandWorker {
             let Some(ownership) = &self.ownership else {
                 return Default::default();
             };
-            let now = crate::now_rfc3339();
+            let now = layer2_core::now_rfc3339();
             for command in page.items.iter().filter(|command| deferable(command, &now)) {
                 candidates
                     .entry(&command.receipt.envelope.agent_id)
@@ -157,7 +155,7 @@ impl AgentCommandWorker {
         // A follow-up and its active turn can be on different ledger pages.
         // Several prompts may queue before the first turn starts. The head
         // must cover both the admission cursor and the current turn.
-        let checked = crate::now_rfc3339();
+        let checked = layer2_core::now_rfc3339();
         let mut deferred: BTreeSet<_> = page
             .items
             .iter()
@@ -165,7 +163,7 @@ impl AgentCommandWorker {
             .filter(|command| {
                 heads.iter().any(|head| {
                     head.agent_id == command.receipt.envelope.agent_id
-                        && head.status == crate::sandbox::AgentStatus::Working
+                        && head.status == layer2_core::sandbox::AgentStatus::Working
                         && head
                             .runtime_generation
                             .is_some_and(|generation| generation > 0)

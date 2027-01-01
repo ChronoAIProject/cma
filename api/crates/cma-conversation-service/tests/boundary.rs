@@ -1,3 +1,5 @@
+#[path = "boundary/command_lease.rs"]
+mod command_lease;
 #[path = "boundary/first_message.rs"]
 mod first_message;
 #[path = "boundary/live_recovery_selection.rs"]

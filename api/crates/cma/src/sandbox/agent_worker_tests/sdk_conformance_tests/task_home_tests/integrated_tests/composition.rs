@@ -1,8 +1,9 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer1_public::rest;
 use layer2_core::profiles::ProfileCapacityBounds;
 use layer2_core::profiles::PublicValueTestScanner;
-use layer2_core::sandbox::agent_io::{AgentCommandService, AgentCommandWorker};
+use layer2_core::sandbox::agent_io::AgentCommandService;
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 use layer2_core::sandbox::{
     agent_artifacts::AgentArtifactService, agent_filesystem::AgentFileService,

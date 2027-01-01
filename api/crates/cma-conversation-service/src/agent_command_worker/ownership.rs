@@ -1,7 +1,6 @@
 use super::*;
-use crate::agent_ownership::{
-    receiver_diagnostics::capture_acquisition_refusal, Authority, OwnershipCoordinator,
-    OwnershipError,
+use layer2_core::agent_ownership::{
+    receiver_diagnostics::capture_acquisition_refusal, Authority, OwnershipError,
 };
 use std::future::Future;
 
@@ -21,7 +20,7 @@ impl WriteScope {
         (!owner.can_start_prompt()).then(|| {
             unclaimed_cooldown(
                 candidate,
-                Duration::from_millis(crate::agent_ownership::HEARTBEAT_INTERVAL_MS),
+                Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS),
             )
         })
     }
@@ -61,7 +60,7 @@ impl AgentCommandWorker {
             Err(CommandLedgerError::NotFound) => return Ok(Duration::ZERO),
             result => result?,
         };
-        Ok(super::reconcile_pacing::recheck_delay(
+        Ok(pacing::recheck_delay(
             reconciled.status,
             self.dispatched_recheck_delay,
         ))

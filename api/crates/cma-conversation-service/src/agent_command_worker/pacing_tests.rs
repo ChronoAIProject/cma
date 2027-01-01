@@ -1,10 +1,10 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
-use crate::SubjectId;
+use layer2_core::SubjectId;
 
 #[test]
 fn dispatched_rechecks_stop_at_terminal_and_use_only_the_injected_delay() {
-    use super::super::reconcile_pacing::recheck_delay;
+    use super::pacing::recheck_delay;
     for configured in [
         Duration::ZERO,
         Duration::from_secs(1),
@@ -32,7 +32,7 @@ fn envelope() -> AgentCommandEnvelope {
         continuation: None,
         schema_version: AGENT_IO_SCHEMA_VERSION,
         command_id: AgentCommandId::generate(),
-        agent_id: crate::AgentId::generate(),
+        agent_id: layer2_core::AgentId::generate(),
         owner: AgentOwner::Person {
             subject: SubjectId::new("owner"),
         },
@@ -159,7 +159,7 @@ fn queued(
         queued_input: None,
         receipt: AdmissionReceipt {
             envelope: env,
-            response_id: (!interrupt).then(crate::ids::AgentResponseId::generate),
+            response_id: (!interrupt).then(layer2_core::ids::AgentResponseId::generate),
             admitted_at: rfc3339_at(admitted),
             agent_order: 1,
             event_cursor: 1,
@@ -175,7 +175,7 @@ fn queued(
 
 #[tokio::test(start_paused = true)]
 async fn short_lease_defers_plain_and_interrupt_successors_without_refreshing_deadlines() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         Authority, OwnershipToken, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
     };
     use tokio::time::Instant;

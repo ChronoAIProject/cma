@@ -11,6 +11,7 @@ name = "boundary"
 path = "tests/boundary.rs"
 
 [dependencies]
+cma-core-store.workspace = true
 metrics.workspace = true
 uuid.workspace = true
 async-trait.workspace = true

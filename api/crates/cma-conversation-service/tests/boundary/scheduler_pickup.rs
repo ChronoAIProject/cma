@@ -1,5 +1,6 @@
 use cma_conversation_service::{scheduler_pickup, ReconcileSchedule};
-use layer2_core::{ids::AgentCommandId, sandbox::agent_io::ScheduledAgentCommand};
+use cma_conversation_service::agent_command_worker::ScheduledAgentCommand;
+use layer2_core::ids::AgentCommandId;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     time::Duration,

@@ -1,4 +1,8 @@
+use crate::agent_command_worker::{AgentCommandExecution, AgentCommandWorker};
 use crate::AgentOperationService;
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

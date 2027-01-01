@@ -1,6 +1,9 @@
 //! A shared Agent started under its owner's Guild launch grant, on a real
 //! replica set. The reservation and the dispatch are the two transactions
 //! that decide whether a start is taken; these tests go through both.
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::{

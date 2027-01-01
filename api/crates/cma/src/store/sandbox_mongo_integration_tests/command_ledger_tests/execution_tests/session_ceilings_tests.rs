@@ -1,6 +1,7 @@
 //! Capacity loss at turn start follows the existing terminal refusal path.
 use super::super::ceilings_tests::configure;
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::admission::AdmissionCeilings;
 
 #[tokio::test]

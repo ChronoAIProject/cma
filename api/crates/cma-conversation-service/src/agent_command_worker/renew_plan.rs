@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-include!("worker_renew_plan_spec.rs");
+include!("renew_plan_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RenewalDeadline {

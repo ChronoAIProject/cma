@@ -10,9 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
-use super::super::worker_renew_plan::{
-    completed_renewal, scheduled_renewal, RenewalDeadline, RenewalUpdate,
-};
+use super::renew_plan::{completed_renewal, scheduled_renewal, RenewalDeadline, RenewalUpdate};
 
 use super::{
     rfc3339_at, AgentCommandWorkerStore, CommandClaim, CommandLedgerError, LEASE_LIFETIME,
@@ -39,7 +37,7 @@ impl LeaseWindow {
         Self { abort_at }
     }
 
-    // formal: open — Project Tokio Instant into an exact duration and carry out the selected deadline. | worker_renew_plan::scheduled_renewal
+    // formal: core — Renew after the nominal interval, or at the safety deadline when that comes first. | Tokio clock | Project both instants into an exact duration and carry out the selected deadline. | agent_command_worker::renew_plan::scheduled_renewal
     fn next_scheduled_renew(self, lease_started_at: Instant) -> Instant {
         let scheduled = lease_started_at + RENEW_INTERVAL;
         let remaining = self.abort_at.saturating_duration_since(lease_started_at);
@@ -52,7 +50,7 @@ impl LeaseWindow {
     /// Advance the conservative window after a confirmed renewal started at
     /// `attempt_started`. Fails closed if the previous safety deadline already
     /// elapsed before the reply arrived or the refreshed safety deadline passed.
-    // formal: open — Observe the Tokio Instant cutoff and install only the exact extended deadline. | worker_renew_plan::completed_renewal
+    // formal: core — Extend the confirmed window by a renewal that was answered in time. | Tokio clock | Read the cutoff at the answer and install only the exact extended deadline. | agent_command_worker::renew_plan::completed_renewal
     fn record_renewal(&mut self, attempt_started: Instant, completed_at: Instant) -> bool {
         let confirmed = self.abort_at.saturating_duration_since(completed_at);
         if confirmed.is_zero() {
@@ -237,8 +235,6 @@ pub(super) async fn maintain_claim_lease(
 }
 
 #[cfg(test)]
-#[path = "worker_renew_cutoff_tests.rs"]
 mod renew_cutoff_tests;
 #[cfg(test)]
-#[path = "worker_renew_tests.rs"]
 mod renew_tests;

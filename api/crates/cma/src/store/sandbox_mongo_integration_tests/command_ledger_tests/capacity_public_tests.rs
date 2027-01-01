@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 #[path = "capacity_public_tests/capture_advance.rs"]
 mod capture_advance;
 #[path = "capacity_public_tests/retained_output.rs"]

@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::ScheduledAgentCommand;
 
 #[tokio::test(start_paused = true)]
 async fn coalesced_progress_does_not_block_a_stop_terminal_or_retry_after_abort() {

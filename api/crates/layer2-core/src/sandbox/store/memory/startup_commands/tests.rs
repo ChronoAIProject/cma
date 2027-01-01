@@ -15,7 +15,7 @@ async fn onboarding_execution_proof_retains_setup_and_task_purpose() {
 
 async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessagePurpose>) {
     use crate::sandbox::agent_io::{
-        AgentCommandStore, AgentCommandWorkerStore, CommandClaimRequest,
+        AgentCommandStore, CommandClaimRequest,
     };
     use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
     use crate::sandbox::{FirstMessagePurpose, FirstMessageRecord};
@@ -224,7 +224,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
 #[tokio::test]
 async fn stop_cancels_the_original_command_before_startup_ready() {
     use crate::sandbox::agent_io::{
-        AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandClaimRequest,
+        AgentCommandStore, AgentResponseStatus, CommandClaimRequest,
     };
     use crate::sandbox::store::{AgentStartupPublication, AgentStopRequest, AgentWorkerStore};
     use crate::sandbox::{AgentStopReason, FirstMessageRecord};

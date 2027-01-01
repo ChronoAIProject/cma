@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_commands::{reconcile, reconcile_readback};
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use serde_json::Value;
 use std::io::{self, Write};
 use tokio::sync::{watch, Notify};

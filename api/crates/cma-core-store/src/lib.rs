@@ -5,6 +5,7 @@
 pub mod admission_retry;
 pub mod agent_access_requests;
 pub mod agent_capacity_recovery;
+pub mod agent_command_worker_store;
 pub mod agent_log_segments;
 pub mod binding_version;
 pub mod channel_storage_retention;

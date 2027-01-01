@@ -31,6 +31,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+cma-core-store.workspace = true
 cma-api-rest = { workspace = true, features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 

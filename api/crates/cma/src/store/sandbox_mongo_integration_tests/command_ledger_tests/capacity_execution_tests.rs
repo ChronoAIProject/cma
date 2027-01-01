@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE;
 
 #[tokio::test]

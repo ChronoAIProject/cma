@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_log_segments::{self as segments, publication, writer_gate as gate};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use mongodb::bson::Document;
 
 pub(super) async fn running_with(

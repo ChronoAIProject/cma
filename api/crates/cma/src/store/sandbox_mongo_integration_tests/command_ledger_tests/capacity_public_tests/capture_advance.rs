@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 
 #[path = "receipt_snapshot.rs"]
 mod receipt_snapshot;

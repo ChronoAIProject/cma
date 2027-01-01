@@ -17,8 +17,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::agent_command_worker::{InterruptPickup, ScheduledAgentCommand};
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{CommandLedgerError, InterruptPickup, ScheduledAgentCommand};
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::{Page, PageRequest};
 use layer2_core::AgentId;
 use tokio::sync::{broadcast, watch, Notify};

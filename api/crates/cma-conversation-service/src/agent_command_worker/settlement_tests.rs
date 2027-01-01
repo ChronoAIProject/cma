@@ -1,4 +1,4 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 
 fn claimed(
@@ -83,7 +83,7 @@ async fn interrupt_pickup_reauthorizes_without_rereading_and_cannot_dispatch_twi
 
 #[tokio::test(start_paused = true)]
 async fn blocked_adoption_skips_new_authorization_but_keeps_the_local_owner_runnable() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, MaintenancePolicy, MaintenanceStep, Member,
         OwnershipCoordinator, PROTOCOL_VERSION,
     };

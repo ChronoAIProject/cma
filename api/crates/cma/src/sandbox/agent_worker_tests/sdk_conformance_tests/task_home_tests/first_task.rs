@@ -1,5 +1,6 @@
 use super::*;
-use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentCommandStore, AgentCommandWorker};
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentCommandStore};
 
 pub(super) struct BoundFirstTask {
     receipt: AdmissionReceipt,

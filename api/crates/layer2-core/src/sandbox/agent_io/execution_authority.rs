@@ -192,7 +192,8 @@ impl ResourceAccessService {
 }
 
 impl CommandExecutionAuthorization {
-    pub(super) fn plan_interrupt(&mut self, command: &super::AdmittedAgentCommand) -> bool {
+    #[doc(hidden)]
+    pub fn plan_interrupt(&mut self, command: &super::AdmittedAgentCommand) -> bool {
         if self
             .interrupt_readiness_target(&command.receipt.envelope)
             .is_none()
@@ -268,7 +269,8 @@ impl CommandExecutionAuthorization {
         .then_some((agent, &lineage.sandbox))
     }
 
-    pub(super) fn ready_append(&self, envelope: &AgentCommandEnvelope) -> bool {
+    #[doc(hidden)]
+    pub fn ready_append(&self, envelope: &AgentCommandEnvelope) -> bool {
         envelope.is_ordinary_append()
             && !envelope.has_startup_command_authority()
             && self

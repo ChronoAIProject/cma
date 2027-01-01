@@ -1,5 +1,6 @@
 //! A stop affects new admission, never already accepted turns or settlement.
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::admission::AdmissionControlStore;
 use layer2_core::budget::{ModelRequest, RequestBudget, RequestScope, RequestUsage, SpendSource};
 

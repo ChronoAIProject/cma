@@ -1,11 +1,8 @@
 //! Read-only pickup. The worker claims the exact row by revision at dispatch.
 use super::MongoSandboxStore;
+use cma_conversation_service::agent_command_worker::{InterruptPickup, ScheduledAgentCommand};
 use futures_util::TryStreamExt;
-use layer2_core::{
-    ids::AgentCommandId,
-    sandbox::agent_io::{CommandLedgerError, InterruptPickup, ScheduledAgentCommand},
-    AgentId,
-};
+use layer2_core::{ids::AgentCommandId, sandbox::agent_io::CommandLedgerError, AgentId};
 use mongodb::bson::doc;
 
 pub(in crate::store) fn pending_interrupt_index() -> mongodb::IndexModel {

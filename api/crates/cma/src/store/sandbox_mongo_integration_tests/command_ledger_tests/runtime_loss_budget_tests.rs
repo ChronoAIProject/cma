@@ -1,5 +1,6 @@
 use super::super::budget_tests::configure_metered;
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::budget::{BudgetPolicy, OwnerBudget};
 use layer2_core::sandbox::store::SandboxReconciliationStore;
 

@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod checkpoint;
+pub mod command_attempt;
 pub mod command_preparation_error;
 pub mod command_readiness;
 

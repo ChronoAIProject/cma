@@ -1,6 +1,7 @@
 use super::*;
 use crate::runtime_request_audit::tests::LogCapture;
 use crate::store::agent_log_telemetry::{snapshot, snapshot_all, ScanCaller};
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
 

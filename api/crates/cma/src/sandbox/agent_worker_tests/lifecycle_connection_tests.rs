@@ -4,9 +4,8 @@ mod maintenance;
 
 use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
-use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaimRequest,
-};
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandClaimRequest};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::SandboxHomeRecovery;
 use layer2_core::{Authorization, Caller, Capability};

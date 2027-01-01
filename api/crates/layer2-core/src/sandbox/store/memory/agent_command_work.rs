@@ -1,8 +1,6 @@
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
-use async_trait::async_trait;
-
 use crate::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, AgentCommandWorkerStore,
+    command_ready_for_claim, AdmittedAgentCommand, AgentCommand,
     CommandClaim, CommandClaimRequest, CommandFailureCode, CommandLedgerError,
 };
 use crate::sandbox::store::InMemorySandboxStore;
@@ -139,9 +137,11 @@ pub(super) fn reconcile(
     Ok(command)
 }
 
-#[async_trait]
-impl AgentCommandWorkerStore for InMemorySandboxStore {
-    async fn command_reconcile_heads(
+/// The worker operations on the state of this store. Core Store owns their
+/// contract and adapts it to these methods until the state itself has moved.
+#[doc(hidden)]
+impl InMemorySandboxStore {
+    pub async fn command_reconcile_heads(
         &self,
         agent_ids: &[crate::AgentId],
     ) -> Result<Vec<crate::sandbox::agent_io::CommandReconcileHead>, CommandLedgerError> {
@@ -172,7 +172,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .collect())
     }
 
-    async fn reject_unclaimed_command(
+    pub async fn reject_unclaimed_command(
         &self,
         id: &crate::ids::AgentCommandId,
         expected_revision: u64,
@@ -194,10 +194,12 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         Ok(())
     }
 
-    async fn command_work_page(
+    /// Open commands after the cursor in the order of their IDs, one more than
+    /// the page may hold.
+    pub async fn command_work_rows(
         &self,
         page: &crate::sandbox::store::PageRequest,
-    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+    ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         crate::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
         let state = self.lock();
@@ -219,31 +221,28 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 .command_id
                 .cmp(&b.receipt.envelope.command_id)
         });
-        crate::sandbox::agent_io::finish_command_work_page(
-            items
-                .into_iter()
-                .take(usize::from(page.limit) + 1)
-                .cloned()
-                .collect(),
-            page,
-        )
+        Ok(items
+            .into_iter()
+            .take(usize::from(page.limit) + 1)
+            .cloned()
+            .collect())
     }
 
-    async fn reconcile_command(
+    pub async fn reconcile_command(
         &self,
         id: &crate::ids::AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
         reconcile(&mut self.lock(), id)
     }
 
-    async fn claim_next_command(
+    pub async fn claim_next_command(
         &self,
         request: CommandClaimRequest,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         claim_next(self, request, None)
     }
 
-    async fn claim_observed_command(
+    pub async fn claim_observed_command(
         &self,
         request: CommandClaimRequest,
         command_id: &crate::ids::AgentCommandId,
@@ -252,7 +251,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         claim_next(self, request, Some((command_id, expected_revision)))
     }
 
-    async fn renew_command_claim(
+    pub async fn renew_command_claim(
         &self,
         claim: &CommandClaim,
         now: String,
@@ -287,7 +286,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         .map(|_| ())
     }
 
-    async fn release_command_claim(
+    pub async fn release_command_claim(
         &self,
         claim: &CommandClaim,
         now: String,
@@ -304,7 +303,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         .map(|_| ())
     }
 
-    async fn reject_command(
+    pub async fn reject_command(
         &self,
         claim: &CommandClaim,
         code: CommandFailureCode,

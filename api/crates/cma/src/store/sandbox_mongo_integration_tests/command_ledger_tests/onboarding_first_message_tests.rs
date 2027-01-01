@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::sandbox::{FirstMessageDelivery, FirstMessagePurpose, FirstMessageRecord};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};

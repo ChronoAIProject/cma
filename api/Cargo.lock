@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-auth",
  "cma-connections",
+ "cma-conversation-domain",
  "cma-conversation-service",
  "cma-core-store",
  "cma-documents",
@@ -530,6 +531,7 @@ dependencies = [
  "async-trait",
  "axum",
  "cma-api-rest",
+ "cma-core-store",
  "futures-util",
  "layer2-core",
  "meteroid-utoipa",
@@ -551,7 +553,9 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-conversation-domain",
  "cma-conversation-service",
+ "cma-core-store",
  "cma-runtime-policy",
  "cma-trigger",
  "cma-types",
@@ -602,6 +606,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bson",
+ "cma-core-store",
  "cma-platform",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -684,6 +689,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
+ "cma-core-store",
  "cma-kit-http",
  "cma-sandbox-domain",
  "cma-types",
@@ -693,6 +699,7 @@ dependencies = [
  "layer2-core",
  "layer3-adapter",
  "metrics",
+ "moka",
  "reqwest",
  "ring",
  "serde",
@@ -722,6 +729,7 @@ dependencies = [
 name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cma-kit-mongo",
  "cma-sandbox-domain",
  "futures-util",
@@ -1112,6 +1120,7 @@ name = "cma-trigger"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-core-store",
  "cma-types",
  "futures-util",
  "layer2-core",

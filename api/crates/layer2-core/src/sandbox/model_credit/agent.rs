@@ -164,7 +164,8 @@ impl AgentTurnFunding {
         self.authority.refuse_admission(held).await
     }
 
-    pub(in crate::sandbox) async fn pending_commands(
+    #[doc(hidden)]
+    pub async fn pending_commands(
         &self,
         page: &PageRequest,
     ) -> Result<Page<AgentCommandId>, FundingError> {
@@ -242,7 +243,8 @@ impl AgentTurnFunding {
     /// terminal row lets us fence and settle a hold that never began. A gateway
     /// observation is required once a dispatch has begun, even after cancellation.
     // formal: open — Observe the gateway or settle through ReservationAuthority as selected by the phase plan. | funding_phase::funding_reconciliation
-    pub(in crate::sandbox) async fn reconcile_message(
+    #[doc(hidden)]
+    pub async fn reconcile_message(
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<(), FundingError> {

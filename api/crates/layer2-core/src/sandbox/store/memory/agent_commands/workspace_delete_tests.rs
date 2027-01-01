@@ -2,7 +2,7 @@ use super::super::agent_admission_tests::NOW;
 use super::super::queued_cancellations_tests::{claim_request, queued};
 use super::*;
 use crate::ids::AgentResponseId;
-use crate::sandbox::agent_io::{command_key_digest, AgentCommandWorkerStore};
+use crate::sandbox::agent_io::command_key_digest;
 
 fn another_command(
     source: &AdmittedAgentCommand,

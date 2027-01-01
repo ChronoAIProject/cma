@@ -1,11 +1,21 @@
-use crate::agent_ownership::ReconciliationOwner;
-use crate::sandbox::store::{Page, PageRequest};
-use async_trait::async_trait;
+//! What the command worker asks of a store, and the page rule of its discovery.
 
-use super::{
-    AdmittedAgentCommand, AgentCommandStore, CommandClaim, CommandClaimRequest, CommandFailureCode,
-    CommandLedgerError,
+use async_trait::async_trait;
+use layer2_core::{
+    agent_ownership::ReconciliationOwner,
+    ids::AgentCommandId,
+    sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, AgentCommandStore, CommandClaim, CommandClaimRequest,
+            CommandFailureCode, CommandLane, CommandLedgerError, CommandReconcileHead,
+        },
+        store::{Page, PageRequest},
+        Agent,
+    },
+    AgentId,
 };
+
+mod memory;
 
 #[async_trait]
 pub trait AgentCommandWorkerStore: AgentCommandStore {
@@ -30,14 +40,14 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     /// Agents). Missing or unreadable rows are absent, never evidence of loss.
     async fn command_reconcile_heads(
         &self,
-        agent_ids: &[crate::AgentId],
-    ) -> Result<Vec<super::CommandReconcileHead>, CommandLedgerError>;
+        agent_ids: &[AgentId],
+    ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError>;
 
     /// Refusal only: compare the observed revision and prove the command is
     /// still queued, unbound and without a live lease in the same atomic write.
     async fn reject_unclaimed_command(
         &self,
-        id: &crate::ids::AgentCommandId,
+        id: &AgentCommandId,
         expected_revision: u64,
         code: CommandFailureCode,
         now: String,
@@ -49,16 +59,13 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     /// is accepted.
     async fn reconcile_command(
         &self,
-        id: &crate::ids::AgentCommandId,
+        id: &AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError>;
 
     /// An owner may recover a pending Stop after its exact turn ended. The
     /// snapshot is a hint only. The store must prove the terminal, command
     /// binding and expired writer in the same transaction as the retirement.
-    async fn recover_ended_interrupt(
-        &self,
-        _agent: &crate::sandbox::Agent,
-    ) -> Result<bool, CommandLedgerError> {
+    async fn recover_ended_interrupt(&self, _agent: &Agent) -> Result<bool, CommandLedgerError> {
         Ok(false)
     }
 
@@ -66,8 +73,8 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     /// transaction. The transaction must reselect the command and entire lane.
     async fn interrupt_lane(
         &self,
-        _agent: &crate::AgentId,
-    ) -> Result<Option<super::CommandLane>, CommandLedgerError> {
+        _agent: &AgentId,
+    ) -> Result<Option<CommandLane>, CommandLedgerError> {
         Ok(None)
     }
 
@@ -85,7 +92,7 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     async fn claim_observed_command(
         &self,
         request: CommandClaimRequest,
-        command_id: &crate::ids::AgentCommandId,
+        command_id: &AgentCommandId,
         expected_revision: u64,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError>;
 

@@ -794,7 +794,7 @@ async fn a_stop_that_was_lost_is_asked_again_later_and_one_that_was_delivered_is
     assert_eq!(first.len(), 1);
     // The request is lost: no worker took it before its time in the queue
     // ran out.
-    layer2_core::sandbox::agent_io::AgentCommandWorkerStore::reject_unclaimed_command(
+    cma_core_store::agent_command_worker_store::AgentCommandWorkerStore::reject_unclaimed_command(
         store.as_ref(),
         &first[0].receipt.envelope.command_id,
         first[0].revision,

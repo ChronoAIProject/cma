@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_request_audit::tests::LogCapture;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

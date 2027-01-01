@@ -16,6 +16,7 @@ real-model-suggestion-samples = []
 cma-platform.workspace = true
 cma-trigger.workspace = true
 cma-connections = { path = "../cma-connections" }
+cma-conversation-domain.workspace = true
 cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true

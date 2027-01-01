@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 
 pub(super) struct ReplayFixture {
     pub(super) client: Client,

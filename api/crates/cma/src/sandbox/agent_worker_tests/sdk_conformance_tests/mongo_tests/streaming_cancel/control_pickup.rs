@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::CommandScheduler;
-use layer2_core::sandbox::agent_io::{AgentCommandWorker, CommandFailureCode};
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use layer2_core::sandbox::agent_io::CommandFailureCode;
 use layer3_adapter::{PromptResponse, TurnStopReason};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::{sleep, timeout, Instant};

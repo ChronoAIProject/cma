@@ -1,6 +1,5 @@
 use super::*;
-use crate::sandbox::store::{Page, PageRequest};
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
 impl AgentCommandWorker {
     pub(super) async fn reconcile_funding(&self, command: &AdmittedAgentCommand) -> Duration {
@@ -10,14 +9,13 @@ impl AgentCommandWorker {
         if !command.status.is_terminal() && command.work.dispatch.is_none() {
             return Duration::ZERO;
         }
-        let result =
-            tokio::time::timeout(worker::IO_BOUND, funding.reconcile_message(command)).await;
+        let result = tokio::time::timeout(IO_BOUND, funding.reconcile_message(command)).await;
         if matches!(result, Ok(Ok(()))) {
             return Duration::ZERO;
         }
         tracing::warn!(command_id = %command.receipt.envelope.command_id,
             error_kind = ?result, "Model funding settlement is unresolved");
-        worker::UNCLAIMED_RECHECK_DELAY
+        UNCLAIMED_RECHECK_DELAY
     }
 
     /// Merge two equally bounded, ordered indexes using the shared command-ID

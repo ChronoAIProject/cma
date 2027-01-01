@@ -1,4 +1,4 @@
-use layer2_core::sandbox::agent_io::worker_renew_plan::{
+use cma_conversation_service::agent_command_worker::renew_plan::{
     completed_renewal, scheduled_renewal, RenewalDeadline, RenewalUpdate,
 };
 

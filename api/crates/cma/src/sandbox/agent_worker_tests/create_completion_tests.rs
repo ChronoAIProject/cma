@@ -395,7 +395,8 @@ pub(super) async fn selected_full_legacy_history_publishes_the_confirmed_open() 
 pub(super) async fn first_prompt_commits_with_ready() {
     use super::first_message_contention_tests::scoped_startup;
     use super::first_message_publication_tests::startup_hold;
-    use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::CommandClaimRequest;
     use mongodb::Client;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");

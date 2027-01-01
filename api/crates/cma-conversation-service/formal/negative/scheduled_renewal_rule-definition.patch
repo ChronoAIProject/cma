@@ -1,5 +1,5 @@
---- a/src/sandbox/agent_io/worker_renew_plan_spec.rs
-+++ b/src/sandbox/agent_io/worker_renew_plan_spec.rs
+--- a/src/agent_command_worker/renew_plan_spec.rs
++++ b/src/agent_command_worker/renew_plan_spec.rs
 @@ -3,5 +3,4 @@
  pub open spec fn scheduled_renewal_rule(remaining: u128, interval: u128, result: RenewalDeadline) -> bool {
      let selected = if result is Scheduled { interval } else { remaining };

@@ -1,11 +1,12 @@
 use crate::{
     auth::AuthState, config::Config, media_continuations::MediaContinuations, store::MongoStores,
 };
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::{
     resource_access::ResourceAccessService,
     sandbox::{
         agent_attachments::AgentAttachmentService,
-        agent_io::{AgentCommandService, AgentCommandWorker},
+        agent_io::{AgentCommandService, },
     },
 };
 pub(super) fn guard(
@@ -73,7 +74,7 @@ pub(super) fn commands(
     model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
 ) -> Result<crate::commands::CommandScheduler, String> {
     let store = dependencies.store.clone();
-    let execution: Arc<dyn layer2_core::sandbox::agent_io::AgentCommandExecution> =
+    let execution: Arc<dyn cma_conversation_service::agent_command_worker::AgentCommandExecution> =
         Arc::new(dependencies.execution());
     let worker = AgentCommandWorker::with_recheck_delay(
         store.clone(),

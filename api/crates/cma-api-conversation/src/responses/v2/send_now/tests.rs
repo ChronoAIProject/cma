@@ -245,12 +245,13 @@ async fn send_now_requires_an_active_response_and_interrupt_support_even_if_stee
 async fn send_now_funding_guard_refuses_new_work_but_recovers_prior_receipts() {
     use super::super::{controls::fixtures::context, interruption};
     use crate::conversation::command_test_support::Authority;
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
     use layer2_core::{
         ids::AgentResponseId,
         sandbox::{
             agent_io::{
-                AgentCommandService, AgentCommandWorkerStore, CommandSubmissionSource,
-                QueuedCancellationTarget, QueuedInterruptSubmission,
+                AgentCommandService, CommandSubmissionSource, QueuedCancellationTarget,
+                QueuedInterruptSubmission,
             },
             store::PageRequest,
         },

@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 #[path = "retained_output/measurement.rs"]
 mod measurement;
 use crate::store::agent_log_integrity::STOP_AGENT_LOG_BYTES;

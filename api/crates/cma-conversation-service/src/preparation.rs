@@ -1,3 +1,4 @@
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use cma_conversation_domain::command_preparation_error::CommandPreparationError;
 use layer2_core::now_rfc3339;
 use layer2_core::sandbox::agent_io::*;
@@ -21,7 +22,8 @@ impl ResourceCommandExecution {
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<(), CommandPreparationError> {
-        use CommandPreparationError as Error;
+        use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+        use as Error;
         let envelope = &command.receipt.envelope;
         let route = preparation_route(
             matches!(envelope.actor, AgentActor::Channel { .. }),
@@ -75,7 +77,8 @@ impl ResourceCommandExecution {
         &self,
         authority: std::sync::Arc<CommandRevivalAuthorization>,
     ) -> Result<(), CommandPreparationError> {
-        use CommandPreparationError as Error;
+        use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+        use as Error;
         let command = authority.command();
         let envelope = &command.receipt.envelope;
         match revival_source_route(envelope.continuation.is_some(), self.source_guard.as_ref()) {

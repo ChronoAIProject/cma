@@ -4,6 +4,7 @@ use crate::store::{
     agent_log_segments::{self as segments, publication, writer_gate as gate},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
 };
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::{AgentLogPublicationIdentity, SandboxStoreError, StaleTurnSettlement},

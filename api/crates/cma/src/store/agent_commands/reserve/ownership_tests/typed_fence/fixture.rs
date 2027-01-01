@@ -251,10 +251,9 @@ async fn targeted_interrupt_persists_recheck_disposition() {
     use crate::store::agent_commands::reconcile_park::{
         assert_stale_predecessor_park_is_fenced, Reason, FIELD,
     };
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
     use layer2_core::sandbox::{
-        agent_io::{
-            AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandFailureCode,
-        },
+        agent_io::{AgentCommandStore, AgentResponseStatus, CommandFailureCode},
         AgentOperationDelivery,
     };
     use mongodb::bson::DateTime;
@@ -442,9 +441,8 @@ pub(super) async fn assert_corrupt_predecessor_is_parked(
     use crate::store::agent_commands::reconcile_park::{
         assert_stale_predecessor_park_is_fenced, FIELD,
     };
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentCommandWorkerStore, CommandLedgerError,
-    };
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandLedgerError};
     let store = &f.store;
     let id = &pending.receipt.envelope.command_id;
     let filter = doc! {"_id": id.as_str()};

@@ -4,9 +4,8 @@ use crate::store::{
     empty_discovery::{Kind, Policy},
     MongoProfileStore, MongoTriggerDefinitionStore,
 };
-use layer2_core::sandbox::{
-    agent_io::AgentCommandWorkerStore, binding::BindingStore, control::SandboxControlStore,
-};
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+use layer2_core::sandbox::{agent_io::binding::BindingStore, control::SandboxControlStore};
 use layer2_core::trigger_domain::LaunchStore;
 
 async fn fixture(

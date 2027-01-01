@@ -1,45 +1,56 @@
 //! Durable command driving. A runtime result never proves absence of an atomic
 //! dispatch binding; only the authoritative ledger can decide the next action.
 
-use super::*;
-pub use cma_conversation_domain::command_preparation_error::CommandPreparationError;
-pub use cma_conversation_domain::command_readiness::CommandReadiness;
-use crate::agent_ownership::ReconciliationOwner;
-use crate::sandbox::store::{Page, PageRequest};
-use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
-use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-#[path = "worker_ownership.rs"]
+use cma_conversation_domain::{
+    command_attempt::CommandAttempt, command_preparation_error::CommandPreparationError,
+    command_readiness::CommandReadiness,
+};
+use cma_core_store::agent_command_worker_store::{
+    finish_command_work_page, AgentCommandWorkerStore,
+};
+use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
+use layer2_core::{
+    agent_ownership::{OwnershipCoordinator, ReconciliationOwner},
+    ids::AgentCommandId,
+    now_rfc3339, rfc3339_at,
+    sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
+            AgentCommandPolicy as _, AgentResponseStatus, AgentSourceKind, CommandClaim,
+            CommandClaimRequest, CommandExecutionAuthorization, CommandFailureCode, CommandLane,
+            CommandLedgerError, CommandRevivalAuthorization, QueuedCommandAuthorization,
+            MAX_COMMAND_RECONCILE_HEADS,
+        },
+        model_credit::AgentTurnFunding,
+        store::{Page, PageRequest},
+    },
+    AgentId,
+};
+
+mod discovery;
+mod funding;
 mod ownership;
-
-#[path = "worker_pacing.rs"]
 mod pacing;
-
-#[path = "worker_renew.rs"]
 mod renew;
+pub mod renew_plan;
+
+pub use discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentCommand};
 
 use pacing::{
     api_message_recheck_delay, bounded, is_channel_message, prepare_recheck_delay,
     scope_recheck_delay, unclaimed_cooldown, unclaimed_recheck_delay,
 };
 
-pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
+const IO_BOUND: Duration = Duration::from_secs(15);
 const ATTEMPT_BOUND: Duration = Duration::from_secs(45);
-pub(super) const LEASE_LIFETIME: Duration = Duration::from_secs(30);
-pub(super) const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
+const LEASE_LIFETIME: Duration = Duration::from_secs(30);
+const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
 const CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandAttempt {
-    Finished,
-    Retry,
-    RetryAttachment,
-    Reject(CommandFailureCode),
-}
 
 /// Production implements this with actual current credential authorization and
 /// the existing context/claimed-operation services. No actor is synthesized from
@@ -76,13 +87,13 @@ pub trait AgentCommandExecution: Send + Sync {
 
 #[derive(Clone)]
 pub struct AgentCommandWorker {
-    pub(super) store: Arc<dyn AgentCommandWorkerStore>,
-    pub(super) dispatched_recheck_delay: Duration,
+    store: Arc<dyn AgentCommandWorkerStore>,
+    dispatched_recheck_delay: Duration,
     execution: Arc<dyn AgentCommandExecution>,
-    pub(super) ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
+    ownership: Option<Arc<OwnershipCoordinator>>,
     holder: String,
     ownership_wait_logs: moka::sync::Cache<(AgentCommandId, &'static str), ()>,
-    pub(super) model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
+    model_funding: Option<Arc<AgentTurnFunding>>,
 }
 
 impl AgentCommandWorker {
@@ -101,7 +112,7 @@ impl AgentCommandWorker {
         dispatched_recheck_delay: Duration,
     ) -> Result<Arc<Self>, CommandLedgerError> {
         CommandClaimRequest {
-            agent_id: crate::AgentId("validation".into()),
+            agent_id: AgentId("validation".into()),
             holder: holder.clone(),
             now: now_rfc3339(),
             expires_at: rfc3339_at(SystemTime::now() + LEASE_LIFETIME),
@@ -123,7 +134,7 @@ impl AgentCommandWorker {
 
     pub fn with_model_funding(
         &self,
-        funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
+        funding: Option<Arc<AgentTurnFunding>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             model_funding: funding,
@@ -138,7 +149,7 @@ impl AgentCommandWorker {
         Ok(self.discover_with_owners(page).await?.0)
     }
 
-    pub(super) async fn discover_with_owners(
+    async fn discover_with_owners(
         &self,
         page: &PageRequest,
     ) -> Result<(Page<AdmittedAgentCommand>, Option<Vec<ReconciliationOwner>>), CommandLedgerError>
@@ -288,7 +299,7 @@ impl AgentCommandWorker {
                 event = "interrupt_readiness",
                 command_id = %format_args!("{:.128}", id.as_str()),
                 elapsed_ms = checked_at.elapsed().as_millis() as u64,
-                queue_remaining_ms = crate::seconds_from_rfc3339(&candidate.queue_deadline)
+                queue_remaining_ms = layer2_core::seconds_from_rfc3339(&candidate.queue_deadline)
                     .map(|seconds| seconds as i64 * 1000 - now.as_millis() as i64),
                 outcome = ?readiness,
                 "Interrupt readiness delayed or refused"
@@ -443,11 +454,11 @@ impl AgentCommandWorker {
                 .and_then(|proof| proof.readiness_target(envelope))
                 .filter(|(agent, parent)| {
                     envelope.is_interactive_followup()
-                        && parent.status == crate::sandbox::SandboxStatus::Active
-                        && agent.status == crate::sandbox::AgentStatus::Ready
+                        && parent.status == layer2_core::sandbox::SandboxStatus::Active
+                        && agent.status == layer2_core::sandbox::AgentStatus::Ready
                         && agent.conversation.operation.as_ref().is_some_and(|op| {
                             op.blocks_dispatch()
-                                && op.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+                                && op.intent.kind() == layer2_core::sandbox::AgentOperationKind::Interrupt
                         })
                 })
             {
@@ -487,7 +498,7 @@ impl AgentCommandWorker {
                     }
                     Some((agent, _))
                         if agent.conversation.queued_messages.iter().any(|item| {
-                            item.state != crate::sandbox::QueuedMessageState::Delivered
+                            item.state != layer2_core::sandbox::QueuedMessageState::Delivered
                         }) =>
                     {
                         "previous_message"
@@ -732,5 +743,4 @@ impl AgentCommandWorker {
 }
 
 #[cfg(test)]
-#[path = "worker_pacing_tests.rs"]
 mod pacing_tests;

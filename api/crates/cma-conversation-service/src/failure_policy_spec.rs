@@ -1,3 +1,5 @@
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use cma_sandbox_domain::command_failure_code::command_from_budget_rule;
 
 verus! {

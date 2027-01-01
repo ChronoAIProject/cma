@@ -1,6 +1,10 @@
 //! Compose actual scheduling, command authority, Mongo claims and dispatch.
 use super::*;
 use crate::worker_supervision::{Activity, Workers};
+use cma_conversation_domain::command_attempt::CommandAttempt;
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_conversation_service::agent_command_worker::{AgentCommandExecution, AgentCommandWorker};
 use tokio::{sync::Notify, time::Instant};
 
 struct GatedExecution {

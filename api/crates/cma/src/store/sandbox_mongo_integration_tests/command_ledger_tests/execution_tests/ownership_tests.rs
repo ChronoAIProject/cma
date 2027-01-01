@@ -1,5 +1,6 @@
 //! Production execution binds the explicit current resource owner.
 use super::*;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

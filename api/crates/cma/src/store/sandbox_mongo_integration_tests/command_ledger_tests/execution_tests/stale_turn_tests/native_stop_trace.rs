@@ -1,6 +1,7 @@
 //! Verify the recorder boundary using output from the isolated native seal fixture.
 use super::settlement::replica;
 use super::*;
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::{AgentConversationStore, SandboxStoreError, StaleTurnSettlement},

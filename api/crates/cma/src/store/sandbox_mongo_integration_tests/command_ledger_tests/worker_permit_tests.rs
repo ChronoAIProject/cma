@@ -4,6 +4,7 @@ use crate::store::agent_ownership::{
     admission::{store_deadline, MemberPermit},
     MongoAgentOwnership,
 };
+use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use futures_util::{future::join_all, stream, StreamExt};
 use layer2_core::agent_ownership::{
     Member, OwnershipCoordinator, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,

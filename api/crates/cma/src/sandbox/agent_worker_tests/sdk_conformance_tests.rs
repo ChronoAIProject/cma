@@ -233,7 +233,7 @@ async fn conversation_router(
     harness: &Harness,
 ) -> (
     Router,
-    Arc<layer2_core::sandbox::agent_io::AgentCommandWorker>,
+    Arc<cma_conversation_service::agent_command_worker::AgentCommandWorker>,
 ) {
     conversation_router_with_probe(harness, None, "official-sdk-command-worker").await
 }
@@ -241,7 +241,7 @@ async fn conversation_router(
 pub(super) async fn command_worker_for_startup<S: FixtureStore>(
     harness: &Harness<S>,
     holder: &str,
-) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
+) -> Arc<cma_conversation_service::agent_command_worker::AgentCommandWorker> {
     let (_, context) = projection_components(harness, None).await;
     v2_tests::command_worker_for_live_registry(harness, context, holder)
 }
@@ -253,9 +253,9 @@ pub(in crate::sandbox) fn command_worker_for_retained_startup(
     workspace: &Workspace,
     agent: &Agent,
     holder: &str,
-) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
+) -> Arc<cma_conversation_service::agent_command_worker::AgentCommandWorker> {
+    use cma_conversation_service::agent_command_worker::AgentCommandWorker;
     use layer2_core::resource_access::ResourceAccessService;
-    use layer2_core::sandbox::agent_io::AgentCommandWorker;
     use layer2_core::sandbox::{AgentService, FixedSandboxCredentialPrerequisite};
 
     let profiles = Arc::new(InMemoryProfileStore::default());
@@ -311,7 +311,7 @@ async fn conversation_router_with_probe<S: FixtureStore>(
     worker_holder: &str,
 ) -> (
     Router,
-    Arc<layer2_core::sandbox::agent_io::AgentCommandWorker>,
+    Arc<cma_conversation_service::agent_command_worker::AgentCommandWorker>,
 ) {
     let (services, context) = projection_components(harness, probe).await;
     v2_tests::compose(harness, services, context, worker_holder)

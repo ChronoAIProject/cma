@@ -262,7 +262,8 @@ pub(super) async fn assert_startup_admission_custody(
     store: &MongoSandboxStore,
     admission: &AgentAdmission,
 ) {
-    use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+    use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::CommandClaimRequest;
     let now = std::time::SystemTime::now();
     assert!(store
         .claim_next_command(CommandClaimRequest {

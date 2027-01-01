@@ -8,13 +8,15 @@ const OWNER_READ_BUDGET: Duration = Duration::from_millis(200);
 #[derive(Default)]
 pub struct ForeignReconciliationOwners {
     foreign: BTreeMap<AgentId, Instant>,
-    pub(crate) unowned: BTreeSet<AgentId>,
+    #[doc(hidden)]
+    pub unowned: BTreeSet<AgentId>,
 }
 
 impl OwnershipCoordinator {
     /// An unowned Agent only needs its preferred member to check the
     /// queued prompt. This scheduling hint never authorizes a claim.
-    pub(crate) fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
+    #[doc(hidden)]
+    pub fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
         let Some(placement) = self.store.parent_placement() else {
             return false;
         };
@@ -47,7 +49,8 @@ impl OwnershipCoordinator {
         self.observe_page_owners(candidates, None).await
     }
 
-    pub(crate) async fn observe_page_owners<'a>(
+    #[doc(hidden)]
+    pub async fn observe_page_owners<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
         observed: Option<(Instant, Vec<super::super::ReconciliationOwner>)>,
