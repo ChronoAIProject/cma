@@ -5,6 +5,7 @@ use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_runtime_wire::runtime_failure::WireValueError;
 use serde::{Deserialize, Serialize};
 
+use super::identity::{same_provision_identity, ProvisionIdentity};
 use super::validation::{check_finality, check_incarnation, check_provision};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +161,29 @@ impl RuntimeProvisionReceipt {
     // formal: no decision — Borrow the list version observed before dispatch.
     pub fn pre_dispatch_list_version(&self) -> &str {
         &self.pre_dispatch_list_version
+    }
+
+    // formal: core — Compare the original and returned provision identities in full. | provider_finality::identity::same_provision_identity
+    pub fn matches_original(&self, original: &Self) -> bool {
+        same_provision_identity(original.identity(), self.identity())
+    }
+
+    // formal: no decision — Borrow the original receipt and incarnation fields unchanged.
+    fn identity(&self) -> ProvisionIdentity<'_> {
+        ProvisionIdentity {
+            scope: self.incarnation.scope.as_str(),
+            namespace: &self.incarnation.namespace,
+            name: &self.incarnation.name,
+            uid: &self.incarnation.uid,
+            generation: self.incarnation.generation,
+            binding_resource_version: &self.incarnation.binding_resource_version,
+            identity_sha256: &self.incarnation.identity_sha256,
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            provider_response_sha256: &self.provider_response_sha256,
+            handle: self.handle.as_str(),
+            pre_dispatch_list_version: &self.pre_dispatch_list_version,
+        }
     }
 
     // formal: core — Pass the actual incarnation validation and original provision fields into the checked decision. | provider_finality::validation::check_provision

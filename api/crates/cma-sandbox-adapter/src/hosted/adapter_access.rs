@@ -165,6 +165,15 @@ pub fn finality_scope(same_receipt: bool, expected: &str, actual: &str) -> bool 
     same_receipt && actual == expected
 }
 
+// Rule — Retirement requires the exact retained Home, with its original missing-Home refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_home_rule(home, result)))]
+pub fn retirement_home<T>(home: Option<T>) -> Result<T, &'static str> {
+    match home {
+        Some(original) => Ok(original),
+        None => Err("retirement requires the original home"),
+    }
+}
+
 // Rule — A retirement challenge belongs to the original handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_target_rule(requested, receiver, result)))]
 pub fn retirement_target(requested: &str, receiver: &str) -> bool {

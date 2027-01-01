@@ -130,6 +130,11 @@ pub fn check_finality_scope() {
     assert(yes && !drift && !outside); // checks finality_scope_rule with hosted_access::check_finality_scope in hosted_access_tests::finality_scope_boundaries
 }
 
+pub fn check_retirement_home(home: Option<u64>) {
+    let result = retirement_home(home);
+    assert(result == match home { Some(original) => Ok(original), None => Err("retirement requires the original home") }); // checks retirement_home_rule with hosted_access::check_retirement_home in hosted_access_tests::retirement_home_requires_original_value
+}
+
 pub fn check_retirement_target() {
     let yes = retirement_target("a","a");
     let drift = retirement_target("a","b");

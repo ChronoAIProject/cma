@@ -233,3 +233,36 @@ fn finality_receipt_keeps_original_provision_and_rejects_malformed_finality() {
     unknown["unexpected"] = json!(true);
     assert!(serde_json::from_value::<RuntimeFinalityReceipt>(unknown).is_err());
 }
+
+#[test]
+fn provision_identity_compares_every_typed_field() {
+    let original_value = provision_json();
+    let original: RuntimeProvisionReceipt = serde_json::from_value(original_value.clone()).unwrap();
+    assert!(original.matches_original(&original));
+    for (field, value) in [
+        ("operation_id", json!("other-operation")),
+        ("request_sha256", json!("e".repeat(64))),
+        ("provider_response_sha256", json!("f".repeat(64))),
+        ("handle", json!("other-runtime")),
+        ("pre_dispatch_list_version", json!("3")),
+    ] {
+        let mut changed = original_value.clone();
+        changed[field] = value;
+        let observed: RuntimeProvisionReceipt = serde_json::from_value(changed).unwrap();
+        assert!(!observed.matches_original(&original), "{field}");
+    }
+    for (field, value) in [
+        ("scope", json!("0".repeat(64))),
+        ("namespace", json!("other-ns")),
+        ("name", json!("other-name")),
+        ("uid", json!("other-uid")),
+        ("generation", json!(4)),
+        ("binding_resource_version", json!("5")),
+        ("identity_sha256", json!("1".repeat(64))),
+    ] {
+        let mut changed = original_value.clone();
+        changed["incarnation"][field] = value;
+        let observed: RuntimeProvisionReceipt = serde_json::from_value(changed).unwrap();
+        assert!(!observed.matches_original(&original), "{field}");
+    }
+}

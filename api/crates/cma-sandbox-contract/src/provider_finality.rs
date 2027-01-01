@@ -9,7 +9,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("provider_finality_spec.rs");
 
+mod identity;
 mod receipts;
+pub use identity::{same_provision_identity, ProvisionIdentity};
 pub mod validation;
 
 pub use receipts::{RuntimeFinalityReceipt, RuntimeProviderIncarnation, RuntimeProvisionReceipt};

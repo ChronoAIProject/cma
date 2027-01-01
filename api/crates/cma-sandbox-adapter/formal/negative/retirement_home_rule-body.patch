@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -172,3 +172,3 @@
+         Some(original) => Ok(original),
+-        None => Err("retirement requires the original home"),
++        None => Err("retirement requires a home"),
+     }

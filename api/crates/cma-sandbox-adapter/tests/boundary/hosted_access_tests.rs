@@ -556,3 +556,12 @@ mod file_dispatch {
         }
     }
 }
+
+#[test]
+fn retirement_home_requires_original_value() {
+    assert_eq!(retirement_home(Some("original-home")), Ok("original-home"));
+    assert_eq!(
+        retirement_home::<&str>(None),
+        Err("retirement requires the original home")
+    );
+}

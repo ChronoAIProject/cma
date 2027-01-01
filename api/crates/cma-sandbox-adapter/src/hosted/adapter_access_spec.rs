@@ -74,6 +74,13 @@ pub open spec fn finality_scope_rule(same_receipt: bool, expected: &str, actual:
     result == (expected@ == actual@ && same_receipt)
 }
 
+pub open spec fn retirement_home_rule<T>(home: Option<T>, result: Result<T, &'static str>) -> bool {
+    result == match home {
+        Some(original) => Ok(original),
+        None => Err("retirement requires the original home"),
+    }
+}
+
 pub open spec fn retirement_target_rule(requested: &str, receiver: &str, result: bool) -> bool {
     result == (receiver@ == requested@)
 }

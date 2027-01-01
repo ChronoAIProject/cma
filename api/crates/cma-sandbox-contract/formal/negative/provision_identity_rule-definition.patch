@@ -1,0 +1,6 @@
+--- a/src/provider_finality/identity_spec.rs
++++ b/src/provider_finality/identity_spec.rs
+@@ -8,3 +8,2 @@
+     &&& expected.generation == observed.generation
+-    &&& expected.binding_resource_version@ == observed.binding_resource_version@
+     &&& expected.identity_sha256@ == observed.identity_sha256@
