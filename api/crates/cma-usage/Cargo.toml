@@ -7054,3 +7054,27 @@ items = [
     "admission_sessions::SessionAdmissionError::Driver::0", "admission_sessions::PublicSessionCohort",
     "admission_sessions::PublicSessionCohort::is_public", "admission_sessions::require_sessions",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check fresh lifecycle and home admission on the original MongoDB settings and room reads."
+items = [
+    "fresh_admission", "fresh_admission::FreshAdmissionError", "fresh_admission::FreshAdmissionError::ReadUnavailable",
+    "fresh_admission::FreshAdmissionError::Paused", "fresh_admission::FreshAdmissionError::HomeCapacity",
+    "fresh_admission::FreshAdmissionPort", "fresh_admission::FreshAdmissionPort::control",
+    "fresh_admission::FreshAdmissionPort::ceilings", "fresh_admission::FreshAdmissionPort::activated",
+    "fresh_admission::FreshAdmissionPort::room", "fresh_admission::require_fresh_home", "fresh_admission::require_fresh_lifecycle",
+    "fresh_admission_rules", "fresh_admission_rules::FreshControlPlan",
+    "fresh_admission_rules::FreshControlPlan::Allow", "fresh_admission_rules::FreshControlPlan::Paused",
+    "fresh_admission_rules::FreshControlPlan::ReadCeilings", "fresh_admission_rules::fresh_control_plan",
+    "fresh_admission_rules::FreshHomeCapacity", "fresh_admission_rules::FreshHomeCapacity::Unlimited",
+    "fresh_admission_rules::FreshHomeCapacity::Unreadable", "fresh_admission_rules::FreshHomeCapacity::Bounded",
+    "fresh_admission_rules::FreshHomeCapacity::Bounded::limit", "fresh_admission_rules::FreshHomeCapacity::Bounded::reserve",
+    "fresh_admission_rules::fresh_home_capacity", "fresh_admission_rules::FreshHomePlan",
+    "fresh_admission_rules::FreshHomePlan::Allow", "fresh_admission_rules::FreshHomePlan::Refuse",
+    "fresh_admission_rules::FreshHomePlan::CheckRoom", "fresh_admission_rules::FreshHomePlan::CheckRoom::limit",
+    "fresh_admission_rules::FreshHomePlan::CheckRoom::reserve", "fresh_admission_rules::fresh_home_after_activation",
+    "fresh_admission_rules::FreshHomeRoom", "fresh_admission_rules::FreshHomeRoom::Available",
+    "fresh_admission_rules::FreshHomeRoom::Full", "fresh_admission_rules::FreshHomeRoom::Unreadable",
+    "fresh_admission_rules::fresh_room_available", "fresh_admission_rules::fresh_home_needs_activation",
+]

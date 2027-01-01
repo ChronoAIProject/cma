@@ -1,0 +1,5 @@
+--- a/src/fresh_admission_rules.rs
++++ b/src/fresh_admission_rules.rs
+@@ -88,1 +88,1 @@
+-    matches!(room, FreshHomeRoom::Available)
++    !matches!(room, FreshHomeRoom::Full)

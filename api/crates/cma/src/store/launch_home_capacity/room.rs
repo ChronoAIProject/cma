@@ -2,11 +2,7 @@
 use super::*;
 use layer2_core::{admission::CapacityKind, SubjectId};
 
-pub(in crate::store) enum Room {
-    Available,
-    Full,
-    Unreadable,
-}
+pub(in crate::store) use cma_usage::fresh_admission_rules::FreshHomeRoom as Room;
 
 pub(in crate::store) async fn check(
     admissions: &Collection<Document>,

@@ -422,3 +422,7 @@ pub mod platform_write_rules;
 pub mod admission_session_rules;
 #[cfg(feature = "reporting")]
 pub mod admission_sessions;
+
+pub mod fresh_admission_rules;
+#[cfg(feature = "reporting")]
+pub mod fresh_admission;
