@@ -1,4 +1,5 @@
 //! Permanent Trigger/Agent/command association. All execution proofs re-read it.
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, TriggerFirstMessageBinding};
 use layer2_core::sandbox::store::SandboxStoreError;

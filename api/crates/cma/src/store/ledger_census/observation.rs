@@ -1,3 +1,4 @@
+use layer2_core::sandbox::ledger_census::AgentLedgerCensus as _;
 use super::{Census, Member, Request, Result, Row, INVALID, MAX_SOURCE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{

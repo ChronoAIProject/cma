@@ -14,7 +14,7 @@ async fn semantic_audit_quarantines_middle_damage_across_revision_writes_and_res
         let (store, mut agent) = prepare_history(legacy, agent, 1000).await;
         let change = if transition {
             doc! { "$set": { "record.kind": crate::store::sandbox_mongo::record_bson(
-                &AgentLogKind::TurnCompleted { turn_sequence: 997 }
+                &AgentLogKind::<serde_json::Value>::TurnCompleted { turn_sequence: 997 }
             ).unwrap() } }
         } else {
             let invalid = "x".repeat(NOW.len());

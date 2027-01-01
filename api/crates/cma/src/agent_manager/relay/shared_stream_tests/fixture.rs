@@ -271,7 +271,7 @@ pub(super) async fn seed_named(
         .get_document_mut("record")
         .unwrap()
         .insert("seq", 2_i64);
-    let created = AgentLogKind::Created {
+    let created: AgentLogKind = AgentLogKind::Created {
         workspace_id: agent.workspace_id.clone(),
         worktree_id: agent.worktree_id.clone(),
     };

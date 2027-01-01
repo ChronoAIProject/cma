@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use crate::store::agent_log_telemetry::ScanCaller;
 use cma_core_store::agent_commands::command_custody_rules::{
     launch_reservation_admitted, LaunchReservation,

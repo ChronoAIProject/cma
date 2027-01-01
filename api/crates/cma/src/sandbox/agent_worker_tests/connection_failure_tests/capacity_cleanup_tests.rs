@@ -158,7 +158,7 @@ async fn fill_history(
     let database = client.database(database);
     let entries: Vec<_> = (current.conversation.last_seq + 1..=10_000)
         .map(|seq| {
-            let entry = AgentLogEntry {
+            let entry: AgentLogEntry = AgentLogEntry {
                 agent_id: id.clone(),
                 seq,
                 appended_at: current.updated_at.clone(),

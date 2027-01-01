@@ -1,3 +1,4 @@
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use super::platform_stop_integration_tests::{preparing_workspace, workspace};
 use super::*;
 use layer2_core::sandbox::{store::SandboxSessionStore, InactivityPauseRefusal as Refusal};

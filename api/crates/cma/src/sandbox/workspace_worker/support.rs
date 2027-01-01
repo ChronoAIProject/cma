@@ -1,5 +1,5 @@
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceWorkerPolicy as _};
 use layer2_core::sandbox::{Sandbox, SandboxStatus, TypedFailure, Workspace};
 use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 use layer3_adapter::{

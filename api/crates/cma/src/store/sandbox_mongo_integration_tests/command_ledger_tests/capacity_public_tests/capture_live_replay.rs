@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentOutputCapture as _;
 use super::*;
 use axum::{http::Method, Router};
 use layer1_public::responses::v2::ReplayReadFailure;

@@ -1,5 +1,6 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use cma_core_store::workspace_operation_custody;
 use cma_core_store::workspace_removal_cascade::{self, ChildControls, ClaimedRemoval};
 use cma_core_store::workspace_worker_store::due_page::{self, DueKey, DueWorkPage, EmptyDiscovery};

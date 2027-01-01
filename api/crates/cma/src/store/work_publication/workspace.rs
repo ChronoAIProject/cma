@@ -1,5 +1,6 @@
 //! A worker's execution-policy save fences its parent in the same transaction.
 
+use layer2_core::sandbox::store::WorkspaceWorkerPolicy as _;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,

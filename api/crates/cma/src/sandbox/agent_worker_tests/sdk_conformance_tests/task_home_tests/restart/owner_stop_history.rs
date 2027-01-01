@@ -58,7 +58,7 @@ pub(super) async fn retain_unfinished_turn(database: &mongodb::Database, stopped
             },
         ),
     ] {
-        let entry = AgentLogEntry {
+        let entry: AgentLogEntry = AgentLogEntry {
             agent_id: stopped.id.clone(),
             seq,
             appended_at: stopped.stopped_at.clone().unwrap(),

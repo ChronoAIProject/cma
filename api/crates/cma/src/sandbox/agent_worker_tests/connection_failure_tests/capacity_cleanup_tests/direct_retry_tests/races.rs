@@ -80,7 +80,7 @@ async fn selected_retry_revalidates_revision_identity_work_lease_head_and_tail()
                 // and revision. The selected old proposal must not settle it.
                 changed.revision += 1;
                 changed.conversation.last_seq += 1;
-                let entry = AgentLogEntry {
+                let entry: AgentLogEntry = AgentLogEntry {
                     agent_id: current.id.clone(),
                     seq: changed.conversation.last_seq,
                     appended_at: rfc3339_at(now),
@@ -166,7 +166,7 @@ async fn selected_retry_still_checks_gaps_schema_extra_tail_and_physical_limits(
                 .unwrap();
             }
             2 => {
-                let entry = AgentLogEntry {
+                let entry: AgentLogEntry = AgentLogEntry {
                     agent_id: current.id.clone(),
                     seq: current.conversation.last_seq + 1,
                     appended_at: rfc3339_at(now),

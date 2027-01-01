@@ -1,5 +1,6 @@
 //! Run the preparation recovery of a never-ready Workspace in its transaction.
 
+use layer2_core::sandbox::WorkspaceRecoveryPolicy as _;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
 };

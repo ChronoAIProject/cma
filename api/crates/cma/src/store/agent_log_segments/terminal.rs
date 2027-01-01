@@ -1,4 +1,5 @@
 //! Lend the Trigger binding, the owner fence and the commands to the shared terminal evidence.
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::conversation::applied;
 use crate::store::{
     agent_log_integrity::TransactionLogError,

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::ledger_census::AgentLedgerCensus as _;
 use super::*;
 use crate::store::ledger_census::{observe, Member, Request};
 use layer2_core::sandbox::ledger_census::LedgerFailureCause;

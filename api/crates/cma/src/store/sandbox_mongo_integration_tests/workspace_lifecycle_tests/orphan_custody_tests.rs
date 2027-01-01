@@ -1,3 +1,4 @@
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use super::*;
 use crate::store::workspaces::workspace_document;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
