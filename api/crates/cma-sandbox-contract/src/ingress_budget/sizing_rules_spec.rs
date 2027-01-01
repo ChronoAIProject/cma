@@ -175,4 +175,8 @@ pub open spec fn attachment_limit_rule(requested: usize, limit: Option<usize>) -
     }
 }
 
+pub open spec fn resident_bootstrap_capacity_rule(metadata: usize, classes: usize, bootstrap: usize) -> bool {
+    bootstrap as int == metadata as int - classes as int
+}
+
 }

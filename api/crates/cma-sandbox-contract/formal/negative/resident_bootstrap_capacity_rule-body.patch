@@ -1,0 +1,8 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -248,3 +248,3 @@
+ pub fn resident_bootstrap_capacity(metadata: usize, classes: usize) -> usize {
+-    metadata - classes
+-}
++    metadata
++}

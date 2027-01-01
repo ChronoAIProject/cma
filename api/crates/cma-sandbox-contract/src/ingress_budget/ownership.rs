@@ -105,8 +105,12 @@ impl ReservationBundle {
         })
     }
 
+    // formal: core — Report the exact held root and published extension permits. | Tokio semaphore and atomic extension count | Every term retains disjoint permits on the same root, so their sum is representable. | ingress_budget::sizing_rules::shared_owner_capacity
     pub fn requested_bytes(&self) -> usize {
-        self.reservation.root.num_permits() + self.extensions.requested_bytes()
+        super::sizing_rules::shared_owner_capacity(
+            self.reservation.root.num_permits(),
+            self.extensions.requested_bytes(),
+        )
     }
 
     pub(super) fn admit_extra(

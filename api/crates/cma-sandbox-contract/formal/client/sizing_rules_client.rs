@@ -1,6 +1,6 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, attachment_limit, available_capacity, channel_capacity, channel_capacity_rule,
-    class_pool_capacity, component_owner_capacity, data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
+    class_pool_capacity, component_owner_capacity, data_capacity, initial_floors_fit, permit_count, process_storage_capacity, resident_bootstrap_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
     shared_owner_capacity, split_fits, with_process_floor,
 };
 use vstd::prelude::*;
@@ -172,6 +172,13 @@ pub fn check_attachment_limit() {
     assert(empty is None);
     let max = attachment_limit(usize::MAX);
     assert(max == Some(usize::MAX));
+}
+
+pub fn check_resident_bootstrap_capacity() {
+    let retained = resident_bootstrap_capacity(69, 41);
+    assert(retained == 28); // checks resident_bootstrap_capacity_rule with sizing_rules_client::check_resident_bootstrap_capacity in sizing_rules::class_pool_allowance_matches_three_semaphores
+    let no_bootstrap = resident_bootstrap_capacity(41, 41);
+    assert(no_bootstrap == 0);
 }
 
 }

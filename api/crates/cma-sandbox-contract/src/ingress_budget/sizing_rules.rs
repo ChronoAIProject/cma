@@ -239,3 +239,12 @@ pub fn attachment_limit(requested: usize) -> Option<usize> {
         Some(requested)
     }
 }
+
+// Rule — Keep exactly the resident metadata that remains after the returnable class charge.
+#[cfg_attr(verus_keep_ghost, verus_spec(bootstrap =>
+    requires classes <= metadata,
+    ensures resident_bootstrap_capacity_rule(metadata, classes, bootstrap),
+))]
+pub fn resident_bootstrap_capacity(metadata: usize, classes: usize) -> usize {
+    metadata - classes
+}

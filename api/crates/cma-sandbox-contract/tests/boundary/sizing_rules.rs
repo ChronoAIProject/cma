@@ -202,9 +202,10 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     let root = IngressBudget::new(8192);
     let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
     let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
-    let policy = IngressOwnershipPolicy::new_admitted(root, bounds).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
     let scope = IngressWorkScope::new(policy.admit(IngressClass::Data, floor).unwrap());
     let original = scope.requested_bytes();
+    let before = root.available_bytes();
     let too_large = AllocationPlan::checked("extra", &[u32::MAX as usize]).unwrap();
     assert_eq!(
         scope.admit_extra(&policy, IngressClass::Data, too_large),
@@ -214,7 +215,7 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     let payload = AllocationPlan::checked("extra", &[21]).unwrap();
     scope.admit_extra(&policy, IngressClass::Data, payload).unwrap();
     assert!(scope.requested_bytes() > original + 21);
-
+    assert_eq!(scope.requested_bytes() - original, before - root.available_bytes());
 }
 
 #[test]
@@ -238,12 +239,14 @@ fn process_storage_reports_only_the_added_bytes() {
 #[test]
 fn class_pool_allowance_matches_three_semaphores() {
     use cma_sandbox_contract::ingress_budget::{
-        sizing::semaphore_storage_bytes, sizing_rules::class_pool_capacity, AllocationPlan,
+        sizing::semaphore_storage_bytes, sizing_rules::{class_pool_capacity, resident_bootstrap_capacity}, AllocationPlan,
         ClassBounds, IngressBudget, IngressOwnershipPolicy,
     };
 
     assert_eq!(class_pool_capacity(53), Some(159));
     assert_eq!(class_pool_capacity((u32::MAX / 3) as usize + 1), None);
+    assert_eq!(resident_bootstrap_capacity(69, 41), 28);
+    assert_eq!(resident_bootstrap_capacity(41, 41), 0);
     let root = IngressBudget::new(8192);
     let bootstrap = root.bootstrap_bytes();
     let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
@@ -252,6 +255,7 @@ fn class_pool_allowance_matches_three_semaphores() {
     let class_storage = 3 * semaphore_storage_bytes().unwrap();
     assert_eq!(bounds.metadata_bytes(), bootstrap + class_storage);
     assert_eq!(root.metadata_bytes(), bootstrap + class_storage);
+    assert_eq!(root.capacity_bytes() - root.available_bytes(), bootstrap + class_storage);
 }
 
 #[test]

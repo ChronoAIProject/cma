@@ -5,7 +5,10 @@ use std::sync::{
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{sizing_rules::class_pool_capacity, AdmissionRefusal, ClassBounds, IngressBudget};
+use super::{
+    sizing_rules::{class_pool_capacity, permit_count, resident_bootstrap_capacity},
+    AdmissionRefusal, ClassBounds, IngressBudget,
+};
 
 pub(super) struct ClassPools {
     pub(super) bounds: ClassBounds,
@@ -24,19 +27,22 @@ pub(super) fn storage_bytes() -> Result<usize, AdmissionRefusal> {
     class_pool_capacity(semaphore).ok_or(AdmissionRefusal::InvalidPlan { phase: "class pools" })
 }
 
+// formal: core — Keep the exact permanent and returnable shares of the installed allowances. | Tokio semaphore and OnceLock | Acquire all metadata permits first, subtract the actual retained class charge, then install the pools before forgetting the permanent share. | ingress_budget::sizing_rules::resident_bootstrap_capacity
 pub(super) fn install(root: &IngressBudget, bounds: ClassBounds) -> Result<(), AdmissionRefusal> {
     if root.1.classes.get().is_none() {
         let _initializing = Initialization::claim(&root.1.initializing_classes)?;
         if root.1.classes.get().is_none() {
+            let metadata_permits = permit_count(bounds.metadata_bytes())
+                .expect("resident bounds fit the class permit count");
             let mut storage = root
                 .0
                 .clone()
-                .try_acquire_many_owned(bounds.metadata_bytes() as u32)
+                .try_acquire_many_owned(metadata_permits)
                 .map_err(|_| AdmissionRefusal::AtCapacity {
                     phase: "class pools",
                 })?;
             let bootstrap = storage
-                .split(bounds.metadata_bytes() - storage_bytes()?)
+                .split(resident_bootstrap_capacity(bounds.metadata_bytes(), storage_bytes()?))
                 .expect("resident bounds include class and process storage");
             let classes = ClassPools {
                 bounds,
