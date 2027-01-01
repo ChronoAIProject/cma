@@ -1971,3 +1971,45 @@ fn orphan_inventory_route_and_reset_stay_in_orphan_phases() {
         );
     }
 }
+
+#[test]
+fn orphan_home_lease_keeps_original_custody() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{orphan_home_lease, OrphanHomeLease};
+
+    assert_eq!(
+        orphan_home_lease(Some(("current-member", 17)), Some(33)),
+        Ok(OrphanHomeLease {
+            member: "current-member",
+            revision: 17,
+            fence: 33,
+        })
+    );
+    assert_eq!(
+        orphan_home_lease(Some(("current-member", 17)), None),
+        Err(())
+    );
+    for fence in [None, Some(33)] {
+        assert_eq!(
+            orphan_home_lease(None, fence),
+            Ok(OrphanHomeLease {
+                member: "fixture-member",
+                revision: 0,
+                fence: 0,
+            })
+        );
+    }
+}
+
+#[test]
+fn orphan_custody_only_advances_after_the_final_page() {
+    use cma_sandbox_ops::{
+        rules::Phase, sandbox::reconciliation_loss_rules::orphan_custody_page_end,
+    };
+
+    assert_eq!(orphan_custody_page_end(&Some("opaque-cursor")), None);
+    assert_eq!(orphan_custody_page_end(&Some("")), None);
+    assert_eq!(
+        orphan_custody_page_end(&None::<&str>),
+        Some(Phase::Runtimes)
+    );
+}

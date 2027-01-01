@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -174,1 +174,1 @@
+-                && lease.revision == 0 && lease.fence == 0
++                && lease.revision == 0

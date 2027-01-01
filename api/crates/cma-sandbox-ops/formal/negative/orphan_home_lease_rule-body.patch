@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -313,1 +313,1 @@
+-            None => Err(()),
++            None => Ok(OrphanHomeLease { member, revision, fence: 0 }),

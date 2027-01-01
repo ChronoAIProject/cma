@@ -177,4 +177,27 @@ pub fn check_orphan_inventory_reset_rule() {
     assert(absent == None && admitted == Some(Phase::OrphanInventory) && withdrawn == Some(Phase::PlatformSpend)); // checks orphan_inventory_reset_rule with reconciliation_loss_client::check_orphan_inventory_reset_rule in reconciliation_loss::orphan_inventory_route_and_reset_stay_in_orphan_phases
 }
 
+pub fn check_orphan_home_lease_rule() {
+    let selected = orphan_home_lease(Some(("local-member", 7)), Some(17));
+    let missing = orphan_home_lease(Some(("local-member", 7)), None);
+    let fixture = orphan_home_lease(None, Some(19));
+    assert(selected is Ok);
+    assert(selected.unwrap().member@ == "local-member"@);
+    assert(selected.unwrap().revision == 7);
+    assert(selected.unwrap().fence == 17);
+    assert(missing is Err);
+    assert(fixture is Ok);
+    assert(fixture.unwrap().member@ == "fixture-member"@);
+    assert(fixture.unwrap().revision == 0);
+    assert(fixture.unwrap().fence == 0); // checks orphan_home_lease_rule with reconciliation_loss_client::check_orphan_home_lease_rule in reconciliation_loss::orphan_home_lease_keeps_original_custody
+}
+
+pub fn check_orphan_custody_page_end_rule(cursor: u64) {
+    use cma_sandbox_ops::rules::Phase;
+
+    let partial = orphan_custody_page_end(&Some(cursor));
+    let complete = orphan_custody_page_end(&None::<u64>);
+    assert(partial == None && complete == Some(Phase::Runtimes)); // checks orphan_custody_page_end_rule with reconciliation_loss_client::check_orphan_custody_page_end_rule in reconciliation_loss::orphan_custody_only_advances_after_the_final_page
+}
+
 }

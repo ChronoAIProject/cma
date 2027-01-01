@@ -164,4 +164,25 @@ pub open spec fn orphan_inventory_reset_rule(
     &&& (next == Some(Phase::PlatformSpend) <==> orphan && !authorized)
 }
 
+pub open spec fn orphan_home_lease_rule(
+    scope: Option<(&str, u64)>, fence: Option<u64>, lease: Result<OrphanHomeLease<'_>, ()>,
+) -> bool {
+    match lease {
+        Err(()) => scope is Some && fence is None,
+        Ok(lease) => {
+            &&& scope is None ==> lease.member@ == "fixture-member"@
+                && lease.revision == 0 && lease.fence == 0
+            &&& scope is Some ==> lease.member@ == scope.unwrap().0@
+                && lease.revision == scope.unwrap().1 && fence == Some(lease.fence)
+        }
+    }
+}
+
+pub open spec fn orphan_custody_page_end_rule<Cursor>(
+    next: &Option<Cursor>, phase: Option<crate::rules::Phase>,
+) -> bool {
+    &&& (phase is None <==> next is Some)
+    &&& (phase == Some(crate::rules::Phase::Runtimes) <==> next is None)
+}
+
 }

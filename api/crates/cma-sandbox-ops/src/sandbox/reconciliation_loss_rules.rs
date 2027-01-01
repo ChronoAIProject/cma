@@ -288,3 +288,44 @@ pub fn orphan_inventory_reset(
         Some(crate::rules::Phase::PlatformSpend)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct OrphanHomeLease<'a> {
+    pub member: &'a str,
+    pub revision: u64,
+    pub fence: u64,
+}
+
+// Rule — Use the original scoped member, revision and fence, or the existing unscoped fixture lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(lease => ensures orphan_home_lease_rule(scope, fence, lease)))]
+pub fn orphan_home_lease(
+    scope: Option<(&str, u64)>,
+    fence: Option<u64>,
+) -> Result<OrphanHomeLease<'_>, ()> {
+    match scope {
+        Some((member, revision)) => match fence {
+            Some(fence) => Ok(OrphanHomeLease {
+                member,
+                revision,
+                fence,
+            }),
+            None => Err(()),
+        },
+        None => Ok(OrphanHomeLease {
+            member: "fixture-member",
+            revision: 0,
+            fence: 0,
+        }),
+    }
+}
+
+// Rule — Only the last durable custody page advances the orphan scan to runtime cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures orphan_custody_page_end_rule(next, phase)))]
+pub fn orphan_custody_page_end<Cursor>(next: &Option<Cursor>) -> Option<crate::rules::Phase> {
+    if next.is_none() {
+        Some(crate::rules::Phase::Runtimes)
+    } else {
+        None
+    }
+}

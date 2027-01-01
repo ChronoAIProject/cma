@@ -12,7 +12,7 @@ use super::{
 };
 use cma_sandbox_ops::reconciliation_maintenance::MaintenancePorts;
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
-    orphan_inventory_reset, orphan_scan_entry, OrphanScanEntry,
+    orphan_home_lease, orphan_inventory_reset, orphan_scan_entry, OrphanScanEntry,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCursor;
@@ -294,17 +294,15 @@ impl Sweep {
             }
             Phase::HomeInventory => {
                 if self.home_inventory.is_none() {
-                    let lease = match view.and_then(ShardView::work_scope) {
-                        Some(scope) => OrphanLease {
-                            member_instance_id: scope.member_instance_id.into(),
-                            placement_revision: scope.placement_revision,
-                            fence: orphan_fence.ok_or(SandboxStoreError::Conflict)?,
-                        },
-                        None => OrphanLease {
-                            member_instance_id: "fixture-member".into(),
-                            placement_revision: 0,
-                            fence: 0,
-                        },
+                    let scope = view
+                        .and_then(ShardView::work_scope)
+                        .map(|scope| (scope.member_instance_id, scope.placement_revision));
+                    let lease = orphan_home_lease(scope, orphan_fence)
+                        .map_err(|()| SandboxStoreError::Conflict)?;
+                    let lease = OrphanLease {
+                        member_instance_id: lease.member.into(),
+                        placement_revision: lease.revision,
+                        fence: lease.fence,
                     };
                     let custody = self.orphan_custody.take().ok_or_else(|| {
                         corrupt("orphan home scan requires complete durable custody")

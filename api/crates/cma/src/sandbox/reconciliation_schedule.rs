@@ -2,7 +2,7 @@
 use super::*;
 use cma_sandbox_ops::sandbox::reconciliation_loss_observation::confirm_orphan_leader;
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
-    binding_page_action, reconciliation_entry, reconciliation_orphan_fence,
+    binding_page_action, orphan_custody_page_end, reconciliation_entry, reconciliation_orphan_fence,
     reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_rank_zero,
     reconciliation_step_deadline, reconciliation_unscoped_orphan, BindingPageAction,
     ReconciliationEntry,
@@ -87,9 +87,9 @@ impl Sweep {
             held.claims,
         );
         self.custody_page.cursor = page.next;
-        if self.custody_page.cursor.is_none() {
+        if let Some(phase) = orphan_custody_page_end(&self.custody_page.cursor) {
             custody.storage.include_runtime_aliases(&self.inventory);
-            self.phase = Phase::Runtimes;
+            self.phase = phase;
         }
         Ok(page.visited)
     }
