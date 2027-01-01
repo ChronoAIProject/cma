@@ -1187,6 +1187,7 @@ mod observation_pairing_client;
 mod observation_refresh_guard_client;
 mod recovery_publication_matches_client;
 mod restart_dispatch_guard_client;
+mod restart_live_window_client;
 mod restart_pin_guard_client;
 mod retry_pending_bytes_client;
 mod segment_route_evidence_client;

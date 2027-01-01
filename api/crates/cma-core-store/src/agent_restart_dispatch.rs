@@ -16,6 +16,7 @@ use layer3_adapter::{
 use mongodb::bson::{deserialize_from_bson, doc, Bson, Document};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+pub mod live_window;
 pub mod rules;
 use rules::{
     dispatch_matches, first_open, last_relay, nullable_field, settled_restart, EffectAgent,
@@ -34,12 +35,13 @@ pub fn live_lease_expression() -> Document {
 }
 
 /// The numbered lease and the deadline of a Restart end after the time of the server.
-// formal: blocked — Hold a Restart only before the end of its lease and before its deadline. | MongoDB aggregation expression and server clock | The server compares both with its own time. | server_conditions::a_time_condition_ends_at_its_exact_time
+// formal: core — Require both the numbered lease and the Restart deadline to end strictly after the server time. | BSON aggregation expression and server clock | Apply every bound of the proved plan with one server clock. | agent_restart_dispatch::live_window::restart_live_window
 pub fn live_restart_expression() -> Document {
-    doc! {"$and": [
-        live_lease_expression(),
-        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-    ]}
+    let plan = live_window::restart_live_window();
+    let bounds = plan
+        .fields
+        .map(|field| doc! {(plan.comparison): [field, {"$toLong": "$$NOW"}]});
+    doc! {(plan.conjunction): bounds}
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -10,6 +10,13 @@ fn first_open_adds_the_exact_position_and_all_exclusions() {
         reveal_strlit("channel_reuse_cleanup_execution"); reveal_strlit("channel_history_seal");
         reveal_strlit("control_restart_dispatch_v1");
     }
-    assert(first.agent@ == "agent"@ && first.status@ == "restarting"@ && first.position == Some((7, 9)) && (first.absent matches Some(fields) && fields@[0]@ == "channel_reuse_cleanup_execution"@ && fields@[1]@ == "channel_history_seal"@ && fields@[2]@ == "control_restart_dispatch_v1"@) && repeated.absent is None && repeated.position is None); // checks restart_dispatch_guard_rule with restart_dispatch_guard_client::first_open_adds_the_exact_position_and_all_exclusions in restart_dispatch_record::a_new_open_is_recorded_with_its_agent
+    let ghost registers_only_the_first_open_position = first.agent@ == "agent"@ && first.status@ == "restarting"@
+        && first.position == Some((7, 9))
+        && (first.absent matches Some(fields)
+        && fields@[0]@ == "channel_reuse_cleanup_execution"@
+        && fields@[1]@ == "channel_history_seal"@
+        && fields@[2]@ == "control_restart_dispatch_v1"@)
+        && repeated.absent is None && repeated.position is None;
+    assert(registers_only_the_first_open_position); // checks restart_dispatch_guard_rule with restart_dispatch_guard_client::first_open_adds_the_exact_position_and_all_exclusions in restart_dispatch_record::a_new_open_is_recorded_with_its_agent
 }
 }

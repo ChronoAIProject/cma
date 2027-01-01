@@ -7,6 +7,9 @@ fn staging_keeps_every_observed_coordinate() {
     proof {
         reveal_strlit("agent"); reveal_strlit("holder"); reveal_strlit("expires");
     }
-    assert(row.agent@ == "agent"@ && row.schema == 1 && row.revision == 7 && row.sequence == 9 && row.fence == 4 && row.holder@ == "holder"@ && row.expires@ == "expires"@ && row.marker == 12); // checks adoption_position_guard_rule with adoption_position_guard_client::staging_keeps_every_observed_coordinate in adoption_staging::a_first_admission_marks_only_the_unchanged_agent
+    let ghost keeps_observed_coordinates = row.agent@ == "agent"@ && row.schema == 1 && row.revision == 7
+        && row.sequence == 9 && row.fence == 4 && row.holder@ == "holder"@
+        && row.expires@ == "expires"@ && row.marker == 12;
+    assert(keeps_observed_coordinates); // checks adoption_position_guard_rule with adoption_position_guard_client::staging_keeps_every_observed_coordinate in adoption_staging::a_first_admission_marks_only_the_unchanged_agent
 }
 }

@@ -465,6 +465,19 @@ async fn an_unknown_lease_is_kept_only_with_its_receiver() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
 async fn unknown_startup_confirmation_requires_whole_typed_fields() {
+    async fn confirmed(store: &cma_core_store::CoreStore, claim: &AgentStartupClaim) -> [bool; 2] {
+        let postimage = starting_postimage(claim, &claim.lease).unwrap();
+        let lookup = store
+            .confirm_starting_lease(postimage, false)
+            .await
+            .unwrap();
+        let readback = store
+            .confirm_startup_commit(claim, &claim.lease, false, SandboxStoreError::Unavailable)
+            .await
+            .unwrap();
+        [lookup, readback]
+    }
+
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let db = client.database(&format!(
@@ -480,16 +493,12 @@ async fn unknown_startup_confirmation_requires_whole_typed_fields() {
     for (epoch, observed) in [(None, Bson::Null), (Some(4), Bson::Int64(4))] {
         claim.receiver_epoch = epoch;
         let row = stored(&claim);
-        let postimage = starting_postimage(&claim, &claim.lease).unwrap();
         rows.replace_one(id.clone(), row.clone())
             .upsert(true)
             .await
             .unwrap();
         assert_eq!(row.get("startup_receiver_epoch"), Some(&observed));
-        assert!(store
-            .confirm_starting_lease(postimage.clone(), false)
-            .await
-            .unwrap());
+        assert_eq!(confirmed(&store, &claim).await, [true, true]);
 
         for field in [
             "status",
@@ -503,37 +512,24 @@ async fn unknown_startup_confirmation_requires_whole_typed_fields() {
             let mut wrapped = row.clone();
             wrapped.insert(field, Bson::Array(vec![row.get(field).unwrap().clone()]));
             rows.replace_one(id.clone(), wrapped).await.unwrap();
-            assert!(
-                !store
-                    .confirm_starting_lease(postimage.clone(), false)
-                    .await
-                    .unwrap(),
-                "{field}"
-            );
+            assert_eq!(confirmed(&store, &claim).await, [false, false], "{field}");
         }
         let mut absent = row.clone();
         absent.remove("startup_receiver_epoch");
         rows.replace_one(id.clone(), absent).await.unwrap();
-        assert!(!store
-            .confirm_starting_lease(postimage.clone(), false)
-            .await
-            .unwrap());
+        assert_eq!(confirmed(&store, &claim).await, [false, false]);
 
         for wrong_epoch in [Bson::Int32(4), Bson::Int64(5)] {
             let mut wrong = row.clone();
             wrong.insert("startup_receiver_epoch", wrong_epoch);
             rows.replace_one(id.clone(), wrong).await.unwrap();
-            assert!(!store
-                .confirm_starting_lease(postimage.clone(), false)
-                .await
-                .unwrap());
+            assert_eq!(confirmed(&store, &claim).await, [false, false]);
         }
     }
 
     claim.lease.lease_until_ms = 0;
     rows.replace_one(id, stored(&claim)).await.unwrap();
-    let expired = starting_postimage(&claim, &claim.lease).unwrap();
-    assert!(!store.confirm_starting_lease(expired, false).await.unwrap());
+    assert_eq!(confirmed(&store, &claim).await, [false, false]);
     db.drop().await.unwrap();
 }
 
