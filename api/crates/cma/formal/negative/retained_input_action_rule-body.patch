@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -138,5 +138,5 @@
+         InputStatus::Usable => RetainedInputAction::Reuse,
+         InputStatus::SenderClosed | InputStatus::ClosedAtWrongFence => {
+-            if closed_after_read || active_turn.is_some() {
++            if closed_after_read {
+                 RetainedInputAction::KeepRecording
+             } else {

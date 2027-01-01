@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -192,5 +192,5 @@
+                 && owner.protocol == previous.protocol =>
+         {
+-            Some(RETAINED_REPEAT_INTERVAL_MS - elapsed_ms as u64)
++            Some(RETAINED_REPEAT_INTERVAL_MS)
+         }
+         _ => None,

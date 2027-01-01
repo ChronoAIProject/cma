@@ -1,4 +1,4 @@
-use layer2_core::agent_ownership::{Authority, OwnershipToken};
+use layer2_core::agent_ownership::Authority;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::AgentOperationError;
 use layer3_adapter::owner_protocol::TransportAuthority;
@@ -7,7 +7,11 @@ use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
 use super::support::runtime_options;
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget, RetainedOutput};
+#[cfg(test)]
+use crate::sandbox::live_agents::LiveAgentRegistry;
+use crate::sandbox::live_agents::{
+    InputStatus, LiveAgentRegistryError, LiveAgentTarget, RetainedInputAction, RetainedOutput,
+};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
@@ -56,23 +60,6 @@ pub(in crate::sandbox) fn retained_attachment_settings(
     retained
 }
 
-fn records_attachment(
-    registry: &LiveAgentRegistry,
-    target: &LiveAgentTarget,
-    owner: &OwnershipToken,
-    fence: u64,
-) -> bool {
-    let Some(recording) = registry.published_attachment(target) else {
-        return false;
-    };
-    // Hold the same recording identity across both observations. A successor
-    // with the same conversation and generation receives a different nonce.
-    recording.identity().authority_fence == fence
-        && registry.owned_target_is_recording(target, owner)
-        && registry.recovery_attachment_is_active(target, fence)
-        && registry.published_attachment(target).as_ref() == Some(&recording)
-}
-
 fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
     match error {
         AdapterError::AtCapacity(_) | AdapterError::RuntimeCapacity(_) => {
@@ -91,6 +78,10 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
 pub(super) enum AttachmentFailure {
     Store(SandboxStoreError),
     RetryAttachment(SandboxStoreError),
+    PacedUntil {
+        observed_at: std::time::SystemTime,
+        until: u64,
+    },
 }
 
 impl From<SandboxStoreError> for AttachmentFailure {
@@ -103,14 +94,22 @@ impl From<AttachmentFailure> for SandboxStoreError {
     fn from(error: AttachmentFailure) -> Self {
         match error {
             AttachmentFailure::Store(error) | AttachmentFailure::RetryAttachment(error) => error,
+            AttachmentFailure::PacedUntil { .. } => SandboxStoreError::Conflict,
         }
     }
+}
+
+// formal: no decision — Carry a closed attachment through existing retained runtime refusal pacing.
+fn closed_retained_input() -> AttachmentFailure {
+    AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+        "Retained Agent input closed before it could be used".into(),
+    ))
 }
 
 impl super::AgentWorker {
     /// Returns whether this attempt installed a recording. Recovery callers
     /// can skip a redundant wake when the exact recording was already live.
-    // formal: core — Route actual context replay and the final published settings observation while keeping the original attachment CAS. | sandbox::agent_worker::startup_support::recording_rules::attachment_recording
+    // formal: blocked — Astra, retained runtime IO. Apply sandbox::live_agents::input_rule::retained_input_action before provider replacement and keep the existing attachment compare-and-set. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
     pub(super) async fn attach_runtime_witness(
         &self,
         store: &MongoSandboxStore,
@@ -132,6 +131,7 @@ impl super::AgentWorker {
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?;
         }
+        let closed_before_read = registry.closed_input_recorder(target, &authority.token);
         let mut observed = store
             .read_runtime_attachment(&authority.token, startup)
             .await?
@@ -144,8 +144,42 @@ impl super::AgentWorker {
             return Err(SandboxStoreError::Conflict.into());
         }
         let fence = observed.attachment.authority_fence;
-        let reuse = records_attachment(registry, target, &authority.token, fence);
+        let reuse = match registry.retained_input_action(
+            target,
+            &authority.token,
+            fence,
+            closed_before_read,
+            observed.agent.conversation.active_turn,
+        ) {
+            RetainedInputAction::Reuse => true,
+            RetainedInputAction::KeepRecording => return Err(SandboxStoreError::Conflict.into()),
+            RetainedInputAction::Replace => false,
+        };
         if !reuse {
+            if startup.is_none() {
+                if let Some(wait_ms) = registry.retained_repeat_delay_ms(
+                    target,
+                    &authority.token,
+                    fence,
+                    observed.agent.conversation.active_turn,
+                ) {
+                    use std::time::{Duration, SystemTime};
+                    let observed_at = SystemTime::now();
+                    let until = observed_at
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .saturating_add(Duration::from_millis(wait_ms))
+                        .saturating_add(Duration::from_nanos(999_999_999))
+                        .as_secs();
+                    if store
+                        .waiting_message_for_connection_retry(&target.agent_id)
+                        .await
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                    {
+                        return Err(AttachmentFailure::PacedUntil { observed_at, until });
+                    }
+                }
+            }
             if registry
                 .published_attachment(target)
                 .is_some_and(|recording| recording.identity().authority_fence > fence)
@@ -261,8 +295,15 @@ impl super::AgentWorker {
                     channel.input,
                     receive,
                     self.dependencies.updates.clone(),
+                    startup.is_none(),
                 )
-                .map_err(|_| SandboxStoreError::Conflict)?;
+                .map_err(|error| match error {
+                    LiveAgentRegistryError::NotAttached => closed_retained_input(),
+                    LiveAgentRegistryError::StaleGeneration
+                    | LiveAgentRegistryError::ConversationMismatch => {
+                        SandboxStoreError::Conflict.into()
+                    }
+                })?;
             let operation = witness
                 .agent
                 .conversation
@@ -280,11 +321,14 @@ impl super::AgentWorker {
                     .await;
             }
         }
-        if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
-        {
+        if !authority.is_current() {
             return Err(SandboxStoreError::Conflict.into());
         }
-        Ok(!reuse)
+        match registry.verified_input_status(target, &authority.token, fence) {
+            InputStatus::Usable => Ok(!reuse),
+            InputStatus::SenderClosed => Err(closed_retained_input()),
+            _ => Err(SandboxStoreError::Conflict.into()),
+        }
     }
 
     // formal: core — Restore saved choices only for the observed Sandbox reopen, when the receipt is unapplied and the Agent has no active turn. | sandbox::worker::lifecycle::reopen_rules::native_reopen_choices
@@ -632,7 +676,10 @@ mod tests {
             senders.push(sender);
             assert!(registry.owned_target_is_recording(&target, &owner.token));
             assert_eq!(
-                records_attachment(&registry, &target, &owner.token, 7),
+                matches!(
+                    registry.verified_input_status(&target, &owner.token, 7),
+                    InputStatus::Usable
+                ),
                 fence == 7
             );
         }

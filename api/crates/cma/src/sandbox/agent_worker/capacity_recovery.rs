@@ -26,7 +26,7 @@ use layer3_adapter::{
 };
 use tokio::sync::mpsc;
 
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget, RetainedInputAction};
 
 pub(crate) struct RestrictedRecoveryRuntime {
     adapter: Arc<dyn SandboxAdapter>,
@@ -49,6 +49,7 @@ impl RestrictedRecoveryRuntime {
 }
 
 pub(crate) struct RetainedAttachment {
+    _attachment_lock: tokio::sync::OwnedMutexGuard<()>,
     channel: ConversationChannel,
     updates: mpsc::Receiver<ConversationUpdate>,
     work: RecoveryWork,
@@ -60,6 +61,7 @@ pub(crate) struct RetainedAttachment {
 impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
     type Attachment = RetainedAttachment;
 
+    // formal: blocked — Astra, native capacity recovery. Serialize the original claimed attachment through its durable confirmation and publish. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn reattach_existing(
         &self,
         claim: &RecoveryClaim,
@@ -71,30 +73,43 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
             .as_ref()
             .ok_or(RecoveryError::Conflict)?
             .fence;
+        let attachment_lock = self
+            .registry
+            .lock_verified_attachment(&claim.agent.id)
+            .await;
         let attached = self
-            .connect(&claim.work, &claim.work.target, &claim.agent, fence)
+            .connect(
+                &claim.work,
+                &claim.work.target,
+                &claim.agent,
+                fence,
+                attachment_lock,
+            )
             .await?;
         attached.1.validate_for(claim)?;
         Ok(attached)
     }
 
+    // formal: blocked — Astra, native confirmation. Keep the Agent attachment lock through receipt readback and publish only the native proof for the current target. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn reattach_completed(
         &self,
         activation: &RecoveryActivation,
     ) -> Result<CompletedAttachment<Self::Attachment>, RecoveryError> {
         let target = activation.target();
-        if self.registry.recovery_attachment_is_active(
-            &LiveAgentTarget {
-                agent_id: target.agent_id.clone(),
-                conversation_id: target.conversation_id.clone(),
-                runtime_generation: target.conversation_generation,
-            },
+        let live = LiveAgentTarget {
+            agent_id: target.agent_id.clone(),
+            conversation_id: target.conversation_id.clone(),
+            runtime_generation: target.conversation_generation,
+        };
+        let attachment_lock = self.registry.lock_verified_attachment(&live.agent_id).await;
+        match self.registry.capacity_input_action(
+            &live,
             activation.writer_fence(),
+            target.active_turn,
         ) {
-            // The service rechecks its exact receipt and current authority after
-            // this observation too. No staged entry is promoted or native
-            // confirmation/acknowledgement invented for an existing connection.
-            return Ok(CompletedAttachment::AlreadyActivated);
+            RetainedInputAction::Reuse => return Ok(CompletedAttachment::AlreadyActivated),
+            RetainedInputAction::KeepRecording => return Err(RecoveryError::Conflict),
+            RetainedInputAction::Replace => {}
         }
         let attached = self
             .connect(
@@ -102,6 +117,7 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
                 activation.target(),
                 activation.agent(),
                 activation.writer_fence(),
+                attachment_lock,
             )
             .await?;
         activation.require_confirmation(&attached.1)?;
@@ -155,12 +171,14 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
 }
 
 impl RestrictedRecoveryRuntime {
+    // formal: blocked — Astra, native capacity exchange. Carry the attachment lock across the checked exchange and subsequent publication. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn connect(
         &self,
         work: &RecoveryWork,
         target: &RecoveryTarget,
         agent: &Agent,
         fence: u64,
+        attachment_lock: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<(RetainedAttachment, RecoveryConfirmation), RecoveryError> {
         let request = native_request(work, target, agent, fence)?;
         let (updates, receiver) = mpsc::channel(128);
@@ -196,6 +214,7 @@ impl RestrictedRecoveryRuntime {
         // sender is published until the exact durable completion is established.
         Ok((
             RetainedAttachment {
+                _attachment_lock: attachment_lock,
                 channel,
                 updates: receiver,
                 work: work.clone(),

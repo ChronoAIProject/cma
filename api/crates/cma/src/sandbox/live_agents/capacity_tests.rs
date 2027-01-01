@@ -141,3 +141,135 @@ async fn ended_task_and_lost_attachment_cannot_report_already_active() {
     // A new process's empty registry cannot establish native confirmation.
     assert!(!LiveAgentRegistry::default().recovery_attachment_is_active(&target, 7));
 }
+
+#[tokio::test]
+async fn closed_input_is_not_usable_while_the_recorder_lives() {
+    use layer2_core::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    use layer3_adapter::{AdapterError, ConversationInput};
+
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
+    let coordinator = OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::default()),
+        Member {
+            instance_id: "input-fixture".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://input.fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+    )
+    .await
+    .unwrap();
+    registry.install_ownership(coordinator.clone());
+    let owner = coordinator
+        .acquire(&target.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let writer = ConversationInputSender::spawn(1, |_| async {
+        Err(AdapterError::Unavailable("fixture write failed".into()))
+    });
+    let (output, updates) = mpsc::channel(1);
+    let attachment = owner
+        .run(async {
+            registry
+                .attach(
+                    target.agent_id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    7,
+                    RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+                    writer.clone(),
+                    updates,
+                    Arc::new(Recorder),
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+    registry.publish_and_activate(&attachment).unwrap();
+    assert!(registry.resolve_target(&target, Some(&owner.token)).is_ok());
+    assert!(registry.owned_input_is_usable(&target, &owner.token));
+    assert!(matches!(
+        registry.retained_input_action(&target, &owner.token, 7, None, Some(1)),
+        RetainedInputAction::Reuse
+    ));
+    let mut foreign = owner.token.clone();
+    foreign.epoch += 1;
+    assert!(matches!(
+        registry.resolve_target(&target, Some(&foreign)),
+        Err(AgentRuntimeError::StaleGeneration)
+    ));
+    assert!(!registry.owned_input_is_usable(&target, &foreign));
+
+    assert!(writer.send(ConversationInput::Cancel).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !writer.is_closed() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!output.is_closed());
+    assert!(registry.owned_target_is_recording(&target, &owner.token));
+    assert!(matches!(
+        registry.resolve_target(&target, Some(&owner.token)),
+        Err(AgentRuntimeError::NotFound)
+    ));
+    assert!(!registry.owned_input_is_usable(&target, &owner.token));
+    assert!(!registry.recovery_attachment_is_active(&target, 7));
+    let closed = registry.closed_input_recorder(&target, &owner.token);
+    assert_eq!(closed, Some(attachment.nonce));
+    assert!(matches!(
+        registry.retained_input_action(&target, &owner.token, 7, None, None),
+        RetainedInputAction::KeepRecording
+    ));
+    assert!(matches!(
+        registry.retained_input_action(&target, &owner.token, 7, closed, Some(1)),
+        RetainedInputAction::KeepRecording
+    ));
+    assert!(matches!(
+        registry.retained_input_action(&target, &owner.token, 7, closed, None),
+        RetainedInputAction::Replace
+    ));
+
+    assert!(matches!(
+        registry.capacity_input_action(&target, 7, Some(1)),
+        RetainedInputAction::KeepRecording
+    ));
+    assert!(matches!(
+        registry.capacity_input_action(&target, 7, None),
+        RetainedInputAction::Replace
+    ));
+    let (replacement_output, updates) = mpsc::channel(1);
+    let replacement = owner
+        .run(async {
+            registry
+                .attach(
+                    target.agent_id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    7,
+                    RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+                    ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                    updates,
+                    Arc::new(Recorder),
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+    assert_ne!(replacement.nonce, attachment.nonce);
+    registry.publish_and_activate(&replacement).unwrap();
+    registry.connection_ended(attachment.identity()).await;
+    assert!(!replacement_output.is_closed());
+    let rebound = registry
+        .resolve_target(&target, Some(&owner.token))
+        .unwrap();
+    rebound.input.send(ConversationInput::Cancel).await.unwrap();
+}

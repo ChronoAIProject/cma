@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -79,5 +79,5 @@
+     let waiting = active_turn is None && elapsed_ms < RETAINED_REPEAT_INTERVAL_MS && same_owner && same_attachment;
+     &&& (wait is Some) <==> waiting
+-    &&& wait is Some ==> wait->Some_0 == RETAINED_REPEAT_INTERVAL_MS - elapsed_ms
++    &&& wait is Some ==> wait->Some_0 <= RETAINED_REPEAT_INTERVAL_MS
+ }
+ }

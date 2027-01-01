@@ -15,6 +15,8 @@ mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
 mod capacity;
+mod input_rule;
+pub(super) use input_rule::{InputStatus, RetainedInputAction};
 mod ownership;
 mod publication;
 mod recovery;
@@ -43,12 +45,7 @@ pub(crate) enum LiveAgentRegistryError {
     NotAttached,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveAgentTarget {
-    pub agent_id: AgentId,
-    pub conversation_id: String,
-    pub runtime_generation: u64,
-}
+pub(crate) use layer2_core::sandbox::AgentRuntimeTarget as LiveAgentTarget;
 
 #[cfg(test)]
 #[derive(Clone)]
@@ -137,29 +134,32 @@ impl LiveAgentRegistry {
 
     #[cfg(test)]
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
-        self.lock().entries.get(&target.agent_id).and_then(|entry| {
-            (entry.published
-                && entry.input.sender().is_some()
-                && entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation)
-                .then(|| LiveAgentConnection {
-                    capabilities: entry.capabilities.clone(),
-                })
-        })
+        self.resolve_target(target, None)
+            .ok()
+            .map(|connection| LiveAgentConnection {
+                capabilities: connection.capabilities,
+            })
     }
 
+    // formal: core — Observe the normal input eligibility result for this exact target. | sandbox::live_agents::input_rule::usable_input
     pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        target_matches_published(&self.lock().entries, target)
+        matches!(self.input_status(target, None, None), InputStatus::Usable)
     }
 
+    // formal: blocked — Astra, local registry observation. Wake ownership discovery if the indexed published attachment has no usable input. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     pub(crate) fn has_published_entry(&self, agent_id: &AgentId) -> bool {
-        self.lock().entries.get(agent_id).is_some_and(|entry| {
-            entry.published
-                && entry.input.sender().is_some()
-                && entry
-                    .manager_authority
-                    .as_ref()
-                    .is_none_or(|owner| owner.is_current())
+        let state = self.lock();
+        state.entries.get(agent_id).is_some_and(|entry| {
+            matches!(
+                entry.input_status(
+                    &entry.conversation_id,
+                    entry.runtime_generation,
+                    None,
+                    None,
+                    None
+                ),
+                InputStatus::Usable
+            )
         })
     }
 
@@ -218,6 +218,7 @@ impl LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
+    // formal: blocked — Astra, Layer 3 input lifecycle. Pass the exact entry to sandbox::live_agents::input_rule::usable_input and translate its result to the runtime resolver. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     fn resolve_target(
         &self,
         target: &AgentRuntimeTarget,
@@ -228,45 +229,40 @@ impl LiveAgentRegistry {
             .entries
             .get(&target.agent_id)
             .ok_or(AgentRuntimeError::NotFound)?;
-        if entry.runtime_generation != target.runtime_generation
-            || owner.is_some_and(|token| {
-                entry
-                    .manager_authority
-                    .as_ref()
-                    .is_none_or(|bound| &bound.token != token)
-                    || entry.task.is_finished()
-            })
-        {
-            return Err(AgentRuntimeError::StaleGeneration);
+        match entry.input_status(
+            &target.conversation_id,
+            target.runtime_generation,
+            owner,
+            None,
+            None,
+        ) {
+            InputStatus::Usable => Ok(AgentRuntimeConnection {
+                capabilities: entry.capabilities.clone(),
+                input: entry.input.input.clone(),
+            }),
+            InputStatus::WrongGeneration | InputStatus::WrongOwner | InputStatus::ExpiredOwner => {
+                Err(AgentRuntimeError::StaleGeneration)
+            }
+            InputStatus::RecorderEnded if owner.is_some() => {
+                Err(AgentRuntimeError::StaleGeneration)
+            }
+            _ => Err(AgentRuntimeError::NotFound),
         }
-        if !entry.published || entry.conversation_id != target.conversation_id {
-            return Err(AgentRuntimeError::NotFound);
-        }
-        if entry
-            .manager_authority
-            .as_ref()
-            .is_some_and(|owner| !owner.is_current())
-        {
-            return Err(AgentRuntimeError::StaleGeneration);
-        }
-        Ok(AgentRuntimeConnection {
-            capabilities: entry.capabilities.clone(),
-            input: entry
-                .input
-                .sender()
-                .ok_or(AgentRuntimeError::NotFound)?
-                .clone(),
-        })
     }
 }
 
 #[async_trait::async_trait]
 impl AgentRuntimeRegistry for LiveAgentRegistry {
+    // formal: core — Pass the current execution token when present to the shared published-input check. | sandbox::live_agents::input_rule::usable_input
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,
     ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
-        self.resolve_target(target, None)
+        let authority = self
+            .ownership
+            .get()
+            .and_then(|_| layer2_core::agent_ownership::execution_authority());
+        self.resolve_target(target, authority.as_ref().map(|authority| &authority.token))
     }
 
     async fn resolve_for_settings(
@@ -378,22 +374,6 @@ fn attachment(agent_id: &AgentId, entry: &RegistryEntry, inserted: bool) -> Live
         nonce: entry.nonce,
         inserted,
     }
-}
-
-fn target_matches_published(
-    entries: &HashMap<AgentId, RegistryEntry>,
-    target: &LiveAgentTarget,
-) -> bool {
-    entries.get(&target.agent_id).is_some_and(|entry| {
-        entry.published
-            && entry.input.sender().is_some()
-            && entry.conversation_id == target.conversation_id
-            && entry.runtime_generation == target.runtime_generation
-            && entry
-                .manager_authority
-                .as_ref()
-                .is_none_or(|owner| owner.is_current())
-    })
 }
 
 #[cfg(test)]

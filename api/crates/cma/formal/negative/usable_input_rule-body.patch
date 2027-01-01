@@ -1,0 +1,10 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -101,7 +101,4 @@
+         return InputStatus::RecorderEnded;
+     }
+-    if !observed.sender_open {
+-        return InputStatus::SenderClosed;
+-    }
+     InputStatus::Usable
+ }
