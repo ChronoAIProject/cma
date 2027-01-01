@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules.rs
++++ b/src/agent_command_worker_store/scan_rules.rs
+@@ -68,3 +68,3 @@
+     match frontier {
+-        Some(frontier) => !bytes_precede(frontier.as_bytes(), id.as_bytes()),
++        Some(frontier) => bytes_precede(id.as_bytes(), frontier.as_bytes()),
+         None => true,

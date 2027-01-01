@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/settle_rules_spec.rs
++++ b/src/agent_command_worker/settle_rules_spec.rs
+@@ -29,3 +29,3 @@
+     pub open spec fn release_pause_rule(attachment: bool, append: bool, paces: ReleasePaces, pause: u128) -> bool {
+-        pause as int == if !attachment { 0 } else if append { vstd::math::max(paces.message as int, paces.least as int) } else { paces.control as int }
++        pause as int == if !attachment { 0 } else if append { vstd::math::min(paces.message as int, paces.least as int) } else { paces.control as int }
+     }

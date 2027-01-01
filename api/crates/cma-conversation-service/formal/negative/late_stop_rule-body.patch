@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/claim_rules.rs
++++ b/src/agent_command_worker/claim_rules.rs
+@@ -121,3 +121,3 @@
+ pub fn late_stop(work: Waiting, recheck_at: Option<u64>) -> bool {
+-    matches!(work.kind, WorkKind::Interrupt) && queue_ended(work.deadline, recheck_at)
++    queue_ended(work.deadline, recheck_at)
+ }

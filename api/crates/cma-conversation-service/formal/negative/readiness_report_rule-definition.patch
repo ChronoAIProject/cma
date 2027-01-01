@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules_spec.rs
++++ b/src/agent_command_worker/run_rules_spec.rs
+@@ -57,3 +57,3 @@
+         match report {
+-            ReadinessReport::Stop => kind is Interrupt && (100 <= elapsed_ms || !(readiness is Ready)),
++            ReadinessReport::Stop => kind is Interrupt,
+             ReadinessReport::NotReady => !(kind is Interrupt) && readiness is Other,

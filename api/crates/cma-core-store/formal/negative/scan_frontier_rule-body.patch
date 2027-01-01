@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules.rs
++++ b/src/agent_command_worker_store/scan_rules.rs
+@@ -53,3 +53,3 @@
+         (Some(_), None) => Frontier::First,
+-        (None, Some(_)) => Frontier::Second,
++        (None, Some(_)) => Frontier::Open,
+         (Some(first), Some(second)) => {

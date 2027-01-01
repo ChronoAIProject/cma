@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/discovery_rules_spec.rs
++++ b/src/agent_command_worker/discovery_rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn reads_heads_rule(agents: usize, recheck: u128, owned: bool, read: bool) -> bool {
+-        read <==> 0 < agents && (0 < recheck || owned)
++        read <==> (0 < recheck || owned)
+     }

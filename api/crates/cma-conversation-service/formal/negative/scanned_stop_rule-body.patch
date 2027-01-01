@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -23,3 +23,3 @@
+         && claimable(work, now)
+-        && !queue_ended(work.deadline, now)
++        && queue_ended(work.deadline, now)
+ }

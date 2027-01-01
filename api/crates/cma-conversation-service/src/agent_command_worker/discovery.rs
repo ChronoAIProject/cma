@@ -1,4 +1,9 @@
 use super::*;
+use discovery_rules::{
+    deferable, discovery_limit, idle_head_holds, needs_head, open_followup, open_stop, reads_heads,
+    running_turn_holds, waits_for_turn,
+};
+use record::turn_head;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -24,22 +29,14 @@ pub struct CommandDiscovery {
     pub heads_failed: bool,
 }
 
+// formal: core — Say whether the record is an open Stop. | In-memory record | Read its kind and dispatch. | agent_command_worker::discovery_rules::open_stop
 fn pending_interrupt(command: &AdmittedAgentCommand) -> bool {
-    command.work.dispatch.is_none() && command.receipt.envelope.command == AgentCommand::Interrupt
+    open_stop(waiting(command))
 }
 
-fn pending_followup(command: &AdmittedAgentCommand, at: &str) -> bool {
-    command.receipt.envelope.is_interactive_followup()
-        && command.awaiting_claim(at)
-        && !command.queue_expired(at)
-}
-
-fn deferable(command: &AdmittedAgentCommand, at: &str) -> bool {
-    command.work.dispatch.is_some()
-        || pending_followup(command, at)
-        || (pending_interrupt(command)
-            && command.target_turn.is_some()
-            && command.awaiting_claim(at))
+// formal: core — Say whether another owner may keep the work of this record. | In-memory record | Read its values and its target turn. | agent_command_worker::discovery_rules::deferable
+fn leaves_to_owner(command: &AdmittedAgentCommand, now: Option<u64>) -> bool {
+    deferable(waiting(command), command.target_turn, now)
 }
 
 impl AgentCommandWorker {
@@ -57,7 +54,7 @@ impl AgentCommandWorker {
         request: &PageRequest,
         interrupts_only: bool,
     ) -> Result<CommandDiscovery, CommandLedgerError> {
-        if usize::from(request.limit) > MAX_COMMAND_RECONCILE_HEADS {
+        if !discovery_limit(request.limit, MAX_COMMAND_RECONCILE_HEADS) {
             return Err(CommandLedgerError::Invalid);
         }
         let started = tokio::time::Instant::now();
@@ -66,23 +63,19 @@ impl AgentCommandWorker {
             // Keep the scanned ledger cursor, including on sparse pages.
             page.items.retain(pending_interrupt);
         }
-        let now = layer2_core::now_rfc3339();
+        let now = current_seconds();
+        let recheck = self.dispatched_recheck_delay.as_nanos();
         let ids: Vec<_> = page
             .items
             .iter()
-            .filter(|command| {
-                (!self.dispatched_recheck_delay.is_zero() && command.work.dispatch.is_some())
-                    || pending_followup(command, &now)
-            })
+            .filter(|command| needs_head(waiting(command), recheck, now))
             .map(|command| command.receipt.envelope.agent_id.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
         let mut heads_failed = false;
         let heads = async {
-            if ids.is_empty()
-                || (self.dispatched_recheck_delay.is_zero() && self.ownership.is_none())
-            {
+            if !reads_heads(ids.len(), recheck, self.ownership.is_some()) {
                 return Vec::new();
             }
             match tokio::time::timeout(
@@ -109,8 +102,12 @@ impl AgentCommandWorker {
             let Some(ownership) = &self.ownership else {
                 return Default::default();
             };
-            let now = layer2_core::now_rfc3339();
-            for command in page.items.iter().filter(|command| deferable(command, &now)) {
+            let now = current_seconds();
+            for command in page
+                .items
+                .iter()
+                .filter(|command| leaves_to_owner(command, now))
+            {
                 candidates
                     .entry(&command.receipt.envelope.agent_id)
                     .or_default()
@@ -134,11 +131,11 @@ impl AgentCommandWorker {
                 .map(|command| ScheduledAgentCommand {
                     interrupt: pending_interrupt(command),
                     pending_interrupt: None,
-                    turn_wait_agent: (command.work.dispatch.is_none()
-                        && (command.receipt.envelope.is_interactive_followup()
-                            || command.receipt.envelope.is_first_message()
-                            || command.receipt.envelope.command == AgentCommand::Interrupt))
-                        .then(|| command.receipt.envelope.agent_id.clone()),
+                    turn_wait_agent: waits_for_turn(
+                        waiting(command),
+                        command.receipt.envelope.is_first_message(),
+                    )
+                    .then(|| command.receipt.envelope.agent_id.clone()),
                     reconcile_current: heads
                         .iter()
                         .any(|head| command.reconciliation_current(head)),
@@ -155,35 +152,27 @@ impl AgentCommandWorker {
         // A follow-up and its active turn can be on different ledger pages.
         // Several prompts may queue before the first turn starts. The head
         // must cover both the admission cursor and the current turn.
-        let checked = layer2_core::now_rfc3339();
+        let checked = current_seconds();
         let mut deferred: BTreeSet<_> = page
             .items
             .iter()
-            .filter(|command| pending_followup(command, &checked))
+            .filter(|command| open_followup(waiting(command), checked))
             .filter(|command| {
+                let agent = command.receipt.envelope.agent_id.as_str();
                 heads.iter().any(|head| {
-                    head.agent_id == command.receipt.envelope.agent_id
-                        && head.status == layer2_core::sandbox::AgentStatus::Working
-                        && head
-                            .runtime_generation
-                            .is_some_and(|generation| generation > 0)
-                        && head.last_seq >= command.receipt.event_cursor
-                        && head
-                            .active_turn
-                            .is_some_and(|turn| turn > 0 && turn <= head.last_seq)
+                    running_turn_holds(turn_head(head), agent, command.receipt.event_cursor)
                 })
             })
             .map(|command| &command.receipt.envelope.command_id)
             .collect();
         if let Some(ownership) = &self.ownership {
             for head in &heads {
-                if !head.status.is_live()
-                    || head.active_turn.is_some()
-                    || !owners.unowned.contains(&head.agent_id)
-                    || !head.sandbox_id.as_ref().is_some_and(|parent| {
+                let unowned = owners.unowned.contains(&head.agent_id);
+                let other_member = unowned
+                    && head.sandbox_id.as_ref().is_some_and(|parent| {
                         ownership.defer_unowned_prompt(&head.agent_id, parent)
-                    })
-                {
+                    });
+                if !idle_head_holds(turn_head(head), unowned, other_member) {
                     continue;
                 }
                 deferred.extend(
@@ -191,7 +180,7 @@ impl AgentCommandWorker {
                         .get(&head.agent_id)
                         .into_iter()
                         .flatten()
-                        .filter(|command| pending_followup(command, &checked))
+                        .filter(|command| open_followup(waiting(command), checked))
                         .map(|command| &command.receipt.envelope.command_id),
                 );
             }
@@ -202,7 +191,7 @@ impl AgentCommandWorker {
                         ownership.defer_reconciliation_for_foreign_owner(&mut owners, id)
                     })
                     .flat_map(|(_, group)| group)
-                    .filter(|command| deferable(command, &checked))
+                    .filter(|command| leaves_to_owner(command, checked))
                     .map(|command| &command.receipt.envelope.command_id),
             );
         }

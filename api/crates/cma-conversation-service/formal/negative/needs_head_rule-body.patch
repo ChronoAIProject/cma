@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/discovery_rules.rs
++++ b/src/agent_command_worker/discovery_rules.rs
+@@ -54,3 +54,3 @@
+ pub fn needs_head(work: Waiting, recheck: u128, now: Option<u64>) -> bool {
+-    (recheck != 0 && work.dispatched) || open_followup(work, now)
++    (work.dispatched) || open_followup(work, now)
+ }

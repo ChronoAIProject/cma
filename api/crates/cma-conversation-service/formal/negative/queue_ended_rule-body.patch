@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/waiting_rules.rs
++++ b/src/agent_command_worker/waiting_rules.rs
+@@ -46,3 +46,3 @@
+     match (deadline, now) {
+-        (Some(deadline), Some(now)) => now >= deadline,
++        (Some(deadline), Some(now)) => now > deadline,
+         _ => false,

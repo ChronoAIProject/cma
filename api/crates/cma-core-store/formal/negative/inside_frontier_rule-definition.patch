@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules_spec.rs
++++ b/src/agent_command_worker_store/scan_rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn inside_frontier_rule(id: &str, frontier: Option<&str>, inside: bool) -> bool {
+-        inside <==> (frontier is Some ==> !text_precedes(frontier->Some_0, id))
++        inside ==> (frontier is Some ==> !text_precedes(frontier->Some_0, id))
+     }

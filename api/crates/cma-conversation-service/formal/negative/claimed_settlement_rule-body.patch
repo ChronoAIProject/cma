@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/settle_rules.rs
++++ b/src/agent_command_worker/settle_rules.rs
+@@ -73,3 +73,3 @@
+         Attempt::Retry | Attempt::RetryAttachment => {
+-            if queue_ended(work.deadline, now) {
++            if !queue_ended(work.deadline, now) {
+                 Settlement::TimedOut

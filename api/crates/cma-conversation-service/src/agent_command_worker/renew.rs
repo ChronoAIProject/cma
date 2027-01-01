@@ -73,8 +73,12 @@ impl LeaseWindow {
     }
 }
 
-pub(super) fn abort_deadline(claim_started_at: Instant) -> Instant {
-    LeaseWindow::from_started(claim_started_at).abort_at
+// formal: core — Say whether the safety deadline of a claim has come before its command runs. | Tokio clock | Project both instants into the remaining time. | agent_command_worker::lease_attempt::lease_attempt_budget
+pub(super) fn claim_expired(claim_started_at: Instant) -> bool {
+    let window = LeaseWindow::from_started(claim_started_at);
+    let remaining = window.abort_at.saturating_duration_since(Instant::now());
+    lease_attempt_budget(remaining.as_nanos(), RENEW_BOUND.as_nanos())
+        == LeaseAttemptBudget::Expired
 }
 
 pub(super) fn log_abort_before_execute(claim: &CommandClaim) {

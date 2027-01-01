@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -82,3 +82,3 @@
+         None => OwnerStep::Open,
+-        Some(owner) if owner.ready && !owner.busy => OwnerStep::AskLocal,
++        Some(owner) if owner.ready => OwnerStep::AskLocal,
+         Some(_) => OwnerStep::Defer,

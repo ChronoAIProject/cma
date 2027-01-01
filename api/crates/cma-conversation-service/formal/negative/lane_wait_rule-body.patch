@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/claim_rules.rs
++++ b/src/agent_command_worker/claim_rules.rs
+@@ -113,3 +113,3 @@
+         _ if timeout_blocks => LaneWait::Timeout,
+-        _ if undelivered => LaneWait::Message,
++        _ if undelivered => LaneWait::Lane,
+         _ => LaneWait::Lane,

@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker_store/scan_rules_spec.rs
++++ b/src/agent_command_worker_store/scan_rules_spec.rs
+@@ -9,3 +9,2 @@
+             &&& text_precedes(if cursor is Some { cursor->Some_0 } else { "" }, next->Some_0)
+-            &&& last is Some ==> !text_precedes(next->Some_0, last->Some_0)
+         })

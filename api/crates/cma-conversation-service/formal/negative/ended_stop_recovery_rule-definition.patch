@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/claim_rules_spec.rs
++++ b/src/agent_command_worker/claim_rules_spec.rs
+@@ -29,3 +29,3 @@
+     pub open spec fn ended_stop_recovery_rule(kind: WorkKind, sandbox_active: bool, agent_ready: bool, last: LastOperation, asks: bool) -> bool {
+-        asks <==> kind is Followup && sandbox_active && agent_ready && last == (LastOperation::Stop { blocks: true })
++        asks <==> kind is Followup && sandbox_active && last == (LastOperation::Stop { blocks: true })
+     }

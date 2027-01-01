@@ -17,8 +17,10 @@ use layer2_core::{
 
 mod memory;
 pub mod rules;
+pub mod scan_rules;
 
 use rules::{page_rows, row_is_next, PageRows};
+use scan_rules::scan_cursor_goes_on;
 
 #[async_trait]
 pub trait AgentCommandWorkerStore: AgentCommandStore {
@@ -146,4 +148,27 @@ pub fn finish_command_work_page(
     let next = last.map(|last| items[last].receipt.envelope.command_id.to_string());
     items.truncate(usize::from(page.limit));
     Ok(Page { items, next })
+}
+
+/// Check a page that a store made itself. A store may skip unreadable rows. Its
+/// cursor is then the last row that it scanned and goes on without a command.
+// formal: core — Accept a store's own page with its cursor. | In-memory rows | Check the rows as one page first and refuse a row more than was asked for. Then the cursor must go on from the requested one and cover the last row. Also decided by agent_command_worker_store::rules::page_rows, agent_command_worker_store::rules::row_is_next. | agent_command_worker_store::scan_rules::scan_cursor_goes_on
+pub fn finish_command_work_scan(
+    scanned: Page<AdmittedAgentCommand>,
+    page: &PageRequest,
+) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
+    let checked = finish_command_work_page(scanned.items, page)?;
+    let last = checked.items.last();
+    let goes_on = scan_cursor_goes_on(
+        page.cursor.as_deref(),
+        last.map(|last| last.receipt.envelope.command_id.as_str()),
+        scanned.next.as_deref(),
+    );
+    if checked.next.is_some() || !goes_on {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    Ok(Page {
+        items: checked.items,
+        next: scanned.next,
+    })
 }

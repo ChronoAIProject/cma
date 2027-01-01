@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules.rs
++++ b/src/agent_command_worker_store/scan_rules.rs
+@@ -33,3 +33,3 @@
+         (_, None) => rows <= limit,
+-        (Some(last), Some(next)) => rows == limit && last == next,
++        (Some(last), Some(next)) => rows == limit,
+         (None, Some(_)) => false,

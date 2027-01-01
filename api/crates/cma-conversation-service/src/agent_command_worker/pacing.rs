@@ -1,6 +1,11 @@
 use super::{
-    now_rfc3339, AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
-    AgentResponseStatus, AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
+    now_rfc3339,
+    pacing_rules::{channel_message, early_recheck, interactive_message, prompt_recheck},
+    record::{pause, sender, waiting},
+    run_rules::dispatched_pause,
+    waiting_rules::WorkKind,
+    AdmittedAgentCommand, AgentCommandEnvelope, AgentResponseStatus, Duration,
+    UNCLAIMED_RECHECK_DELAY,
 };
 use cma_conversation_domain::recheck_pace::{
     before_queue_deadline, message_recheck_seconds, recheck_cooldown,
@@ -9,34 +14,27 @@ use cma_conversation_domain::recheck_pace::{
 /// A dispatched command is checked again after the configured delay until it has
 /// ended.
 pub(super) fn recheck_delay(status: AgentResponseStatus, configured: Duration) -> Duration {
-    if status.is_terminal() {
-        Duration::ZERO
-    } else {
-        configured
-    }
+    pause(dispatched_pause(
+        status.is_terminal(),
+        configured.as_nanos(),
+    ))
 }
 
 pub(super) const SCOPE_RECHECK_DELAY: Duration = Duration::from_secs(2);
 
 pub(super) fn is_channel_message(command: &AdmittedAgentCommand) -> bool {
-    matches!(command.receipt.envelope.actor, AgentActor::Channel { .. })
-        && command.receipt.envelope.source.kind == AgentSourceKind::Channel
-        && matches!(
-            command.receipt.envelope.command,
-            AgentCommand::Message { .. }
-        )
+    channel_message(sender(&command.receipt.envelope))
 }
 
 pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duration {
-    if !is_channel_message(command) && !command.receipt.envelope.is_first_message() {
-        return UNCLAIMED_RECHECK_DELAY;
-    }
     // A transient observation must not add fifteen seconds to a fresh chat
     // message. Age the retry pace from its immutable admission receipt so a
     // sustained outage returns to normal polling, including after restarts.
     let now = layer2_core::seconds_from_rfc3339(&now_rfc3339());
     let admitted = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at);
-    message_recheck_seconds(now, admitted, true)
+    let envelope = &command.receipt.envelope;
+    let early = early_recheck(sender(envelope), envelope.is_first_message());
+    message_recheck_seconds(now, admitted, early)
         .map_or(UNCLAIMED_RECHECK_DELAY, Duration::from_secs)
 }
 
@@ -56,14 +54,7 @@ pub(super) fn api_message_recheck_delay(
     deadline: &str,
     now: &str,
 ) -> Duration {
-    if !matches!(
-        envelope.source.kind,
-        AgentSourceKind::Api | AgentSourceKind::UserInterface
-    ) || !matches!(
-        envelope.actor,
-        AgentActor::Human { .. } | AgentActor::Api { .. }
-    ) || !matches!(envelope.command, AgentCommand::Message { .. })
-    {
+    if !interactive_message(sender(envelope)) {
         return UNCLAIMED_RECHECK_DELAY;
     }
     let observed = layer2_core::seconds_from_rfc3339(now);
@@ -83,7 +74,7 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
         .unwrap_or_default();
     // A transient check must not defer the only eligible worker until expiry.
     let cooldown = recheck_cooldown(
-        matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+        waiting(command).kind == WorkKind::Interrupt,
         delay.as_nanos(),
         remaining.as_nanos(),
         super::CONTROL_RETRY_DELAY.as_nanos(),
@@ -92,10 +83,10 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
 }
 
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
-    if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
-        && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
-        || current.queue_priority().0 == 0
-    {
+    if prompt_recheck(
+        sender(&current.receipt.envelope),
+        current.queue_priority().0,
+    ) {
         Duration::from_millis(250)
     } else {
         api_message_recheck_delay(

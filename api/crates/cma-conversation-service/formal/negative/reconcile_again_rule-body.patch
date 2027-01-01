@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -194,3 +194,3 @@
+ pub fn reconcile_again(stale: bool, owned: bool, continued: bool) -> bool {
+-    stale && owned && continued
++    stale && owned
+ }

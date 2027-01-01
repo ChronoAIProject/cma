@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/waiting_rules.rs
++++ b/src/agent_command_worker/waiting_rules.rs
+@@ -55,3 +55,3 @@
+     let leased = match (work.lease, now) {
+-        (WorkLease::Until(Some(until)), Some(now)) => now < until,
++        (WorkLease::Until(Some(until)), Some(now)) => now <= until,
+         _ => false,

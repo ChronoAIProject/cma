@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/pacing_rules_spec.rs
++++ b/src/agent_command_worker/pacing_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn early_recheck_rule(sender: Sender, first_message: bool, early: bool) -> bool {
+-        early <==> first_message || channel_message_rule(sender, true)
++        early <==> channel_message_rule(sender, true)
+     }

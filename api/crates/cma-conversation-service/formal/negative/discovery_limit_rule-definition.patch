@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/discovery_rules_spec.rs
++++ b/src/agent_command_worker/discovery_rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn discovery_limit_rule(limit: u16, most: usize, allowed: bool) -> bool {
+-        allowed <==> limit as int <= most as int
++        allowed ==> limit as int <= most as int
+     }

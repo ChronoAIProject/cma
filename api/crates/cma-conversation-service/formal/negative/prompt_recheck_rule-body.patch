@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/pacing_rules.rs
++++ b/src/agent_command_worker/pacing_rules.rs
+@@ -59,3 +59,3 @@
+ pub fn prompt_recheck(sender: Sender, queue_priority: u8) -> bool {
+-    queue_priority == 0
++    queue_priority == 1
+         || (matches!(sender.actor, Actor::Channel) && matches!(sender.source, Source::Channel))

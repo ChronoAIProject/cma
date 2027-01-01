@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/claim_rules_spec.rs
++++ b/src/agent_command_worker/claim_rules_spec.rs
+@@ -13,3 +13,3 @@
+     pub open spec fn planned_stop_rule(kind: WorkKind, expires_at: &str, deadline: &str, authorized: bool, planned: bool) -> bool {
+-        planned <==> kind is Interrupt && expires_at@ == deadline@ && authorized
++        planned <==> kind is Interrupt && expires_at@ == deadline@
+     }

@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/pacing_rules_spec.rs
++++ b/src/agent_command_worker/pacing_rules_spec.rs
+@@ -11,3 +11,2 @@
+         interactive <==> {
+-            &&& sender.message
+             &&& sender.actor is Human || sender.actor is Api

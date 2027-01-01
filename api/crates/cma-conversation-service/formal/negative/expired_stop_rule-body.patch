@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/settle_rules.rs
++++ b/src/agent_command_worker/settle_rules.rs
+@@ -59,3 +59,2 @@
+         && queue_ended(work.deadline, now)
+-        && same_claim
+ }

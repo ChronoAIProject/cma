@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/discovery_rules_spec.rs
++++ b/src/agent_command_worker/discovery_rules_spec.rs
+@@ -39,3 +39,2 @@
+             &&& head.active_turn is Some && 0 < head.active_turn->Some_0 <= head.last_sequence
+-            &&& admitted_at <= head.last_sequence
+         }

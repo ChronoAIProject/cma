@@ -1,4 +1,9 @@
 use super::*;
+use cma_core_store::agent_command_worker_store::{
+    rules::row_is_next,
+    scan_rules::{inside_frontier, listed_page, scan_frontier, Frontier},
+};
+use run_rules::funding_due;
 use std::collections::BTreeMap;
 
 impl AgentCommandWorker {
@@ -6,16 +11,16 @@ impl AgentCommandWorker {
         let Some(funding) = &self.model_funding else {
             return Duration::ZERO;
         };
-        if !command.status.is_terminal() && command.work.dispatch.is_none() {
+        if !funding_due(waiting(command)) {
             return Duration::ZERO;
         }
         let result = tokio::time::timeout(IO_BOUND, funding.reconcile_message(command)).await;
-        if matches!(result, Ok(Ok(()))) {
-            return Duration::ZERO;
+        let open = !matches!(result, Ok(Ok(())));
+        if open {
+            tracing::warn!(command_id = %command.receipt.envelope.command_id,
+                error_kind = ?result, "Model funding settlement is unresolved");
         }
-        tracing::warn!(command_id = %command.receipt.envelope.command_id,
-            error_kind = ?result, "Model funding settlement is unresolved");
-        UNCLAIMED_RECHECK_DELAY
+        pause(funding_pause(open, UNCLAIMED_RECHECK_DELAY.as_nanos()))
     }
 
     /// Merge two equally bounded, ordered indexes using the shared command-ID
@@ -36,18 +41,17 @@ impl AgentCommandWorker {
         };
         let limit = usize::from(request.limit);
         let mut previous = request.cursor.as_deref();
-        if pending.items.len() > limit
-            || pending.next.as_ref().is_some_and(|next| {
-                pending.items.len() != limit
-                    || pending
-                        .items
-                        .last()
-                        .is_none_or(|last| next != last.as_str())
-            })
-            || pending.items.iter().any(|id| {
-                let unordered = previous.is_some_and(|prev| prev >= id.as_str());
+        let listed = listed_page(
+            request.limit,
+            pending.items.len(),
+            pending.items.last().map(|last| last.as_str()),
+            pending.next.as_deref(),
+        );
+        if !listed
+            || !pending.items.iter().all(|id| {
+                let ordered = row_is_next(false, previous, id.as_str());
                 previous = Some(id.as_str());
-                unordered
+                ordered
             })
         {
             tracing::warn!("Pending model funding discovery returned an invalid page");
@@ -55,7 +59,12 @@ impl AgentCommandWorker {
         }
         // Advance only as far as both sources were examined. A sparse ledger
         // page may have an advancing cursor without any decoded commands.
-        let frontier = ordinary.next.into_iter().chain(pending.next).min();
+        let behind = scan_frontier(ordinary.next.as_deref(), pending.next.as_deref());
+        let frontier = match behind {
+            Frontier::Open => None,
+            Frontier::First => ordinary.next,
+            Frontier::Second => pending.next,
+        };
         let mut items: BTreeMap<_, _> = ordinary
             .items
             .into_iter()
@@ -78,7 +87,7 @@ impl AgentCommandWorker {
         }
         let mut examined = items
             .into_iter()
-            .take_while(|(id, _)| frontier.as_ref().is_none_or(|end| id <= end))
+            .take_while(|(id, _)| inside_frontier(id, frontier.as_deref()))
             .map(|(_, item)| item);
         let items: Vec<_> = examined.by_ref().take(limit).collect();
         let next = if examined.next().is_some() {

@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/pacing_rules_spec.rs
++++ b/src/agent_command_worker/pacing_rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn prompt_recheck_rule(sender: Sender, queue_priority: u8, prompt: bool) -> bool {
+-        prompt <==> queue_priority == 0 || (sender.actor is Channel && sender.source is Channel)
++        prompt <==> (sender.actor is Channel && sender.source is Channel)
+     }

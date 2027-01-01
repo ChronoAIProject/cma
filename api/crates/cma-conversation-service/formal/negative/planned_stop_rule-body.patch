@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/claim_rules.rs
++++ b/src/agent_command_worker/claim_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn planned_stop(kind: WorkKind, expires_at: &str, deadline: &str, authorized: bool) -> bool {
+-    matches!(kind, WorkKind::Interrupt) && authorized && expires_at == deadline
++    matches!(kind, WorkKind::Interrupt) && expires_at == deadline
+ }

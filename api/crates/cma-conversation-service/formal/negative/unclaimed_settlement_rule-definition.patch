@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/settle_rules_spec.rs
++++ b/src/agent_command_worker/settle_rules_spec.rs
+@@ -5,3 +5,3 @@
+             Settlement::Leave => !unchanged,
+-            Settlement::TimedOut => unchanged && ended,
++            Settlement::TimedOut => ended,
+             Settlement::Reject(code) => unchanged && !ended && attempt == &Attempt::Reject(*code),

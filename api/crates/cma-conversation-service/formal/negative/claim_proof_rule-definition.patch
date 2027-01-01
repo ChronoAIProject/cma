@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules_spec.rs
++++ b/src/agent_command_worker/run_rules_spec.rs
+@@ -38,3 +38,3 @@
+             ProofUse::Without => held is Absent,
+-            ProofUse::Use => held is Execute,
++            ProofUse::Use => !(held is Absent),
+             ProofUse::Refuse => held is Revive,

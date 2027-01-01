@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules_spec.rs
++++ b/src/agent_command_worker_store/scan_rules_spec.rs
+@@ -24,3 +24,3 @@
+             Frontier::Open => first is None && second is None,
+-            Frontier::First => first is Some && !second_behind,
++            Frontier::First => first is Some,
+             Frontier::Second => second_behind,

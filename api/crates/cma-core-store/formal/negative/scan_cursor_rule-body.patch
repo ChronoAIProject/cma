@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules.rs
++++ b/src/agent_command_worker_store/scan_rules.rs
+@@ -24,3 +24,3 @@
+     };
+-    bytes_precede(from.as_bytes(), next.as_bytes()) && covers_rows
++    bytes_precede(from.as_bytes(), next.as_bytes())
+ }

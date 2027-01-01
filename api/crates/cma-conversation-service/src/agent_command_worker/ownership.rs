@@ -2,6 +2,7 @@ use super::*;
 use layer2_core::agent_ownership::{
     receiver_diagnostics::capture_acquisition_refusal, Authority, OwnershipError,
 };
+use run_rules::{owner_needed, prompt_waits, reconcile_again};
 use std::future::Future;
 
 pub(super) enum WriteScope {
@@ -12,12 +13,15 @@ pub(super) enum WriteScope {
 impl WriteScope {
     // Avoid taking and releasing the same claim while a heartbeat is due.
     pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
-        let (Self::Owned(owner), AgentCommand::Message { .. }) =
-            (self, &candidate.receipt.envelope.command)
-        else {
-            return None;
+        let message = matches!(
+            candidate.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        );
+        let can_start = match self {
+            Self::Ledger => None,
+            Self::Owned(owner) => Some(owner.can_start_prompt()),
         };
-        (!owner.can_start_prompt()).then(|| {
+        prompt_waits(message, can_start).then(|| {
             unclaimed_cooldown(
                 candidate,
                 Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS),
@@ -45,17 +49,17 @@ impl AgentCommandWorker {
         id: &AgentCommandId,
         command: &AdmittedAgentCommand,
     ) -> Result<Duration, CommandLedgerError> {
-        let result = match bounded(self.store.reconcile_command(id)).await {
-            Err(CommandLedgerError::StaleClaim)
-                if self.ownership.is_some() && command.receipt.envelope.continuation.is_some() =>
-            {
-                let Some(scope) = self.scope(command, true).await else {
-                    return Ok(UNCLAIMED_RECHECK_DELAY);
-                };
-                scope.run(bounded(self.store.reconcile_command(id))).await
-            }
-            result => result,
-        };
+        let mut result = bounded(self.store.reconcile_command(id)).await;
+        if reconcile_again(
+            matches!(result, Err(CommandLedgerError::StaleClaim)),
+            self.ownership.is_some(),
+            command.receipt.envelope.continuation.is_some(),
+        ) {
+            let Some(scope) = self.scope(command, true).await else {
+                return Ok(UNCLAIMED_RECHECK_DELAY);
+            };
+            result = scope.run(bounded(self.store.reconcile_command(id))).await;
+        }
         let reconciled = match result {
             Err(CommandLedgerError::NotFound) => return Ok(Duration::ZERO),
             result => result?,
@@ -102,7 +106,9 @@ impl AgentCommandWorker {
         command: &AdmittedAgentCommand,
         needs_agent: bool,
     ) -> Option<WriteScope> {
-        let Some(ownership) = self.ownership.as_ref().filter(|_| needs_agent) else {
+        let owned = self.ownership.is_some();
+        let owner = self.ownership.as_ref();
+        let Some(ownership) = owner.filter(|_| owner_needed(owned, needs_agent)) else {
             return Some(WriteScope::Ledger);
         };
         let envelope = &command.receipt.envelope;

@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -162,3 +162,3 @@
+     match (kind, readiness) {
+-        (WorkKind::Interrupt, Readiness::Ready) if elapsed_ms < 100 => ReadinessReport::Nothing,
++        (WorkKind::Interrupt, Readiness::Ready) if elapsed_ms <= 100 => ReadinessReport::Nothing,
+         (WorkKind::Interrupt, _) => ReadinessReport::Stop,

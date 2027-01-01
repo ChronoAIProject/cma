@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -188,3 +188,3 @@
+ pub fn owner_needed(owned: bool, writes_agent: bool) -> bool {
+-    owned && writes_agent
++    owned || writes_agent
+ }

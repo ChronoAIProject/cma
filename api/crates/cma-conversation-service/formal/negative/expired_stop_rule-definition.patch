@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/settle_rules_spec.rs
++++ b/src/agent_command_worker/settle_rules_spec.rs
+@@ -13,3 +13,3 @@
+     pub open spec fn expired_stop_rule(work: Waiting, now: Option<u64>, same_claim: bool, refuses: bool) -> bool {
+-        refuses <==> work.kind is Interrupt && same_claim && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, true)
++        refuses <==> work.kind is Interrupt && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, true)
+     }

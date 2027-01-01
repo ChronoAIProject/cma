@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/scan_rules_spec.rs
++++ b/src/agent_command_worker_store/scan_rules_spec.rs
+@@ -16,3 +16,3 @@
+             &&& rows as int <= limit as int
+-            &&& next is Some ==> rows as int == limit as int && last is Some && last->Some_0@ == next->Some_0@
++            &&& next is Some ==> last is Some && last->Some_0@ == next->Some_0@
+         }

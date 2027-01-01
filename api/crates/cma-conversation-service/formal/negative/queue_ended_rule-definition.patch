@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/waiting_rules_spec.rs
++++ b/src/agent_command_worker/waiting_rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn queue_ended_rule(deadline: Option<u64>, now: Option<u64>, ended: bool) -> bool {
+-        ended <==> deadline is Some && now is Some && deadline->Some_0 <= now->Some_0
++        ended <==> deadline is Some && now is Some && deadline->Some_0 < now->Some_0
+     }

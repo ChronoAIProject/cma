@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/pacing_rules.rs
++++ b/src/agent_command_worker/pacing_rules.rs
+@@ -52,3 +52,3 @@
+     sender.message
+-        && matches!(sender.actor, Actor::Human | Actor::Api)
++        && matches!(sender.actor, Actor::Human)
+         && matches!(sender.source, Source::UserInterface | Source::Api)

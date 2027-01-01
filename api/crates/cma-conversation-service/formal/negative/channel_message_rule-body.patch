@@ -1,0 +1,8 @@
+--- a/src/agent_command_worker/pacing_rules.rs
++++ b/src/agent_command_worker/pacing_rules.rs
+@@ -37,4 +37,3 @@
+ pub fn channel_message(sender: Sender) -> bool {
+-    sender.message
+-        && matches!(sender.actor, Actor::Channel)
++    matches!(sender.actor, Actor::Channel)
+         && matches!(sender.source, Source::Channel)

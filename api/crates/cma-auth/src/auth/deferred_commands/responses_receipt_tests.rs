@@ -109,7 +109,7 @@ async fn browser_command_verification_inner() {
 fn browser_command_standing_refuses_frozen_or_failed_openings_without_admission() {
     run_on_large_stack(|| async {
         use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
-        use layer2_core::sandbox::agent_io::store::PageRequest;
+        use layer2_core::sandbox::store::PageRequest;
         use std::sync::Arc;
 
         let standing = Arc::new(Standing::default());
@@ -188,7 +188,7 @@ fn browser_command_verification_checks_custody_after_waiting_for_input() {
     run_on_large_stack(|| async {
         use crate::auth::persistence::SecretDigest;
         use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
-        use layer2_core::sandbox::agent_io::store::PageRequest;
+        use layer2_core::sandbox::store::PageRequest;
         use std::sync::atomic::Ordering;
         for change in [
             "logout",
