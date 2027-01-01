@@ -115,8 +115,8 @@ pub async fn complete<A: Sync, P: ReadPort>(
     Ok(Some(result))
 }
 
-// formal: blocked — Measure the encoded value. | serde_json | No choice here. Decided by agent_log_reader_rules::bounded_read_bytes from this size. | agent_log_segment_reads::a_page_measures_the_bytes_of_its_encoded_value
 #[doc(hidden)]
+// formal: blocked — Measure the encoded value. | serde_json | No choice here. Decided by agent_log_reader_rules::bounded_read_bytes from this size. | agent_log_segment_reads::a_page_measures_the_bytes_of_its_encoded_value
 pub fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
     Ok(serde_json::to_vec(value).map_err(|_| corrupt())?.len())
 }

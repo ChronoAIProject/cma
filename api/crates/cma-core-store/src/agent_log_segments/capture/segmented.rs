@@ -35,8 +35,8 @@ pub(super) async fn read<A: Sync, P: ReadPort>(
     read_with(store, agent, row, session, context, snapshot, limits, None).await
 }
 
-// formal: core — Read the Head, projection, preceding seal and rows of one segmented source in this order. | BSON and MongoDB driver | Take every bound from head_limit and tail_limit, use a prefetched row in place of its read, and scan the rows when no certificate matches. | agent_log_segments::capture::rules::uses_certificate
 #[allow(clippy::too_many_arguments)]
+// formal: core — Read the Head, projection, preceding seal and rows of one segmented source in this order. | BSON and MongoDB driver | Take every bound from head_limit and tail_limit, use a prefetched row in place of its read, and scan the rows when no certificate matches. | agent_log_segments::capture::rules::uses_certificate
 pub(super) async fn read_with<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

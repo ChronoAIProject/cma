@@ -121,8 +121,8 @@ where
     .await
 }
 
-// formal: core — Use the captured Agent row and prefer its prefetched certificate for the active rows. | MongoDB driver and layer2_core Agent | Bind the supplied Agent row to the Head, then deliver the range with the original prefetched evidence. | agent_log_reader_rules::needs_active_proof
 #[allow(clippy::too_many_arguments)]
+// formal: core — Use the captured Agent row and prefer its prefetched certificate for the active rows. | MongoDB driver and layer2_core Agent | Bind the supplied Agent row to the Head, then deliver the range with the original prefetched evidence. | agent_log_reader_rules::needs_active_proof
 pub async fn visit_range_with_agent<A: Sync, P: ReadPort, F>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -171,8 +171,8 @@ where
 }
 
 /// A certificate may only be read for the Agent that still owns this exact Head.
-// formal: core — Refuse an Agent whose log identity, revision or last position differs from the Head. | BSON and layer2_core Agent | Read the original format fields and compare them without a tail limit. | agent_log_segments::reads::metadata::head::head_decision
 #[doc(hidden)]
+// formal: core — Refuse an Agent whose log identity, revision or last position differs from the Head. | BSON and layer2_core Agent | Read the original format fields and compare them without a tail limit. | agent_log_segments::reads::metadata::head::head_decision
 pub fn require_current_agent(agent: &Agent, row: &Document, head: &Head) -> Result<()> {
     // A foreign Agent is refused before its format fields are read.
     if agent.id.as_str() != head.agent_id {

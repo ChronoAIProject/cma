@@ -89,8 +89,8 @@ pub async fn require_ready<E>(
     }
 }
 
-// formal: core — Encode the required grant as the role document the shared check reads. | BSON | Keep the original resource and action order. | agent_log_segments::active_proof::stored_rules::required_grant
 #[doc(hidden)]
+// formal: core — Encode the required grant as the role document the shared check reads. | BSON | Keep the original resource and action order. | agent_log_segments::active_proof::stored_rules::required_grant
 pub fn grant_document(database: &str) -> Document {
     let grant = required_grant(database);
     doc! {"privileges":[{

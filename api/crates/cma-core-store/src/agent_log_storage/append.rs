@@ -124,8 +124,8 @@ pub async fn append<A: Sync, P: ReadPort>(
 
 type Attempt = Attempted<AgentLogEntry, Timestamp, SandboxStoreError, Error>;
 
-// formal: blocked — Tell a refusal from a driver error before the commit. | layer2_core SandboxStoreError and MongoDB driver error | Decided by rules::append_end from this view. | agent_log_append::an_attempt_without_a_commit_keeps_its_error
 #[doc(hidden)]
+// formal: blocked — Tell a refusal from a driver error before the commit. | layer2_core SandboxStoreError and MongoDB driver error | Decided by rules::append_end from this view. | agent_log_append::an_attempt_without_a_commit_keeps_its_error
 pub fn unsent(error: TransactionLogError) -> Attempt {
     match error {
         TransactionLogError::Domain(refusal) => Attempted::Refused(refusal),
@@ -278,8 +278,8 @@ async fn proved_log<A: Sync, P: ReadPort>(
     Ok((summary, semantic))
 }
 
-// formal: core — Report a taken log position as a sequence conflict. | MongoDB driver | The driver names the duplicate key. | lifecycle_transaction::publication_rules::publication_write_failure
 #[doc(hidden)]
+// formal: core — Report a taken log position as a sequence conflict. | MongoDB driver | The driver names the duplicate key. | lifecycle_transaction::publication_rules::publication_write_failure
 pub fn log_write_error(error: Error) -> TransactionLogError {
     match publication_write_failure(is_duplicate_key(&error), PublicationRow::Log) {
         PublicationWriteFailure::Driver => TransactionLogError::Driver(error),

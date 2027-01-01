@@ -208,8 +208,8 @@ fn validate_sequences<I>(
     Ok(())
 }
 
-// formal: core — Read the source that belongs to the stored format and the caller's mode. | BSON and MongoDB driver | An export of a legacy log is refused after its format is read. | agent_log_segments::capture::rules::capture_source
 #[allow(clippy::too_many_arguments)]
+// formal: core — Read the source that belongs to the stored format and the caller's mode. | BSON and MongoDB driver | An export of a legacy log is refused after its format is read. | agent_log_segments::capture::rules::capture_source
 async fn source<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,

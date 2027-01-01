@@ -117,8 +117,8 @@ fn admit_head(last_seq: u64, max_entries: u64) -> Result<(), SandboxStoreError> 
     Ok(())
 }
 
-// formal: core — Accept a scan only when it reached the captured head. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query and pass every row through the same checks in both cursor forms. The head, the cursor form and each row name their own rules. | agent_log_segments::transcript_materialize::header::metadata_matches
 #[allow(clippy::too_many_arguments)]
+// formal: core — Accept a scan only when it reached the captured head. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query and pass every row through the same checks in both cursor forms. The head, the cursor form and each row name their own rules. | agent_log_segments::transcript_materialize::header::metadata_matches
 pub async fn scan_rows<F, S: CompleteScan, P: ReadPort>(
     collection: &Collection<Document>,
     agent_id: &AgentId,

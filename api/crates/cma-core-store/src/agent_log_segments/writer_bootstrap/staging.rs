@@ -231,8 +231,8 @@ impl<A: Sync, P: ReadPort> Lease<'_, A, P> {
     }
 }
 
-// formal: blocked — Keep the kind of a refused staging batch. | MongoDB driver error | Both kinds keep their own error. | agent_log_writer_commit::a_refused_staging_batch_keeps_its_kind
 #[doc(hidden)]
+// formal: blocked — Keep the kind of a refused staging batch. | MongoDB driver error | Both kinds keep their own error. | agent_log_writer_commit::a_refused_staging_batch_keeps_its_kind
 pub fn batch_error(error: BatchWriteError) -> TransactionLogError {
     match error {
         BatchWriteError::Domain(error) => TransactionLogError::Domain(error),

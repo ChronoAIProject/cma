@@ -24,8 +24,8 @@ pub type EnqueueSuggestions<S> = for<'a> fn(
     &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
 
-// formal: blocked — Name the events that an append treats apart. | layer2_core AgentLogKind | Decided by carries_checkpoint and enqueues_suggestions from this view. | agent_log_appended_event::every_event_names_what_its_append_changes
 #[doc(hidden)]
+// formal: blocked — Name the events that an append treats apart. | layer2_core AgentLogKind | Decided by carries_checkpoint and enqueues_suggestions from this view. | agent_log_appended_event::every_event_names_what_its_append_changes
 pub fn appended_event(kind: &AgentLogKind) -> AppendedEvent {
     match kind {
         AgentLogKind::AgentMessage { .. } => AppendedEvent::AgentMessage,

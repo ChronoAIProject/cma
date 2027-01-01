@@ -48,8 +48,8 @@ pub fn retention_required(
     })
 }
 
-// formal: blocked — Name the stored marker by its decoded value. | BSON decoder | Decided by usable_marker from this view. | ledger_collection_progress::a_stored_marker_is_absent_malformed_or_decoded
 #[doc(hidden)]
+// formal: blocked — Name the stored marker by its decoded value. | BSON decoder | Decided by usable_marker from this view. | ledger_collection_progress::a_stored_marker_is_absent_malformed_or_decoded
 pub fn stored_marker(document: &Document) -> StoredMarker<LedgerCollectorProgressV1> {
     match document.get(MARKER) {
         None => StoredMarker::Absent,
@@ -60,8 +60,8 @@ pub fn stored_marker(document: &Document) -> StoredMarker<LedgerCollectorProgres
     }
 }
 
-// formal: core — Read an absent marker, or one that is valid. | BSON decoder | Refuse a malformed marker and an invalid one with their own words. | ledger_collection_progress::rules::usable_marker
 #[doc(hidden)]
+// formal: core — Read an absent marker, or one that is valid. | BSON decoder | Refuse a malformed marker and an invalid one with their own words. | ledger_collection_progress::rules::usable_marker
 pub fn read(document: &Document) -> Result<Option<LedgerCollectorProgressV1>, SandboxStoreError> {
     usable_marker(stored_marker(document), LedgerCollectorProgressV1::validate)
         .map_err(marker_refusal)
@@ -120,8 +120,8 @@ pub async fn retain(
     .await
 }
 
-// formal: no decision — Project what a first progress must have. | Domain progress type | Copy the numbers and the presence of every later field.
 #[doc(hidden)]
+// formal: no decision — Project what a first progress must have. | Domain progress type | Copy the numbers and the presence of every later field.
 pub fn progress_start(initial: &LedgerCollectorProgressV1) -> ProgressStart {
     ProgressStart {
         revision: initial.revision,

@@ -208,8 +208,8 @@ pub fn stored_owner_epoch(row: &Document) -> StoredOwnerEpoch {
 }
 
 /// Name the result of one staged admission and keep its original error.
-// formal: blocked — Name the result from the driver's transient label and the class of the refusal. | MongoDB driver error and SandboxStoreError | Decided by sandbox_transactions::image_update_followup_rules::staged_result and sandbox_transactions::image_update_followup_rules::followup_refusal. | image_update_followup::a_staged_result_keeps_its_original_error
 #[allow(clippy::type_complexity)]
+// formal: blocked — Name the result from the driver's transient label and the class of the refusal. | MongoDB driver error and SandboxStoreError | Decided by sandbox_transactions::image_update_followup_rules::staged_result and sandbox_transactions::image_update_followup_rules::followup_refusal. | image_update_followup::a_staged_result_keeps_its_original_error
 pub fn observe_staged(
     staged: mongodb::error::Result<StagedFollowup>,
 ) -> (

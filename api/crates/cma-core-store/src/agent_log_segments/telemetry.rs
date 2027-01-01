@@ -77,8 +77,8 @@ impl Drop for Phase {
     }
 }
 
-// formal: blocked — Name one domain error for the outcome rule. | Layer 2 store error | Decided by rules::work_outcome from this view. | agent_log_segment_schema::segment_work_sees_every_refusal_as_its_own_kind
 #[doc(hidden)]
+// formal: blocked — Name one domain error for the outcome rule. | Layer 2 store error | Decided by rules::work_outcome from this view. | agent_log_segment_schema::segment_work_sees_every_refusal_as_its_own_kind
 pub fn domain_result(error: &SandboxStoreError) -> WorkResult {
     match error {
         SandboxStoreError::Conflict => WorkResult::Conflict,

@@ -479,8 +479,8 @@ pub fn v2_claim_debt_key(
     )
 }
 
-// formal: blocked — Read the owner of the held row. | BSON | No choice here. A row without an owner is corrupt. | cold_allocation::a_row_without_an_owner_is_corrupt
 #[doc(hidden)]
+// formal: blocked — Read the owner of the held row. | BSON | No choice here. A row without an owner is corrupt. | cold_allocation::a_row_without_an_owner_is_corrupt
 pub fn stored_owner(row: &Document) -> Result<&str, SandboxStoreError> {
     row.get_str("owner")
         .map_err(|_| corrupt("sandbox owner missing"))

@@ -37,8 +37,8 @@ pub async fn read<A: Sync, P: ReadPort>(
     preview_result(result.ok())
 }
 
-// formal: core — Name the reason of an unavailable preview and keep every other result. | Layer 2 store error | An absent result is an expired read. | agent_log_segment_reads::rules::preview_end
 #[doc(hidden)]
+// formal: core — Name the reason of an unavailable preview and keep every other result. | Layer 2 store error | An absent result is an expired read. | agent_log_segment_reads::rules::preview_end
 pub fn preview_result(
     result: Option<Result<AgentReplyPreview, SandboxStoreError>>,
 ) -> Result<AgentReplyPreview, SandboxStoreError> {
@@ -186,8 +186,8 @@ async fn verify_message<A: Sync, P: ReadPort>(
     Ok(turn_sequence)
 }
 
-// formal: core — Match the turn's start and end rows with its stored facts. | Layer 2 events and outcomes | Compare the start row with start_matches before the outcome. | agent_log_segment_reads::rules::preview_outcome
 #[doc(hidden)]
+// formal: core — Match the turn's start and end rows with its stored facts. | Layer 2 events and outcomes | Compare the start row with start_matches before the outcome. | agent_log_segment_reads::rules::preview_outcome
 pub fn turn_rows_match(
     facts: &AgentLogTurnFacts,
     turn: u64,

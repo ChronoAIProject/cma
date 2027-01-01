@@ -168,8 +168,8 @@ async fn attempt<A: Sync, P: ReadPort>(
 }
 
 /// The Agent of one snapshot, its next entry and the admission that its log needs.
-// formal: core — Ask for an activation or a rollover, or for no admission. | MongoDB driver | Read the Agent and its head in one snapshot. The rollover names its own rule. | agent_log_segments::keyed::rules::admission_kind
 #[doc(hidden)]
+// formal: core — Ask for an activation or a rollover, or for no admission. | MongoDB driver | Read the Agent and its head in one snapshot. The rollover names its own rule. | agent_log_segments::keyed::rules::admission_kind
 pub async fn source<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     id: &AgentId,
@@ -371,8 +371,8 @@ impl<A: Sync, P: ReadPort> Claimed<'_, A, P> {
     }
 }
 
-// formal: blocked — Read the two labels that tell what became of a transaction. | MongoDB driver error | Decided by start_end and step_end from this view. | agent_log_keyed_publication::a_fault_keeps_its_labels
 #[doc(hidden)]
+// formal: blocked — Read the two labels that tell what became of a transaction. | MongoDB driver error | Decided by start_end and step_end from this view. | agent_log_keyed_publication::a_fault_keeps_its_labels
 pub fn driver_fault(error: &Error) -> DriverFault {
     DriverFault {
         unknown: error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
@@ -380,8 +380,8 @@ pub fn driver_fault(error: &Error) -> DriverFault {
     }
 }
 
-// formal: blocked — Tell a conflict from another refusal and from a driver error. | layer2_core SandboxStoreError and MongoDB driver error | Decided by step_end from this view. | agent_log_keyed_publication::a_fault_keeps_its_labels
 #[doc(hidden)]
+// formal: blocked — Tell a conflict from another refusal and from a driver error. | layer2_core SandboxStoreError and MongoDB driver error | Decided by step_end from this view. | agent_log_keyed_publication::a_fault_keeps_its_labels
 pub fn step_fault(error: &TransactionLogError) -> StepFault {
     match error {
         TransactionLogError::Domain(SandboxStoreError::Conflict) => StepFault::Conflict,
@@ -390,8 +390,8 @@ pub fn step_fault(error: &TransactionLogError) -> StepFault {
     }
 }
 
-// formal: blocked — Name each answer of the commit and its refusals before it. | Terminal enums of driver and domain errors | Decided by commit_end from this view. | agent_log_keyed_publication::a_commit_keeps_its_answer
 #[doc(hidden)]
+// formal: blocked — Name each answer of the commit and its refusals before it. | Terminal enums of driver and domain errors | Decided by commit_end from this view. | agent_log_keyed_publication::a_commit_keeps_its_answer
 pub fn sent(commit: Result<CommitOutcome, PrecommitRefusal>) -> Sent<SandboxStoreError, Error> {
     match commit {
         Ok(outcome) => Sent::Answered(outcome),

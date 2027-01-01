@@ -100,8 +100,8 @@ impl ApplyError {
     }
 }
 
-// formal: blocked — Name the two refusals of an overtaken settlement. | Layer 2 command error | Decided by settlement_overtaken from this view. | agent_startup_failure_class::only_an_overtaken_settlement_is_a_conflict
 #[doc(hidden)]
+// formal: blocked — Name the two refusals of an overtaken settlement. | Layer 2 command error | Decided by settlement_overtaken from this view. | agent_startup_failure_class::only_an_overtaken_settlement_is_a_conflict
 pub fn command_refusal(error: &CommandLedgerError) -> CommandRefusal {
     match error {
         CommandLedgerError::StaleClaim => CommandRefusal::StaleClaim,

@@ -138,8 +138,8 @@ fn hash_value(
     Ok(output)
 }
 
-// formal: blocked — Name the stored hash by its BSON type and subtype. | BSON value type | Decided by integrity_hash from this view. | agent_log_bson_views::a_stored_hash_keeps_its_type_subtype_and_bytes
 #[doc(hidden)]
+// formal: blocked — Name the stored hash by its BSON type and subtype. | BSON value type | Decided by integrity_hash from this view. | agent_log_bson_views::a_stored_hash_keeps_its_type_subtype_and_bytes
 pub fn stored_hash(stored: Option<&Bson>) -> StoredHash<'_> {
     match stored {
         None => StoredHash::Missing,

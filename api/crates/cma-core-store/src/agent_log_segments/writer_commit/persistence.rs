@@ -334,8 +334,8 @@ fn absent() -> Document {
     doc! {"$exists":false}
 }
 
-// formal: blocked — Encode the four planned log fields, with the caller's form of an absent one. | BSON | No choice here. Decided by agent_log_segments::writer_commit::fields::log_envelope. | agent_log_writer_commit::a_log_envelope_keeps_its_planned_fields
 #[doc(hidden)]
+// formal: blocked — Encode the four planned log fields, with the caller's form of an absent one. | BSON | No choice here. Decided by agent_log_segments::writer_commit::fields::log_envelope. | agent_log_writer_commit::a_log_envelope_keeps_its_planned_fields
 pub fn envelope_fields(
     envelope: &LogEnvelope<'_>,
     absent: impl Fn(Option<Bson>) -> Option<Bson>,

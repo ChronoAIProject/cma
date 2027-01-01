@@ -122,8 +122,8 @@ pub async fn visit_page<A: Sync, P: ReadPort>(
 }
 
 /// Visit one page of an already captured log.
-// formal: core — Refuse a page beyond the captured head before its rows are read. | MongoDB driver | The log of an absent Agent has no row to read. | agent_log_store::rules::visit_span
 #[doc(hidden)]
+// formal: core — Refuse a page beyond the captured head before its rows are read. | MongoDB driver | The log of an absent Agent has no row to read. | agent_log_store::rules::visit_span
 pub async fn visit_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     id: &AgentId,
