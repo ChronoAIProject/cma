@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy_spec.rs
++++ b/src/hosted/acp_typed_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn typed_shape_rule(nodes: usize, depth: usize, allowed: bool) -> bool {
+-    allowed <==> nodes <= 8192 && depth <= 64
++    allowed ==> nodes <= 8192 && depth <= 64
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy.rs
++++ b/src/hosted/acp_typed_policy.rs
+@@ -26,3 +26,3 @@
+ pub fn typed_layout_mul(a: usize, b: usize) -> Option<usize> {
+-    a.checked_mul(b)
++    Some(a)
+ }

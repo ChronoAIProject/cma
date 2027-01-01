@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy.rs
++++ b/src/hosted/acp_typed_policy.rs
+@@ -40,3 +40,3 @@
+ pub fn typed_peak(a: usize, b: usize) -> usize {
+-    if a >= b { a } else { b }
++    a
+ }

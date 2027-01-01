@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy_spec.rs
++++ b/src/hosted/acp_typed_policy_spec.rs
+@@ -19,3 +19,3 @@
+     match result {
+-        Some(total) => total as int == a as int * b as int,
++        Some(total) => total as int <= a as int * b as int,
+         None => a as int * b as int > usize::MAX as int,

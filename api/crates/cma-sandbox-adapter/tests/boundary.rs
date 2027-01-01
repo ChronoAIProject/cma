@@ -1211,3 +1211,6 @@ mod acp_socket_policy;
 
 #[path = "boundary/acp_identity_policy.rs"]
 mod acp_identity_policy;
+
+#[path = "boundary/acp_typed_policy.rs"]
+mod acp_typed_policy;

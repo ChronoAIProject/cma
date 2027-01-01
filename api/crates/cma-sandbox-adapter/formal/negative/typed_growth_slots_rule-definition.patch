@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_typed_policy_spec.rs
++++ b/src/hosted/acp_typed_policy_spec.rs
+@@ -29,3 +29,3 @@
+         match result {
+-            Some(slots) => slots as int == if length as int * factor as int < 4 { 4 } else { length as int * factor as int },
++            Some(slots) => slots as int <= if length as int * factor as int < 4 { 4 } else { length as int * factor as int },
+             None => length as int * factor as int > usize::MAX as int,

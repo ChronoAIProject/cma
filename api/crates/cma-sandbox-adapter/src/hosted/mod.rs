@@ -222,3 +222,6 @@ pub mod acp_socket_policy;
 
 pub mod acp_ingress_identity;
 pub mod acp_identity_policy;
+
+pub mod acp_ingress_typed;
+pub mod acp_typed_policy;
