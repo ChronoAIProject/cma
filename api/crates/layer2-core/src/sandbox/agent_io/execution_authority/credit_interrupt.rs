@@ -5,7 +5,8 @@ use cma_access::credit_interrupt::{
     InterruptPolicy, InterruptReservation,
 };
 use cma_sandbox_domain::owner_pause::{
-    CreditInterruptCoordinates, CreditInterruptSnapshot, CreditPauseCoordinates, CreditPauseSnapshot,
+    CreditInterruptCoordinates, CreditInterruptSnapshot, CreditPauseCoordinates,
+    CreditPauseSnapshot,
 };
 
 use crate::Authorization;
@@ -98,7 +99,7 @@ impl CreditExecution {
             .await
     }
 
-    // formal: core — Check the actual personal scope, policy fence and both original runtime generations and turn using the original records. | cma_access::credit_interrupt::credit_interrupt_execution_matches
+    // formal: blocked — Check the committed Interrupt against the loaded resource snapshot. | ResourceAccessSnapshot and external Access rule | Pass the actual personal scope, policy revision, generations and turn to credit_interrupt_execution_matches. | sandbox::agent_io::execution_authority::credit_interrupt::tests::credit_execution_requires_the_original_snapshot_coordinates
     pub(super) fn require_target(
         &self,
         snapshot: &ResourceAccessSnapshot,
@@ -169,5 +170,143 @@ impl CreditExecution {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::AgentResponseId;
+    use crate::resource_access::{ResourceLineage, ResourcePolicyRecord};
+    use crate::sandbox::agent_io::{
+        command_key_digest, AdmissionReceipt, AgentAuthorizationRevision, AgentCommandPolicy,
+        AgentCommandSource, AgentResponseStatus, AGENT_IO_SCHEMA_VERSION,
+    };
+    use crate::sandbox::{tests as fixtures, AgentStatus, RuntimeBinding};
+
+    #[test]
+    fn credit_execution_requires_the_original_snapshot_coordinates() {
+        let mut sandbox = fixtures::sandbox();
+        sandbox.runtime = Some(RuntimeBinding {
+            boot_id: None,
+            runtime_id: "sandbox-runtime".into(),
+            runtime_version: "test-version".into(),
+            provision_generation: Some(3),
+            bound_at: sandbox.created_at.clone(),
+        });
+        sandbox.lifecycle.runtime_generation_high_water = 3;
+        let mut agent = fixtures::agent();
+        agent.status = AgentStatus::Working;
+        agent.conversation.conversation_id = Some("conversation".into());
+        agent.conversation.runtime_generation = Some(5);
+        agent.conversation.active_turn = Some(7);
+        agent.conversation.last_seq = 8;
+
+        let owner = AgentOwner::Person {
+            subject: agent.owner.clone(),
+        };
+        let command = AgentCommand::Interrupt;
+        let command_id = AgentCommandId::generate();
+        let response_id = AgentResponseId::generate();
+        let snapshot = ResourceAccessSnapshot {
+            policy: Some(ResourcePolicyRecord {
+                sandbox_id: sandbox.id.clone(),
+                sandbox_created_at: sandbox.created_at.clone(),
+                owner: owner.clone(),
+                organization_evidence: None,
+                revision: 11,
+            }),
+            lineage: ResourceLineage {
+                sandbox,
+                workspace: Some(fixtures::workspace()),
+                worktree: Some(fixtures::worktree()),
+                agent: Some(agent.clone()),
+            },
+            shares: vec![],
+        };
+        let mut credit = CreditExecution {
+            reservation: CreditInterruptReservation {
+                payer: agent.owner.clone(),
+                service: "test-service".into(),
+                restricted_since_revision: 1,
+                command: command_id.clone(),
+                policy: snapshot.fence(),
+                agent: agent.id.clone(),
+                agent_created_at: agent.created_at.clone(),
+                agent_runtime_generation: 5,
+                sandbox_runtime_generation: 3,
+                response: TargetedResponse {
+                    response_id: response_id.clone(),
+                    turn_sequence: 7,
+                },
+            },
+            snapshot,
+            command: Box::new(AdmittedAgentCommand {
+                queued_input: None,
+                receipt: AdmissionReceipt {
+                    envelope: AgentCommandEnvelope {
+                        schema_version: AGENT_IO_SCHEMA_VERSION,
+                        command_id,
+                        agent_id: agent.id,
+                        owner,
+                        actor: AgentActor::Human {
+                            subject: agent.owner,
+                        },
+                        source: AgentCommandSource {
+                            kind: AgentSourceKind::UserInterface,
+                            reference: "credit-test".into(),
+                        },
+                        correlation_id: "credit-test".into(),
+                        authorization: AgentAuthorizationRevision {
+                            authority_id: "credit-test".into(),
+                            policy_revision: 11,
+                            grant_revision: None,
+                            replay_principal: None,
+                        },
+                        request_fingerprint: command.fingerprint().unwrap(),
+                        command,
+                        continuation: None,
+                    },
+                    response_id: Some(response_id),
+                    admitted_at: agent.created_at,
+                    agent_order: 1,
+                    event_cursor: 8,
+                },
+                key_sha256: command_key_digest("credit-test").unwrap(),
+                queue_deadline: "2099-01-01T00:00:00Z".into(),
+                status: AgentResponseStatus::Queued,
+                revision: 1,
+                target_turn: Some(7),
+                work: Default::default(),
+            }),
+        };
+        credit.command.validate().unwrap();
+        assert_eq!(credit.require_target(&credit.snapshot), Ok(()));
+        let conflict = Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Conflict,
+        ));
+
+        let mut changed_policy = credit.snapshot.clone();
+        changed_policy.policy.as_mut().unwrap().revision = 12;
+        assert_eq!(credit.require_target(&changed_policy), conflict);
+
+        let mut restarted_sandbox = credit.snapshot.clone();
+        let sandbox = &mut restarted_sandbox.lineage.sandbox;
+        sandbox.runtime.as_mut().unwrap().provision_generation = Some(4);
+        sandbox.lifecycle.runtime_generation_high_water = 4;
+        assert_eq!(credit.require_target(&restarted_sandbox), conflict);
+
+        let mut restarted_agent = credit.snapshot.clone();
+        let conversation = &mut restarted_agent.lineage.agent.as_mut().unwrap().conversation;
+        conversation.runtime_generation = Some(6);
+        assert_eq!(credit.require_target(&restarted_agent), conflict);
+
+        let mut advanced_turn = credit.snapshot.clone();
+        let conversation = &mut advanced_turn.lineage.agent.as_mut().unwrap().conversation;
+        conversation.active_turn = Some(8);
+        assert_eq!(credit.require_target(&advanced_turn), conflict);
+
+        credit.reservation.command = AgentCommandId::generate();
+        assert_eq!(credit.require_target(&credit.snapshot), conflict);
     }
 }
