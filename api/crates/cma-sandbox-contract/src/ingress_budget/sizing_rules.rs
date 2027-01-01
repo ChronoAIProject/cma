@@ -42,7 +42,8 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
     ))]
     while index < allocations.len() {
         let Some(next) = total.checked_add(allocations[index]) else {
-            proof! {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
                 assert(allocation_size_prefix(allocations@, (index + 1) as nat)
                     == total as nat + allocations@[index as int] as nat);
                 allocation_prefix_monotonic(

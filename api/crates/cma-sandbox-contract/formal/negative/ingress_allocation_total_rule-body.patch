@@ -1,6 +1,6 @@
 --- a/src/ingress_budget/sizing_rules.rs
 +++ b/src/ingress_budget/sizing_rules.rs
-@@ -56,3 +56,3 @@
+@@ -57,3 +57,3 @@
      }
 -    if total <= u32::MAX as usize {
 +    if total < u32::MAX as usize {
