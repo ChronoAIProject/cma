@@ -95,7 +95,7 @@ pub use inventory_cursor::InventoryCursor;
 pub mod ingress_budget;
 pub mod kube_requests {
     /// Count each attempt and preserve the single-send contract for marked Creates.
-    pub use crate::agent_sandbox::connection::standard_client as client;
+    pub use cma_sandbox_adapter::connection::standard_client as client;
     pub use cma_sandbox_adapter::kube_requests::{
         initialize, KubeRequestCounter, KubeRequestLayer, KUBE_REQUESTS,
     };
@@ -188,7 +188,6 @@ pub type DesktopConnectionHandle = Box<dyn DesktopConnection>;
 pub mod desktop_ownership;
 pub use desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 
-#[path = "agent_sandbox/mod_caller.rs"]
 pub mod agent_sandbox;
 pub mod codex;
 pub mod hosted;
