@@ -4,14 +4,17 @@ use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
 #[async_trait::async_trait]
 impl ObservationReads for AgentObservationService {
+    // formal: no decision — Return the read scope’s original routed Agent, if any.
     fn routed_agent(&self) -> Option<AgentId> {
         observation_agent()
     }
 
+    // formal: no decision — Return the current durable-read scope flag.
     fn durable_read_fallback(&self) -> bool {
         durable_read_fallback()
     }
 
+    // formal: no decision — Forward the original stream authorization to the Observer subscription.
     fn subscribe(
         self: Arc<Self>,
         authorization: AgentEventStreamAuthorization,
@@ -19,6 +22,7 @@ impl ObservationReads for AgentObservationService {
         AgentObservationService::subscribe(&self, authorization)
     }
 
+    // formal: no decision — Forward the original stream authorization and the returned snapshot or error.
     async fn fresh(
         &self,
         authorization: &AgentEventStreamAuthorization,
@@ -26,6 +30,7 @@ impl ObservationReads for AgentObservationService {
         AgentObservationService::fresh(self, authorization).await
     }
 
+    // formal: no decision — Forward the original stream authorization and response ID, and return the result.
     async fn command(
         &self,
         authorization: &AgentEventStreamAuthorization,
@@ -34,6 +39,7 @@ impl ObservationReads for AgentObservationService {
         AgentObservationService::command(self, authorization, response).await
     }
 
+    // formal: no decision — Forward the original Agent, coordinates and one-shot loader, and return the result.
     async fn source_page<'a>(
         &'a self,
         agent: &'a Agent,
@@ -43,6 +49,7 @@ impl ObservationReads for AgentObservationService {
         AgentObservationService::source_page(self, agent, coordinates, load).await
     }
 
+    // formal: no decision — Box the original returned flight, retaining its guard, and pass through absence or error.
     async fn output_flight<'a>(
         &'a self,
         agent: &Agent,
@@ -56,6 +63,7 @@ impl ObservationReads for AgentObservationService {
         )
     }
 
+    // formal: no decision — Forward the original type, fingerprint and update to the Observer cache.
     fn memoize_fold(
         &self,
         type_name: &'static str,
