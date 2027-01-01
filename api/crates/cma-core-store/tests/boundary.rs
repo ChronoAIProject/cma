@@ -725,3 +725,12 @@ mod outbox_effect_match;
 
 #[path = "boundary/outbox_debt_storage.rs"]
 mod outbox_debt_storage;
+
+#[path = "boundary/outbox_authority_storage.rs"]
+mod outbox_authority_storage;
+
+#[path = "boundary/outbox_debt_transaction.rs"]
+mod outbox_debt_transaction;
+
+#[path = "boundary/scripted_server.rs"]
+mod scripted_server;

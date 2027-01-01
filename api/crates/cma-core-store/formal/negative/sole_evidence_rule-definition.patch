@@ -1,0 +1,7 @@
+--- a/src/outbox_authority_storage/rules_spec.rs
++++ b/src/outbox_authority_storage/rules_spec.rs
+@@ -5,3 +5,3 @@
+         None => taken == Some(next),
+-        Some(_) => taken is None,
++        Some(_) => true,
+     }

@@ -306,3 +306,46 @@ items = [
     "outbox_debt_storage::SealedCredentialIssuance::request_digest",
     "outbox_debt_storage::SealedCredentialIssuance::generation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read, insert and update the cleanup debts of one lifecycle operation on the caller's original session, without a transaction of their own."
+items = [
+    "outbox_debt_transaction",
+    "outbox_debt_transaction::guard_resolution_update",
+    "outbox_debt_transaction::guard_successor_update",
+    "outbox_debt_transaction::insert_debt",
+    "outbox_debt_transaction::mint_dispatch_update",
+    "outbox_debt_transaction::new_debt_row",
+    "outbox_debt_transaction::open_guard_filter",
+    "outbox_debt_transaction::open_sandbox_filter",
+    "outbox_debt_transaction::owner_debts",
+    "outbox_debt_transaction::read_open_sandbox",
+    "outbox_debt_transaction::read_row",
+    "outbox_debt_transaction::remaining_lease_filter",
+    "outbox_debt_transaction::unlinked_guard_filter",
+    "outbox_debt_transaction::write_debt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the stored evidence of a claimed cleanup debt and keep its cleanup plan only under the exact unexpired claim."
+items = [
+    "outbox_authority_storage",
+    "outbox_authority_storage::HeldDebtClaim",
+    "outbox_authority_storage::HeldDebtClaim::acquired",
+    "outbox_authority_storage::HeldDebtClaim::debt_key",
+    "outbox_authority_storage::HeldDebtClaim::expires_at_ms",
+    "outbox_authority_storage::HeldDebtClaim::member",
+    "outbox_authority_storage::HeldDebtClaim::revision",
+    "outbox_authority_storage::cleanup_plan_write",
+    "outbox_authority_storage::connection_shared",
+    "outbox_authority_storage::held_claim_filter",
+    "outbox_authority_storage::read_channel_bot",
+    "outbox_authority_storage::read_held_debt",
+    "outbox_authority_storage::read_sandbox_status",
+    "outbox_authority_storage::rules",
+    "outbox_authority_storage::rules::sole_evidence",
+    "outbox_authority_storage::stored_cleanup_plan",
+    "outbox_authority_storage::write_held_debt",
+]
