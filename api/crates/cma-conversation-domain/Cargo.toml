@@ -540,6 +540,11 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Admit the Recorder's requested quiet-output age and frame limits."
+items = ["output_coalesce_policy", "output_coalesce_policy::admits_output_coalesce_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Release assembled message text only after its publication."
 items = [
     "published_text",

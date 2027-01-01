@@ -1,4 +1,5 @@
 mod observation_cache_client;
+mod output_coalesce_policy_client;
 mod title_fold_client;
 mod title_transcript_client;
 

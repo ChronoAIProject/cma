@@ -26,6 +26,8 @@ mod capture_advance;
 
 #[path = "boundary/output_change_rules.rs"]
 mod output_change_rules;
+#[path = "boundary/output_coalesce_policy.rs"]
+mod output_coalesce_policy;
 
 #[path = "boundary/published_text.rs"]
 mod published_text;

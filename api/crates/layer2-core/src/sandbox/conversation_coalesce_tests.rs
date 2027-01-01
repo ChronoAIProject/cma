@@ -1,6 +1,29 @@
 use super::*;
 use crate::sandbox::conversation_recorder::live_budget::requested_bytes;
 
+#[test]
+fn quiet_output_policy_preserves_valid_limits_and_refuses_outside_them() {
+    for (age_ns, frames) in [(1_000_000, 1), (1_000_001, 32), (1_000_000_000, 128)] {
+        let age = Duration::from_nanos(age_ns);
+        let policy = AgentOutputCoalescePolicy::new(age, frames).unwrap();
+        assert_eq!((policy.max_age, policy.max_frames), (age, frames));
+    }
+    for (age, frames) in [
+        (Duration::from_nanos(999_999), 1),
+        (Duration::from_nanos(1_000_000_001), 128),
+        (Duration::from_millis(500), 0),
+        (Duration::from_millis(500), 129),
+        (Duration::MAX, 1),
+    ] {
+        assert_eq!(
+            AgentOutputCoalescePolicy::new(age, frames).unwrap_err(),
+            AgentConversationError::InvalidState(
+                "quiet output bounds require 1..=1000 milliseconds and 1..=128 frames",
+            ),
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn quiet_threshold_refusal_preserves_both_assemblies_without_allocating() {
     let id = AgentId("agent".into());

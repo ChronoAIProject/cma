@@ -1,6 +1,7 @@
 //! Bounded, process-local receipt state; durable checkpoint version 1 stays unchanged.
 use std::time::Duration;
 
+use cma_conversation_domain::output_coalesce_policy::admits_output_coalesce_policy;
 use cma_conversation_domain::recorder_state;
 use layer3_adapter::{ConversationUpdate, RuntimeOutputSource, SessionUpdate, ToolCallId};
 use tokio::time::Instant;
@@ -16,11 +17,10 @@ pub struct AgentOutputCoalescePolicy {
 }
 
 impl AgentOutputCoalescePolicy {
+    // formal: core — Admit only the checked duration and frame limits, and keep the exact accepted values. | cma_conversation_domain::output_coalesce_policy::admits_output_coalesce_policy
     pub fn new(max_age: Duration, max_frames: usize) -> Result<Self, AgentConversationError> {
         // Keep pending receipt metadata below 1 MiB, far below the runtime journal limits.
-        if !(Duration::from_millis(1)..=Duration::from_millis(1000)).contains(&max_age)
-            || !(1..=128).contains(&max_frames)
-        {
+        if !admits_output_coalesce_policy(max_age.as_nanos(), max_frames) {
             return Err(AgentConversationError::InvalidState(
                 "quiet output bounds require 1..=1000 milliseconds and 1..=128 frames",
             ));

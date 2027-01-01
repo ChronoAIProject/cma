@@ -13,6 +13,7 @@ mod deliverable_status;
 pub mod feedback;
 pub mod message_checkpoint;
 pub mod output_change_rules;
+pub mod output_coalesce_policy;
 pub mod published_text;
 pub mod queued_input_rules;
 pub mod recorder_state;
