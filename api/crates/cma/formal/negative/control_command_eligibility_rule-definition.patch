@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -131,5 +131,5 @@
+     queued: bool, dispatched: bool, expired: bool, eligible: bool,
+ ) -> bool {
+-    eligible == (agent@ =~= command_agent@ && optional_text_matches(command_owner, Some(owner))
++    eligible ==> (agent@ =~= command_agent@ && optional_text_matches(command_owner, Some(owner))
+         && queued && !dispatched && !expired)
+ }
