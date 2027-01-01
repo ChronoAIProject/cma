@@ -192,7 +192,7 @@ pub fn check_receiver_authority_window_rule(
 ) {
     let undispatched = receiver_authority_window(claim, ReceiverAuthorityObservation::UndispatchedCreate);
     let kind = claim.lease.observe().kind;
-    let eligible = kind is ProvisionSandbox && (claim.target matches ReceiverQuiescence::Allocation { claim: None, controller: None, .. });
+    let ghost eligible = kind is ProvisionSandbox && (claim.target matches ReceiverQuiescence::Allocation { claim: None, controller: None, .. });
     let malformed = WorkerReceiverAuthority {
         token: cma_runtime_wire::owner_protocol::SandboxOwnerToken {
             protocol: 0,
