@@ -103,7 +103,12 @@ pub fn lease_owner(current: ReadyOwner<'_>, retained: ReadyOwner<'_>, requested:
 
 pub fn native_lease(observation: Option<NativeLeaseObservation<'_>>) {
     let actual = native_lease_identity(observation);
-    proof { reveal_strlit(""); reveal_strlit("sandbox"); }
+    proof {
+        reveal_strlit("");
+        reveal_strlit("sandbox");
+        assert(""@.len() == 0);
+        assert("sandbox"@.len() == 7);
+    }
     let direct = native_lease_identity(None);
     let missing = native_lease_identity(Some(NativeLeaseObservation { sandbox: None, generation: Some(1) }));
     let empty = native_lease_identity(Some(NativeLeaseObservation { sandbox: Some(""), generation: Some(1) }));
