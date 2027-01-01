@@ -62,6 +62,8 @@ mod selected_lane;
 mod target_operation;
 #[path = "cases/cold_activation.rs"]
 mod cold_activation;
+#[path = "cases/cold_generation.rs"]
+mod cold_generation;
 #[path = "cases/target_step.rs"]
 mod target_step;
 #[path = "cases/target_bson.rs"]

@@ -6,6 +6,7 @@
 //! it. The pool drains itself after its idle TTL.
 use std::sync::Arc;
 
+use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
 use layer2_core::warm_pool::{
     pool_shard_id, WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
 };
@@ -47,6 +48,7 @@ impl ColdPools {
     }
 
     /// Record the shape's cold target and wake its owner unless it already serves.
+    // formal: blocked — Resolve the first accepted cold shape and wake its owner when needed. | provider and store ports | cold_generation_step decides from the actual stored candidate and unchanged provider generation. The existing owner lookup and write keep their original ordering. | warm_pools_v2::tests::reconciler_tests::an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retires
     pub(crate) async fn ensure(
         &self,
         spec: &NativePoolSpec,
@@ -54,35 +56,31 @@ impl ColdPools {
         member: &str,
         now_ms: i64,
     ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
-        const MAX_COLD_GENERATIONS: u64 = 1024;
         let mut planned = self.planner.plan(spec)?;
-        let start_generation = spec.generation;
-        for offset in 0..MAX_COLD_GENERATIONS {
-            if offset > 0 {
-                let generation = start_generation.checked_add(offset).ok_or_else(|| {
-                    WarmPoolV2Error::Source("exhausted cold pool generations".into())
-                })?;
-                planned = self.planner.plan(&spec.with_generation(generation))?;
-            }
-            match self
+        let mut generation = spec.generation;
+        let mut observed_count = 1;
+        loop {
+            let existing = self
                 .store
                 .pool_target(&planned.configuration.config_sha256)
-                .await?
-            {
-                Some(existing)
-                    if existing.target.mode
-                        != layer2_core::warm_pool::WarmPoolMode::OnDemandCold
-                        || existing.target.lane() != lane
-                        || existing.target.status == WarmPoolStatus::Retired =>
-                {
-                    if offset + 1 == MAX_COLD_GENERATIONS {
-                        return Err(WarmPoolV2Error::Source(
-                            "exhausted cold pool generations".into(),
-                        ));
-                    }
-                    continue;
+                .await?;
+            match cold_generation_step(
+                existing.as_ref().map(|record| &record.target),
+                lane,
+                generation,
+                observed_count,
+            ) {
+                ColdGenerationStep::UseCurrent => break,
+                ColdGenerationStep::Advance(next) => {
+                    generation = next;
+                    observed_count += 1;
+                    planned = self.planner.plan(&spec.with_generation(generation))?;
                 }
-                _ => break,
+                ColdGenerationStep::Exhausted => {
+                    return Err(WarmPoolV2Error::Source(
+                        "exhausted cold pool generations".into(),
+                    ));
+                }
             }
         }
         let pool_id = planned.configuration.config_sha256.as_str();

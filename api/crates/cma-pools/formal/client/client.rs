@@ -102,6 +102,8 @@ use cma_pools::target_step::{target_retry_at_ms, target_revisit_wait_ms, PoolSte
 
 use cma_pools::cold_activation_policy::{cold_target_is_active, usable_cold_observation, ColdProviderObservation};
 
+use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -353,6 +355,17 @@ pub fn check_usable_cold_observation() {
     let deleting = usable_cold_observation(Some(ColdProviderObservation { observed: true, deleting: true }));
     let absent = usable_cold_observation(None);
     assert(present && !pending && !deleting && !absent); // checks usable_cold_observation_rule as usable-cold-observation with check_usable_cold_observation in cold_activation::cold_activation_reads_only_after_a_usable_observation
+}
+
+pub fn check_cold_generation_step(target: &WarmPoolTarget)
+    requires target.mode is OnDemandCold, !target.lane_machine, target.status is Draining,
+{
+    let missing = cold_generation_step(None, WarmPoolLane::Agent, u64::MAX, 1_024);
+    let same_lane = cold_generation_step(Some(target), WarmPoolLane::Agent, 0, 1);
+    let other_lane = cold_generation_step(Some(target), WarmPoolLane::Machine, 7, 1_023);
+    let last = cold_generation_step(Some(target), WarmPoolLane::Machine, 8, 1_024);
+    let ceiling = cold_generation_step(Some(target), WarmPoolLane::Machine, u64::MAX, 1);
+    assert(missing is UseCurrent && same_lane is UseCurrent && other_lane == ColdGenerationStep::Advance(8) && last is Exhausted && ceiling is Exhausted); // checks cold_generation_rule as cold-generation-step with check_cold_generation_step in cold_generation::cold_generation_keeps_exact_lane_and_attempt_bounds
 }
 
 pub fn check_cold_target_active() {

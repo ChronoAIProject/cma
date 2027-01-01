@@ -10,6 +10,7 @@ mod claim_bulk;
 pub mod claim_cleanup_policy;
 pub mod cold_activation;
 pub mod cold_activation_policy;
+pub mod cold_generation;
 mod claim_custody_policy;
 pub use warm_pool::lease::custody;
 pub mod lane_default;

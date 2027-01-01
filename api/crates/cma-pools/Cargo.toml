@@ -1617,3 +1617,12 @@ items = [
     "cold_activation_policy::ColdProviderObservation::deleting",
     "cold_activation_policy::usable_cold_observation", "cold_activation_policy::cold_target_is_active",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a cold pool can reuse its current generation or must advance within the original bound."
+items = [
+    "cold_generation", "cold_generation::cold_generation_step", "cold_generation::ColdGenerationStep",
+    "cold_generation::ColdGenerationStep::UseCurrent", "cold_generation::ColdGenerationStep::Advance",
+    "cold_generation::ColdGenerationStep::Advance::0", "cold_generation::ColdGenerationStep::Exhausted",
+]

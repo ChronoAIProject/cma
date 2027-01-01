@@ -1,0 +1,7 @@
+--- a/src/cold_generation_spec.rs
++++ b/src/cold_generation_spec.rs
+@@ -20,3 +20,3 @@
+     &&& ((result is Exhausted) <==> !selectable && !next_exists)
+-    &&& (result matches ColdGenerationStep::Advance(next) ==> next as int == current as int + 1)
++    &&& (result matches ColdGenerationStep::Advance(next) ==> next >= current)
+ }
