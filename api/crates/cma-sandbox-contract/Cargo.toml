@@ -17,6 +17,7 @@ async-trait.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 http = "1"
 libc.workspace = true
+metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -2228,4 +2229,71 @@ items = [
     "owner_protocol::test_support::TestAuthority::failure_before_revocation",
     "owner_protocol::test_support::TestAuthority::receivers",
     "owner_protocol::test_support::TestAuthority::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep original scoped recovery and reopen observations and their exact categories."
+items = [
+    "recovery_diagnostics",
+    "recovery_diagnostics::Observation",
+    "recovery_diagnostics::Observation::adapter",
+    "recovery_diagnostics::Observation::finish",
+    "recovery_diagnostics::Observation::new",
+    "recovery_diagnostics::Observation::pending",
+    "recovery_diagnostics::Observation::skipped",
+    "recovery_diagnostics::Reason",
+    "recovery_diagnostics::Reason::BindingHeld",
+    "recovery_diagnostics::Reason::BootMismatch",
+    "recovery_diagnostics::Reason::Cancelled",
+    "recovery_diagnostics::Reason::CorruptHistory",
+    "recovery_diagnostics::Reason::Deadline",
+    "recovery_diagnostics::Reason::HomeChanged",
+    "recovery_diagnostics::Reason::IncompleteAuthority",
+    "recovery_diagnostics::Reason::Ineligible",
+    "recovery_diagnostics::Reason::LedgerFormatUnproved",
+    "recovery_diagnostics::Reason::LedgerHeld",
+    "recovery_diagnostics::Reason::MissingHistory",
+    "recovery_diagnostics::Reason::NativeChanged",
+    "recovery_diagnostics::Reason::PublishedGeneration",
+    "recovery_diagnostics::Reason::RestorePending",
+    "recovery_diagnostics::Reason::StaleChildren",
+    "recovery_diagnostics::Reason::Success",
+    "recovery_diagnostics::Reason::Unavailable",
+    "recovery_diagnostics::Reason::UnknownCommit",
+    "recovery_diagnostics::Reason::UnresolvedCommit",
+    "recovery_diagnostics::Reason::adapter",
+    "recovery_diagnostics::Stage",
+    "recovery_diagnostics::Stage::Admission",
+    "recovery_diagnostics::Stage::Commit",
+    "recovery_diagnostics::Stage::Discovery",
+    "recovery_diagnostics::Stage::History",
+    "recovery_diagnostics::Stage::NativeAfter",
+    "recovery_diagnostics::Stage::NativeBefore",
+    "recovery_diagnostics::Stage::Opportunity",
+    "recovery_diagnostics::Stage::Proof",
+    "recovery_diagnostics::Stage::PublicationLog",
+    "recovery_diagnostics::Stage::ReconcileCommit",
+    "recovery_diagnostics::Stage::Snapshot",
+    "recovery_diagnostics::with_refusal_diagnostics",
+    "reopen_diagnostics",
+    "reopen_diagnostics::Phase",
+    "reopen_diagnostics::Phase::finish",
+    "reopen_diagnostics::Trace",
+    "reopen_diagnostics::Trace::attempt",
+    "reopen_diagnostics::Trace::new",
+    "reopen_diagnostics::Trace::phase",
+    "reopen_diagnostics::Trace::run",
+    "reopen_diagnostics::current",
+    "reopen_diagnostics::error_kind",
+    "reopen_diagnostics::measure",
+    "reopen_diagnostics::outcome",
+    "reopen_diagnostics::phase",
+    "recovery_diagnostics::Observation::provider_refusal",
+    "recovery_diagnostics::recovery_refusal_category",
+    "recovery_diagnostics::recovery_result_reason",
+    "recovery_diagnostics::recovery_proof_correlation",
+    "recovery_diagnostics::recovery_admitted",
+    "reopen_diagnostics::native_branch",
+    "reopen_diagnostics::reopen_failure",
 ]

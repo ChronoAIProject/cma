@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics.rs
++++ b/src/recovery_diagnostics.rs
+@@ -177,3 +177,3 @@
+ pub fn recovery_proof_correlation(stage: Stage) -> bool {
+-    matches!(stage, Stage::Proof)
++    matches!(stage, Stage::Admission)
+ }

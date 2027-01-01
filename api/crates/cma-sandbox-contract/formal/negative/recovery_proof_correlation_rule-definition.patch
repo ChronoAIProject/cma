@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics_spec.rs
++++ b/src/recovery_diagnostics_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn recovery_proof_correlation_rule(stage: Stage) -> bool {
+-    stage is Proof
++    stage is Proof || stage is Admission
+ }

@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics_spec.rs
++++ b/src/recovery_diagnostics_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        Ok(_) => reason == Reason::Success,
++        Ok(_) => reason == Reason::Success || reason == refusal,
+         Err(error) => recovery_refusal_category_rule(error, refusal, reason),

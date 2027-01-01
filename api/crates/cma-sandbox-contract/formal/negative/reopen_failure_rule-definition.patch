@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics_spec.rs
++++ b/src/reopen_diagnostics_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn reopen_failure_rule(outcome: &str) -> bool {
+-    outcome@ != "ok"@ && outcome@ != "cancelled"@
++    outcome@ != "ok"@ && outcome@ != "cancelled"@ && outcome@ != "access_revoked"@
+ }
