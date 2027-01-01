@@ -1,0 +1,9 @@
+--- a/src/agent_worker/direct_open_rules_spec.rs
++++ b/src/agent_worker/direct_open_rules_spec.rs
+@@ -18,4 +18,4 @@
+     &&& (result is Hydrate) <==> (cache_miss && bound && hydration.is_none())
+-    &&& (result is Replay) <==> (cache_miss && bound && hydration == Some(Ok(())))
+-    &&& (result is KeepFirst) <==> (!cache_miss || !bound || hydration == Some(Err(())))
++    &&& (cache_miss && bound && hydration == Some(Ok(()))) ==> (result is Replay)
++    &&& (!cache_miss || !bound) ==> (result is KeepFirst)
+ }

@@ -1,0 +1,9 @@
+--- a/src/agent_worker/direct_open_rules_spec.rs
++++ b/src/agent_worker/direct_open_rules_spec.rs
+@@ -31,4 +31,4 @@
+     &&& (result is ReadScope) <==> (accepted_successor && current.is_none())
+-    &&& (result is Confirm) <==> (accepted_successor && current == Some(true))
+-    &&& (result is Superseded) <==> (accepted_successor && current == Some(false))
++    &&& (accepted_successor && current == Some(true)) ==> (result is Confirm)
++    &&& (result is Superseded) ==> (accepted_successor && current == Some(false))
+ }

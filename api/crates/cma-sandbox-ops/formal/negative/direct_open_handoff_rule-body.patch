@@ -1,0 +1,7 @@
+--- a/src/agent_worker/direct_open_rules.rs
++++ b/src/agent_worker/direct_open_rules.rs
+@@ -64,3 +64,3 @@
+         Some(true) => DirectOpenHandoff::Confirm,
+-        Some(false) => DirectOpenHandoff::Superseded,
++        Some(false) => DirectOpenHandoff::Confirm,
+     }

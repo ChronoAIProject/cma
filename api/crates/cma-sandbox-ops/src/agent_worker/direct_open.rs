@@ -1,104 +1,133 @@
+//! Reuse the original runtime and custody when opening an Agent without a new inspection.
 use cma_operation_runner::receiver::startup_lease_is_successor;
-use cma_sandbox_ops::agent_worker::direct_open_rules::direct_open_hydration;
-use layer2_core::sandbox::store::AgentStartupClaim;
-use layer3_adapter::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
-use layer3_adapter::{AdapterError, RuntimeOptions};
+use std::future::Future;
 
-use super::super::{AgentOpenError, AgentOperationClaim};
-use crate::sandbox::agent_worker::{inspection_park, startup_timing::StartupTiming, AgentWorker};
-use crate::sandbox::runtime_attachment::{
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStore, Agent, Sandbox};
+use layer3_adapter::{
+    wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},
+    AdapterError, RuntimeHandle, RuntimeOptions, SandboxAdapter,
+};
+
+use super::{
+    direct_open_rules::{
+        direct_open_handoff, direct_open_hydration, direct_open_retry, DirectOpenHandoff,
+        DirectOpenRetry,
+    },
+    inspection_park,
+};
+use crate::runtime_attachment::{
     direct_open_runtime, hydrate_bound_runtime, needs_fresh_open_inspection, open_agent_once,
 };
 
-impl AgentOperationClaim {
-    /// Attempts direct `StartAgent` Open using an already-hydrated handle. Cold
-    /// replicas that miss in memory (`unknown runtime`) hydrate via K8s graph
-    /// and Mongo authority proof without `pods.exec` (Layer 4 verifies exact
-    /// runtime provenance on the fenced v4 `open_agent_complete` RPC) and retry
-    /// once before falling back to `inspect_claimed_runtime`.
-    // formal: blocked — Use startup_lease_is_successor before Open and direct_open_hydration on the unavailable reply before awaiting hydration.
-    pub(super) async fn try_direct_open(
-        &self,
-        worker: &AgentWorker,
-        (startup, boot_id): (&AgentStartupClaim, &str),
-        (request, options): (&OpenAgentCompleteRequest, RuntimeOptions),
-        timing: &mut StartupTiming,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Option<layer3_adapter::Result<OpenAgentCompleteResponse>>, AgentOpenError> {
-        let Some(runtime) = direct_open_runtime(
-            worker.dependencies.adapter.as_ref(),
-            &worker.config.deployment_id,
-            worker.dependencies.store.as_ref(),
-            &startup.sandbox,
-            (
-                self.context.runtime_generation,
-                boot_id,
-                self.home_identity.as_str(),
-            ),
-            false,
+type OpenReply = layer3_adapter::Result<OpenAgentCompleteResponse>;
+
+pub struct DirectOpenTarget<'a> {
+    pub agent: &'a Agent,
+    pub sandbox: &'a Sandbox,
+    pub lease: &'a ActiveOpLease,
+    pub identity: (u64, &'a str, &'a str),
+    pub request: &'a OpenAgentCompleteRequest,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DirectOpenRefusal {
+    Superseded,
+    UnconfirmedInspection,
+}
+
+// formal: blocked — Open on the original bound runtime and confirm successful successor custody only while the original scope remains current. | Adapter and Store futures, Tokio clock and placement callback | direct_open_handoff, direct_open_retry | direct_open::direct_open_preserves_retry_and_handoff_order
+pub async fn try_direct_open<Confirm>(
+    adapter: &dyn SandboxAdapter,
+    store: &dyn SandboxStore,
+    deployment: &str,
+    target: DirectOpenTarget<'_>,
+    options: RuntimeOptions,
+    observe: impl FnOnce(tokio::time::Instant, &OpenReply),
+    (scope_is_current, confirm): (&(dyn Fn() -> bool + Sync), Confirm),
+) -> Result<Option<OpenReply>, DirectOpenRefusal>
+where
+    Confirm: Future<Output = Result<(), super::support::WorkerFailure>>,
+{
+    let Some(runtime) = direct_open_runtime(
+        adapter,
+        deployment,
+        store,
+        target.sandbox,
+        target.identity,
+        false,
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+    let takeover = startup_lease_is_successor(&target.lease.observe());
+    let started = tokio::time::Instant::now();
+    let attempt = open_with_cache_retry(adapter, store, deployment, &target, &runtime, options);
+    let reply = if takeover {
+        inspection_park::observe(
+            target.agent,
+            target.sandbox,
+            Some(target.lease),
+            None,
+            attempt,
         )
         .await
-        else {
-            return Ok(None);
-        };
-        let takeover = startup_lease_is_successor(&self.context.lease.observe());
-        let adapter = worker.dependencies.adapter.as_ref();
-        let started = tokio::time::Instant::now();
-        let attempt = async {
-            let reply = open_agent_once(adapter, &runtime, request, options.clone()).await;
-            let unavailable_message = match &reply {
-                Err(AdapterError::Unavailable(message)) => Some(message.as_bytes()),
-                _ => None,
-            };
-            if !direct_open_hydration(unavailable_message) {
-                return reply;
-            }
-            let Some(binding) = startup.sandbox.runtime.as_ref() else {
-                return reply;
-            };
-            if hydrate_bound_runtime(
-                adapter,
-                &worker.config.deployment_id,
-                worker.dependencies.store.as_ref(),
-                &startup.sandbox,
-                binding,
-                false,
-            )
-            .await
-            .is_err()
-            {
-                return reply;
-            }
-            open_agent_once(adapter, &runtime, request, options).await
-        };
-        let reply = if takeover {
-            inspection_park::observe(
-                &startup.agent,
-                &startup.sandbox,
-                Some(&self.context.lease),
-                None,
-                attempt,
-            )
-            .await
-        } else {
-            attempt.await
-        };
-        if needs_fresh_open_inspection(&reply) {
-            return Ok(None);
-        }
-        timing.completed("open_context");
-        worker.observe_runtime_startup(&startup.sandbox, started, &reply);
-        if takeover && reply.is_ok() {
-            if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
-            }
-            worker
-                .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)
-                .await
-                .map_err(|_| {
-                    AdapterError::Unavailable("Agent inspection handoff is unconfirmed".into())
-                })?;
-        }
-        Ok(Some(reply))
+    } else {
+        attempt.await
+    };
+    if needs_fresh_open_inspection(&reply) {
+        return Ok(None);
     }
+    observe(started, &reply);
+    let accepted = reply.as_ref().map(|_| ()).map_err(|_| ());
+    let first = direct_open_handoff(takeover, accepted, None);
+    let handoff = if first == DirectOpenHandoff::ReadScope {
+        direct_open_handoff(takeover, accepted, Some(scope_is_current()))
+    } else {
+        first
+    };
+    match handoff {
+        DirectOpenHandoff::Return => Ok(Some(reply)),
+        DirectOpenHandoff::Confirm => {
+            confirm
+                .await
+                .map_err(|_| DirectOpenRefusal::UnconfirmedInspection)?;
+            Ok(Some(reply))
+        }
+        DirectOpenHandoff::Superseded | DirectOpenHandoff::ReadScope => {
+            Err(DirectOpenRefusal::Superseded)
+        }
+    }
+}
+
+// formal: blocked — Await the first Open and use its actual cache-miss reply and binding before hydrating. Replay only after successful hydration. | Adapter and Store futures | direct_open_retry | direct_open::direct_open_preserves_retry_and_handoff_order
+async fn open_with_cache_retry(
+    adapter: &dyn SandboxAdapter,
+    store: &dyn SandboxStore,
+    deployment: &str,
+    target: &DirectOpenTarget<'_>,
+    runtime: &RuntimeHandle,
+    options: RuntimeOptions,
+) -> OpenReply {
+    let reply = open_agent_once(adapter, runtime, target.request, options.clone()).await;
+    let unavailable = match &reply {
+        Err(AdapterError::Unavailable(message)) => Some(message.as_bytes()),
+        _ => None,
+    };
+    let cache_miss = direct_open_hydration(unavailable);
+    let binding = target.sandbox.runtime.as_ref();
+    if direct_open_retry(cache_miss, binding.is_some(), None) != DirectOpenRetry::Hydrate {
+        return reply;
+    }
+    let Some(binding) = binding else {
+        return reply;
+    };
+    let hydrated =
+        hydrate_bound_runtime(adapter, deployment, store, target.sandbox, binding, false)
+            .await
+            .map_err(|_| ());
+    if direct_open_retry(cache_miss, true, Some(hydrated)) == DirectOpenRetry::Replay {
+        return open_agent_once(adapter, runtime, target.request, options).await;
+    }
+    reply
 }

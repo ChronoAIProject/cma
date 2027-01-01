@@ -9,6 +9,7 @@ use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
     startup_open_request_matches, startup_provenance_matches, StartupOpenIdentity, StartupProvenance,
 };
+use cma_sandbox_ops::agent_worker::direct_open::{self, DirectOpenRefusal, DirectOpenTarget};
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -28,8 +29,6 @@ use crate::sandbox::agent_worker::{
 use crate::sandbox::runtime_attachment::open_agent_once;
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
-
-mod direct;
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
@@ -251,14 +250,35 @@ impl AgentOperationClaim {
             self.context.lease.phase,
         );
         let direct_reply = if matches!(route, StartupOpenRoute::TryDirect) {
-            self.try_direct_open(
-                worker,
-                (startup, boot_id.as_str()),
-                (&request, options.clone()),
-                &mut timing,
-                scope_is_current,
+            direct_open::try_direct_open(
+                adapter,
+                worker.dependencies.store.as_ref(),
+                &worker.config.deployment_id,
+                DirectOpenTarget {
+                    agent: &startup.agent,
+                    sandbox: &startup.sandbox,
+                    lease: &self.context.lease,
+                    identity: (self.context.runtime_generation, boot_id, &self.home_identity),
+                    request: &request,
+                },
+                options.clone(),
+                |started, reply| {
+                    timing.completed("open_context");
+                    worker.observe_runtime_startup(&startup.sandbox, started, reply);
+                },
+                (scope_is_current, async {
+                    worker
+                        .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)
+                        .await
+                }),
             )
-            .await?
+            .await
+            .map_err(|refusal| match refusal {
+                DirectOpenRefusal::Superseded => AgentOpenError::Superseded,
+                DirectOpenRefusal::UnconfirmedInspection => {
+                    AdapterError::Unavailable("Agent inspection handoff is unconfirmed".into()).into()
+                }
+            })?
         } else {
             None
         };
