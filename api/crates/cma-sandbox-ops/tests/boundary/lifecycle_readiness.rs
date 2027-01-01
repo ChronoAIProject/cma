@@ -621,16 +621,181 @@ fn lifecycle_receipt_preserves_original_http_edges() {
 
 #[test]
 fn lifecycle_routing_keeps_the_original_member_and_token() {
-    use cma_sandbox_ops::lifecycle_route_rules::{lifecycle_child_admission, lifecycle_route_member, lifecycle_routing_effect, LifecycleRoutingEffect};
+    use cma_sandbox_ops::lifecycle_route_rules::{
+        lifecycle_child_admission, lifecycle_route_member, lifecycle_routing_effect,
+        LifecycleRoutingEffect,
+    };
 
-    assert_eq!(lifecycle_route_member(Some("member"), Some("fixture")), Some("member"));
+    assert_eq!(
+        lifecycle_route_member(Some("member"), Some("fixture")),
+        Some("member")
+    );
     assert_eq!(lifecycle_route_member(Some(""), Some("fixture")), Some(""));
-    assert_eq!(lifecycle_route_member(None, Some("fixture")), Some("fixture"));
+    assert_eq!(
+        lifecycle_route_member(None, Some("fixture")),
+        Some("fixture")
+    );
     assert_eq!(lifecycle_route_member(None, None), None);
     assert_eq!(lifecycle_child_admission(None, "lease"), None);
     assert_eq!(lifecycle_child_admission(Some(""), "lease"), Some("lease"));
     assert_eq!(lifecycle_child_admission(Some("member"), ""), Some(""));
-    assert_eq!(lifecycle_routing_effect(None::<u64>), LifecycleRoutingEffect::Unscoped);
-    assert_eq!(lifecycle_routing_effect(Some(41u64)), LifecycleRoutingEffect::Scoped(41));
-    assert_eq!(lifecycle_routing_effect(Some(72u64)), LifecycleRoutingEffect::Scoped(72));
+    assert_eq!(
+        lifecycle_routing_effect(None::<u64>),
+        LifecycleRoutingEffect::Unscoped
+    );
+    assert_eq!(
+        lifecycle_routing_effect(Some(41u64)),
+        LifecycleRoutingEffect::Scoped(41)
+    );
+    assert_eq!(
+        lifecycle_routing_effect(Some(72u64)),
+        LifecycleRoutingEffect::Scoped(72)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn existing_sandbox_keeps_original_authority_and_workspace() {
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    use cma_sandbox_ops::existing_sandbox_driver::{
+        observe_existing_sandbox, wait_for_existing_workspace,
+        ExistingSandboxError as SandboxError, ExistingWorkspaceError as WorkspaceError,
+    };
+    use std::{
+        future::{pending, ready},
+        time::Duration,
+    };
+    use tokio::time::Instant;
+
+    assert_eq!(
+        observe_existing_sandbox(None, true, |_| -> std::future::Ready<Result<u64, u8>> {
+            panic!("missing identity must not authorize")
+        })
+        .await,
+        Err(SandboxError::Missing)
+    );
+    for (machine, authorization, expected) in [
+        (true, Err(7), Err(SandboxError::Refused(7))),
+        (true, Ok(42), Err(SandboxError::MachineConflict)),
+        (false, Ok(42), Ok(42)),
+    ] {
+        let mut reads = Vec::new();
+        let observed = observe_existing_sandbox(Some("requested"), machine, |id| {
+            reads.push(id);
+            ready(authorization)
+        })
+        .await;
+        assert_eq!(observed, expected);
+        assert_eq!(reads, ["requested"]);
+    }
+    let supplied_empty = observe_existing_sandbox(Some(""), false, |id| {
+        assert!(id.is_empty());
+        ready(Err::<u64, u8>(9))
+    })
+    .await;
+    assert_eq!(supplied_empty, Err(SandboxError::Refused(9)));
+
+    let start = Instant::now();
+    let mut reads = Vec::new();
+    let ready_workspace = wait_for_existing_workspace(|| {
+        reads.push(start.elapsed());
+        ready(Ok::<_, u8>(if reads.len() == 1 {
+            WorkspaceStatus::Preparing
+        } else {
+            WorkspaceStatus::Ready
+        }))
+    })
+    .await;
+    assert_eq!(ready_workspace, Ok(()));
+    assert_eq!(reads, [Duration::ZERO, Duration::from_millis(25)]);
+    for status in [
+        WorkspaceStatus::Removing,
+        WorkspaceStatus::Failed,
+        WorkspaceStatus::Removed,
+    ] {
+        assert_eq!(
+            wait_for_existing_workspace(|| ready(Ok::<_, u8>(status))).await,
+            Err(WorkspaceError::Failed)
+        );
+    }
+    assert_eq!(
+        wait_for_existing_workspace(|| ready(Err::<WorkspaceStatus, u8>(6))).await,
+        Err(WorkspaceError::Refused(6))
+    );
+    let start = Instant::now();
+    assert_eq!(
+        wait_for_existing_workspace(pending::<Result<WorkspaceStatus, u8>>).await,
+        Err(WorkspaceError::TimedOut)
+    );
+    assert_eq!(start.elapsed(), Duration::from_secs(180));
+}
+
+#[tokio::test(start_paused = true)]
+async fn existing_sandbox_preparation_keeps_mark_report_and_child_order() {
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    use cma_sandbox_ops::existing_sandbox_driver::{
+        prepare_existing_sandbox, PrepareExistingSandboxError as Error,
+    };
+    use layer2_core::WorkspaceId;
+    use std::{cell::RefCell, future::ready};
+
+    let calls = RefCell::new(Vec::new());
+    let expected = WorkspaceId("original-workspace".into());
+    let outcome = prepare_existing_sandbox(
+        Some("sandbox"),
+        "sandbox",
+        || {
+            calls.borrow_mut().push("mark");
+            ready(Ok::<_, u8>(()))
+        },
+        |(_, _, message)| {
+            calls.borrow_mut().push(message);
+            ready(Ok(()))
+        },
+        || {
+            calls.borrow_mut().push("create");
+            ready(Ok(expected.clone()))
+        },
+        |actual| {
+            assert_eq!(actual, expected);
+            calls.borrow_mut().push("read");
+            ready(Ok(WorkspaceStatus::Ready))
+        },
+    )
+    .await;
+    assert_eq!(outcome, Ok(expected));
+    assert_eq!(
+        calls.into_inner(),
+        [
+            "mark",
+            "Checking the selected Sandbox",
+            "Selected Sandbox is ready",
+            "Checking Agent key permissions",
+            "Agent inherits the existing Sandbox key permissions",
+            "Preparing an empty workspace",
+            "create",
+            "read",
+            "Workspace is ready",
+        ]
+    );
+
+    let refused = prepare_existing_sandbox(
+        Some("foreign"),
+        "sandbox",
+        || -> std::future::Ready<Result<(), u8>> { panic!("foreign must not mark") },
+        |_| ready(Ok(())),
+        || ready(Ok(WorkspaceId("unused".into()))),
+        |_| ready(Ok(WorkspaceStatus::Ready)),
+    )
+    .await;
+    assert_eq!(refused, Err(Error::OriginalSandboxChanged));
+    let refused = prepare_existing_sandbox(
+        None,
+        "sandbox",
+        || ready(Ok::<_, u8>(())),
+        |_| ready(Err(7u8)),
+        || -> std::future::Ready<Result<WorkspaceId, u8>> { panic!("report refused") },
+        |_| ready(Ok(WorkspaceStatus::Ready)),
+    )
+    .await;
+    assert_eq!(refused, Err(Error::Refused(7)));
 }

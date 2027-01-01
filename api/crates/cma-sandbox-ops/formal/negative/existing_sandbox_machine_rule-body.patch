@@ -1,0 +1,7 @@
+--- a/src/existing_sandbox_rules.rs
++++ b/src/existing_sandbox_rules.rs
+@@ -39,3 +39,3 @@
+         Err(error) => AuthorizedExistingSandbox::Refused(error),
+-        Ok(_) if machine_included => AuthorizedExistingSandbox::MachineConflict,
++        Ok(_) if !machine_included => AuthorizedExistingSandbox::MachineConflict,
+         Ok(sandbox) => AuthorizedExistingSandbox::CheckScopes(sandbox),

@@ -1,0 +1,7 @@
+--- a/src/existing_sandbox_rules.rs
++++ b/src/existing_sandbox_rules.rs
+@@ -20,3 +20,3 @@
+         None => ExistingSandboxRequest::Missing,
+-        Some(id) => ExistingSandboxRequest::Authorize(id),
++        Some(_) => ExistingSandboxRequest::Authorize("other"),
+     }

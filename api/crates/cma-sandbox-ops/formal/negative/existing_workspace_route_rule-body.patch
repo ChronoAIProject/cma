@@ -1,0 +1,7 @@
+--- a/src/existing_sandbox_rules.rs
++++ b/src/existing_sandbox_rules.rs
+@@ -57,3 +57,3 @@
+         WorkspaceStatus::Ready => ExistingWorkspaceRoute::Ready,
+-        WorkspaceStatus::Preparing => ExistingWorkspaceRoute::Poll,
++        WorkspaceStatus::Preparing => ExistingWorkspaceRoute::Ready,
+         _ => ExistingWorkspaceRoute::Failed,

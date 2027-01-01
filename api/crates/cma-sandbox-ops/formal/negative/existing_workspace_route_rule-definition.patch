@@ -1,0 +1,11 @@
+--- a/src/existing_sandbox_rules_spec.rs
++++ b/src/existing_sandbox_rules_spec.rs
+@@ -21,5 +21,5 @@
+ pub open spec fn existing_workspace_route_rule(status: WorkspaceStatus, result: ExistingWorkspaceRoute) -> bool {
+-    &&& (result is Ready <==> status is Ready)
+-    &&& (result is Poll <==> status is Preparing)
+-    &&& (result is Failed <==> !(status is Ready || status is Preparing))
++    (result is Ready && status is Ready)
++    || (result is Poll && (status is Preparing || status is Failed))
++    || (result is Failed && !(status is Ready || status is Preparing))
+ }

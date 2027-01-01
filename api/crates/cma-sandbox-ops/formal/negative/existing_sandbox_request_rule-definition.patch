@@ -1,0 +1,7 @@
+--- a/src/existing_sandbox_rules_spec.rs
++++ b/src/existing_sandbox_rules_spec.rs
+@@ -5,3 +5,3 @@
+         (None, ExistingSandboxRequest::Missing) => true,
+-        (Some(id), ExistingSandboxRequest::Authorize(original)) => original@ == id@,
++        (Some(id), ExistingSandboxRequest::Authorize(original)) => original@ == id@ || id@ == "original"@,
+         _ => false,

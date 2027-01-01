@@ -1,0 +1,7 @@
+--- a/src/existing_sandbox_rules_spec.rs
++++ b/src/existing_sandbox_rules_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        AuthorizedExistingSandbox::Refused(error) => authorization == Err(error),
++        AuthorizedExistingSandbox::Refused(error) => authorization == Err(error) || machine_included,
+         AuthorizedExistingSandbox::MachineConflict => machine_included && authorization.is_ok(),

@@ -1741,3 +1741,5 @@ mod lifecycle_cancel_client;
 mod lifecycle_receipt_client;
 
 mod lifecycle_route_client;
+
+mod existing_sandbox_client;
