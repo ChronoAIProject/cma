@@ -343,8 +343,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_binding_get_created_at": "/created_at",
-        "time_binding_get_updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "updated_at": "/updated_at"
       }
     },
     {

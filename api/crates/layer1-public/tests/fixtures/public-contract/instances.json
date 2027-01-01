@@ -580,7 +580,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_workspace_delete_created_at": "/created_at"
+        "workspace_created": "/created_at"
       }
     },
     {
@@ -653,9 +653,9 @@
       "captures": {
         "retire_due": "/lifecycle/result/result_due_at",
         "retire_operation_id": "/lifecycle/result/operation_id",
+        "sandbox_activity": "/last_activity_at",
+        "sandbox_created": "/created_at",
         "sandbox_deleted_updated": "/updated_at",
-        "time_sandbox_delete_created_at": "/created_at",
-        "time_sandbox_delete_last_activity_at": "/last_activity_at",
         "time_sandbox_delete_lifecycle_result_started_at": "/lifecycle/result/started_at"
       }
     },

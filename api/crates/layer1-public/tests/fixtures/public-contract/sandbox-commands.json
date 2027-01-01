@@ -39,7 +39,7 @@
             "result": {
               "state": "in_progress",
               "operation_id": "scmd_contract",
-              "started_at": "2026-09-15T00:00:00Z",
+              "started_at": "$admitted_at",
               "result_due_at": "2026-09-15T00:01:30Z",
               "continuing": true,
               "actions": [
@@ -55,7 +55,6 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -97,7 +96,7 @@
             "result": {
               "state": "in_progress",
               "operation_id": "scmd_contract",
-              "started_at": "2026-09-15T00:00:00Z",
+              "started_at": "$admitted_at",
               "result_due_at": "2026-09-15T00:01:30Z",
               "continuing": true,
               "actions": [
@@ -113,7 +112,6 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -147,7 +145,7 @@
             "result": {
               "state": "in_progress",
               "operation_id": "scmd_contract",
-              "started_at": "2026-09-15T00:00:00Z",
+              "started_at": "$admitted_at",
               "result_due_at": "2026-09-15T00:01:30Z",
               "continuing": true,
               "actions": [
@@ -163,7 +161,6 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -305,7 +302,7 @@
             "result": {
               "state": "in_progress",
               "operation_id": "scmd_contract",
-              "started_at": "2026-09-15T00:00:00Z",
+              "started_at": "$admitted_at",
               "result_due_at": "2026-09-15T00:01:30Z",
               "continuing": true,
               "actions": [
@@ -321,7 +318,6 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -684,7 +680,7 @@
             "result": {
               "state": "in_progress",
               "operation_id": "scmd_contract",
-              "started_at": "2026-09-15T00:00:00Z",
+              "started_at": "$admitted_at",
               "result_due_at": "2026-09-15T00:01:30Z",
               "continuing": true,
               "actions": [
@@ -700,7 +696,6 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },

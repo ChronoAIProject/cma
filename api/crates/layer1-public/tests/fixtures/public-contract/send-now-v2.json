@@ -239,9 +239,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_send_now_v2_replay_control_queue_deadline": "/control/queue_deadline",
-        "time_send_now_v2_replay_control_receipt_admitted_at": "/control/receipt/admitted_at",
-        "time_send_now_v2_replay_response_receipt_admitted_at": "/response/receipt/admitted_at"
+        "interrupt_control_at": "/control/receipt/admitted_at",
+        "interrupt_control_deadline": "/control/queue_deadline",
+        "interrupt_message_at": "/response/receipt/admitted_at"
       }
     },
     {
@@ -278,7 +278,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_send_now_v2_message_status_receipt_admitted_at": "/receipt/admitted_at"
+        "interrupt_message_at": "/receipt/admitted_at"
       }
     },
     {

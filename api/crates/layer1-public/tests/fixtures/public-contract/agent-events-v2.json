@@ -502,8 +502,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_agent_events_v2_snapshot_second_page_items_0_appended_at": "/items/0/appended_at",
-        "time_agent_events_v2_snapshot_second_page_items_1_appended_at": "/items/1/appended_at"
+        "event_3_at": "/items/0/appended_at",
+        "event_4_at": "/items/1/appended_at"
       }
     },
     {
@@ -794,12 +794,12 @@
         "bodyKind": "sse"
       },
       "captures": {
-        "time_agent_events_v2_tail_rich_2_data_appended_at": "/2/data/appended_at",
-        "time_agent_events_v2_tail_rich_3_data_appended_at": "/3/data/appended_at",
-        "time_agent_events_v2_tail_rich_4_data_appended_at": "/4/data/appended_at",
-        "time_agent_events_v2_tail_rich_5_data_appended_at": "/5/data/appended_at",
-        "time_agent_events_v2_tail_rich_6_data_appended_at": "/6/data/appended_at",
-        "time_agent_events_v2_tail_rich_7_data_appended_at": "/7/data/appended_at"
+        "event_3_at": "/2/data/appended_at",
+        "event_4_at": "/3/data/appended_at",
+        "event_5_at": "/4/data/appended_at",
+        "event_6_at": "/5/data/appended_at",
+        "event_7_at": "/6/data/appended_at",
+        "event_8_at": "/7/data/appended_at"
       }
     },
     {
@@ -1062,12 +1062,12 @@
         "bodyKind": "sse"
       },
       "captures": {
-        "time_agent_events_v2_tail_shared_2_data_appended_at": "/2/data/appended_at",
-        "time_agent_events_v2_tail_shared_3_data_appended_at": "/3/data/appended_at",
-        "time_agent_events_v2_tail_shared_4_data_appended_at": "/4/data/appended_at",
-        "time_agent_events_v2_tail_shared_5_data_appended_at": "/5/data/appended_at",
-        "time_agent_events_v2_tail_shared_6_data_appended_at": "/6/data/appended_at",
-        "time_agent_events_v2_tail_shared_7_data_appended_at": "/7/data/appended_at"
+        "event_3_at": "/2/data/appended_at",
+        "event_4_at": "/3/data/appended_at",
+        "event_5_at": "/4/data/appended_at",
+        "event_6_at": "/5/data/appended_at",
+        "event_7_at": "/6/data/appended_at",
+        "event_8_at": "/7/data/appended_at"
       }
     },
     {

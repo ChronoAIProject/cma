@@ -758,8 +758,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_trigger_state_save_unavailable_reference_created_at": "/created_at",
-        "updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "unavailable_reference_updated_at": "/updated_at"
       }
     },
     {
@@ -892,8 +892,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_trigger_state_save_valid_reference_created_at": "/created_at",
-        "updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "valid_reference_updated_at": "/updated_at"
       }
     },
     {
@@ -2344,9 +2344,9 @@
         "bodyKind": "json"
       },
       "captures": {
+        "created_at": "/created_at",
         "retired_at": "/retired_at",
-        "time_trigger_state_retire_created_at": "/created_at",
-        "updated_at": "/updated_at"
+        "retired_trigger_updated_at": "/updated_at"
       }
     },
     {
