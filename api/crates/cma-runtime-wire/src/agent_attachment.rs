@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub const MAX_AGENT_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 pub const AGENT_ATTACHMENT_DIRECTORY: &str = "/home/attachments";
 
@@ -7,8 +10,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{AdapterError, AgentSlot, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentAttachmentRequest {
     pub sandbox_id: String,
     pub runtime_generation: u64,
@@ -100,8 +105,10 @@ impl AgentAttachmentReceipt {
 }
 
 /// Bounded binary content encoded only on the private runtime control channel.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentAttachmentUpload {
     pub request: AgentAttachmentRequest,
     pub content_base64: String,

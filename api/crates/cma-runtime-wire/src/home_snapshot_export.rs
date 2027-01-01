@@ -1,6 +1,7 @@
 use crate::home_snapshot::{HomeSnapshotObservation, HomeSnapshotPolicy, HomeSnapshotRequest};
 use crate::checkpoint::{CheckpointReceipt, WriterState};
 use crate::runtime_failure::WireValueError;
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -116,8 +117,9 @@ impl HomeSnapshotExportAuthority for RuntimeSnapshotExportInput {
 }
 
 /// The home archive and conversation hashes were read from the same immutable source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportReceipt {
     pub request_sha256: String,
     pub checkpoint: CheckpointReceipt,
@@ -156,8 +158,9 @@ impl HomeSnapshotExportReceipt {
 }
 
 /// Ordered identities and the provider's unrounded timestamp bind this export.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportRequest<Request> {
     pub snapshot: HomeSnapshotRequest<Request>,
     pub observation: HomeSnapshotObservation,

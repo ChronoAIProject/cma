@@ -1,3 +1,4 @@
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 mod validation;
 
@@ -7,8 +8,10 @@ include!("browser_validation_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BrowserOperation {
     Status,
     Enable,
@@ -17,17 +20,19 @@ pub enum BrowserOperation {
     Release,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BrowserRequest {
     pub sandbox_id: String,
     pub runtime_generation: u64,
     pub boot_id: String,
     pub agent_id: crate::AgentSlot,
     pub operation: BrowserOperation,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub observer: Option<String>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub context_id: Option<String>,
 }
 

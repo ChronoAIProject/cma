@@ -1,3 +1,4 @@
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -5,8 +6,9 @@ use super::{
     ExecutionTicketV1, Generation, NativeStartState, OpaqueId, ProtocolError, ProtocolResult,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct StartObservationV1 {
     pub protocol: u32,
     pub execution: ExecutionKey,
@@ -30,8 +32,9 @@ impl StartObservationV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct EffectIntentV1 {
     pub effect_id: OpaqueId,
     pub execution: ExecutionKey,
@@ -55,8 +58,9 @@ impl EffectIntentV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct EffectPermissionV1 {
     pub protocol: u32,
     pub intent: EffectIntentV1,
@@ -79,8 +83,9 @@ impl EffectPermissionV1 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct EffectObservationV1 {
     pub protocol: u32,
     pub permission_id: Digest,
