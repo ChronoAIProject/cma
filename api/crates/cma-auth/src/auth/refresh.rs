@@ -71,10 +71,7 @@ pub(super) fn due(state: &SubjectAuthState) -> bool {
     let Some(tokens) = state.tokens.as_ref() else {
         return false;
     };
-    let renewable = tokens
-        .refresh_token
-        .as_ref()
-        .is_some_and(|token| !token.expose().trim().is_empty());
+    let renewable = state.renewal() != crate::person_access::Renewal::Absent;
     let refresh_at = if renewable {
         tokens
             .expires_at

@@ -1,0 +1,389 @@
+use super::*;
+use crate::auth::{
+    persistence::{AuthStore, MemoryAuthStore},
+    person_access::proof,
+    refresh::{due, refresh_if_needed},
+    ProviderMetadata,
+};
+use axum::{
+    http::{header, HeaderMap, StatusCode},
+    routing::post,
+    Router,
+};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
+use layer2_core::{Authorization, Capability, SubjectId};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const SUCCESS: &str =
+    r#"{"access_token":"fixture-renewed","token_type":"Bearer","expires_in":300}"#;
+const ENDED: &str = r#"{"error":"invalid_grant","error_description":"fixture"}"#;
+const ISSUER: &str = "https://issuer.example.test";
+const BINDING: &str = "fixture-binding+id";
+const KEY: &str = "fixture-client-value";
+
+struct Fixture {
+    auth: Arc<AuthState>,
+    store: Arc<MemoryAuthStore>,
+    calls: Arc<Mutex<Vec<(HeaderMap, String)>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Fixture {
+    async fn new(replies: Vec<(u16, &str)>) -> Self {
+        let replies = replies
+            .into_iter()
+            .map(|(s, b)| (s, b.to_owned()))
+            .collect::<Vec<_>>();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new().route(
+            "/oauth/token",
+            post({
+                let calls = calls.clone();
+                move |headers: HeaderMap, form: String| {
+                    let (status, body) = {
+                        let mut calls = calls.lock().unwrap();
+                        let index = calls.len();
+                        calls.push((headers, form));
+                        replies.get(index).cloned().unwrap_or((500, String::new()))
+                    };
+                    async move {
+                        let mut headers = HeaderMap::new();
+                        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                        if status == 429 {
+                            headers.insert(header::RETRY_AFTER, "2".parse().unwrap());
+                        }
+                        if status == 307 {
+                            headers.insert(header::LOCATION, "/oauth/token".parse().unwrap());
+                        }
+                        (StatusCode::from_u16(status).unwrap(), headers, body)
+                    }
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let store = Arc::new(MemoryAuthStore::default());
+        let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
+            AuthMode::Provider {
+                base_url: ISSUER.into(),
+                client_id: "fixture-client".into(),
+                client_secret: KEY.into(),
+                public_url: "https://cma.example.test".into(),
+            },
+            None,
+            store.clone(),
+        )
+        .with_internal_base_url(Some(&local));
+        *auth.metadata.write().await = Some(ProviderMetadata {
+            authorization_endpoint: format!("{ISSUER}/authorize"),
+            token_endpoint: format!("{ISSUER}/oauth/token?audience=cma"),
+            userinfo_endpoint: None,
+            introspection_endpoint: None,
+        });
+        Self {
+            auth,
+            store,
+            calls,
+            server,
+        }
+    }
+
+    async fn seed(&self) -> SubjectAuthState {
+        let mut state = SubjectAuthState::new(
+            SubjectId::new("owner"),
+            Authorization::new([Capability::UseOwnSandboxes]),
+            Default::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new("fixture-access".into()),
+                refresh_token: None,
+                expires_at: SystemTime::now() + Duration::from_secs(30),
+            }),
+        );
+        state.access_handle = Some(AccessHandle {
+            binding_id: SecretValue::new(BINDING.into()),
+            signing_key: proof::generate_key().unwrap(),
+            limited: true,
+        });
+        self.store.put_subject(state.clone()).await.unwrap();
+        state
+    }
+
+    fn check_request(&self, index: usize) -> (Value, Value) {
+        let calls = self.calls.lock().unwrap();
+        let (headers, body) = &calls[index];
+        assert_eq!(
+            headers[header::AUTHORIZATION],
+            format!("Basic {}", STANDARD.encode(format!("fixture-client:{KEY}")))
+        );
+        let form: HashMap<_, _> = url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect();
+        assert_eq!(form.len(), 3);
+        assert_eq!(
+            form["grant_type"],
+            "urn:ietf:params:oauth:grant-type:token-exchange"
+        );
+        assert_eq!(
+            form["subject_token_type"],
+            "urn:nyxid:params:oauth:token-type:binding-id"
+        );
+        assert_eq!(form["subject_token"], BINDING);
+        let mut parts = headers["dpop"].to_str().unwrap().split('.');
+        let mut decode = || {
+            serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(parts.next().unwrap()).unwrap())
+                .unwrap()
+        };
+        let header = decode();
+        let claims = decode();
+        assert_eq!(claims["htm"], "POST");
+        assert_eq!(claims["htu"], format!("{ISSUER}/oauth/token"));
+        (header["jwk"].clone(), claims["jti"].clone())
+    }
+}
+
+#[tokio::test]
+async fn one_lease_renews_a_limited_binding_for_competing_callers() {
+    let f = Fixture::new(vec![(200, SUCCESS)]).await;
+    let initial = f.seed().await;
+    assert!(due(&initial));
+    let start = SystemTime::now();
+    let mut left = initial.clone();
+    let mut right = initial.clone();
+    let (a, b) = tokio::join!(
+        refresh_if_needed(&f.auth, &mut left),
+        refresh_if_needed(&f.auth, &mut right)
+    );
+    a.unwrap();
+    b.unwrap();
+    let stored = f.store.subject(&initial.subject).await.unwrap().unwrap();
+    for state in [&left, &right, &stored] {
+        assert_eq!(state.incarnation, initial.incarnation);
+        assert_eq!(state.access_handle, initial.access_handle);
+        assert_eq!(state.token_generation, initial.token_generation + 1);
+        assert_eq!(state.authorization, initial.authorization);
+        assert!(state.refresh_lease.is_none());
+        let tokens = state.tokens.as_ref().unwrap();
+        assert_eq!(tokens.access_token.expose(), "fixture-renewed");
+        assert!(tokens.refresh_token.is_none());
+        assert!(tokens.expires_at >= start + Duration::from_secs(299));
+        assert!(tokens.expires_at <= SystemTime::now() + Duration::from_secs(300));
+        assert!(!due(state));
+    }
+    assert_eq!(f.calls.lock().unwrap().len(), 1);
+    f.check_request(0);
+}
+
+#[tokio::test]
+async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof() {
+    let large = format!(
+        r#"{{"error":"invalid_grant","extra":"{}"}}"#,
+        "a".repeat(MAX_BYTES)
+    );
+    let failed = vec![
+        (503, ENDED),
+        (502, ENDED),
+        (500, ENDED),
+        (429, ENDED),
+        (401, ENDED),
+        (403, ENDED),
+        (409, ENDED),
+        (307, ENDED),
+        (200, ENDED),
+        (201, SUCCESS),
+        (400, r#"{"error":"proof_used"}"#),
+        (400, r#"{"error":"account_inactive"}"#),
+        (400, r#"{"error":"consent_required"}"#),
+        (400, r#"{"error":"invalid_grant "}"#),
+        (400, r#"{"error":"INVALID_GRANT"}"#),
+        (400, r#"{"error":"unknown"}"#),
+        (400, r#"{"error":"invalid_grant","error":"unknown"}"#),
+        (
+            400,
+            r#"{"error":"invalid_grant","access_token":"unexpected"}"#,
+        ),
+        (400, r#"[null,null,null,null,"invalid_grant"]"#),
+        (400, r#"{"error":"invalid_grant""#),
+        (400, large.as_str()),
+        (200, "{"),
+        (
+            200,
+            r#"{"access_token":"","token_type":"Bearer","expires_in":300}"#,
+        ),
+        (
+            200,
+            r#"{"access_token":"fixture","token_type":"DPoP","expires_in":300}"#,
+        ),
+        (
+            200,
+            r#"{"access_token":"fixture","token_type":"Bearer","expires_in":0}"#,
+        ),
+        (
+            200,
+            r#"{"access_token":"fixture","token_type":"Bearer","expires_in":301}"#,
+        ),
+        (200, r#"{"access_token":"fixture","token_type":"Bearer"}"#),
+        (
+            200,
+            r#"{"access_token":"fixture","token_type":"Bearer","expires_in":300,"refresh_token":"extra"}"#,
+        ),
+    ];
+    let mut replies = failed.clone();
+    replies.push((200, SUCCESS));
+    let f = Fixture::new(replies).await;
+    let initial = f.seed().await;
+    let mut state = initial.clone();
+    let mut identifiers = std::collections::HashSet::new();
+    for (index, (status, _)) in failed.iter().enumerate() {
+        let (answer, hint) =
+            crate::provider::identity_throttle::capture(refresh_if_needed(&f.auth, &mut state))
+                .await;
+        let err = answer.unwrap_err();
+        assert!(matches!(err, StoreError::Unavailable(_)), "case {index}");
+        for secret in [
+            BINDING,
+            KEY,
+            initial.access_handle.as_ref().unwrap().signing_key.expose(),
+        ] {
+            assert!(!format!("{err:?} {err}").contains(secret));
+        }
+        assert_eq!(hint, (*status == 429).then_some(2));
+        let stored = f.store.subject(&initial.subject).await.unwrap().unwrap();
+        for row in [&state, &stored] {
+            assert_eq!(row.tokens, initial.tokens);
+            assert_eq!(row.access_handle, initial.access_handle);
+            assert_eq!(row.authorization, initial.authorization);
+            assert_eq!(row.token_generation, initial.token_generation);
+            assert!(row.refresh_lease.is_none());
+        }
+        assert_eq!(f.calls.lock().unwrap().len(), index + 1);
+        let (key, id) = f.check_request(index);
+        assert_eq!(key, f.check_request(0).0);
+        assert!(identifiers.insert(id.as_str().unwrap().to_owned()));
+    }
+    refresh_if_needed(&f.auth, &mut state).await.unwrap();
+    assert_eq!(state.access_handle, initial.access_handle);
+    assert_eq!(state.token_generation, initial.token_generation + 1);
+    let (key, id) = f.check_request(failed.len());
+    assert_eq!(key, f.check_request(0).0);
+    assert!(identifiers.insert(id.as_str().unwrap().to_owned()));
+}
+
+#[tokio::test]
+async fn disabled_binding_ends_only_this_renewal_on_exact_invalid_grant() {
+    let f = Fixture::new(vec![(400, ENDED)]).await;
+    let mut state = f.seed().await;
+    let original = state.clone();
+    refresh_if_needed(&f.auth, &mut state).await.unwrap();
+    let stored = f.store.subject(&state.subject).await.unwrap().unwrap();
+    for row in [&state, &stored] {
+        assert_eq!(row.incarnation, original.incarnation);
+        assert_eq!(row.token_generation, original.token_generation + 1);
+        assert!(row.refresh_lease.is_none());
+        assert_eq!(row.renewal(), Renewal::Absent);
+        assert!(row.tokens.is_none() && row.access_handle.is_none());
+        assert_eq!(row.authorization, Authorization::none());
+    }
+    refresh_if_needed(&f.auth, &mut state).await.unwrap();
+    assert_eq!(f.calls.lock().unwrap().len(), 1);
+    f.check_request(0);
+}
+
+#[tokio::test]
+async fn a_working_sign_in_wins_and_uses_the_existing_refresh_form() {
+    let f = Fixture::new(vec![(200, SUCCESS)]).await;
+    let mut state = f.seed().await;
+    state.tokens.as_mut().unwrap().refresh_token = Some(SecretValue::new("fixture-refresh".into()));
+    f.store.put_subject(state.clone()).await.unwrap();
+    assert_eq!(state.renewal(), Renewal::SignIn);
+    // Ordinary refresh uses the discovered endpoint directly.
+    let internal = f.auth.transport_url(&format!("{ISSUER}/oauth/token"));
+    f.auth
+        .metadata
+        .write()
+        .await
+        .as_mut()
+        .unwrap()
+        .token_endpoint = internal;
+    refresh_if_needed(&f.auth, &mut state).await.unwrap();
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let (headers, form) = &calls[0];
+    assert!(!headers.contains_key("dpop"));
+    assert!(!headers.contains_key(header::AUTHORIZATION));
+    let form: HashMap<_, _> = url::form_urlencoded::parse(form.as_bytes())
+        .into_owned()
+        .collect();
+    assert_eq!(form["grant_type"], "refresh_token");
+    assert_eq!(form["refresh_token"], "fixture-refresh");
+    assert_eq!(form["client_id"], "fixture-client");
+    assert_eq!(form["client_secret"], KEY);
+    assert_eq!(state.renewal(), Renewal::SignIn);
+}
+
+#[tokio::test]
+async fn late_handle_answer_cannot_erase_or_replace_a_new_sign_in() {
+    use crate::auth::refresh::lease::{acquire, Acquisition};
+
+    for reply in [(400, ENDED), (200, SUCCESS)] {
+        let f = Fixture::new(vec![reply]).await;
+        let initial = f.seed().await;
+        let Acquisition::Owned(claim, held) = acquire(&f.auth, &initial).await.unwrap() else {
+            panic!("expected the initial renewal lease");
+        };
+        let answer = run(&f.auth, &held)
+            .await
+            .unwrap_or_else(|_| panic!("expected a complete reply"));
+        let signed_in = DurableSubjectTokens {
+            access_token: SecretValue::new("fixture-sign-in".into()),
+            refresh_token: Some(SecretValue::new("fixture-fresh-refresh".into())),
+            expires_at: SystemTime::now() + Duration::from_secs(3600),
+        };
+        f.auth
+            .store_sign_in(
+                initial.subject.clone(),
+                signed_in.clone(),
+                initial.authorization,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(claim.finish(&f.auth, answer).await.unwrap().is_none());
+        let stored = f.store.subject(&initial.subject).await.unwrap().unwrap();
+        assert_ne!(stored.incarnation, initial.incarnation);
+        assert_eq!(stored.tokens.as_ref(), Some(&signed_in));
+        assert!(stored.access_handle.is_none());
+        assert_eq!(stored.renewal(), Renewal::SignIn);
+    }
+}
+
+#[tokio::test]
+async fn invalid_signing_key_keeps_the_binding_and_makes_no_provider_post() {
+    let f = Fixture::new(vec![]).await;
+    let mut state = f.seed().await;
+    state.access_handle.as_mut().unwrap().signing_key =
+        SecretValue::new("invalid proof material".into());
+    f.store.put_subject(state.clone()).await.unwrap();
+    let initial = state.clone();
+    let err = refresh_if_needed(&f.auth, &mut state).await.unwrap_err();
+    assert!(!format!("{err:?}").contains("invalid proof material"));
+    assert_eq!(state.access_handle, initial.access_handle);
+    assert_eq!(state.tokens, initial.tokens);
+    assert_eq!(state.token_generation, initial.token_generation);
+    assert!(state.refresh_lease.is_none());
+    assert!(f.calls.lock().unwrap().is_empty());
+}

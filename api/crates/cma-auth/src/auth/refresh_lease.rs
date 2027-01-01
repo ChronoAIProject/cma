@@ -50,7 +50,8 @@ pub(super) async fn acquire(
             if changed(observed, &current) || !super::due(&current) {
                 return Ok(Acquisition::Current(current));
             }
-            if current.tokens != observed.tokens {
+            if current.tokens != observed.tokens || current.access_handle != observed.access_handle
+            {
                 return Err(StoreError::Malformed(
                     "subject tokens changed without a generation".into(),
                 ));
@@ -130,6 +131,7 @@ impl Claim {
             next.refresh_lease = None;
             next.tokens = tokens.clone();
             if next.tokens.is_none() {
+                next.access_handle = None;
                 next.authorization = Authorization::none();
             }
             if auth

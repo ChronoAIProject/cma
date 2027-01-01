@@ -2,12 +2,14 @@ use crate::auth::{
     persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState},
     AuthMode, AuthState,
 };
+use crate::person_access::{handle_answer, HandleAnswer, Renewal};
 use crate::provider::{
     identity_http::MAX_BYTES,
     identity_throttle::RetryAfter,
     provider_http::{self, EvidenceReadError},
     verification_error::{IncompleteReason, ProviderVerificationError as ProviderError},
 };
+use crate::AccessHandle;
 use layer2_core::StoreError;
 use serde::Deserialize;
 use std::time::SystemTime;
@@ -49,18 +51,43 @@ struct TokenError {
     error: String,
 }
 
+#[derive(Clone, Copy)]
+enum Grant<'a> {
+    SignIn(&'a SecretValue),
+    Handle(&'a AccessHandle),
+}
+
+// formal: core — Select the credential from the generation held by the refresh lease. | person_access::renewal
 pub(super) async fn run(
     auth: &AuthState,
     state: &SubjectAuthState,
 ) -> Result<Option<DurableSubjectTokens>, ExchangeError> {
-    let Some(refresh_token) = state
-        .tokens
-        .as_ref()
-        .and_then(|tokens| tokens.refresh_token.as_ref())
-        .filter(|token| !token.expose().trim().is_empty())
-    else {
-        return Ok(None);
+    let grant = match state.renewal() {
+        Renewal::Absent => return Ok(None),
+        Renewal::SignIn => Grant::SignIn(
+            state
+                .tokens
+                .as_ref()
+                .and_then(|tokens| tokens.refresh_token.as_ref())
+                .ok_or_else(invalid)?,
+        ),
+        Renewal::Handle => Grant::Handle(state.access_handle.as_ref().ok_or_else(invalid)?),
     };
+    let result = exchange(auth, grant).await?;
+    if result.is_none() {
+        if let Some(tokens) = &state.tokens {
+            auth.identity_store
+                .invalidate_token(tokens.access_token.expose());
+        }
+    }
+    Ok(result)
+}
+
+// formal: core — Send the selected grant under the provider deadline and route binding replies to the handle rule. | person_access::handle_answer
+async fn exchange(
+    auth: &AuthState,
+    grant: Grant<'_>,
+) -> Result<Option<DurableSubjectTokens>, ExchangeError> {
     let AuthMode::Provider {
         client_id,
         client_secret,
@@ -74,21 +101,41 @@ pub(super) async fn run(
         .await
         .map_err(|_| ExchangeError::Provider(ProviderError::Transient("timeout")))?
         .map_err(ExchangeError::Provider)?;
-    let response = timeout_at(
-        deadline,
-        auth.http
-            .post(&metadata.token_endpoint)
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token.expose()),
-                ("client_id", client_id.as_str()),
-                ("client_secret", client_secret.as_str()),
-            ])
-            .send(),
-    )
-    .await
-    .map_err(|_| ExchangeError::Provider(ProviderError::Transient("timeout")))?
-    .map_err(|error| ExchangeError::Provider(ProviderError::transport(error)))?;
+    let request = match grant {
+        Grant::SignIn(refresh_token) => auth.http.post(&metadata.token_endpoint).form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.expose()),
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+        ]),
+        Grant::Handle(handle) => {
+            let endpoint = reqwest::Url::parse(&metadata.token_endpoint).map_err(|_| invalid())?;
+            let proof = crate::auth::person_access::proof::sign(
+                &handle.signing_key,
+                &reqwest::Method::POST,
+                &endpoint,
+            )?;
+            auth.http
+                .post(auth.transport_url(endpoint.as_str()))
+                .basic_auth(client_id, Some(client_secret))
+                .header("DPoP", proof)
+                .form(&[
+                    (
+                        "grant_type",
+                        "urn:ietf:params:oauth:grant-type:token-exchange",
+                    ),
+                    (
+                        "subject_token_type",
+                        "urn:nyxid:params:oauth:token-type:binding-id",
+                    ),
+                    ("subject_token", handle.binding_id.expose()),
+                ])
+        }
+    };
+    let response = timeout_at(deadline, request.send())
+        .await
+        .map_err(|_| ExchangeError::Provider(ProviderError::Transient("timeout")))?
+        .map_err(|error| ExchangeError::Provider(ProviderError::transport(error)))?;
     let status = response.status();
     match status.as_u16() {
         429 => {
@@ -97,15 +144,19 @@ pub(super) async fn run(
             )))
         }
         502 | 503 => return Err(ExchangeError::Provider(ProviderError::status(status))),
+        _ => {}
+    }
+    let refresh_token = match grant {
+        Grant::Handle(_) => return binding_response(response, deadline).await,
+        Grant::SignIn(token) => token,
+    };
+    match status.as_u16() {
         400 => {
-            let body = timeout_at(deadline, token_error(response))
+            let bytes = timeout_at(deadline, bounded_body(response))
                 .await
                 .map_err(|_| incomplete(IncompleteReason::BodyTimeout))??;
+            let body: TokenError = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
             if body.error == "invalid_grant" {
-                if let Some(tokens) = &state.tokens {
-                    auth.identity_store
-                        .invalidate_token(tokens.access_token.expose());
-                }
                 return Ok(None);
             }
             return Err(
@@ -147,14 +198,77 @@ pub(super) async fn run(
     let retained_refresh = body
         .refresh_token
         .map(SecretValue::new)
-        .or_else(|| state.tokens.as_ref()?.refresh_token.clone());
+        .unwrap_or_else(|| refresh_token.clone());
     let expires_at = super::refreshed_expiry(SystemTime::now(), body.expires_in)?;
     Ok(Some(DurableSubjectTokens {
         access_token: SecretValue::new(body.access_token),
-        refresh_token: retained_refresh,
+        refresh_token: Some(retained_refresh),
         expires_at,
     }))
 }
+
+#[derive(Deserialize)]
+struct BindingResponse {
+    access_token: Option<String>,
+    token_type: Option<String>,
+    expires_in: Option<u64>,
+    refresh_token: Option<serde::de::IgnoredAny>,
+    error: Option<String>,
+}
+
+// formal: core — Supply only complete OAuth evidence to the handle rule. Keep uncertain replies retryable. | person_access::handle_answer
+async fn binding_response(
+    response: reqwest::Response,
+    deadline: Instant,
+) -> Result<Option<DurableSubjectTokens>, ExchangeError> {
+    let status = response.status().as_u16();
+    let unclear = || ExchangeError::Invalid(crate::auth::identity_retry::unavailable());
+    if !matches!(status, 200 | 400) {
+        return Err(unclear());
+    }
+    let body = {
+        let bytes = timeout_at(deadline, bounded_body(response))
+            .await
+            .map_err(|_| incomplete(IncompleteReason::BodyTimeout))?
+            .map_err(|error| match error {
+                ExchangeError::Provider(_) => error,
+                ExchangeError::Invalid(_) => unclear(),
+            })?;
+        // The OAuth reply must be an object. A JSON sequence can also
+        // deserialize as a Rust struct, but provides no named evidence.
+        if bytes.trim_ascii_start().first() != Some(&b'{') {
+            return Err(unclear());
+        }
+        serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
+    };
+    let access = body.access_token.map(SecretValue::new);
+    let token = body.error.is_none()
+        && body.refresh_token.is_none()
+        && body
+            .token_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))
+        && matches!(body.expires_in, Some(1..=300))
+        && access.as_ref().is_some_and(|value| {
+            !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
+        });
+    let code = body.error.as_deref().filter(|_| {
+        access.is_none()
+            && body.refresh_token.is_none()
+            && body.token_type.is_none()
+            && body.expires_in.is_none()
+    });
+    match handle_answer(status, code, token) {
+        HandleAnswer::Token => Ok(Some(DurableSubjectTokens {
+            access_token: access.ok_or_else(unclear)?,
+            expires_at: super::refreshed_expiry(SystemTime::now(), body.expires_in)?,
+            refresh_token: None,
+        })),
+        HandleAnswer::Ended => Ok(None),
+        HandleAnswer::Unclear => Err(unclear()),
+    }
+}
+
 fn incomplete(reason: IncompleteReason) -> ExchangeError {
     ExchangeError::Provider(ProviderError::Incomplete {
         reason,
@@ -183,7 +297,9 @@ fn multipart(headers: &reqwest::header::HeaderMap) -> bool {
                 .is_none_or(|value| value.trim().to_ascii_lowercase().starts_with("multipart/"))
         })
 }
-async fn token_error(mut response: reqwest::Response) -> Result<TokenError, ExchangeError> {
+async fn bounded_body(
+    mut response: reqwest::Response,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, ExchangeError> {
     if response.headers().contains_key(reqwest::header::LINK)
         || response
             .headers()
@@ -209,9 +325,13 @@ async fn token_error(mut response: reqwest::Response) -> Result<TokenError, Exch
         bytes.reserve_exact(chunk.len());
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    Ok(bytes)
 }
 
 #[cfg(test)]
 #[path = "refresh_exchange_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "handle_exchange_tests.rs"]
+mod handle_tests;
