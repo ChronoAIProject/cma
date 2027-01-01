@@ -7,7 +7,7 @@ use cma_usage::{
 };
 use layer2_core::sandbox::runtime_update_parked;
 
-// formal: blocked — Project the retained Sandbox and use Usage's proved inventory_status on both original owners. | parked_runtime_updates_classify_sort_persist_without_lifecycle_and_hydrate_live
+// formal: blocked — Project the decoded MongoDB Sandbox and the existing Duration-based operation clock into Usage's proved inventory_status with both original owners. | parked_runtime_updates_classify_sort_persist_without_lifecycle_and_hydrate_live
 pub(crate) fn inventory_report_status(item: &Inventory) -> ReportStatusClass {
     let live = item.sandbox.as_ref().map(|sandbox| LiveStatus {
         owner: sandbox.owner.as_str(),
