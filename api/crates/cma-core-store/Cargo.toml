@@ -7560,6 +7560,7 @@ check = "exports"
 text = "Read and fence the checkpoint roster on its lifecycle transaction, and capture the original log source for publication."
 items = [
     "checkpoint_publication::publish::CheckpointPublicationPort::capture_unscoped",
+    "checkpoint_publication::publish::checkpoint_prune_filter",
     "lifecycle_transaction::checkpoint_capture",
     "lifecycle_transaction::checkpoint_capture::CheckpointCapture",
     "lifecycle_transaction::checkpoint_capture::CheckpointCapture::logs",

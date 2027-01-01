@@ -345,10 +345,7 @@ impl<P: CheckpointPublicationPort> CheckpointPublication<'_, P> {
             .map_err(SandboxStoreError::Corrupt)?;
         self.rows
             .checkpoints
-            .delete_many(doc! {
-                "sandbox_id": sandbox.id.as_str(),
-                "record.epoch": { "$nin": epochs },
-            })
+            .delete_many(checkpoint_prune_filter(&sandbox.id, epochs))
             .session(session)
             .await
             .map(|_| ())
@@ -412,6 +409,43 @@ impl<P: CheckpointPublicationPort> CheckpointPublication<'_, P> {
                 "checkpoint publication commit remained unknown: {error}"
             )))
         }
+    }
+}
+
+/// Select checkpoint rows with the original owner and a retired checkpoint epoch.
+#[doc(hidden)]
+// formal: blocked — Select whole Sandbox and checkpoint coordinates before pruning a non-retained epoch. | MongoDB expression and BSON array semantics | The database fixture runs the actual filter on scalar, missing and array-valued fields. | checkpoint_publication::pruning_requires_the_owned_checkpoint_key_and_epoch
+pub fn checkpoint_prune_filter(sandbox_id: &SandboxId, retained_epochs: Vec<i64>) -> Document {
+    let prefix = format!("{sandbox_id}:");
+    doc! {
+        "sandbox_id": sandbox_id.as_str(),
+        "$expr": { "$and": [
+            { "$eq": ["$sandbox_id", { "$literal": sandbox_id.as_str() }] },
+            { "$eq": ["$document_schema_version", { "$literal": DOCUMENT_SCHEMA_VERSION }] },
+            { "$eq": [{ "$type": "$record" }, "object"] },
+            { "$in": [{ "$type": "$record.epoch" }, ["int", "long"]] },
+            { "$gt": ["$record.epoch", 0_i64] },
+            { "$not": [{ "$in": ["$record.epoch", { "$literal": retained_epochs }] }] },
+            { "$in": [{ "$type": "$sandbox_revision" }, ["int", "long"]] },
+            { "$gte": ["$sandbox_revision", 0_i64] },
+            { "$eq": ["$_id", { "$let": {
+                "vars": { "revision": {
+                    "$cond": [
+                        { "$in": [{ "$type": "$sandbox_revision" }, ["int", "long"]] },
+                        { "$toString": "$sandbox_revision" },
+                        "",
+                    ]
+                } },
+                "in": { "$concat": [
+                    { "$literal": prefix },
+                    { "$substrBytes": [
+                        { "$concat": ["00000000000000000000", "$$revision"] },
+                        { "$strLenBytes": "$$revision" },
+                        20,
+                    ] },
+                ] },
+            } }] },
+        ] },
     }
 }
 

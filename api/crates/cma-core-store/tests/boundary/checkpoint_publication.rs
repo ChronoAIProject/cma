@@ -3,7 +3,7 @@ use cma_core_store::{
     checkpoint_objects::retention::RetentionError,
     checkpoint_publication::{
         checkpoint_document, checkpoint_id, checkpoint_indexes, publication_matches,
-        publish::{evicted_archives, failed_before_commit, PublishError},
+        publish::{checkpoint_prune_filter, evicted_archives, failed_before_commit, PublishError},
         read_checkpoint,
         rules::{
             checkpoint_archives_evicted, checkpoint_attempt_next, checkpoint_publication_confirmed,
@@ -27,7 +27,7 @@ use layer2_core::{
 };
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     error::Error,
 };
 
@@ -97,7 +97,12 @@ fn only_both_own_rows_confirm_a_publication() {
         checkpoint: checkpoint(1),
     };
     let stored = |epoch| {
-        let row = checkpoint_document(&receipt.sandbox.id, 1, &checkpoint(epoch)).unwrap();
+        let row = checkpoint_document(
+            &receipt.sandbox.id,
+            receipt.sandbox.revision,
+            &checkpoint(epoch),
+        )
+        .unwrap();
         read_checkpoint(row).unwrap()
     };
     let own = receipt.sandbox.clone();
@@ -112,6 +117,131 @@ fn only_both_own_rows_confirm_a_publication() {
     ));
     assert!(!publication_matches(&receipt, Some(&own), Some(&stored(2))));
     assert!(!publication_matches(&receipt, Some(&own), None));
+
+    let row = checkpoint_document(&own.id, own.revision, &receipt.checkpoint).unwrap();
+    for (field, disagreement) in [
+        ("_id", Bson::from(checkpoint_id(&own.id, own.revision + 1))),
+        ("sandbox_id", Bson::from("sbx_other")),
+        ("sandbox_revision", Bson::from(2_i64)),
+        ("sealed_at", Bson::from("2026-09-05T00:00:01Z")),
+    ] {
+        let mut changed = row.clone();
+        changed.insert(field, disagreement);
+        let stored = read_checkpoint(changed).unwrap();
+        assert!(
+            !publication_matches(&receipt, Some(&own), Some(&stored)),
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable MongoDB"]
+async fn pruning_requires_the_owned_checkpoint_key_and_epoch() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB URI");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "cma_checkpoint_prune_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let rows = db.collection::<Document>("checkpoints");
+    let id = SandboxId("sbx_one".into());
+    let filter = checkpoint_prune_filter(&id, vec![2, 3]);
+    let exact = checkpoint_document(&id, 1, &checkpoint(1)).unwrap();
+    let changed = |key: &str, value: Bson| {
+        let mut row = exact.clone();
+        row.insert(key, value);
+        row
+    };
+    let mut missing_epoch = exact.clone();
+    missing_epoch
+        .get_document_mut("record")
+        .unwrap()
+        .remove("epoch");
+    let mut epoch_array = exact.clone();
+    epoch_array
+        .get_document_mut("record")
+        .unwrap()
+        .insert("epoch", vec![1_i64]);
+    let mut zero_epoch = exact.clone();
+    zero_epoch
+        .get_document_mut("record")
+        .unwrap()
+        .insert("epoch", 0_i64);
+    let mut float_epoch = exact.clone();
+    float_epoch
+        .get_document_mut("record")
+        .unwrap()
+        .insert("epoch", 1.0);
+    let cases = [
+        ("retired", exact.clone(), 1),
+        (
+            "last revision",
+            checkpoint_document(&id, i64::MAX as u64, &checkpoint(1)).unwrap(),
+            1,
+        ),
+        (
+            "previous",
+            checkpoint_document(&id, 2, &checkpoint(2)).unwrap(),
+            0,
+        ),
+        (
+            "latest",
+            checkpoint_document(&id, 3, &checkpoint(3)).unwrap(),
+            0,
+        ),
+        (
+            "owner array",
+            changed("sandbox_id", vec!["sbx_one", "sbx_other"].into()),
+            0,
+        ),
+        (
+            "foreign key",
+            changed("_id", "sbx_other:00000000000000000001".into()),
+            0,
+        ),
+        ("noncanonical key", changed("_id", "sbx_one:1".into()), 0),
+        (
+            "wrong revision",
+            changed("sandbox_revision", 2_i64.into()),
+            0,
+        ),
+        (
+            "record array",
+            changed(
+                "record",
+                vec![exact.get_document("record").unwrap().clone()].into(),
+            ),
+            0,
+        ),
+        ("missing epoch", missing_epoch, 0),
+        ("epoch array", epoch_array, 0),
+        ("zero epoch", zero_epoch, 0),
+        ("float epoch", float_epoch, 0),
+        (
+            "revision array",
+            changed("sandbox_revision", vec![1_i64].into()),
+            0,
+        ),
+        (
+            "schema array",
+            changed("document_schema_version", vec![1_i64].into()),
+            0,
+        ),
+    ];
+    for (case, row, expected) in cases {
+        rows.insert_one(row).await.unwrap();
+        assert_eq!(
+            rows.delete_many(filter.clone())
+                .await
+                .unwrap()
+                .deleted_count,
+            expected,
+            "{case}"
+        );
+        rows.delete_many(doc! {}).await.unwrap();
+    }
+    db.drop().await.unwrap();
 }
 
 fn archive(epoch: u64, object_reference: &str, digest_digit: &str) -> SandboxCheckpointRef {

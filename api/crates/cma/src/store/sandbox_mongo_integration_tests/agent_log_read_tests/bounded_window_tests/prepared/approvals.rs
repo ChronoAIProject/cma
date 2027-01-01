@@ -138,9 +138,10 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
         .await
         .unwrap();
     f.reset_commands();
-    let standalone = crate::store::agent_conversation_store::reads::pending_approvals_snapshot(
-        &f.store,
+    let standalone = cma_core_store::conversation_pending_approvals::pending_approvals(
+        f.store.logs(),
         &f.id,
+        f.store.bounded_approval_reads,
         &mut snapshot,
         true,
     )

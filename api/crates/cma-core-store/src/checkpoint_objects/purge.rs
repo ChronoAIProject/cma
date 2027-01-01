@@ -134,11 +134,15 @@ impl CheckpointArchiveRows<'_> {
         else {
             return Ok(false);
         };
-        let [uploading, deleting] = claim.from;
         let changed = self
             .manifests
             .update_one(
-                doc! { "_id": claim.id, "state": { "$in": [uploading, deleting] } },
+                cleanup_manifest_filter(
+                    claim.id,
+                    &manifest.sandbox_id,
+                    &manifest.object_key,
+                    &claim.from,
+                ),
                 doc! { "$set": { "state": claim.to } },
             )
             .await
@@ -158,7 +162,11 @@ impl CheckpointArchiveRows<'_> {
         if checkpoint_fence_settles(retained, permanently_deleted) {
             self.tombstones
                 .update_one(
-                    doc! { "_id": &manifest.id, "object_key": &manifest.object_key, "next_attempt_at": { "$exists": true } },
+                    doc! {
+                        "_id": &manifest.id,
+                        "$expr": { "$eq": ["$object_key", { "$literal": &manifest.object_key }] },
+                        "next_attempt_at": { "$exists": true },
+                    },
                     doc! { "$set": { "deletion_fenced_at": now }, "$unset": { "next_attempt_at": "" } },
                 )
                 .await
@@ -172,7 +180,12 @@ impl CheckpointArchiveRows<'_> {
     pub async fn remove_manifest(&self, manifest: &ManifestDoc) -> AdapterResult<bool> {
         let removed = self
             .manifests
-            .delete_one(doc! { "_id": &manifest.id, "state": "deleting", "object_key": &manifest.object_key })
+            .delete_one(cleanup_manifest_filter(
+                &manifest.id,
+                &manifest.sandbox_id,
+                &manifest.object_key,
+                &["deleting"],
+            ))
             .await
             .map_err(|_| unavailable("checkpoint archive cleanup confirmation failed"))?;
         Ok(checkpoint_tombstone_manifest_removed(removed.deleted_count))
@@ -184,26 +197,32 @@ impl CheckpointArchiveRows<'_> {
         let change = checkpoint_sandbox_retirement();
         self.gates
             .update_one(
-                doc! { "_id": sandbox_id, "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+                doc! {
+                    "_id": sandbox_id,
+                    "document_schema_version": {
+                        "$eq": DOCUMENT_SCHEMA_VERSION,
+                        "$not": { "$type": "array" },
+                    },
+                },
                 doc! { "$set": { "retired": true }, "$inc": { "serial": 1_i64 } },
             )
             .upsert(true)
             .await
             .map_err(|_| unavailable("checkpoint sandbox retirement gate failed"))?;
         self.manifests
-            .delete_many(doc! { "sandbox_id": sandbox_id, "state": change.receipt })
+            .delete_many(retirement_filter(sandbox_id, change.receipt))
             .await
             .map_err(|_| unavailable("checkpoint archive receipt retirement failed"))?;
         self.manifests
             .update_many(
-                doc! { "sandbox_id": sandbox_id, "state": change.published },
+                retirement_filter(sandbox_id, change.published),
                 doc! { "$set": { "state": change.to, "cleanup_after": now } },
             )
             .await
             .map_err(|_| unavailable("checkpoint sandbox archive retirement failed"))?;
         self.manifests
             .update_many(
-                doc! { "sandbox_id": sandbox_id, "state": change.uploading },
+                retirement_filter(sandbox_id, change.uploading),
                 doc! { "$set": { "state": change.to } },
             )
             .await
@@ -249,6 +268,34 @@ impl CheckpointArchiveRows<'_> {
         required(&self.database, id, row, None)
             .await
             .map_err(|_| unavailable("Channel checkpoint retention authority is unavailable"))
+    }
+}
+
+// formal: no decision — Render the original Sandbox and supplied state as whole values alongside the indexed Sandbox selector.
+fn retirement_filter(sandbox_id: &str, state: &str) -> Document {
+    doc! {
+        "sandbox_id": sandbox_id,
+        "$expr": { "$and": [
+            { "$eq": ["$sandbox_id", { "$literal": sandbox_id }] },
+            { "$eq": ["$state", { "$literal": state }] },
+        ] },
+    }
+}
+
+// formal: no decision — Render the decoded archive identity and the supplied cleanup states as whole BSON values.
+pub(super) fn cleanup_manifest_filter(
+    id: &str,
+    sandbox_id: &str,
+    object_key: &str,
+    states: &[&str],
+) -> Document {
+    doc! {
+        "_id": id,
+        "$expr": { "$and": [
+            { "$eq": ["$sandbox_id", { "$literal": sandbox_id }] },
+            { "$eq": ["$object_key", { "$literal": object_key }] },
+            { "$in": ["$state", { "$literal": states.to_vec() }] },
+        ] },
     }
 }
 

@@ -182,7 +182,24 @@ pub fn publication_matches(
 ) -> bool {
     checkpoint_publication_confirmed(
         sandbox_content_matches(sandbox, &receipt.sandbox),
-        checkpoint.map(|stored| stored.record == receipt.checkpoint),
+        checkpoint.map(|stored| {
+            let id = checkpoint_id(&receipt.sandbox.id, receipt.sandbox.revision);
+            (
+                stored.id.as_str(),
+                stored.document_schema_version,
+                stored.sandbox_id.as_str(),
+                u64::try_from(stored.sandbox_revision).ok(),
+                stored.sealed_at.as_str(),
+                &stored.record,
+            ) == (
+                id.as_str(),
+                DOCUMENT_SCHEMA_VERSION,
+                receipt.sandbox.id.as_str(),
+                Some(receipt.sandbox.revision),
+                receipt.checkpoint.sealed_at.as_str(),
+                &receipt.checkpoint,
+            )
+        }),
     )
 }
 

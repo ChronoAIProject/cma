@@ -39,7 +39,7 @@ pub async fn waiting_approvals<A: Sync, P: ReadPort>(
     pending_approvals(logs, agent_id, bounded_reads, &mut session, true).await
 }
 
-/// Read the approvals that still wait for an answer. Every read stays in the snapshot of the caller.
+/// Read pending approvals in the caller's session. Set `standalone_snapshot` for a snapshot session outside a transaction.
 // formal: blocked — Read the proven end of a long log when it shows a reset, and otherwise the whole log. | MongoDB driver and Layer 2 approvals | Decided by rules::suffix and rules::projection in pending_with. A read never audits, quarantines or repairs a log. | conversation_pending_approvals::waiting_approvals_are_read_from_the_whole_log
 pub async fn pending_approvals<A: Sync, P: ReadPort>(
     logs: AgentLogs<'_, A, P>,

@@ -10,7 +10,10 @@ use layer2_core::{
     ids::WorkspaceId,
     sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind},
 };
-use mongodb::bson::{doc, Document};
+use mongodb::{
+    bson::{doc, Document},
+    options::ReadConcern,
+};
 
 use super::{
     agent_log_legacy_proof::{agent_at, steps, LentStore},
@@ -152,6 +155,43 @@ async fn waiting_approvals_are_read_from_the_whole_log() {
     assert!(matches!(foreign, Err(SandboxStoreError::Corrupt(_))));
     let (unread, _) = read(vec![row.clone()], refused(), false).await;
     assert!(matches!(unread, Err(SandboxStoreError::Unavailable(_))));
+
+    // Notice approvals borrow the inbox transaction, including its read concern.
+    let mut inbox = store.session().await;
+    inbox
+        .start_transaction()
+        .read_concern(ReadConcern::majority())
+        .await
+        .unwrap();
+    {
+        let mut server = server.lock().unwrap();
+        server.finds.clear();
+        server.find("agents", page(vec![row.clone()]));
+        server.find("agent_log", page(both.clone()));
+    }
+    let pending = pending_approvals(store.logs(), &agent.id, false, &mut inbox, false).await;
+    assert_eq!(pending.unwrap(), [one.clone(), two.clone()]);
+    let asked = take(&server);
+    let [agent_read, log_read] = asked.as_slice() else {
+        panic!("expected the Agent and approval queries, got {asked:?}");
+    };
+    assert_eq!(agent_read.get_str("find").unwrap(), "agents");
+    assert_eq!(log_read.get_str("find").unwrap(), "agent_log");
+    assert_eq!(agent_read.get_bool("startTransaction"), Ok(true));
+    assert_eq!(
+        agent_read
+            .get_document("readConcern")
+            .unwrap()
+            .get_str("level"),
+        Ok("majority")
+    );
+    assert!(!log_read.contains_key("readConcern"));
+    assert_eq!(agent_read.get("lsid"), log_read.get("lsid"));
+    assert_eq!(agent_read.get("txnNumber"), log_read.get("txnNumber"));
+    assert_eq!(agent_read.get_bool("autocommit"), Ok(false));
+    assert_eq!(log_read.get_bool("autocommit"), Ok(false));
+    inbox.abort_transaction().await.unwrap();
+    take(&server);
 
     // Without a session of the caller, both reads share one new snapshot.
     {

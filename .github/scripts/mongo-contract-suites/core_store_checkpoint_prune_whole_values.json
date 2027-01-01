@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "checkpoint_publication::pruning_requires_the_owned_checkpoint_key_and_epoch"
+}
