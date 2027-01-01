@@ -13,8 +13,9 @@ use cma_core_store::sandbox_transactions::retirement_seal::{
     read_retirement_parent, read_retirement_seal, read_retirement_snapshot,
 };
 use cma_core_store::sandbox_transactions::takeover_guards;
+use cma_sandbox_ops::outbox_debt_claim::DebtCandidate;
 use cma_sandbox_ops::outbox_shared_values::{
-    outbox_settlement_closed, retirement_home_release_key,
+    outbox_settlement_closed, retirement_home_release_key, DebtResource, ExpectedDebtGroups, Origin,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -24,7 +25,6 @@ use mongodb::bson::Document;
 use mongodb::ClientSession;
 use serde::Serialize;
 
-use super::takeover_guard_calls::stored_guard;
 use super::{append_in_transaction, ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
@@ -33,7 +33,7 @@ use crate::sandbox::native_retire::{
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
 };
-use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
+use crate::store::outbox_debts::DebtWriter;
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
 
 impl OperatorRetirementRecords for MongoSandboxStore {
@@ -60,7 +60,7 @@ impl OperatorRetirementRecords for MongoSandboxStore {
         current: &'a Sandbox,
         create: &'a ActiveOpLease,
     ) -> futures_util::future::BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
-        let guard = stored_guard(takeover_guards::create_guard(create, current));
+        let guard = takeover_guards::create_guard(create, current);
         Box::pin(async move {
             let result = self.outbox_debts().read_guard(session, &guard).await;
             create_guard_answer(guard.debt_key, result)
@@ -163,7 +163,7 @@ impl Seal {
     pub(in crate::store) fn authorizes_credential_debt(
         &self,
         row: &Document,
-        debt: &super::super::outbox_debts::DebtCandidate,
+        debt: &DebtCandidate,
     ) -> bool {
         let candidate = RetirementDebtIdentity {
             key: &debt.debt_key,

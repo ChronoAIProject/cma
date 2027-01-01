@@ -1,6 +1,6 @@
-use super::{origin, ExpectedDebtGroups, RetirementReceipt, Seal};
-use crate::store::outbox_debts::{DebtRef, ExpectedDebtGroup};
-use layer2_core::{CompensationDebtKind, SandboxId, SubjectId};
+use super::{ExpectedDebtGroups, RetirementReceipt, Seal};
+use cma_sandbox_ops::outbox_shared_values::{DebtRef, ExpectedDebtGroup};
+use layer2_core::{CompensationDebtKind, DeterministicKeyTree, SandboxId, SubjectId};
 
 const FENCE: u64 = 7;
 
@@ -35,7 +35,8 @@ fn owns(home: ExpectedDebtGroup, credential: ExpectedDebtGroup) -> bool {
 #[test]
 fn only_the_sealed_home_release_is_owned() {
     let kind = CompensationDebtKind::HomeStorageRelease;
-    let key = origin(&receipt(), FENCE).debt_key(kind);
+    let key = DeterministicKeyTree::new("sbx_home_release", "fixture-retirement", FENCE)
+        .compensation_debt_key(kind);
     let debt = |key: &str, kind, origin_fence| DebtRef {
         key: key.into(),
         kind,
