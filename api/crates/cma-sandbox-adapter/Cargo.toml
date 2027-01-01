@@ -3466,3 +3466,20 @@ items = [
     "claim_readiness_policy::claim_readiness_inactive",
     "claim_readiness_policy::claim_readiness_ready",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the exact Claim member and its owned Pod before native Home adoption."
+items = [
+    "pool_claim_guard",
+    "pool_claim_guard::PoolClaimGuardError",
+    "pool_claim_guard::PoolClaimGuardError::Provider",
+    "pool_claim_guard::PoolClaimGuardError::Authority",
+    "pool_claim_guard::PoolClaimGuardError::Unassigned",
+    "pool_claim_guard::PoolClaimGuardError::PodUnavailable",
+    "pool_claim_guard::PoolClaimGuardError::MalformedPod",
+    "pool_claim_guard::observe_pool_claim",
+    "pool_claim_guard_policy",
+    "pool_claim_guard_policy::pool_claim_guard_enabled",
+    "pool_claim_guard_policy::pool_claim_guard_owned_pod",
+]

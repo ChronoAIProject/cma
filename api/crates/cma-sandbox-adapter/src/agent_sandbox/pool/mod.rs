@@ -41,3 +41,5 @@ pub mod management_seed;
 pub mod management_target;
 pub mod management_target_policy;
 pub mod management_plan_policy;
+pub mod claim_guard;
+pub mod pool_claim_guard_policy;

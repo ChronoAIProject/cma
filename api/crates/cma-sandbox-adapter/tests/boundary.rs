@@ -1070,3 +1070,6 @@ mod watch_timing;
 
 #[path = "boundary/claim_readiness.rs"]
 mod claim_readiness;
+
+#[path = "boundary/pool_claim_guard.rs"]
+mod pool_claim_guard;

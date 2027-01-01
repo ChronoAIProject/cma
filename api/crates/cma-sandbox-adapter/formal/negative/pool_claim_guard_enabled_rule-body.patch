@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pool_claim_guard_policy.rs
++++ b/src/agent_sandbox/pool/pool_claim_guard_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn pool_claim_guard_enabled(enabled: bool, native_vct: bool) -> bool {
+-    enabled && native_vct
++    enabled
+ }

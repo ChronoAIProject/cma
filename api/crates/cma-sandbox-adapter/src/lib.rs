@@ -232,3 +232,5 @@ pub use agent_sandbox::{suspend_handoff, suspend_handoff_policy, suspension_patc
 pub use agent_sandbox::{watch_ready, watch_ready_policy, watch_timing, watch_timing_policy};
 
 pub use agent_sandbox::{claim_guard as claim_readiness, claim_readiness_policy};
+
+pub use agent_sandbox::pool::{claim_guard as pool_claim_guard, pool_claim_guard_policy};

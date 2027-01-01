@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pool_claim_guard_policy_spec.rs
++++ b/src/agent_sandbox/pool/pool_claim_guard_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn pool_claim_guard_owned_pod_rule<T>(owned: bool, observed: T, result: Option<T>) -> bool {
+-    (owned ==> result == Some(observed)) && (!owned ==> result.is_none())
++    (!owned ==> result == Some(observed)) && (owned ==> result.is_none())
+ }

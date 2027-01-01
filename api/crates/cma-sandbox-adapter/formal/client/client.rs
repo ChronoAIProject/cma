@@ -635,3 +635,6 @@ mod watch_ready;
 mod watch_timing;
 
 mod claim_readiness;
+
+#[path = "pool_claim_guard_client.rs"]
+mod pool_claim_guard;
