@@ -11,3 +11,5 @@ mod revocation_status_client;
 
 #[path = "startup_credential_client.rs"]
 mod startup_credential_client;
+
+mod observed_share_client;

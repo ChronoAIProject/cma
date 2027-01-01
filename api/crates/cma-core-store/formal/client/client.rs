@@ -911,3 +911,8 @@ mod startup_failure_custody_client;
 mod command_custody_client;
 
 mod removed_checkout_client;
+
+
+mod sandbox_custody_validation_client;
+mod current_publication_binding_client;
+mod retained_log_validation_client;
