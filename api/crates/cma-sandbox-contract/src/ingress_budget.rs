@@ -271,12 +271,13 @@ impl IngressReservation {
 
     /// Never waits while holding another reservation. Any failed acquisition
     /// rolls back the partial component reservation before returning refusal.
+    // formal: core — Convert the original permit count before acquiring either reservation. | Tokio semaphore permits | Keep component acquisition before the optional aggregate and release the component if aggregate acquisition refuses. | ingress_budget::sizing_rules::permit_count
     pub fn try_acquire(
         component: &Arc<Semaphore>,
         aggregate: Option<&IngressBudget>,
         bytes: usize,
     ) -> Option<Self> {
-        let bytes = u32::try_from(bytes).ok()?;
+        let bytes = sizing_rules::permit_count(bytes)?;
         let component = component.clone().try_acquire_many_owned(bytes).ok()?;
         let aggregate = match aggregate {
             Some(pool) => Some(pool.try_reserve(bytes as usize)?),
