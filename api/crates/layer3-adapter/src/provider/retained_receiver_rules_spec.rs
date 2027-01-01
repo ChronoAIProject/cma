@@ -2,7 +2,7 @@ verus! {
 
 pub open spec fn owned_pod_cohort_rule(owned: &[&str], successor: Option<&str>, result: bool) -> bool {
     match successor {
-        None => result <==> owned@ == Seq::<&str>::empty(),
+        None => result <==> owned@.len() == 0,
         Some(uid) => result <==> owned@.len() == 1 && owned@[0]@ == uid@,
     }
 }
