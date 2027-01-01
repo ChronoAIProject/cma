@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
         acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
-        defer_idle_prompt, waits_for_agent_turn,
+        defer_idle_prompt, preference_parent, waits_for_agent_turn,
         failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
@@ -76,6 +76,16 @@ pub fn check_defer_idle_prompt() {
     let unknown = defer_idle_prompt(true, None, true, None);
     let local = defer_idle_prompt(true, None, true, Some(false));
     assert(deferred && !ended && !working && !owned && !unknown && !local); // checks defer_idle_prompt_result with check_defer_idle_prompt in coordinator_rules::a_prompt_waits_only_for_another_preferred_member
+}
+
+pub fn check_preference_parent() {
+    let parent = 71u64;
+    let read = preference_parent(true, None, true, Some(&parent));
+    let ended = preference_parent(false, None, true, Some(&parent));
+    let working = preference_parent(true, Some(3), true, Some(&parent));
+    let owned = preference_parent(true, None, false, Some(&parent));
+    let missing = preference_parent::<u64>(true, None, true, None);
+    assert(read == Some(&parent) && ended is None && working is None && owned is None && missing is None); // checks preference_parent_result with check_preference_parent in coordinator_rules::only_an_idle_unowned_agent_reads_its_parent_preference
 }
 
 }

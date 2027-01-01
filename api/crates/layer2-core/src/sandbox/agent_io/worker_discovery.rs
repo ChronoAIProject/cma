@@ -1,6 +1,8 @@
 use super::*;
 use crate::sandbox::store::{Page, PageRequest};
-use cma_operation_runner::agent_ownership::coordinator_rules::{defer_idle_prompt, waits_for_agent_turn};
+use cma_operation_runner::agent_ownership::coordinator_rules::{
+    defer_idle_prompt, preference_parent, waits_for_agent_turn,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -184,10 +186,7 @@ impl AgentCommandWorker {
             for head in &heads {
                 let live = head.status.is_live();
                 let unowned = owners.unowned().contains(&head.agent_id);
-                let preferred = head
-                    .sandbox_id
-                    .as_ref()
-                    .filter(|_| live && head.active_turn.is_none() && unowned)
+                let preferred = preference_parent(live, head.active_turn, unowned, head.sandbox_id.as_ref())
                     .map(|parent| ownership.defer_unowned_prompt(&head.agent_id, parent));
                 if !defer_idle_prompt(live, head.active_turn, unowned, preferred) {
                     continue;

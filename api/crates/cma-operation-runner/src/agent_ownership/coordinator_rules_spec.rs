@@ -58,4 +58,14 @@ pub open spec fn defer_idle_prompt_result(live: bool, turn: Option<u64>, unowned
     result <==> live && turn is None && unowned && preferred == Some(true)
 }
 
+pub open spec fn preference_parent_result<P>(
+    live: bool,
+    turn: Option<u64>,
+    unowned: bool,
+    parent: Option<&P>,
+    read: Option<&P>,
+) -> bool {
+    read == if live && turn is None && unowned { parent } else { None }
+}
+
 }

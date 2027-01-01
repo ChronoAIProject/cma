@@ -3192,6 +3192,7 @@ items = [
     "agent_ownership::coordinator_rules::retirement_source",
     "agent_ownership::coordinator_rules::rotation_index",
     "agent_ownership::coordinator_rules::defer_idle_prompt",
+    "agent_ownership::coordinator_rules::preference_parent",
     "agent_ownership::coordinator_rules::waits_for_agent_turn",
     "agent_ownership::transport_rules",
     "agent_ownership::transport_rules::LiveSettlement",

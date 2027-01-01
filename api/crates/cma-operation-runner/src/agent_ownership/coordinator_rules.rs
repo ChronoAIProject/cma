@@ -124,3 +124,18 @@ pub fn waits_for_agent_turn(dispatched: bool, followup: bool, first: bool, inter
 pub fn defer_idle_prompt(live: bool, turn: Option<u64>, unowned: bool, preferred: Option<bool>) -> bool {
     live && turn.is_none() && unowned && matches!(preferred, Some(true))
 }
+
+/// Rule — Read preference for the actual parent only when the Agent is live, idle and unowned.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures preference_parent_result(live, turn, unowned, parent, read)))]
+pub fn preference_parent<'a, P>(
+    live: bool,
+    turn: Option<u64>,
+    unowned: bool,
+    parent: Option<&'a P>,
+) -> Option<&'a P> {
+    if live && turn.is_none() && unowned {
+        parent
+    } else {
+        None
+    }
+}

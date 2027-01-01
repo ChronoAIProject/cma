@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
         acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
-        defer_idle_prompt, waits_for_agent_turn,
+        defer_idle_prompt, preference_parent, waits_for_agent_turn,
         cleanup_is_due, failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
@@ -147,4 +147,24 @@ fn a_prompt_waits_only_for_another_preferred_member() {
     assert(!defer_idle_prompt(true, None, false, Some(true)));
     assert(!defer_idle_prompt(true, None, true, None));
     assert(!defer_idle_prompt(true, None, true, Some(false)));
+}
+
+#[test]
+fn only_an_idle_unowned_agent_reads_its_parent_preference() {
+    let parent = String::from("sandbox");
+    let mut reads = Vec::new();
+    for (live, turn, unowned, parent) in [
+        (false, None, true, Some(&parent)),
+        (true, Some(3), true, Some(&parent)),
+        (true, None, false, Some(&parent)),
+        (true, None, true, None),
+        (true, None, true, Some(&parent)),
+    ] {
+        let preferred = preference_parent(live, turn, unowned, parent).map(|actual| {
+            reads.push(actual);
+            true
+        });
+        assert_eq!(defer_idle_prompt(live, turn, unowned, preferred), preferred == Some(true));
+    }
+    assert_eq!(reads, [&parent]);
 }
