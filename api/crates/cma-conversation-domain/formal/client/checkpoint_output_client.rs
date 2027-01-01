@@ -1,5 +1,6 @@
 use cma_conversation_domain::checkpoint_output::{
-    checkpoint_accepted, checkpoint_digest_rule, checkpoint_digest_valid, checkpoint_output_valid, CheckpointOutput,
+    checkpoint_accepted, checkpoint_accepted_rule, checkpoint_digest_rule, checkpoint_digest_valid,
+    checkpoint_encoder_has_one_answer, checkpoint_output_valid, CheckpointOutput,
 };
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -33,12 +34,53 @@ pub fn check_checkpoint_accepted(own: &str, other: &str, digest: &str)
     requires own@ != other@, checkpoint_digest_rule(digest, true),
 {
     let output = CheckpointOutput { conversation_id: own, stream_id_valid: true, cursor: 1, digest };
-    let largest = checkpoint_accepted(own, Some(output), || -> (bytes: Option<usize>) ensures bytes == Some(8_388_608usize) { Some(8_388_608) });
-    let larger = checkpoint_accepted(own, Some(output), || -> (bytes: Option<usize>) ensures bytes == Some(8_388_609usize) { Some(8_388_609) });
-    let unencoded = checkpoint_accepted(own, None, || -> (bytes: Option<usize>) ensures bytes is None { None });
+    let encode = || -> (bytes: Option<usize>) ensures bytes == Some(8_388_608usize) { Some(8_388_608) };
+    proof {
+        assert(encode.requires(()));
+        assert(encode.ensures((), Some(8_388_608usize)));
+        assert forall |first: Option<usize>, second: Option<usize>|
+            #[trigger] encode.ensures((), first) && #[trigger] encode.ensures((), second)
+            implies first == second by {}
+    }
+    let largest = checkpoint_accepted(own, Some(output), encode);
+    let encode = || -> (bytes: Option<usize>) ensures bytes == Some(8_388_609usize) { Some(8_388_609) };
+    proof {
+        assert(encode.requires(()));
+        assert(encode.ensures((), Some(8_388_609usize)));
+        assert forall |first: Option<usize>, second: Option<usize>|
+            #[trigger] encode.ensures((), first) && #[trigger] encode.ensures((), second)
+            implies first == second by {}
+    }
+    let larger = checkpoint_accepted(own, Some(output), encode);
+    let encode = || -> (bytes: Option<usize>) ensures bytes == None::<usize> { None };
+    proof {
+        assert(encode.requires(()));
+        assert(encode.ensures((), None::<usize>));
+        assert forall |first: Option<usize>, second: Option<usize>|
+            #[trigger] encode.ensures((), first) && #[trigger] encode.ensures((), second)
+            implies first == second by {}
+    }
+    let unencoded = checkpoint_accepted(own, None, encode);
     // This encoder may never run, so the call is only allowed because a foreign output is refused first.
     let foreign = checkpoint_accepted(other, Some(output), || -> (bytes: Option<usize>) requires false { Some(1) });
     assert(largest && !larger && !unencoded && !foreign); // checks checkpoint_accepted_rule with checkpoint_output_client::check_checkpoint_accepted in checkpoint_output::a_stored_checkpoint_is_at_most_eight_mebibytes
+    let vague = || -> (bytes: Option<usize>) ensures true { None };
+    proof {
+        assert(vague.ensures((), None::<usize>));
+        assert(vague.ensures((), Some(1usize)));
+        assert(!checkpoint_encoder_has_one_answer(own, None, vague));
+    }
+}
+
+proof fn checkpoint_results_agree<E: FnOnce() -> Option<usize>>(
+    conversation_id: &str, output: Option<CheckpointOutput<'_>>, encode: E, first: bool, second: bool,
+)
+    requires
+        checkpoint_encoder_has_one_answer(conversation_id, output, encode),
+        checkpoint_accepted_rule(conversation_id, output, encode, first),
+        checkpoint_accepted_rule(conversation_id, output, encode, second),
+    ensures first == second,
+{
 }
 
 }

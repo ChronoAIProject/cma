@@ -47,12 +47,41 @@ pub fn check_native_claim(pooled: u64, request: u64, from_receipt: u64) {
     let unclaimed = native_claim_source(Some((None::<u64>, request)),
         |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
         || -> (claim: Option<u64>) requires false, { Some(from_receipt) });
+    let read_receipt = || -> (claim: Option<u64>) ensures claim == Some(from_receipt), { Some(from_receipt) };
+    proof {
+        assert(read_receipt.requires(()));
+        assert(read_receipt.ensures((), Some(from_receipt)));
+        assert forall |first: Option<u64>, second: Option<u64>|
+            #[trigger] read_receipt.ensures((), first) && #[trigger] read_receipt.ensures((), second)
+            implies first == second by {}
+    }
     let received = native_claim_source(None::<(Option<u64>, u64)>,
         |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
-        || -> (claim: Option<u64>) ensures claim == Some(from_receipt), { Some(from_receipt) });
+        read_receipt);
     let ghost exact = (if pooled == request { recorded == Some(pooled) } else { recorded is None })
         && unclaimed is None && received == Some(from_receipt);
     assert(exact); // checks native_claim_rule with home_recovery_client::check_native_claim in home_recovery_cases::a_pool_record_decides_its_claim_before_the_receipt
+    let vague_match = |_claim: &u64, _wanted: u64| -> (same: bool) ensures true, { true };
+    let vague_receipt = || -> (claim: Option<u64>) ensures true, { Some(from_receipt) };
+    proof {
+        assert(vague_match.ensures((&pooled, request), true));
+        assert(vague_match.ensures((&pooled, request), false));
+        assert(vague_receipt.ensures((), None::<u64>));
+        assert(vague_receipt.ensures((), Some(from_receipt)));
+        assert(!native_claim_has_one_answer(Some((Some(pooled), request)), vague_match, read_receipt));
+        assert(!native_claim_has_one_answer(None::<(Option<u64>, u64)>, vague_match, vague_receipt));
+    }
+}
+
+proof fn native_claim_results_agree<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G, first: Option<C>, second: Option<C>,
+)
+    requires
+        native_claim_has_one_answer(pool, same_request, received),
+        native_claim_rule(pool, same_request, received, first),
+        native_claim_rule(pool, same_request, received, second),
+    ensures first == second,
+{
 }
 
 pub fn check_received_claim(name: &str, uid: &str, version: &str, sandbox_uid: &str) {
