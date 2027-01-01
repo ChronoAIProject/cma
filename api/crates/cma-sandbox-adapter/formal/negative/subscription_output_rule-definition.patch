@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn subscription_output_rule(required: bool, stream: bool,result:bool)->bool {
+-    result == (required ==> stream)
++    true
+ }

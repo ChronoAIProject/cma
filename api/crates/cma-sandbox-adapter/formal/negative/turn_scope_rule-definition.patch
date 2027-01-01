@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn turn_scope_rule(evidence: bool, scoped: bool,result:bool)->bool {
+-    result == (!(!scoped && !evidence))
++    true
+ }

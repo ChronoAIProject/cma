@@ -62,7 +62,7 @@ async fn admitted_startup_cannot_fall_through_to_unowned_legacy_queue() {
         .await;
     assert!(matches!(result, Err(crate::AdapterError::Rejected(_))));
     assert!(fixture.bridge.conversation.lock().await.startup.is_empty());
-    assert_eq!(fixture.bridge.conversation.lock().await.startup_lost, 0);
+    assert_eq!(fixture.bridge.conversation.lock().await.losses(), 0);
     assert!(captured.take().unwrap().is_none());
     assert_eq!(fixture.root.available_bytes(), baseline);
 

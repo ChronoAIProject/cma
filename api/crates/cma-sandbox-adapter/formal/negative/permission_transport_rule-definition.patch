@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn permission_transport_rule(sequence: u64, busy: bool,result:bool)->bool {
+-    result == (!busy && sequence > 0)
++    true
+ }

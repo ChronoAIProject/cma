@@ -222,3 +222,34 @@ mod channel_tools;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 pub mod memory_authority_policy;
+pub mod acp_evidence;
+
+pub mod acp_open_completion;
+
+pub mod acp_recovery;
+
+pub mod acp_open_channel;
+
+pub mod acp_output_memory;
+
+pub mod acp;
+
+pub mod acp_settings;
+
+pub mod acp_reader;
+
+pub mod acp_calls;
+
+pub mod acp_retained_resume;
+
+pub mod acp_settings_admitted;
+
+pub mod acp_open;
+
+pub mod acp_handshake;
+
+pub mod acp_permission;
+
+pub mod acp_turn;
+
+pub mod acp_output;

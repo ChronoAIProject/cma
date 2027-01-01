@@ -1,0 +1,12 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -147,8 +147,3 @@
+ ) -> bool {
+-    match (active, requested) {
+-        (Some(prompt), Some(conversation)) => {
+-            has_stream && prompt == expected && conversation == owner
+-        }
+-        _ => false,
+-    }
++    false
+ }

@@ -1544,7 +1544,6 @@ items = [
     "hosted::HostedMutationReceipt::Stop",
     "hosted::HostedMutationReceipt::Stop::0",
     "hosted::HostedOpenCompletionProtocol",
-    "hosted::HostedOpenCompletionProtocol::V1",
     "hosted::HostedOpenReplyLoss",
     "hosted::HostedOpenReplyLoss::claim",
     "hosted::HostedProviderToolBinding",

@@ -1283,3 +1283,5 @@ mod tool_binding_policy;
 
 #[path = "boundary/memory_authority_policy.rs"]
 mod memory_authority_policy;
+#[path = "boundary/acp_evidence_tests.rs"]
+mod acp_evidence_tests;

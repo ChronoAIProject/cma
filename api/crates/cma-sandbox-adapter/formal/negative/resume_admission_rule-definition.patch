@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn resume_admission_rule(prompt: bool, retained: bool,result:bool)->bool {
+-    result == (prompt ==> retained)
++    true
+ }

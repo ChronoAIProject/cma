@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn permission_reply_rule(locator: bool, waiter: bool,result:bool)->bool {
+-    result == (!(waiter || !locator))
++    true
+ }

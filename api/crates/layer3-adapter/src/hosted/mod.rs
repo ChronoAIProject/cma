@@ -1,5 +1,6 @@
 //! Hosted sandbox implementation shared by agent providers.
 
+#[path = "acp_port.rs"]
 mod acp;
 mod acp_context_refresh;
 mod acp_correlation {
@@ -13,13 +14,16 @@ mod acp_correlation {
 mod acp_credit_diagnostic_tests;
 #[cfg(test)]
 mod acp_credit_failure_tests;
+#[path = "acp_port_handshake.rs"]
 mod acp_handshake;
 mod acp_inbound;
 #[path = "observation_bridge.rs"]
 mod acp_observations;
+#[path = "acp_port_open_completion.rs"]
 mod acp_open_completion;
 #[path = "acp_open_reply_loss_bridge.rs"]
 mod acp_open_reply_loss;
+#[path = "acp_port_permission.rs"]
 mod acp_permission;
 #[path = "acp_provider_failure_bridge.rs"]
 mod acp_provider_failure;
@@ -45,7 +49,9 @@ mod acp_session_identity {
 }
 #[cfg(test)]
 mod acp_session_identity_tests;
+#[path = "acp_port_settings.rs"]
 mod acp_settings;
+#[path = "acp_port_turn.rs"]
 mod acp_turn;
 #[path = "serving.rs"]
 mod adapter;

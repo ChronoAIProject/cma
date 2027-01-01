@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -51,3 +51,3 @@
+ pub fn digest_depth(depth: usize, numeric: bool) -> bool {
+-    depth <= 64 && !numeric
++    false
+ }

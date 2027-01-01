@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -158,3 +158,3 @@
+ pub fn resume_admission(prompt: bool, retained: bool) -> bool {
+-    !prompt || retained
++    false
+ }

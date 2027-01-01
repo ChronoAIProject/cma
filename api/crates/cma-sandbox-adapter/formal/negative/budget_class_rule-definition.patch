@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn budget_class_rule(cancel: bool, permission: bool,result:bool)->bool {
+-    result == (!( !cancel && !permission ))
++    true
+ }

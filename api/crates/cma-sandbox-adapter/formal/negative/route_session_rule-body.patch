@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -129,3 +129,3 @@
+ pub fn route_session(active: &str, requested: &str) -> bool {
+-    active == requested
++    false
+ }

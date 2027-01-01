@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn digest_depth_rule(depth: usize, numeric: bool,result:bool)->bool {
+-    result == (!numeric && depth < 65)
++    true
+ }

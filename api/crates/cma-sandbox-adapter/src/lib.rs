@@ -342,3 +342,34 @@ pub use hosted::update_capture_policy::hosted_capture_offer;
 pub use hosted::update_capture_policy;
 pub use hosted::tool_binding_policy;
 pub use hosted::memory_authority_policy;
+pub use hosted::acp_evidence;
+
+pub use hosted::acp_open_completion;
+
+pub use hosted::acp_recovery;
+
+pub use hosted::acp_open_channel;
+
+pub use hosted::acp_output_memory;
+
+pub use hosted::acp;
+
+pub use hosted::acp_settings;
+
+pub use hosted::acp_reader;
+
+pub use hosted::acp_calls;
+
+pub use hosted::acp_retained_resume;
+
+pub use hosted::acp_settings_admitted;
+
+pub use hosted::acp_open;
+
+pub use hosted::acp_handshake;
+
+pub use hosted::acp_permission;
+
+pub use hosted::acp_turn;
+
+pub use hosted::acp_output;

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -135,3 +135,3 @@
+ pub fn permission_reply(locator: bool, waiter: bool) -> bool {
+-    locator && !waiter
++    false
+ }
