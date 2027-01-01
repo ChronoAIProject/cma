@@ -154,6 +154,7 @@ pub mod desktop_prepared_driver;
 pub mod desktop_prepared_rules;
 pub mod lifecycle_worker_claim_rules;
 pub mod lifecycle_worker_readiness;
+pub mod lifecycle_worker_renewal;
 pub mod lifecycle_parent_progress;
 pub mod lifecycle_parent_wait;
 pub mod lifecycle_operation_driver;

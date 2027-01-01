@@ -1138,3 +1138,81 @@ fn worker_claim_keeps_exact_fence_and_fresh_evidence() {
         ));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn worker_renewal_precedes_work_and_wins_simultaneous_loss() {
+    use cma_sandbox_ops::lifecycle_worker_renewal::run_with_lifecycle_renewal;
+    use std::{
+        cell::RefCell,
+        future::{pending, ready},
+        time::Duration,
+    };
+    use tokio::time::Instant;
+
+    let beat = Duration::from_secs(1);
+    let start = Instant::now();
+    let calls = RefCell::new(Vec::new());
+    let result = run_with_lifecycle_renewal(
+        beat,
+        || {
+            calls.borrow_mut().push(("renew", start.elapsed()));
+            ready(Err::<(), _>("lost before work"))
+        },
+        || "timed out",
+        async { panic!("work was polled before the original lease was renewed") },
+    )
+    .await;
+    assert_eq!(result, Err("lost before work"));
+    assert_eq!(calls.into_inner(), [("renew", Duration::ZERO)]);
+
+    let start = Instant::now();
+    let calls = RefCell::new(Vec::new());
+    let result = run_with_lifecycle_renewal(
+        beat,
+        || {
+            let mut trace = calls.borrow_mut();
+            trace.push(("renew", start.elapsed()));
+            ready(if trace.len() == 1 {
+                Ok(())
+            } else {
+                Err("lost while running")
+            })
+        },
+        || "timed out",
+        async {
+            calls.borrow_mut().push(("work", start.elapsed()));
+            tokio::time::sleep(beat).await;
+            "completed"
+        },
+    )
+    .await;
+    assert_eq!(result, Err("lost while running"));
+    assert_eq!(
+        calls.into_inner(),
+        [
+            ("renew", Duration::ZERO),
+            ("work", Duration::ZERO),
+            ("renew", beat),
+        ]
+    );
+
+    let start = Instant::now();
+    let result =
+        run_with_lifecycle_renewal(beat, pending::<Result<(), &str>>, || "timed out", async {
+            panic!("a hanging initial renewal must not start work")
+        })
+        .await;
+    assert_eq!(result, Err("timed out"));
+    assert_eq!(start.elapsed(), Duration::from_secs(2));
+
+    let start = Instant::now();
+    let result = run_with_lifecycle_renewal(
+        beat,
+        || ready(Ok::<_, &str>(())),
+        || "timed out",
+        ready(Err::<(), _>("work refused")),
+    )
+    .await;
+    assert_eq!(result, Ok(Err("work refused")));
+    assert_eq!(start.elapsed(), Duration::ZERO);
+}

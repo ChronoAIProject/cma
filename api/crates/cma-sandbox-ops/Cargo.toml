@@ -5267,6 +5267,8 @@ items = [
     "desktop_prepared_rules",
     "lifecycle_worker_claim_rules",
     "lifecycle_worker_readiness",
+    "lifecycle_worker_renewal",
+    "lifecycle_worker_renewal::run_with_lifecycle_renewal",
     "lifecycle_worker_claim_rules::worker_agent_readiness",
     "lifecycle_worker_claim_rules::worker_creation_fence",
     "lifecycle_worker_claim_rules::worker_fresh_sandbox",

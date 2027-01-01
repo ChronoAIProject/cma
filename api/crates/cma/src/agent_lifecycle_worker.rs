@@ -6,6 +6,7 @@ use cma_sandbox_ops::lifecycle_worker_claim_rules::{
     worker_creation_fence, worker_fresh_sandbox, WorkerCreationFence,
 };
 use cma_sandbox_ops::lifecycle_worker_readiness::{wait_for_worker_agent, WorkerReadyError};
+use cma_sandbox_ops::lifecycle_worker_renewal::run_with_lifecycle_renewal;
 use futures_util::{stream, StreamExt};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
@@ -369,30 +370,13 @@ impl InlineAgentLifecycle {
         // Confirm the returned claim before the worker begins. Once it is
         // running, renewal and provisioning must both make progress while a
         // child transaction holds the outer claim row.
-        let renew = || async {
-            tokio::time::timeout(Duration::from_secs(2), self.operations.renew(&lease))
-                .await
-                .map_err(|_| {
-                    layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into())
-                })?
-        };
-        renew().await?;
-        let renewal = async {
-            let start = tokio::time::Instant::now() + HEARTBEAT;
-            let mut heartbeat = tokio::time::interval_at(start, HEARTBEAT);
-            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                heartbeat.tick().await;
-                if let Err(error) = renew().await {
-                    return error;
-                }
-            }
-        };
-        let outcome = tokio::select! {
-            biased;
-            error = renewal => return Err(error),
-            result = work => result,
-        };
+        let outcome = run_with_lifecycle_renewal(
+            HEARTBEAT,
+            || self.operations.renew(&lease),
+            || layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into()),
+            work,
+        )
+        .await?;
         match outcome {
             Ok(agent_id) => {
                 self.operations.succeed(&lease, &agent_id).await?;
