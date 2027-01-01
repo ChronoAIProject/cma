@@ -217,3 +217,20 @@ pub fn observation_lane_hint<Agent>(retained: bool, agent: &Agent) -> Option<&Ag
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationAbortHint<'a, Task> {
+    NoTask,
+    Abort(&'a Task),
+}
+
+// Rule — Abort precisely the hint task retained by the lane being dropped, when one is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures observation_abort_hint_rule(observed, &action),
+))]
+pub fn observation_abort_hint<Task>(observed: Option<&Task>) -> ObservationAbortHint<'_, Task> {
+    match observed {
+        Some(task) => ObservationAbortHint::Abort(task),
+        None => ObservationAbortHint::NoTask,
+    }
+}

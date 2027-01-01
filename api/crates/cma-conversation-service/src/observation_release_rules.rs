@@ -145,3 +145,23 @@ pub fn observation_release_dispatch<Error>(
         Ok(()) => ObservationReleaseDispatch::Inspect,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationReleaseFactError<'a, Error> {
+    Missing,
+    Read(&'a Error),
+}
+
+// Rule — A release uses only its selected Store result and preserves its exact read failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_release_fact_rule(selected, &result),
+))]
+pub fn observation_release_fact<Fact, Error>(
+    selected: Option<&Result<Fact, Error>>,
+) -> Result<&Fact, ObservationReleaseFactError<'_, Error>> {
+    match selected {
+        Some(Ok(fact)) => Ok(fact),
+        Some(Err(error)) => Err(ObservationReleaseFactError::Read(error)),
+        None => Err(ObservationReleaseFactError::Missing),
+    }
+}

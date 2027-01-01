@@ -34,6 +34,7 @@ impl AgentObservationService {
             .await
     }
 }
+// formal: core — Fill one capped batch, require the full Store reply and send the exact selected result to each original request. | observation_command_rules::observation_command_batch, observation_batch_rules::observation_batch, observation_command_rules::observation_command_reply
 pub(super) async fn run(
     service: Weak<AgentObservationService>,
     mut receive: mpsc::Receiver<Request>,

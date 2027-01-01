@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -252,3 +252,3 @@
+     } else {
+-        Some((id, authorization))
++        Some((0, authorization))
+     }

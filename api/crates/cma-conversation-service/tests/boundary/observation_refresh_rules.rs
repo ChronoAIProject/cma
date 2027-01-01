@@ -1,8 +1,9 @@
 use cma_conversation_service::observation_refresh_rules::{
-    observation_refresh, observation_refresh_lane, observation_retained_lane, ObservationLaneAdmission,
-    ObservationRefresh, observation_refresh_publication, observation_refresh_snapshot,
-    ObservationRefreshPublication, ObservationRefreshSnapshot, observation_refresh_cycle,
-    observation_refresh_membership, ObservationRefreshMembership, ObservationRefreshWake,
+    observation_refresh, observation_refresh_cycle, observation_refresh_lane,
+    observation_refresh_member, observation_refresh_membership, observation_refresh_publication,
+    observation_refresh_snapshot, observation_retained_lane, ObservationLaneAdmission,
+    ObservationRefresh, ObservationRefreshMembership, ObservationRefreshPublication,
+    ObservationRefreshSnapshot, ObservationRefreshWake,
 };
 use std::cmp::Ordering;
 
@@ -110,5 +111,14 @@ fn refresh_membership_never_publishes_to_a_later_subscriber() {
     use ObservationRefreshMembership::{Inspect, Refuse, Skip};
     assert!(matches!(observation_refresh_membership::<u8>(None), Skip));
     assert!(matches!(observation_refresh_membership(Some(Err(22u8))), Refuse(22)));
-    assert!(matches!(observation_refresh_membership(Some(Ok::<_, u8>(())),), Inspect));
+    assert!(matches!(observation_refresh_membership(Some(Ok::<_, u8>(()))), Inspect));
+}
+
+#[test]
+fn observation_refresh_member_keeps_the_exact_live_id_and_authorization() {
+    let authorization = String::from("live");
+    let (id, original) = observation_refresh_member(false, 82, &authorization).unwrap();
+    assert_eq!(id, 82);
+    assert!(std::ptr::eq(original, &authorization));
+    assert!(observation_refresh_member(true, 91, &authorization).is_none());
 }

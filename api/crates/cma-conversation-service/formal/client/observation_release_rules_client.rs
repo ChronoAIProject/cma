@@ -64,4 +64,14 @@ pub fn observation_release_dispatch_keeps_the_first_original_membership_error() 
     assert(closed is Closed && (failed matches ObservationReleaseDispatch::MembershipError(error) && error == 19) && live is Inspect); // checks observation_release_dispatch_rule with observation_release_rules_client::observation_release_dispatch_keeps_the_first_original_membership_error in observation_release_rules::observation_release_dispatch_keeps_the_first_original_membership_error
 }
 
+
+pub fn observation_release_fact_distinguishes_missing_stored_value_and_original_error() {
+    let found = Ok::<u64, u8>(73);
+    let failed = Err::<u64, u8>(16);
+    let fact = observation_release_fact(Some(&found));
+    let error = observation_release_fact(Some(&failed));
+    let missing = observation_release_fact::<u64, u8>(None);
+    assert((fact matches Ok(value) && *value == 73) && (error matches Err(ObservationReleaseFactError::Read(original)) && *original == 16) && missing matches Err(ObservationReleaseFactError::Missing)); // checks observation_release_fact_rule with observation_release_rules_client::observation_release_fact_distinguishes_missing_stored_value_and_original_error in observation_release_rules::observation_release_fact_distinguishes_missing_stored_value_and_original_error
+}
+
 }

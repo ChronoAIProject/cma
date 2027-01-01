@@ -123,4 +123,14 @@ pub open spec fn observation_lane_hint_rule<Agent>(
     }
 }
 
+
+pub open spec fn observation_abort_hint_rule<Task>(
+    observed: Option<&Task>, action: &ObservationAbortHint<Task>,
+) -> bool {
+    match action {
+        ObservationAbortHint::NoTask => observed is None,
+        ObservationAbortHint::Abort(action) => observed == Some(*action),
+    }
+}
+
 }

@@ -28,11 +28,11 @@ use tokio::{
 };
 
 use crate::observation_subscription_rules::{
-    observation_lane_hint, observation_lane_retirement, observation_notice, observation_routed_agent,
-    observation_subscriber_count, observation_subscription_current, observation_subscription_custody,
-    observation_subscription_scope, observation_subscription_slot, ObservationLaneRetirement,
-    ObservationNotice, ObservationSubscriberChange, SubscriptionCurrent, SubscriptionCustody,
-    SubscriptionScope, SubscriptionSlot,
+    observation_abort_hint, observation_lane_hint, observation_lane_retirement, observation_notice,
+    observation_routed_agent, observation_subscriber_count, observation_subscription_current,
+    observation_subscription_custody, observation_subscription_scope, observation_subscription_slot,
+    ObservationAbortHint, ObservationLaneRetirement, ObservationNotice, ObservationSubscriberChange,
+    SubscriptionCurrent, SubscriptionCustody, SubscriptionScope, SubscriptionSlot,
 };
 pub use crate::observation_subscription_rules::{MAX_OBSERVED_AGENTS, MAX_OBSERVERS};
 pub const MAX_OBSERVATION_COHORT: usize = 100;
@@ -155,8 +155,9 @@ struct Lane {
     subscribers: BTreeMap<u64, Subscriber>,
 }
 impl Drop for Lane {
+    // formal: core — Abort the one retained hint watcher only if this lane owns it. | observation_subscription_rules::observation_abort_hint
     fn drop(&mut self) {
-        if let Some(task) = &self.hint_task {
+        if let ObservationAbortHint::Abort(task) = observation_abort_hint(self.hint_task.as_ref()) {
             task.abort();
         }
     }

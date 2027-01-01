@@ -2,14 +2,15 @@ use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{
     observation_refresh, observation_refresh_cycle, observation_refresh_lane,
-    observation_refresh_membership, observation_refresh_publication, observation_refresh_snapshot,
+    observation_refresh_member, observation_refresh_membership, observation_refresh_publication, observation_refresh_snapshot,
     ObservationRefresh, ObservationRefreshMembership, ObservationRefreshPublication,
     ObservationRefreshSnapshot, ObservationRefreshWake,
 };
 use crate::observation_release_rules::{
-    observation_release_dispatch, observation_release_failure, observation_release_receive,
-    observation_release_subscriber, observation_release_wait, observation_snapshot_incarnation,
-    ObservationReleaseDispatch, ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
+    observation_release_dispatch, observation_release_fact, observation_release_failure,
+    observation_release_receive, observation_release_subscriber, observation_release_wait,
+    observation_snapshot_incarnation, ObservationReleaseDispatch, ObservationReleaseFactError,
+    ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
 };
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
@@ -71,6 +72,7 @@ async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Rec
     }
 }
 
+// formal: core — Preserve the full batch, exact membership error and checked custody, then use the selected Store fact and original retained refusal. | observation_batch_rules::observation_batch, observation_release_rules::observation_release_dispatch, observation_release_rules::observation_release_subscriber, observation_release_rules::observation_release_fact, observation_release_rules::observation_release_failure, observation_cache_admission_rules::observation_readiness
 async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     let ids: std::collections::BTreeSet<_> = cohort
         .iter()
@@ -150,11 +152,11 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                 if !admitted() {
                     return Err(unavailable());
                 }
-                let snapshot = facts
-                    .get(request.authorization.observation_agent_id().as_str())
-                    .ok_or_else(unavailable)?
-                    .as_ref()
-                    .map_err(Clone::clone)?;
+                let selected = facts.get(request.authorization.observation_agent_id().as_str());
+                let snapshot = observation_release_fact(selected).map_err(|error| match error {
+                    ObservationReleaseFactError::Missing => unavailable(),
+                    ObservationReleaseFactError::Read(original) => original.clone(),
+                })?;
                 service
                     .reads
                     .validate_observation_snapshot(&request.authorization, snapshot)
@@ -207,6 +209,7 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     }
 }
 
+// formal: core — Refresh each checked lane and issue notices only for captured subscribers with the exact retained lease, Store result and Agent. | observation_refresh_rules::observation_refresh_lane, observation_refresh_rules::observation_refresh_member, observation_batch_rules::observation_batch, observation_refresh_rules::observation_refresh, observation_refresh_rules::observation_refresh_snapshot, observation_refresh_rules::observation_refresh_membership, observation_release_rules::observation_snapshot_incarnation, observation_refresh_rules::observation_refresh_publication
 async fn periodic(service: &AgentObservationService, hint: bool) {
     let hinted = if hint {
         std::mem::take(&mut *service.hinted.lock().unwrap())
@@ -246,8 +249,14 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                         .flat_map(|lane| {
                             lane.subscribers
                                 .iter()
-                                .filter(|(_, subscriber)| !subscriber.terminal)
-                                .map(|(id, subscriber)| (*id, subscriber.authorization.clone()))
+                                .filter_map(|(id, subscriber)| {
+                                    observation_refresh_member(
+                                        subscriber.terminal,
+                                        *id,
+                                        &subscriber.authorization,
+                                    )
+                                    .map(|(id, authorization)| (id, authorization.clone()))
+                                })
                         })
                 })
                 .collect()
@@ -336,8 +345,14 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                 .map(|lane| {
                     lane.subscribers
                         .iter()
-                        .filter(|(_, subscriber)| !subscriber.terminal)
-                        .map(|(id, subscriber)| (*id, subscriber.authorization.clone()))
+                        .filter_map(|(id, subscriber)| {
+                            observation_refresh_member(
+                                subscriber.terminal,
+                                *id,
+                                &subscriber.authorization,
+                            )
+                            .map(|(id, authorization)| (id, authorization.clone()))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();

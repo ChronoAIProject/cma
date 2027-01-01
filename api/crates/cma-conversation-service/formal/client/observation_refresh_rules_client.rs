@@ -111,4 +111,13 @@ pub fn refresh_membership_never_publishes_to_a_later_subscriber() {
     assert(late is Skip && (refused matches ObservationRefreshMembership::Refuse(error) && error == 22) && original is Inspect); // checks observation_refresh_membership_rule with observation_refresh_rules_client::refresh_membership_never_publishes_to_a_later_subscriber in observation_refresh_rules::refresh_membership_never_publishes_to_a_later_subscriber
 }
 
+
+pub fn observation_refresh_member_keeps_the_exact_live_id_and_authorization() {
+    let live = 65u32;
+    let stale = 31u32;
+    let kept = observation_refresh_member(false, 82, &live);
+    let excluded = observation_refresh_member(true, 91, &stale);
+    assert((kept matches Some((id, authorization)) && id == 82 && *authorization == 65) && excluded == None); // checks observation_refresh_member_rule with observation_refresh_rules_client::observation_refresh_member_keeps_the_exact_live_id_and_authorization in observation_refresh_rules::observation_refresh_member_keeps_the_exact_live_id_and_authorization
+}
+
 }

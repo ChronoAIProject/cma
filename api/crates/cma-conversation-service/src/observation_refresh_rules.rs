@@ -237,3 +237,19 @@ pub fn observation_refresh_membership<Error>(
         Some(Ok(())) => ObservationRefreshMembership::Inspect,
     }
 }
+
+// Rule — The refresh cohort receives the exact subscriber ID and authorization of each live member.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures observation_refresh_member_rule(terminal, id, authorization, selected),
+))]
+pub fn observation_refresh_member<Authorization>(
+    terminal: bool,
+    id: u64,
+    authorization: &Authorization,
+) -> Option<(u64, &Authorization)> {
+    if terminal {
+        None
+    } else {
+        Some((id, authorization))
+    }
+}

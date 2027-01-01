@@ -98,3 +98,11 @@ fn observation_hint_retains_the_exact_requested_agent_only_while_present() {
     assert!(std::ptr::eq(observation_lane_hint(true, &present).unwrap(), &present));
     assert!(observation_lane_hint(false, &missing).is_none());
 }
+
+#[test]
+fn observation_drop_aborts_only_the_original_hint_task() {
+    use ObservationAbortHint::{Abort, NoTask};
+    let task = String::from("retained");
+    assert!(matches!(observation_abort_hint(Some(&task)), Abort(actual) if std::ptr::eq(actual, &task)));
+    assert!(matches!(observation_abort_hint::<String>(None), NoTask));
+}

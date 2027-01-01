@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -232,3 +232,3 @@
+     match observed {
+-        Some(task) => ObservationAbortHint::Abort(task),
++        Some(_) => ObservationAbortHint::NoTask,
+         None => ObservationAbortHint::NoTask,

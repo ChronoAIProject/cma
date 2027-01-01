@@ -124,4 +124,17 @@ pub open spec fn observation_refresh_membership_rule<Error>(
     }
 }
 
+
+pub open spec fn observation_refresh_member_rule<Authorization>(
+    terminal: bool,
+    id: u64,
+    authorization: &Authorization,
+    selected: Option<(u64, &Authorization)>,
+) -> bool {
+    match selected {
+        Some((actual_id, actual)) => !terminal && actual_id == id && actual == authorization,
+        None => terminal,
+    }
+}
+
 }

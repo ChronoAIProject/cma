@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules_spec.rs
++++ b/src/observation_subscription_rules_spec.rs
+@@ -130,3 +130,3 @@
+     match action {
+-        ObservationAbortHint::NoTask => observed is None,
++        ObservationAbortHint::NoTask => true,
+         ObservationAbortHint::Abort(action) => observed == Some(*action),

@@ -91,4 +91,12 @@ pub fn observation_hint_retains_the_exact_requested_agent_only_while_present() {
     assert(allowed == Some(&present) && refused == None); // checks observation_lane_hint_rule with observation_subscription_rules_client::observation_hint_retains_the_exact_requested_agent_only_while_present in observation_subscription_rules::observation_hint_retains_the_exact_requested_agent_only_while_present
 }
 
+
+pub fn observation_drop_aborts_only_the_original_hint_task() {
+    let retained = 51u64;
+    let arm = observation_abort_hint(Some(&retained));
+    let absent = observation_abort_hint::<u64>(None);
+    assert((arm matches ObservationAbortHint::Abort(task) && *task == 51) && absent is NoTask); // checks observation_abort_hint_rule with observation_subscription_rules_client::observation_drop_aborts_only_the_original_hint_task in observation_subscription_rules::observation_drop_aborts_only_the_original_hint_task
+}
+
 }

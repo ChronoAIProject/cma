@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -93,3 +93,3 @@
+             selected matches Some(Err(original)) && error == original,
+-        Err(ObservationReleaseFactError::Missing) => selected is None,
++        Err(ObservationReleaseFactError::Missing) => true,
+     }

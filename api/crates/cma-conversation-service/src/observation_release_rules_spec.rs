@@ -82,4 +82,17 @@ pub open spec fn observation_release_dispatch_rule<Error>(
     }
 }
 
+
+pub open spec fn observation_release_fact_rule<Fact, Error>(
+    selected: Option<&Result<Fact, Error>>,
+    result: &Result<&Fact, ObservationReleaseFactError<Error>>,
+) -> bool {
+    match result {
+        Ok(fact) => selected matches Some(Ok(original)) && fact == original,
+        Err(ObservationReleaseFactError::Read(error)) =>
+            selected matches Some(Err(original)) && error == original,
+        Err(ObservationReleaseFactError::Missing) => selected is None,
+    }
+}
+
 }

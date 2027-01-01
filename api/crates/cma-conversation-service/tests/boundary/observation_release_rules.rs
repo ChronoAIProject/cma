@@ -76,3 +76,11 @@ fn observation_release_dispatch_keeps_the_first_original_membership_error() {
     assert!(matches!(observation_release_dispatch(false, Err(19u8)), MembershipError(19)));
     assert!(matches!(observation_release_dispatch(false, Ok::<_, u8>(())), Inspect));
 }
+
+#[test]
+fn observation_release_fact_distinguishes_missing_stored_value_and_original_error() {
+    use ObservationReleaseFactError::{Missing, Read};
+    assert!(matches!(observation_release_fact(Some(&Ok::<u64, u8>(73))), Ok(73)));
+    assert!(matches!(observation_release_fact(Some(&Err::<u64, u8>(16))), Err(Read(16))));
+    assert!(matches!(observation_release_fact::<u64, u8>(None), Err(Missing)));
+}
