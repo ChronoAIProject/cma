@@ -47,7 +47,7 @@ pub(super) fn public_repository_setup_message(request: &AgentLifecycleCreateRequ
     lifecycle_setup::setup_message_for(true, request.machine_included, None)
 }
 
-// formal: blocked — Project each original Store behavior to the matching Ops tag. | CMA LifecycleBehavior | lifecycle_setup::admitted::admitted_first_message | lifecycle_setup::admitted_first_message_uses_captured_text_and_lazy_repository_codec
+// formal: blocked — Project each original Store behavior to the matching Ops tag. | CMA LifecycleBehavior | cma_sandbox_ops::lifecycle_setup::admitted::admitted_first_message | lifecycle_setup::admitted_setup_preserves_source_bytes_and_lazy_fallback
 fn setup_behavior(behavior: LifecycleBehavior) -> SetupBehavior {
     match behavior {
         LifecycleBehavior::Legacy => SetupBehavior::Legacy,
@@ -323,18 +323,21 @@ pub(super) fn services_for(
     Ok(values)
 }
 
-// formal: blocked — Bind the proved location to the original Workspace record, retaining the provider's archive URL validation. | layer3_adapter::public_repository_archive_url | lifecycle_repository_location | lifecycle_validation::repository_location_keeps_the_original_source_and_identity
+// formal: blocked — Bind the proved location to the original Workspace record, retaining the provider's archive URL validation. | layer3_adapter::public_repository_archive_url | cma_sandbox_ops::lifecycle_repository_location_rules::lifecycle_repository_location | lifecycle_validation::repository_location_keeps_the_original_source_and_identity
 pub(super) fn repository_location(
     request: &AgentLifecycleCreateRequest,
     behavior: LifecycleBehavior,
     operation_id: &str,
 ) -> Result<WorkspaceLocation, AgentLifecycleProvisioningError> {
-    let repository = request.repository.as_ref().map(|repository| LifecycleRepository {
-        url: repository.url.as_str(),
-        reference: repository.reference.as_deref(),
-        connection: repository.connection_id.as_deref(),
-        operation_present: repository.operation.is_some(),
-    });
+    let repository = request
+        .repository
+        .as_ref()
+        .map(|repository| LifecycleRepository {
+            url: repository.url.as_str(),
+            reference: repository.reference.as_deref(),
+            connection: repository.connection_id.as_deref(),
+            operation_present: repository.operation.is_some(),
+        });
     let location = lifecycle_repository_location(
         setup_behavior(behavior),
         repository,
@@ -342,8 +345,14 @@ pub(super) fn repository_location(
         operation_id,
     );
     match location {
-        LifecycleRepositoryLocation::Unavailable => Err(AgentLifecycleProvisioningError::Unavailable),
-        LifecycleRepositoryLocation::PublicSnapshot { url, commit, operation_id } => {
+        LifecycleRepositoryLocation::Unavailable => {
+            Err(AgentLifecycleProvisioningError::Unavailable)
+        }
+        LifecycleRepositoryLocation::PublicSnapshot {
+            url,
+            commit,
+            operation_id,
+        } => {
             layer3_adapter::public_repository_archive_url(url, commit)
                 .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
             Ok(WorkspaceLocation::PublicRepositorySnapshot {
@@ -352,19 +361,24 @@ pub(super) fn repository_location(
                 operation_id: operation_id.into(),
             })
         }
-        LifecycleRepositoryLocation::ConnectedSnapshot { url, reference, connection } =>
-            Ok(WorkspaceLocation::RepositorySnapshot {
-                url: url.into(),
-                reference: reference.map(str::to_owned),
-                connection_id: connection.map(str::to_owned),
-            }),
-        LifecycleRepositoryLocation::LegacyRepository { url, reference } =>
+        LifecycleRepositoryLocation::ConnectedSnapshot {
+            url,
+            reference,
+            connection,
+        } => Ok(WorkspaceLocation::RepositorySnapshot {
+            url: url.into(),
+            reference: reference.map(str::to_owned),
+            connection_id: connection.map(str::to_owned),
+        }),
+        LifecycleRepositoryLocation::LegacyRepository { url, reference } => {
             Ok(WorkspaceLocation::GitRepository {
                 url: url.into(),
                 reference: reference.map(str::to_owned),
-            }),
-        LifecycleRepositoryLocation::Directory(name) =>
-            Ok(WorkspaceLocation::Directory { name: name.into() }),
+            })
+        }
+        LifecycleRepositoryLocation::Directory(name) => {
+            Ok(WorkspaceLocation::Directory { name: name.into() })
+        }
     }
 }
 

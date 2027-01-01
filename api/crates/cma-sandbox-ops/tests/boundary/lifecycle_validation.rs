@@ -151,11 +151,22 @@ fn repository_location_keeps_the_original_source_and_identity() {
     };
     assert_eq!(
         location(PublicRepository, Some(repository), true),
-        PublicSnapshot { url: repository.url, commit: "commit", operation_id: "operation" },
+        PublicSnapshot {
+            url: repository.url,
+            commit: "commit",
+            operation_id: "operation"
+        },
     );
     assert_eq!(location(PublicRepository, None, true), Unavailable);
     assert_eq!(
-        location(PublicRepository, Some(LifecycleRepository { reference: None, ..repository }), true),
+        location(
+            PublicRepository,
+            Some(LifecycleRepository {
+                reference: None,
+                ..repository
+            }),
+            true
+        ),
         Unavailable,
     );
     let connected = ConnectedSnapshot {
@@ -163,15 +174,34 @@ fn repository_location_keeps_the_original_source_and_identity() {
         reference: repository.reference,
         connection: repository.connection,
     };
-    assert_eq!(location(PromptRepository, Some(repository), true), connected);
     assert_eq!(
-        location(Legacy, Some(LifecycleRepository { operation_present: true, ..repository }), false),
+        location(PromptRepository, Some(repository), true),
+        connected
+    );
+    assert_eq!(
+        location(
+            Legacy,
+            Some(LifecycleRepository {
+                operation_present: true,
+                ..repository
+            }),
+            false
+        ),
         connected,
     );
     assert_eq!(
         location(Legacy, Some(repository), false),
-        LegacyRepository { url: repository.url, reference: repository.reference },
+        LegacyRepository {
+            url: repository.url,
+            reference: repository.reference
+        },
     );
-    assert_eq!(location(ManagedRepository, Some(repository), false), Directory("workspace"));
-    assert_eq!(location(RepositoryChoice, None, false), Directory("workspace"));
+    assert_eq!(
+        location(ManagedRepository, Some(repository), false),
+        Directory("workspace")
+    );
+    assert_eq!(
+        location(RepositoryChoice, None, false),
+        Directory("workspace")
+    );
 }
