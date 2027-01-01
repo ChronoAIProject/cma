@@ -254,13 +254,4 @@ pub use access_tools::{
 
 pub use cma_runtime_wire::hosted::acp_inbound::observed_permission_id;
 
-/// Trusted provider-rendered maintenance command; never user-supplied exec.
-/// The lifecycle adapter supplies authority for inspection or admitted recovery.
-/// Configuration belongs on stdin, not in Kubernetes command arguments.
-/// Fields are crate-private to keep command construction inside the adapter.
-#[doc(hidden)]
-pub struct RuntimeRecoveryCommand {
-    pub(crate) program: String,
-    pub(crate) args: Vec<String>,
-    pub(crate) input: Vec<u8>,
-}
+pub use cma_sandbox_adapter::runtime_recovery_command::RuntimeRecoveryCommand;

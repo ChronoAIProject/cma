@@ -197,3 +197,27 @@ pub fn checked_quiescence_input(request: &QuiescenceRequest) -> Result<Value> {
 fn invalid() -> WireValueError {
     WireValueError::Rejected("original runtime recovery evidence is incomplete or changed".into())
 }
+
+// formal: blocked — Render the original fixed recovery script with the checked original input. | Serde JSON and the checked input byte bound | Preserve the original fixed interpreter and argument allocation, then encode and qualify its input. | codex::recovery::command_tests::codex_command_has_the_original_script_and_payload
+pub fn command(input: &Value) -> Result<crate::hosted::RuntimeRecoveryCommand> {
+    Ok(crate::hosted::RuntimeRecoveryCommand {
+        program: "/usr/bin/python3".into(),
+        args: vec!["-I".into(), "-c".into(), RECOVERY_SCRIPT.into()],
+        input: checked_command_input(input)?,
+    })
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn codex_command_has_the_original_script_and_payload() {
+        let input = json!({"action": "fixture"});
+        let sent = command(&input).unwrap();
+        assert_eq!(sent.program, "/usr/bin/python3");
+        assert_eq!(sent.args, ["-I", "-c", RECOVERY_SCRIPT]);
+        assert_eq!(sent.input, checked_command_input(&input).unwrap());
+        assert!(command(&json!({"fixture": "a".repeat(RECOVERY_LIMIT)})).is_err());
+    }
+}

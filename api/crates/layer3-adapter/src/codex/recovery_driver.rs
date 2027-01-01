@@ -2,8 +2,8 @@
 use cma_runtime_wire::byte_sink::digest_matches;
 use cma_sandbox_adapter::{
     codex_recovery::{
-        checked_command_input, checked_histories, checked_inspection, checked_quiescence_input,
-        plan_digest, recovery_input, RECOVERY_SCRIPT,
+        checked_histories, checked_inspection, checked_quiescence_input, command as recovery_command,
+        plan_digest, recovery_input,
     },
     codex_recovery_policy::{
         codex_recovery_boot_status, codex_recovery_nonexecuting_identity, codex_recovery_quiesced,
@@ -18,7 +18,7 @@ use cma_sandbox_adapter::{
     codex_recovery::RECOVERY_LIMIT as LIMIT, codex_recovery_policy::codex_recovery_reason,
 };
 
-use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
+use crate::hosted::NonexecutingRuntimeProof;
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, Result, RuntimeAdoptionRequest, RuntimeHandle,
     RuntimeObservation, RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
@@ -196,11 +196,7 @@ impl CodexAdapter {
         input: &Value,
     ) -> std::result::Result<Value, RuntimeRecoveryInspectionError> {
         let action = input["action"].as_str();
-        let command = RuntimeRecoveryCommand {
-            program: "/usr/bin/python3".into(),
-            args: vec!["-I".into(), "-c".into(), RECOVERY_SCRIPT.into()],
-            input: checked_command_input(input).map_err(AdapterError::from)?,
-        };
+        let command = recovery_command(input).map_err(AdapterError::from)?;
         let mut observation = Observation::new(Stage::History);
         let output = observation.adapter(
             self.hosted

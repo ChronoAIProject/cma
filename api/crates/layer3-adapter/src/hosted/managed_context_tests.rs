@@ -19,9 +19,9 @@ impl HostedBackend for Files {
         self.goal_probes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(handle.0, "retained-runtime");
-        assert_eq!(command.program, "/usr/bin/python3");
-        assert_eq!(&command.args[..2], ["-I", "-c"]);
-        let request: serde_json::Value = serde_json::from_slice(&command.input).unwrap();
+        assert_eq!(command.fixture_program(), "/usr/bin/python3");
+        assert_eq!(&command.fixture_args()[..2], ["-I", "-c"]);
+        let request: serde_json::Value = serde_json::from_slice(command.fixture_input()).unwrap();
         assert_eq!(request["home"], "/home/cma/.cma/agents/agent/home");
         if self.fault == 9 {
             return Err(AdapterError::Unavailable("probe unavailable".into()));

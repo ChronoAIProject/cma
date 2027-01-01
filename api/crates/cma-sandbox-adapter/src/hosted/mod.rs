@@ -330,3 +330,6 @@ pub use deployment_bridge::HostedDeployment;
 pub(crate) use deployment_bridge::{image_sha256, provider_request_fingerprint, provider_request_identity, scoped_model_base_url, validate_runtime_image};
 pub(crate) use deployment_request_binding::{RetainedPredecessor, JOURNAL_RECOVERY};
 pub use deployment_request_binding::RetainedStartupPolicyRequest;
+
+pub mod runtime_recovery_command;
+pub use runtime_recovery_command::RuntimeRecoveryCommand;

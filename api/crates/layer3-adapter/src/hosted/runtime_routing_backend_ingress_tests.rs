@@ -185,11 +185,7 @@ struct Recovery {
 
 fn command(policy: &IngressOwnershipPolicy) -> OwnedWork<crate::hosted::RuntimeRecoveryCommand> {
     IngressWorkScope::new(policy.admit(IngressClass::Control, plan(4096)).unwrap())
-        .initialize_owned(|| crate::hosted::RuntimeRecoveryCommand {
-            program: "/fixture".into(),
-            args: vec![],
-            input: vec![17; 1024],
-        })
+        .initialize_owned(|| crate::hosted::RuntimeRecoveryCommand::fixture("/fixture".into(), vec![], vec![17; 1024]))
 }
 
 #[async_trait::async_trait]
@@ -210,7 +206,7 @@ impl HostedBackend for Recovery {
                 if self.pending {
                     std::future::pending::<()>().await;
                 }
-                Ok(command.map(|command| command.input))
+                Ok(command.map(|command| command.fixture_into_input()))
             },
         )
     }
@@ -219,7 +215,7 @@ impl HostedBackend for Recovery {
         _: &RuntimeHandle,
         command: &crate::hosted::RuntimeRecoveryCommand,
     ) -> Result<Vec<u8>> {
-        Ok(command.input.clone())
+        Ok(command.fixture_input().to_vec())
     }
     async fn provision(&self, _: ProviderSandboxRequest) -> Result<RuntimeHandle> {
         panic!("no allocation")

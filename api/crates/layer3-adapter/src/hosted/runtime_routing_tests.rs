@@ -45,9 +45,9 @@ impl HostedBackend for RecoveryBackend {
         handle: &RuntimeHandle,
         command: &super::super::RuntimeRecoveryCommand,
     ) -> Result<Vec<u8>> {
-        assert_eq!(command.program, "/usr/bin/python3");
-        assert_eq!(command.args, ["-I"]);
-        assert_eq!(command.input, b"private-input");
+        assert_eq!(command.fixture_program(), "/usr/bin/python3");
+        assert_eq!(command.fixture_args(), ["-I"]);
+        assert_eq!(command.fixture_input(), b"private-input");
         Ok(format!("{}:{}", self.0, handle.0).into_bytes())
     }
     async fn provision(&self, _: ProviderSandboxRequest) -> Result<RuntimeHandle> {
@@ -78,11 +78,7 @@ async fn recovery_command_keeps_exact_runtime_route_and_never_falls_back_or_allo
         allocate_agent_sandbox: true,
         routing: routes.clone(),
     };
-    let command = super::super::RuntimeRecoveryCommand {
-        program: "/usr/bin/python3".into(),
-        args: vec!["-I".into()],
-        input: b"private-input".to_vec(),
-    };
+    let command = super::super::RuntimeRecoveryCommand::fixture("/usr/bin/python3".into(), vec!["-I".into()], b"private-input".to_vec());
     let native = RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid");
     let legacy = RuntimeHandle::new("existing-provider-runtime");
     for default_new in [true, false] {

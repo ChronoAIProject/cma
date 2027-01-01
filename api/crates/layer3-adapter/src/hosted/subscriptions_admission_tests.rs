@@ -176,11 +176,7 @@ async fn unsupported_backend_exchange_refuses_without_boxing_or_transport_work()
         let error = probe.track(|| {
             port.run_recovery_command_admitted(
                 &runtime,
-                scope.initialize_owned(|| crate::hosted::RuntimeRecoveryCommand {
-                    program: String::new(),
-                    args: Vec::new(),
-                    input: Vec::new(),
-                }),
+                scope.initialize_owned(|| crate::hosted::RuntimeRecoveryCommand::fixture(String::new(), Vec::new(), Vec::new())),
                 &policy,
             )
             .unwrap_err()

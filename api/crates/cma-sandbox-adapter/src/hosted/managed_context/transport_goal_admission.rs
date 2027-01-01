@@ -47,4 +47,11 @@ impl<'a> GoalInput<'a> {
         )?;
         Ok(input)
     }
+
+    // formal: blocked — Render the fixed goal script only after the original admitted input encoding. | Serde JSON | Retain the exact field order, allocation and original script. | hosted::managed_context::transport_goal::tests::goal_commands_keep_the_original_pinned_script_and_input
+    pub fn command_in_scope(&self, scope: &cma_sandbox_contract::ingress_budget::IngressWorkScope) -> Result<cma_sandbox_contract::ingress_budget::OwnedWork<crate::hosted::RuntimeRecoveryCommand>, serde_json::Error> {
+        let input = self.encode()?;
+        Ok(scope.initialize_owned(|| crate::hosted::RuntimeRecoveryCommand::python_script(super::transport_goal::GOAL_SCRIPT, input)))
+    }
+
 }

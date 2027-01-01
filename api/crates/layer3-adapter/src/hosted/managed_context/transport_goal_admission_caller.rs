@@ -1,12 +1,12 @@
 use super::HostedContextRefresh;
-use crate::hosted::{retained_json::JsonFrame, RuntimeRecoveryCommand};
+use crate::hosted::retained_json::JsonFrame;
 use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
 use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
 
-const SCRIPT: &str = include_str!("transport_goal.py");
+use cma_sandbox_adapter::managed_context_goal::GOAL_SCRIPT as SCRIPT;
 
 fn invalid() -> AdmissionRefusal {
     AdmissionRefusal::InvalidPlan {
@@ -88,12 +88,7 @@ impl HostedContextRefresh {
                 if before.is_none() {
                     return Ok(scope.initialize_owned(|| false));
                 }
-                let input = plan.encode().map_err(|_| invalid())?;
-                let command = scope.initialize_owned(|| RuntimeRecoveryCommand {
-                    program: "/usr/bin/python3".into(),
-                    args: vec!["-I".into(), "-c".into(), SCRIPT.into()],
-                    input,
-                });
+                let command = plan.command_in_scope(&scope).map_err(|_| invalid())?;
                 let source = self.0.backend.run_recovery_command_admitted(
                     &self.0.handle,
                     command,

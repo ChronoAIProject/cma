@@ -55,6 +55,8 @@
     "api/crates/cma-sandbox-adapter/src/codex/recovery_io.py",
     "api/crates/cma-sandbox-adapter/src/codex/recovery_ledger.py",
     "api/crates/cma-sandbox-adapter/src/codex/recovery_test.py",
+    "api/crates/cma-sandbox-adapter/src/hosted/managed_context/transport_goal.py",
+    "api/crates/cma-sandbox-adapter/src/hosted/managed_context/transport_goal_test.py",
     "api/crates/layer4-runtime/image/initialize-machine-id.py",
     "api/crates/layer4-runtime/src/browser",
     "api/crates/layer4-runtime/src/omarchy"

@@ -482,3 +482,5 @@ pub mod home_port_rules;
 pub use hosted::{deployment_adoption_policy, deployment_bridge, deployment_request_binding, home_mount_bridge, HostedDeployment};
 
 pub(crate) use cma_sandbox_contract::owner_protocol;
+
+pub use hosted::runtime_recovery_command;

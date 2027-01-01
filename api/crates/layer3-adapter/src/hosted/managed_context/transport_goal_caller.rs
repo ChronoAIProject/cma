@@ -10,17 +10,8 @@ impl HostedContextRefresh {
         session: &str,
     ) -> crate::Result<()> {
         let before = self.status().await?;
-        let input = cma_sandbox_adapter::managed_context_goal::goal_input(&self.0.path, session)
+        let command = cma_sandbox_adapter::managed_context_goal::goal_command(&self.0.path, session)
             .ok_or_else(refused)?;
-        let command = super::super::RuntimeRecoveryCommand {
-            program: "/usr/bin/python3".into(),
-            args: vec![
-                "-I".into(),
-                "-c".into(),
-                include_str!("transport_goal.py").into(),
-            ],
-            input,
-        };
         let output = self
             .0
             .backend

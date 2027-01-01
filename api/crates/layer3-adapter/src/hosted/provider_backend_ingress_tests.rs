@@ -356,11 +356,7 @@ fn b6_ingress_provider_legacy_exchange_and_recovery_capabilities_are_unchanged()
     );
     assert_eq!(transport.legacy.0.load(Ordering::SeqCst), 1);
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
-    let command = crate::hosted::RuntimeRecoveryCommand {
-        program: "/fixture".into(),
-        args: vec![],
-        input: vec![],
-    };
+    let command = crate::hosted::RuntimeRecoveryCommand::fixture("/fixture".into(), vec![], vec![]);
     assert!(matches!(
         backend
             .run_recovery_command(&handle, &command)

@@ -65,9 +65,9 @@ impl HostedBackend for Source {
             move |_| async move {
                 self.calls.fetch_add(1, SeqCst);
                 assert_eq!(handle.as_str(), "synthetic-runtime");
-                assert_eq!(command.program, "/usr/bin/python3");
-                assert_eq!(command.args, ["-I", "-c", SCRIPT]);
-                assert_eq!(command.input, self.expected_input);
+                assert_eq!(command.fixture_program(), "/usr/bin/python3");
+                assert_eq!(command.fixture_args(), ["-I", "-c", SCRIPT]);
+                assert_eq!(command.fixture_input(), self.expected_input);
                 if self.fault == 2 {
                     return Err(crate::AdapterError::Unavailable(
                         "synthetic recovery failure".into(),
