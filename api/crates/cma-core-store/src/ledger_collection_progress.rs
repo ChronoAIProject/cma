@@ -184,7 +184,7 @@ pub async fn update(
     Ok(next)
 }
 
-// formal: no decision — Read the matching parent and decode it. | MongoDB driver | Report another or an absent parent as a conflict.
+// formal: blocked — Read the matching parent and decode it. | MongoDB driver | Report another or an absent parent as a conflict. | collector_two_workers_use_parent_and_progress_cas_and_preserve_restart_identity
 async fn parent_at(
     sandboxes: &Collection<Document>,
     read_sandbox: ReadSandbox,
