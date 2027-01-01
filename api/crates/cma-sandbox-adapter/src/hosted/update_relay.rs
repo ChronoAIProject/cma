@@ -169,13 +169,7 @@ impl UpdateRelay {
     }
 }
 
-#[cfg(test)]
-#[path = "update_relay_tests.rs"]
-mod tests;
 
-#[cfg(test)]
-#[path = "update_relay_ingress_tests.rs"]
-mod ingress_tests;
 
 // formal: blocked — Reserve queue storage and forward admitted updates in order while the output remains open. | Tokio channels and shared allocation custody | Keep the original queue capacity, owner-scoped receiver, and send/error ordering. | hosted::update_relay::ingress_tests::admitted_relay_releases_queue_only_after_sender_and_cancelled_receiver_teardown
 pub(super) fn spawn_admitted(

@@ -7,10 +7,6 @@ macro_rules! hosted_runtime_routing_binding {
 use super::*;
 use cma_sandbox_adapter::runtime_routing_backend_ingress::{admitted_runtime_route, AdmittedRuntimeRoute};
 use crate::ingress_budget::{AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
-#[path = "runtime_routing_provider_binding.rs"]
-mod provider;
-#[path = "runtime_routing_selection_binding.rs"]
-mod selection;
 pub use self::provider::RuntimeRoutingStore;
 /// New allocations use the selected provider. Existing runtime handles retain
 /// their provider during rollout and rollback; inventory includes both owners.
@@ -554,11 +550,6 @@ super::super::adapter::routing_hosted_backend! {
     }
 }
 
-#[cfg(test)]
-#[path = "runtime_routing_backend_ingress_tests.rs"]
-mod ingress_tests;
 
-#[path = "retained_startup_policy_routing_binding.rs"]
-mod retained_policy;
     };
 }
