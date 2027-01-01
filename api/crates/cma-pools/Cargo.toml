@@ -1662,3 +1662,15 @@ text = "Choose the cold target's recorded owner and whether the committed target
 items = [
     "cold_provision", "cold_provision::cold_provision_owner", "cold_provision::cold_target_needs_wake",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the exact early backoff and retry limit for warm pool transactions."
+items = [
+    "transaction_retry", "transaction_retry::pool_retry_allowed", "transaction_retry::pool_retry_delay",
+    "transaction_retry::PoolRetryDelay", "transaction_retry::PoolRetryDelay::Immediate",
+    "transaction_retry::PoolRetryDelay::Jitter", "transaction_retry::PoolRetryDelay::Jitter::0",
+    "transaction_retry::PoolRetryDelay::Standard", "transaction_retry::PoolRetryDelay::Standard::0",
+    "transaction_retry::PoolRetryJitter", "transaction_retry::PoolRetryJitter::First",
+    "transaction_retry::PoolRetryJitter::Second", "transaction_retry::PoolRetryJitter::micros",
+]

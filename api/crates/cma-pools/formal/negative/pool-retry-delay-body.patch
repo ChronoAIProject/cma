@@ -1,0 +1,7 @@
+--- a/src/transaction_retry.rs
++++ b/src/transaction_retry.rs
+@@ -43,3 +43,3 @@
+         2 => PoolRetryDelay::Jitter(PoolRetryJitter::Second),
+-        _ => PoolRetryDelay::Standard(attempt - 2),
++        _ => PoolRetryDelay::Standard(attempt - 1),
+     }

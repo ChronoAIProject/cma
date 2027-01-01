@@ -70,6 +70,8 @@ mod cold_provision;
 mod desired_release;
 #[path = "cases/target_step.rs"]
 mod target_step;
+#[path = "cases/transaction_retry.rs"]
+mod transaction_retry;
 #[path = "cases/target_bson.rs"]
 mod target_bson;
 #[path = "cases/warm_pool.rs"]

@@ -52,6 +52,7 @@ pub mod selection;
 pub mod spare_retirement;
 pub mod target_operation;
 pub mod target_step;
+pub mod transaction_retry;
 pub mod text_order;
 pub mod warm_pool;
 mod writable_shape;

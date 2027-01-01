@@ -114,7 +114,35 @@ use cma_pools::desired_release::{desired_release_plan, inventory_capacity, Desir
 
 use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
 
+use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay, PoolRetryJitter};
+
 verus! {
+
+pub fn check_pool_retry_jitter() {
+    let first = PoolRetryJitter::First.micros(1);
+    let second = PoolRetryJitter::Second.micros(1);
+    let wrapped = PoolRetryJitter::First.micros(u64::MAX);
+    assert(first == 237 && second == 501 && wrapped == 279); // checks pool_retry_jitter_rule as pool-retry-jitter with check_pool_retry_jitter in transaction_retry::pool_transaction_retry_keeps_exact_delays_and_limits
+}
+
+pub fn check_pool_retry_delay(attempt: usize)
+    requires attempt >= 3,
+{
+    let immediate = pool_retry_delay(0);
+    let first = pool_retry_delay(1);
+    let second = pool_retry_delay(2);
+    let standard = pool_retry_delay(attempt);
+    assert(immediate is Immediate && first == PoolRetryDelay::Jitter(PoolRetryJitter::First) && second == PoolRetryDelay::Jitter(PoolRetryJitter::Second) && (standard matches PoolRetryDelay::Standard(offset) && offset as int + 2 == attempt as int)); // checks pool_retry_delay_rule as pool-retry-delay with check_pool_retry_delay in transaction_retry::pool_transaction_retry_keeps_exact_delays_and_limits
+}
+
+pub fn check_pool_retry_allowed(attempt: usize, limit: usize) {
+    let before_last = pool_retry_allowed(6, 8, true);
+    let last = pool_retry_allowed(7, 8, true);
+    let terminal = pool_retry_allowed(0, 8, false);
+    let empty = pool_retry_allowed(0, 0, true);
+    let allowed = pool_retry_allowed(attempt, limit, true);
+    assert(before_last && !last && !terminal && !empty && (allowed <==> attempt as int + 1 < limit as int)); // checks pool_retry_allowed_rule as pool-retry-allowed with check_pool_retry_allowed in transaction_retry::pool_transaction_retry_keeps_exact_delays_and_limits
+}
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
     let normal = pool_admin_receipt_expires_at(10);
