@@ -168,8 +168,52 @@ pub(crate) use workspace::tests::fixture::{
 mod admission;
 #[path = "agent_lifecycle_desktop.rs"]
 mod desktop;
-#[path = "agent_lifecycle_image.rs"]
-mod image;
+mod image {
+    use async_trait::async_trait;
+    use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
+
+    #[async_trait]
+    pub(crate) trait ImageResolver: Send + Sync {
+        fn retirement_enabled(&self) -> bool {
+            false
+        }
+
+        async fn resolve(
+            &self,
+            delegated_credential: Option<&str>,
+            image: &AgentLifecycleImageReference,
+        ) -> Result<String, AgentLifecycleProvisioningError>;
+
+        async fn resolve_retained(
+            &self,
+            delegated_credential: Option<&str>,
+            image: &AgentLifecycleImageReference,
+            _pinned_reference: &str,
+        ) -> Result<String, AgentLifecycleProvisioningError> {
+            self.resolve(delegated_credential, image).await
+        }
+    }
+
+    /// Refuse new custom image selections while preserving persisted runtime pins.
+    pub(crate) struct RetiredImageResolver;
+
+    #[async_trait]
+    impl ImageResolver for RetiredImageResolver {
+        fn retirement_enabled(&self) -> bool {
+            true
+        }
+
+        async fn resolve(
+            &self,
+            _delegated_credential: Option<&str>,
+            _image: &AgentLifecycleImageReference,
+        ) -> Result<String, AgentLifecycleProvisioningError> {
+            Err(AgentLifecycleProvisioningError::ImageSelectionUnsupported)
+        }
+    }
+
+    pub(crate) use cma_sandbox_ops::lifecycle_image::valid_immutable_image;
+}
 mod repository_preflight;
 pub(crate) mod runtime_canary;
 #[path = "agent_lifecycle_policy_port.rs"]
