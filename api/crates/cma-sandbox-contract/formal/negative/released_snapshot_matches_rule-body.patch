@@ -1,0 +1,8 @@
+--- a/src/released_runtime_rules.rs
++++ b/src/released_runtime_rules.rs
+@@ -33,4 +33,4 @@
+             _ => false,
+         }
+-        && pinned.lanes == requested.lanes
++        && pinned.lanes.is_some() == requested.lanes.is_some()
+ }

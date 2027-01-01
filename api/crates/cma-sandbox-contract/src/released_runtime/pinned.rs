@@ -19,35 +19,53 @@ pub struct ReleasedRuntime {
     pub lane_revisions: Option<ReleasedLaneRevisions>,
 }
 
-pub use cma_sandbox_contract::released_runtime::{ReleasedLaneRevisions, StaleReleasedRuntime};
+use cma_runtime_wire::{
+    capabilities::RUNTIME_CONTRACT_LABEL,
+    runtime::RuntimeImage,
+    runtime_bootstrap::{RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL},
+    runtime_versions::RUNTIME_CONTRACT_VERSION,
+};
+
+use super::{ReleasedLaneRevisions, StaleReleasedRuntime};
+use crate::released_runtime_rules::{
+    released_image_allowed, released_snapshot_matches, ReleaseIdentity,
+};
 
 impl ReleasedRuntime {
     /// The deployment-owned image for `uri` when it is one of this release's
     /// lanes, labelled with the runtime contract this build supports.
-    pub fn image(&self, uri: &str) -> Option<crate::RuntimeImage> {
-        (uri == self.agent || self.machine.as_deref() == Some(uri))
+    // formal: core — Render only an exact original release lane image. | released_runtime_rules::released_image_allowed
+    pub fn image(&self, uri: &str) -> Option<RuntimeImage> {
+        released_image_allowed(&self.agent, self.machine.as_deref(), uri)
             .then(|| released_image(uri.to_owned()))
+    }
+
+    // formal: no decision — Borrow the original release, lane revisions and complete image identities.
+    fn identity(&self) -> ReleaseIdentity<'_> {
+        ReleaseIdentity {
+            revision: self.revision,
+            agent: &self.agent,
+            machine: self.machine.as_deref(),
+            lanes: self
+                .lane_revisions
+                .map(|lanes| (lanes.agent, lanes.machine)),
+        }
     }
 }
 
 /// Metadata for a deployment-owned, pinned CMA runtime image; never a user
 /// image. Cold allocation and administered warm pools use the same contract.
-pub fn released_image(uri: String) -> crate::RuntimeImage {
-    crate::RuntimeImage {
+// formal: no decision — Construct the exact release image and three fixed labels.
+pub fn released_image(uri: String) -> RuntimeImage {
+    RuntimeImage {
         uri,
         labels: std::collections::BTreeMap::from([
             (
-                crate::RUNTIME_CONTRACT_LABEL.into(),
-                crate::RUNTIME_CONTRACT_VERSION.to_string(),
+                RUNTIME_CONTRACT_LABEL.into(),
+                RUNTIME_CONTRACT_VERSION.to_string(),
             ),
-            (
-                crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-                "1".into(),
-            ),
-            (
-                crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
-                "2".into(),
-            ),
+            (RUNTIME_BOOTSTRAP_LABEL.into(), "1".into()),
+            (RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into()),
         ]),
     }
 }
@@ -63,6 +81,7 @@ pub trait ReleasedRuntimeSource: Send + Sync + std::fmt::Debug {
     fn require_current(&self, released: &ReleasedRuntime) -> Result<(), StaleReleasedRuntime>;
 
     /// A durable fence may discover a change before the background refresh.
+    // formal: no decision — Preserve the default no-op refresh.
     async fn refresh_after_stale(&self) {}
 }
 
@@ -71,6 +90,7 @@ pub trait ReleasedRuntimeSource: Send + Sync + std::fmt::Debug {
 pub struct PinnedReleasedRuntime(ReleasedRuntime);
 
 impl PinnedReleasedRuntime {
+    // formal: no decision — Store the supplied image pins and the original zero revision.
     pub fn new(agent: impl Into<String>, machine: Option<String>) -> Self {
         Self(ReleasedRuntime {
             revision: 0,
@@ -82,12 +102,14 @@ impl PinnedReleasedRuntime {
 }
 
 impl ReleasedRuntimeSource for PinnedReleasedRuntime {
+    // formal: no decision — Copy the original immutable deployment release.
     fn snapshot(&self) -> ReleasedRuntime {
         self.0.clone()
     }
 
+    // formal: core — Accept only the exact pinned release and all its revision evidence. | released_runtime_rules::released_snapshot_matches
     fn require_current(&self, released: &ReleasedRuntime) -> Result<(), StaleReleasedRuntime> {
-        if *released == self.0 {
+        if released_snapshot_matches(self.0.identity(), released.identity()) {
             Ok(())
         } else {
             Err(StaleReleasedRuntime)
