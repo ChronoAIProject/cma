@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -116,3 +116,3 @@
+         if matched {
+-            return Some(index);
++            return None;
+         }

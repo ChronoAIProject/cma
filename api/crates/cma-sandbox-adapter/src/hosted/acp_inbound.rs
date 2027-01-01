@@ -2,7 +2,7 @@
 use super::acp_inbound_policy::{
     inbound_method, inbound_response, inbound_terminal, locator_allowed, locator_identity,
     locator_scope, InboundMethod, legacy_permission_preferences, legacy_permission_answer,
-    LegacyPermissionDecision, LegacyPermissionKind,
+    LegacyPermissionDecision, LegacyPermissionKind, legacy_first_matching,
 };
 use agent_client_protocol_schema::v1::{PermissionOption, PermissionOptionKind};
 use cma_runtime_wire::hosted::acp_inbound::{
@@ -70,7 +70,7 @@ pub fn restore_locator(id: &str, locator: &PermissionLocator, session: &str) -> 
     })
 }
 
-// formal: blocked — Select the first original option of the preferred kind before considering the fallback. | ACP schema option projection, slice iterator and Serde JSON | Visit the original unbounded slice for each checked kind in order; preserve the first match, no copies or extra option allocation. | acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
+// formal: blocked — Select the first original option of the preferred kind before considering the fallback. | ACP schema option projection and Serde JSON | Apply the checked first-match rule to the original unbounded slice for each checked kind in order; preserve the first match, no copies or extra option allocation. | acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
 pub fn outcome_for(decision: PermissionDecision, options: &[PermissionOption]) -> Value {
     let decision = match decision {
         PermissionDecision::Allow => LegacyPermissionDecision::Allow,
@@ -85,9 +85,11 @@ pub fn outcome_for(decision: PermissionDecision, options: &[PermissionOption]) -
         LegacyPermissionKind::RejectAlways => PermissionOptionKind::RejectAlways,
     };
     let selected = first_and_second.and_then(|(first, second)| {
-        let first = options.iter().find(|option| option.kind == original_kind(first));
+        let first = legacy_first_matching(options, |option| option.kind == original_kind(first))
+            .map(|index| &options[index]);
         let second = if first.is_none() {
-            options.iter().find(|option| option.kind == original_kind(second))
+            legacy_first_matching(options, |option| option.kind == original_kind(second))
+                .map(|index| &options[index])
         } else {
             None
         };

@@ -91,3 +91,32 @@ pub fn legacy_permission_answer<'a, T>(first: Option<&'a T>, second: Option<&'a 
         None => second,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    requires legacy_option_match_answers(rows, matches),
+    ensures legacy_first_matching_rule(rows, matches, selected),
+))]
+pub fn legacy_first_matching<'a, T, F: Fn(&'a T) -> bool>(rows: &'a [T], matches: F) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(), legacy_option_match_answers(rows, matches),
+            forall |i: int| 0 <= i < index ==> !#[trigger] legacy_option_matches(&rows@[i], matches),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(legacy_option_match_answer(&rows@[index as int], matches));
+        }
+        let matched = matches(&rows[index]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(legacy_option_matches(&rows@[index as int], matches) == matched);
+        }
+        if matched {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
