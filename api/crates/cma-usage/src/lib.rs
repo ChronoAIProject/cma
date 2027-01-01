@@ -29,6 +29,7 @@ pub mod report_inventory_rules;
 pub mod report_projection_writer_rules;
 pub mod report_read_rules;
 pub mod report_pressure_rules;
+pub mod report_store_startup_rules;
 #[cfg(feature = "reporting")]
 pub mod usage_store_rules;
 #[cfg(feature = "reporting")]

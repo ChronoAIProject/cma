@@ -56,6 +56,7 @@ pub(crate) struct ReportingStore {
 impl std::ops::Deref for ReportingStore {
     type Target = cma_usage::ReportingStore;
 
+    // formal: no decision — Borrow the Usage persistence directly.
     fn deref(&self) -> &Self::Target {
         &self.persistence
     }
@@ -205,6 +206,7 @@ impl ReportingStore {
             .await
     }
 
+    // formal: blocked — Read MongoDB rollups in the caller session after the timer checks the circuit through report_pressure_refuses. | measured_intervals_reconcile_with_owner_reports_and_allocated_usage
     pub(crate) async fn metric_rollups(
         &self,
         session: &mut mongodb::ClientSession,
@@ -222,6 +224,7 @@ impl ReportingStore {
         .await
     }
 
+    // formal: blocked — Open the MongoDB read snapshot through the circuit guarded by report_pressure_refuses, then use that session for the live read. | collection_enabled_keeps_measured_results_and_corrupt_source_failures
     pub(crate) async fn live_readings(
         &self,
         ids: &[String],
@@ -230,6 +233,7 @@ impl ReportingStore {
         self.live_readings_at(ids, &mut session).await
     }
 
+    // formal: blocked — Forward the original MongoDB snapshot, IDs and deadline to the live cursor reader. | collection_enabled_keeps_measured_results_and_corrupt_source_failures
     pub(crate) async fn live_readings_at(
         &self,
         ids: &[String],
@@ -274,6 +278,7 @@ impl ReportingStore {
         self.persistence.first_binding_at().await
     }
 
+    // formal: blocked — Use the original MongoDB snapshot after the circuit check guarded by report_pressure_refuses. | pressure_defers_one_generation_without_publishing_partial_rows
     pub(crate) async fn snapshot(&self) -> Result<mongodb::ClientSession> {
         self.check_circuit(now())?;
         self.persistence.snapshot().await
@@ -301,6 +306,7 @@ impl ReportingStore {
             .await
     }
 
+    // formal: blocked — Send the MongoDB allocation-cache batch through report_bulk_update_allowed and report_bulk_update_applied with the allocation deadline. | stale_allocation_projection_rebuilds_at_the_same_watermark
     pub(crate) async fn allocation_cache_updates(&self, updates: Vec<Document>) -> Result<()> {
         self.bulk_updates_with_deadline(
             super::sandbox_usage_rollups::COLLECTION,
@@ -338,6 +344,7 @@ impl ReportingStore {
         Ok(store)
     }
 
+    // formal: blocked — Use the MongoDB pool and original startup observers around the proved reporting_pool_settings plan. | reporting_pool_config_overrides_uri_without_changing_pressure_limits
     pub(crate) async fn open_with_budgets(
         uri: &str,
         database: &str,
@@ -346,18 +353,22 @@ impl ReportingStore {
         pool_size: u32,
     ) -> Result<Arc<Self>> {
         let circuit = Arc::default();
-        let (client, db) = cma_usage::pool::connect(uri, database, pool_size, |options| {
-            super::transaction_barrier::bind(options, database);
-            budget::observe(options, Arc::clone(&circuit));
-        })
+        let persistence = cma_usage::pool::open_reporting_store(
+            uri,
+            database,
+            key,
+            pool_size,
+            tx::REPORTING_POLICY,
+            |options| {
+                super::transaction_barrier::bind(options, database);
+                budget::observe(options, Arc::clone(&circuit));
+            },
+            || tracing::info!(max_pool_size = pool_size, "reporting MongoDB pool configured"),
+        )
         .await?;
-        tracing::info!(
-            max_pool_size = pool_size,
-            "reporting MongoDB pool configured"
-        );
         Ok(Arc::new(Self {
             budgets,
-            persistence: cma_usage::ReportingStore::new(client, db, key, tx::REPORTING_POLICY),
+            persistence,
             circuit,
             notifications: Arc::default(),
             #[cfg(test)]
@@ -365,6 +376,7 @@ impl ReportingStore {
             view_policy: Arc::default(),
         }))
     }
+    // formal: blocked — Pass the original atomic timestamp to report_pressure_refuses through the pressure adapter. | reporting_callback_preserves_pool_metrics_and_circuit_with_expiry
     pub(crate) fn check_circuit(&self, now: u64) -> Result<()> {
         budget::check(&self.circuit, now)
     }

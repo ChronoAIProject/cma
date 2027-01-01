@@ -438,6 +438,7 @@ pub(crate) mod sandbox_metric_bindings;
 pub(crate) use cma_usage::metric_rollups as sandbox_metric_rollups;
 #[path = "sandbox_usage_rollups/ports.rs"]
 pub(crate) mod sandbox_usage_rollups;
+#[path = "usage_reports/application_ports.rs"]
 pub(crate) mod usage_reports;
 
 #[cfg(test)]

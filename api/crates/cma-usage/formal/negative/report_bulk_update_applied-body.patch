@@ -1,0 +1,5 @@
+--- a/src/report_store_startup_rules.rs
++++ b/src/report_store_startup_rules.rs
+@@ -43,1 +43,1 @@
+-    !write_concern_present && !matches!(write_errors, Some(count) if count != 0)
++    !matches!(write_errors, Some(count) if count != 0)

@@ -1,6 +1,9 @@
 //! MongoDB handles and operations used by the reporting persistence.
 use crate::sandbox_metrics::{cursor::CursorSigner, MetricsError, Result};
-use crate::{transaction_scope as tx, unavailable};
+use crate::{
+    report_store_startup_rules::{report_bulk_update_allowed, report_bulk_update_applied},
+    transaction_scope as tx, unavailable,
+};
 use mongodb::{
     bson::{doc, Document},
     Client, ClientSession, Collection, Database,
@@ -47,6 +50,7 @@ impl ReportingStore {
             .map_err(unavailable)
     }
 
+    // formal: core — Apply the original bulk limit and check the actual MongoDB reply through the proved rule. | report_store_startup_rules::report_bulk_update_applied
     pub async fn bulk_updates_with_deadline(
         &self,
         collection: &str,
@@ -54,7 +58,7 @@ impl ReportingStore {
         session: Option<&mut mongodb::ClientSession>,
         deadline: Duration,
     ) -> tx::Result<()> {
-        if updates.len() > 200 {
+        if !report_bulk_update_allowed(updates.len()) {
             return Err(MetricsError::Busy.into());
         }
         let command = self.db.run_command(
@@ -65,13 +69,34 @@ impl ReportingStore {
             None => command.await,
         }
         .map_err(tx::mongo)?;
-        if result
-            .get_array("writeErrors")
-            .is_ok_and(|errors| !errors.is_empty())
-            || result.contains_key("writeConcernError")
-        {
+        if !bulk_reply_applied(&result) {
             return Err(tx::ErrorKind::Command(result));
         }
         Ok(())
+    }
+}
+
+// formal: core — Project the actual MongoDB array length and presence of the write-concern field. | report_store_startup_rules::report_bulk_update_applied
+fn bulk_reply_applied(reply: &Document) -> bool {
+    let write_errors = reply.get_array("writeErrors").ok().map(Vec::len);
+    report_bulk_update_applied(write_errors, reply.contains_key("writeConcernError"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::bson::Bson;
+
+    #[test]
+    fn bulk_reply_uses_exact_mongodb_field_shapes() {
+        assert!(bulk_reply_applied(&doc! {}));
+        assert!(bulk_reply_applied(&doc! {"writeErrors": Bson::Array(vec![])}));
+        assert!(bulk_reply_applied(&doc! {"writeErrors": {"code": 9}}));
+        assert!(!bulk_reply_applied(&doc! {"writeErrors": [{"code": 9}]}));
+        assert!(!bulk_reply_applied(&doc! {"writeConcernError": Bson::Null}));
+        assert!(!bulk_reply_applied(&doc! {
+            "writeErrors": [],
+            "writeConcernError": {"code": 64},
+        }));
     }
 }

@@ -6523,3 +6523,19 @@ items = [
     "usage_save_custody_rules::usage_save_image_fence",
     "usage_save_custody_rules::usage_source_dispatch",
 ]
+
+[[package.metadata.cma.does]]
+description = "Own reporting store startup settings and the MongoDB bulk-write envelope."
+items = [
+    "pool::open_reporting_store",
+    "report_store_startup_rules",
+    "report_store_startup_rules::ReportingPoolSettings",
+    "report_store_startup_rules::ReportingPoolSettings::max_pool_size",
+    "report_store_startup_rules::ReportingPoolSettings::min_pool_size",
+    "report_store_startup_rules::ReportingPoolSettings::max_connecting",
+    "report_store_startup_rules::ReportingPoolSettings::connect_timeout_seconds",
+    "report_store_startup_rules::ReportingPoolSettings::server_selection_timeout_seconds",
+    "report_store_startup_rules::reporting_pool_settings",
+    "report_store_startup_rules::report_bulk_update_allowed",
+    "report_store_startup_rules::report_bulk_update_applied",
+]

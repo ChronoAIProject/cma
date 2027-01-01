@@ -1272,3 +1272,5 @@ mod retained_report_view_boundary;
 mod scoped_report_reads_boundary;
 #[cfg(feature = "reporting")]
 mod pool_pressure_boundary;
+#[cfg(feature = "reporting")]
+mod report_store_startup_boundary;

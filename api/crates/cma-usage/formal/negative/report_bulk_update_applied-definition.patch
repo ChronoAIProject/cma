@@ -1,0 +1,5 @@
+--- a/src/report_store_startup_rules_spec.rs
++++ b/src/report_store_startup_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    applied <==> (write_errors.is_none() || write_errors == Some(0)) && !write_concern_present
++    applied ==> (write_errors.is_none() || write_errors == Some(0)) && !write_concern_present

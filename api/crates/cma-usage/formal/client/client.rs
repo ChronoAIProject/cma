@@ -1007,3 +1007,4 @@ mod aggregate_projection_writer_client;
 mod retained_report_view_client;
 mod scoped_report_reads_client;
 mod report_pressure_client;
+mod report_store_startup_client;
