@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
+use futures_util::TryStreamExt;
 use layer2_core::ids::{
     LaunchId, PlacementId, PublicTriggerId, ServiceHandoffId, SubjectId, TriggerId,
 };
 use layer2_core::trigger_domain::{
-    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchStoreError,
-    ServiceConnectionHandoff,
+    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchReview, LaunchReviewPlace,
+    LaunchStoreError, ServiceConnectionHandoff,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
@@ -333,6 +334,44 @@ pub(super) async fn due(
         launches.is_empty(),
     );
     Ok(launches.into_iter().map(|launch| launch.id).collect())
+}
+
+/// Name the Launches whose first message has no clear result, through the index
+/// for due work. Only their keys are read here. The caller reads each Launch
+/// with its receipts on its own, so that a slow one holds up no other.
+pub(super) async fn unclear_first_messages(
+    store: &MongoTriggerDefinitionStore,
+    after: Option<&LaunchReviewPlace>,
+    limit: u16,
+) -> Result<Vec<LaunchReview>, LaunchStoreError> {
+    if limit == 0 || limit > layer2_core::trigger_domain::MAX_LAUNCH_EVENT_LIMIT {
+        return Err(LaunchStoreError::InvalidCursor);
+    }
+    let mut cursor = store
+        .launch_data
+        .launches
+        .find(super::due::unclear_message_filter(after))
+        .sort(doc! { "work_ready_at": 1_i32, "work_lease_expires_at": 1_i32, "_id": 1_i32 })
+        .projection(doc! { "work_ready_at": 1_i32, "owner": 1_i32 })
+        .limit(i64::from(limit))
+        .await
+        .map_err(unavailable)?;
+    let mut waiting = Vec::new();
+    while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
+        let key = |name| {
+            document
+                .get_str(name)
+                .map_err(|_| corrupt("stored Launch has no usable work key"))
+        };
+        waiting.push(LaunchReview {
+            place: LaunchReviewPlace {
+                ready_at: key("work_ready_at")?.to_owned(),
+                id: LaunchId(key("_id")?.to_owned()),
+            },
+            owner: SubjectId::new(key("owner")?),
+        });
+    }
+    Ok(waiting)
 }
 
 pub(super) async fn launch_in_session(

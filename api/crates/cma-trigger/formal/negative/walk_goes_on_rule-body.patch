@@ -1,0 +1,8 @@
+--- a/src/message_review_rules.rs
++++ b/src/message_review_rules.rs
+@@ -54,4 +54,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(more => ensures walk_goes_on_rule(read, batch, more)))]
+ pub fn walk_goes_on(read: usize, batch: u16) -> bool {
+-    read >= batch as usize
++    read > batch as usize
+ }

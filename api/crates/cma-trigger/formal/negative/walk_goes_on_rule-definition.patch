@@ -1,0 +1,9 @@
+--- a/src/message_review_rules_spec.rs
++++ b/src/message_review_rules_spec.rs
+@@ -15,5 +15,5 @@
+ 
+ pub open spec fn walk_goes_on_rule(read: usize, batch: u16, more: bool) -> bool {
+-    !more == (read < batch)
++    !more == (read <= batch)
+ }
+ 

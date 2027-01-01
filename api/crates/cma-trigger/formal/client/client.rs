@@ -2,6 +2,7 @@ use cma_trigger::rules::*;
 use vstd::prelude::*;
 
 mod authority_client;
+mod message_review_client;
 
 verus! {
 

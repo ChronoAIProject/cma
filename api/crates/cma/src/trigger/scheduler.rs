@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use layer2_core::trigger_domain::LaunchReviewPlace;
 use layer2_core::LaunchId;
 use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
@@ -13,6 +14,9 @@ use tokio::time::MissedTickBehavior;
 use cma_trigger::{LaunchWorker, LaunchWorkerError};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+/// How often one batch of unclear first messages is read. Other blocked
+/// Launches are read every second. The worker limits every read of a round.
+const REVIEW_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_CONCURRENT_LAUNCHES: usize = 8;
 const WORK_BATCH_SIZE: u16 = 50;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -28,6 +32,12 @@ pub(crate) struct LaunchScheduler {
 trait LaunchScheduleWork: Send + Sync {
     async fn due(&self, now: SystemTime) -> Result<Vec<LaunchId>, LaunchWorkerError>;
     async fn run_one(&self, id: &LaunchId, now: SystemTime) -> Result<bool, LaunchWorkerError>;
+    /// Read one batch of unclear first messages, and return where to go on.
+    async fn review(
+        &self,
+        after: Option<LaunchReviewPlace>,
+        now: SystemTime,
+    ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError>;
 }
 
 #[async_trait::async_trait]
@@ -43,6 +53,17 @@ impl LaunchScheduleWork for LaunchWorker {
         DiagnosticContext::background("launch_scheduler")
             .with_phase("execution")
             .scope(self.run_scheduled(id, now))
+            .await
+    }
+
+    async fn review(
+        &self,
+        after: Option<LaunchReviewPlace>,
+        now: SystemTime,
+    ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError> {
+        DiagnosticContext::background("launch_scheduler")
+            .with_phase("message_review")
+            .scope(self.review_first_messages(after, now))
             .await
     }
 }
@@ -110,7 +131,10 @@ impl LaunchScheduler {
                                     work.completed(result);
                                 }
                             }
-                            _ = ticker.tick() => work.poll(),
+                            _ = ticker.tick() => {
+                                work.poll();
+                                work.review();
+                            }
                         }
                         if !*shutdown.borrow() {
                             work.fill_slots();
@@ -143,11 +167,13 @@ impl LaunchScheduler {
 
 enum TaskKind {
     Due,
+    Review,
     Launch(LaunchId),
 }
 
 enum TaskOutput {
     Due(Vec<LaunchId>),
+    Reviewed(Option<LaunchReviewPlace>),
     Completed(bool),
 }
 
@@ -162,6 +188,9 @@ struct ScheduledWork {
     in_flight: BTreeSet<LaunchId>,
     queued: VecDeque<LaunchId>,
     polling: bool,
+    reviewing: bool,
+    review_at: tokio::time::Instant,
+    review_after: Option<LaunchReviewPlace>,
 }
 
 impl ScheduledWork {
@@ -175,6 +204,9 @@ impl ScheduledWork {
             in_flight: BTreeSet::new(),
             queued: VecDeque::new(),
             polling: false,
+            reviewing: false,
+            review_at: tokio::time::Instant::now() + REVIEW_INTERVAL,
+            review_after: None,
         }
     }
 
@@ -198,6 +230,26 @@ impl ScheduledWork {
             self.kinds.insert(task.id(), TaskKind::Due);
             self.polling = true;
         }
+    }
+
+    /// Start the next round over unclear first messages. It is separate from
+    /// due work, because these Launches cannot be claimed.
+    fn review(&mut self) {
+        let now = tokio::time::Instant::now();
+        if self.reviewing || now < self.review_at {
+            return;
+        }
+        let worker = Arc::clone(&self.worker);
+        let after = self.review_after.clone();
+        let task = self.tasks.spawn(async move {
+            worker
+                .review(after, SystemTime::now())
+                .await
+                .map(TaskOutput::Reviewed)
+        });
+        self.kinds.insert(task.id(), TaskKind::Review);
+        self.reviewing = true;
+        self.review_at = now + REVIEW_INTERVAL;
     }
 
     fn fill_slots(&mut self) {
@@ -226,10 +278,10 @@ impl ScheduledWork {
             Ok((id, _)) => *id,
             Err(error) => error.id(),
         };
-        let phase = if matches!(self.kinds.get(&id), Some(TaskKind::Due)) {
-            "discovery"
-        } else {
-            "execution"
+        let phase = match self.kinds.get(&id) {
+            Some(TaskKind::Due) => "discovery",
+            Some(TaskKind::Review) => "message_review",
+            Some(TaskKind::Launch(_)) | None => "execution",
         };
         let outcome = match &result {
             Ok((_, Ok(_))) => "ok",
@@ -246,6 +298,10 @@ impl ScheduledWork {
                 self.polling = false;
                 None
             }
+            Some(TaskKind::Review) => {
+                self.reviewing = false;
+                None
+            }
             Some(TaskKind::Launch(id)) => {
                 self.in_flight.remove(&id);
                 Some(id)
@@ -260,6 +316,7 @@ impl ScheduledWork {
                     .filter(|id| !self.in_flight.contains(id))
                     .collect();
             }
+            Ok((_, Ok(TaskOutput::Reviewed(next)))) => self.review_after = next,
             Ok((_, Ok(TaskOutput::Completed(true)))) => {
                 tracing::debug!(?launch_id, "Trigger Launch work completed");
             }

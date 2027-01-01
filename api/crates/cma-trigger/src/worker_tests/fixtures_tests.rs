@@ -18,11 +18,12 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
     LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEffectKind,
-    LaunchEffectState, LaunchEvent, LaunchResolution, LaunchSeed, LaunchStore, LaunchStoreError,
-    LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot, ResolvedResource,
-    ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
-    ServiceRequirement, ServiceRequirementState, Theme, TriggerConsent, TriggerContent, TriggerId,
-    TriggerRevision, TriggerTarget, WorkspaceReusePolicy,
+    LaunchEffectState, LaunchEvent, LaunchResolution, LaunchReview, LaunchReviewPlace, LaunchSeed,
+    LaunchStore, LaunchStoreError, LaunchTrustManifest, Presentation, PublicTriggerId,
+    RequirementsSnapshot, ResolvedResource, ResolvedTriggerProfiles, ReusePolicy,
+    ReviewRequirements, SandboxReusePolicy, ServiceRequirement, ServiceRequirementState, Theme,
+    TriggerConsent, TriggerContent, TriggerId, TriggerRevision, TriggerTarget,
+    WorkspaceReusePolicy,
 };
 use layer2_core::{
     rfc3339_at, AgentId, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability, SandboxId,
@@ -59,6 +60,10 @@ pub(super) struct TestLaunchStore {
     fail_claim_once: Mutex<HashSet<LaunchId>>,
     recording: Option<WorkerCalls>,
     refuse_executing_once: AtomicBool,
+    change_before_commit: Mutex<Option<fn(&mut Launch)>>,
+    unusable: Mutex<HashSet<LaunchId>>,
+    silent: Mutex<HashSet<LaunchId>>,
+    list_time: Mutex<std::time::Duration>,
 }
 
 impl TestLaunchStore {
@@ -76,6 +81,36 @@ impl TestLaunchStore {
 
     pub(super) fn stored(&self, id: &LaunchId) -> Launch {
         self.launches.lock().unwrap().get(id).unwrap().clone()
+    }
+
+    /// Another writer changes the Launch between the next read and its commit.
+    pub(super) fn change_before_next_commit(&self, change: fn(&mut Launch)) {
+        *self.change_before_commit.lock().unwrap() = Some(change);
+    }
+
+    /// Let this Launch name an Agent that no longer exists.
+    pub(super) fn forget_agent(&self, id: &LaunchId) {
+        let mut launches = self.launches.lock().unwrap();
+        let launch = launches.get_mut(id).unwrap();
+        let gone = AgentId(format!("agt_gone_{id}"));
+        launch.first_message_evidence.as_mut().unwrap().agent_id = gone.clone();
+        launch.resolution.agent = ResolvedResource::Created(gone);
+        launch.validate().unwrap();
+    }
+
+    /// This stored Launch can no longer be used.
+    pub(super) fn spoil(&self, id: LaunchId) {
+        self.unusable.lock().unwrap().insert(id);
+    }
+
+    /// Reading this Launch never ends.
+    pub(super) fn silence(&self, id: LaunchId) {
+        self.silent.lock().unwrap().insert(id);
+    }
+
+    /// The list of unclear first messages takes this long.
+    pub(super) fn slow_list(&self, time: std::time::Duration) {
+        *self.list_time.lock().unwrap() = time;
     }
 
     pub(super) fn fail_next_claim(&self, id: LaunchId) {
@@ -108,6 +143,13 @@ impl LaunchStore for TestLaunchStore {
         id: &LaunchId,
         owner: &SubjectId,
     ) -> Result<Option<Launch>, LaunchStoreError> {
+        if self.unusable.lock().unwrap().contains(id) {
+            return Err(LaunchStoreError::Corrupt("simulated damage".into()));
+        }
+        let silent = self.silent.lock().unwrap().contains(id);
+        if silent {
+            std::future::pending::<()>().await;
+        }
         Ok(self
             .launches
             .lock()
@@ -151,6 +193,11 @@ impl LaunchStore for TestLaunchStore {
             }
         }
         let mut launches = self.launches.lock().unwrap();
+        if let Some(change) = self.change_before_commit.lock().unwrap().take() {
+            let launch = launches.get_mut(&commit.launch.id).unwrap();
+            change(launch);
+            launch.validate()?;
+        }
         let current = launches
             .get(&commit.launch.id)
             .ok_or(LaunchStoreError::NotFound)?;
@@ -199,6 +246,27 @@ impl LaunchStore for TestLaunchStore {
         due.sort();
         due.truncate(usize::from(limit));
         Ok(due.into_iter().map(|(_, id)| id).collect())
+    }
+
+    async fn unclear_first_messages(
+        &self,
+        after: Option<&LaunchReviewPlace>,
+        limit: u16,
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
+        let time = *self.list_time.lock().unwrap();
+        tokio::time::sleep(time).await;
+        let mut waiting = self
+            .launches
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|launch| launch.awaits_message_result())
+            .map(LaunchReview::from)
+            .filter(|review| after.is_none_or(|after| review.place > *after))
+            .collect::<Vec<_>>();
+        waiting.sort_by(|a, b| a.place.cmp(&b.place));
+        waiting.truncate(usize::from(limit));
+        Ok(waiting)
     }
 
     async fn claim_launch(
@@ -266,6 +334,7 @@ pub(super) struct FakeDriver {
     invalid_result: Mutex<Option<(layer2_core::trigger_domain::LaunchEffectKind, String)>>,
     checkpoint_once: Mutex<Option<layer2_core::trigger_domain::LaunchEffectKind>>,
     agent_failure_once: Mutex<Option<LaunchResourceError>>,
+    silent_agents: Mutex<HashSet<AgentId>>,
     recording: Option<WorkerCalls>,
 }
 
@@ -288,10 +357,16 @@ impl FakeDriver {
             invalid_result: Mutex::new(None),
             checkpoint_once: Mutex::new(None),
             agent_failure_once: Mutex::new(None),
+            silent_agents: Mutex::default(),
             recording: None,
         });
         driver.install_context(inputs);
         driver
+    }
+
+    /// Reading this Agent never ends.
+    pub(super) fn silence_agent(&self, id: AgentId) {
+        self.silent_agents.lock().unwrap().insert(id);
     }
 
     pub(super) fn fail_next_agent_read(&self, failure: LaunchResourceError) {
@@ -555,6 +630,9 @@ impl LaunchResourceDriver for FakeDriver {
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError> {
         if let Some(failure) = self.agent_failure_once.lock().unwrap().take() {
             return Err(failure);
+        }
+        if self.silent_agents.lock().unwrap().contains(id) {
+            std::future::pending::<()>().await;
         }
         Ok(self.agents.lock().unwrap().get(id).cloned())
     }

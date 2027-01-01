@@ -241,6 +241,27 @@ impl LaunchStore for InMemoryLaunchStore {
         Ok(due.into_iter().map(|(_, id)| id).collect())
     }
 
+    async fn unclear_first_messages(
+        &self,
+        after: Option<&LaunchReviewPlace>,
+        limit: u16,
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
+        if limit == 0 || limit > MAX_LAUNCH_EVENT_LIMIT {
+            return Err(LaunchStoreError::InvalidCursor);
+        }
+        let mut waiting = self
+            .lock()
+            .launches
+            .values()
+            .filter(|launch| launch.awaits_message_result())
+            .map(LaunchReview::from)
+            .filter(|review| after.is_none_or(|after| review.place > *after))
+            .collect::<Vec<_>>();
+        waiting.sort_by(|a, b| a.place.cmp(&b.place));
+        waiting.truncate(usize::from(limit));
+        Ok(waiting)
+    }
+
     async fn claim_launch(
         &self,
         id: &LaunchId,

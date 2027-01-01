@@ -21,6 +21,9 @@ struct Probe {
     active: AtomicUsize,
     peak: AtomicUsize,
     fail_poll: AtomicBool,
+    reviews: Mutex<Vec<Option<LaunchReviewPlace>>>,
+    review_results: Mutex<Vec<Result<Option<LaunchReviewPlace>, LaunchWorkerError>>>,
+    review_times: Mutex<Vec<Duration>>,
 }
 
 impl Probe {
@@ -66,6 +69,21 @@ impl LaunchScheduleWork for Probe {
             ));
         }
         Ok(self.jobs.lock().unwrap().keys().cloned().collect())
+    }
+
+    async fn review(
+        &self,
+        after: Option<LaunchReviewPlace>,
+        _now: SystemTime,
+    ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError> {
+        self.reviews.lock().unwrap().push(after);
+        let time = self.review_times.lock().unwrap().pop();
+        tokio::time::sleep(time.unwrap_or_default()).await;
+        self.review_results
+            .lock()
+            .unwrap()
+            .pop()
+            .unwrap_or(Ok(None))
     }
 
     async fn run_one(&self, id: &LaunchId, _now: SystemTime) -> Result<bool, LaunchWorkerError> {
@@ -169,4 +187,53 @@ async fn shutdown_drains_for_a_bounded_time_without_starting_queued_work() {
     scheduler.await.unwrap();
     assert_eq!(probe.count(&queued), 0);
     assert_eq!(probe.active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unclear_messages_are_reviewed_in_a_paced_walk_that_survives_errors() {
+    let probe = Arc::new(Probe::default());
+    let place = LaunchReviewPlace {
+        ready_at: "2026-09-05T00:00:00Z".into(),
+        id: LaunchId("lch_32".into()),
+    };
+    // Taken from the end: a full batch, an error, the rest of the walk.
+    *probe.review_results.lock().unwrap() = vec![
+        Ok(None),
+        Err(LaunchWorkerError::Corrupt(
+            "simulated review failure".into(),
+        )),
+        Ok(Some(place.clone())),
+    ];
+    let (stop, shutdown) = watch::channel(false);
+    let task = probe.scheduler(1).spawn(shutdown);
+    tokio::time::sleep(REVIEW_INTERVAL - Duration::from_secs(1)).await;
+    assert!(probe.reviews.lock().unwrap().is_empty());
+    tokio::time::sleep(REVIEW_INTERVAL * 4).await;
+    assert_eq!(
+        *probe.reviews.lock().unwrap(),
+        [None, Some(place.clone()), Some(place), None]
+    );
+    stop.send(true).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_review_is_not_cut_and_no_second_one_starts_beside_it() {
+    let probe = Arc::new(Probe::default());
+    let place = LaunchReviewPlace {
+        ready_at: "2026-09-05T00:00:00Z".into(),
+        id: LaunchId("lch_8".into()),
+    };
+    // The longest round of the worker: a slow list and a full batch of slow Launches.
+    let longest = Duration::from_secs(70);
+    *probe.review_times.lock().unwrap() = vec![longest];
+    *probe.review_results.lock().unwrap() = vec![Ok(Some(place.clone()))];
+    let (stop, shutdown) = watch::channel(false);
+    let task = probe.scheduler(1).spawn(shutdown);
+    tokio::time::sleep(REVIEW_INTERVAL + longest - Duration::from_secs(1)).await;
+    assert_eq!(*probe.reviews.lock().unwrap(), [None]);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*probe.reviews.lock().unwrap(), [None, Some(place)]);
+    stop.send(true).unwrap();
+    task.await.unwrap();
 }

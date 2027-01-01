@@ -10,6 +10,7 @@ mod driver;
 mod effects;
 mod erased_publisher;
 mod existing;
+mod message_review;
 mod sandbox;
 mod sandbox_progress;
 mod support;

@@ -45,6 +45,7 @@ text = "Define the MongoDB due-work filter and indexes for Trigger definitions, 
 items = [
     "launch_store_due",
     "launch_store_due::filter",
+    "launch_store_due::unclear_message_filter",
     "launch_store_indexes",
     "launch_store_indexes::event_indexes",
     "launch_store_indexes::handoff_indexes",
@@ -373,6 +374,7 @@ items = [
     "LaunchWorker",
     "LaunchWorker::due_work",
     "LaunchWorker::new",
+    "LaunchWorker::review_first_messages",
     "LaunchWorker::run_scheduled",
     "LaunchWorker::run_one",
     "LaunchWorkerConfig",
@@ -399,6 +401,31 @@ items = [
     "ServiceLaunchResourceDependencies::workspaces",
     "ServiceLaunchResourceDriver",
     "ServiceLaunchResourceDriver::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a Launch follows the recorded result of its first message."
+items = [
+    "message_review_rules",
+    "message_review_rules::MessageReview",
+    "message_review_rules::MessageReview::launch_owner",
+    "message_review_rules::MessageReview::agent_owner",
+    "message_review_rules::MessageReview::launch_agent",
+    "message_review_rules::MessageReview::agent",
+    "message_review_rules::MessageReview::seen",
+    "message_review_rules::MessageReview::recorded",
+    "message_review_rules::MessageReview::delivery",
+    "message_review_rules::RecordedDelivery",
+    "message_review_rules::RecordedDelivery::Queued",
+    "message_review_rules::RecordedDelivery::DispatchFenced",
+    "message_review_rules::RecordedDelivery::WriteConfirmed",
+    "message_review_rules::RecordedDelivery::ExecutionObserved",
+    "message_review_rules::RecordedDelivery::Completed",
+    "message_review_rules::RecordedDelivery::Failed",
+    "message_review_rules::RecordedDelivery::RecoveryRequired",
+    "message_review_rules::follow_message",
+    "message_review_rules::walk_goes_on",
 ]
 
 [[package.metadata.cma.does]]

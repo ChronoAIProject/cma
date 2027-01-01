@@ -160,6 +160,40 @@ impl LaunchAdmissionResult {
     }
 }
 
+/// The last Launch that a walk over unclear first messages has read.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LaunchReviewPlace {
+    pub ready_at: String,
+    pub id: LaunchId,
+}
+
+impl LaunchReviewPlace {
+    pub fn of(launch: &Launch) -> Self {
+        Self {
+            ready_at: launch.work.ready_at.clone(),
+            id: launch.id.clone(),
+        }
+    }
+}
+
+/// One Launch of that walk. It names the Launch and its owner, and the caller
+/// reads the Launch itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchReview {
+    pub place: LaunchReviewPlace,
+    pub owner: SubjectId,
+}
+
+impl From<&Launch> for LaunchReview {
+    // formal: no decision — Name the Launch by its own place and owner.
+    fn from(launch: &Launch) -> Self {
+        Self {
+            place: LaunchReviewPlace::of(launch),
+            owner: launch.owner.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchCommit {
     pub expected_revision: u64,
@@ -331,6 +365,18 @@ pub trait LaunchStore: Send + Sync {
     ) -> Result<Vec<LaunchEvent>, LaunchStoreError>;
 
     async fn due_launches(&self, now: &str, limit: u16) -> Result<Vec<LaunchId>, LaunchStoreError>;
+
+    /// Name the Launches whose first message has no clear result yet, in the
+    /// order of their work time and identity, after the given place. This
+    /// claims nothing and reads no Launch. A stored Launch without a usable
+    /// work time, identity or owner has no place in the walk.
+    async fn unclear_first_messages(
+        &self,
+        _after: Option<&LaunchReviewPlace>,
+        _limit: u16,
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
+        Ok(Vec::new())
+    }
 
     async fn claim_launch(
         &self,

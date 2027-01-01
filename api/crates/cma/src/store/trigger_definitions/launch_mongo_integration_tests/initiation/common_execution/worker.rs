@@ -116,22 +116,194 @@ impl LaunchResourceDriver for Driver {
 #[tokio::test]
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn trigger_common_real_launch_worker_settles_bound_effect_and_projects_shared_completion() {
-    run_launch_after_admission(false).await;
+    run_launch_after_admission(false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn operator_stop_keeps_an_admitted_launch_and_common_first_message_exactly_once() {
-    run_launch_after_admission(true).await;
+    run_launch_after_admission(true, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an owned disposable Mongo replica set"]
+async fn trigger_common_launch_follows_an_unclear_first_message_that_arrived() {
+    run_launch_after_admission(false, true).await;
 }
 
 // This scenario nests the real worker, admission and output roots. Allocate its
 // state before polling so the test wrappers do not duplicate it on their stacks.
-fn run_launch_after_admission(stopped: bool) -> impl std::future::Future<Output = ()> {
-    Box::pin(run_launch_scenario(stopped))
+fn run_launch_after_admission(
+    stopped: bool,
+    unclear: bool,
+) -> impl std::future::Future<Output = ()> {
+    Box::pin(run_launch_scenario(stopped, unclear))
 }
 
-async fn run_launch_scenario(stopped: bool) {
+// The Launch waits while its message has no clear result, and is read through
+// the index for due work.
+async fn wait_for_unclear_message(
+    f: &Fixture,
+    worker: &LaunchWorker,
+    launch: &Launch,
+    now: std::time::SystemTime,
+) {
+    let later = |seconds| now + std::time::Duration::from_secs(seconds);
+    assert!(worker.run_scheduled(&launch.id, later(1)).await.unwrap());
+    let read = || async {
+        f.seed
+            .store
+            .launch(&launch.id, &launch.owner)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let waiting = read().await;
+    assert!(waiting.awaits_message_result());
+    assert!(!worker.run_scheduled(&launch.id, later(3)).await.unwrap());
+    assert_eq!(
+        worker.review_first_messages(None, later(3)).await.unwrap(),
+        None
+    );
+    assert_eq!(read().await, waiting);
+    let explained = f
+        .seed
+        .client
+        .database(&f.seed.database)
+        .run_command(doc! {
+            "explain": {
+                "find": "trigger_launches",
+                "filter": cma_trigger::launch_store_due::unclear_message_filter(Some(
+                    &layer2_core::trigger_domain::LaunchReviewPlace {
+                        ready_at: String::new(),
+                        id: launch.id.clone(),
+                    },
+                )),
+                "sort": { "work_ready_at": 1, "work_lease_expires_at": 1, "_id": 1 },
+                "limit": 32,
+            },
+            "verbosity": "executionStats",
+        })
+        .await
+        .unwrap();
+    let plan = explained
+        .get_document("queryPlanner")
+        .unwrap()
+        .get_document("winningPlan")
+        .unwrap()
+        .to_string();
+    assert!(plan.contains("trigger_launches_due_work"), "{plan}");
+    assert!(!plan.contains("COLLSCAN"), "{plan}");
+    assert!(!plan.contains("\"SORT\""), "{plan}");
+    let stats = explained.get_document("executionStats").unwrap();
+    assert_eq!(stats.get_i32("nReturned").unwrap(), 1);
+}
+
+/// Put unusable copies before the Launch. Those without a usable key have no
+/// place in the walk. The one with a damaged record has one.
+async fn put_unusable_launches_first(f: &Fixture, launch: &Launch) {
+    use mongodb::bson::{Bson, Document};
+    let launches = f
+        .seed
+        .client
+        .database(&f.seed.database)
+        .collection::<Document>("trigger_launches");
+    let stored = launches
+        .find_one(doc! {"_id": launch.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let early = || Bson::String("2020-01-01T00:00:00Z".into());
+    for (index, (name, value)) in [
+        ("work_ready_at", Some(early())),
+        ("work_ready_at", None),
+        ("work_ready_at", Some(Bson::Null)),
+        ("work_ready_at", Some(Bson::Int32(7))),
+        ("work_ready_at", Some(Bson::Array(vec![early()]))),
+        ("owner", Some(Bson::Int32(7))),
+        ("owner", None),
+        ("_id", Some(Bson::Int32(7))),
+        (
+            "work_lease_expires_at",
+            Some(Bson::Array(vec![Bson::MinKey, Bson::Null])),
+        ),
+        ("work_lease_expires_at", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut copy = stored.clone();
+        copy.insert("_id", format!("lch_damaged_{index}"));
+        copy.insert("work_ready_at", early());
+        copy.insert("command_key_hash", format!("{index:064}"));
+        match value {
+            Some(value) => copy.insert(name, value),
+            None => copy.remove(name),
+        };
+        launches.insert_one(copy).await.unwrap();
+    }
+    let page = f.seed.store.unclear_first_messages(None, 32).await.unwrap();
+    let named = page
+        .iter()
+        .map(|review| (review.place.id.as_str(), &review.owner))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [
+            ("lch_damaged_0", &launch.owner),
+            // A missing lease is no lease.
+            ("lch_damaged_9", &launch.owner),
+            (launch.id.as_str(), &launch.owner),
+        ]
+    );
+}
+
+/// Hold up the next reads of one collection of this database.
+async fn delay_reads(f: &Fixture, collection: &str, reads: i32, millis: i32) {
+    f.seed
+        .client
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": { "times": reads },
+            "data": {
+                "failCommands": ["find"],
+                "namespace": format!("{}.{collection}", f.seed.database),
+                "blockConnection": true,
+                "blockTimeMS": millis,
+            },
+        })
+        .await
+        .unwrap();
+}
+
+/// The Launch follows its message although other ones are slow or unusable.
+async fn follow_past_slow_launches(
+    f: &Fixture,
+    worker: &LaunchWorker,
+    launch: &Launch,
+    now: std::time::SystemTime,
+) {
+    put_unusable_launches_first(f, launch).await;
+    let read = || async {
+        f.seed
+            .store
+            .launch(&launch.id, &launch.owner)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    // Its own receipt takes longer than one Launch may take.
+    delay_reads(f, "trigger_launch_input_protocols", 1, 4_000).await;
+    assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+    assert!(read().await.awaits_message_result());
+    // The list and the Launch before it are slow.
+    delay_reads(f, "trigger_launches", 2, 4_000).await;
+    assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+    assert!(!read().await.awaits_message_result());
+}
+
+async fn run_launch_scenario(stopped: bool, unclear: bool) {
     let (f, launch, admitted) = pending().await;
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
@@ -193,7 +365,7 @@ async fn run_launch_scenario(stopped: bool) {
     let agent = f
         .publish_trigger_startup(&agent, "worker-common-input", Some(&receipt))
         .await;
-    let runtime = Runtime::new(false, false);
+    let runtime = Runtime::new(false, unclear);
     let operations = AgentOperationService::new(f.resources.clone(), runtime.clone());
     let claim = f
         .resources
@@ -207,7 +379,11 @@ async fn run_launch_scenario(stopped: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(claim.receipt, receipt);
-    operations.execute_trigger_claim(&claim).await.unwrap();
+    let sent = operations.execute_trigger_claim(&claim).await;
+    assert_eq!(sent.is_err(), unclear);
+    if unclear {
+        wait_for_unclear_message(&f, &worker, &launch, now).await;
+    }
     DurableAgentUpdateRecorder::new(f.resources.clone())
         .record_update(
             &agent.id,
@@ -220,6 +396,13 @@ async fn run_launch_scenario(stopped: bool) {
         )
         .await
         .unwrap();
+    let now = if unclear {
+        let now = now + std::time::Duration::from_secs(4);
+        follow_past_slow_launches(&f, &worker, &launch, now).await;
+        now
+    } else {
+        now
+    };
     assert!(worker
         .run_scheduled(&launch.id, now + std::time::Duration::from_secs(1))
         .await
