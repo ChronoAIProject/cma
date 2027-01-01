@@ -78,14 +78,12 @@ fn definitions() -> [(&'static str, Vec<IndexModel>); 2] {
     ]
 }
 
-#[cfg(test)]
-pub(super) async fn ensure(store: &MongoAccountDeletionStore) -> Result<(), mongodb::error::Error> {
+// formal: no decision — Register the same index definitions used by admission verification.
+pub(in crate::store) async fn prepare_admission_indexes(
+    db: &Database,
+) -> Result<(), mongodb::error::Error> {
     for (name, indexes) in definitions() {
-        store
-            .database
-            .collection::<Document>(name)
-            .create_indexes(indexes)
-            .await?;
+        crate::store::schema::startup_indexes(&db.collection::<Document>(name), indexes).await?;
     }
     Ok(())
 }

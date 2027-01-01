@@ -31,6 +31,7 @@ pub(crate) const PROGRESS: &str = "account_erasure_progress";
 pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
 pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
+pub(in crate::store) use indexes::prepare_admission_indexes;
 pub(super) use records::read_record;
 use records::{key_hash, record_document};
 
@@ -69,7 +70,7 @@ impl MongoAccountDeletionStore {
         super::schema::initialize_collections(database, &[RECORDS, EVENTS, "sandbox_admissions"])
             .await?;
         let store = Self::from_database(database);
-        indexes::ensure(&store).await.map_err(|error| {
+        prepare_admission_indexes(database).await.map_err(|error| {
             StoreError::Unavailable(format!("initialize account deletion indexes: {error}"))
         })?;
         Ok(store)
