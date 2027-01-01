@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
     provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
-    worker_lease_acquisition, ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh,
-    ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
+    worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
+    ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -13,13 +13,13 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
-    observe_provider_window, read_refreshed_grant, reclaim_receiver, refresh_grant_placement,
-    reread_receiver_rollback, settle_displaced_receiver,
+    observe_provider_entry, observe_provider_window, read_refreshed_grant, reclaim_receiver,
+    refresh_grant_placement, reread_receiver_rollback, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
     stopped_provider_observation, stopped_provider_window, undispatched_create_witness,
-    ReceiverRollbackEntry,
+    ObservedProviderEntry, ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -289,27 +289,15 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             provider_until,
             provider_replay.is_some(),
         );
-        let (enter_before, stopped, entry_witness, initial_receiver) = match provider {
-            ProviderEntry::CheckStopped(valid_until, predecessor) => {
-                if Instant::now() >= valid_until {
-                    return Ok(None);
-                }
-                (valid_until, Some(predecessor), None, None)
-            }
-            ProviderEntry::CheckUnpublished(until) => {
-                if Instant::now() >= until {
-                    return Ok(None);
-                }
-                (until, None, None, None)
-            }
-            ProviderEntry::Refuse => return Ok(None),
-            ProviderEntry::ReadReplayPlacement => {
-                let Some(view) = routing.snapshot(Instant::now()) else {
-                    return Ok(None);
-                };
-                (view.valid_until(), None, None, None)
-            }
-            ProviderEntry::ChallengeReceiver => {
+        let observed = observe_provider_entry(provider, || {
+            routing
+                .snapshot(Instant::now())
+                .map(|view| view.valid_until())
+        });
+        let (enter_before, stopped, entry_witness, initial_receiver) = match observed {
+            ObservedProviderEntry::Refuse => return Ok(None),
+            ObservedProviderEntry::Enter { deadline, stopped } => (deadline, stopped, None, None),
+            ObservedProviderEntry::ChallengeReceiver => {
                 // Immediately before receiver challenge, verify the minimum of
                 // operation expiry, placement validity, and hard deadline. Refresh
                 // whichever renewable authority limits the 1,000 ms receiver check

@@ -720,6 +720,65 @@ async fn provider_window_requires_placement_and_a_live_exact_deadline() {
     assert_eq!(observe_provider_window(sampled, 12, || true), None);
 }
 
+#[tokio::test(start_paused = true)]
+async fn provider_entry_reads_only_its_selected_deadline() {
+    use cma_operation_runner::receiver::ProviderEntry;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::observe_provider_entry,
+        receiver_acquisition_rules::ObservedProviderEntry,
+    };
+    use std::{cell::Cell, time::Duration};
+    use tokio::time::Instant;
+
+    let now = Instant::now();
+    let future = now + Duration::from_nanos(1);
+    let replay = now + Duration::from_millis(31);
+    for (entry, readback, expected, probe) in [
+        (
+            ProviderEntry::CheckStopped(future, 17),
+            None,
+            Some((future, Some(17))),
+            false,
+        ),
+        (ProviderEntry::CheckStopped(now, 17), None, None, false),
+        (
+            ProviderEntry::CheckUnpublished(future),
+            None,
+            Some((future, None)),
+            false,
+        ),
+        (ProviderEntry::CheckUnpublished(now), None, None, false),
+        (
+            ProviderEntry::ReadReplayPlacement,
+            Some(replay),
+            Some((replay, None)),
+            true,
+        ),
+        (ProviderEntry::ReadReplayPlacement, None, None, true),
+        (ProviderEntry::Refuse, Some(replay), None, false),
+    ] {
+        let read = Cell::new(false);
+        let actual = observe_provider_entry(entry, || {
+            read.set(true);
+            readback
+        });
+        match actual {
+            ObservedProviderEntry::Enter { deadline, stopped } => {
+                assert_eq!(Some((deadline, stopped)), expected)
+            }
+            ObservedProviderEntry::Refuse => assert_eq!(expected, None),
+            ObservedProviderEntry::ChallengeReceiver => panic!("unexpected challenge"),
+        }
+        assert_eq!(read.get(), probe);
+    }
+    assert!(matches!(
+        observe_provider_entry(ProviderEntry::<Instant, i32>::ChallengeReceiver, || panic!(
+            "replay read on challenge"
+        )),
+        ObservedProviderEntry::ChallengeReceiver
+    ));
+}
+
 #[tokio::test]
 async fn receiver_rollback_uses_the_selected_fence_and_reread() {
     use cma_operation_runner::{

@@ -80,4 +80,19 @@ pub open spec fn stopped_provider_window_rule<Deadline>(
     &&& (window is Some <==> (deadline is Some && !unpublished))
     &&& (window is Some ==> window == deadline)
 }
+
+pub open spec fn provider_entry_outcome_rule<Deadline, Proof>(
+    entry: ProviderEntry<Deadline, Proof>, remaining: u128, replay: Option<Deadline>,
+    outcome: ObservedProviderEntry<Deadline, Proof>,
+) -> bool {
+    let authorized = match entry {
+        ProviderEntry::CheckStopped(deadline, proof) => if remaining > 0 { Some((deadline, Some(proof))) } else { None },
+        ProviderEntry::CheckUnpublished(deadline) => if remaining > 0 { Some((deadline, None)) } else { None },
+        ProviderEntry::ReadReplayPlacement => match replay { Some(deadline) => Some((deadline, None)), None => None },
+        _ => None,
+    };
+    &&& (outcome is ChallengeReceiver <==> entry is ChallengeReceiver)
+    &&& (outcome is Enter <==> authorized is Some)
+    &&& (outcome matches ObservedProviderEntry::Enter { deadline, stopped } ==> authorized == Some((deadline, stopped)))
+}
 }

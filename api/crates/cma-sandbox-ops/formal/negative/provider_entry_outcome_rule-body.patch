@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -212,3 +212,3 @@
+     match entry {
+-        ProviderEntry::CheckStopped(deadline, proof) if receiver_window_live(remaining) => {
++        ProviderEntry::CheckStopped(deadline, proof) => {
+             ObservedProviderEntry::Enter {

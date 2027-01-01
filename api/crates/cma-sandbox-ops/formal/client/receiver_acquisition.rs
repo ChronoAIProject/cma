@@ -1,11 +1,12 @@
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
-use cma_operation_runner::receiver::{ReceiverClaim, ReceiverRollbackPlan};
+use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
-    ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
+    provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
+    RefreshedGrantReadback,
 };
 use vstd::prelude::*;
 
@@ -149,5 +150,24 @@ pub fn check_stopped_provider_window_rule(deadline: Option<u64>, unpublished: bo
     let actual = stopped_provider_window(deadline, unpublished);
     assert(actual is Some ==> actual == deadline);
     assert(unpublished ==> actual is None);
+}
+
+pub fn check_provider_entry_outcome_rule(entry: ProviderEntry<u64, u64>, remaining: u128, replay: Option<u64>) {
+    let stopped = provider_entry_outcome(ProviderEntry::CheckStopped(17u64, 23u64), 1, Some(89u64));
+    let expired = provider_entry_outcome(ProviderEntry::CheckStopped(17u64, 23u64), 0, Some(89u64));
+    let placed = provider_entry_outcome::<u64, u64>(ProviderEntry::ReadReplayPlacement, 0, Some(89u64));
+    let refused = provider_entry_outcome::<u64, u64>(ProviderEntry::Refuse, 1, Some(89u64));
+    assert((stopped matches ObservedProviderEntry::Enter {deadline: 17u64, stopped: Some(23u64)}) && expired is Refuse && (placed matches ObservedProviderEntry::Enter {deadline: 89u64, stopped: None}) && refused is Refuse); // checks provider_entry_outcome_rule with receiver_acquisition::check_provider_entry_outcome_rule in receiver_placement::provider_entry_reads_only_its_selected_deadline
+    let ghost input = entry;
+    let observed = provider_entry_outcome(entry, remaining, replay);
+    assert(observed is ChallengeReceiver <==> input is ChallengeReceiver);
+    assert(match input {
+        ProviderEntry::CheckStopped(deadline, proof) => match observed {
+            ObservedProviderEntry::Enter { deadline: chosen, stopped } =>
+                remaining > 0 && chosen == deadline && stopped == Some(proof),
+            _ => true,
+        },
+        _ => true,
+    });
 }
 }

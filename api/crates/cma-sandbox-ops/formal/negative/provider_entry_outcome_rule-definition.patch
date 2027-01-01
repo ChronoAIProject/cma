@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -94,4 +94,3 @@
+     &&& (outcome is ChallengeReceiver <==> entry is ChallengeReceiver)
+-    &&& (outcome is Enter <==> authorized is Some)
+-    &&& (outcome matches ObservedProviderEntry::Enter { deadline, stopped } ==> authorized == Some((deadline, stopped)))
++    &&& ((authorized is Some) ==> outcome is Enter)
+ }

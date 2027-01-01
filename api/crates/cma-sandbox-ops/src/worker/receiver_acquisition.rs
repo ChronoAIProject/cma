@@ -4,14 +4,18 @@ use std::{future::Future, time::Duration};
 
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
-    receiver::{receiver_window_live, DisplacedClaimAction, ReceiverRollbackPlan, WorkerReclaim},
+    receiver::{
+        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverRollbackPlan,
+        WorkerReclaim,
+    },
 };
 use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
-    receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, reclaimed_receiver,
-    refreshed_grant_readback, ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
+    provider_entry_outcome, receiver_claim_gate, receiver_provider_window, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, ReceiverClaimGate,
+    ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -169,4 +173,22 @@ pub fn current_provider_window(until: Instant, placement: impl FnOnce() -> bool)
         0
     };
     receiver_provider_window(placed, remaining_ns)
+}
+
+// formal: blocked — Read the clock for a deadline or read placement for a replay according to the selected entry. | Tokio Instant and routing observation | provider_entry, provider_entry_outcome | receiver_placement::provider_entry_reads_only_its_selected_deadline
+pub fn observe_provider_entry<Proof>(
+    entry: ProviderEntry<Instant, Proof>,
+    replay_deadline: impl FnOnce() -> Option<Instant>,
+) -> ObservedProviderEntry<Instant, Proof> {
+    let (remaining, replay) = match &entry {
+        ProviderEntry::CheckStopped(deadline, _) | ProviderEntry::CheckUnpublished(deadline) => (
+            deadline
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
+            None,
+        ),
+        ProviderEntry::ReadReplayPlacement => (0, replay_deadline()),
+        ProviderEntry::ChallengeReceiver | ProviderEntry::Refuse => (0, None),
+    };
+    provider_entry_outcome(entry, remaining, replay)
 }

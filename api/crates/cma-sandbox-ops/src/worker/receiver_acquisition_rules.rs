@@ -6,7 +6,8 @@ use cma_operation_runner::{
         Confirmed, PhaseBError, RollbackCause,
     },
     receiver::{
-        receiver_operation_renews, receiver_window_live, ReceiverClaim, ReceiverRollbackPlan,
+        receiver_operation_renews, receiver_window_live, ProviderEntry, ReceiverClaim,
+        ReceiverRollbackPlan,
     },
 };
 use cma_sandbox_domain::{
@@ -188,5 +189,47 @@ pub fn stopped_provider_window<Deadline>(
         None
     } else {
         deadline
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservedProviderEntry<Deadline, Proof> {
+    Refuse,
+    Enter {
+        deadline: Deadline,
+        stopped: Option<Proof>,
+    },
+    ChallengeReceiver,
+}
+
+// Rule — Preserve the selected live deadline and stopped proof, or use the exact replay placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures provider_entry_outcome_rule(entry, remaining, replay, outcome)))]
+pub fn provider_entry_outcome<Deadline, Proof>(
+    entry: ProviderEntry<Deadline, Proof>,
+    remaining: u128,
+    replay: Option<Deadline>,
+) -> ObservedProviderEntry<Deadline, Proof> {
+    match entry {
+        ProviderEntry::CheckStopped(deadline, proof) if receiver_window_live(remaining) => {
+            ObservedProviderEntry::Enter {
+                deadline,
+                stopped: Some(proof),
+            }
+        }
+        ProviderEntry::CheckUnpublished(deadline) if receiver_window_live(remaining) => {
+            ObservedProviderEntry::Enter {
+                deadline,
+                stopped: None,
+            }
+        }
+        ProviderEntry::ReadReplayPlacement => match replay {
+            Some(deadline) => ObservedProviderEntry::Enter {
+                deadline,
+                stopped: None,
+            },
+            None => ObservedProviderEntry::Refuse,
+        },
+        ProviderEntry::ChallengeReceiver => ObservedProviderEntry::ChallengeReceiver,
+        _ => ObservedProviderEntry::Refuse,
     }
 }
