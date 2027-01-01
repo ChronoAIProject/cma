@@ -259,4 +259,25 @@ pub open spec fn workspace_removal_binding_rule(target: &str, recorded: &str, re
 pub open spec fn workspace_removal_purged_rule(target: &str, observed: Option<&str>, valid: bool) -> bool {
     valid <==> (observed is Some && observed->0@ == target@)
 }
+
+pub open spec fn memory_attachment_scope_rule(
+    expected: MemoryAttachmentScope<'_, Option<u128>>, retained: MemoryAttachmentScope<'_, u128>, valid: bool,
+) -> bool {
+    valid <==> ((expected.runtime@, expected.slot@, expected.fence, expected.boot@, expected.operation@, expected.conversation@)
+        == (retained.runtime@, retained.slot@, retained.fence, retained.boot@, retained.operation@, retained.conversation@)
+        && (expected.stream is None || expected.stream == Some(retained.stream)))
+}
+
+pub open spec fn memory_attachment_live_rule(running: bool, boot: &str, current_boot: &str, conversation: &str, requested: &str, valid: bool) -> bool {
+    valid <==> (running && boot@ == current_boot@ && conversation@ == requested@)
+}
+
+pub open spec fn memory_attachment_fence_rule(requested: u64, accepted: u64, connection: u64, refusal: Option<u64>) -> bool {
+    let current = if accepted >= connection { accepted } else { connection };
+    refusal == if requested < current { Some(current) } else { None }
+}
+
+pub open spec fn memory_attachment_worktree_rule(slot: &str, observed_slot: &str, path: &str, observed_path: &str, valid: bool) -> bool {
+    valid <==> ((slot@, path@) == (observed_slot@, observed_path@))
+}
 }

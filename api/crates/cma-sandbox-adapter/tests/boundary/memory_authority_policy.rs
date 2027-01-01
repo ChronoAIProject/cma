@@ -279,3 +279,30 @@ fn workspace_child_rows_require_exact_removal_lineage() {
     assert!(!workspace_removal_purged_matches("target", Some("other")));
     assert!(!workspace_removal_purged_matches("target", None));
 }
+
+#[test]
+fn memory_attachment_correlates_exact_receipt_fields() {
+    use cma_sandbox_adapter::memory_authority_policy::{memory_attachment_live, memory_attachment_scope_matches, memory_attachment_stale_fence, memory_attachment_worktree, MemoryAttachmentScope};
+    let retained = MemoryAttachmentScope { runtime: "runtime", slot: "slot", fence: 9, boot: "boot", operation: "op", conversation: "session", stream: 17u128 };
+    let expected = MemoryAttachmentScope { runtime: "runtime", slot: "slot", fence: 9, boot: "boot", operation: "op", conversation: "session", stream: Some(17u128) };
+    assert!(memory_attachment_scope_matches(expected, retained));
+    assert!(memory_attachment_scope_matches(MemoryAttachmentScope { stream: None, ..expected }, retained));
+    for changed in [
+        MemoryAttachmentScope { runtime: "other", ..expected }, MemoryAttachmentScope { slot: "other", ..expected },
+        MemoryAttachmentScope { fence: 8, ..expected }, MemoryAttachmentScope { boot: "other", ..expected },
+        MemoryAttachmentScope { operation: "other", ..expected }, MemoryAttachmentScope { conversation: "other", ..expected },
+        MemoryAttachmentScope { stream: Some(18), ..expected },
+    ] {
+        assert!(!memory_attachment_scope_matches(changed, retained));
+    }
+    assert!(memory_attachment_live(true, "boot", "boot", "session", "session"));
+    assert!(!memory_attachment_live(true, "old", "boot", "session", "session"));
+    assert!(!memory_attachment_live(true, "boot", "boot", "session", "other"));
+    assert!(!memory_attachment_live(false, "boot", "boot", "session", "session"));
+    assert_eq!(memory_attachment_stale_fence(8, 9, 2), Some(9));
+    assert_eq!(memory_attachment_stale_fence(8, 2, 10), Some(10));
+    assert_eq!(memory_attachment_stale_fence(10, 2, 10), None);
+    assert!(memory_attachment_worktree("slot", "slot", "path", "path"));
+    assert!(!memory_attachment_worktree("slot", "other", "path", "path"));
+    assert!(!memory_attachment_worktree("slot", "slot", "path", "other"));
+}

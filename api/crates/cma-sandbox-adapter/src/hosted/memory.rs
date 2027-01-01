@@ -434,6 +434,7 @@ impl HostedBackend for InMemoryHostedBackend {
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> crate::Result<ConversationChannel> {
+        use cma_sandbox_adapter::memory_authority_policy::{memory_attachment_live, memory_attachment_scope_matches, memory_attachment_stale_fence, memory_attachment_worktree, MemoryAttachmentScope};
         state::check_authority(Some(slot)).await?;
         let mut runtimes = self.runtimes.lock().await;
         let runtime = runtimes
@@ -442,7 +443,7 @@ impl HostedBackend for InMemoryHostedBackend {
         if !runtime
             .worktrees
             .values()
-            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == worktree_path)
+            .any(|worktree| memory_attachment_worktree(slot.as_str(), worktree.agent_id.as_str(), worktree_path, &worktree.worktree_path))
         {
             return Err(AdapterError::Rejected(
                 "attachment worktree differs from the recorded agent worktree".into(),
@@ -452,29 +453,28 @@ impl HostedBackend for InMemoryHostedBackend {
             .agents
             .get_mut(slot)
             .filter(|agent| {
-                agent.running
-                    && agent.boot_id == runtime.boot_id
-                    && agent.conversation_id.0.as_ref() == conversation_id
+                memory_attachment_live(agent.running, &agent.boot_id, &runtime.boot_id, agent.conversation_id.0.as_ref(), conversation_id)
             })
             .ok_or_else(|| AdapterError::Rejected("agent conversation is not live".into()))?;
         if let Some(identity) = super::hosted_control_transport::current_attachment_identity() {
-            if &identity.runtime != handle
-                || &identity.slot != slot
-                || identity.authority_fence != agent.accepted_fence
-                || identity.boot_id != agent.boot_id
-                || identity.rt_op_id != agent.rt_op_id
-                || identity.conversation_id != agent.conversation_id
-                || identity
-                    .stream_id
-                    .is_some_and(|stream| stream != agent.output_stream_id)
-            {
+            if !memory_attachment_scope_matches(
+                MemoryAttachmentScope {
+                    runtime: identity.runtime.as_str(), slot: identity.slot.as_str(), fence: identity.authority_fence,
+                    boot: &identity.boot_id, operation: &identity.rt_op_id, conversation: identity.conversation_id.0.as_ref(),
+                    stream: identity.stream_id.map(|stream| stream.as_u128()),
+                },
+                MemoryAttachmentScope {
+                    runtime: handle.as_str(), slot: slot.as_str(), fence: agent.accepted_fence,
+                    boot: &agent.boot_id, operation: &agent.rt_op_id, conversation: agent.conversation_id.0.as_ref(),
+                    stream: agent.output_stream_id.as_u128(),
+                },
+            ) {
                 return Err(AdapterError::Rejected(
                     "attachment differs from the accepted runtime receipt".into(),
                 ));
             }
         }
-        let current_fence = agent.connection_fence.max(agent.accepted_fence);
-        if authority_fence < current_fence {
+        if let Some(current_fence) = memory_attachment_stale_fence(authority_fence, agent.accepted_fence, agent.connection_fence) {
             return Err(AdapterError::StaleFence { current_fence });
         }
         state::require_current_authority()?;

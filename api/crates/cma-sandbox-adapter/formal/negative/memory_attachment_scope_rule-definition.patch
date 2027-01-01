@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -265,3 +265,3 @@
+ ) -> bool {
+-    valid <==> ((expected.runtime@, expected.slot@, expected.fence, expected.boot@, expected.operation@, expected.conversation@)
++    valid ==> ((expected.runtime@, expected.slot@, expected.fence, expected.boot@, expected.operation@, expected.conversation@)
+         == (retained.runtime@, retained.slot@, retained.fence, retained.boot@, retained.operation@, retained.conversation@)

@@ -483,3 +483,49 @@ pub fn workspace_removal_purged_matches(target: &str, observed: Option<&str>) ->
         None => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MemoryAttachmentScope<'a, Stream> {
+    pub runtime: &'a str,
+    pub slot: &'a str,
+    pub fence: u64,
+    pub boot: &'a str,
+    pub operation: &'a str,
+    pub conversation: &'a str,
+    pub stream: Stream,
+}
+
+/// A present stream in the attachment identity must be the exact retained stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_attachment_scope_rule(expected, retained, valid)))]
+pub fn memory_attachment_scope_matches(
+    expected: MemoryAttachmentScope<'_, Option<u128>>,
+    retained: MemoryAttachmentScope<'_, u128>,
+) -> bool {
+    expected.runtime == retained.runtime
+        && expected.slot == retained.slot
+        && expected.fence == retained.fence
+        && expected.boot == retained.boot
+        && expected.operation == retained.operation
+        && expected.conversation == retained.conversation
+        && match expected.stream { Some(stream) => stream == retained.stream, None => true }
+}
+
+/// Check the current process state and the exact requested conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_attachment_live_rule(running, boot, current_boot, conversation, requested, valid)))]
+pub fn memory_attachment_live(running: bool, boot: &str, current_boot: &str, conversation: &str, requested: &str) -> bool {
+    running && boot == current_boot && conversation == requested
+}
+
+/// A connection may advance both retained fences, or reports their exact maximum.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures memory_attachment_fence_rule(requested, accepted, connection, refusal)))]
+pub fn memory_attachment_stale_fence(requested: u64, accepted: u64, connection: u64) -> Option<u64> {
+    let current = accepted.max(connection);
+    if requested < current { Some(current) } else { None }
+}
+
+/// Locate only a Worktree retained for the requested slot and exact path.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_attachment_worktree_rule(slot, observed_slot, path, observed_path, valid)))]
+pub fn memory_attachment_worktree(slot: &str, observed_slot: &str, path: &str, observed_path: &str) -> bool {
+    slot == observed_slot && path == observed_path
+}

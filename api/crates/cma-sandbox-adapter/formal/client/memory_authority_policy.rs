@@ -312,4 +312,34 @@ pub fn check_workspace_removal_purged() {
     let missing = workspace_removal_purged_matches("target", None);
     assert(same && !foreign && !missing); // checks workspace_removal_purged_rule with check_workspace_removal_purged in memory_authority_policy::workspace_child_rows_require_exact_removal_lineage
 }
+
+pub fn check_memory_attachment_scope() {
+    let retained = MemoryAttachmentScope { runtime: "runtime", slot: "slot", fence: 9, boot: "boot", operation: "op", conversation: "session", stream: 17u128 };
+    let expected = MemoryAttachmentScope { runtime: "runtime", slot: "slot", fence: 9, boot: "boot", operation: "op", conversation: "session", stream: Some(17u128) };
+    let same = memory_attachment_scope_matches(expected, retained);
+    let foreign = memory_attachment_scope_matches(MemoryAttachmentScope { stream: Some(18u128), ..expected }, retained);
+    let omitted = memory_attachment_scope_matches(MemoryAttachmentScope { stream: None, ..expected }, retained);
+    assert(same && !foreign && omitted); // checks memory_attachment_scope_rule with check_memory_attachment_scope in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
+}
+
+pub fn check_memory_attachment_live() {
+    let live = memory_attachment_live(true, "boot", "boot", "session", "session");
+    let stopped = memory_attachment_live(false, "boot", "boot", "session", "session");
+    let wrong_boot = memory_attachment_live(true, "gone", "boot", "session", "session");
+    assert(live && !stopped && !wrong_boot); // checks memory_attachment_live_rule with check_memory_attachment_live in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
+}
+
+pub fn check_memory_attachment_fence() {
+    let accepted = memory_attachment_stale_fence(8, 9, 2);
+    let connection = memory_attachment_stale_fence(8, 2, 10);
+    let equal = memory_attachment_stale_fence(10, 2, 10);
+    assert(accepted == Some(9) && connection == Some(10) && equal is None); // checks memory_attachment_fence_rule with check_memory_attachment_fence in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
+}
+
+pub fn check_memory_attachment_worktree() {
+    let exact = memory_attachment_worktree("slot", "slot", "path", "path");
+    let foreign = memory_attachment_worktree("slot", "other", "path", "path");
+    let other_path = memory_attachment_worktree("slot", "slot", "path", "other");
+    assert(exact && !foreign && !other_path); // checks memory_attachment_worktree_rule with check_memory_attachment_worktree in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
+}
 }
