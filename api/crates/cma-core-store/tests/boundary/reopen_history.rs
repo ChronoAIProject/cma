@@ -275,3 +275,45 @@ fn idle_pointer_and_suspended_receipt_have_distinct_fences() {
         assert!(!reopen_history_fence(SUSPENDED, 7, pointer, Some(4)));
     }
 }
+
+#[test]
+fn the_kind_of_a_receipt_decides_its_evidence() {
+    let idle = |fence| {
+        reopen_receipt_source(
+            &Receipt::<Option<u64>, u64>::Idle(fence),
+            |held| *held,
+            |_| panic!("an idle receipt names no event"),
+        )
+    };
+    assert_eq!(idle(Some(3)), ReceiptSource::Idle { numbered: Some(3) });
+    assert_eq!(idle(None), OLD_IDLE);
+    let suspended = reopen_receipt_source(
+        &Receipt::<Option<u64>, u64>::Suspended(7),
+        |_| panic!("a suspended receipt has no numbered fence"),
+        |held| *held,
+    );
+    assert_eq!(suspended, SUSPENDED);
+}
+
+#[test]
+fn a_receipt_is_released_by_its_own_kind() {
+    let idle = reopen_sourced_receipt(
+        Receipt::<&str, &str>::Idle("a"),
+        |_| Some(3),
+        |_| panic!("an idle receipt names no event"),
+        |held| ("idle", held),
+        |_| panic!("an idle receipt is not suspended"),
+    );
+    assert_eq!(
+        idle,
+        (ReceiptSource::Idle { numbered: Some(3) }, ("idle", "a"))
+    );
+    let suspended = reopen_sourced_receipt(
+        Receipt::<&str, &str>::Suspended("b"),
+        |_| panic!("a suspended receipt has no numbered fence"),
+        |_| 7,
+        |_| panic!("a suspended receipt is not idle"),
+        |held| ("suspended", held),
+    );
+    assert_eq!(suspended, (SUSPENDED, ("suspended", "b")));
+}

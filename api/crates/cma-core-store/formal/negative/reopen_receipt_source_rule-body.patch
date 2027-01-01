@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -326,4 +326,4 @@
+         },
+-        Receipt::Suspended(receipt) => ReceiptSource::Suspended {
+-            event: event(receipt),
++        Receipt::Suspended(receipt) => ReceiptSource::Idle {
++            numbered: Some(event(receipt)),
+         },
