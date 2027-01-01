@@ -31,8 +31,8 @@ impl CodexRuntime {
     }
 }
 
-// formal: no decision — Render the fixed already-initialized envelope for the bundled Codex ACP bridge.
 // See cma-codex-acp/src/jsonrpc.rs, RpcError::already_initialized.
+// formal: no decision — Render the fixed already-initialized envelope for the bundled Codex ACP bridge.
 pub fn codex_already_initialized_error() -> Value {
     json!({
         "code": -32603,
