@@ -20,3 +20,11 @@ fn provider_routes_keep_original_authority_and_read_order() {
     assert_eq!(runtime_existence(ProviderExistence::Observed(&Err(1)), ProviderExistence::Observed(&Err(2))), ExistencePlan::ReturnLegacyError);
     assert_eq!(runtime_existence(ProviderExistence::Observed(&Err(1)), ProviderExistence::Observed(&Ok(false))), ExistencePlan::ReturnNativeError);
 }
+
+#[test]
+fn configured_provider_keeps_the_persisted_route() {
+    assert_eq!(configured_provider(true, Some("legacy"), None), None);
+    assert_eq!(configured_provider(false, None, Some("native")), None);
+    assert_eq!(configured_provider(true, Some("legacy"), Some("native")), Some("native"));
+    assert_eq!(configured_provider(false, Some("legacy"), Some("native")), Some("legacy"));
+}

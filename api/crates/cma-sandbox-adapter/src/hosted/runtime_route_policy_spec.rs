@@ -59,4 +59,8 @@ pub open spec fn runtime_existence_rule<E>(native: ProviderExistence<'_, E>, leg
     &&& (plan == ExistencePlan::Unsupported <==> unsupported)
     &&& (plan == ExistencePlan::Absent <==> settled && !unsupported && !error_native && !error_legacy)
 }
+
+pub open spec fn configured_provider_rule<T>(native: bool, legacy: Option<T>, agent_sandbox: Option<T>, selected: Option<T>) -> bool {
+    selected == if native { agent_sandbox } else { legacy }
+}
 }

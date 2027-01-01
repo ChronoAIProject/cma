@@ -11,6 +11,7 @@ use cma_sandbox_adapter::runtime_route_policy::{home_route, native_runtime_handl
 #[async_trait::async_trait]
 pub trait RuntimeRoutingStore: Send + Sync {
     /// Inspect the currently eligible route without recording a new selection.
+    // formal: no decision — Return the original unconditional absence of a preview at the default routing store.
     async fn preview(
         &self,
         _sandbox: &str,
@@ -20,10 +21,13 @@ pub trait RuntimeRoutingStore: Send + Sync {
         Ok(None)
     }
 
+    // formal: core — Return exactly the provider selected by the stored route and refuse absent configuration. | hosted::runtime_route_policy::configured_provider
+
     async fn select(&self, sandbox: &str, generation: u64, default_new: bool) -> Result<bool>;
 }
 
 impl RuntimeBackends {
+    // formal: no decision — Require the existing retained Home route then resolve the original handle provider.
     pub(super) fn retirement_backend(
         &self,
         handle: &RuntimeHandle,
@@ -50,6 +54,7 @@ impl RuntimeBackends {
         self.for_handle(handle)?;
         Ok(())
     }
+    // formal: core — Refuse an absent route configuration for the actual scoped Home. | hosted::backend_policy::scoped_home_routes_missing
     pub(super) fn require_home_routes(&self, home: &crate::HomeVolumeRequest) -> Result<()> {
         if cma_sandbox_adapter::hosted_backend_policy::scoped_home_routes_missing(self.home_routes.is_some(), home.scope.is_some()) {
             return Err(AdapterError::Rejected(
@@ -59,15 +64,13 @@ impl RuntimeBackends {
         Ok(())
     }
     pub(super) fn select(&self, agent_sandbox: bool) -> Result<&dyn HostedBackend> {
-        let backend = if agent_sandbox {
-            &self.agent_sandbox
-        } else {
-            &self.opensandbox
-        };
-        backend.as_deref().ok_or_else(|| {
+        cma_sandbox_adapter::runtime_route_policy::configured_provider(
+            agent_sandbox, self.opensandbox.as_deref(), self.agent_sandbox.as_deref(),
+        ).ok_or_else(|| {
             AdapterError::Unavailable("recorded runtime provider is not configured".into())
         })
     }
+    // formal: no decision — Forward the original request identity and configured default to the persistence port.
     pub(super) async fn allocation_provider(
         &self,
         request: &ProviderSandboxRequest,
@@ -81,6 +84,7 @@ impl RuntimeBackends {
             )
             .await
     }
+    // formal: core — Require existing journaled Create support only on the guarded allocation path and preserve the first port refusal. | hosted::runtime_route_policy::journaled_create_route
     pub(super) async fn allocation_backend(
         &self,
         request: &ProviderSandboxRequest,
@@ -98,10 +102,13 @@ impl RuntimeBackends {
         Ok(backend)
     }
 
+    // formal: core — Resolve the actual retained handle classification through the selected provider port. | hosted::runtime_route_policy::native_runtime_handle
+
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
         self.select(native_runtime_handle(handle.0.as_bytes()))
     }
 }
+// formal: core — Resolve Home route admission from the exact provider classifications, scope and lazy shared-legacy observation. | hosted::runtime_route_policy::home_route
 pub(super) fn home_route_matches(
     routes: &crate::RoutedHomeVolumes, home_native: bool, runtime_native: bool, scoped: bool,
 ) -> bool {

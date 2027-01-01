@@ -52,4 +52,11 @@ pub fn check_runtime_existence() {
     let retained = runtime_existence(ProviderExistence::Observed(&native_error), ProviderExistence::Observed(&legacy_absent));
     assert(first == ExistencePlan::Found && last_error == ExistencePlan::ReturnLegacyError && retained == ExistencePlan::ReturnNativeError); // checks runtime_existence_rule with check_runtime_existence in runtime_route_policy::provider_routes_keep_original_authority_and_read_order
 }
+
+pub fn check_configured_provider() {
+    let missing = configured_provider(true, Some(1u64), None);
+    let native = configured_provider(true, Some(1u64), Some(2u64));
+    let legacy = configured_provider(false, Some(1u64), Some(2u64));
+    assert(missing is None && native == Some(2u64) && legacy == Some(1u64)); // checks configured_provider_rule with check_configured_provider in runtime_route_policy::configured_provider_keeps_the_persisted_route
+}
 }

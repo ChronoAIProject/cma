@@ -149,3 +149,9 @@ pub fn runtime_existence<E>(native: ProviderExistence<'_, E>, legacy: ProviderEx
         },
     }
 }
+
+/// A persisted route resolves exactly its selected provider, including absent configuration.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures configured_provider_rule(native, legacy, agent_sandbox, selected)))]
+pub fn configured_provider<T>(native: bool, legacy: Option<T>, agent_sandbox: Option<T>) -> Option<T> {
+    if native { agent_sandbox } else { legacy }
+}

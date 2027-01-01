@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn configured_provider_rule<T>(native: bool, legacy: Option<T>, agent_sandbox: Option<T>, selected: Option<T>) -> bool {
+-    selected == if native { agent_sandbox } else { legacy }
++    selected is None || selected == if native { agent_sandbox } else { legacy }
+ }

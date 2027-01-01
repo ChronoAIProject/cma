@@ -1367,6 +1367,7 @@ items = [
     "runtime_route_policy::funding_route",
     "runtime_route_policy::provider_existence",
     "runtime_route_policy::runtime_existence",
+    "runtime_route_policy::configured_provider",
     "runtime_route_policy::HomeRoute",
     "runtime_route_policy::HomeRoute::Allowed",
     "runtime_route_policy::HomeRoute::ObserveLegacy",
