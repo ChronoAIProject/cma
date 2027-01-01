@@ -31,7 +31,7 @@ use transfer::export_phase;
 impl PersistentHomeVolumes {
     // formal: blocked — Read the exact deterministic exporter name. | Kubernetes and Sandbox Adapter read_export_pod | Keep the actual request-derived name and original read result. | provider::home_volumes::snapshot_jobs::tests::schedule_replays_one_pending_export_and_observes_ready_without_repeating_work
     async fn read_export_job(&self, request: &HomeSnapshotExportJobRequest) -> Result<Option<Pod>> {
-        read_export_pod(&self.export_pods, &spec::name(request)?)
+        read_export_pod(self.provider.export_pods(), &spec::name(request)?)
             .await
             .map_err(|error| failure("read snapshot exporter", error))
     }
@@ -42,7 +42,7 @@ impl PersistentHomeVolumes {
         request: &HomeSnapshotExportJobRequest,
         pod: &Pod,
     ) -> Result<HomeSnapshotExportJobReceipt> {
-        identity::receipt(&self.namespace, &self.controller, request, pod)
+        identity::receipt(self.provider.namespace(), self.provider.controller(), request, pod)
     }
 
     // formal: blocked — Preserve prior view identity before observing the provider. | Kubernetes view and Pod observation | Check the actual prior view receipt and the observed phase and bound volume. | provider::home_volumes::snapshot_jobs::tests::wrong_prior_view_refuses_before_reading_the_restored_volume
@@ -84,7 +84,7 @@ impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
         &self,
         request: &HomeSnapshotExportJobRequest,
     ) -> Result<HomeSnapshotExportJobObservation> {
-        let desired = spec::desired(&self.namespace, &self.controller, request)?;
+        let desired = spec::desired(self.provider.namespace(), self.provider.controller(), request)?;
         let view = self
             .observe_view(
                 &request.export,
@@ -95,7 +95,7 @@ impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
             )
             .await?;
         let name = spec::name(request)?;
-        let pod = schedule_export_pod(&self.export_pods, &desired, &name)
+        let pod = schedule_export_pod(self.provider.export_pods(), &desired, &name)
             .await
             .map_err(|error| match error {
                 ExportScheduleError::Read(error) => failure("read snapshot exporter", error),

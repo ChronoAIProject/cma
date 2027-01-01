@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy.rs
++++ b/src/provider/home_volume_store_policy.rs
+@@ -100,3 +100,3 @@
+     match status {
+-        Some(code @ (400 | 401 | 403 | 422)) => Some(code),
++        Some(code @ (400 | 401 | 403 | 404 | 422)) => Some(code),
+         _ => None,

@@ -22,7 +22,7 @@ mod identity;
 impl PersistentHomeVolumes {
     // formal: core — Pass the deterministic checked name to the namespaced read. | cma_sandbox_adapter::home_snapshot_view_policy::home_view_name_prefix
     async fn read_snapshot(&self, request: &HomeSnapshotRequest) -> Result<Option<DynamicObject>> {
-        self.templates
+        self.provider.templates()
             .get_opt(&identity::name(request))
             .await
             .map_err(|error| failure("read home snapshot", error))
@@ -34,7 +34,7 @@ impl PersistentHomeVolumes {
         request: &HomeSnapshotRequest,
         snapshot: &DynamicObject,
     ) -> Result<HomeSnapshotReceipt> {
-        identity::receipt(&self.namespace, &self.controller, request, snapshot)
+        identity::receipt(self.provider.namespace(), self.provider.controller(), request, snapshot)
     }
 }
 
@@ -42,7 +42,7 @@ impl PersistentHomeVolumes {
 impl HomeSnapshotStore for PersistentHomeVolumes {
     // formal: core — Return the complete unique inventory and original error messages. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
     async fn snapshot_inventory(&self) -> Result<Vec<HomeSnapshotInventoryEntry>> {
-        inventory_home_snapshots(&self.templates, &self.controller, |snapshot| {
+        inventory_home_snapshots(self.provider.templates(), self.provider.controller(), |snapshot| {
             let request = identity::recorded_request(snapshot)?;
             let receipt = self.snapshot_receipt(&request, snapshot)?;
             Ok((
@@ -68,10 +68,10 @@ impl HomeSnapshotStore for PersistentHomeVolumes {
         &self,
         request: &HomeSnapshotRequest,
     ) -> Result<HomeSnapshotObservation> {
-        let desired = identity::desired(&self.namespace, &self.controller, request)?;
+        let desired = identity::desired(self.provider.namespace(), self.provider.controller(), request)?;
         self.verify(&request.home).await?;
         let snapshot =
-            create_home_snapshot(&self.templates, &desired, || self.read_snapshot(request))
+            create_home_snapshot(self.provider.templates(), &desired, || self.read_snapshot(request))
                 .await
                 .map_err(|error| match error {
                     HomeSnapshotCreateError::Read(error) => error,
@@ -150,7 +150,7 @@ impl HomeSnapshotStore for PersistentHomeVolumes {
             }
         }
         release_home_snapshot(
-            &self.templates,
+            self.provider.templates(),
             ExportPodFields {
                 digest: &captured.request_sha256,
                 name: &captured.snapshot_reference,

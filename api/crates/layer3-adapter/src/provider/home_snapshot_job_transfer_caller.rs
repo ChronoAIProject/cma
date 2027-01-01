@@ -25,7 +25,7 @@ pub(super) async fn upload(
     archive_store: &dyn CheckpointArchiveStore,
 ) -> Result<HomeSnapshotExportReceipt> {
     upload_snapshot_archive(
-        &store.export_pods,
+        store.provider.export_pods(),
         ExportPodReference {
             name: &ready.receipt.pod_reference,
             uid: &ready.receipt.pod_generation,

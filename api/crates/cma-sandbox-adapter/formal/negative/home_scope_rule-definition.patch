@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy_spec.rs
++++ b/src/provider/home_volume_store_policy_spec.rs
+@@ -10,3 +10,3 @@
+         result is Native
+-    } else if recorded is Some && recorded->Some_0@ != configured@ {
++    } else if recorded is Some && recorded->Some_0@ == configured@ {
+         result is Foreign

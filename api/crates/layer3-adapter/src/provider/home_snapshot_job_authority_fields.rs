@@ -411,3 +411,19 @@ fn raw_home_modes_keep_exact_tags() {
         ));
     }
 }
+
+// formal: no decision — Borrow every field of the original provider receipt.
+pub(super) fn home_receipt_fields(receipt: &HomeVolumeReceipt) -> Vec<ExportShapeField<'_>> {
+    let mut fields = JobFields(Vec::new());
+    fields.home_receipt(receipt);
+    fields.0
+}
+
+// formal: no decision — Borrow each field of the original request and its physical receipt.
+pub(super) fn home_attachment_fields(home: &HomeVolumeAttachment) -> Vec<ExportShapeField<'_>> {
+    let HomeVolumeAttachment { request, receipt } = home;
+    let mut fields = JobFields(Vec::new());
+    fields.home_request(request);
+    fields.home_receipt(receipt);
+    fields.0
+}

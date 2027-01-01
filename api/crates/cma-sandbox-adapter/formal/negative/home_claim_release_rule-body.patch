@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy.rs
++++ b/src/provider/home_volume_store_policy.rs
+@@ -87,3 +87,3 @@
+     };
+-    if version.is_empty() {
++    if !version.is_empty() {
+         return HomeClaimRelease::MissingVersion;

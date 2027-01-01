@@ -48,7 +48,7 @@ impl PersistentHomeVolumes {
             }
             HomeClaimRoute::Create => {}
         }
-        let mut desired = identity::desired_claim(&self.namespace, &self.controller, request)?;
+        let mut desired = identity::desired_claim(self.provider.namespace(), self.provider.controller(), request)?;
         if let Some(marker) = &marker {
             desired
                 .metadata
@@ -57,12 +57,12 @@ impl PersistentHomeVolumes {
                 .insert(DISPATCH_LABEL.into(), marker.clone());
         }
         let original_post = operation
-            .map(|_| crate::agent_sandbox::single_create_request(&self.claims, &desired))
+            .map(|_| crate::agent_sandbox::single_create_request(self.provider.claims(), &desired))
             .transpose()?;
         Ok(HomePreparation::Create(Box::pin(async move {
             let claim = match post_home_claim(
-                &self.claims,
-                &self.client,
+                self.provider.claims(),
+                self.provider.client(),
                 &desired,
                 original_post,
                 require_ack,
@@ -98,7 +98,7 @@ impl PersistentHomeVolumes {
                 None => return Err(invalid()),
             };
             let result = HomeProvisionReceipt {
-                provider_scope: self.scope.clone(),
+                provider_scope: self.provider.scope().clone(),
                 home: HomeVolumeAttachment {
                     request: request.clone(),
                     receipt: receipt.clone(),

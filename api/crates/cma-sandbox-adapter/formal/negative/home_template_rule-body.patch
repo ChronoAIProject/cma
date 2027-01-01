@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy.rs
++++ b/src/provider/home_volume_store_policy.rs
+@@ -46,3 +46,3 @@
+         && seed_format == Some("1")
+-        && ready == Some(true)
++        && ready != Some(false)
+ }

@@ -1050,3 +1050,6 @@ mod home_export_job_release;
 
 #[path = "boundary/home_volume_identity.rs"]
 mod home_volume_identity;
+
+#[path = "boundary/home_volume_store.rs"]
+mod home_volume_store;

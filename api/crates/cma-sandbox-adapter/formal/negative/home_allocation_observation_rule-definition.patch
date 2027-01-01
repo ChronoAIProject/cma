@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy_spec.rs
++++ b/src/provider/home_volume_store_policy_spec.rs
+@@ -38,3 +38,3 @@
+         HomeAllocationObservation::Present(row) =>
+-            (ordinary == Some(row) && adopted is None)
++            (ordinary is Some && adopted is None)
+             || (adopted == Some(row) && ordinary is None),

@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy.rs
++++ b/src/provider/home_volume_store_policy.rs
+@@ -64,3 +64,3 @@
+     match (ordinary, adopted) {
+-        (Some(_), Some(_)) => HomeAllocationObservation::Conflicting,
++        (Some(value), Some(_)) => HomeAllocationObservation::Present(value),
+         (Some(value), None) | (None, Some(value)) => HomeAllocationObservation::Present(value),

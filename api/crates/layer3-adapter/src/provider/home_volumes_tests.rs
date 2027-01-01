@@ -468,3 +468,24 @@ async fn preflight_verifies_template_and_apiserver_version_without_pvc_list() {
         .iter()
         .all(|req| !req.contains("/persistentvolumeclaims")));
 }
+
+#[test]
+fn home_provider_failure_preserves_exact_status_and_message() {
+    for (code, rejected) in [(400, true), (401, true), (403, true), (422, true), (404, false), (405, false), (409, false), (500, false)] {
+        let status = kube::core::Status { code, ..Default::default() };
+        match failure("read durable home", kube::Error::Api(Box::new(status))) {
+            AdapterError::Rejected(message) if rejected => {
+                assert_eq!(message, format!("read durable home: Kubernetes status {code}"));
+            }
+            AdapterError::Unavailable(message) if !rejected => {
+                assert_eq!(message, "read durable home: Kubernetes request did not complete");
+            }
+            error => panic!("unexpected status {code}: {error:?}"),
+        }
+    }
+    let non_api = serde_json::from_str::<Value>("").unwrap_err();
+    assert!(matches!(
+        failure("read durable home", kube::Error::SerdeError(non_api)),
+        AdapterError::Unavailable(message) if message == "read durable home: Kubernetes request did not complete"
+    ));
+}

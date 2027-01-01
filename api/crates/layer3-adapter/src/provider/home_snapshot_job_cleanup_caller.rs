@@ -16,7 +16,7 @@ use super::{failure, identity, invalid, PersistentHomeVolumes};
 pub(super) async fn inventory(
     store: &PersistentHomeVolumes,
 ) -> Result<Vec<HomeSnapshotExportJobInventoryEntry>> {
-    export_job_inventory(&store.export_pods, &store.controller, |pod| {
+    export_job_inventory(store.provider.export_pods(), store.provider.controller(), |pod| {
         let request = identity::recorded_request(pod)?;
         let receipt = store.export_job_receipt(&request, pod)?;
         Ok((
@@ -47,7 +47,7 @@ pub(super) async fn remove(
     };
     let found = store.export_job_receipt(request, &pod)?;
     release_export_job(
-        &store.export_pods,
+        store.provider.export_pods(),
         receipt.map(fields),
         fields(&found),
         &pod,

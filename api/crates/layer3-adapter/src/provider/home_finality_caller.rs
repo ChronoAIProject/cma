@@ -15,7 +15,7 @@ impl PersistentHomeVolumes {
         original.validate()?;
         if !home_delete_authority(
             original.provider_scope().as_str(),
-            self.scope.as_str(),
+            self.provider.scope().as_str(),
             operation_id,
         ) {
             return Err(invalid());
@@ -24,7 +24,7 @@ impl PersistentHomeVolumes {
         let claim = self.read(&home.request).await?.ok_or_else(invalid)?;
         let observed = self.receipt(&home.request, &claim)?;
         let acknowledgement = delete_original_home_claim(
-            &self.claims,
+            self.provider.claims(),
             fields(&home.receipt),
             fields(&observed),
             &claim,
@@ -55,7 +55,7 @@ impl PersistentHomeVolumes {
         delete.validate()?;
         if !home_finality_scope(
             delete.original.provider_scope().as_str(),
-            self.scope.as_str(),
+            self.provider.scope().as_str(),
         ) {
             return Err(invalid());
         }

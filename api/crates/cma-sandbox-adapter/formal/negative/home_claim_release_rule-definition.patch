@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy_spec.rs
++++ b/src/provider/home_volume_store_policy_spec.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    if version is None || version->Some_0@.len() == 0 {
++    if version is None {
+         result is MissingVersion

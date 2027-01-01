@@ -29,7 +29,7 @@ impl PersistentHomeVolumes {
         &self,
         request: &HomeSnapshotExportRequest,
     ) -> Result<Option<PersistentVolumeClaim>> {
-        self.claims
+        self.provider.claims()
             .get_opt(&identity::name(request)?)
             .await
             .map_err(|error| failure("read snapshot export view", error))
@@ -41,7 +41,7 @@ impl PersistentHomeVolumes {
         request: &HomeSnapshotExportRequest,
         claim: &PersistentVolumeClaim,
     ) -> Result<HomeSnapshotViewReceipt> {
-        identity::receipt(&self.namespace, &self.controller, request, claim)
+        identity::receipt(self.provider.namespace(), self.provider.controller(), request, claim)
     }
 
     // formal: core — Read the actual Snapshot and compare every recorded source field. | cma_sandbox_adapter::home_export_job_shape::export_shapes_match
@@ -63,7 +63,7 @@ impl PersistentHomeVolumes {
 impl HomeSnapshotViewStore for PersistentHomeVolumes {
     // formal: core — Return only the Adapter's complete list of checked signatures. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
     async fn view_inventory(&self) -> Result<Vec<HomeSnapshotViewInventoryEntry>> {
-        inventory_home_views(&self.claims, &self.controller, |claim| {
+        inventory_home_views(self.provider.claims(), self.provider.controller(), |claim| {
             let request = identity::recorded_request(claim)?;
             let receipt = self.view_receipt(&request, claim)?;
             Ok((
@@ -84,9 +84,9 @@ impl HomeSnapshotViewStore for PersistentHomeVolumes {
         &self,
         request: &HomeSnapshotExportRequest,
     ) -> Result<HomeSnapshotViewObservation> {
-        let desired = identity::desired(&self.namespace, &self.controller, request)?;
+        let desired = identity::desired(self.provider.namespace(), self.provider.controller(), request)?;
         self.verify_view_source(request).await?;
-        let claim = create_home_view(&self.claims, &desired, || self.read_view(request))
+        let claim = create_home_view(self.provider.claims(), &desired, || self.read_view(request))
             .await
             .map_err(|error| match error {
                 HomeViewCreateError::Read(error) => error,
@@ -145,7 +145,7 @@ impl HomeSnapshotViewStore for PersistentHomeVolumes {
         };
         let captured = self.view_receipt(request, &claim)?;
         release_home_view(
-            &self.claims,
+            self.provider.claims(),
             receipt.map(release_fields),
             release_fields(&captured),
             &claim,

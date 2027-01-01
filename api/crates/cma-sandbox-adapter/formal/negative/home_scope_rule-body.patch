@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy.rs
++++ b/src/provider/home_volume_store_policy.rs
+@@ -27,3 +27,3 @@
+     match recorded_scope {
+-        Some(recorded) if recorded != configured_scope => HomeScopeDecision::Foreign,
++        Some(recorded) if recorded == configured_scope => HomeScopeDecision::Foreign,
+         _ => HomeScopeDecision::Direct,

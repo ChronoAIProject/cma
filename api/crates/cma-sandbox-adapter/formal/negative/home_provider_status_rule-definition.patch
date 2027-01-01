@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy_spec.rs
++++ b/src/provider/home_volume_store_policy_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn home_provider_status_rule(status: Option<u16>, rejected: Option<u16>) -> bool {
+-    if status == Some(400) || status == Some(401) || status == Some(403) || status == Some(422) {
++    if status == Some(400) || status == Some(401) || status == Some(403) {
+         rejected == status

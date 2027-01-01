@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_store_policy_spec.rs
++++ b/src/provider/home_volume_store_policy_spec.rs
+@@ -24,3 +24,3 @@
+     qualified == (observed is Some && observed->Some_0@ == recorded@
+-        && !deleting && seed is Some && seed->Some_0@ == "1"@ && ready == Some(true))
++        && seed is Some && seed->Some_0@ == "1"@ && ready == Some(true))
+ }
