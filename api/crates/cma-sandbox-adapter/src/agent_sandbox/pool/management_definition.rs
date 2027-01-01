@@ -11,7 +11,9 @@ use crate::{home_volume_identity::project_home_claim_mode, NATIVE_POOL_API_VERSI
 
 use super::super::pods::name_hash;
 use super::management_plan_policy::pool_definition_fits;
-use super::management_target_policy::{native_template_home, pool_definition_fence};
+use super::management_target_policy::{
+    native_claim_fence_annotations, native_template_home, pool_definition_fence, NativeClaimFence,
+};
 use super::pod_policy::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 use super::OWNER_LABEL;
 
@@ -55,6 +57,43 @@ pub fn render_native_pool_resource(
             "sandboxTemplateRef": {"name": template.name_any()},
             "updateStrategy": {"type": "OnReplenish"},
         },
+    }))
+}
+
+pub struct NativeClaimResource<'a> {
+    pub name: &'a str,
+    pub namespace: &'a str,
+    pub deployment: &'a str,
+    pub pool_name: &'a str,
+    pub request_digest: &'a str,
+    pub request: &'a str,
+}
+
+// formal: blocked — Render the provider SandboxClaim from the original admitted request and optional fence. | Kubernetes DynamicObject and Serde JSON and decimal formatting | Keep the exact name, scope, warm pool reference, request digest and JSON. Write only the checked optional fence annotations. | pool_management_plan::native_claim_resource_keeps_request_and_original_fence
+pub fn render_native_claim_resource(
+    resource: NativeClaimResource<'_>,
+    fence: Option<NativeClaimFence<'_>>,
+) -> Result<DynamicObject, serde_json::Error> {
+    let mut annotations = json!({
+        DIGEST_ANNOTATION: resource.request_digest,
+        "cma/pool-claim-request": resource.request,
+    });
+    if let Some(fields) = native_claim_fence_annotations(fence) {
+        annotations[fields.op_id.0] = json!(fields.op_id.1);
+        annotations[fields.op_fence.0] = json!(fields.op_fence.1.to_string());
+        annotations[fields.claim_key.0] = json!(fields.claim_key.1);
+    }
+    serde_json::from_value(json!({
+        "apiVersion": NATIVE_POOL_API_VERSION,
+        "kind": "SandboxClaim",
+        "metadata": {
+            "name": resource.name,
+            "namespace": resource.namespace,
+            "labels": {OWNER_LABEL: resource.deployment},
+            "annotations": annotations,
+        },
+        // Claim-level environment or VCTs bypass upstream warm allocation.
+        "spec": {"warmPoolRef": {"name": resource.pool_name}},
     }))
 }
 

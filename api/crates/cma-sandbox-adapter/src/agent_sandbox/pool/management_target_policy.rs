@@ -9,6 +9,42 @@ use vstd::prelude::*;
 include!("management_target_policy_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CLAIM_OP_FENCE_ANNOTATION: &str = "cma/op-fence";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeClaimFence<'a> {
+    pub op_id: &'a str,
+    pub op_fence: u64,
+    pub claim_key: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeClaimFenceAnnotations<'a> {
+    pub op_id: (&'static str, &'a str),
+    pub op_fence: (&'static str, u64),
+    pub claim_key: (&'static str, &'a str),
+}
+
+// Bind all three annotation keys to the original fenced Claim values.
+#[cfg_attr(verus_keep_ghost, verus_spec(annotations => ensures native_claim_fence_annotations_rule(fence, annotations)))]
+pub fn native_claim_fence_annotations(
+    fence: Option<NativeClaimFence<'_>>,
+) -> Option<NativeClaimFenceAnnotations<'_>> {
+    match fence {
+        Some(fence) => Some(NativeClaimFenceAnnotations {
+            op_id: (CLAIM_OP_ID_ANNOTATION, fence.op_id),
+            op_fence: (CLAIM_OP_FENCE_ANNOTATION, fence.op_fence),
+            claim_key: (CLAIM_KEY_ANNOTATION, fence.claim_key),
+        }),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_fence_rule(fence, result)))]

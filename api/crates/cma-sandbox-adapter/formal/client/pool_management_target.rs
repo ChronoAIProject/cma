@@ -3,6 +3,18 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn claim_fence_keeps_the_original_annotation_values() {
+    let absent = native_claim_fence_annotations(None);
+    let live = native_claim_fence_annotations(Some(NativeClaimFence {
+        op_id: "original-op", op_fence: 73, claim_key: "original-key",
+    }));
+    let ghost fields = live.unwrap();
+    let ghost original = fields.op_id == ("cma/op-id", "original-op")
+        && fields.op_fence == ("cma/op-fence", 73)
+        && fields.claim_key == ("cma/pool-claim-key", "original-key");
+    assert(absent is None && live is Some && original); // checks native_claim_fence_annotations_rule with pool_management_target::claim_fence_keeps_the_original_annotation_values in pool_management_plan::native_claim_resource_keeps_request_and_original_fence
+}
+
 pub fn pool_definition_fence_preserves_absence_and_decimal_input() {
     let absent = pool_definition_fence(None);
     let zero = pool_definition_fence(Some(0));

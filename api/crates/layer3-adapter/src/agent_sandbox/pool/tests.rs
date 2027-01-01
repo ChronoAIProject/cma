@@ -323,10 +323,15 @@ async fn claim_has_no_cold_overrides_and_pins_receipted_identity_across_retries_
     fixture.lost("POST", "sandboxclaims");
     let original = fixture.client.claim(&request).await.unwrap();
     assert_eq!(fixture.client.claim(&request).await.unwrap(), original);
-    assert_eq!(
-        fixture.row("sandboxclaims", &original.name)["spec"],
-        json!({"warmPoolRef":{"name":request.pool.name}})
-    );
+    let posted = fixture.row("sandboxclaims", &original.name);
+    assert_eq!(posted["spec"], json!({"warmPoolRef":{"name":request.pool.name}}));
+    assert_eq!(posted["metadata"]["annotations"]["cma/native-pool-config"],
+        crate::provider_request_digest(&request).unwrap());
+    assert_eq!(posted["metadata"]["annotations"]["cma/pool-claim-request"],
+        serde_json::to_string(&request).unwrap());
+    for annotation in ["cma/op-id", "cma/op-fence", "cma/pool-claim-key"] {
+        assert!(posted["metadata"]["annotations"].get(annotation).is_none());
+    }
     fixture.edit("sandboxclaims", &original.name, |v| {
         v["status"] = json!({"sandbox":{"name":"member-one"}})
     });

@@ -419,3 +419,50 @@ fn native_template_preserves_original_home_and_pod_fields() {
         }
     }
 }
+
+#[test]
+fn native_claim_resource_keeps_request_and_original_fence() {
+    use cma_sandbox_adapter::{
+        management_definition::{render_native_claim_resource, NativeClaimResource},
+        management_target_policy::NativeClaimFence,
+    };
+
+    let request = r#"{"pool":{"name":"retained-pool"},"request":"original"}"#;
+    let resource = || NativeClaimResource {
+        name: "claim-name",
+        namespace: "claim-namespace",
+        deployment: "claim-owner",
+        pool_name: "retained-pool",
+        request_digest: "retained-request-digest",
+        request,
+    };
+    let legacy = render_native_claim_resource(resource(), None).unwrap();
+    let expected = json!({
+        "apiVersion":"extensions.agents.x-k8s.io/v1beta1",
+        "kind":"SandboxClaim",
+        "metadata":{
+            "name":"claim-name","namespace":"claim-namespace",
+            "labels":{"cma/control-plane":"claim-owner"},
+            "annotations":{"cma/native-pool-config":"retained-request-digest","cma/pool-claim-request":request}
+        },
+        "spec":{"warmPoolRef":{"name":"retained-pool"}}
+    });
+    assert_eq!(serde_json::to_value(legacy).unwrap(), expected);
+    for (number, decimal) in [(0, "0"), (73, "73"), (u64::MAX, "18446744073709551615")] {
+        let fenced = render_native_claim_resource(
+            resource(),
+            Some(NativeClaimFence {
+                op_id: "original-op",
+                op_fence: number,
+                claim_key: "original-key",
+            }),
+        )
+        .unwrap();
+        let mut expected = expected.clone();
+        let annotations = &mut expected["metadata"]["annotations"];
+        annotations["cma/op-id"] = json!("original-op");
+        annotations["cma/op-fence"] = json!(decimal);
+        annotations["cma/pool-claim-key"] = json!("original-key");
+        assert_eq!(serde_json::to_value(fenced).unwrap(), expected);
+    }
+}

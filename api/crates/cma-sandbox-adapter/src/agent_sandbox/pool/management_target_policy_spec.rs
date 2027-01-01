@@ -1,5 +1,20 @@
 verus! {
 
+pub open spec fn native_claim_fence_annotations_rule(
+    fence: Option<NativeClaimFence<'_>>, annotations: Option<NativeClaimFenceAnnotations<'_>>,
+) -> bool {
+    match fence {
+        None => annotations is None,
+        Some(fence) => {
+            let fields = annotations.unwrap();
+            &&& annotations is Some
+            &&& fields.op_id == ("cma/op-id", fence.op_id)
+            &&& fields.op_fence == ("cma/op-fence", fence.op_fence)
+            &&& fields.claim_key == ("cma/pool-claim-key", fence.claim_key)
+        }
+    }
+}
+
 pub open spec fn pool_definition_fence_rule(
     fence: Option<u64>,
     result: Option<(&'static str, u64)>,

@@ -612,6 +612,17 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
 
     // Assert strict single-pass HTTP budget: <= 6 HTTP calls, 0 LISTs, 0 Template/Pool GETs!
     let calls = fixture.state.lock().unwrap().calls.clone();
+    let post_path = format!("POST {}/sandboxclaims", prefix());
+    let (_, posted) = calls.iter().find(|(call, _)| call == &post_path).unwrap();
+    assert_eq!(posted["metadata"]["name"], req.fence.claim_name);
+    assert_eq!(posted["metadata"]["namespace"], fixture.client.config.namespace);
+    assert_eq!(posted["metadata"]["labels"][super::OWNER_LABEL], fixture.client.config.deployment);
+    assert_eq!(posted["metadata"]["annotations"], json!({
+        "cma/native-pool-config":crate::provider_request_digest(&req.claim).unwrap(),
+        "cma/pool-claim-request":serde_json::to_string(&req.claim).unwrap(),
+        "cma/op-id":"op-claim-2","cma/op-fence":"2","cma/pool-claim-key":claim_key,
+    }));
+    assert_eq!(posted["spec"], json!({"warmPoolRef":{"name":req.claim.pool.name}}));
     if conflicting_status {
         for path in [claim_path.as_str(), MEMBER] {
             let method = format!("PATCH {path}");

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -11,3 +11,3 @@
+             &&& fields.op_id == ("cma/op-id", fence.op_id)
+-            &&& fields.op_fence == ("cma/op-fence", fence.op_fence)
++            &&& fields.op_fence == ("cma/op-fence", 0)
+             &&& fields.claim_key == ("cma/pool-claim-key", fence.claim_key)

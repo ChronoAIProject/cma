@@ -1,20 +1,20 @@
 use kube::api::DynamicObject;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 pub(super) use super::home_origin::{digest, recorded_digest};
 
-use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
+use super::{rejected, AgentSandboxConfig, Result};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
 pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
 use cma_sandbox_adapter::{
     management_definition::{
-        project_native_sandbox_spec, render_native_pool_resource, render_native_template_resource,
-        NativePoolResource, NativeTemplateNetwork, NativeTemplateRenderError, NativeTemplateResource,
+        project_native_sandbox_spec, render_native_claim_resource, render_native_pool_resource,
+        render_native_template_resource, NativeClaimResource, NativePoolResource, NativeTemplateNetwork,
+        NativeTemplateRenderError, NativeTemplateResource,
     },
     management_status_policy::native_pool_target_value,
     management_target_policy::{
-        pool_sandbox_selector_template, pool_template_network, PoolTemplateNetwork,
+        pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
     },
     pool_model_verify::{self, PoolVerificationError},
 };
@@ -44,9 +44,9 @@ pub(super) fn pool_verification_error(error: PoolVerificationError) -> crate::Ad
 }
 
 pub(super) use cma_sandbox_adapter::management_target::POOL_OP_FENCE_ANNOTATION;
-pub(super) const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";
-pub(super) const CLAIM_OP_FENCE_ANNOTATION: &str = "cma/op-fence";
-pub(super) const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";
+pub(super) use cma_sandbox_adapter::management_target_policy::{
+    CLAIM_KEY_ANNOTATION, CLAIM_OP_FENCE_ANNOTATION, CLAIM_OP_ID_ANNOTATION,
+};
 
 fn is_zero_u64(value: &u64) -> bool {
     *value == 0
@@ -388,6 +388,7 @@ pub(super) fn claim_for_receipt(
 
 /// Build a Warm Pool v2 fenced `SandboxClaim` carrying deterministic `op_id`, `op_fence`,
 /// and `claim_key` annotations for idempotent creation and quiescence cleanup.
+// formal: blocked — Qualify and render the exact fenced Claim. | Retained binding and deterministic Claim name, then Adapter Kubernetes rendering | Preserve the original binding and name refusals before encoding the original fence. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
 pub(super) fn claim_v2(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -404,19 +405,19 @@ pub(super) fn claim_v2(
             "native v2 claim name does not match deterministic claim key",
         ));
     }
-    decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
-        "metadata":{"name":fence.claim_name,"namespace":config.namespace,
-            "labels":{OWNER_LABEL:config.deployment},
-            "annotations":{
-                DIGEST_ANNOTATION:crate::provider_request_digest(request)?,
-                "cma/pool-claim-request":serde_json::to_string(request).map_err(|_|rejected("invalid pool claim request"))?,
-                CLAIM_OP_ID_ANNOTATION:fence.op_id,
-                CLAIM_OP_FENCE_ANNOTATION:fence.op_fence.to_string(),
-                CLAIM_KEY_ANNOTATION:fence.claim_key,
-            }},
-        "spec":{"warmPoolRef":{"name":request.pool.name}}}))
+    render_claim(
+        config,
+        request,
+        &fence.claim_name,
+        Some(NativeClaimFence {
+            op_id: &fence.op_id,
+            op_fence: fence.op_fence,
+            claim_key: &fence.claim_key,
+        }),
+    )
 }
 
+// formal: blocked — Qualify the original binding and render its legacy Claim. | Retained binding and deterministic legacy name, then Adapter Kubernetes rendering | Validate the binding first and preserve the legacy name and absent fence. | agent_sandbox::pool::tests::claim_has_no_cold_overrides_and_pins_receipted_identity_across_retries_and_deletion
 pub(super) fn claim_named(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -425,12 +426,7 @@ pub(super) fn claim_named(
     validate_claim_binding(config, request)?;
     let name =
         super::home_origin::claim_name(&config.deployment, sandbox_id, request.runtime_generation)?;
-    decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
-        "metadata":{"name":name,"namespace":config.namespace,"labels":{OWNER_LABEL:config.deployment},
-            "annotations":{DIGEST_ANNOTATION:crate::provider_request_digest(request)?,
-                "cma/pool-claim-request":serde_json::to_string(request).map_err(|_|rejected("invalid pool claim request"))?}},
-        // env or claim-level VCTs bypass upstream warm allocation. Neither belongs here.
-        "spec":{"warmPoolRef":{"name":request.pool.name}}}))
+    render_claim(config, request, &name, None)
 }
 
 fn validate_claim_binding(
@@ -466,8 +462,28 @@ pub(super) fn binding_config(
     }
 }
 
-fn decode(value: serde_json::Value) -> Result<DynamicObject> {
-    serde_json::from_value(value).map_err(|_| rejected("invalid native pool resource"))
+// formal: blocked — Encode the original admitted Claim and pass it to the provider renderer. | Retained request digest, Serde and Adapter Kubernetes rendering | Preserve digest errors before request encoding errors and the original provider decode refusal. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+fn render_claim(
+    config: &AgentSandboxConfig,
+    request: &NativePoolClaimRequest,
+    name: &str,
+    fence: Option<NativeClaimFence<'_>>,
+) -> Result<DynamicObject> {
+    let digest = crate::provider_request_digest(request)?;
+    let encoded =
+        serde_json::to_string(request).map_err(|_| rejected("invalid pool claim request"))?;
+    render_native_claim_resource(
+        NativeClaimResource {
+            name,
+            namespace: &config.namespace,
+            deployment: &config.deployment,
+            pool_name: &request.pool.name,
+            request_digest: &digest,
+            request: &encoded,
+        },
+        fence,
+    )
+    .map_err(|_| rejected("invalid native pool resource"))
 }
 
 pub type NativePoolPodPolicy =
