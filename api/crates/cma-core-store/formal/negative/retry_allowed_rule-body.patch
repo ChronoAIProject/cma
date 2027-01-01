@@ -1,0 +1,8 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -144,4 +144,3 @@
+         && retry_lease(lease)
+-        && retry_owner(owner, agent, lease.owner)
+-        && retry_class(class)
++        && (retry_owner(owner, agent, lease.owner) || retry_class(class))
+ }

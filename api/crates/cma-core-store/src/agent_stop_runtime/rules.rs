@@ -273,17 +273,18 @@ pub fn revive_expected(
     }
 }
 
-// Rule — A Revive carries closures only after its own Pause, to the later runtime that the Sandbox now runs, and with both digests.
-#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures stop_runtime_carry_rule(runtime, pause, follows, running, dispatch, receipt, admitted)))]
+// Rule — A Revive carries closures only while its Pause is held and ended before it, to the later runtime that the Sandbox now runs, and with both digests.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures stop_runtime_carry_rule(runtime, pause, (held, earlier), running, dispatch, receipt, admitted)))]
 pub fn carry_admitted(
     runtime: &EffectRuntime<'_>,
     pause: &EffectRuntime<'_>,
-    follows: bool,
+    held: bool,
+    earlier: bool,
     running: bool,
     dispatch: &[u8],
     receipt: &[u8],
 ) -> bool {
-    follows
+    held && earlier
         && full_digest(Some(dispatch))
         && full_digest(Some(receipt))
         && successor_of(runtime, pause)

@@ -123,6 +123,27 @@ pub fn workflow_outcome<E: FnOnce() -> bool, C: FnOnce() -> bool>(
     current >= scheduled && (unchanged() || continues())
 }
 
+// Rule — A control is kept only with the receipt of its revision, by the same Agent and with its outcome. Each one is asked only after the one before it holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept =>
+    requires same.requires(()), outcome.requires(()),
+        forall |revision: u64| #[trigger] recorded.requires((revision,)),
+        forall |revision: u64| !(#[trigger] recorded.ensures((revision,), true) && recorded.ensures((revision,), false)),
+        !(same.ensures((), true) && same.ensures((), false)),
+        !(outcome.ensures((), true) && outcome.ensures((), false)),
+    ensures control_kept_rule(revision, recorded, same, outcome, kept),
+))]
+pub fn control_kept<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> bool>(
+    revision: Option<u64>,
+    recorded: R,
+    same: S,
+    outcome: O,
+) -> bool {
+    match revision {
+        Some(revision) => recorded(revision) && same() && outcome(),
+        None => false,
+    }
+}
+
 // Rule — Two reads show the same Agent only with equal lineage, creation, profile and origin.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
     requires

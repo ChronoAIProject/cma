@@ -149,9 +149,9 @@ pub open spec fn stop_runtime_event_rule(index: usize, revived: bool, at: &str, 
     }
 }
 
-pub open spec fn stop_runtime_carry_rule(runtime: &EffectRuntime<'_>, pause: &EffectRuntime<'_>, follows: bool, running: bool, dispatch: &[u8], receipt: &[u8], admitted: bool) -> bool {
+pub open spec fn stop_runtime_carry_rule(runtime: &EffectRuntime<'_>, pause: &EffectRuntime<'_>, before: (bool, bool), running: bool, dispatch: &[u8], receipt: &[u8], admitted: bool) -> bool {
     admitted <==> {
-        &&& follows
+        &&& before.0 && before.1
         &&& running
         &&& later_start(runtime, pause)
         &&& both_digests(dispatch, receipt)

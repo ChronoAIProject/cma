@@ -7,7 +7,8 @@ use layer3_adapter::wire::v4::MutationProvenance;
 use mongodb::bson::{self, Bson, Document};
 use rules::{
     AttachedRuntime, AttachmentNumbers, BoundRuntime, ClaimedStartup, OpenTarget,
-    OpenedConversation, RepeatedValues, SettledStartup, StartupAgent, StartupReceipt, StoredStream,
+    OpenedConversation, RepeatedValues, SettledStartup, StartupAgent, StartupOwner, StartupReceipt,
+    StoredStream,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use uuid::Uuid;
@@ -63,7 +64,7 @@ impl<'a> From<Option<&'a Bson>> for StoredStream<'a> {
     }
 }
 
-// formal: core — Compare a startup with the stored Agent, its settled lease and the receipt that proves its open. | Layer 2 startup types and BSON | Decode each part of the receipt; a part that cannot be decoded is corrupt. Also decided by rules::startup_agent, rules::startup_receiver, rules::startup_opened, rules::startup_settled, rules::receipt_matches and rules::target_matches. | agent_runtime_attachment::rules::startup_proved
+// formal: core — Compare a startup with the stored Agent, its settled lease and the receipt that proves its open. | Layer 2 startup types and BSON | Decode each part of the receipt; a part that cannot be decoded is corrupt. Also decided by rules::startup_attached, rules::startup_settled, rules::receipt_matches and rules::target_matches. | agent_runtime_attachment::rules::startup_proved
 pub fn matches_startup(
     row: &Document,
     owner: &OwnershipToken,
@@ -104,12 +105,14 @@ pub fn matches_startup(
         conversation: &proof.conversation_id,
         generation: proof.runtime_generation,
     };
-    let (epoch, member) = (claim.receiver_epoch, claim.lease.owner_member.as_str());
-    if !rules::startup_agent(&stored, &claimed)
-        || !rules::startup_receiver(epoch, member, owner.epoch, &owner.instance_id)
-        || !rules::startup_opened(&attached, &proved)
-        || !attachment.matches_runtime(&claim.sandbox)
-    {
+    let receiver = StartupOwner {
+        epoch: claim.receiver_epoch,
+        member: &claim.lease.owner_member,
+        owner_epoch: owner.epoch,
+        owner: &owner.instance_id,
+    };
+    let running = attachment.matches_runtime(&claim.sandbox);
+    if !rules::startup_attached(&stored, &claimed, &receiver, &attached, &proved, running) {
         return Ok(false);
     }
     let Ok(lease) = row.get_document("op_lease") else {
@@ -208,7 +211,7 @@ fn stored_value<T: DeserializeOwned>(row: &Document, key: &str) -> Result<T, San
     bson::deserialize_from_bson(value).map_err(|_| invalid())
 }
 
-// formal: core — Read a stored runtime attachment. | BSON document decoder | Take the four numbers and the stream by their type and decode the rest without unknown fields. Also decided by rules::stream_field, rules::name_accepted and rules::hex_accepted. | agent_runtime_attachment::rules::numbers_accepted
+// formal: core — Read a stored runtime attachment. | BSON document decoder | Take the four numbers and the stream by their type and decode the rest without unknown fields. Also decided by rules::stream_field and rules::texts_accepted. | agent_runtime_attachment::rules::numbers_accepted
 pub fn decode(row: &Document) -> Result<RuntimeAttachment, SandboxStoreError> {
     let number = |key: &str| row.get_i64(key).ok();
     if !rules::numbers_accepted(&AttachmentNumbers {
@@ -228,11 +231,12 @@ pub fn decode(row: &Document) -> Result<RuntimeAttachment, SandboxStoreError> {
     let mut attachment: RuntimeAttachment =
         bson::deserialize_from_document(fields).map_err(|_| invalid())?;
     attachment.stream_id = stream_id;
-    if !named(&attachment.runtime_id)
-        || !named(&attachment.conversation_id)
-        || !rules::hex_accepted(attachment.boot_id.as_bytes(), 32)
-        || !rules::hex_accepted(attachment.rt_op_id.as_bytes(), 64)
-    {
+    if !rules::texts_accepted(
+        named(&attachment.runtime_id),
+        named(&attachment.conversation_id),
+        attachment.boot_id.as_bytes(),
+        attachment.rt_op_id.as_bytes(),
+    ) {
         return Err(invalid());
     }
     Ok(attachment)

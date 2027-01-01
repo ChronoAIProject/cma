@@ -23,7 +23,7 @@ proof fn names_differ()
 }
 
 fn lease(id: &'static str, kind: MajorOpKind, fence: u64, origin: u64, phase: OpExecPhase) -> (made: LeaseObservation<'static>)
-    ensures made.id == id, made.kind == kind, made.fence == fence, made.origin == origin, made.phase == phase,
+    ensures made.id == id, made.kind == kind, made.owner@ == "one"@, made.fence == fence, made.origin == origin, made.phase == phase,
 {
     LeaseObservation { id, kind, fence, owner: "one", until_ms: 0, deadline_ms: 0, phase, origin }
 }
@@ -217,6 +217,29 @@ fn a_retry_names_the_end_of_its_log() {
     let first = published_end(Some(5u64), None);
     let empty = published_end::<u64>(None, None);
     assert(written == Some(5u64) && kept == Some(3u64) && first == Some(5u64) && empty is None); // checks published_end_rule with control_retry_client::a_retry_names_the_end_of_its_log in control_retry_record::a_retry_names_the_end_of_its_log
+}
+
+fn a_retry_needs_all_four_proofs(good: &[u8], empty: &[u8])
+    requires retry_class_rule(good@, true), empty@.len() == 0,
+{
+    let held = lease("one", MajorOpKind::StopAgent, 4, 4, OpExecPhase::Executing);
+    let owner = RetryOwner { agent: "one", member: "one", epoch: 1 };
+    proof { names_differ(); }
+    let all = retry_allowed(AgentStatus::Stopping, &held, Some(owner), "one", good);
+    let status = retry_allowed(AgentStatus::Deleting, &held, Some(owner), "one", good);
+    let claimed = retry_allowed(AgentStatus::Stopping, &lease("one", MajorOpKind::StopAgent, 4, 4, OpExecPhase::FencingRollback), Some(owner), "one", good);
+    let foreign = retry_allowed(AgentStatus::Stopping, &held, Some(RetryOwner { agent: "three", ..owner }), "one", good);
+    let class = retry_allowed(AgentStatus::Stopping, &held, Some(owner), "one", empty);
+    assert(all && !status && !claimed && !foreign && !class); // checks retry_allowed_rule with control_retry_client::a_retry_needs_all_four_proofs in control_retry::only_the_running_stop_or_delete_records_a_retry
+}
+
+fn a_kept_history_needs_the_stored_retry() {
+    let both = history_usable(0, false, true, true, true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let other = history_usable(0, false, true, true, true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
+    let broken = history_usable(0, false, true, true, true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
+    let old = history_usable(0, false, true, true, false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let unread = history_usable(0, false, true, true, false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
+    assert(both == Ok::<bool, u8>(true) && other == Ok::<bool, u8>(false) && broken == Err::<bool, u8>(3) && old == Ok::<bool, u8>(false) && unread == Ok::<bool, u8>(false)); // checks retry_history_use_rule with control_retry_client::a_kept_history_needs_the_stored_retry in retry_history::an_unproved_summary_leads_to_the_complete_scan
 }
 
 } // verus!

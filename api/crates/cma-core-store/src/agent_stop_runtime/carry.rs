@@ -74,12 +74,11 @@ pub async fn carry_owner_stop_closure<R: Clone + DeserializeOwned>(
         boot_id: evidence.boot.to_owned(),
     };
     let (pause, revive) = (&evidence.pause, evidence.revive);
-    let follows = pause.matches_predecessor(evidence.predecessor, current)
-        && pause.precedes_revive(&revive.op_id, revive.op_fence);
     let admitted = carry_admitted(
         &start(&runtime),
         &start(&pause.runtime),
-        follows,
+        pause.matches_predecessor(evidence.predecessor, current),
+        pause.precedes_revive(&revive.op_id, revive.op_fence),
         matches_retained_runtime(next, &runtime),
         evidence.dispatch.as_bytes(),
         evidence.receipt.as_bytes(),

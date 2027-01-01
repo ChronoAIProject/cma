@@ -210,13 +210,14 @@ fn a_revive_carries_closures_only_after_its_own_pause() {
     let (digest, short): (&[u8], &[u8]) = (&[b'a'; 64], &[b'a'; 63]);
     let (first, later) = (runtime(3, "first"), runtime(4, "later"));
     assert("later"@[0] == 'l' && "first"@[0] == 'f');
-    let admitted = carry_admitted(&later, &first, true, true, digest, digest);
-    let unrelated = carry_admitted(&later, &first, false, true, digest, digest);
-    let gone = carry_admitted(&later, &first, true, false, digest, digest);
-    let dispatch = carry_admitted(&later, &first, true, true, short, digest);
-    let receipt = carry_admitted(&later, &first, true, true, digest, short);
-    let same = carry_admitted(&first, &first, true, true, digest, digest);
-    assert(admitted && !unrelated && !gone && !dispatch && !receipt && !same); // checks stop_runtime_carry_rule with stop_runtime_client::a_revive_carries_closures_only_after_its_own_pause in stop_runtime::a_revive_carries_closures_only_after_its_own_pause
+    let admitted = carry_admitted(&later, &first, true, true, true, digest, digest);
+    let unrelated = carry_admitted(&later, &first, false, true, true, digest, digest);
+    let after = carry_admitted(&later, &first, true, false, true, digest, digest);
+    let gone = carry_admitted(&later, &first, true, true, false, digest, digest);
+    let dispatch = carry_admitted(&later, &first, true, true, true, short, digest);
+    let receipt = carry_admitted(&later, &first, true, true, true, digest, short);
+    let same = carry_admitted(&first, &first, true, true, true, digest, digest);
+    assert(admitted && !unrelated && !after && !gone && !dispatch && !receipt && !same); // checks stop_runtime_carry_rule with stop_runtime_client::a_revive_carries_closures_only_after_its_own_pause in stop_runtime::a_revive_carries_closures_only_after_its_own_pause
 }
 
 fn a_reopened_slot_is_not_kept_closed() {

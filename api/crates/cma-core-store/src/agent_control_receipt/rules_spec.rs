@@ -81,6 +81,17 @@ pub open spec fn stop_outcome_rule<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn delete_replay_rule<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
+    state: &WorkflowState, scheduled_from: AgentStatus, current: StopOutcome<'a, F>, scheduled: StopOutcome<'a, F>, same: E, result: bool,
+) -> bool {
+    if delete_workflow_rule(state, scheduled_from, true) {
+        stop_outcome_rule(current, scheduled, same, result)
+    } else {
+        !result
+    }
+}
+
 pub open spec fn receipt_subject_rule(
     target: &ControlSubject, agent: &ControlSubject, scheduled: i64, revision: u64, result: bool,
 ) -> bool {

@@ -222,6 +222,16 @@ pub open spec fn receiver_pause_predecessor_rule(end: &PauseEnd<'_>, pause: &Pau
     }
 }
 
+pub open spec fn receiver_pause_before_rule(
+    end: &PauseEnd<'_>, pause: &PausedHome<'_>, sandbox: &str, home: Option<&str>, stopped: Option<StoppedBinding>,
+    lease: &LeaseObservation<'_>, operation: &str, before: bool,
+) -> bool {
+    before <==> {
+        &&& receiver_pause_predecessor_rule(end, pause, sandbox, home, stopped, true)
+        &&& receiver_pause_lease_rule(lease, operation, end.fence, true)
+    }
+}
+
 pub open spec fn covering(stopped: Option<u64>, captured: u64) -> bool {
     stopped matches Some(stopped) && 0 < captured <= stopped
 }

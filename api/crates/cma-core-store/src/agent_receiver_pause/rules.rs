@@ -472,6 +472,20 @@ pub fn pause_kept(
         && stopped.is_some()
 }
 
+// Rule — A Pause comes before a Revive only with its kept Home and while the lease is its own operation at the fence of its end.
+#[cfg_attr(verus_keep_ghost, verus_spec(before => ensures receiver_pause_before_rule(end, pause, sandbox, home, stopped, lease, operation, before)))]
+pub fn pause_before(
+    end: &PauseEnd<'_>,
+    pause: &PausedHome<'_>,
+    sandbox: &str,
+    home: Option<&str>,
+    stopped: Option<StoppedBinding>,
+    lease: &LeaseObservation<'_>,
+    operation: &str,
+) -> bool {
+    pause_kept(end, pause, sandbox, home, stopped) && pause_held(lease, operation, end.fence)
+}
+
 // Rule — A stopped generation covers a captured one only when the captured one is set and not later.
 #[cfg_attr(verus_keep_ghost, verus_spec(covered => ensures receiver_pause_cover_rule(stopped, captured, covered)))]
 pub fn covered_generation(stopped: Option<u64>, captured: u64) -> Option<u64> {

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -141,3 +141,3 @@
+     match revision {
+-        Some(revision) => recorded(revision) && same() && outcome(),
++        Some(revision) => recorded(revision) && (same() || outcome()),
+         None => false,

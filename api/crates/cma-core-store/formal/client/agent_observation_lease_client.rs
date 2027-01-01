@@ -24,4 +24,13 @@ verus! {
         let later = refresh_within_expiry(1, 0);
         assert(equal && earlier && !later); // checks observation_lease_refresh_rule with agent_observation_lease_client::refresh_equal_or_earlier in agent_observation_lease::refresh_cannot_follow_expiry
     }
+
+    fn a_lease_needs_its_identity_its_time_and_its_refresh() {
+        let all = lease_accepted(1, 10, 9, 5, 8, true);
+        let identity = lease_accepted(1, 10, 9, 0, 8, true);
+        let undated = lease_accepted(1, 10, 9, 5, 8, false);
+        let late = lease_accepted(1, 10, 11, 5, 8, true);
+        assert(all && !identity && !undated && !late); // checks observation_lease_accepted_rule with agent_observation_lease_client::a_lease_needs_its_identity_its_time_and_its_refresh in agent_observation_lease::refresh_cannot_follow_expiry
+    }
+
 }

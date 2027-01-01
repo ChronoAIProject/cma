@@ -5,13 +5,13 @@ use super::{
         current_result_action, current_result_publication_matches, CurrentResultAction,
         ResultPosition,
     },
-    receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
+    receipt_binding::{recovery_digest_kept, recovery_receipt_bound, RecoveryBinding},
     receipt_read::{
         recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
         recovery_receipt_step, ReceiptReadFailure,
     },
     records::{self, publication_values, result_phase, StoredRecovery},
-    result_rules::{recovery_identity_matches, RecoveryIdentity},
+    result_rules::RecoveryIdentity,
     source_receipt::{source_head, source_predecessor},
     worker::request_values,
 };
@@ -153,7 +153,7 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
 }
 
 #[doc(hidden)]
-// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | Layer 2 work and BSON | Validate the work, the admission and the result before the identities. Also decided by agent_capacity_recovery::result_rules::recovery_identity_matches, agent_capacity_recovery::receipt_binding::recovery_receipt_source_matches, agent_capacity_recovery::receipt_read::recovery_receipt_step, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches
+// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | Layer 2 work and BSON | Validate the work, the admission and the result before the identities. Also decided by agent_capacity_recovery::receipt_read::recovery_receipt_step and agent_capacity_recovery::receipt_binding::recovery_digest_kept. | agent_capacity_recovery::receipt_binding::recovery_receipt_bound
 pub fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
@@ -182,30 +182,30 @@ pub fn verify_binding(
         None => identity.key,
         Some(revision) => step_key(&identity.key, revision),
     };
-    if !recovery_identity_matches(
-        RecoveryIdentity {
+    let binding = RecoveryBinding {
+        agent: RecoveryIdentity {
             agent: current.id.as_str(),
             key: &current.creation_key,
             fingerprint: &current.creation_fingerprint,
         },
-        RecoveryIdentity {
+        request: RecoveryIdentity {
             agent: &latest.agent_id,
             key: &work.request.creation_key,
             fingerprint: &work.request.creation_fingerprint,
         },
-    ) || !recovery_receipt_source_matches(
-        &latest.incarnation,
-        &latest.publication_key,
-        &incarnation(current),
-        &latest_key,
-    ) || !recovery_receipt_lineage_matches(
-        publication_values(admitted),
-        publication_values(latest),
-        work.request.failure_seq,
-        retained_position(stored),
-        current_position(current),
-    ) || (same_result_position(current, stored) && !same_digest(stored, current)?)
-    {
+        incarnation: (&latest.incarnation, &incarnation(current)),
+        key: (&latest.publication_key, &latest_key),
+        admitted: publication_values(admitted),
+        latest: publication_values(latest),
+        failure_seq: work.request.failure_seq,
+        retained: retained_position(stored),
+        current: current_position(current),
+    };
+    if !recovery_receipt_bound(&binding) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let retained = same_result_position(current, stored);
+    if !recovery_digest_kept(retained, || same_digest(stored, current))? {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

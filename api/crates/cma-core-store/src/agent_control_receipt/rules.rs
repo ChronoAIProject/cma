@@ -228,6 +228,22 @@ pub fn stop_outcome_unchanged<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
     }
 }
 
+// Rule — A Delete is answered again only while the Agent is in this Delete and its Stop outcome is unchanged. The outcome is compared only after the workflow matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a F, right: &'a F| #[trigger] same.requires((left, right)),
+        forall |left: &'a F, right: &'a F| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
+    ensures delete_replay_rule(state, scheduled_from, current, scheduled, same, result),
+))]
+pub fn delete_replayed<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
+    state: &WorkflowState<'_>,
+    scheduled_from: AgentStatus,
+    current: StopOutcome<'a, F>,
+    scheduled: StopOutcome<'a, F>,
+    same: E,
+) -> bool {
+    delete_continues(state, scheduled_from) && stop_outcome_unchanged(current, scheduled, same)
+}
+
 // Rule — A receipt belongs to the Agent of the same lineage and owner, at its revision or an earlier one.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_subject_rule(target, agent, scheduled, revision, result)))]
 pub fn receipt_subject_matches(

@@ -30,9 +30,9 @@ pub mod record;
 pub mod rules;
 use rules::{
     audited_capacity, capacity_expected, capacity_marker, digest_kept, failure_detail,
-    failure_repeated, history_proved, marker_step, retry_class, retry_control, retry_lease,
-    retry_owner, retry_wait, same_control, segment_capacity, stored_retry, FailedControl,
-    FailureText, LegacyAudit, LegacyProof, MarkerStep, RetryOwner, StoredRetry,
+    failure_repeated, history_proved, marker_step, retry_allowed, retry_wait, same_control,
+    segment_capacity, stored_retry, FailedControl, FailureText, LegacyAudit, LegacyProof,
+    MarkerStep, RetryOwner, StoredRetry,
 };
 
 pub const RETRY_FIELD: &str = "agent_control_retry";
@@ -41,21 +41,20 @@ const REFUSED_DETAIL: &str =
 const CAPACITY_DETAIL: &str =
     "Agent history has reached its normal capacity. Cleanup remains pending.";
 
-// formal: core — Admit a retry only for the running Stop or Delete of its present owner, with a plain failure class. | Layer 2 Agent, lease and owner | Borrow the stored values. Also decided by rules::retry_lease, rules::retry_owner and rules::retry_class. | agent_control_retry::rules::retry_control
+// formal: core — Admit a retry only for the running Stop or Delete of its present owner, with a plain failure class. | Layer 2 Agent, lease and owner | Borrow the stored values. | agent_control_retry::rules::retry_allowed
 pub fn retry_admitted(
     agent: &Agent,
     lease: &ActiveOpLease,
     owner: Option<&OwnershipToken>,
     failure_class: &str,
 ) -> bool {
-    retry_control(agent.status, lease.op_kind)
-        && retry_lease(&lease.observe())
-        && retry_owner(
-            owner.map(owner_view),
-            agent.id.as_str(),
-            lease.owner_member.as_str(),
-        )
-        && retry_class(failure_class.as_bytes())
+    retry_allowed(
+        agent.status,
+        &lease.observe(),
+        owner.map(owner_view),
+        agent.id.as_str(),
+        failure_class.as_bytes(),
+    )
 }
 
 // formal: blocked — Borrow the owner of an execution. | Layer 2 ownership token | The Agent, the member and the epoch are passed unchanged. | control_retry::only_the_running_stop_or_delete_records_a_retry

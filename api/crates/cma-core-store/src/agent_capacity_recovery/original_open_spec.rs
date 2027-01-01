@@ -17,4 +17,14 @@ pub open spec fn recovery_original_open_rule(
     allowed == (same_conversation && same_receipt)
 }
 
+pub open spec fn recovery_open_retained_rule(
+    agent: RecoveryIdentity<'_>, request: RecoveryIdentity<'_>, current: RetainedOpenFields<'_>, retained: RetainedOpenFields<'_>,
+    current_conversation: Option<&str>, expected_conversation: &str, allowed: bool,
+) -> bool {
+    allowed <==> {
+        &&& crate::agent_capacity_recovery::result_rules::recovery_identity_result(agent, request, true)
+        &&& recovery_original_open_rule(current, retained, current_conversation, expected_conversation, true)
+    }
+}
+
 }

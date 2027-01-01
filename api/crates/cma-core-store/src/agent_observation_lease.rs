@@ -10,7 +10,7 @@ pub mod custody;
 pub mod custody_rules;
 pub mod observer;
 pub mod rules;
-use rules::{lease_identity_shape, refresh_within_expiry, supported_version};
+use rules::{lease_accepted, supported_version};
 
 /// The stored read custody, one row for each Agent.
 pub const COLLECTION: &str = "agent_read_observers_v1";
@@ -20,7 +20,7 @@ pub struct Lease {
     pub expires: i64,
 }
 
-// formal: core — Decode the retained lease in its exact original order and validate its version, token shape and refresh interval. | BSON getters, standard integer conversion and canonical timestamp parser | Apply the proved version/identity/refresh rules to the actual fields; preserve the original error text and getters. | agent_observation_lease::rules::lease_identity_shape
+// formal: core — Decode the retained lease in its exact original order and validate its version, token shape and refresh interval. | BSON getters, standard integer conversion and canonical timestamp parser | Keep the original error text and the order of the getters. Also decided by agent_observation_lease::rules::supported_version. | agent_observation_lease::rules::lease_accepted
 pub fn read(row: &Document) -> Result<Lease, AgentReadError> {
     let integer = |field| {
         row.get_i64(field)
@@ -43,10 +43,8 @@ pub fn read(row: &Document) -> Result<Lease, AgentReadError> {
         .map_err(unavailable)?
         .timestamp_millis();
     row.get_str("round").map_err(unavailable)?;
-    if !lease_identity_shape(epoch, expires, next, id.len(), instance.len())
-        || cma_types::seconds_from_rfc3339(created).is_none()
-        || !refresh_within_expiry(next, expires)
-    {
+    let dated = cma_types::seconds_from_rfc3339(created).is_some();
+    if !lease_accepted(epoch, expires, next, id.len(), instance.len(), dated) {
         return Err(unavailable("invalid read custody"));
     }
     Ok(Lease {

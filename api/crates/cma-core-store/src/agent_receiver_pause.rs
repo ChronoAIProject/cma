@@ -20,7 +20,7 @@ use crate::{
 pub mod retirement;
 pub mod rules;
 use rules::{
-    pause_held, pause_holder, pause_kept, pause_names, pause_precedes, pause_recorded,
+    pause_before, pause_held, pause_holder, pause_names, pause_precedes, pause_recorded,
     pause_sealed, paused_generation, replacement_holder, replacement_kind, revive_failure,
     revive_recorded, rolled_back_generation, runtime_replaced, sealed_before, started_runtime,
     stopped_binding, update_recorded, BoundRuntime, PauseEnd, PauseHolder, PausedHome,
@@ -541,7 +541,7 @@ impl RevivePauseProof {
     }
 
     /// Report whether this Pause is the operation before a Revive of this Sandbox.
-    // formal: core — Require the lease of this Pause, its stopped binding and the same Home. | Layer 2 Sandbox | Both identities are borrowed. Also decided by agent_receiver_pause::rules::pause_held and agent_receiver_pause::rules::stopped_binding. | agent_receiver_pause::rules::pause_kept
+    // formal: core — Require the lease of this Pause, its stopped binding and the same Home. | Layer 2 Sandbox | Both identities are borrowed. Also decided by agent_receiver_pause::rules::stopped_binding. | agent_receiver_pause::rules::pause_before
     pub fn matches_predecessor(&self, lease: &ActiveOpLease, sandbox: &Sandbox) -> bool {
         let suspended = sandbox.lifecycle.suspended_runtime.as_deref();
         let stopped = match suspended {
@@ -554,14 +554,15 @@ impl RevivePauseProof {
         };
         let home = sandbox.retained_home_recovery();
         let home = home.map(|home| home.home_identity.as_str());
-        let kept = pause_kept(
+        pause_before(
             &self.terminal.end(),
             &pause,
             sandbox.id.as_str(),
             home,
             stopped,
-        );
-        kept && self.matches_pause_lease(lease)
+            &lease.observe(),
+            &self.operation_id,
+        )
     }
 
     /// Report whether this lease is the one of this Pause.

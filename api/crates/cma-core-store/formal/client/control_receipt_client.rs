@@ -142,4 +142,17 @@ fn only_a_delete_moves_its_target() {
     assert(stop.0 is Ready && stop.1 == 7 && delete.0 is Stopped && delete.1 == 9); // checks teardown_target_rule with control_receipt_client::only_a_delete_moves_its_target in control_receipt::a_teardown_moves_only_a_delete
 }
 
+fn a_delete_is_answered_by_its_workflow_and_its_outcome<'a>(reason: &'a str, other: &'a str, at: &'a str, failure: &'a u64)
+    requires reason@ != other@,
+{
+    let deleting = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: None, stopped_at: None, deleted_at: None };
+    let ready = WorkflowState { status: AgentStatus::Ready, ..deleting };
+    let stored = StopOutcome { reason: Some(reason), stopped_at: Some(at), failure: Some(failure) };
+    let changed = StopOutcome { reason: Some(other), ..stored };
+    let both = delete_replayed(&deleting, AgentStatus::Stopped, stored, stored, |a: &'a u64, b: &'a u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    let workflow = delete_replayed(&deleting, AgentStatus::Stopped, changed, stored, |a: &'a u64, b: &'a u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    let outcome = delete_replayed(&ready, AgentStatus::Stopped, stored, stored, |a: &'a u64, b: &'a u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    assert(both && !workflow && !outcome); // checks delete_replay_rule with control_receipt_client::a_delete_is_answered_by_its_workflow_and_its_outcome in control_receipt::a_repeated_delete_keeps_the_stop_outcome
+}
+
 }

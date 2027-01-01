@@ -29,3 +29,18 @@ pub fn lease_identity_shape(
 pub fn refresh_within_expiry(next: i64, expires: i64) -> bool {
     next <= expires
 }
+
+// Rule — A stored lease is accepted only with a bounded identity, a canonical creation time and a refresh that does not follow its end.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures observation_lease_accepted_rule((epoch, expires, next), agent_bytes, instance_bytes, dated, valid)))]
+pub fn lease_accepted(
+    epoch: u64,
+    expires: i64,
+    next: i64,
+    agent_bytes: usize,
+    instance_bytes: usize,
+    dated: bool,
+) -> bool {
+    lease_identity_shape(epoch, expires, next, agent_bytes, instance_bytes)
+        && dated
+        && refresh_within_expiry(next, expires)
+}
