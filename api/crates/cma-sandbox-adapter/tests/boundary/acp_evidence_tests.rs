@@ -164,7 +164,9 @@ mod native_edges {
     use cma_runtime_wire::prompt_identity::PromptIdentity;
     use cma_sandbox_adapter::{
         acp::{ConversationState, Delivery},
+        acp_calls,
         acp_open_completion::*,
+        acp_reader,
         acp_output::{Position, HEADER_BYTES},
         acp_output_memory::OutputQueue,
         acp_recovery::PromptRecovery,
@@ -174,7 +176,7 @@ mod native_edges {
     #[test]
     fn all_dialogue_digest_vectors() {
         let vectors: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../layer3-adapter/src/codex/open_completion_vectors.json"
+            "open_completion_vectors.json"
         ))
         .unwrap();
         assert_eq!(vectors.len(), 11);
@@ -546,7 +548,7 @@ mod storage_custody {
     }
     #[tokio::test]
     async fn pending_response_outlives_progress_shutdown() {
-        use acp_calls::{wait, WaitError};
+        use cma_sandbox_adapter::acp_calls::{wait, WaitError};
         use std::time::Duration;
         for method in ["initialize", "session/load", "session/resume"] {
             assert!(acp_calls::follows_output(method));
@@ -567,6 +569,38 @@ mod storage_custody {
         .await;
         assert_eq!(result, Err(WaitError::Lost));
     }
+    #[test]
+    fn rpc_error_wins_even_with_a_result() {
+        let both = Box::new(json!({"error":{"code":42},"result":"unexpected"}));
+        let refused = acp_calls::result(
+            both,
+            |error| error["code"].clone(),
+            |_| panic!("decoded an error as a result"),
+        );
+        assert_eq!(refused.unwrap_err(), json!(42));
+        let success = Box::new(json!({"result":0}));
+        assert_eq!(
+            acp_calls::result(success, |_| (), |v| v).unwrap()["result"],
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn activation_consumes_one_latch_or_fails_on_close() {
+        let mut signal = Some(false);
+        assert!(
+            acp_reader::activated(&mut signal, std::mem::take, async |v| {
+                *v = true;
+                true
+            })
+            .await
+        );
+        assert_eq!(signal, Some(false));
+        assert!(!acp_reader::activated(&mut signal, std::mem::take, async |_| false).await);
+        assert!(acp_reader::legacy_lane(false));
+        assert!(!acp_reader::legacy_lane(true));
+    }
+
     #[tokio::test]
     async fn reader_ends_with_either_owner() {
         use std::future::{pending, ready};
