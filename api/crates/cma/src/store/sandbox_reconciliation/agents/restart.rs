@@ -217,3 +217,7 @@ fn control_error(error: AgentControlStoreError) -> SandboxStoreError {
         _ => SandboxStoreError::Conflict,
     }
 }
+
+#[cfg(test)]
+#[path = "restart_tests.rs"]
+mod tests;
