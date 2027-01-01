@@ -261,7 +261,7 @@ fn a_removal_names_only_a_conflict_or_an_unavailable_store() {
         ),
     ];
     let errors = super::store_errors::every_store_error();
-    assert_eq!(errors.len(), 35);
+    assert_eq!(errors.len(), 36);
     for (name, error) in errors {
         let (kind, route) = named.iter().find(|(known, ..)| *known == name).map_or(
             (StorageFailure::Other, FailureRoute::Storage),
