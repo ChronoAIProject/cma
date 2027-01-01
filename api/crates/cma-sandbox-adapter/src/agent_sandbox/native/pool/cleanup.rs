@@ -1,6 +1,6 @@
 //! Cleanup also covers claims that never reached runtime admission. The caller
 //! persists every newly discovered identity before allowing deletion effects.
-use cma_sandbox_adapter::{
+use crate::{
     native_pool_cleanup::{self, ClaimIdentity, CleanupPlan},
     native_pool_cleanup_policy::{
         cleanup_name_matches, cleanup_plan_bound, cleanup_unique_members, retained_volume_identity,
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::create_rollback::ClaimRollbackGuard;
 
-pub use cma_sandbox_adapter::native_pool_cleanup::NativePoolMember;
+pub use crate::native_pool_cleanup::NativePoolMember;
 
 use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
@@ -160,7 +160,7 @@ impl AgentSandboxPools {
             || self.plan_cleanup(original),
             cleanup_plan_matches,
             |member: &NativePoolMember| async move {
-                cma_sandbox_adapter::retiring_pod::stop_retiring_pod(
+                crate::retiring_pod::stop_retiring_pod(
                     &self.pods,
                     &self.config.namespace,
                     &member.name,
@@ -280,7 +280,7 @@ mod tests {
         member.uid = "second-uid".into();
         duplicate.members.push(member);
         assert!(
-            matches!(duplicate.validate(), Err(crate::AdapterError::Rejected(reason))
+            matches!(duplicate.validate(), Err(cma_sandbox_contract::error::AdapterError::Rejected(reason))
             if reason == "native cleanup repeats a member name")
         );
     }

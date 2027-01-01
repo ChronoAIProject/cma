@@ -1,11 +1,11 @@
 //! Layer 3 bindings for native cleanup observations.
 
-use cma_sandbox_adapter::native_cleanup_inventory::{
+use crate::native_cleanup_inventory::{
     self, CleanupInventoryError, CleanupMembersError, RetainedClaim, RetainedHome,
 };
 use kube::{api::DynamicObject, ResourceExt};
 
-use crate::HomeVolumeAttachment;
+use super::HomeVolumeAttachment;
 
 use super::{
     api_error, rejected, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin,
@@ -13,7 +13,7 @@ use super::{
 };
 
 impl AgentSandboxPools {
-    pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
+    pub(in crate::agent_sandbox::native) async fn prove_member_pods_absent(
         &self,
         name: &str,
         uid: &str,
@@ -24,7 +24,7 @@ impl AgentSandboxPools {
             .ok_or_else(|| unavailable("native member Pods remain present"))
     }
 
-    pub(in crate::agent_sandbox) async fn member_pod_absence_version(
+    pub(in crate::agent_sandbox::native) async fn member_pod_absence_version(
         &self,
         name: &str,
         uid: &str,
@@ -32,7 +32,7 @@ impl AgentSandboxPools {
         self.pod_absence_version(name, uid, None).await
     }
 
-    pub(in crate::agent_sandbox) async fn pod_absence_version(
+    pub(in crate::agent_sandbox::native) async fn pod_absence_version(
         &self,
         name: &str,
         member_uid: &str,
@@ -49,7 +49,7 @@ impl AgentSandboxPools {
         .map_err(cleanup_error)
     }
 
-    pub(in crate::agent_sandbox) async fn member_successor_pod(
+    pub(in crate::agent_sandbox::native) async fn member_successor_pod(
         &self,
         name: &str,
         member_uid: &str,
@@ -66,7 +66,7 @@ impl AgentSandboxPools {
         .map_err(cleanup_error)
     }
 
-    pub(in crate::agent_sandbox) async fn prove_retirement_volumes_absent(
+    pub(in crate::agent_sandbox::native) async fn prove_retirement_volumes_absent(
         &self,
         member_name: &str,
         member_uid: &str,
@@ -143,7 +143,7 @@ fn retained_claim(claim: &NativePoolClaim) -> RetainedClaim<'_> {
     }
 }
 
-pub(super) fn cleanup_error(error: CleanupInventoryError) -> crate::AdapterError {
+pub(super) fn cleanup_error(error: CleanupInventoryError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         CleanupInventoryError::Provider(error) => api_error(error),
         CleanupInventoryError::Page(error) => super::claim_inventory::page_error(error),

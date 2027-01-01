@@ -1,13 +1,13 @@
 //! Typed Home authority for resumable native inventory.
+use cma_sandbox_contract::error::AdapterError;
 use super::{
     api_error, native_home_recovery::recovery_origin, NativeHomeVolumes, NativePoolClaim,
     NativePoolHomeOrigin, Result,
 };
+use cma_sandbox_contract::inventory_cursor::{request, Child, InventoryCursor};
+use super::HomeVolumeAttachment;
+use crate::HomeVolumeStore;
 use crate::{
-    inventory_cursor::{request, Child},
-    AdapterError, HomeVolumeAttachment, HomeVolumeStore, InventoryCursor,
-};
-use cma_sandbox_adapter::{
     native_home_inventory::NativeHomeInventory,
     native_home_inventory_policy::{
         home_inventory_claim_request, home_inventory_prefix, AttachmentRefusal, HomeInventoryPrefix,

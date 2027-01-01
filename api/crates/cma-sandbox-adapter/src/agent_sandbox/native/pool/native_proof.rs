@@ -1,17 +1,18 @@
 //! Layer 3 authority and port errors for native home proof.
 
-pub(crate) use cma_sandbox_adapter::native_home_proof::NativeHomeRevision;
-use cma_sandbox_adapter::native_home_proof::{self, NativeHomeProofError, NativeHomeRead};
+pub(crate) use crate::native_home_proof::NativeHomeRevision;
+use crate::native_home_proof::{self, NativeHomeProofError, NativeHomeRead};
 
 use super::native_home_recovery::member_spec_error;
 use super::{api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim};
-use crate::{AdapterError, HomeVolumeAttachment, Result};
+use cma_sandbox_contract::error::{AdapterError, Result};
+use super::HomeVolumeAttachment;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::api::DynamicObject;
 
 impl AgentSandboxPools {
     // formal: blocked — Read the original Claim and keep only its live creation time. | Layer 3 Claim validation and provider read | Use the named, owned Claim before projecting its time. | agent_sandbox::pool::native_admission_read_tests::pre_bind_exit_two_exhausts_the_budget_on_the_third_start
-    pub(in crate::agent_sandbox) async fn claim_creation_timestamp(
+    pub(in crate::agent_sandbox::native) async fn claim_creation_timestamp(
         &self,
         expected: &NativePoolClaim,
     ) -> Option<Time> {

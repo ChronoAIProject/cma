@@ -1,6 +1,6 @@
 //! Layer 3 typed request and observation for native Home snapshots.
 use super::*;
-use cma_sandbox_adapter::{
+use crate::{
     native_home_snapshot_policy::{
         snapshot_ready_progress, snapshot_requires_source, snapshot_retains_evidence,
         snapshot_transition_identity,

@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     native_claim_rollback::{self, ClaimFinalityVersions},
     native_claim_rollback_policy::{
         claim_rollback_has_member, claim_rollback_refusal_matches, claim_rollback_subject_matches,
@@ -11,13 +11,13 @@ use super::{
     claims, cleanup::CleanupObservation, model, rejected, unavailable, AgentSandboxPools,
     NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
 };
-use crate::agent_sandbox::{allocation_dispatch, parse_handle};
+use super::super::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
     AllocationObject, AllocationResource, AllocationRollbackJournal, CreateAllocationClaim,
     CreateAllocationFinality, CreateAllocationRollback, PreparedClaimRollbackJournal,
     RecordedAllocationPost,
 };
-use crate::HomeVolumeScope;
+use cma_runtime_wire::home_volume::HomeVolumeScope;
 
 /// Current custody of the Claim cleanup, reconfirmed before every provider
 /// deletion and after the final inventory.
@@ -66,14 +66,14 @@ impl ClaimRollbackGuard<'_> {
 
 impl AgentSandboxPools {
     // formal: blocked — Bind the original cold send and persist a changed checkpoint before any cleanup. | Original cold journal, native Claim type and Adapter provider reads | Preserve the original effect order and authority.
-    pub(in crate::agent_sandbox) async fn finalize_create_claim(
+    pub(in crate::agent_sandbox::native) async fn finalize_create_claim(
         &self,
         rollback: &CreateAllocationRollback,
         target: &CreateAllocationClaim,
         journal: &dyn AllocationRollbackJournal,
         home_scope: &HomeVolumeScope,
         mut record: RecordedAllocationPost,
-        bound_runtime: Option<&crate::RuntimeHandle>,
+        bound_runtime: Option<&cma_runtime_wire::runtime::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
         let desired = match target.recorded.as_ref() {
             Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
@@ -236,7 +236,7 @@ impl AgentSandboxPools {
     /// the qualified prepared Home, checkpointed under the original operation.
     /// Seeding that member keeps finality provable after the member is gone.
     // formal: blocked — Bind prepared cleanup to the original member and checkpoint comparison before provider deletion. | Prepared journal and typed Home authority | Preserve the original effect order and authority.
-    pub(in crate::agent_sandbox) async fn finalize_prepared_claim(
+    pub(in crate::agent_sandbox::native) async fn finalize_prepared_claim(
         &self,
         rollback: &CreateAllocationRollback,
         member: &NativePoolMember,
@@ -319,7 +319,7 @@ impl AgentSandboxPools {
         target: &CreateAllocationClaim,
         journal: &dyn AllocationRollbackJournal,
         record: &RecordedAllocationPost,
-        bound_runtime: Option<&crate::RuntimeHandle>,
+        bound_runtime: Option<&cma_runtime_wire::runtime::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
         // A refusal establishes that this journaled Claim POST created nothing.
         // A separate Sandbox send or a pre-existing object still needs its own proof.

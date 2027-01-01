@@ -1,8 +1,8 @@
 use super::NativePoolSpecValidation;
-use cma_sandbox_adapter::native_claims::{
+use crate::native_claims::{
     self, ClaimBinding, ObservedClaim, RetainedClaim,
 };
-use cma_sandbox_adapter::native_claims_policy::{native_claim_journal, NativeClaimJournal};
+use crate::native_claims_policy::{native_claim_journal, NativeClaimJournal};
 use kube::api::DynamicObject;
 
 use super::super::allocation_dispatch;
@@ -11,7 +11,8 @@ use super::{
     api_error, create_observed, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
 };
-use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
+use cma_sandbox_contract::create_allocation::AllocationResource;
+use crate::create_allocation::ALLOCATION_DISPATCH;
 
 impl AgentSandboxPools {
     // formal: blocked — Await absence for the exact retained Claim. | Adapter named GET and monotonic polling | Forward the original name and UID and preserve the provider refusal class. | agent_sandbox::pool::native_home_tests::retirement_finality_tests::verified_retirement_retries_lost_deletion_without_reconstructing_a_receipt

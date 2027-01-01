@@ -1,13 +1,14 @@
 //! Native homes are created/deleted by CRDs; legacy receipts retain their original store.
+use cma_sandbox_contract::inventory_cursor::InventoryCursor;
+use cma_runtime_wire::home_volume::{HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope};
+use cma_sandbox_contract::error::AdapterError;
 use super::{
     api_error, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolCleanup,
     NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
+use super::{HomeVolumeAttachment, HomeVolumeReceipt};
+use crate::{provider::PersistentHomeVolumes, HomeVolumeStore};
 use crate::{
-    provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment, HomeVolumePolicy,
-    HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
-};
-use cma_sandbox_adapter::{
     native_home_store::{
         confirm_home_descendants_absent, native_home_preflight, observe_named_home_absence,
         NativeHomeResources,
@@ -19,6 +20,10 @@ use cma_sandbox_adapter::{
     },
 };
 use kube::Client;
+
+type HomeProvisionReceipt = cma_sandbox_contract::home_finality::HomeProvisionReceipt<super::NativePoolClaimRequest>;
+type HomeDeleteReceipt = cma_sandbox_contract::home_finality::HomeDeleteReceipt<super::NativePoolClaimRequest>;
+type HomeFinalityReceipt = cma_sandbox_contract::home_finality::HomeFinalityReceipt<super::NativePoolClaimRequest>;
 
 #[derive(Clone)]
 pub struct NativeHomeVolumes {
@@ -178,13 +183,13 @@ impl HomeVolumeStore for NativeHomeVolumes {
         }
         let mut cursor = super::home_inventory::Cursor::new(self.clone());
         loop {
-            if let Some(items) = crate::InventoryCursor::advance(&mut cursor).await? {
+            if let Some(items) = InventoryCursor::advance(&mut cursor).await? {
                 return Ok(items);
             }
         }
     }
     // formal: no decision — Construct the existing cursor over the cloned Home store.
-    fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
+    fn inventory_cursor(&self) -> Option<Box<dyn InventoryCursor<HomeVolumeAttachment>>> {
         Some(Box::new(super::home_inventory::Cursor::new(self.clone())))
     }
     // formal: blocked — Use the original legacy direct preparation route after typed admission. | Layer 3 Home store and policy | Native VCT still needs its persisted Claim. | native_home_tests::empty_vct_initializes_root_once_and_adopts_without_seed_or_pvc_writes
@@ -281,7 +286,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         &self,
         request: &HomeVolumeRequest,
         operation: &str,
-    ) -> Result<crate::HomeProvisionReceipt> {
+    ) -> Result<HomeProvisionReceipt> {
         if self.native(request)? {
             return Err(rejected(
                 "native controller creation is not a direct PVC POST receipt",
@@ -292,9 +297,9 @@ impl HomeVolumeStore for NativeHomeVolumes {
     // formal: blocked — Require the legacy provisioning receipt before legacy deletion. | Layer 3 typed Home receipt and delete | Keep the existing native refusal and exact original legacy operation. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn delete_original_home(
         &self,
-        original: &crate::HomeProvisionReceipt,
+        original: &HomeProvisionReceipt,
         operation: &str,
-    ) -> Result<crate::HomeDeleteReceipt> {
+    ) -> Result<HomeDeleteReceipt> {
         if self.native(&original.home().request)? {
             return Err(rejected(
                 "native controller cleanup cannot use legacy PVC DELETE provenance",
@@ -305,8 +310,8 @@ impl HomeVolumeStore for NativeHomeVolumes {
     // formal: blocked — Require the existing legacy path to observe legacy Home deletion. | Layer 3 typed deletion receipt and provider observation | Retain the native UID-chain refusal and exact original legacy receipt. | native_home_tests::native_migration_keeps_same_cluster_legacy_inventory_and_scope_once
     async fn observe_home_finality(
         &self,
-        delete: &crate::HomeDeleteReceipt,
-    ) -> Result<crate::HomeFinalityReceipt> {
+        delete: &HomeDeleteReceipt,
+    ) -> Result<HomeFinalityReceipt> {
         if self.native(&delete.original().home().request)? {
             return Err(rejected(
                 "native controller finality requires its UID chain",

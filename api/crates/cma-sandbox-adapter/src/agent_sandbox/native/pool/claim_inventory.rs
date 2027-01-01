@@ -4,8 +4,9 @@ use super::{
     claims, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
 };
-use crate::{AdapterError, InventoryCursor};
-use cma_sandbox_adapter::{
+use cma_sandbox_contract::error::AdapterError;
+use cma_sandbox_contract::inventory_cursor::{request, Child, InventoryCursor};
+use crate::{
     claim_inventory_policy::InventoryPageError,
     native_claim_inventory::{self, ClaimInventory, ClaimInventoryError},
 };
@@ -50,7 +51,7 @@ impl InventoryCursor<NativePoolClaim> for Cursor {
             ));
         }
         let page =
-            crate::inventory_cursor::request(crate::inventory_cursor::Child::RouteList, async {
+            request(Child::RouteList, async {
                 self.pools
                     .claims
                     .list(&self.inventory.params())
