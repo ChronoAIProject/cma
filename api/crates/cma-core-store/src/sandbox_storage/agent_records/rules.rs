@@ -168,12 +168,7 @@ pub enum TurnPolicyRefusal {
 
 /// Rule — Check the actual timeout before comparing its incarnation with the actual Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        valid.requires((timeout,)),
-        !(valid.ensures((timeout,), true) && valid.ensures((timeout,), false)),
-        valid.ensures((timeout,), true) ==> same_incarnation.requires((timeout, agent))
-            && !(same_incarnation.ensures((timeout, agent), true)
-                && same_incarnation.ensures((timeout, agent), false)),
+    requires turn_policy_checks(timeout, agent, valid, same_incarnation),
     ensures turn_policy_rule(timeout, agent, valid, same_incarnation, result),
 ))]
 pub fn turn_policy<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnce(&'a T, &'a A) -> bool>(

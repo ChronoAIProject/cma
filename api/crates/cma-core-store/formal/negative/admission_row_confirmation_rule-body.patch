@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules.rs
 +++ b/src/sandbox_storage/admission_replay/rules.rs
-@@ -208,5 +208,5 @@
+@@ -215,5 +215,5 @@
  {
      match stored_sandbox {
 -        Some(row) if same_sandbox(row, expected_sandbox) => {

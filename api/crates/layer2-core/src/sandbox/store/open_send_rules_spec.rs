@@ -125,4 +125,19 @@ pub open spec fn turn_check_rule(
     &&& (check is Ask) == (runtime && !may_stop && (state is Fenced || state is Unclear))
 }
 
+pub open spec fn seal_settles_rule(end: SendEnd, output: SealedOutputCheck, settles: bool) -> bool {
+    settles == (!(end is Open) && output.agrees && (output.partial ==> output.through)
+        && output.dated)
+}
+
+pub open spec fn keeps_prompt_rule(
+    end: SendEnd,
+    command: CommandSend,
+    operation: Option<OperationSend>,
+    keeps: bool,
+) -> bool {
+    keeps == (end is Stopped && operation is Some && operation->0.sequence == command.sequence && (
+    operation->0.delivery is DispatchFenced || operation->0.delivery is RecoveryRequired))
+}
+
 } // verus!

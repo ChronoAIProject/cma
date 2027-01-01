@@ -237,3 +237,42 @@ pub fn turn_check(
         TurnCheck::Observe
     }
 }
+
+/// What a seal must show besides the end of its send.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SealedOutputCheck {
+    /// The seal names the output that is already committed.
+    pub agrees: bool,
+    /// The turn has output that is not committed yet.
+    pub partial: bool,
+    /// The seal covers the output up to a position.
+    pub through: bool,
+    /// The time of the settlement can be read.
+    pub dated: bool,
+}
+
+// Rule — A seal settles a turn only if it ends the send and agrees with the committed output. Output that is not committed yet must be covered by the seal, and the settlement needs a readable time.
+#[cfg_attr(verus_keep_ghost, verus_spec(settles => ensures seal_settles_rule(end, output, settles)))]
+pub fn seal_settles(end: SendEnd, output: SealedOutputCheck) -> bool {
+    !matches!(end, SendEnd::Open)
+        && output.agrees
+        && (!output.partial || output.through)
+        && output.dated
+}
+
+// Rule — Only a stopped turn keeps the evidence of its prompt, and only while the operation of the same sequence has no confirmed write. A refused send never ran, and a later control is another input.
+#[cfg_attr(verus_keep_ghost, verus_spec(keeps => ensures keeps_prompt_rule(end, command, operation, keeps)))]
+pub fn keeps_prompt(
+    end: SendEnd,
+    command: CommandSend,
+    operation: Option<OperationSend<'_>>,
+) -> bool {
+    let same_open_send = match operation {
+        Some(operation) => {
+            operation.sequence == command.sequence && awaits_proof(operation.delivery.send_state())
+        }
+        None => false,
+    };
+    matches!(end, SendEnd::Stopped) && same_open_send
+}

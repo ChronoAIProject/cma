@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules_spec.rs
 +++ b/src/sandbox_storage/admission_replay/rules_spec.rs
-@@ -5,3 +5,3 @@
+@@ -32,3 +32,3 @@
      pub open spec fn sandbox_admission_attempt_rule(failures: usize, available: bool) -> bool {
 -        available <==> failures < 32
 +        available ==> failures < 32

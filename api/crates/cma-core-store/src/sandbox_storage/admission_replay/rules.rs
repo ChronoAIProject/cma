@@ -95,10 +95,7 @@ pub enum ReplayDecodeError<E> {
 
 /// Decode only the selected row, preserving the decoder result verbatim.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match candidate {
-        Ok(Some(row)) => decode.requires((row,)),
-        _ => true,
-    },
+    requires selected_row_decodes(candidate, decode),
     ensures decode_unique_replay_rule(candidate, decode, result)
 ))]
 pub fn decode_unique_replay<T, R, E>(

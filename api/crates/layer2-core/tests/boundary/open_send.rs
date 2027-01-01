@@ -1,7 +1,7 @@
 use layer2_core::sandbox::store::open_send_rules::{
-    asks_now, asks_runtime, awaits_proof, joined_state, send_end, settled_end, turn_check,
-    AgentOperationDelivery, CommandSend, OperationSend, RuntimeProof, SealCheck, SendEnd,
-    SendState, TurnCheck,
+    asks_now, asks_runtime, awaits_proof, joined_state, keeps_prompt, seal_settles, send_end,
+    settled_end, turn_check, AgentOperationDelivery, CommandSend, OperationSend, RuntimeProof,
+    SealCheck, SealedOutputCheck, SendEnd, SendState, TurnCheck,
 };
 
 use AgentOperationDelivery::{
@@ -216,4 +216,43 @@ fn a_seal_ends_only_the_send_that_it_proves() {
         assert_eq!(end(other, seal), SendEnd::Open);
         assert_eq!(end(operation(PreWriteFailed), seal), SendEnd::Open);
     }
+}
+
+#[test]
+fn a_seal_settles_only_with_an_end_and_its_own_output() {
+    for bits in 0..16 {
+        let output = SealedOutputCheck {
+            agrees: bits & 1 != 0,
+            partial: bits & 2 != 0,
+            through: bits & 4 != 0,
+            dated: bits & 8 != 0,
+        };
+        let usable = matches!(bits, 9 | 13 | 15);
+        assert_eq!(seal_settles(SendEnd::NotReceived, output), usable);
+        assert_eq!(seal_settles(SendEnd::Stopped, output), usable);
+        assert!(!seal_settles(SendEnd::Open, output));
+    }
+}
+
+#[test]
+fn only_a_stopped_open_send_keeps_the_evidence_of_its_prompt() {
+    for (delivery, _) in DELIVERIES {
+        let open = matches!(delivery, DispatchFenced | RecoveryRequired);
+        let current = operation(delivery);
+        assert_eq!(
+            keeps_prompt(SendEnd::Stopped, command(None), Some(current)),
+            open
+        );
+        for end in [SendEnd::NotReceived, SendEnd::Open] {
+            assert!(!keeps_prompt(end, command(None), Some(current)));
+        }
+        let mut control = current;
+        control.sequence += 2;
+        assert!(!keeps_prompt(
+            SendEnd::Stopped,
+            command(None),
+            Some(control)
+        ));
+    }
+    assert!(!keeps_prompt(SendEnd::Stopped, command(None), None));
 }

@@ -174,4 +174,13 @@ verus! {
         &&& (filter is None ==> (result matches Err(reason)
             && reason@ == "manual origin has no replay identity"@))
     }
+
+    /// The decoder takes the selected row. Without one it is not asked.
+    #[verifier::prophetic]
+    pub open spec fn selected_row_decodes<T, R, E, F: FnOnce(T) -> Result<R, E>>(
+        candidate: Result<Option<T>, AmbiguousOrigin>, decode: F,
+    ) -> bool {
+        candidate matches Ok(Some(row)) ==> decode.requires((row,))
+    }
+
 }
