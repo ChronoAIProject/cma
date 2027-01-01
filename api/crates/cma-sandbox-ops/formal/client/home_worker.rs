@@ -177,15 +177,16 @@ pub fn check_cold_home_recheck_budget_rule(lease: i64, deadline: i64, now: i64) 
     assert(budget == Some(0u64) <==> now <= lease && now <= deadline && (now == lease || now == deadline));
 }
 
-pub fn check_cold_home_begin_result_rule(observed: ColdHomeWrite) {
-    let applied = cold_home_begin_result(ColdHomeWrite::Applied);
-    let stale = cold_home_begin_result(ColdHomeWrite::StaleFence);
-    let superseded = cold_home_begin_result(ColdHomeWrite::Superseded);
-    let offline = cold_home_begin_result(ColdHomeWrite::StoreError);
-    assert(applied == Ok(true) && stale == Ok(false) && superseded == Ok(false) && offline == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_begin_result_rule with check_cold_home_begin_result_rule in home_worker::cold_home_confirm_observes_only_the_selected_writes
+pub fn check_cold_home_begin_result_rule(observed: Option<ColdHomeWrite>) {
+    let skipped = cold_home_begin_result(None);
+    let applied = cold_home_begin_result(Some(ColdHomeWrite::Applied));
+    let stale = cold_home_begin_result(Some(ColdHomeWrite::StaleFence));
+    let superseded = cold_home_begin_result(Some(ColdHomeWrite::Superseded));
+    let offline = cold_home_begin_result(Some(ColdHomeWrite::StoreError));
+    assert(skipped == Ok(false) && applied == Ok(true) && stale == Ok(false) && superseded == Ok(false) && offline == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_begin_result_rule with check_cold_home_begin_result_rule in home_worker::cold_home_confirm_observes_only_the_selected_writes
     let route = cold_home_begin_result(observed);
-    assert(route == Ok(true) <==> observed is Applied);
-    assert(route is Err <==> observed is StoreError);
+    assert(route == Ok(true) <==> observed == Some(ColdHomeWrite::Applied));
+    assert(route is Err <==> observed == Some(ColdHomeWrite::StoreError));
 }
 
 pub fn check_cold_home_publish_result_rule(observed: ColdHomeWrite) {

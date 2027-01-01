@@ -14,11 +14,13 @@ pub open spec fn cold_home_journal_rule(
 }
 
 pub open spec fn cold_home_begin_result_rule(
-    observed: ColdHomeWrite, route: Result<bool, ColdHomeWriteRefusal>,
+    observed: Option<ColdHomeWrite>, route: Result<bool, ColdHomeWriteRefusal>,
 ) -> bool {
-    &&& (route == Ok(true) <==> observed is Applied)
-    &&& (route == Ok(false) <==> (observed is StaleFence || observed is Superseded))
-    &&& (observed is StoreError ==> route == Err(ColdHomeWriteRefusal::Retry))
+    &&& (route == Ok(true) <==> observed == Some(ColdHomeWrite::Applied))
+    &&& (route == Err(ColdHomeWriteRefusal::Retry) <==> observed == Some(ColdHomeWrite::StoreError))
+    &&& (route == Ok(false) <==> (observed is None
+        || observed == Some(ColdHomeWrite::StaleFence)
+        || observed == Some(ColdHomeWrite::Superseded)))
 }
 
 pub open spec fn cold_home_publish_result_rule(

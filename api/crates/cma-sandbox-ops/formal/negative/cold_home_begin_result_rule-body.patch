@@ -1,7 +1,7 @@
 --- a/src/worker/home.rs
 +++ b/src/worker/home.rs
-@@ -106,3 +106,3 @@
-         ColdHomeWrite::Applied => Ok(true),
--        ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded => Ok(false),
-+        ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded => Ok(true),
-         ColdHomeWrite::StoreError => Err(ColdHomeWriteRefusal::Retry),
+@@ -105,3 +105,3 @@
+     match observed {
+-        Some(ColdHomeWrite::Applied) => Ok(true),
++        Some(ColdHomeWrite::Applied) => Ok(false),
+         None | Some(ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded) => Ok(false),

@@ -1,7 +1,7 @@
 --- a/src/worker/home_spec.rs
 +++ b/src/worker/home_spec.rs
-@@ -19,3 +19,3 @@
-     &&& (route == Ok(true) <==> observed is Applied)
--    &&& (route == Ok(false) <==> (observed is StaleFence || observed is Superseded))
-+    &&& (route == Ok(false) ==> (observed is StaleFence || observed is Superseded))
-     &&& (observed is StoreError ==> route == Err(ColdHomeWriteRefusal::Retry))
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    &&& (route == Ok(true) <==> observed == Some(ColdHomeWrite::Applied))
++    &&& (route == Ok(true) ==> observed == Some(ColdHomeWrite::Applied))
+     &&& (route == Err(ColdHomeWriteRefusal::Retry) <==> observed == Some(ColdHomeWrite::StoreError))

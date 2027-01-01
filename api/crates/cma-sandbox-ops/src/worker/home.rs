@@ -99,13 +99,13 @@ pub enum ColdHomeWriteRefusal {
     Retry,
 }
 
-// Rule — Journal apply keeps the journal, a fenced refusal falls back to plain confirmation, and a Store error retries.
+// Rule — Absent journal admission and fenced refusals select plain confirmation; journal apply keeps the journal and a Store error retries.
 #[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cold_home_begin_result_rule(observed, route)))]
-pub fn cold_home_begin_result(observed: ColdHomeWrite) -> Result<bool, ColdHomeWriteRefusal> {
+pub fn cold_home_begin_result(observed: Option<ColdHomeWrite>) -> Result<bool, ColdHomeWriteRefusal> {
     match observed {
-        ColdHomeWrite::Applied => Ok(true),
-        ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded => Ok(false),
-        ColdHomeWrite::StoreError => Err(ColdHomeWriteRefusal::Retry),
+        Some(ColdHomeWrite::Applied) => Ok(true),
+        None | Some(ColdHomeWrite::StaleFence | ColdHomeWrite::Superseded) => Ok(false),
+        Some(ColdHomeWrite::StoreError) => Err(ColdHomeWriteRefusal::Retry),
     }
 }
 
@@ -125,11 +125,12 @@ pub async fn confirm_cold_home_dispatch(
     begin: impl Future<Output = ColdHomeWrite>,
     confirm_plain: impl Future<Output = ColdHomeWrite>,
 ) -> Result<bool, ColdHomeWriteRefusal> {
-    if try_journal && cold_home_begin_result(begin.await)? {
-        return Ok(true);
+    let observed = if try_journal { Some(begin.await) } else { None };
+    let journaled = cold_home_begin_result(observed)?;
+    if !journaled {
+        cold_home_publish_result(confirm_plain.await)?;
     }
-    cold_home_publish_result(confirm_plain.await)?;
-    Ok(false)
+    Ok(journaled)
 }
 
 // Rule — Only a Sandbox without a runtime enters cold Home allocation.
