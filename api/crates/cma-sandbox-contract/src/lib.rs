@@ -23,11 +23,13 @@ pub mod codex {
 pub mod conversation;
 pub mod conversation_channel;
 pub mod conversation_output;
-pub use conversation::ConversationInput;
-pub use conversation_observation::{ConversationMetadata, ConversationUsage};
+use conversation::ConversationInput;
+use conversation_observation::{ConversationMetadata, ConversationUsage};
 pub use conversation_output::ConversationUpdate;
-pub use cma_runtime_wire::prompt_identity::PromptIdentity;
-pub use error::{AdapterError, Result, RuntimeContractMismatch};
+use cma_runtime_wire::prompt_identity::PromptIdentity;
+use error::{AdapterError, Result};
+#[cfg(test)]
+use error::RuntimeContractMismatch;
 pub mod runtime_output;
 pub mod runtime_output_ack_error;
 pub mod runtime_output_rules;

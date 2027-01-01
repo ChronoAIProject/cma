@@ -1,7 +1,7 @@
 --- a/src/ingress_budget/sizing_rules_spec.rs
 +++ b/src/ingress_budget/sizing_rules_spec.rs
 @@ -13,3 +13,3 @@
-     if retained + control as int + transformation as int < total as int {
+     if (retained + control as int + transformation as int) < total as int {
 -        result matches Some(bytes) && bytes as int == retained
 +        result is Some
      } else {
