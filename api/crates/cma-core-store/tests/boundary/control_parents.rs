@@ -41,9 +41,20 @@ fn read<T: serde::de::DeserializeOwned>(row: &Document) -> Result<T, SandboxStor
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
+/// A Sandbox with the operation that the store keeps in its own column.
+fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+    let mut sandbox: Sandbox = read(row)?;
+    if let Some(lease) = row.get("op_lease") {
+        let lease = deserialize_from_bson(lease.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        sandbox.hydrate_operation_lease(Some(lease));
+    }
+    Ok(sandbox)
+}
+
 pub(super) const READERS: LineageReaders = LineageReaders {
     agent: read::<Agent>,
-    sandbox: read::<Sandbox>,
+    sandbox: read_sandbox,
 };
 
 /// The rows of one lineage in the order of their reads.

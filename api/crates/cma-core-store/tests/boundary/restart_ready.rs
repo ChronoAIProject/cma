@@ -281,11 +281,17 @@ impl Fixture {
 
     /// The rows of this Agent and of its parents in the order of their reads.
     pub(super) fn lineage_of(&self, row: Document) -> [Document; 4] {
+        let mut sandbox =
+            doc! {"_id": self.sandbox.id.as_str(), "record": record_bson(&self.sandbox).unwrap()};
+        // The store keeps the operation of a Sandbox in its own column.
+        if let Some(lease) = self.sandbox.operation_lease() {
+            sandbox.insert("op_lease", record_bson(lease).unwrap());
+        }
         [
             row,
             worktree_document(&self.worktree).unwrap(),
             workspace_document(&self.workspace).unwrap(),
-            doc! {"_id": self.sandbox.id.as_str(), "record": record_bson(&self.sandbox).unwrap()},
+            sandbox,
         ]
     }
 
