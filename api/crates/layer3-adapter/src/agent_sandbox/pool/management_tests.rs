@@ -157,7 +157,11 @@ async fn resize_never_recreates_missing_or_replaced_pool_or_template() {
         "pool_uid",
         "template_uid",
         "binding_digest",
+        "binding_short_digest",
         "binding_name",
+        "binding_template_name",
+        "binding_pool_no_uid",
+        "binding_template_no_uid",
     ] {
         let fixture = Fixture::new().await;
         let mut binding = fixture.client.configure(&spec(), 2).await.unwrap().binding;
@@ -182,16 +186,101 @@ async fn resize_never_recreates_missing_or_replaced_pool_or_template() {
                 v["metadata"]["uid"] = json!("replacement")
             }),
             "binding_digest" => binding.config_sha256 = "f".repeat(64),
-            _ => binding.name = "another-pool".into(),
+            "binding_short_digest" => binding.config_sha256 = "bad".into(),
+            "binding_name" => binding.name = "another-pool".into(),
+            "binding_template_name" => binding.template_name = "another-template".into(),
+            "binding_pool_no_uid" => binding.uid.clear(),
+            "binding_template_no_uid" => binding.template_uid.clear(),
+            _ => unreachable!(),
         }
         let before = fixture.state.lock().unwrap().calls.len();
-        assert!(
-            fixture.client.resize(&binding, 0).await.is_err(),
-            "{change}"
-        );
-        assert!(fixture.state.lock().unwrap().calls[before..]
-            .iter()
-            .all(|(call, _)| call.starts_with("GET ")));
+        let positive = fixture.client.resize(&binding, 1).await.unwrap_err();
+        let zero = fixture.client.resize(&binding, 0).await.unwrap_err();
+        assert_eq!(positive, zero, "{change}");
+        let state = fixture.state.lock().unwrap();
+        let calls = &state.calls[before..];
+        if change.starts_with("binding_") {
+            assert_eq!(
+                positive,
+                rejected("native pool binding has another configuration"),
+                "{change}"
+            );
+            assert!(calls.is_empty(), "{change}: {calls:?}");
+        } else {
+            let expected = match change {
+                "pool_missing" => crate::AdapterError::NativePoolDefinitionAbsent {
+                    pool: true,
+                    template: false,
+                },
+                "template_missing" => crate::AdapterError::NativePoolDefinitionAbsent {
+                    pool: false,
+                    template: true,
+                },
+                _ => crate::AdapterError::NativePoolBindingUidMismatch,
+            };
+            assert_eq!(positive, expected, "{change}");
+            assert_eq!(calls.len(), 4, "{change}: {calls:?}");
+            assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
+            assert!(calls.iter().all(|(call, _)| !call.ends_with(seed_path())));
+        }
+    }
+}
+
+#[tokio::test]
+async fn resize_checks_seed_after_healthy_pair_or_drift_only() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 2).await.unwrap().binding;
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .get_mut(seed_path())
+        .unwrap()["status"]["readyToUse"] = json!(false);
+    let before = fixture.state.lock().unwrap().calls.len();
+    assert_eq!(
+        fixture.client.resize(&binding, 1001).await.unwrap_err(),
+        rejected("native warm pool target exceeds its bound")
+    );
+    assert_eq!(fixture.state.lock().unwrap().calls.len(), before);
+    for drift in [false, true] {
+        if drift {
+            fixture.edit("sandboxwarmpools", &binding.name, |row| {
+                row["spec"]["updateStrategy"]["type"] = json!("foreign");
+            });
+        }
+        for replicas in [1000, 0] {
+            let before = fixture.state.lock().unwrap().calls.len();
+            let result = fixture.client.resize(&binding, replicas).await;
+            let state = fixture.state.lock().unwrap();
+            let calls = &state.calls[before..];
+            assert!(calls[..2]
+                .iter()
+                .all(|(call, _)| { call.starts_with("GET ") && !call.ends_with(seed_path()) }));
+            match (drift, replicas) {
+                (_, 1000) => {
+                    assert_eq!(
+                        result.unwrap_err(),
+                        rejected("native pool home seed is unavailable or changed identity")
+                    );
+                    assert_eq!(calls.len(), 3);
+                    assert_eq!(calls[2].0, format!("GET {}", seed_path()));
+                }
+                (false, 0) => {
+                    assert_eq!(result.unwrap().desired_replicas, 0);
+                    assert_eq!(calls.len(), 3);
+                    assert!(calls[2].0.starts_with("PATCH "));
+                }
+                (true, 0) => {
+                    assert_eq!(
+                        result.unwrap_err(),
+                        crate::AdapterError::NativePoolConfigurationDrift
+                    );
+                    assert_eq!(calls.len(), 2);
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }
 

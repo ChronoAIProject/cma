@@ -32,4 +32,13 @@ pub open spec fn pool_target_needs_patch_rule(original: u32, desired: u32, resul
     !result <==> original == desired
 }
 
+pub open spec fn pool_resize_check_seed_rule(
+    replicas: u32,
+    resources_present: bool,
+    configuration_drift: bool,
+    result: bool,
+) -> bool {
+    !result <==> replicas == 0 || (!resources_present && !configuration_drift)
+}
+
 }

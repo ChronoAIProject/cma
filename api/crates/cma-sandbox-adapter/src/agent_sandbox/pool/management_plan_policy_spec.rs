@@ -26,4 +26,14 @@ pub open spec fn pool_cold_authority_rule(
         }
 }
 
+pub open spec fn pool_retained_binding_rule(
+    retained: (&str, &str, &str),
+    expected: (&str, &str, &str),
+    uids: (&str, &str),
+    result: bool,
+) -> bool {
+    !result <==> retained.0@ != expected.0@ || retained.1@ != expected.1@
+        || retained.2@ != expected.2@ || uids.0@.len() == 0 || uids.1@.len() == 0
+}
+
 }

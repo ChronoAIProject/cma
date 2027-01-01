@@ -261,3 +261,16 @@ async fn pool_target_patch_decision_preserves_qualified_json_equality() {
         assert!(calls.lock().unwrap().is_empty());
     }
 }
+
+#[test]
+fn resize_seed_check_requires_positive_target_and_relevant_resources() {
+    for (replicas, healthy, drift, expected) in [
+        (1, true, false, true),
+        (1000, false, true, true),
+        (1, false, false, false),
+        (0, true, false, false),
+        (0, false, true, false),
+    ] {
+        assert_eq!(pool_resize_checks_seed(replicas, healthy, drift), expected);
+    }
+}

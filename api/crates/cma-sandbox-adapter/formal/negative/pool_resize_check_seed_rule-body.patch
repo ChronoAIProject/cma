@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    replicas > 0 && (resources_present || configuration_drift)
++    replicas > 0 && resources_present
+ }

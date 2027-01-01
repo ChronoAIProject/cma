@@ -32,3 +32,20 @@ fn cold_pool_authority_retains_both_checks_and_template_identity() {
     assert!(!pool_cold_authority_matches(true, true, None, "other"));
     assert!(pool_cold_authority_matches(true, true, None, ""));
 }
+
+#[test]
+fn retained_pool_binding_checks_each_identity_field() {
+    let expected = ("digest", "template", "pool");
+    let uids = ("template-uid", "pool-uid");
+    assert!(pool_retained_binding_matches(expected, expected, uids));
+    for retained in [
+        ("different", "template", "pool"),
+        ("digest", "different", "pool"),
+        ("digest", "template", "different"),
+    ] {
+        assert!(!pool_retained_binding_matches(retained, expected, uids));
+    }
+    for uids in [("", "pool-uid"), ("template-uid", "")] {
+        assert!(!pool_retained_binding_matches(expected, expected, uids));
+    }
+}

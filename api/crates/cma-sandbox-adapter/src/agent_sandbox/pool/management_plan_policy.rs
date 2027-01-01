@@ -29,3 +29,16 @@ pub fn pool_cold_authority_matches(
     };
     spec_matches && policy_matches && same_template
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_retained_binding_rule(retained, expected, uids, result)))]
+pub fn pool_retained_binding_matches(
+    retained: (&str, &str, &str),
+    expected: (&str, &str, &str),
+    uids: (&str, &str),
+) -> bool {
+    retained.0 == expected.0
+        && retained.1 == expected.1
+        && retained.2 == expected.2
+        && !uids.0.is_empty()
+        && !uids.1.is_empty()
+}

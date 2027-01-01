@@ -35,4 +35,18 @@ pub fn cold_pool_authority_requires_original_template_and_both_matches() {
     assert(exact && !spec && !policy && !replaced && !absent && historical_empty); // checks pool_cold_authority_rule with pool_management_plan::cold_pool_authority_requires_original_template_and_both_matches in pool_management_plan::cold_pool_authority_retains_both_checks_and_template_identity
 }
 
+pub fn retained_pool_binding_requires_all_names_digest_and_uids() {
+    proof { reveal_strlit("digest"); reveal_strlit("template"); reveal_strlit("pool");
+        reveal_strlit("other"); reveal_strlit("");
+        reveal_strlit("template-uid"); reveal_strlit("pool-uid"); }
+    let expected = ("digest", "template", "pool");
+    let uids = ("template-uid", "pool-uid");
+    let matches = pool_retained_binding_matches(expected, expected, uids);
+    let digest = pool_retained_binding_matches(("other", "template", "pool"), expected, uids);
+    let template = pool_retained_binding_matches(("digest", "other", "pool"), expected, uids);
+    let pool = pool_retained_binding_matches(("digest", "template", "other"), expected, uids);
+    let no_template_uid = pool_retained_binding_matches(expected, expected, ("", "pool-uid"));
+    let no_pool_uid = pool_retained_binding_matches(expected, expected, ("template-uid", ""));
+    assert(matches && !digest && !template && !pool && !no_template_uid && !no_pool_uid); // checks pool_retained_binding_rule with pool_management_plan::retained_pool_binding_requires_all_names_digest_and_uids in pool_management_plan::retained_pool_binding_checks_each_identity_field
+}
 }

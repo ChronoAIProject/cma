@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -35,3 +35,3 @@
+     !result <==> retained.0@ != expected.0@ || retained.1@ != expected.1@
+-        || retained.2@ != expected.2@ || uids.0@.len() == 0 || uids.1@.len() == 0
++        || retained.2@ != expected.2@ || uids.0@.len() == 0
+ }

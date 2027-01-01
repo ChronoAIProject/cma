@@ -10,8 +10,9 @@ use cma_sandbox_adapter::{
         pool_selection_request_matches,
     },
     management_status::{native_pool_ready, native_pool_target},
-    management_status_policy::native_pool_canary_target_allowed,
+    management_status_policy::{native_pool_canary_target_allowed, native_pool_target_value},
     management_target::{apply_pool_target, PoolTargetError},
+    management_target_policy::pool_resize_checks_seed,
 };
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
@@ -297,23 +298,25 @@ impl AgentSandboxPools {
 
     /// Resize only a recorded original pool/template pair. In particular, a
     /// default-policy change, deletion or UID replacement never creates a pool.
+    // formal: blocked — Resize the recorded pool with the original seed-check order. | Kubernetes bound-resource and seed reads, rendered pool and replica PATCH | Reject a bad target before reads and check the seed on positive resize after a healthy pair or spec drift. | agent_sandbox::pool::management_tests::resize_checks_seed_after_healthy_pair_or_drift_only
     pub async fn resize(
         &self,
         binding: &NativePoolBinding,
         replicas: u32,
     ) -> Result<NativePoolStatus> {
-        if replicas > 1000 {
+        if native_pool_target_value(Some(u64::from(replicas))).is_none() {
             return Err(rejected("native warm pool target exceeds its bound"));
         }
         require_canary_target(&binding.spec, replicas)?;
         let resources = self.bound_resources(binding).await;
-        if replicas > 0
-            && (resources.is_ok()
-                || matches!(
-                    &resources,
-                    Err(crate::AdapterError::NativePoolConfigurationDrift)
-                ))
-        {
+        if pool_resize_checks_seed(
+            replicas,
+            resources.is_ok(),
+            matches!(
+                &resources,
+                Err(crate::AdapterError::NativePoolConfigurationDrift)
+            ),
+        ) {
             self.verify_seed(&binding.spec.home).await?;
         }
         let (template, actual) = resources?;

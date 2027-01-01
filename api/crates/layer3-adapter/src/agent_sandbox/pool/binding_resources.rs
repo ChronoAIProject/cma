@@ -2,7 +2,9 @@ use super::{
     api_error, management::target, model, rejected, AgentSandboxPools, NativePoolBinding, Result,
 };
 use cma_sandbox_adapter::{
-    management_target::pool_retirement_markers, management_target_policy::pool_admission_is_open,
+    management_plan_policy::pool_retained_binding_matches,
+    management_target::pool_retirement_markers,
+    management_target_policy::{pool_admission_is_open, pool_target_uid_matches},
 };
 use kube::{api::DynamicObject, ResourceExt};
 
@@ -64,6 +66,7 @@ impl AgentSandboxPools {
         }
     }
 
+    // formal: blocked — Read original definitions only after qualifying the retained binding. | Kubernetes reads, resource reconstruction and caller authority | Preserve both UID checks and the original provider and retirement order. | agent_sandbox::pool::management_tests::resize_never_recreates_missing_or_replaced_pool_or_template
     async fn load_bound_definitions(
         &self,
         binding: &NativePoolBinding,
@@ -76,12 +79,16 @@ impl AgentSandboxPools {
     )> {
         let config = model::binding_config(&self.config, binding);
         let desired = model::template(&config, &binding.spec)?;
-        if binding.config_sha256 != model::digest(&config, &binding.spec)?
-            || binding.template_name != desired.name_any()
-            || binding.name != model::pool_name(&binding.config_sha256)
-            || binding.template_uid.is_empty()
-            || binding.uid.is_empty()
-        {
+        let digest = model::digest(&config, &binding.spec)?;
+        if !pool_retained_binding_matches(
+            (
+                &binding.config_sha256,
+                &binding.template_name,
+                &binding.name,
+            ),
+            (&digest, &desired.name_any(), &model::pool_name(&digest)),
+            (&binding.template_uid, &binding.uid),
+        ) {
             return Err(rejected("native pool binding has another configuration"));
         }
         let (template, pool) = tokio::join!(
@@ -90,7 +97,7 @@ impl AgentSandboxPools {
         );
         let template = template.map_err(api_error)?;
         if let Some(template) = &template {
-            if template.uid().as_deref() != Some(&binding.template_uid) {
+            if !pool_target_uid_matches(Some(&binding.template_uid), template.uid().as_deref()) {
                 return Err(crate::AdapterError::NativePoolBindingUidMismatch);
             }
             model::verify_identity(template, &desired)?;
@@ -102,7 +109,7 @@ impl AgentSandboxPools {
         let mut expected_template = desired.clone();
         expected_template.metadata.uid = Some(binding.template_uid.clone());
         let desired_pool = if let Some(pool) = &pool {
-            if pool.uid().as_deref() != Some(&binding.uid) {
+            if !pool_target_uid_matches(Some(&binding.uid), pool.uid().as_deref()) {
                 return Err(crate::AdapterError::NativePoolBindingUidMismatch);
             }
             let desired_pool =

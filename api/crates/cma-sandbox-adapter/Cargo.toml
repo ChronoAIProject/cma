@@ -2047,6 +2047,7 @@ items = [
     "management_target_policy::pool_target_uid_matches",
     "management_target_policy::pool_target_recovery_matches",
     "management_target_policy::pool_target_needs_patch",
+    "management_target_policy::pool_resize_checks_seed",
 ]
 
 [[package.metadata.cma.does]]
@@ -2055,4 +2056,5 @@ text = "Verify the authority of retained pool configurations and cold pool bindi
 items = [
     "management_plan_policy", "management_plan_policy::pool_plan_scope_matches",
     "management_plan_policy::pool_plan_authority_matches", "management_plan_policy::pool_cold_authority_matches",
+    "management_plan_policy::pool_retained_binding_matches",
 ]

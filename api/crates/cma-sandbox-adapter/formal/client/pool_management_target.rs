@@ -46,4 +46,12 @@ pub fn pool_target_only_patches_a_changed_qualified_replica_count() {
     assert(!equal && up && down); // checks pool_target_needs_patch_rule with pool_management_target::pool_target_only_patches_a_changed_qualified_replica_count in pool_management_target::pool_target_patch_decision_preserves_qualified_json_equality
 }
 
+pub fn resize_checks_seed_only_for_positive_target_and_relevant_resources() {
+    let healthy = pool_resize_checks_seed(1, true, false);
+    let drift = pool_resize_checks_seed(1, false, true);
+    let other = pool_resize_checks_seed(1, false, false);
+    let zero = pool_resize_checks_seed(0, true, false);
+    let zero_drift = pool_resize_checks_seed(0, false, true);
+    assert(healthy && drift && !other && !zero && !zero_drift); // checks pool_resize_check_seed_rule with pool_management_target::resize_checks_seed_only_for_positive_target_and_relevant_resources in pool_management_target::resize_seed_check_requires_positive_target_and_relevant_resources
+}
 }
