@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -170,3 +170,3 @@
+         Some(barrier) => MemberEvidence::ValidateRetained(barrier),
+-        None => MemberEvidence::MissingBarrier,
++        None => MemberEvidence::QueryParticipant,
+     }

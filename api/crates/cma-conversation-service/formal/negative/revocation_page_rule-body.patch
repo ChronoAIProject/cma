@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn revocation_page(limit: u32, count: usize, require_rows: bool) -> bool {
+-    count <= limit as usize && (!require_rows || count > 0)
++    count < limit as usize && (!require_rows || count > 0)
+ }

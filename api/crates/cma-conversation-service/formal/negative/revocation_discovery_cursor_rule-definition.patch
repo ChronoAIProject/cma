@@ -1,0 +1,7 @@
+--- a/src/revocation_rules_spec.rs
++++ b/src/revocation_rules_spec.rs
+@@ -21,3 +21,3 @@
+     (count as nat == limit as nat ==> result == last)
+-        && (count as nat != limit as nat ==> result is None)
++        && (count as nat != limit as nat ==> true)
+ }

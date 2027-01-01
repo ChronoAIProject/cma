@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -147,3 +147,3 @@
+         Some(previous) => revocation_identity(previous, observed),
+-        None => false,
++        None => true,
+     }

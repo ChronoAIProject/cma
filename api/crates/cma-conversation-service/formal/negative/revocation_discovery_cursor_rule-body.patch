@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -54,3 +54,3 @@
+ ) -> Option<Key> {
+-    if count == limit as usize {
++    if count <= limit as usize {
+         last

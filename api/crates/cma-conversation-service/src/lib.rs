@@ -206,3 +206,6 @@ pub mod live_registry_rules;
 pub mod resource_effect_reconciliation;
 pub mod resource_effect_rules;
 pub mod effect_intent_identity;
+
+pub mod resource_revocation;
+pub mod revocation_rules;

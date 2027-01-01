@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -136,3 +136,3 @@
+ ) -> bool {
+-    revocation_identity(original, observed) && matches!(phase, RevocationPhase::Effective)
++    revocation_identity(original, observed) || matches!(phase, RevocationPhase::Effective)
+ }

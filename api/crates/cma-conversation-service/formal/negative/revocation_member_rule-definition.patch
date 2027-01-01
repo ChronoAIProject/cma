@@ -1,0 +1,7 @@
+--- a/src/revocation_rules_spec.rs
++++ b/src/revocation_rules_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    result <==> ordinal as nat == after as nat + 1 && ordinal <= frozen && observed_epoch == epoch
++    result ==> ordinal as nat == after as nat + 1 && ordinal <= frozen && observed_epoch == epoch
+ }

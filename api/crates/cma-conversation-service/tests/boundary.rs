@@ -3257,3 +3257,6 @@ mod output_receipt_rules;
 mod resource_effect_rules;
 #[path = "boundary/effect_intent_identity.rs"]
 mod effect_intent_identity;
+
+#[path = "boundary/revocation_rules.rs"]
+mod revocation_rules;

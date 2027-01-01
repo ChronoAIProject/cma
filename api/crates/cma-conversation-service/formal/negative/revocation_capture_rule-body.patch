@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -69,3 +69,3 @@
+     if expected != observed {
+-        RevocationCapture::WrongOperation
++        RevocationCapture::AlreadyEffective
+     } else {

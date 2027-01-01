@@ -1,39 +1,33 @@
-//! Drive retained revocations through exact participant evidence. Production
-//! composition requires qualified receiver and transport audience producers.
+//! Drive retained revocations through exact participant evidence.
 
-#[cfg(test)]
-use cma_conversation_service::resource_effect_reconciliation as reconciliation;
-mod revocations;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "R3 sweep awaits qualified production composition")
-)]
-mod sweep;
-
+use crate::revocation_rules::{
+    revocation_discovery_cursor, revocation_discovery_entry, revocation_page, RevocationPhase,
+};
 use std::sync::Arc;
 
-use cma_conversation_service::resource_participants as participants;
+use crate::resource_participants::ParticipantDirectory;
+use layer2_core::resource_access::execution::resource_execution_wire as wire;
 use layer2_core::resource_access::execution::{
     ExecutionError, ExecutionResult, ResourceExecutionStore, RevocationPhaseV1, MAX_PAGE_MEMBERS,
 };
-use layer3_adapter::resource_execution_protocol as wire;
-use participants::ParticipantDirectory;
+mod identity;
+mod revocations;
 
 const PARTICIPANT_CONCURRENCY: usize = 16;
 
-pub(crate) struct RevocationWorker {
+pub struct RevocationWorker {
     store: Arc<dyn ResourceExecutionStore>,
     participants: Arc<dyn ParticipantDirectory>,
     participant_slots: tokio::sync::Semaphore,
 }
 
-pub(crate) struct PendingPage {
+pub struct PendingPage {
     pub operations: Vec<wire::Digest>,
     pub next: Option<wire::Digest>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Progress {
+pub enum Progress {
     Pending {
         completed: u32,
         total: u32,
@@ -44,14 +38,8 @@ pub(crate) enum Progress {
 }
 
 impl RevocationWorker {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "R3 production audience providers are not yet qualified"
-        )
-    )]
-    pub(crate) fn new(
+    // formal: no decision — Keep the original Store and participant port with the unchanged concurrency limit.
+    pub fn new(
         store: Arc<dyn ResourceExecutionStore>,
         participants: Arc<dyn ParticipantDirectory>,
     ) -> Self {
@@ -62,29 +50,33 @@ impl RevocationWorker {
         }
     }
 
-    pub(crate) async fn discover(
-        &self,
-        after: Option<&wire::Digest>,
-    ) -> ExecutionResult<PendingPage> {
+    // formal: core — Validate each pending row in strict order under the original page cap. | crate::revocation_rules::revocation_discovery_entry
+    pub async fn discover(&self, after: Option<&wire::Digest>) -> ExecutionResult<PendingPage> {
         let rows = self
             .store
             .pending_revocations(after, MAX_PAGE_MEMBERS)
             .await?;
-        if rows.len() > MAX_PAGE_MEMBERS as usize {
+        if !revocation_page(MAX_PAGE_MEMBERS, rows.len(), false) {
             return Err(ExecutionError::Corrupt);
         }
         let mut previous = after;
         for row in &rows {
             row.validate()?;
-            if !matches!(row.phase, RevocationPhaseV1::Pending)
-                || previous.is_some_and(|id| id.as_str() >= row.key.operation_id.as_str())
-            {
+            if !revocation_discovery_entry(
+                phase(&row.phase),
+                previous.map(|id| id.as_str().as_bytes()),
+                row.key.operation_id.as_str().as_bytes(),
+            ) {
                 return Err(ExecutionError::Corrupt);
             }
             previous = Some(&row.key.operation_id);
         }
-        let next = (rows.len() == MAX_PAGE_MEMBERS as usize)
-            .then(|| rows.last().unwrap().key.operation_id.clone());
+        let next = revocation_discovery_cursor(
+            MAX_PAGE_MEMBERS,
+            rows.len(),
+            rows.last().map(|row| &row.key.operation_id),
+        )
+        .cloned();
         Ok(PendingPage {
             operations: rows.into_iter().map(|row| row.key.operation_id).collect(),
             next,
@@ -92,5 +84,10 @@ impl RevocationWorker {
     }
 }
 
-#[cfg(test)]
-mod tests;
+// formal: no decision — Project the original pending or effective state without opening the receipt.
+fn phase(phase: &RevocationPhaseV1) -> RevocationPhase {
+    match phase {
+        RevocationPhaseV1::Pending => RevocationPhase::Pending,
+        RevocationPhaseV1::Effective { .. } => RevocationPhase::Effective,
+    }
+}

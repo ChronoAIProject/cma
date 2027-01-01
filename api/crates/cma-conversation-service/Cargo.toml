@@ -3105,3 +3105,31 @@ items = [
     "resource_effect_reconciliation::EffectStatusProvider::status",
     "resource_effect_reconciliation::EffectProgress",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Discover frozen resource revocations and reconcile their retained participant evidence."
+items = [
+    "resource_revocation",
+    "resource_revocation::RevocationWorker",
+    "resource_revocation::RevocationWorker::new",
+    "resource_revocation::RevocationWorker::discover",
+    "resource_revocation::RevocationWorker::reconcile",
+    "resource_revocation::PendingPage",
+    "resource_revocation::Progress",
+    "revocation_rules",
+    "revocation_rules::RevocationPhase",
+    "revocation_rules::RevocationCapture",
+    "revocation_rules::revocation_page",
+    "revocation_rules::revocation_discovery_entry",
+    "revocation_rules::revocation_discovery_cursor",
+    "revocation_rules::revocation_capture",
+    "revocation_rules::revocation_member",
+    "revocation_rules::RetainedIdentity",
+    "revocation_rules::revocation_identity",
+    "revocation_rules::revocation_finalized",
+    "revocation_rules::retained_barrier",
+    "revocation_rules::MemberEvidence",
+    "revocation_rules::member_evidence",
+    "revocation_rules::revocation_finish",
+]

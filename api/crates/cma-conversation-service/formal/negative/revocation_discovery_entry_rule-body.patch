@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -43,3 +43,3 @@
+         Some(previous) => matches!(compare(previous, current), Ordering::Less),
+-        None => true,
++        None => false,
+     }

@@ -1,5 +1,6 @@
 //! Durable Agent command scheduling and current personal execution authority.
 
+#[path = "resource_execution/host.rs"]
 mod resource_execution;
 #[path = "sandbox_scheduler_port.rs"]
 mod sandbox_scheduler;

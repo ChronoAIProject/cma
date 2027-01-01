@@ -1,0 +1,7 @@
+--- a/src/revocation_rules.rs
++++ b/src/revocation_rules.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    u64::from(ordinal) == u64::from(after) + 1 && ordinal <= frozen && epoch == observed_epoch
++    u64::from(ordinal) == u64::from(after) + 1 && ordinal < frozen && epoch == observed_epoch
+ }

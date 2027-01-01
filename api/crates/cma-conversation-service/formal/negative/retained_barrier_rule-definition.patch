@@ -1,0 +1,7 @@
+--- a/src/revocation_rules_spec.rs
++++ b/src/revocation_rules_spec.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    result <==> (previous matches Some(barrier) && revocation_identity_rule(barrier, observed, true))
++    result ==> (previous matches Some(barrier) && revocation_identity_rule(barrier, observed, true))
+ }

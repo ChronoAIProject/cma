@@ -233,6 +233,22 @@ async fn unknown_finalization_is_reconciled_from_the_original_operation() {
 }
 
 #[tokio::test]
+async fn finalization_reply_cannot_substitute_a_different_frozen_epoch() {
+    let (store, directory, worker) = setup(vec![member(1)]);
+    store.0.lock().unwrap().finalization_reply_epoch = Some(generation(2));
+
+    assert_eq!(
+        worker.reconcile(&store.id()).await,
+        Err(ExecutionError::EvidenceMismatch)
+    );
+
+    let calls = directory.endpoint(1).calls.lock().unwrap().clone();
+    assert_eq!(worker.reconcile(&store.id()).await, Ok(Progress::Effective));
+    assert_eq!(*directory.endpoint(1).calls.lock().unwrap(), calls);
+    assert_eq!(store.0.lock().unwrap().finalizations, 1);
+}
+
+#[tokio::test]
 async fn duplicate_workers_retain_identical_evidence() {
     let (store, directory, first) = setup(vec![member(1), release_member(2)]);
     *directory.endpoint(1).query_gate.lock().unwrap() =

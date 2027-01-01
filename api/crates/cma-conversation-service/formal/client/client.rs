@@ -100,3 +100,5 @@ mod output_receipt_rules_client;
 
 mod resource_effect_rules_client;
 mod effect_intent_identity_client;
+
+mod revocation_rules_client;

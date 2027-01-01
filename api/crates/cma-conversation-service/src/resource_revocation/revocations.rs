@@ -1,8 +1,15 @@
-use super::*;
+use super::identity::{barrier_identity, frozen_identity};
+use super::{phase, Progress, RevocationWorker, PARTICIPANT_CONCURRENCY};
+use crate::revocation_rules::{
+    member_evidence, retained_barrier, revocation_capture, revocation_finalized, revocation_finish,
+    revocation_member, revocation_page, MemberEvidence, RevocationCapture,
+};
 use futures_util::{stream, StreamExt};
+use layer2_core::resource_access::execution::resource_execution_wire as wire;
 use layer2_core::resource_access::execution::{
     unix_millis_now, ExecutionRecordV1, MemberCompletionV1, RevocationOperationV1,
 };
+use layer2_core::resource_access::execution::{ExecutionError, ExecutionResult, MAX_PAGE_MEMBERS};
 use std::time::Duration;
 
 // A control observation deadline supplies no stop evidence. The next turn
@@ -12,13 +19,14 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 const FINALIZATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl RevocationWorker {
-    pub(crate) async fn reconcile(&self, id: &wire::Digest) -> ExecutionResult<Progress> {
+    // formal: core — Finalize only after all participants succeed. Require the same frozen identity in the effective readback. | crate::revocation_rules::revocation_finalized
+    pub async fn reconcile(&self, id: &wire::Digest) -> ExecutionResult<Progress> {
         let (operation, members) = tokio::time::timeout(CAPTURE_TIMEOUT, self.capture(id))
             .await
             .unwrap_or(Err(ExecutionError::Unavailable))?;
-        if matches!(operation.phase, RevocationPhaseV1::Effective { .. }) {
+        let Some(members) = members else {
             return Ok(Progress::Effective);
-        }
+        };
         let mut pending = stream::iter(members.into_iter().map(|member| async {
             // Queueing for local capacity consumes no receiver observation time.
             // The permit covers both control calls and retained evidence writes.
@@ -43,7 +51,7 @@ impl RevocationWorker {
                 Err(error) => failures.push(error),
             }
         }
-        if failures.is_empty() {
+        if revocation_finish(failures.len()) {
             // R1 rechecks all frozen rows and lineage in the final transaction.
             // A dropped commit observation may already have committed. The next
             // attempt must reread this operation before doing participant work.
@@ -52,14 +60,11 @@ impl RevocationWorker {
                     .await
                     .unwrap_or(Err(ExecutionError::Unknown))?;
             finalized.validate()?;
-            if finalized.key != operation.key
-                || finalized.epoch != operation.epoch
-                || finalized.intent != operation.intent
-                || finalized.frozen_members != operation.frozen_members
-                || finalized.frozen_at_unix_ms != operation.frozen_at_unix_ms
-                || finalized.deadline_unix_ms != operation.deadline_unix_ms
-                || !matches!(finalized.phase, RevocationPhaseV1::Effective { .. })
-            {
+            if !revocation_finalized(
+                &frozen_identity(&operation)?,
+                &frozen_identity(&finalized)?,
+                phase(&finalized.phase),
+            ) {
                 return Err(ExecutionError::EvidenceMismatch);
             }
             return Ok(Progress::Effective);
@@ -72,27 +77,30 @@ impl RevocationWorker {
         })
     }
 
+    // formal: core — Check the requested operation before reaching the pending cohort read. | crate::revocation_rules::revocation_capture
     async fn capture(
         &self,
         id: &wire::Digest,
-    ) -> ExecutionResult<(RevocationOperationV1, Vec<ExecutionRecordV1>)> {
+    ) -> ExecutionResult<(RevocationOperationV1, Option<Vec<ExecutionRecordV1>>)> {
         let operation = self
             .store
             .revocation(id)
             .await?
             .ok_or(ExecutionError::Corrupt)?;
         operation.validate()?;
-        if &operation.key.operation_id != id {
-            return Err(ExecutionError::EvidenceMismatch);
-        }
-        let members = if matches!(operation.phase, RevocationPhaseV1::Effective { .. }) {
-            Vec::new()
-        } else {
-            self.cohort(&operation).await?
+        let members = match revocation_capture(
+            id.as_str(),
+            operation.key.operation_id.as_str(),
+            phase(&operation.phase),
+        ) {
+            RevocationCapture::WrongOperation => return Err(ExecutionError::EvidenceMismatch),
+            RevocationCapture::AlreadyEffective => None,
+            RevocationCapture::ReadMembers => Some(self.cohort(&operation).await?),
         };
         Ok((operation, members))
     }
 
+    // formal: core — Capture every bounded page and the exact next ordinal in the frozen epoch before participant calls. | crate::revocation_rules::revocation_member
     async fn cohort(
         &self,
         operation: &RevocationOperationV1,
@@ -104,14 +112,17 @@ impl RevocationWorker {
                 .store
                 .frozen_members(&operation.key.operation_id, after, MAX_PAGE_MEMBERS)
                 .await?;
-            if page.is_empty() || page.len() > MAX_PAGE_MEMBERS as usize {
+            if !revocation_page(MAX_PAGE_MEMBERS, page.len(), true) {
                 return Err(ExecutionError::Corrupt);
             }
             for member in page {
-                if member.ordinal != after + 1
-                    || member.ordinal > operation.frozen_members
-                    || member.epoch != operation.epoch
-                {
+                if !revocation_member(
+                    after,
+                    member.ordinal,
+                    operation.frozen_members,
+                    operation.epoch.get(),
+                    member.epoch.get(),
+                ) {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
                 member.barrier_request(operation)?;
@@ -122,19 +133,20 @@ impl RevocationWorker {
         Ok(members)
     }
 
+    // formal: core — Qualify retained completion evidence or query the original participant before any new writes. | crate::revocation_rules::member_evidence
     async fn complete_member(
         &self,
         operation: &RevocationOperationV1,
         mut member: ExecutionRecordV1,
     ) -> ExecutionResult<()> {
         let request = member.barrier_request(operation)?;
-        if member.completion.is_some() {
-            member
-                .barrier
-                .as_ref()
-                .ok_or(ExecutionError::EvidenceMismatch)?
-                .validate_for(&request)?;
-            return Ok(());
+        match member_evidence(member.completion.is_some(), member.barrier.as_ref()) {
+            MemberEvidence::ValidateRetained(barrier) => {
+                barrier.validate_for(&request)?;
+                return Ok(());
+            }
+            MemberEvidence::MissingBarrier => return Err(ExecutionError::EvidenceMismatch),
+            MemberEvidence::QueryParticipant => {}
         }
         let participant = self.participants.resolve(&member.member).await?;
         participant.require_member(&member.member)?;
@@ -151,7 +163,9 @@ impl RevocationWorker {
             MemberCompletionV1::Execution { receipt } => &receipt.barrier,
             MemberCompletionV1::Release { receipt } => &receipt.barrier,
         };
-        let barrier_persisted = member.barrier.as_ref() == Some(barrier);
+        let original_barrier = member.barrier.as_ref().map(barrier_identity);
+        let barrier_persisted =
+            retained_barrier(original_barrier.as_ref(), &barrier_identity(barrier));
         member.observe_barrier(&request, barrier)?;
         member.observe_completion(&completion)?;
         if !barrier_persisted {

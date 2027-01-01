@@ -14,6 +14,7 @@ pub(super) struct State {
     pub events: Vec<&'static str>,
     pub fault: Option<WriteFault>,
     pub finalizations: usize,
+    pub finalization_reply_epoch: Option<wire::Generation>,
     pub pages: Vec<u32>,
     pub page_size: usize,
     pub missing_page: bool,
@@ -40,6 +41,7 @@ impl Store {
             events: Vec::new(),
             fault: None,
             finalizations: 0,
+            finalization_reply_epoch: None,
             pages: Vec::new(),
             page_size: 32,
             missing_page: false,
@@ -211,7 +213,11 @@ impl ResourceExecutionStore for Store {
             state.operation.validate()?;
             state.events.push("finalize");
             ambiguous(&mut state, WriteFault::Finalize)?;
-            (state.operation.clone(), state.finalize_reply_gate.clone())
+            let mut reply = state.operation.clone();
+            if let Some(epoch) = state.finalization_reply_epoch.take() {
+                reply.epoch = epoch;
+            }
+            (reply, state.finalize_reply_gate.clone())
         };
         if let Some(gate) = gate {
             gate.acquire().await.unwrap().forget();

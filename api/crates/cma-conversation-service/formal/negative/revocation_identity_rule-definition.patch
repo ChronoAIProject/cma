@@ -1,0 +1,7 @@
+--- a/src/revocation_rules_spec.rs
++++ b/src/revocation_rules_spec.rs
+@@ -44,3 +44,3 @@
+ ) -> bool {
+-    result <==> (forall |i: int| 0 <= i < NUMBERS ==> #[trigger] left.numbers@[i] == right.numbers@[i])
++    result ==> (forall |i: int| 0 <= i < NUMBERS ==> #[trigger] left.numbers@[i] == right.numbers@[i])
+         && (forall |i: int| 0 <= i < TEXT ==> (#[trigger] left.text@[i])@ == right.text@[i]@)
