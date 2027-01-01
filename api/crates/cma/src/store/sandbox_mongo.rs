@@ -27,18 +27,34 @@ pub(super) use cma_core_store::sandbox_storage::{
 use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
 
-#[path = "sandbox_mongo_transactions.rs"]
-mod transactions;
-pub(super) use transactions::{
-    abort_with_acknowledgment, commit_checkpoint, commit_transaction_with_refusal,
-    confirm_precommit_abort, is_transaction_write_conflict, start_read_first_transaction,
-    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal, TransactionStartError,
-    WorkFenceAbort,
+pub(super) use cma_core_store::transaction_terminal::publication::{
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal, WorkFenceAbort,
 };
-pub(crate) use transactions::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome,
+pub(crate) use cma_core_store::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
 };
+pub(super) use cma_kit_mongo::retry::transient_retry_delay;
+#[cfg(test)]
+use cma_kit_mongo::transactions::acknowledged_abort_reply;
+pub(super) use cma_kit_mongo::transactions::is_transaction_write_conflict;
+pub(crate) use cma_kit_mongo::transactions::{
+    is_confirmed_body_retry, is_duplicate_key, is_transient,
+};
+
+/// Commit a checkpoint and count each unknown result in the open commit record.
+pub(super) async fn commit_checkpoint(session: &mut mongodb::ClientSession) -> CommitOutcome {
+    cma_core_store::transaction_terminal::publication::commit_observed(session, || {
+        crate::telemetry::agent_output::terminal::commit_retry(
+            layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+        );
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "sandbox_mongo_transactions_tests.rs"]
+mod transactions_tests;
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;

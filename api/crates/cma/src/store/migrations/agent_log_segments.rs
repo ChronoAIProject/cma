@@ -11,20 +11,22 @@ pub(super) const MAX_SCHEMA_STEPS: i64 = 64;
 
 pub(super) fn checksum() -> String {
     let mut digest = Sha256::new();
-    // These two frozen sources keep previously recorded migration receipts valid.
+    // The frozen sources keep previously recorded migration receipts valid.
     digest.update(include_bytes!(
         "frozen/agent_log_segments/agent_log_segments.rs.txt"
     ));
-    digest.update(include_bytes!("../agent_log_segments/schema.rs"));
-    digest.update(include_bytes!("../agent_log_segments/schema/controls.rs"));
-    digest.update(include_bytes!("../agent_log_segments/schema/validators.rs"));
+    digest.update(include_bytes!("frozen/agent_log_segments/schema.rs.txt"));
+    digest.update(include_bytes!("frozen/agent_log_segments/controls.rs.txt"));
+    digest.update(include_bytes!(
+        "frozen/agent_log_segments/validators.rs.txt"
+    ));
     for identity in [ID, READER].into_iter().chain(COLLECTIONS.iter().copied()) {
         digest.update(identity.as_bytes());
         digest.update([0]);
     }
     digest.update(include_bytes!("frozen/agent_log_segments/recovery.rs.txt"));
     digest.update(include_bytes!(
-        "../agent_log_segments/schema/index_contract.rs"
+        "frozen/agent_log_segments/index_contract.rs.txt"
     ));
     digest.update(FORMAT2_SCHEMA.as_bytes());
     digest.update(FORMAT2_INDEXES.as_bytes());

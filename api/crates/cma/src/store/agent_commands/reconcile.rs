@@ -533,7 +533,7 @@ async fn load_evidence(
     publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
-    match command_evidence::read_transaction(store, agent, row, command, session).await {
+    match command_evidence::read_transaction(store.logs(), agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
         Ok(None) => legacy::read(store, agent, row, command, publication, session)

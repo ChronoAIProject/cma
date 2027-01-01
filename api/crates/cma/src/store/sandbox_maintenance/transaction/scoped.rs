@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::{CreditScope, StoreScope};
 use crate::store::{
     agent_capacity_recovery::source::sandbox_uses_segments,
     agent_log_segments::transaction_scope::TransactionScope,
@@ -128,7 +129,10 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         .await
         .map_err(ApplyError::Driver)?;
     let sources = if capture_segments {
-        Some(CapturedActivities::capture(store, request.sandbox_id(), &mut scope).await?)
+        Some(
+            super::super::evidence::capture_activities(store, request.sandbox_id(), &mut scope)
+                .await?,
+        )
     } else {
         None
     };

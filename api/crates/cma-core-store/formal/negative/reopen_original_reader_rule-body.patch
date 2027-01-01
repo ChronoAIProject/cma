@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -92,3 +92,3 @@
+     match suspended {
+-        Some(_) => OriginalReader::Suspended,
++        Some(_) => OriginalReader::Idle,
+         None => OriginalReader::Idle,

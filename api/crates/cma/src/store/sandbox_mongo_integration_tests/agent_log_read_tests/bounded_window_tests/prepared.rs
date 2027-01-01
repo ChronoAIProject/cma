@@ -311,15 +311,16 @@ async fn public_window_metadata_fallback_and_refusal_never_write_or_repair() {
 
 struct AppendAfterProof;
 #[async_trait::async_trait]
-impl LogReadIntegrity for AppendAfterProof {
+impl<'s> LogReadIntegrity<StoreLogs<'s>> for AppendAfterProof {
     async fn read_head(
         &self,
-        store: &MongoSandboxStore,
+        store: &StoreLogs<'s>,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
         let head = PreparedIntegrity.read_head(store, id, session).await?;
         store
+            .application
             .append_agent_log(
                 id,
                 NOW.into(),

@@ -1,8 +1,11 @@
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
-use crate::store::sandbox_operator_mongo_integration_tests::{agent, database, sandbox};
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
-use layer2_core::sandbox::{AgentLogKind, AgentStatus};
+use crate::store::sandbox_operator_mongo_integration_tests::{agent, database, sandbox, workspace};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore, WorkspaceStore};
+use layer2_core::sandbox::{
+    AgentLogKind, AgentStatus, AgentStopReason, AgentWorkLease, QueuedAgentMessage,
+};
+use layer2_core::SubjectId;
 
 const NOW: &str = "2026-09-19T00:00:00Z";
 const CUTOFF: &str = "2026-09-17T00:00:00Z";
@@ -43,6 +46,129 @@ async fn seed(store: &MongoSandboxStore, id: &str) -> (Sandbox, ReviewedRetireme
     let (sandbox, member) = fixture(id);
     store.create_sandbox(sandbox.clone()).await.unwrap();
     (sandbox, member)
+}
+
+#[test]
+fn each_stored_fact_of_a_child_row_reaches_the_decision() {
+    let (sandbox, _) = fixture("sbx_reviewed_rows");
+    let cutoff = seconds_from_rfc3339(CUTOFF).unwrap();
+    let child = |status| agent(&sandbox, "agt_reviewed_rows", status);
+    let judge = |agents: &[Agent], workspaces: &[Workspace]| {
+        let found = judge_rows(&sandbox, agents, workspaces, cutoff);
+        (found.agent_holds, found.workspace_holds)
+    };
+    let quiet = [child(AgentStatus::Failed), child(AgentStatus::Ready)];
+    assert_eq!(judge(&[], &[]), (false, false));
+    assert_eq!(judge(&quiet, &[workspace(&sandbox)]), (false, false));
+
+    // The flag names a fact that also holds a live Agent's Sandbox.
+    let agents: [(fn(&mut Agent), bool); 9] = [
+        (|row| row.owner = SubjectId("other-owner".into()), true),
+        (|row| row.sandbox_id = SandboxId("sbx_other".into()), true),
+        (|row| row.updated_at = CUTOFF.into(), true),
+        (|row| row.updated_at = "no time".into(), true),
+        (
+            |row| row.work.cleanup_not_before = Some(CUTOFF.into()),
+            false,
+        ),
+        (
+            |row| {
+                row.work.lease = Some(AgentWorkLease {
+                    holder: "worker".into(),
+                    fence: 1,
+                    expires_at: CUTOFF.into(),
+                });
+            },
+            false,
+        ),
+        (|row| row.conversation.active_turn = Some(1), false),
+        (
+            |row| {
+                let message = QueuedAgentMessage::new(3, "input".into(), CUTOFF.into());
+                row.conversation.queued_messages.push(message.unwrap());
+            },
+            false,
+        ),
+        (
+            |row| row.requested_stop_reason = Some(AgentStopReason::Owner),
+            false,
+        ),
+    ];
+    for (position, (change, holds_live)) in agents.into_iter().enumerate() {
+        for (status, holds) in [
+            (AgentStatus::Failed, true),
+            (AgentStatus::Ready, holds_live),
+        ] {
+            let mut changed = child(status);
+            change(&mut changed);
+            let rows = [child(AgentStatus::Failed), changed];
+            assert_eq!(judge(&rows, &[]), (holds, false), "{position} {status:?}");
+        }
+    }
+
+    let workspaces: [fn(&mut Workspace, &str); 3] = [
+        |row, at| row.created_at = at.into(),
+        |row, at| row.ready_at = Some(at.into()),
+        |row, at| row.removed_at = Some(at.into()),
+    ];
+    for (position, change) in workspaces.into_iter().enumerate() {
+        for (at, holds) in [
+            (CUTOFF, true),
+            ("no time", true),
+            ("2026-09-16T23:59:59Z", false),
+        ] {
+            let mut changed = workspace(&sandbox);
+            change(&mut changed, at);
+            let rows = [workspace(&sandbox), changed];
+            assert_eq!(judge(&quiet, &rows), (false, holds), "{position} {at}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn each_open_finding_keeps_a_reviewed_sandbox() {
+    for case in ["none", "control", "session", "agent", "created", "ready"] {
+        let (client, name, store) = database("reviewed_retirement_findings").await;
+        let (sandbox, member) = seed(&store, "sbx_reviewed_findings").await;
+        let mut child = agent(&sandbox, "agt_reviewed_findings", AgentStatus::Failed);
+        let mut space = workspace(&sandbox);
+        match case {
+            "agent" => child.updated_at = CUTOFF.into(),
+            "created" => space.created_at = CUTOFF.into(),
+            "ready" => space.ready_at = Some(CUTOFF.into()),
+            _ => {}
+        }
+        store.create_agent(child).await.unwrap();
+        store.create_workspace(space).await.unwrap();
+        let open = match case {
+            "control" => Some(&store.sandbox_controls),
+            "session" => Some(&store.sandbox_sessions),
+            _ => None,
+        };
+        if let Some(rows) = open {
+            let id = sandbox.id.as_str();
+            rows.insert_one(doc! { "_id": "open", "sandbox_id": id, "queued": true })
+                .await
+                .unwrap();
+        }
+        if case != "none" {
+            let outcome = store.admit_reviewed_retirement(&member, NOW).await.unwrap();
+            assert_eq!(outcome, ReviewedRetirementOutcome::NotEligible, "{case}");
+            assert_unadmitted(&store, &member, &sandbox).await;
+        }
+        if let Some(rows) = open {
+            rows.delete_one(doc! { "_id": "open" }).await.unwrap();
+        }
+        if case == "none" || open.is_some() {
+            let outcome = store.admit_reviewed_retirement(&member, NOW).await.unwrap();
+            assert!(
+                matches!(outcome, ReviewedRetirementOutcome::Accepted(_)),
+                "{case}: {outcome:?}"
+            );
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }
 
 #[test]
@@ -160,7 +286,7 @@ async fn child_publication_between_snapshot_and_retirement_prevents_admission() 
     store.create_agent(child.clone()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let sources = CapturedActivities::capture(&store, &member.sandbox_id, &mut scope)
+    let sources = evidence::capture_activities(&store, &member.sandbox_id, &mut scope)
         .await
         .unwrap();
     let prior = child.revision;

@@ -2,7 +2,6 @@
 use super::agents::{agent_document, read_agent};
 use super::sandbox_events::{
     append_in_transaction, event_document, reconcile_event_with_snapshot_session,
-    TransactionEventError,
 };
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
@@ -13,7 +12,9 @@ use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{
+    RetirementScope, StoreScope, TransactionScope,
+};
 use cma_core_store::sandbox_transaction_validation::validate_transaction;
 pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
 use cma_core_store::credit_standing::CreditPreflight;
@@ -199,15 +200,6 @@ enum Receipt {
         Option<LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
-}
-
-impl From<TransactionEventError> for ApplyError {
-    fn from(error: TransactionEventError) -> Self {
-        match error {
-            TransactionEventError::Domain(error) => Self::Domain(error),
-            TransactionEventError::Driver(error) => Self::Driver(error),
-        }
-    }
 }
 
 async fn apply_transaction(

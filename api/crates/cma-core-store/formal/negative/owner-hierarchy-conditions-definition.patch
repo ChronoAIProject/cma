@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules_spec.rs
++++ b/src/owner_hierarchy/rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (conditions.skips_retired <==> exclude_retired)
+-    &&& conditions.after == cursor
++    &&& (conditions.after is Some ==> conditions.after == cursor)
+ }

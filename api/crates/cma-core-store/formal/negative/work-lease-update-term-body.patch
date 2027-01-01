@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules.rs
++++ b/src/work_lease_update/rules.rs
+@@ -95,3 +95,3 @@
+     ShortTerm {
+-        operator: "$min",
++        operator: "$max",
+         seconds: 15,

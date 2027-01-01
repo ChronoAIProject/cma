@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules.rs
++++ b/src/sandbox_storage/event_reads/rules.rs
+@@ -19,3 +19,3 @@
+ pub fn event_head_reached(sequence: u64, head: u64) -> bool {
+-    sequence == head
++    sequence >= head
+ }

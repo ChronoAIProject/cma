@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules_spec.rs
++++ b/src/workspace_removal_cascade/rules_spec.rs
+@@ -116,3 +116,3 @@
+ pub open spec fn cascade_page_rule(read: usize, limit: u16, more: bool) -> bool {
+-    more <==> read == limit
++    more ==> read == limit
+ }

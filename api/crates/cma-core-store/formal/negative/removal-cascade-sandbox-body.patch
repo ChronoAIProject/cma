@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules.rs
++++ b/src/workspace_removal_cascade/rules.rs
+@@ -125,3 +125,3 @@
+         ParentTerm::Revision,
+-        ParentTerm::Absent("ledger_maintenance"),
++        ParentTerm::Revision,
+         ParentTerm::Unset("record.lifecycle.checkpoint_capture"),

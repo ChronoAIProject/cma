@@ -14,10 +14,12 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{
-    load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
-    TransactionEventError, TransactionLogError,
+    ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError, TransactionEventError,
+    TransactionLogError,
 };
 use crate::store::sandbox_credit_admission_rules::{maintenance_image_target, MaintenanceImage};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
@@ -144,7 +146,9 @@ impl MongoSandboxStore {
         use crate::store::settings_barrier;
         let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
         let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
+        let agents = self
+            .core()
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
             .await
             .map_err(ApplyError::from)
             .map_err(maintenance_error)?;

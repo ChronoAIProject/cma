@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -236,3 +236,3 @@
+         let width = character.len_utf8();
+-        if !file_name_fits(bytes, width) {
++        if character == '_' || !file_name_fits(bytes, width) {
+             return result;

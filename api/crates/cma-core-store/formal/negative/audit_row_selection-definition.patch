@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/semantic_audit_rules_spec.rs
++++ b/src/agent_log_storage/semantic_audit_rules_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    &&& (source is Unneeded) <==> fold_valid
++    &&& (source is Unneeded) ==> fold_valid
+     &&& (source is LookUp) <==> (!fold_valid && observed is None)

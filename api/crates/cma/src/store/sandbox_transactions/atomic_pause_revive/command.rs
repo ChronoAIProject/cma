@@ -1,6 +1,6 @@
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{
-    agent_log_segments::transaction_scope::TransactionScope,
+    agent_log_segments::transaction_scope::{CreditScope, TransactionScope},
     agent_ownership::admission::{store_deadline, AdmittedOpenError},
     contention::backoff,
     sandbox_events,

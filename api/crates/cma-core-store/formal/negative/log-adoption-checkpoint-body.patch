@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules.rs
++++ b/src/agent_log_segments/conversation/adoption/rules.rs
+@@ -131,3 +131,3 @@
+     match checkpoint {
+-        Some(CarriedCheckpoint { agent, entries }) => same_values(agent) && same_values(entries),
++        Some(CarriedCheckpoint { agent, entries }) => same_values(agent),
+         None => true,

@@ -1,0 +1,12 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -72,7 +72,4 @@
+ pub open spec fn office_part_path_result(raw: Seq<u8>, result: Seq<u8>) -> bool {
+-    result == if raw.len() > 0 && raw[0] == b'/' {
+-        raw.subrange(1, raw.len() as int)
+-    } else {
+-        raw
+-    }
++    result == raw || (raw.len() > 0 && raw[0] == b'/'
++        && result == raw.subrange(1, raw.len() as int))
+ }

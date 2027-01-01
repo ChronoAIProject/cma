@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -388,3 +388,3 @@
+         StopRow::Unread => StopCheck::ReadControl,
+-        StopRow::Missing => StopCheck::Hold(HoldReason::IdentityChanged),
++        StopRow::Missing => StopCheck::Passed,
+         StopRow::Read { is_requested_stop } => {

@@ -11,7 +11,6 @@ use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
-    options::ReturnDocument,
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -20,11 +19,9 @@ use super::{durability::majority_collection, sandbox_mongo as transaction, schem
 use crate::{config::CreationOutcomesConfig, store::transaction_terminal::GuardedTerminal};
 
 mod coverage;
-mod expiry;
 mod legacy;
 pub(super) mod publication;
 mod reads;
-mod startup;
 mod validation;
 pub(super) use publication::{
     cancel_with_operation, cancellation_committed, failure_update, link_operation, publish_sandbox,
@@ -33,7 +30,7 @@ pub(super) use publication::{
 
 pub(super) use crate::agent_lifecycle::TerminalReceipt;
 
-pub(super) const COLLECTION: &str = "sandbox_creation_proofs";
+pub(super) use cma_core_store::creation_startup::COLLECTION;
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;
 const IO_BUDGET: Duration = Duration::from_millis(750);
 
@@ -76,6 +73,121 @@ enum Evidence {
 }
 
 impl CreationOutcomes {
+    #[cfg(test)]
+    pub(crate) async fn open(
+        database: Database,
+        config: CreationOutcomesConfig,
+    ) -> Result<Self, StoreError> {
+        Self::prepare_schema(&database).await?;
+        Self::open_with_containment(database, config, false).await
+    }
+
+    pub(in crate::store) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        cma_core_store::creation_startup::prepare_schema(
+            database,
+            schema::ensure_collections,
+            schema::startup_indexes,
+            driver,
+        )
+        .await
+    }
+
+    fn handles(
+        database: Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
+    ) -> Self {
+        let records = cma_core_store::creation_startup::records(&database);
+        Self {
+            database,
+            config,
+            records,
+            coverage_held: false,
+            pending_coverage_hold: false,
+            contain_documents,
+        }
+    }
+
+    pub(in crate::store) async fn prepare_coverage(
+        db: &Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
+    ) -> Result<(), StoreError> {
+        let store = Self::handles(db.clone(), config, contain_documents);
+        store.initialize_coverage(contain_documents).await?;
+        Ok(())
+    }
+
+    pub(in crate::store) async fn coverage_prepared(
+        db: &Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
+    ) -> Result<bool, StoreError> {
+        let store = Self::handles(db.clone(), config, contain_documents);
+        Ok(cma_core_store::creation_startup::coverage_prepared(
+            store.read_coverage_health(contain_documents).await?,
+        ))
+    }
+
+    pub(in crate::store) async fn open_existing(
+        database: Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
+    ) -> Result<Self, StoreError> {
+        let mut store = Self::handles(database, config, contain_documents);
+        let coverage = cma_core_store::creation_startup::startup_coverage(
+            store.read_coverage_health(contain_documents).await?,
+        )?;
+        store.coverage_held = coverage.held;
+        store.pending_coverage_hold = coverage.pending_hold;
+        Ok(store)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn open_with_containment(
+        database: Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
+    ) -> Result<Self, StoreError> {
+        let mut store = Self::handles(database, config, contain_documents);
+        store.coverage_held = !store.initialize_coverage(contain_documents).await?;
+        tracing::info!(
+            terminal_settlement_enabled = store.config.terminal_settlement,
+            coverage_held = store.coverage_held,
+            "Sandbox creation outcome store initialized"
+        );
+        Ok(store)
+    }
+
+    fn expiry_recovery(&self) -> cma_core_store::creation_expiry::CreationRecovery<'_> {
+        cma_core_store::creation_expiry::CreationRecovery {
+            database: &self.database,
+            records: &self.records,
+            deployment: &self.config.deployment,
+            epoch: &self.config.epoch,
+            terminal_settlement: self.config.terminal_settlement,
+            io_budget: IO_BUDGET,
+            driver_error: driver,
+        }
+    }
+
+    async fn settle_failed_linked(&self, after: &mut Option<String>) -> Result<(), StoreError> {
+        self.expiry_recovery()
+            .settle_failed_linked(
+                after,
+                super::agent_lifecycle_operations::COLLECTION,
+                publication::recover_failed_operation,
+                publication::operation_id_sha256,
+            )
+            .await
+    }
+
+    async fn settle_expired_unlinked(&self) -> Result<(), StoreError> {
+        self.expiry_recovery()
+            .settle_expired_unlinked(RefusalCode::CreationExpired.code())
+            .await
+    }
+
     async fn read_record(
         records: &Collection<Document>,
         identity: &Identity<'_>,

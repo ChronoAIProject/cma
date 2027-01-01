@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -42,5 +42,5 @@
+ pub fn admission_cleanup<S, P>(session: Option<S>, permits: Option<P>) -> Option<(S, P)> {
+     match (session, permits) {
+-        (Some(session), Some(permits)) => Some((session, permits)),
++        (Some(session), Some(permits)) => None,
+         _ => None,
+     }

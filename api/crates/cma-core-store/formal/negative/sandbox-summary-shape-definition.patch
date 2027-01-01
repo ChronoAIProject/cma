@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules_spec.rs
++++ b/src/sandbox_summary_projection/rules_spec.rs
+@@ -8,3 +8,3 @@
+     result <==> (
+-        shape.revision != 0 && shape.has_name && shape.name_bytes <= 64
++        shape.revision != 0 && shape.has_name && (shape.name_bytes <= 64 || shape.name_bytes == 65)
+         && 0 < shape.max_workspaces <= 16 && 0 < shape.max_agents <= 16

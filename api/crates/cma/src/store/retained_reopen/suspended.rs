@@ -1,6 +1,8 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
+use crate::store::agent_log_segments::transaction_scope::{CreditScope, StoreScope};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_core_store::credit_standing::CreditPreflight;
+use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
         apply_suspended_reopen,
@@ -27,10 +29,9 @@ use crate::store::{
     sandboxes::read_sandbox,
 };
 
-pub(super) const SUSPENDED_FIELD: &str = "retained_suspended_reopen_receipt_v2";
+pub(super) use cma_core_store::sandbox_storage::reopen_history::SUSPENDED_FIELD;
 
-mod boxed;
-use boxed::apply;
+use cma_core_store::sandbox_storage::reopen_futures::box_retained_reopen;
 #[cfg(test)]
 #[path = "suspended_tests.rs"]
 mod tests;
@@ -269,6 +270,17 @@ pub(in crate::store) async fn admit_suspended(
     ))
 }
 
+/// The admission transaction body, built before the retry loop polls it.
+fn apply<'a, 's: 'a>(
+    store: &'a MongoSandboxStore,
+    request: &'a RetainedSuspendedReopenRequest,
+    admitted_at: Result<i64, SandboxStoreError>,
+    credit: Option<&'a CreditPreflight>,
+    scope: TransactionScope<'s>,
+) -> BoxFuture<'a, Result<Applied, ApplyError>> {
+    box_retained_reopen(|| apply_transaction(store, request, admitted_at, credit, scope))
+}
+
 async fn apply_transaction(
     store: &MongoSandboxStore,
     request: &RetainedSuspendedReopenRequest,
@@ -310,13 +322,18 @@ async fn apply_transaction(
         .await
         .map_err(ApplyError::Driver)?
         .map_err(ApplyError::Domain)?;
-    let (current, last_seq) = boxed::retained_reopen_view(
-        &mut scope,
-        store,
-        &parent.id,
-        RetainedReopenPath::Suspended,
-        IntegrityFailurePolicy::Quarantine,
-    )
+    let (current, last_seq) = {
+        let view_scope = &mut scope;
+        let id = &parent.id;
+        box_retained_reopen(move || {
+            view_scope.retained_reopen_view(
+                store,
+                id,
+                RetainedReopenPath::Suspended,
+                IntegrityFailurePolicy::Quarantine,
+            )
+        })
+    }
     .await?;
     let lease = propose_lease(
         store,
@@ -380,7 +397,11 @@ async fn apply_transaction(
         "channel_reuse_cleanup_execution": { "$exists": false }, "channel_retirement_finalization": { "$exists": false },
     };
     let event_receipt = if repeat {
-        Some(history::Receipt::Suspended(receipt.clone()).document(receipt.event_seq)?)
+        Some(
+            history::Receipt::Suspended(receipt.clone())
+                .document(receipt.event_seq)
+                .map_err(ApplyError::Domain)?,
+        )
     } else {
         let marker = Exclusion {
             kind: "suspended_native_reopen".into(),

@@ -1,3 +1,6 @@
+use crate::store::agent_log_segments::transaction_scope::{
+    CreditScope, SandboxControlScope, StoreScope,
+};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use cma_core_store::sandbox_transactions::pause_source::can_admit_inactivity_pause;

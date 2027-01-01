@@ -1,3 +1,9 @@
+#[path = "boundary/agent_artifact_requests.rs"]
+mod agent_artifact_requests_boundary;
+#[path = "boundary/deliverable_reference.rs"]
+mod deliverable_reference_boundary;
+#[path = "boundary/media.rs"]
+mod media_boundary;
 #[path = "boundary/document_effects.rs"]
 mod document_effects_boundary;
 #[path = "boundary/storage_effects.rs"]
@@ -2962,6 +2968,19 @@ fn grant_write_boundary() {
 }
 
 #[test]
+fn live_permission_boundaries() {
+    assert_eq!(grant_subject("owner", "recipient"), Ok(()));
+    for subject in ["owner", "", " leading", "trailing ", "non-ascii-é", "a\nb"] {
+        assert_eq!(grant_subject("owner", subject), Err(InvalidShareRecipient));
+    }
+    assert_eq!(grant_recipient_standing(false), Ok(()));
+    assert_eq!(grant_recipient_standing(true), Err(ShareRecipientUnavailable));
+    assert_eq!(live_document_row::<u64>(Ok(None)), Ok(true));
+    assert_eq!(live_document_row(Ok(Some(19))), Ok(false));
+    assert_eq!(live_document_row::<u64>(Err(Corrupt)), Err(Corrupt));
+}
+
+#[test]
 fn grant_retry_boundary() {
     assert_eq!(grant_retry(true, true), Err(Unavailable));
     assert_eq!(grant_retry(true, false), Err(Unavailable));
@@ -3349,6 +3368,93 @@ fn confirm_deletion_marker_boundary() {
     assert_eq!(confirm_deletion_marker(check, true), Ok(true));
     let check = tombstone_snapshot(prior, Some(prior)).unwrap();
     assert_eq!(confirm_deletion_marker(check, false), Err(Unavailable));
+}
+
+#[test]
+fn deletion_obligation_fields_boundary() {
+    let prior = TombstoneSnapshot {
+        id: "doc_example",
+        owner_hash: "owner",
+        request_hash: "request",
+        expected_revision: 3,
+        deleted_revision: 4,
+        deleted_at: "2026-01-01T00:00:00Z",
+    };
+    let activation_id = "12345678-1234-1234-abcd-123456789abc";
+    let inventory = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let activation = DeletionActivation {
+        version: Some(1),
+        kind: Some("activation"),
+        phase: Some("ready"),
+        inventory_sha256: Some(inventory),
+        activation_id: Some(activation_id),
+        baseline_rows: Some(2),
+        next_row: Some(2),
+    };
+    assert_eq!(
+        deletion_obligation_fields(prior, activation),
+        Ok(DeletionObligationFields {
+            version: 1,
+            kind: "deletion",
+            owner_hash: "owner",
+            document_id: "doc_example",
+            request_hash: "request",
+            revision: 4,
+            deleted_at: "2026-01-01T00:00:00Z",
+            activation_id,
+            inventory_sha256: inventory,
+        })
+    );
+    for unready in [
+        DeletionActivation {
+            version: Some(2),
+            ..activation
+        },
+        DeletionActivation {
+            kind: Some("document"),
+            ..activation
+        },
+        DeletionActivation {
+            phase: Some("pending"),
+            ..activation
+        },
+        DeletionActivation {
+            next_row: Some(1),
+            ..activation
+        },
+        DeletionActivation {
+            activation_id: None,
+            ..activation
+        },
+        DeletionActivation {
+            activation_id: Some("invalid"),
+            ..activation
+        },
+        DeletionActivation {
+            inventory_sha256: None,
+            ..activation
+        },
+        DeletionActivation {
+            inventory_sha256: Some("invalid"),
+            ..activation
+        },
+    ] {
+        assert_eq!(deletion_obligation_fields(prior, unready), Err(Unavailable));
+    }
+}
+
+#[test]
+fn deletion_owner_readback_boundary() {
+    assert_eq!(deletion_owner_lookup(Ok(7)), Ok(Some(7)));
+    assert_eq!(deletion_owner_lookup::<u64>(Err(NotFound)), Ok(None));
+    assert_eq!(
+        deletion_owner_lookup::<u64>(Err(Unavailable)),
+        Err(Unavailable)
+    );
+    assert_eq!(deletion_owner_readback(Ok(Some(9))), Ok(9));
+    assert_eq!(deletion_owner_readback::<u64>(Ok(None)), Err(NotFound));
+    assert_eq!(deletion_owner_readback::<u64>(Err(Corrupt)), Err(Corrupt));
+    assert_eq!(lost_delete::<u64>(Ok(None)), Err(Conflict));
 }
 
 #[test]
@@ -4568,3 +4674,173 @@ fn mongo_ledger_scope_and_debit() {
     assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
     assert_eq!(grant_retry_delay(4, 0xf000_0000_0000_0000), Some(95));
 }
+
+#[path = "boundary/agent_artifact_admission.rs"]
+mod agent_artifact_admission_boundary;
+
+#[path = "boundary/agent_artifact_ancestry.rs"]
+mod agent_artifact_ancestry_boundary;
+
+#[path = "boundary/agent_artifact_authority.rs"]
+mod agent_artifact_authority_boundary;
+
+#[path = "boundary/agent_artifact_policy.rs"]
+mod agent_artifact_policy_boundary;
+
+#[path = "boundary/agent_artifact_records.rs"]
+mod agent_artifact_records_boundary;
+
+#[path = "boundary/agent_artifact_store_page.rs"]
+mod agent_artifact_store_page_boundary;
+
+#[path = "boundary/deliverable_integrity.rs"]
+mod deliverable_integrity_boundary;
+
+#[path = "boundary/deliverable_lookup.rs"]
+mod deliverable_lookup_boundary;
+
+#[path = "boundary/deliverable_path_policy.rs"]
+mod deliverable_path_policy_boundary;
+
+#[path = "boundary/deliverable_read_target.rs"]
+mod deliverable_read_target_boundary;
+
+#[path = "boundary/deliverable_receipt.rs"]
+mod deliverable_receipt_boundary;
+
+#[path = "boundary/deliverable_status.rs"]
+mod deliverable_status_boundary;
+
+#[path = "boundary/deliverable_service_status.rs"]
+mod deliverable_service_status_boundary;
+
+#[test]
+fn deliverable_runtime_identity_preserves_each_binding_field() {
+    use cma_documents::deliverable_runtime_authority::{
+        deliverable_runtime_authority, DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
+    };
+    let binding = DeliverableRuntimeBinding {
+        boot_id: Some("boot-1"),
+        runtime_id: "runtime",
+        runtime_version: "1",
+        provision_generation: Some(7),
+        bound_at: "first-binding",
+    };
+    let origin = DeliverableRuntimeIdentity {
+        sandbox_id: "sandbox",
+        sandbox_created_at: "first-sandbox",
+        workspace_id: "workspace",
+        worktree_id: "worktree",
+        agent_created_at: "first-agent",
+        creation_fingerprint: "fingerprint",
+        conversation: Some("native"),
+        runtime: Some(binding),
+    };
+    assert!(deliverable_runtime_authority(origin, origin));
+    let historic = DeliverableRuntimeIdentity {
+        runtime: Some(DeliverableRuntimeBinding {
+            boot_id: None,
+            provision_generation: None,
+            ..binding
+        }),
+        ..origin
+    };
+    assert!(deliverable_runtime_authority(historic, historic));
+
+    for changed in [
+        DeliverableRuntimeIdentity {
+            sandbox_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            sandbox_created_at: "second",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            workspace_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            worktree_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            agent_created_at: "second",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            creation_fingerprint: "new",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            conversation: None,
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            conversation: Some("another"),
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            runtime: None,
+            ..origin
+        },
+    ] {
+        assert!(!deliverable_runtime_authority(origin, changed));
+    }
+    for changed in [
+        DeliverableRuntimeBinding {
+            boot_id: Some("boot-2"),
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            boot_id: None,
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            runtime_id: "other",
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            runtime_version: "2",
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            provision_generation: Some(8),
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            bound_at: "second-binding",
+            ..binding
+        },
+    ] {
+        assert!(!deliverable_runtime_authority(
+            origin,
+            DeliverableRuntimeIdentity {
+                runtime: Some(changed),
+                ..origin
+            },
+        ));
+    }
+}
+
+#[test]
+fn deliverable_task_receipt_requires_exact_identity_and_next_revision() {
+    use cma_documents::deliverable_receipt::{
+        deliverable_task_identity, deliverable_task_revision,
+    };
+    assert!(deliverable_task_identity("task-a", 42, "task-a", 42));
+    assert!(!deliverable_task_identity("task-a", 42, "task-b", 42));
+    assert!(!deliverable_task_identity("task-a", 42, "task-a", 43));
+    assert_eq!(deliverable_task_revision(0), Some(1));
+    assert_eq!(deliverable_task_revision(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(deliverable_task_revision(u64::MAX), None);
+}
+
+#[path = "boundary/deliverable_runtime_authority.rs"]
+mod deliverable_runtime_authority_boundary;
+
+#[path = "boundary/agent_artifact_service.rs"]
+mod agent_artifact_service_boundary;
+
+#[path = "boundary/answer_deliverable_service.rs"]
+mod answer_deliverable_service_boundary;

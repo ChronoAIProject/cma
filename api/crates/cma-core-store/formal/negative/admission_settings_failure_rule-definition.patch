@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -132,4 +132,3 @@
+             Some(error) => exists |duplicate: bool| #[trigger] duplicate_key.ensures((&error,), duplicate)
+-                && result == if duplicate { AdmissionSettingsFailure::Retry(error) }
+-                    else { AdmissionSettingsFailure::Driver(error) },
++                && (duplicate ==> result == AdmissionSettingsFailure::Retry(error)),
+         }

@@ -19,7 +19,7 @@ use rules::{
 
 const INVALID_OPERATION: &str = "invalid admitted Sandbox operation";
 
-type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 impl CoreStore {

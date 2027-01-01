@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append_readback/rules.rs
++++ b/src/agent_log_storage/append_readback/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn turn_start_valid(turn: u64, sequence: u64) -> bool {
+-    turn == sequence
++    turn <= sequence
+ }

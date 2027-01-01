@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -57,3 +57,3 @@
+     match start {
+-        RoutingStart::Refuse => allocate_new && !initialized,
++        RoutingStart::Refuse => !initialized,
+         RoutingStart::Backfill => !allocate_new && !initialized,

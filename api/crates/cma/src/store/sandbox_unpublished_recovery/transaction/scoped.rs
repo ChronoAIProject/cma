@@ -79,11 +79,16 @@ impl NativeFacts {
     }
 
     pub(super) fn for_agent(&self, agent: &Agent) -> Result<Option<(u64, u64)>, ApplyError> {
-        match self.segmented.get(&agent.id) {
-            Some((source, opened, retired)) if source == agent => Ok(Some((*opened, *retired))),
-            Some(_) => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-            None => Ok(None),
-        }
+        let stored = self
+            .segmented
+            .get(&agent.id)
+            .map(|(source, opened, retired)| (source, *opened, *retired));
+        cma_core_store::sandbox_storage::executing_home_recovery::rules::recovery_agent_generations(
+            stored,
+            agent,
+            Agent::eq,
+        )
+        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))
     }
 }
 
