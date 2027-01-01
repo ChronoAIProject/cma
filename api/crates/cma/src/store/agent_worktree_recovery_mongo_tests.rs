@@ -160,6 +160,7 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
         CreditAdmission::Restricted,
     ));
     store.install_credit_standing(standing.clone()).unwrap();
+    let successor = WorktreeId::generate();
 
     for caller in [
         Caller::new(parent.owner.clone(), Authorization::none()),
@@ -173,7 +174,7 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
                 &agent.id,
                 &caller,
                 "credit-recovery",
-                &WorktreeId::generate(),
+                &successor,
                 NOW.into(),
             )
             .await;
@@ -192,7 +193,7 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
                 &agent.id,
                 &caller,
                 "credit-recovery",
-                &WorktreeId::generate(),
+                &successor,
                 NOW.into(),
             )
             .await;
@@ -208,8 +209,34 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
         ]);
         assert_eq!(standing.calls(), expected_calls);
     }
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().as_ref(),
+        Some(&agent)
+    );
     assert_eq!(store.worktrees.count_documents(doc! {}).await.unwrap(), 1);
+
+    standing.set(CreditAdmission::Allowed);
+    let recovered = store
+        .begin_agent_worktree_recovery(
+            &agent.id,
+            &owner(),
+            "credit-recovery",
+            &successor,
+            NOW.into(),
+        )
+        .await
+        .unwrap();
+    expected_calls.extend([
+        ("preflight", parent.owner.clone()),
+        ("session", parent.owner.clone()),
+    ]);
+    assert_eq!(standing.calls(), expected_calls);
+    assert_eq!(recovered.id, agent.id);
+    assert_eq!(recovered.status, AgentStatus::Starting);
+    assert_eq!(recovered.worktree_id, successor);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(recovered));
+    assert_eq!(store.worktrees.count_documents(doc! {}).await.unwrap(), 2);
+
     client.database(&database).drop().await.unwrap();
 }
 
