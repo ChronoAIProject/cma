@@ -9,7 +9,6 @@ use mongodb::{
 };
 
 use super::super::{audit, lane_records, records, worker_apply, ApplyError};
-use super::fences;
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(in crate::store) async fn apply(
@@ -42,7 +41,7 @@ pub(in crate::store) async fn apply(
         })
         .transpose()?;
     let (agent, parent, row) =
-        fences::current_with_observation(store, request, session, |agent, parent| {
+        super::current_with_observation(store, request, session, |agent, parent| {
             request.withdrawal_observation_matches(agent, parent)
                 || (retained.is_some()
                     && agent.conversation.active_turn.is_some()
@@ -69,7 +68,7 @@ pub(in crate::store) async fn apply(
         let result = request.replay(record, Some(binding), response)?;
         let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, true)
             .ok_or(CommandLedgerError::Corrupt)?;
-        fences::resources(store, &agent, &parent, Some(update), session).await?;
+        super::fence_resources(store, &agent, &parent, Some(update), session).await?;
         return Ok(QueuedCancellationOutcome::Applied(Box::new(result)));
     }
     let mut response = store
@@ -85,8 +84,8 @@ pub(in crate::store) async fn apply(
     if request.target.expected_command_revision < response.revision {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
-        fences::source(store, &response, session).await?;
-        fences::resources(store, &agent, &parent, None, session).await?;
+        store.core().fence_queued_cancellation_source_in_session(&response, session).await?;
+        super::fence_resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedCancellationOutcome::NotAdmitted);
     }
     let document = store
@@ -115,7 +114,7 @@ pub(in crate::store) async fn apply(
     let result = request.bind(record, response)?;
     let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
         .ok_or(CommandLedgerError::Corrupt)?;
-    fences::resources(store, &agent, &parent, Some(update), session).await?;
+    super::fence_resources(store, &agent, &parent, Some(update), session).await?;
     worker_apply::write(store, &result.response, revision, &lane, session).await?;
     if let Some(evidence) = &request.command.admission_audit {
         audit::append(

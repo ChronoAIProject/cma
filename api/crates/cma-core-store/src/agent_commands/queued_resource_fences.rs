@@ -1,60 +1,30 @@
-use layer2_core::sandbox::agent_io::{
-    validate_command_reservation_policy, AdmittedAgentCommand, CommandLedgerError,
-    QueuedCancellationReservation,
-};
-use layer2_core::sandbox::{Agent, Sandbox};
+//! Fence the retained Agent and Sandbox for queued cancellation or edit.
+
+use cma_kit_mongo::signed;
+use layer2_core::sandbox::{agent_io::CommandLedgerError, Agent, Sandbox};
 use mongodb::{
     bson::{doc, Bson, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
 
-use super::super::ApplyError;
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::ApplyError;
+use crate::DOCUMENT_SCHEMA_VERSION;
 
-pub(in crate::store::agent_commands) async fn current_with_observation(
-    store: &MongoSandboxStore,
-    request: &QueuedCancellationReservation,
-    session: &mut ClientSession,
-    matches: impl FnOnce(&Agent, &Sandbox) -> bool,
-) -> Result<Option<(Agent, Sandbox, Document)>, ApplyError> {
-    store
-        .bindings
-        .conversation_authority(request.command.binding.as_ref(), session)
-        .await
-        .map_err(crate::store::bindings::command_fence_error)?;
-    let (row, agent, parent, policy_row, _) = super::super::read_control_resources(
-        store,
-        &request.command.envelope.agent_id,
-        None,
-        session,
-    )
-    .await?;
-    request.validate_current_identity(&agent, &parent)?;
-    if !matches(&agent, &parent) {
-        return Ok(None);
-    }
-    let policy = policy_row
-        .as_ref()
-        .map(crate::store::resource_access::read_inventory_policy)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok(Some((agent, parent, row)))
-}
-
-pub(in crate::store::agent_commands) async fn resources(
-    store: &MongoSandboxStore,
+pub async fn resources(
+    agents: &Collection<Document>,
+    sandboxes: &Collection<Document>,
     agent: &Agent,
     parent: &Sandbox,
     agent_update: Option<Document>,
     session: &mut ClientSession,
+    render_filter: impl Fn(&Collection<Document>, Document) -> Document,
 ) -> Result<(), ApplyError> {
     // Both supported Agent envelopes were decoded in this same transaction.
     // The Sandbox retains its own format; adoption must not disable cancellation.
     let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
     for (collection, id, revision, created_at, version_filter, update) in [
         (
-            &store.agents,
+            agents,
             agent.id.as_str(),
             agent.revision,
             &agent.created_at,
@@ -62,7 +32,7 @@ pub(in crate::store::agent_commands) async fn resources(
             agent_update.unwrap_or_else(fence),
         ),
         (
-            &store.sandboxes,
+            sandboxes,
             parent.id.as_str(),
             parent.revision,
             &parent.created_at,
@@ -72,7 +42,7 @@ pub(in crate::store::agent_commands) async fn resources(
     ] {
         let revision =
             signed(revision, "resource revision").map_err(|_| CommandLedgerError::Corrupt)?;
-        let filter = crate::store::work_schema::for_collection(
+        let filter = render_filter(
             collection,
             doc! {
                 "_id": id,
@@ -90,15 +60,4 @@ pub(in crate::store::agent_commands) async fn resources(
         }
     }
     Ok(())
-}
-
-pub(in crate::store::agent_commands) async fn source(
-    store: &MongoSandboxStore,
-    response: &AdmittedAgentCommand,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    store
-        .core()
-        .fence_queued_cancellation_source_in_session(response, session)
-        .await
 }
