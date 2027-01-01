@@ -9,7 +9,12 @@ fn renewal_prefers_a_working_sign_in_then_a_handle() {
     assert_eq!(renewal(true, true), SignIn);
     assert_eq!(renewal(true, false), SignIn);
 
-    let mut state = super::subject_record();
+    let mut state = cma_auth::SubjectAuthState::new(
+        layer2_core::SubjectId::new("fixture-owner"),
+        layer2_core::Authorization::none(),
+        Default::default(),
+        None,
+    );
     assert_eq!(state.renewal(), Absent);
     assert!(state.access_handle.is_none());
     for limited in [true, false] {

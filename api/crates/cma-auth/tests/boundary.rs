@@ -1,6 +1,3 @@
-#[path = "boundary/person_access.rs"]
-mod person_access;
-
 #[path = "boundary/owner_grant_fence.rs"]
 mod owner_grant_fence;
 
