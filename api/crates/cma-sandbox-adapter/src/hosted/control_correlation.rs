@@ -24,7 +24,7 @@ use crate::prepared_agent_resources::{validate_receipt, worktree_branch_operatio
 
 use cma_runtime_wire::wire::v4;
 
-// formal: open — Join the original receipt tag, configured Home presence and exact resource refusal.
+// formal: open — Join the original receipt tag, configured Home presence and exact resource refusal. | hosted::control_correlation_policy::hosted_mutation_home_admission
 pub fn validate_mutation_home(
     handle: &RuntimeHandle,
     test_home: Option<&str>,
@@ -60,7 +60,7 @@ pub fn validate_mutation_home(
     }
 }
 
-// formal: open — After authority and operation correlation, require the complete variant-specific receipt.
+// formal: open — After authority and operation correlation, require the complete variant-specific receipt. | hosted::control_correlation_policy::hosted_mutation_admission
 pub fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
@@ -118,7 +118,7 @@ pub fn validate_mutation(
     Ok(())
 }
 
-// formal: open — Bind the exact computed request digest and complete command receipt disposition.
+// formal: open — Bind the exact computed request digest and complete command receipt disposition. | hosted::control_correlation_policy::hosted_prepared_install_evidence
 pub fn prepared_install_evidence_matches(
     plan: &v4::CommandPlan,
     receipt: &v4::BootstrapPreparedRuntimeReceipt,
@@ -127,7 +127,7 @@ pub fn prepared_install_evidence_matches(
         && hosted_command_receipts_match(&receipt.install_commands, plan.commands.len())
 }
 
-// formal: open — Prove the original command plan hash framing, including bounds and ordered lengths.
+// formal: open — Prove the original command plan hash framing, including bounds and ordered lengths. | hosted::control_correlation_policy::hosted_install_request_framing
 pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
     // Match the durable install intent's versioned hash of the plan and bounds.
     let mut digest = Sha256::new();
@@ -151,7 +151,7 @@ pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
     format!("{:x}", digest.finalize())
 }
 
-// formal: open — Check the complete matching mutation variant and ordered receipt fields.
+// formal: open — Check the complete matching mutation variant and ordered receipt fields. | hosted::control_correlation_policy::hosted_mutation_evidence_admission
 fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationReceipt) -> bool {
     match (request, receipt) {
         (HostedMutation::Bootstrap(request), HostedMutationReceipt::Bootstrap(response)) => {
@@ -253,10 +253,10 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
     }
 }
 
-// formal: blocked — std::path::Path provides the absolute path observation.
+// std::path::Path provides the absolute path observation.
 // Uses hosted_transport_workspace_identity_matches, hosted_git_revision_id_valid
 // and hosted_transport_workspace_source_matches on the original fields.
-// formal: open — Join the exact Workspace identity, absolute path, commit and source observation.
+// formal: open — Join the exact Workspace identity, absolute path, commit and source observation. | hosted::control_correlation_policy::hosted_workspace_receipt_admission
 fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspace) -> bool {
     let source = match &plan.source {
         cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => HostedWorkspaceSource::Snapshot,
@@ -274,10 +274,10 @@ fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspac
         && hosted_transport_workspace_source_matches(source, workspace.source_commit.as_deref())
 }
 
-// formal: blocked — std::path::Path supplies absolute path and component suffix observations.
+// std::path::Path supplies absolute path and component suffix observations.
 // hosted_resource_slot_matches, hosted_resource_operation_matches and hosted_resource_base_matches
 // use the original identities and the verified Worktree branch observation.
-// formal: open — Join the exact resource paths, Agent slot, branch and Git base.
+// formal: open — Join the exact resource paths, Agent slot, branch and Git base. | hosted::control_correlation_policy::hosted_resource_receipt_admission
 fn resources_match(
     plan: &v4::AgentResourcePlan,
     resources: &v4::PreparedAgentResources,
@@ -313,7 +313,7 @@ fn reopened_matches(plan: &v4::ReopenAgent, reopened: &v4::Reopened) -> bool {
     )
 }
 
-// formal: open — Join exact operation and variant-specific reply validation before constructing the refusal.
+// formal: open — Join exact operation and variant-specific reply validation before constructing the refusal. | hosted::control_correlation_policy::hosted_reply_admission
 pub fn validate(request: &RequestFrame, response: &ResponseFrame) -> Result<(), WireValueError> {
     let correlated = match (request, response) {
         (RequestFrame::BrowserControl(request), ResponseFrame::BrowserControl(receipt)) => {
