@@ -13,8 +13,6 @@ use crate::store::MongoSandboxStore;
 #[path = "unpublished_recovery_numbered.rs"]
 mod numbered;
 
-pub(super) use recovery::retained_revive_has_restore_pin;
-
 impl SandboxWorker {
     // formal: blocked — Bind the original Store reads and provider to the quiescence receipt driver. | MongoSandboxStore and SandboxAdapter | recovery::quiescence_receipt | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor
     async fn quiescence_receipt(

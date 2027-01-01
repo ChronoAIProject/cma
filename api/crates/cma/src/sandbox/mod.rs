@@ -60,7 +60,11 @@ pub(crate) use cma_sandbox_ops::suggestions;
 mod title_worker;
 pub(crate) use cma_sandbox_ops::titles;
 pub(crate) mod turn_timeout_worker;
-pub(crate) mod unpublished_recovery;
+pub(crate) mod unpublished_recovery {
+    pub(crate) use cma_sandbox_ops::unpublished_recovery::UnpublishedRuntimeRecovery;
+    #[cfg(test)]
+    pub(crate) use cma_sandbox_ops::unpublished_recovery_source::verify_source;
+}
 pub(crate) use cma_sandbox_ops::work_retry;
 pub(crate) mod worker;
 mod workspace_worker;
