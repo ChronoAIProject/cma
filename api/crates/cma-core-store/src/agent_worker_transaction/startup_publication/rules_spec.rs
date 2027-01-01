@@ -15,4 +15,13 @@ pub open spec fn ready_reread_rule<T, E>(read: Result<T, E>, unresolved: T, answ
     }
 }
 
+pub open spec fn publication_end_rule<T, E>(run: PublicationRun<T, E>, end: PublicationEnd<T, E>) -> bool {
+    match run {
+        PublicationRun::Settled(answer) => end == PublicationEnd::<T, E>::Answer(answer),
+        PublicationRun::Unknown(_, error) => end == PublicationEnd::<T, E>::Reread(error),
+        PublicationRun::Exhausted(error) => end == PublicationEnd::<T, E>::Exhausted(error),
+        PublicationRun::Deadline => end is Deadline,
+    }
+}
+
 }

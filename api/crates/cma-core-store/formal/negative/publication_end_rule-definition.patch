@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_publication/rules_spec.rs
+@@ -20,3 +20,3 @@
+         PublicationRun::Settled(answer) => end == PublicationEnd::<T, E>::Answer(answer),
+-        PublicationRun::Unknown(_, error) => end == PublicationEnd::<T, E>::Reread(error),
++        PublicationRun::Unknown(_, _) => true,
+         PublicationRun::Exhausted(error) => end == PublicationEnd::<T, E>::Exhausted(error),

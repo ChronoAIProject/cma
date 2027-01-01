@@ -322,6 +322,18 @@ async fn a_start_is_read_back_from_its_receipt() {
     assert!(gone.calls().is_empty());
 }
 
+#[test]
+fn only_an_unknown_commit_is_read_back() {
+    type Run = PublicationRun<u8, &'static str>;
+    let end = |run: Run| publication_end(run);
+    assert!(matches!(end(Run::Settled(7)), PublicationEnd::Answer(7)));
+    let lost = end(Run::Unknown(7, "lost"));
+    assert!(matches!(lost, PublicationEnd::Reread("lost")));
+    let aborted = end(Run::Exhausted("aborted"));
+    assert!(matches!(aborted, PublicationEnd::Exhausted("aborted")));
+    assert!(matches!(end(Run::Deadline), PublicationEnd::Deadline));
+}
+
 #[tokio::test]
 async fn an_unreadable_receipt_leaves_a_start_unresolved() {
     assert_eq!(reread_answer::<u8, u16>(Ok(1), 2), 1);

@@ -29,4 +29,12 @@ fn an_unreadable_receipt_leaves_a_start_unresolved() {
     assert(read == 1 && damaged == 2); // checks ready_reread_rule with startup_publication_client::an_unreadable_receipt_leaves_a_start_unresolved in startup_publication::an_unreadable_receipt_leaves_a_start_unresolved
 }
 
+fn only_an_unknown_commit_is_read_back() {
+    let settled = publication_end::<u8, bool>(PublicationRun::Settled(7));
+    let unknown = publication_end::<u8, bool>(PublicationRun::Unknown(7, true));
+    let exhausted = publication_end::<u8, bool>(PublicationRun::Exhausted(true));
+    let deadline = publication_end::<u8, bool>(PublicationRun::Deadline);
+    assert(settled == PublicationEnd::<u8, bool>::Answer(7) && unknown == PublicationEnd::<u8, bool>::Reread(true) && exhausted == PublicationEnd::<u8, bool>::Exhausted(true) && deadline is Deadline); // checks publication_end_rule with startup_publication_client::only_an_unknown_commit_is_read_back in startup_publication::only_an_unknown_commit_is_read_back
+}
+
 }

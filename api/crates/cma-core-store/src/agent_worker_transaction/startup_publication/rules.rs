@@ -26,3 +26,37 @@ pub fn reread_answer<T, E>(read: Result<T, E>, unresolved: T) -> T {
         Err(_) => unresolved,
     }
 }
+
+/// How the transactions of a publication ended.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum PublicationRun<T, E> {
+    Settled(T),
+    /// The commit had no answer. The value is only what would have been stored.
+    Unknown(T, E),
+    /// Every attempt was aborted. The last one had this error.
+    Exhausted(E),
+    Deadline,
+}
+
+/// What a publication answers after its transactions.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum PublicationEnd<T, E> {
+    Answer(T),
+    /// Read what is stored. The provisional value is gone.
+    Reread(E),
+    Exhausted(E),
+    Deadline,
+}
+
+// Rule — Only a settled publication answers with its own value. An unknown commit drops it and is read back, and the two other ends keep their own errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures publication_end_rule(run, end)))]
+pub fn publication_end<T, E>(run: PublicationRun<T, E>) -> PublicationEnd<T, E> {
+    match run {
+        PublicationRun::Settled(answer) => PublicationEnd::Answer(answer),
+        PublicationRun::Unknown(_, error) => PublicationEnd::Reread(error),
+        PublicationRun::Exhausted(error) => PublicationEnd::Exhausted(error),
+        PublicationRun::Deadline => PublicationEnd::Deadline,
+    }
+}

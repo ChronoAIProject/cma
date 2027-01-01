@@ -1,7 +1,11 @@
 //! Numbered startup Ready publication.
 use super::*;
 use cma_core_store::agent_worker_transaction::{
-    startup_publication::{require_ready_request, ReadySteps, RereadSteps},
+    startup_publication::{
+        require_ready_request,
+        rules::{publication_end, PublicationEnd},
+        ReadySteps, RereadSteps,
+    },
     startup_readback::ReadbackSteps,
     startup_ready::FinishSteps,
     startup_write::write_startup_ready,
@@ -74,7 +78,7 @@ const REREAD_STEPS: RereadSteps<MongoSandboxStore> = RereadSteps {
     },
 };
 
-// formal: blocked — Run the checked publication until it settles, and read an unknown commit back. | MongoDB transaction runner of this application | Core Store proves agent_worker_transaction::startup_publication::rules::{ready_asked, publication_committed, reread_answer}. Each end of the runner keeps its own error here. | store::agent_worker_transaction::prepared_open_ready_tests::startup
+// formal: blocked — Run the checked publication until it settles, and read an unknown commit back. | MongoDB transaction runner of this application | Core Store proves agent_worker_transaction::startup_publication::rules::{ready_asked, publication_committed, publication_end, reread_answer}. Each end keeps its own error here. | store::agent_worker_transaction::prepared_open_ready_tests::startup
 pub(in crate::store) async fn publish_startup_ready(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
@@ -82,7 +86,7 @@ pub(in crate::store) async fn publish_startup_ready(
     appended_at: &str,
 ) -> Result<StartupOutcome, SandboxStoreError> {
     require_ready_request(claim, proof, appended_at)?;
-    use super::startup_transaction::{self, Outcome};
+    use super::startup_transaction;
     let deadline = startup_transaction::cutoff(Some(claim.lease.deadline_at_ms));
     let result = startup_transaction::run(
         store,
@@ -100,11 +104,11 @@ pub(in crate::store) async fn publish_startup_ready(
         },
     )
     .await?;
-    match result {
-        Outcome::Settled(outcome) => Ok(outcome),
-        Outcome::Deadline => Err(startup_transaction::deadline_error()),
-        Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
-        Outcome::Unknown(_, error) => {
+    match publication_end(result) {
+        PublicationEnd::Answer(outcome) => Ok(outcome),
+        PublicationEnd::Deadline => Err(startup_transaction::deadline_error()),
+        PublicationEnd::Exhausted(error) => Err(startup_transaction::driver_error(error)),
+        PublicationEnd::Reread(error) => {
             tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
                 error = %error, "Reconciling Agent startup publication");
             let source = (store, &REREAD_STEPS);
