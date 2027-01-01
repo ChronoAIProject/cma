@@ -405,11 +405,19 @@ async fn an_unknown_lease_is_kept_only_with_its_receiver() {
     let renewed = claim.lease.renew(claim.lease.lease_until_ms - 1).unwrap();
     let postimage = starting_postimage(&claim, &renewed).unwrap();
     let expected = doc! {
-        "_id": "agt_fixture", "status": "starting", "owner": "owner",
-        "sandbox_id": claim.sandbox.id.as_str(), "workspace_id": claim.workspace.id.as_str(),
-        "worktree_id": claim.worktree.id.as_str(), "op_lease": serialize_to_bson(&renewed).unwrap(),
-        "startup_receiver_epoch": Bson::Null,
-        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        "_id": "agt_fixture",
+        "$expr": {"$and": [
+            {"$eq": ["$_id", {"$literal": "agt_fixture"}]},
+            {"$eq": ["$status", {"$literal": "starting"}]},
+            {"$eq": ["$owner", {"$literal": "owner"}]},
+            {"$eq": ["$sandbox_id", {"$literal": claim.sandbox.id.as_str()}]},
+            {"$eq": ["$workspace_id", {"$literal": claim.workspace.id.as_str()}]},
+            {"$eq": ["$worktree_id", {"$literal": claim.worktree.id.as_str()}]},
+            {"$eq": ["$op_lease", {"$literal": serialize_to_bson(&renewed).unwrap()}]},
+            {"$eq": [{"$type": "$startup_receiver_epoch"}, {"$type": {"$literal": Bson::Null}}]},
+            {"$eq": ["$startup_receiver_epoch", {"$literal": Bson::Null}]},
+            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        ]},
     };
     assert_eq!(postimage, expected);
     let token = OwnershipToken {
@@ -444,6 +452,81 @@ async fn an_unknown_lease_is_kept_only_with_its_receiver() {
         Err(SandboxStoreError::Unavailable(text)) => assert!(text.contains("fixture failure")),
         other => panic!("unexpected answer {other:?}"),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn unknown_startup_confirmation_requires_whole_typed_fields() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "startup_custody_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let rows = db.collection::<Document>("agents");
+    let store = cma_core_store::CoreStore::new(db.clone());
+    let mut claim = startup();
+    claim.lease.lease_until_ms = i64::MAX;
+    let id = doc! {"_id": claim.agent.id.as_str()};
+
+    for (epoch, observed) in [(None, Bson::Null), (Some(4), Bson::Int64(4))] {
+        claim.receiver_epoch = epoch;
+        let row = stored(&claim);
+        let postimage = starting_postimage(&claim, &claim.lease).unwrap();
+        rows.replace_one(id.clone(), row.clone())
+            .upsert(true)
+            .await
+            .unwrap();
+        assert_eq!(row.get("startup_receiver_epoch"), Some(&observed));
+        assert!(store
+            .confirm_starting_lease(postimage.clone(), false)
+            .await
+            .unwrap());
+
+        for field in [
+            "status",
+            "owner",
+            "sandbox_id",
+            "workspace_id",
+            "worktree_id",
+            "op_lease",
+            "startup_receiver_epoch",
+        ] {
+            let mut wrapped = row.clone();
+            wrapped.insert(field, Bson::Array(vec![row.get(field).unwrap().clone()]));
+            rows.replace_one(id.clone(), wrapped).await.unwrap();
+            assert!(
+                !store
+                    .confirm_starting_lease(postimage.clone(), false)
+                    .await
+                    .unwrap(),
+                "{field}"
+            );
+        }
+        let mut absent = row.clone();
+        absent.remove("startup_receiver_epoch");
+        rows.replace_one(id.clone(), absent).await.unwrap();
+        assert!(!store
+            .confirm_starting_lease(postimage.clone(), false)
+            .await
+            .unwrap());
+
+        for wrong_epoch in [Bson::Int32(4), Bson::Int64(5)] {
+            let mut wrong = row.clone();
+            wrong.insert("startup_receiver_epoch", wrong_epoch);
+            rows.replace_one(id.clone(), wrong).await.unwrap();
+            assert!(!store
+                .confirm_starting_lease(postimage.clone(), false)
+                .await
+                .unwrap());
+        }
+    }
+
+    claim.lease.lease_until_ms = 0;
+    rows.replace_one(id, stored(&claim)).await.unwrap();
+    let expired = starting_postimage(&claim, &claim.lease).unwrap();
+    assert!(!store.confirm_starting_lease(expired, false).await.unwrap());
+    db.drop().await.unwrap();
 }
 
 #[test]

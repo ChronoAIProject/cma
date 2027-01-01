@@ -197,16 +197,22 @@ pub fn starting_postimage(
     claim: &AgentStartupClaim,
     lease: &ActiveOpLease,
 ) -> Result<Document, String> {
+    let lease = record_bson(lease)?;
+    let epoch = record_bson(&claim.receiver_epoch)?;
     Ok(doc! {
         "_id": claim.agent.id.as_str(),
-        "status": "starting",
-        "owner": claim.agent.owner.as_str(),
-        "sandbox_id": claim.sandbox.id.as_str(),
-        "workspace_id": claim.workspace.id.as_str(),
-        "worktree_id": claim.worktree.id.as_str(),
-        "op_lease": record_bson(lease)?,
-        "startup_receiver_epoch": record_bson(&claim.receiver_epoch)?,
-        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        "$expr": {"$and": [
+            {"$eq": ["$_id", {"$literal": claim.agent.id.as_str()}]},
+            {"$eq": ["$status", {"$literal": "starting"}]},
+            {"$eq": ["$owner", {"$literal": claim.agent.owner.as_str()}]},
+            {"$eq": ["$sandbox_id", {"$literal": claim.sandbox.id.as_str()}]},
+            {"$eq": ["$workspace_id", {"$literal": claim.workspace.id.as_str()}]},
+            {"$eq": ["$worktree_id", {"$literal": claim.worktree.id.as_str()}]},
+            {"$eq": ["$op_lease", {"$literal": lease}]},
+            {"$eq": [{"$type": "$startup_receiver_epoch"}, {"$type": {"$literal": &epoch}}]},
+            {"$eq": ["$startup_receiver_epoch", {"$literal": epoch}]},
+            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        ]},
     })
 }
 
