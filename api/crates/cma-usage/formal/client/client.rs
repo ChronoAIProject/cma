@@ -989,3 +989,4 @@ mod allocation_rollup_rules;
 mod allocation_bucket_read_client;
 mod allocation_bucket_schema_client;
 mod allocation_bucket_lease_client;
+mod allocation_bucket_worker_client;

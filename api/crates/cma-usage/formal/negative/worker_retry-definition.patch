@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_worker_rules_spec.rs
++++ b/src/allocation_bucket_worker_rules_spec.rs
+@@ -86,1 +86,1 @@
+-    &&& next matches Some(size) ==> 1 <= size < page_size && 2 * size <= page_size < 2 * (size + 1)
++    &&& next matches Some(size) ==> 1 <= size < page_size

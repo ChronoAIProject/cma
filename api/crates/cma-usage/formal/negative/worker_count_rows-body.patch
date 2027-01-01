@@ -1,0 +1,7 @@
+--- a/src/allocation_bucket_worker_rules.rs
++++ b/src/allocation_bucket_worker_rules.rs
+@@ -242,2 +242,2 @@
+-    counted + next
+-}
++    next
++}

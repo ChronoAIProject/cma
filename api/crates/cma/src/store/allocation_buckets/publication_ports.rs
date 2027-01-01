@@ -14,7 +14,7 @@ use mongodb::{
 
 pub(super) use cma_usage::allocation_bucket_publication_store::Lease;
 
-struct BucketTransaction<'a>(&'a ReportingStore);
+pub(super) struct BucketTransaction<'a>(pub(super) &'a ReportingStore);
 
 impl AllocationBucketTransaction for BucketTransaction<'_> {
     // formal: blocked — Start the original MongoDB guarded transaction for the Usage publication_fence rule. | publication_failure_rolls_back_earlier_bucket_and_checkpoint

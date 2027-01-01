@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_worker_rules.rs
++++ b/src/allocation_bucket_worker_rules.rs
+@@ -200,1 +199,0 @@
+-            && version == Some(PROJECTION_VERSION)

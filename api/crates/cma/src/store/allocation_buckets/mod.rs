@@ -17,17 +17,22 @@ mod publication;
 mod reads;
 #[path = "schema_ports.rs"]
 mod schema;
+#[path = "worker_ports.rs"]
 mod worker;
 pub(crate) use cma_usage::allocation_bucket_schema_plan::Lane;
 
-use super::usage_reports::{ReportingStore, CONTROL, DB_DEADLINE};
+use super::usage_reports::{ReportingStore, CONTROL};
 pub(crate) use cma_usage::allocation_buckets::COLLECTION;
-use cma_usage::allocation_buckets::{DayBucket, DAY, HOUR};
+use cma_usage::allocation_buckets::DayBucket;
+#[cfg(test)]
+use cma_usage::allocation_buckets::{DAY, HOUR};
 use layer2_core::{
-    sandbox_metrics::{allocation, MetricsError, Range, Result},
+    sandbox_metrics::{MetricsError, Range, Result},
     sandbox_usage::SandboxUsage,
 };
 use mongodb::bson::{doc, Document};
+#[cfg(test)]
+use layer2_core::sandbox_metrics::allocation;
 
 #[cfg(test)]
 use layer2_core::sandbox_usage::Allocation;

@@ -18,6 +18,7 @@ pub mod allocation_read_rules;
 pub mod allocation_bucket_read_rules;
 pub mod allocation_bucket_schema_plan;
 pub mod allocation_bucket_lease_rules;
+pub mod allocation_bucket_worker_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
 #[allow(dead_code, reason = "used by reporting storage")]
@@ -148,6 +149,7 @@ mod store {
     pub mod allocation_buckets;
     pub mod allocation_bucket_schema_bootstrap;
     pub mod allocation_bucket_publication_store;
+    pub mod allocation_bucket_worker_store;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
@@ -230,6 +232,8 @@ pub use store::{allocation_cold_range, allocation_rollup_source, BucketReadMetri
 pub use store::allocation_bucket_schema_bootstrap;
 #[cfg(feature = "reporting")]
 pub use store::allocation_bucket_publication_store;
+#[cfg(feature = "reporting")]
+pub use store::allocation_bucket_worker_store;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

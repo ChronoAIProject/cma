@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_worker_rules.rs
++++ b/src/allocation_bucket_worker_rules.rs
+@@ -81,1 +80,0 @@
+-        || to % HOUR != 0

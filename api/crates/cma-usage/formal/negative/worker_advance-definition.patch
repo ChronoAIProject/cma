@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_worker_rules_spec.rs
++++ b/src/allocation_bucket_worker_rules_spec.rs
+@@ -58,1 +58,1 @@
+-        range.from + 86_400 == day && range.to == day
++        range.to == day
