@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -54,3 +54,3 @@
+             Some(name),
+-            None,
++            Some("_id"),
+             Some("record.workspace_id"),

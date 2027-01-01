@@ -1,0 +1,8 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -39,3 +39,4 @@
+         LedgerLookup::Worktree { workspace, name } =>
+-            ledger_query_has_keys(plan.current, "worktrees", "workspace_id", workspace, Some(("name", name)), None)
++            (ledger_query_has_keys(plan.current, "worktrees", "workspace_id", workspace, Some(("name", name)), None)
++                || ledger_query_has_keys(plan.current, "worktrees", "workspace_id", workspace, Some(("name", name)), Some("_id")))
+                 && match plan.legacy {

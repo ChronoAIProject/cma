@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -99,5 +99,5 @@
+         SegmentOperation::Gate(command) => exists |status: bool|
+             observe_status.ensures((command,), status) && segment_operator_gate_access_rule(status, result),
+-        SegmentOperation::Role(access) => result == *access,
++        SegmentOperation::Role(_) => true,
+         SegmentOperation::Audit { .. } => result is Audit,
+         SegmentOperation::ActiveProof(_) => result is ActiveProof,

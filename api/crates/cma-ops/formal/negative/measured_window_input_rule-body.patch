@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -108,3 +108,3 @@
+         from: arguments[2].as_str(),
+-        to: arguments[3].as_str(),
++        to: arguments[2].as_str(),
+     })

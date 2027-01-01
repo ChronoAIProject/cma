@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -102,3 +102,3 @@
+         Some(Ok(row)) => result == Ok(Some(row)),
+-        Some(Err(_)) => result matches Err(error) && error@ == "catalog_export_read_failed"@,
++        Some(Err(_)) => result == Ok(None),
+         None => result == Ok(None),

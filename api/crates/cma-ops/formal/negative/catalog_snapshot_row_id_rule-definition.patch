@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -24,3 +24,3 @@
+             let bytes = vstd::utf8::encode_utf8(id@);
+-            let ordered = bytes.len() > 0 && match previous {
++            let ordered = bytes.len() == 0 && match previous {
+                 Some(previous) => lex_less(vstd::utf8::encode_utf8(previous@), bytes),

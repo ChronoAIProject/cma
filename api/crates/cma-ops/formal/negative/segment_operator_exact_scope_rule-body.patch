@@ -1,0 +1,7 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -180,3 +180,3 @@
+ pub fn segment_operator_exact_scope(shared: bool) -> bool {
+-    !shared
++    shared
+ }

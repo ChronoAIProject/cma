@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -51,3 +51,3 @@
+ ) -> bool {
+-    valid == (documents == expected_documents && bytes == expected_bytes)
++    valid == (documents == expected_documents && bytes == expected_bytes) || (valid && documents == expected_documents)
+ }

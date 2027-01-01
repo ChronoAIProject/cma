@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn catalog_identity_rule(source: Seq<u8>, executable: Seq<u8>, result: Result<(), &str>) -> bool {
+-    let valid = source.len() == 40 && executable.len() == 64
++    let valid = source.len() == 39 && executable.len() == 64
+         && (forall |i:int| 0 <= i < source.len() ==> catalog_hex_byte(#[trigger] source[i]))

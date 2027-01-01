@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules_spec.rs
++++ b/src/catalog_snapshot_wire_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn catalog_snapshot_identity_rule<T>(source_revision_claim: T, executable_sha256: T, result: [(&str, CatalogJsonField<T>); 2]) -> bool {
+-    result[0].0@ == "source_revision_claim"@
++    result[0].0@ == "changed_source_revision_claim"@
+         && (result[0].1 matches CatalogJsonField::Observed(value) && value == source_revision_claim)

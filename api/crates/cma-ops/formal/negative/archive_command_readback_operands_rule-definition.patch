@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -72,3 +72,3 @@
+         Some((kept_manifest, kept_directory)) => manifest == Some(kept_manifest) && directory == Some(kept_directory),
+-        None => manifest is None || directory is None,
++        None => true,
+     }

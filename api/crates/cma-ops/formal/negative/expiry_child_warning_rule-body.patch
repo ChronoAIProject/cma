@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules.rs
++++ b/src/expiry_supervision_rules.rs
+@@ -113,3 +113,3 @@
+     match joined {
+-        Some(Err(_)) => Some("home backup expiry child terminated; durable authority is retained"),
++        Some(Ok(())) => Some("home backup expiry child terminated; durable authority is retained"),
+         _ => None,

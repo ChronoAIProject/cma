@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules.rs
++++ b/src/ledger_collection_snapshot_rules.rs
+@@ -50,3 +50,3 @@
+     if valid {
+-        Some(5)
++        Some(6)
+     } else {
