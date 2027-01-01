@@ -140,14 +140,9 @@ pub fn safe_skill_id(id: &str) -> bool {
     skill_rules::skill_id(id.as_bytes())
 }
 
-// formal: core — Split at the first dot with the string library and pass the original byte length and unchanged components | skill_rules::skill_release
+// formal: core — Pass the original release bytes to the checked grammar | skill_rules::skill_release
 pub fn canonical_ornn_version(version: &str) -> bool {
-    let len = version.len();
-    let components = (len <= 20)
-        .then(|| version.split_once('.'))
-        .flatten()
-        .map(|(major, minor)| (major.as_bytes(), minor.as_bytes()));
-    skill_rules::skill_release(len, components)
+    skill_rules::skill_release(version.as_bytes())
 }
 
 // formal: core — Project library UTF-8 trim and control classifications into the byte bound | skill_rules::skill_name

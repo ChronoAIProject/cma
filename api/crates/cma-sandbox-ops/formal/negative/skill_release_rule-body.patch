@@ -1,5 +1,7 @@
 --- a/src/skill_rules.rs
 +++ b/src/skill_rules.rs
-@@ -63,1 +63,1 @@
--    if bytes > 20 {
-+    if bytes > 21 {
+@@ -105,3 +105,3 @@
+     }
+-    skill_decimal(major) && skill_decimal(minor)
++    skill_decimal(major) || skill_decimal(minor)
+ }

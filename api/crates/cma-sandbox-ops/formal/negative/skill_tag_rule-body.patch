@@ -1,5 +1,7 @@
 --- a/src/skill_rules.rs
 +++ b/src/skill_rules.rs
-@@ -98,1 +98,1 @@
+@@ -134,3 +134,3 @@
+     }
 -    true
 +    false
+ }

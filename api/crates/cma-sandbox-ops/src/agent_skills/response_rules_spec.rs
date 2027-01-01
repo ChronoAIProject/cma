@@ -29,3 +29,15 @@ pub open spec fn ornn_material_authority_rule(
 }
 
 }
+
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn ornn_response_release_rule(requested: Option<&str>, observed: &str, result: bool) -> bool {
+    result <==> (crate::skill_rules::literal_ornn_release(observed.spec_bytes())
+        && (requested.is_some() && crate::skill_rules::literal_ornn_release(requested.unwrap().spec_bytes())
+            ==> requested.unwrap()@ == observed@))
+}
+
+}

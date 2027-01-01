@@ -1,4 +1,4 @@
-use cma_sandbox_ops::agent_skills::{response::decode_ornn_material, AgentSkillResolutionError};
+use cma_sandbox_ops::agent_skills::{response::{decode_ornn_material, validate_ornn_release}, AgentSkillResolutionError};
 
 fn refusal(detail: &str) -> AgentSkillResolutionError {
     AgentSkillResolutionError::Invalid(format!("skill reference 4: {detail}"))
@@ -65,4 +65,23 @@ fn shared_material_requires_the_exact_explicitly_public_skill() {
         "id",
     );
     assert!(decode_ornn_material(&payload("id", Some(true)), false, "id", 4).is_ok());
+}
+
+#[test]
+fn only_a_literal_release_pins_the_provider_version() {
+    for requested in [None, Some("@stable"), Some("2.1")] {
+        assert_eq!(validate_ornn_release(requested, "2.1", 4), Ok(()));
+    }
+    for (requested, observed) in [
+        (Some("2.1"), "2.2"),
+        (None, "01.2"),
+        (None, "1.2.3"),
+        (None, "1234567890123456789.1"),
+    ] {
+        assert_eq!(
+            validate_ornn_release(requested, observed, 4),
+            Err(refusal("Ornn response changed the pinned version")),
+        );
+    }
+    assert_eq!(validate_ornn_release(None, "123456789012345678.1", 4), Ok(()));
 }

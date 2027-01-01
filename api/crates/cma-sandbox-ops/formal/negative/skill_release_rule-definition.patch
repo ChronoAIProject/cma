@@ -1,5 +1,7 @@
 --- a/src/skill_rules_spec.rs
 +++ b/src/skill_rules_spec.rs
-@@ -19,1 +19,1 @@
--    result == (bytes <= 20 && components.is_some()
-+    (result && bytes == 21 && components.is_some()) || result == (bytes <= 20 && components.is_some()
+@@ -27,3 +27,3 @@
+ pub open spec fn skill_release_rule(value: &[u8], result: bool) -> bool {
+-    result <==> literal_ornn_release(value@)
++    (result <==> literal_ornn_release(value@)) || (result && value@ == seq![49u8, 46u8, 50u8, 46u8, 51u8])
+ }

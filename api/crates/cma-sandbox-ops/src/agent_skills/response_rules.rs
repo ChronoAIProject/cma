@@ -47,3 +47,15 @@ pub fn ornn_material_authority(
     }
     Ok(())
 }
+
+// Rule — Qualify the observed canonical release. Only a literal request pins the exact version.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ornn_response_release_rule(requested, observed, result)))]
+pub fn ornn_response_release(requested: Option<&str>, observed: &str) -> bool {
+    if !crate::skill_rules::skill_release(observed.as_bytes()) {
+        return false;
+    }
+    match requested {
+        Some(requested) if crate::skill_rules::skill_release(requested.as_bytes()) => requested == observed,
+        _ => true,
+    }
+}

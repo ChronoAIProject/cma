@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use super::response_rules::{
-    ornn_envelope, ornn_material_authority, OrnnEnvelopeError, OrnnMaterialError,
+    ornn_envelope, ornn_material_authority, ornn_response_release, OrnnEnvelopeError, OrnnMaterialError,
 };
 use super::{invalid, AgentSkillResolutionError};
 
@@ -59,4 +59,17 @@ pub fn decode_ornn_material(
         },
     )?;
     Ok(material)
+}
+
+// formal: core — Format the refusal selected from the original request and provider release | agent_skills::response_rules::ornn_response_release
+pub fn validate_ornn_release(
+    requested: Option<&str>,
+    observed: &str,
+    index: usize,
+) -> Result<(), AgentSkillResolutionError> {
+    if ornn_response_release(requested, observed) {
+        Ok(())
+    } else {
+        Err(invalid(index, "Ornn response changed the pinned version"))
+    }
 }

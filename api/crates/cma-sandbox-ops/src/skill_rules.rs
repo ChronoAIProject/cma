@@ -57,16 +57,53 @@ pub fn skill_decimal(value: &[u8]) -> bool {
     true
 }
 
-// Rule — A literal Ornn release occupies at most 20 bytes and has two canonical decimal components.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_release_rule(bytes, components, result)))]
-pub fn skill_release(bytes: usize, components: Option<(&[u8], &[u8])>) -> bool {
-    if bytes > 20 {
+// Rule — A literal response release is exactly two canonical decimal components in the original byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_release_rule(value, result)))]
+pub fn skill_release(value: &[u8]) -> bool {
+    if value.len() < 3 || value.len() > 20 {
         return false;
     }
-    match components {
-        Some((major, minor)) => skill_decimal(major) && skill_decimal(minor),
-        None => false,
+    let mut dot = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        3 <= value.len() <= 20,
+        index <= value.len(),
+        dot.is_some() ==> dot.unwrap() < index && value@[dot.unwrap() as int] == b'.',
+        forall|i: int| 0 <= i < index && #[trigger] value@[i] == b'.'
+            ==> dot.is_some() && dot.unwrap() as int == i,
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        if value[index] == b'.' {
+            if let Some(_previous) = dot {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    let observed = value@;
+                    assert(observed[_previous as int] == b'.');
+                    assert(observed[index as int] == b'.');
+                    assert(!literal_ornn_release(observed));
+                }
+                return false;
+            }
+            dot = Some(index);
+        }
+        index += 1;
     }
+    let Some(dot) = dot else {
+        return false;
+    };
+    let (major, dot_minor) = value.split_at(dot);
+    let (_, minor) = dot_minor.split_at(1);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let raw = value@;
+        let separator = dot as int;
+        assert(major@ == raw.subrange(0, separator));
+        assert(minor@ == raw.subrange(separator + 1, raw.len() as int));
+        assert(forall|j: int| 0 <= j < raw.len() && #[trigger] raw[j] == b'.' ==> j == separator);
+        assert(literal_ornn_release(raw) <==> (decimal_valid(major@) && decimal_valid(minor@)));
+    }
+    skill_decimal(major) && skill_decimal(minor)
 }
 
 // Rule — An Ornn distribution tag is @ followed by 1..=50 lowercase ASCII letters, digits or hyphens, starting with a letter.

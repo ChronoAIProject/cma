@@ -15,10 +15,19 @@ pub open spec fn decimal_valid(value: Seq<u8>) -> bool {
 pub open spec fn skill_decimal_rule(value: &[u8], result: bool) -> bool {
     result == decimal_valid(value@)
 }
-pub open spec fn skill_release_rule(bytes: usize, components: Option<(&[u8], &[u8])>, result: bool) -> bool {
-    result == (bytes <= 20 && components.is_some()
-        && decimal_valid(components.unwrap().0@) && decimal_valid(components.unwrap().1@))
+pub open spec fn literal_ornn_release(bytes: Seq<u8>) -> bool {
+    3 <= bytes.len() <= 20
+        && exists|dot: int| 0 < dot < bytes.len() - 1
+            && #[trigger] bytes[dot] == b'.'
+            && (forall|j: int| 0 <= j < bytes.len() && #[trigger] bytes[j] == b'.' ==> j == dot)
+            && decimal_valid(bytes.subrange(0, dot))
+            && decimal_valid(bytes.subrange(dot + 1, bytes.len() as int))
 }
+
+pub open spec fn skill_release_rule(value: &[u8], result: bool) -> bool {
+    result <==> literal_ornn_release(value@)
+}
+
 pub open spec fn tag_byte(value: u8) -> bool {
     b'a' <= value <= b'z' || b'0' <= value <= b'9' || value == b'-'
 }

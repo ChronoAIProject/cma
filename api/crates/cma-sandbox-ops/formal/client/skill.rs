@@ -21,15 +21,18 @@ pub fn check_skill_decimal_rule(digits: &[u8]) {
     let refused = skill_decimal(padded);
     assert(!refused);
 }
-pub fn check_skill_release_rule(bytes: usize, parts: Option<(&[u8], &[u8])>) {
-    let accepted = skill_release(bytes, parts);
-    assert(accepted ==> bytes <= 20 && parts.is_some());
-    let major = &[b'0'];
-    let minor = &[b'9'];
-    let accepted = skill_release(20, Some((major, minor)));
-    assert(accepted);
-    let refused = skill_release(21, Some((major, minor)));
-    assert(!refused); // checks skill_release_rule with check_skill_release_rule in skill::skill_release_rule
+pub fn check_skill_release_rule(bytes: &[u8]) {
+    let accepted = skill_release(bytes);
+    assert(accepted ==> 3 <= bytes@.len() <= 20);
+    let basic = &[b'0', b'.', b'9'];
+    let valid = skill_release(basic);
+    assert(valid);
+    let padded = &[b'0', b'0', b'.', b'9'];
+    let invalid = skill_release(padded);
+    assert(!invalid);
+    let second_dot = &[b'1', b'.', b'2', b'.', b'3'];
+    let invalid = skill_release(second_dot);
+    assert(!invalid); // checks skill_release_rule with check_skill_release_rule in skill::skill_release_rule
 }
 pub fn check_skill_tag_rule(version: &[u8]) {
     let accepted = skill_tag(version);

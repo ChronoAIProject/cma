@@ -11,11 +11,10 @@ use layer3_adapter::AgentSkill;
 use super::credential::SandboxCredentialController;
 use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead};
 use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
-use cma_sandbox_ops::agent_skills::response::decode_ornn_material;
+use cma_sandbox_ops::agent_skills::response::{decode_ornn_material, validate_ornn_release};
 use cma_sandbox_ops::agent_skills::{
-    canonical_ornn_version, canonical_sha256, invalid, parse_platform_origin, requested_version,
-    safe_skill_name, skill_detail_url, skill_download_url, unavailable, validate_material,
-    MAX_REFERENCES,
+    canonical_sha256, invalid, parse_platform_origin, requested_version, safe_skill_name,
+    skill_detail_url, skill_download_url, unavailable, validate_material, MAX_REFERENCES,
 };
 pub(crate) use cma_sandbox_ops::agent_skills::{
     validate_skill_selection, AgentSkillResolutionError, AgentSkillResolver,
@@ -99,13 +98,7 @@ impl OrnnAgentSkillResolver {
         classify_status(index, response.status())?;
         let body = bounded_body(response, index).await?;
         let material = decode_ornn_material(&body, public_only, reference.id.as_str(), index)?;
-        if !canonical_ornn_version(&material.version)
-            || version.is_some_and(|version| {
-                canonical_ornn_version(version) && material.version != version
-            })
-        {
-            return Err(invalid(index, "Ornn response changed the pinned version"));
-        }
+        validate_ornn_release(version, &material.version, index)?;
         if !safe_skill_name(&material.name) {
             return Err(invalid(index, "Ornn response has an invalid skill name"));
         }
