@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -34,4 +34,4 @@
+     match confirmation {
+-        Confirmed::Applied(claim) | Confirmed::Replayed(claim) => Some(claim),
+-        Confirmed::StaleFence | Confirmed::Superseded => None,
++        Confirmed::Applied(claim) => Some(claim),
++        Confirmed::Replayed(_) | Confirmed::StaleFence | Confirmed::Superseded => None,
+     }

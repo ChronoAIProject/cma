@@ -5,12 +5,13 @@ use cma_operation_runner::receiver::{
     provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
     worker_lease_acquisition, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
     ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition, WorkerReclaim,
+    WorkerLeaseAcquisition,
 };
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+use cma_sandbox_ops::worker::receiver_acquisition::reclaim_receiver;
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_candidate_parent, receiver_operation_admitted,
 };
@@ -139,37 +140,19 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 ));
             }
             WorkerLeaseAcquisition::Reclaim { epoch, source } => {
-                let claimed = match source {
-                    WorkerReclaim::Expired => {
-                        phases
-                            .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
-                            .await?
-                    }
-                    WorkerReclaim::Unclaimed => {
-                        phases
-                            .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
-                            .await?
-                    }
-                    WorkerReclaim::AfterTermination => {
-                        if !phases
-                            .is_member_terminated(&incumbent.lease.owner_member)
-                            .await?
-                        {
-                            return Ok(None);
-                        }
-                        phases
-                            .claim_terminated_owner_operation(
-                                &incumbent,
-                                scope.member_instance_id,
-                                epoch,
-                            )
-                            .await?
-                    }
+                let member = scope.member_instance_id;
+                let Some(claim) = reclaim_receiver(
+                    source,
+                    phases.claim_expired_operation(&incumbent, member, epoch),
+                    phases.claim_unclaimed_operation(&incumbent, member, epoch),
+                    phases.is_member_terminated(&incumbent.lease.owner_member),
+                    phases.claim_terminated_owner_operation(&incumbent, member, epoch),
+                )
+                .await?
+                else {
+                    return Ok(None);
                 };
-                match claimed {
-                    Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
-                    Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
-                }
+                (claim, None)
             }
             WorkerLeaseAcquisition::Renew => {
                 match phases.renew_owned_operation_lease(&incumbent).await? {

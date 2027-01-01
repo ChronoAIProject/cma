@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
+-    &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
++    &&& ((confirmation is Applied || confirmation is Replayed) ==> claim is Some)
+     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

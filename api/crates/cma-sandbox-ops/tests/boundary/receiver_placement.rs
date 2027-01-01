@@ -554,3 +554,87 @@ fn receiver_acquisition_checks_the_parent_and_durable_operation() {
         RetireSandbox
     ));
 }
+
+#[tokio::test]
+async fn receiver_reclaim_reads_and_writes_only_the_selected_route() {
+    use cma_operation_runner::{fenced_timeout::Confirmed, receiver::WorkerReclaim};
+    use cma_sandbox_ops::worker::receiver_acquisition::reclaim_receiver;
+    use std::cell::RefCell;
+
+    async fn record<T>(calls: &RefCell<Vec<&'static str>>, step: &'static str, result: T) -> T {
+        calls.borrow_mut().push(step);
+        result
+    }
+    let cases = [
+        (
+            WorkerReclaim::Expired,
+            Ok(true),
+            Ok(Confirmed::Applied(17)),
+            Ok(Some(17)),
+            &["expired"][..],
+        ),
+        (
+            WorkerReclaim::Unclaimed,
+            Ok(true),
+            Ok(Confirmed::Replayed(23)),
+            Ok(Some(23)),
+            &["unclaimed"][..],
+        ),
+        (
+            WorkerReclaim::AfterTermination,
+            Ok(true),
+            Ok(Confirmed::Replayed(31)),
+            Ok(Some(31)),
+            &["terminated", "takeover"][..],
+        ),
+        (
+            WorkerReclaim::AfterTermination,
+            Ok(false),
+            Ok(Confirmed::Applied(99)),
+            Ok(None),
+            &["terminated"][..],
+        ),
+        (
+            WorkerReclaim::AfterTermination,
+            Err("termination read"),
+            Ok(Confirmed::Applied(99)),
+            Err("termination read"),
+            &["terminated"][..],
+        ),
+        (
+            WorkerReclaim::AfterTermination,
+            Ok(true),
+            Ok(Confirmed::StaleFence),
+            Ok(None),
+            &["terminated", "takeover"][..],
+        ),
+        (
+            WorkerReclaim::Unclaimed,
+            Ok(true),
+            Ok(Confirmed::Superseded),
+            Ok(None),
+            &["unclaimed"][..],
+        ),
+        (
+            WorkerReclaim::Expired,
+            Ok(true),
+            Err("expired write"),
+            Err("expired write"),
+            &["expired"][..],
+        ),
+    ];
+    for (source, termination, result, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let probe = |name| record(&calls, name, result);
+        let actual = reclaim_receiver(
+            source,
+            probe("expired"),
+            probe("unclaimed"),
+            record(&calls, "terminated", termination),
+            probe("takeover"),
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
