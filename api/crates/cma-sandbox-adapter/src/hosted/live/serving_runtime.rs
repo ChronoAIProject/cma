@@ -1,4 +1,5 @@
 use crate::hosted_inventory::{self, invalid_handle};
+use crate::hosted_access::{cache_attachment, CacheAttachment};
 
 use super::runtime_identity::{exact_identity_predicate, identity_rejection};
 use super::{HostedAdapter, RuntimeState};
@@ -482,6 +483,7 @@ impl HostedAdapter {
         Ok(())
     }
 
+    // formal: blocked — Attach only an absent or fully identical original runtime. | Async state mutex and exact typed Home equality | Apply cache_attachment to the actual locked candidate comparison with successor replacement disabled. | hosted::live::adapter::runtime_lifecycle::tests::runtime_cache_keeps_exact_owner_and_admits_only_adopted_successor
     pub(super) async fn attach_state(
         &self,
         handle: RuntimeHandle,
@@ -495,22 +497,24 @@ impl HostedAdapter {
         }
         let candidate = RuntimeState::from_adoption(spec, provision);
         let mut states = self.states.lock().await;
-        if let Some(state) = states.get(&handle) {
-            if state == &candidate {
-                return Ok(handle);
+        let observed = states.get(&handle).map(|state| (state == &candidate, false));
+        match cache_attachment(observed, false) {
+            CacheAttachment::Insert => {
+                states.insert(handle.clone(), candidate);
+                Ok(handle)
             }
-            return Err(AdapterError::Rejected(format!(
+            CacheAttachment::Keep => Ok(handle),
+            CacheAttachment::Refuse => Err(AdapterError::Rejected(format!(
                 "provider reused live runtime handle {}",
                 handle.0
-            )));
+            ))),
         }
-        states.insert(handle.clone(), candidate);
-        Ok(handle)
     }
 
     /// Replace only an exact older generation after the provider has proved the
     /// newer identity and rebound its transport. A same-generation or foreign
     /// identity remains a hard conflict; the cache is never an authority source.
+    // formal: blocked — Replace an original entry only after the admitted newer retained identity. | Async state mutex and full typed Home equality | Apply cache_attachment to the actual locked state and checked retained_successor projection. | hosted::live::adapter::runtime_lifecycle::tests::runtime_cache_keeps_exact_owner_and_admits_only_adopted_successor
     pub(super) async fn attach_adopted_state(
         &self,
         handle: RuntimeHandle,
@@ -524,17 +528,16 @@ impl HostedAdapter {
         }
         let candidate = RuntimeState::from_adoption(spec, provision);
         let mut states = self.states.lock().await;
-        match states.get(&handle) {
-            None => {
+        let observed = states.get(&handle).map(|current| {
+            (current == &candidate, supersedes(current, &candidate))
+        });
+        match cache_attachment(observed, true) {
+            CacheAttachment::Insert => {
                 states.insert(handle.clone(), candidate);
                 Ok(handle)
             }
-            Some(current) if current == &candidate => Ok(handle),
-            Some(current) if supersedes(current, &candidate) => {
-                states.insert(handle.clone(), candidate);
-                Ok(handle)
-            }
-            Some(_) => Err(AdapterError::Rejected(format!(
+            CacheAttachment::Keep => Ok(handle),
+            CacheAttachment::Refuse => Err(AdapterError::Rejected(format!(
                 "provider reused live runtime handle {}",
                 handle.0
             ))),
@@ -575,6 +578,7 @@ impl HostedAdapter {
 }
 
 impl RuntimeState {
+    // formal: no decision — Copy the original retained fields and complete Home into the runtime state.
     pub(super) fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
         Self {
             own_credential: spec.own_credential,
@@ -595,6 +599,7 @@ fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
     }
 }
 
+// formal: blocked — Observe the full retained Home and local runtime fields. | RuntimeState and typed Home partial equality | Pass the original Sandbox, generations and all three equality observations to retained_successor. | hosted::live::adapter::runtime_lifecycle::tests::runtime_cache_keeps_exact_owner_and_admits_only_adopted_successor
 pub(super) fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
     crate::hosted_access::retained_successor(
         &current.provision.sandbox_id,

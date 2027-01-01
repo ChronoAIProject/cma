@@ -135,6 +135,25 @@ pub fn retained_successor(
     previous == next && old < new && credential && directory && volume
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheAttachment {
+    Insert,
+    Keep,
+    Refuse,
+}
+
+// Rule — Insert an absent runtime, retain an identical entry, and replace a different entry only for an admitted successor adoption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_attachment_rule(observed, adopting, result)))]
+pub fn cache_attachment(observed: Option<(bool, bool)>, adopting: bool) -> CacheAttachment {
+    match observed {
+        None => CacheAttachment::Insert,
+        Some((true, _)) => CacheAttachment::Keep,
+        Some((false, true)) if adopting => CacheAttachment::Insert,
+        Some(_) => CacheAttachment::Refuse,
+    }
+}
+
 // Rule — Fence the exact runtime, generation and requested action with both provider preconditions.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transition_identity_rule(runtime, admitted, generation, expected, action_matches, controller, version, result)))]
 pub fn transition_identity(

@@ -1,0 +1,11 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -66,7 +66,5 @@
+     let same = observed is Some && observed->Some_0.0;
+     let replace = observed is Some && !same && adopting && observed->Some_0.1;
+-    &&& (result is Insert) == (observed is None || replace)
+-    &&& (result is Keep) == same
+-    &&& (result is Refuse) == (observed is Some && !same && !replace)
++    true
+ }
+ 

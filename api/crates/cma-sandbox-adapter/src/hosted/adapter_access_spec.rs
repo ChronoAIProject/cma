@@ -62,6 +62,14 @@ pub open spec fn retained_successor_rule(previous: &str, next: &str, old: u64, n
     result == (old < new && previous@ == next@ && volume && credential && directory)
 }
 
+pub open spec fn cache_attachment_rule(observed: Option<(bool, bool)>, adopting: bool, result: CacheAttachment) -> bool {
+    let same = observed is Some && observed->Some_0.0;
+    let replace = observed is Some && !same && adopting && observed->Some_0.1;
+    &&& (result is Insert) == (observed is None || replace)
+    &&& (result is Keep) == same
+    &&& (result is Refuse) == (observed is Some && !same && !replace)
+}
+
 pub open spec fn transition_identity_rule(runtime: &str, admitted: &str, generation: u64, expected: u64, action_matches: bool, controller: &str, version: &str, result: bool) -> bool {
     result == (controller@.len() > 0 && version@.len() > 0 && action_matches && generation == expected && runtime@ == admitted@)
 }

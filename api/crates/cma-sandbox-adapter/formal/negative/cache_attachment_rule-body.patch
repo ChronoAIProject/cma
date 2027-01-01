@@ -1,0 +1,9 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -150,5 +150,5 @@
+         None => CacheAttachment::Insert,
+         Some((true, _)) => CacheAttachment::Keep,
+-        Some((false, true)) if adopting => CacheAttachment::Insert,
++        Some((false, true)) if !adopting => CacheAttachment::Insert,
+         Some(_) => CacheAttachment::Refuse,
+     }

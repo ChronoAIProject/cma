@@ -108,6 +108,17 @@ pub fn check_retained_successor() {
     assert(yes && !drift && !outside); // checks retained_successor_rule with hosted_access::check_retained_successor in hosted_access_tests::retained_successor_boundaries
 }
 
+pub fn check_cache_attachment() {
+    let absent = cache_attachment(None, false);
+    let absent_adopted = cache_attachment(None, true);
+    let retained = cache_attachment(Some((true, false)), false);
+    let retained_adopted = cache_attachment(Some((true, true)), true);
+    let allowed = cache_attachment(Some((false, true)), true);
+    let ordinary = cache_attachment(Some((false, true)), false);
+    let refused = cache_attachment(Some((false, false)), true);
+    assert(absent is Insert && absent_adopted is Insert && retained is Keep && retained_adopted is Keep && allowed is Insert && ordinary is Refuse && refused is Refuse); // checks cache_attachment_rule with hosted_access::check_cache_attachment in hosted_access_tests::cache_attachment_boundaries
+}
+
 pub fn check_transition_identity() {
     proof { reveal_strlit(""); reveal_strlit("c"); reveal_strlit("h"); reveal_strlit("v"); }
     let yes = transition_identity("h","h",2,2,true,"c","v");

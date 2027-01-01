@@ -119,6 +119,18 @@ fn retained_successor_boundaries() {
 }
 
 #[test]
+fn cache_attachment_boundaries() {
+    use CacheAttachment::*;
+    for (adopting, new_owner) in [(false, Refuse), (true, Insert)] {
+        assert_eq!(cache_attachment(None, adopting), Insert);
+        assert_eq!(cache_attachment(Some((true, false)), adopting), Keep);
+        assert_eq!(cache_attachment(Some((true, true)), adopting), Keep);
+        assert_eq!(cache_attachment(Some((false, false)), adopting), Refuse);
+        assert_eq!(cache_attachment(Some((false, true)), adopting), new_owner);
+    }
+}
+
+#[test]
 fn transition_identity_boundaries() {
     let yes = transition_identity("h", "h", 2, 2, true, "c", "v");
     let drift = transition_identity("h", "h", 2, 2, false, "c", "v");
