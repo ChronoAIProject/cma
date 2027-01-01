@@ -65,7 +65,7 @@ pub enum Replacement<L> {
 }
 
 // Rule — Two optional names agree when both are absent or both are the same text.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adoption_name_rule(stored, given, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_adoption_name_rule(stored, given, result)))]
 pub fn same_name(stored: Option<&str>, given: Option<&str>) -> bool {
     match (stored, given) {
         (Some(stored), Some(given)) => stored == given,

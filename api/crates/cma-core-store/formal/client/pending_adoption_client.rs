@@ -44,7 +44,7 @@ fn a_missing_name_agrees_only_with_a_missing_name(name: &str, other: &str)
     let differs = same_name(Some(name), Some(other));
     let lost = same_name(Some(name), None);
     let new = same_name(None, Some(name));
-    assert(same && none && !differs && !lost && !new); // checks adoption_name_rule with pending_adoption_client::a_missing_name_agrees_only_with_a_missing_name in pending_adoption::a_missing_name_agrees_only_with_a_missing_name
+    assert(same && none && !differs && !lost && !new); // checks pending_adoption_name_rule with pending_adoption_client::a_missing_name_agrees_only_with_a_missing_name in pending_adoption::a_missing_name_agrees_only_with_a_missing_name
 }
 
 fn a_lease_ends_at_its_first_millisecond(name: &str, other: &str)

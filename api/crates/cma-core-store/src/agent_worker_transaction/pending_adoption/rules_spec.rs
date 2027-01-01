@@ -2,7 +2,7 @@ use crate::agent_worker_transaction::adoption_witness::rules::{pending_step_rule
 
 verus! {
 
-pub open spec fn adoption_name_rule(stored: Option<&str>, given: Option<&str>, result: bool) -> bool {
+pub open spec fn pending_adoption_name_rule(stored: Option<&str>, given: Option<&str>, result: bool) -> bool {
     result <==> match (stored, given) {
         (Some(stored), Some(given)) => stored@ == given@,
         (None, None) => true,
@@ -33,7 +33,7 @@ pub open spec fn adoption_connection_rule(
         &&& held.fence == publisher.fence && held.owner@ == publisher.holder@
         &&& !change.next_leased
         &&& change.conversation.0 is Some
-        &&& adoption_name_rule(change.conversation.0, change.conversation.1, true)
+        &&& pending_adoption_name_rule(change.conversation.0, change.conversation.1, true)
         &&& change.events is Nothing
         &&& change.last_seq.0 == change.last_seq.1
         &&& !change.worktree_changed
@@ -58,7 +58,7 @@ pub open spec fn adoption_source_rule(
         &&& pending_step_rule(step, true)
         &&& revision.0 == revision.1
         &&& adoption_lease_rule(lease, publisher, now, true)
-        &&& adoption_name_rule(change.conversation.0, change.conversation.1, true)
+        &&& pending_adoption_name_rule(change.conversation.0, change.conversation.1, true)
         &&& change.generation.0 == change.generation.1
         &&& change.same_receipts
         &&& {

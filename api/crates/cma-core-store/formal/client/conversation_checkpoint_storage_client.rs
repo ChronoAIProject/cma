@@ -4,7 +4,7 @@ use vstd::prelude::*;
 verus! {
     fn write_fields(kind: PublicationKind) {
         let live = fields(PublicationKind::Live);
-        assert(live == (Some(FieldWrite::Lease), FieldWrite::Checkpoint)); // checks checkpoint_fields_rule with conversation_checkpoint_storage_client::write_fields in conversation_checkpoint_storage::live_publication_installs_the_lease_before_the_checkpoint
+        assert(live == (Some(FieldWrite::Lease), FieldWrite::Checkpoint)); // checks live_checkpoint_fields_rule with conversation_checkpoint_storage_client::write_fields in conversation_checkpoint_storage::live_publication_installs_the_lease_before_the_checkpoint
         let settlement = fields(PublicationKind::Settlement);
         assert(settlement.0.is_none() && settlement.1 == FieldWrite::Checkpoint);
         let result = fields(kind);

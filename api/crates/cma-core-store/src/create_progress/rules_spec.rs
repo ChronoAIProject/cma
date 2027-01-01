@@ -83,7 +83,7 @@ pub open spec fn unpublished_agent_rule<F: FnOnce() -> bool>(
 }
 
 #[verifier::prophetic]
-pub open spec fn published_profile_rule<T, E, S: FnOnce(T, T) -> bool, F: FnOnce() -> Result<String, E>>(
+pub open spec fn stored_profile_rule<T, E, S: FnOnce(T, T) -> bool, F: FnOnce() -> Result<String, E>>(
     stored: T, expected: T, same: S, recorded_digest: &str, content_digest: F, profile: Result<PublishedProfile, E>,
 ) -> bool {
     match profile {

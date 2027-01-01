@@ -169,7 +169,7 @@ pub enum PublishedProfile {
 #[cfg_attr(verus_keep_ghost, verus_spec(profile =>
     requires crate::rules::answers_one_result_for(same, stored, expected),
         answers_no(same, stored, expected) ==> crate::rules::answers_one_result_text(content_digest),
-    ensures published_profile_rule(stored, expected, same, recorded_digest, content_digest, profile)
+    ensures stored_profile_rule(stored, expected, same, recorded_digest, content_digest, profile)
 ))]
 pub fn published_profile<T, E>(
     stored: T,

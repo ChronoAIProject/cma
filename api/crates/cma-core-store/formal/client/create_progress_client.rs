@@ -9,7 +9,7 @@ use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 use cma_sandbox_domain::OpExecPhase;
-use cma_core_store::create_progress::rules::{answered_home_rule, answers_no, marker_present, published_profile_rule, undispatched_step_rule, unpublished_agent_rule};
+use cma_core_store::create_progress::rules::{answered_home_rule, answers_no, marker_present, stored_profile_rule, undispatched_step_rule, unpublished_agent_rule};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -83,7 +83,7 @@ verus! {
         let failed = published_profile(7u64, 8u64, equal, recorded, || -> (digest: Result<String, u8>) ensures digest == Err::<String, u8>(fault), { Err(fault) });
         let ghost text = content@;
         let other = published_profile(7u64, 8u64, equal, recorded, move || -> (digest: Result<String, u8>) ensures digest matches Ok(value) && value@ == text, { Ok(content) });
-        assert(same == Ok::<_, u8>(PublishedProfile::Same) && failed == Err::<PublishedProfile, u8>(fault) && other == Ok::<_, u8>(if matches_content { PublishedProfile::Changed } else { PublishedProfile::Corrupt })); // checks published_profile_rule with create_progress_client::only_the_same_profile_is_read in create_progress::only_the_same_profile_is_read
+        assert(same == Ok::<_, u8>(PublishedProfile::Same) && failed == Err::<PublishedProfile, u8>(fault) && other == Ok::<_, u8>(if matches_content { PublishedProfile::Changed } else { PublishedProfile::Corrupt })); // checks stored_profile_rule with create_progress_client::only_the_same_profile_is_read in create_progress::only_the_same_profile_is_read
     }
 
     pub fn an_answer_names_the_stored_home(accepted: bool, answered: u64, home: u64) {
@@ -178,8 +178,8 @@ verus! {
         requires
             cma_core_store::rules::answers_one_result_for(same, stored, expected),
             answers_no(same, stored, expected) ==> cma_core_store::rules::answers_one_result_text(content_digest),
-            published_profile_rule(stored, expected, same, recorded_digest, content_digest, one),
-            published_profile_rule(stored, expected, same, recorded_digest, content_digest, other),
+            stored_profile_rule(stored, expected, same, recorded_digest, content_digest, one),
+            stored_profile_rule(stored, expected, same, recorded_digest, content_digest, other),
         ensures
             one == other,
     {

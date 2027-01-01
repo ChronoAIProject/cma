@@ -19,7 +19,7 @@ pub enum FieldWrite {
 }
 
 // Rule — Live publication records the lease before the checkpoint. Settlement writes only the checkpoint.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_fields_rule(kind, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_checkpoint_fields_rule(kind, result)))]
 pub fn fields(kind: PublicationKind) -> (Option<FieldWrite>, FieldWrite) {
     let lease = match kind {
         PublicationKind::Live => Some(FieldWrite::Lease),

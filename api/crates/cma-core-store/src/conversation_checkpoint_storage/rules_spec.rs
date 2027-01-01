@@ -1,5 +1,5 @@
 verus! {
-    pub open spec fn checkpoint_fields_rule(kind: PublicationKind, result: (Option<FieldWrite>, FieldWrite)) -> bool {
+    pub open spec fn live_checkpoint_fields_rule(kind: PublicationKind, result: (Option<FieldWrite>, FieldWrite)) -> bool {
         result.1 == FieldWrite::Checkpoint
             && (result.0 == Some(FieldWrite::Lease) <==> kind == PublicationKind::Live)
             && (result.0.is_none() <==> kind == PublicationKind::Settlement)
