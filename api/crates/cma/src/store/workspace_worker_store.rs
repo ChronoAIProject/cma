@@ -82,7 +82,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         workspace_operation_custody::workspace_operation(self.core(), workspace).await
     }
 
-    // formal: no decision — Forward the claimed initialization to the MongoDB settlement path.
+    // formal: blocked — Forward the claimed initialization to the MongoDB settlement path. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     async fn reconcile_workspace_initialization(
         &self,
         claimed: &Workspace,

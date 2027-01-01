@@ -182,6 +182,7 @@ impl MongoSandboxStore {
     /// Finish a suspended Op 6 after the provider has conclusively observed
     /// compute absence. Keep the receipt and retained-home state on the same
     /// parent write as the lifecycle event and metering.
+    // formal: blocked — Retain the committed Pause evidence with its pinned Workspace attempts in the terminal transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     pub(crate) async fn publish_retained_pause(
         &self,
         ctx: &OperationContext,

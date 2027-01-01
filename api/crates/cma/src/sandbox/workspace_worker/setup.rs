@@ -119,7 +119,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Load the stored lease and supply the async store and runtime ports to run_initialization. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — Check the stored initialization disposition before supplying the ordinary Runtime ports. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,

@@ -7,7 +7,7 @@ use super::super::{
 use crate::{Result, RuntimeHandle};
 
 impl AgentSandboxClient {
-    // formal: no decision — Forward the member and captured Pod UID to the inventory reader.
+    // formal: blocked — Forward the member and captured Pod UID to the inventory reader. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
     pub(crate) async fn member_pod_uids(
         &self,
         member_uid: &str,

@@ -238,6 +238,7 @@ impl SandboxWorker {
         Ok((handle, status))
     }
 
+    // formal: blocked — Match the suspended provider version and store the complete evidence when available before the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
     pub(super) async fn retained_transition_permit(
         &self,
         store: &crate::store::MongoSandboxStore,

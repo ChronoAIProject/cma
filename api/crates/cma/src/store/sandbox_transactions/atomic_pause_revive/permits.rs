@@ -100,7 +100,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: no decision — Carry the qualified predecessor into the existing forward permit transaction.
+    // formal: blocked — Carry the qualified predecessor into the existing forward permit transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
     pub(crate) async fn retained_runtime_loss_resume_permit(
         &self,
         ctx: &OperationContext,
