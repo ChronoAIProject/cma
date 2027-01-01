@@ -10,6 +10,16 @@ use std::time::SystemTime;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn replaced_runtime_settles_its_pinned_workspace_once() {
+    exercise_replacement(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn runtime_loss_resume_retains_the_original_workspace_stop() {
+    exercise_replacement(true).await;
+}
+
+async fn exercise_replacement(runtime_loss: bool) {
     let (client, name) = database("workspace_stopped_initialization").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let parent = retained_sandbox("sbx_pinned_workspace_runtime");
@@ -44,50 +54,12 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
     let pinned = store.get_workspace(&candidate.id).await.unwrap().unwrap();
     assert_eq!(pinned.status, WorkspaceStatus::Preparing);
 
-    let mut session = client.start_session().await.unwrap();
-    let at = layer2_core::now_rfc3339();
-    let (session, pausing, _) = stage_pause(
-        &store,
-        &mut session,
-        &parent,
-        "fixture-workspace-pause",
-        &at,
-    )
-    .await
-    .unwrap_or_else(|_| panic!("admit fixture Pause"));
-    assert!(matches!(
-        commit_transaction(session).await,
-        CommitOutcome::Committed
-    ));
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let pause = store
-        .read_admitted_sandbox_operation(&parent.id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let receipt = pause_receipt_sha256(
-        pausing.runtime.as_ref().unwrap(),
-        &pausing.retained_home_recovery().unwrap().home_identity,
-    )
-    .unwrap();
-    assert_eq!(
-        store
-            .publish_retained_pause(&pause, &receipt, |current| {
-                let mut paused = current.clone();
-                paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
-                paused
-                    .transition(SandboxStatus::Paused, at.clone(), None)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                Ok(paused)
-            })
-            .await
-            .unwrap(),
-        Confirmed::Applied(())
-    );
-    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let reviving = store
-        .admit_provided_credential_revive_fixture(&paused, &layer2_core::now_rfc3339())
-        .await;
+    let reviving = if runtime_loss {
+        runtime_loss_fixture(&store, &parent, &candidate.id).await
+    } else {
+        pause_and_admit_revive(&store, &parent).await
+    };
     let revive = store
         .read_admitted_sandbox_operation(&parent.id, shard)
         .await
@@ -204,4 +176,140 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
         SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &candidate.id
     )));
     client.database(&name).drop().await.unwrap();
+}
+
+async fn pause_and_admit_revive(store: &MongoSandboxStore, parent: &Sandbox) -> Sandbox {
+    let mut session = store.client.start_session().await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let (session, pausing, _) =
+        stage_pause(store, &mut session, parent, "fixture-workspace-pause", &at)
+            .await
+            .unwrap_or_else(|_| panic!("admit fixture Pause"));
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let pause = store
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = pause_receipt_sha256(
+        pausing.runtime.as_ref().unwrap(),
+        &pausing.retained_home_recovery().unwrap().home_identity,
+    )
+    .unwrap();
+    assert_eq!(
+        store
+            .publish_retained_pause(&pause, &receipt, |current| {
+                let mut paused = current.clone();
+                paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
+                paused
+                    .transition(SandboxStatus::Paused, at.clone(), None)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                Ok(paused)
+            })
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    store
+        .admit_provided_credential_revive_fixture(&paused, &layer2_core::now_rfc3339())
+        .await
+}
+
+async fn runtime_loss_fixture(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    workspace: &WorkspaceId,
+) -> Sandbox {
+    use layer2_core::sandbox::store::{
+        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+    };
+    use layer3_adapter::{
+        RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionAction,
+        RuntimeTransitionPermit,
+    };
+
+    assert_eq!(
+        store
+            .recover_runtime_loss(SandboxRuntimeLossRequest {
+                sandbox_id: parent.id.clone(),
+                expected_revision: parent.revision,
+                expected_lease: parent.operation_lease().cloned(),
+                expected_runtime: parent.runtime.clone(),
+                native_retirement_finality: false,
+                retain_runtime: true,
+                interruption_cause: Default::default(),
+                observed_at: layer2_core::now_rfc3339(),
+            })
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let ctx = store
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let source = parent.runtime.as_ref().unwrap();
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let authority = home.receipt.native_authority.as_ref().unwrap();
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle::new(&source.runtime_id),
+        generation: ctx.runtime_generation,
+        controller_uid: authority.sandbox_uid.clone(),
+        resource_version: "fixture-provider-version".into(),
+        operation_id: ctx
+            .keys()
+            .supervisor_operation_key("revive.resume")
+            .to_string(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    assert!(matches!(
+        store
+            .retained_transition_permit(&ctx, &reviving, Some(&permit))
+            .await,
+        Err(SandboxStoreError::Unavailable(_)),
+    ));
+    let stopped = RetainedStartupPolicyPredecessor {
+        uid: authority.sandbox_uid.clone(),
+        resource_version: permit.resource_version.clone(),
+        request_sha256: "a".repeat(64),
+        home_identity: home.identity().unwrap(),
+        image: source.runtime_version.clone(),
+        generation: source.provision_generation.unwrap(),
+        journal_recovery: false,
+    };
+    assert_eq!(
+        store
+            .retained_runtime_loss_resume_permit(&ctx, &reviving, &permit, &stopped)
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(permit))
+    );
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": workspace.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let evidence = row
+        .get_document("workspace_initialization_stop_v1")
+        .unwrap();
+    assert_eq!(
+        evidence.get_document("target").unwrap(),
+        row.get_document("workspace_effect_target").unwrap()
+    );
+    reviving
 }
