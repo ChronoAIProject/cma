@@ -797,8 +797,9 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
 
     use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
     use cma_operation_runner::fenced_timeout::{
-        OperationContext,
-        PhaseBError::{CustodyLost, Fatal, RetryAfter},
+        OperationContext, OperationResource,
+        PhaseBError::{CreateCredentialExpiry, CustodyLost, Fatal, RetryAfter},
+        QuiescenceTarget,
     };
     use cma_sandbox_ops::worker::{
         cold_home_worker::{
@@ -807,7 +808,10 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         },
         home::ColdHomeWrite,
     };
-    use layer2_core::sandbox::{ProvisioningExecution, Sandbox, SandboxHome, SandboxStoreError};
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        ProvisioningExecution, Sandbox, SandboxHome, SandboxStoreError,
+    };
     use layer3_adapter::{
         create_allocation::{AllocationDispatchJournal, CreateAllocation},
         AdapterError, HomeVolumePolicy, ReleasedRuntime, ReleasedRuntimeSource, RuntimeImage,
@@ -815,8 +819,49 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
     };
     use tokio::time::Instant;
 
+    struct ColdHomeEntryAdapter;
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for ColdHomeEntryAdapter {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            panic!("fixture stops before provider capability discovery");
+        }
+
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+            panic!("fixture stops before runtime provisioning");
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: layer3_adapter::RetainedAgentSettings,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("fixture stops before reconnecting an Agent");
+        }
+
+        async fn resources(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("fixture stops before reading runtime resource usage");
+        }
+
+        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("fixture stops before teardown");
+        }
+    }
+
     struct Port {
         trace: Mutex<Vec<&'static str>>,
+        context: OperationContext,
+        adapter: ColdHomeEntryAdapter,
         placed: bool,
         marker: Result<bool, ColdHomePhaseError>,
         journaled: ColdHomeWrite,
@@ -827,15 +872,17 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         type Pool = ();
 
         fn context(&self) -> &OperationContext {
-            panic!("refused admission cannot enter the worker");
+            self.trace.lock().unwrap().push("context");
+            &self.context
         }
 
         fn adapter(&self) -> &dyn SandboxAdapter {
-            panic!("provider capability cannot replace the durable admission");
+            &self.adapter
         }
 
         fn execution(&self) -> ProvisioningExecution {
-            panic!("refused admission cannot read execution policy");
+            self.trace.lock().unwrap().push("execution");
+            ProvisioningExecution::default()
         }
 
         fn home_policy(&self) -> Option<&HomeVolumePolicy> {
@@ -851,11 +898,11 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         }
 
         fn readiness_recheck_enabled(&self) -> bool {
-            panic!("refused admission cannot recheck readiness");
+            false
         }
 
         fn native_retry_enabled(&self) -> bool {
-            panic!("refused admission cannot inspect the native retry policy");
+            false
         }
 
         fn retry_delay(&self) -> Duration {
@@ -907,7 +954,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             &self,
             _: &Sandbox,
         ) -> Result<RuntimeProvisionRequest, ColdHomePhaseError> {
-            panic!("refused admission cannot provision a runtime");
+            self.trace.lock().unwrap().push("request");
+            Err(CreateCredentialExpiry)
         }
 
         async fn begin_journaled(&self) -> ColdHomeWrite {
@@ -967,7 +1015,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             _: Option<Instant>,
             _: bool,
         ) -> Result<Option<SandboxHome>, AdapterError> {
-            panic!("refused admission cannot advance Home");
+            self.trace.lock().unwrap().push("advance");
+            Ok(None)
         }
 
         async fn store_clock(&self) -> Result<i64, SandboxStoreError> {
@@ -983,7 +1032,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         }
 
         async fn save_plain(&self, _: u64, _: &Sandbox) -> ColdHomeWrite {
-            panic!("refused admission cannot publish progress");
+            self.trace.lock().unwrap().push("save");
+            ColdHomeWrite::Applied
         }
 
         async fn save_release(&self, _: u64, _: &Sandbox, _: &ReleasedRuntime) -> ColdHomeWrite {
@@ -995,8 +1045,29 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
     let (bound, _) = super::runtime_authority_fixture();
     let mut unbound = bound.clone();
     unbound.runtime = None;
+    unbound.work.execution = None;
     let mut no_home = unbound.clone();
     no_home.lifecycle.home = None;
+    let context = OperationContext {
+        sandbox_id: unbound.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "create:fixture".into(),
+            MajorOpKind::ProvisionSandbox,
+            "worker".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: None,
+            controller: None,
+        },
+    };
     let retry = || RetryAfter(Duration::from_secs(7));
     for (parent, placed, marker, journaled, plain, outcome, trace) in [
         (
@@ -1054,6 +1125,25 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             &["placement", "marker", "plain"][..],
         ),
         (
+            unbound,
+            true,
+            Ok(false),
+            StoreError,
+            Applied,
+            Err(CreateCredentialExpiry),
+            &[
+                "placement",
+                "marker",
+                "plain",
+                "context",
+                "execution",
+                "save",
+                "placement",
+                "advance",
+                "request",
+            ][..],
+        ),
+        (
             no_home,
             true,
             Ok(false),
@@ -1065,6 +1155,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
     ] {
         let port = Port {
             trace: Mutex::default(),
+            context: context.clone(),
+            adapter: ColdHomeEntryAdapter,
             placed,
             marker,
             journaled,
