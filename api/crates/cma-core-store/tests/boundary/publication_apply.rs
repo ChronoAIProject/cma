@@ -15,10 +15,7 @@ use super::{
 use cma_core_store::{
     agent_admission_errors::ApplyError,
     agent_commands::ApplyError as CommandError,
-    agent_log_segments::{
-        log_store::SegmentLogStore, transaction_scope::TransactionScope, TransactionLogError,
-    },
-    agent_log_storage::summary::LogSummary,
+    agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
     agent_worker_transaction::{
         pending_adoption::selection::{AdoptionStore, Selection},
         publication_apply::{error::first_message_failure, rules::*, *},
@@ -63,7 +60,7 @@ const STEPS: PublicationSteps<HistoryLog, ()> = PublicationSteps {
     prepared_rows: "prepared",
     hold_obligation: |log, sandbox, session| {
         Box::pin(async move {
-            let rows = log.client().database("peer_fixture");
+            let rows = log.logs().client.database("peer_fixture");
             let rows = rows.collection::<Document>("holds");
             let held = rows.update_one(doc! {"_id": sandbox.as_str()}, doc! {"$inc": {"n": 1}});
             Ok(held.session(session).await?.matched_count == 1)
@@ -71,7 +68,7 @@ const STEPS: PublicationSteps<HistoryLog, ()> = PublicationSteps {
     },
     fence_authority: |log, source, session| {
         Box::pin(async move {
-            let rows = log.client().database("peer_fixture");
+            let rows = log.logs().client.database("peer_fixture");
             let rows = rows.collection::<Document>("owners");
             let id = source.mutation.agent.id.as_str();
             let fenced = rows.update_one(doc! {"_id": id}, doc! {"$inc": {"n": 1}});
@@ -85,7 +82,7 @@ const STEPS: PublicationSteps<HistoryLog, ()> = PublicationSteps {
     },
     prepared_revision: |log, agent, _, session| {
         Box::pin(async move {
-            let rows = log.client().database("peer_fixture");
+            let rows = log.logs().client.database("peer_fixture");
             let rows = rows.collection::<Document>("prepared");
             let row = rows.find_one(doc! {"_id": agent.id.as_str()});
             let row = row.session(session).await;
@@ -234,16 +231,11 @@ async fn attempt_on(
         found(command, vec![row.clone()])
     })
     .await;
-    let log = HistoryLog::new(&peer, Ok(entries)).summarized(LogSummary {
-        entry_count: 2,
-        encoded_bytes: 100,
-        head_hash: [7; 32],
-        semantic: Some(checkpoint),
-    });
+    let log = HistoryLog::new(&peer, Ok(entries));
     let core = peer.store();
     let store = PublishingStore {
         adoption: AdoptionStore {
-            log: &log,
+            log: log.logs(),
             core: &core,
             enabled: false,
             read_agent: stored.read,

@@ -119,8 +119,7 @@ fn open<'a>(
 ) -> BoxFuture<'a, Result<AdmittedSession, SandboxStoreError>> {
     Box::pin(async move {
         assert_eq!(member, None, "no owner holds an unowned Agent");
-        let client = cma_core_store::agent_log_segments::log_store::SegmentLogStore::client(store);
-        let session = client.start_session().await.unwrap();
+        let session = store.logs().client.start_session().await.unwrap();
         Ok((GuardedSession::new(session, false), None))
     })
 }
@@ -183,7 +182,7 @@ async fn claim(script: Script) -> Ended {
         now: now(),
         lease_duration: Duration::from_secs(60),
     };
-    let answer = claim_skill(&peer.store(), (&store, &STEPS), &asked).await;
+    let answer = claim_skill(&peer.store(), (store.logs(), &STEPS), &asked).await;
     Ended {
         answer,
         sent: peer.sent(),

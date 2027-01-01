@@ -761,8 +761,10 @@ async fn the_operation_is_asked_only_where_an_answer_depends_on_it() {
         scope_is_current: &scope_is_current,
         ..custody(&start.claim, &start.context)
     };
-    let held = other.schedule_hold(&store, &write_sessions(), &hold_steps(), 1, soon());
-    assert_eq!(held.await.unwrap(), Confirmed::Superseded);
+    let held = other
+        .schedule_hold(&store, &write_sessions(), &hold_steps(), 1, soon())
+        .await;
+    assert_eq!(held.unwrap(), Confirmed::Superseded);
     assert_eq!(looks.count(), 0);
 
     let start = reserved();

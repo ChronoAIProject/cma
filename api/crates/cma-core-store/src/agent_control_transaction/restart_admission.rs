@@ -25,8 +25,9 @@ use crate::{
     agent_control_lineage::snapshot::{load_control_snapshot, ControlSnapshot, LineageReaders},
     agent_control_receipt::STOP_RECEIPT_FIELD,
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         publication::PublicationIdentity,
+        read_observation::ReadPort,
         writer_commit::{rules::stored_exactly, AggregateUpdate},
         writer_plan::capacity::AppendCapacity,
     },
@@ -366,8 +367,8 @@ pub fn admission_capacity(logs: &[AgentLogEntry]) -> AppendCapacity {
 
 /// Take the consumed proofs from the Agent and store the acceptance, after all its parents are fenced.
 // formal: core — Refuse a Restart whose own write was replaced. | MongoDB driver and BSON encoder | The update names the revision, the operation and the proof of this admission. The acceptance is inserted last. | agent_worker_transaction::publication_parents::rules::lease_settled
-pub async fn settle_admission<S: SegmentLogStore>(
-    (store, core): (&S, &CoreStore),
+pub async fn settle_admission<S: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, S, P>, &CoreStore),
     request: &AgentRestartRequest,
     (custody, proof): (&RestartCustody, Document),
     (next, acceptance): (&Agent, &AgentRestartAcceptance),
@@ -407,8 +408,8 @@ pub async fn settle_admission<S: SegmentLogStore>(
 
 /// Look for an admission without an answer in one snapshot at its own time.
 // formal: core — Confirm only the proposed acceptance with its publication, and wake only for an Agent that still restarts. | MongoDB driver | The Agent and its parents are read first, then the acceptance, then the publication. Another acceptance keeps the commit unknown. Also decided by agent_stop_evidence::rules::required_value and agent_control_transaction::restart_admission::rules::woken_sandbox. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn read_back<S: SegmentLogStore>(
-    (store, core): (&S, &CoreStore),
+pub async fn read_back<S: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, S, P>, &CoreStore),
     readers: LineageReaders,
     request: &AgentRestartRequest,
     proposed: &AgentRestartAcceptance,
@@ -416,7 +417,7 @@ pub async fn read_back<S: SegmentLogStore>(
     at: Timestamp,
 ) -> Result<(AgentRestartAcceptance, Option<SandboxId>), AgentControlStoreError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)

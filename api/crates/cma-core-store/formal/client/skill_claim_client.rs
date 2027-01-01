@@ -216,4 +216,33 @@ proof fn an_attempt_ended_has_one_answer<A, D, E, F: FnOnce(E) -> D>(
 {
 }
 
+/// The same inputs have one answer.
+proof fn driver_leave_has_one_answer<D, E, F: Fn(&E) -> bool>(
+    error: E, transient: F, one: ClaimLeave<D, E>, other: ClaimLeave<D, E>,
+)
+    requires
+        transient.requires((&error,)),
+        forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes)),
+        skill_driver_error_rule(error, transient, one),
+        skill_driver_error_rule(error, transient, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn claim_step_has_one_answer<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
+    outcome: Result<Option<A>, FenceFailure<D, E>>, conflict: G, transient: F, one: Result<A, ClaimLeave<D, E>>, other: Result<A, ClaimLeave<D, E>>,
+)
+    requires
+        skill_step_known(outcome, conflict, transient),
+        outcome matches Err(FenceFailure::Domain(refusal)) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&refusal,), yes) && conflict.ensures((&refusal,), !yes))),
+        outcome matches Err(FenceFailure::Driver(error)) ==> (forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes))),
+        skill_claim_step_rule(outcome, conflict, transient, one),
+        skill_claim_step_rule(outcome, conflict, transient, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

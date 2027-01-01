@@ -97,7 +97,7 @@ pub(in crate::store) async fn schedule_restart(
                 let reader = store.clone();
                 let (reconciled, reconciled_wake) =
                     wait_for_reconciliation("agent restart admission", async move {
-                        let stores = (&reader, reader.core());
+                        let stores = (reader.logs(), reader.core());
                         read_back(stores, READERS, &request, &acceptance, publication, at).await
                     })
                     .await
@@ -207,7 +207,7 @@ async fn apply(
     plan::settle_historical_first_message(store, &current.agent, &logs, session).await?;
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
-    let (stores, lease) = ((store, store.core()), (&custody, proof));
+    let (stores, lease) = ((store.logs(), store.core()), (&custody, proof));
     settle_admission(stores, request, lease, (&next, &acceptance), session).await?;
     let wake = Some(current.agent.sandbox_id);
     Ok((acceptance, publication, true, wake))

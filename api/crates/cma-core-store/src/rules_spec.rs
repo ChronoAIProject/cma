@@ -569,32 +569,6 @@ verus! {
 }
 
 verus! {
-    /// A call may be made and has one complete result, an error included.
-    #[verifier::prophetic]
-    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
-        &&& call.requires(())
-        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
-            ==> one == other
-    }
-
-    /// A call with this value may be made and has one complete result.
-    #[verifier::prophetic]
-    pub open spec fn answers_one_result_to<A, T, F: FnOnce(A) -> T>(call: F, value: A) -> bool {
-        &&& call.requires((value,))
-        &&& forall |one: T, other: T| #[trigger] call.ensures((value,), one) && #[trigger] call.ensures((value,), other)
-            ==> one == other
-    }
-
-    /// A call with these two values may be made and has one complete result.
-    #[verifier::prophetic]
-    pub open spec fn answers_one_result_for<A, B, T, F: FnOnce(A, B) -> T>(call: F, left: A, right: B) -> bool {
-        &&& call.requires((left, right))
-        &&& forall |one: T, other: T| #[trigger] call.ensures((left, right), one) && #[trigger] call.ensures((left, right), other)
-            ==> one == other
-    }
-}
-
-verus! {
     /// A call may be made, and its text is the same one in every answer. An error is the same as well.
     #[verifier::prophetic]
     pub open spec fn answers_one_result_text<T: View<V = Seq<char>>, E, F: FnOnce() -> Result<T, E>>(call: F) -> bool {
@@ -617,11 +591,5 @@ verus! {
                 (None, None) => true,
                 _ => false,
             }
-    }
-
-    /// A comparison may find these two values equal.
-    #[verifier::prophetic]
-    pub open spec fn answers_yes<A, B, F: FnOnce(A, B) -> bool>(answer: F, left: A, right: B) -> bool {
-        answer.ensures((left, right), true)
     }
 }

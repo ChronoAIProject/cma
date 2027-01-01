@@ -26,7 +26,7 @@ use crate::{
     agent_capacity_recovery::source::envelope_filter,
     agent_inspection_park::settlement::AdmittedSession,
     agent_log_segments::{
-        active_proof::stored::carry_claim, log_store::SegmentLogStore, ordinary,
+        active_proof::stored::carry_claim, log_store::AgentLogs, ordinary,
         read_observation::ReadPort, TransactionLogError,
     },
     agent_log_storage::legacy_append::carry_integrity_for_revision,
@@ -84,9 +84,9 @@ pub struct AskedSkill<'a> {
 
 /// Claim the skill, and answer without an Agent when another member or a change came first.
 // formal: core — Start only an accepted claim, write under the owner of the Agent, and repeat an attempt only while it left nothing behind. | MongoDB driver, clock and the session of the caller | The checks come before the first session, and the last attempt without an answer is a conflict. Also decided by agent_worker_store::skill_claim::rules::claim_owner. | agent_worker_store::skill_claim::rules::claim_starts
-pub async fn claim_skill<S: SegmentLogStore>(
+pub async fn claim_skill<S: Sync, P: ReadPort>(
     core: &CoreStore,
-    application: (&S, &SkillClaimSteps<S>),
+    application: (AgentLogs<'_, S, P>, &SkillClaimSteps<S>),
     asked: &AskedSkill<'_>,
 ) -> Result<Option<Agent>, SandboxStoreError> {
     let (store, steps) = application;
@@ -107,7 +107,7 @@ pub async fn claim_skill<S: SegmentLogStore>(
     let now = rfc3339_at(asked.now);
     for number in 0..TRANSACTION_ATTEMPTS {
         contention_backoff(number).await;
-        let (mut session, admission) = (steps.open)(store, member).await?;
+        let (mut session, admission) = (steps.open)(store.application, member).await?;
         let attempt = attempt(core, application, asked, &now, epoch, &mut session);
         if let Some(claimed) = with_member_permit(admission, attempt).await? {
             return Ok(claimed);
@@ -142,9 +142,9 @@ fn covering_authority(asked: &AskedSkill<'_>) -> Option<Arc<Authority>> {
 
 /// Run one attempt. Without an answer it left nothing behind, and another one may follow.
 // formal: core — Commit only a claimed skill, and end the transaction before every other answer. | MongoDB driver | A transaction that did not begin is not aborted, and a failed abort is the answer. Also decided by agent_worker_store::skill_claim::rules::driver_leave, agent_worker_store::skill_claim::rules::claim_reply, agent_worker_store::skill_claim::rules::claim_end, agent_worker_store::skill_claim::rules::attempt_left, agent_worker_store::skill_claim::rules::attempt_ended. | agent_worker_store::skill_claim::rules::claim_step
-async fn attempt<S: SegmentLogStore>(
+async fn attempt<S: Sync, P: ReadPort>(
     core: &CoreStore,
-    application: (&S, &SkillClaimSteps<S>),
+    application: (AgentLogs<'_, S, P>, &SkillClaimSteps<S>),
     asked: &AskedSkill<'_>,
     now: &str,
     epoch: Option<u64>,
@@ -168,9 +168,9 @@ async fn attempt<S: SegmentLogStore>(
 
 /// Claim the skill on the caller's transaction, or leave the row unchanged.
 // formal: core — Claim a skill that is still due, below its receiver, its work claims and an active Sandbox, and keep its log proof. | MongoDB driver, BSON and typed records | Every step stays in the order of the old claim, and each refused step ends it. Also decided by agent_worker_store::skill_claim::rules::claim_expiry, agent_worker_store::work_claim::rules::next_revision, work_lease_renewal::rules::renewal_expiry_millis, agent_worker_store::skill_claim::rules::claim_fence, agent_stop_evidence::rules::required_value, worktrees::rules::cas_matched_one. | agent_worker_store::skill_claim::rules::still_due
-pub async fn claim_in_transaction<S: SegmentLogStore>(
+pub async fn claim_in_transaction<S: Sync, P: ReadPort>(
     core: &CoreStore,
-    (store, steps): (&S, &SkillClaimSteps<S>),
+    (store, steps): (AgentLogs<'_, S, P>, &SkillClaimSteps<S>),
     asked: &AskedSkill<'_>,
     now: &str,
     epoch: Option<u64>,
@@ -192,7 +192,7 @@ pub async fn claim_in_transaction<S: SegmentLogStore>(
     let Some(row): Option<Document> = cursor.stream(&mut *session).try_next().await? else {
         return Ok(None);
     };
-    let current = <S::Reads as ReadPort>::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     if !still_due(
         (current.id.as_str(), current.sandbox_id.as_str()),
         (candidate.id.as_str(), candidate.sandbox_id.as_str()),
@@ -219,7 +219,7 @@ pub async fn claim_in_transaction<S: SegmentLogStore>(
         member: scope.member_instance_id,
         epoch,
     };
-    if !fence_startup_receiver(store, steps.fence_owner, receiver, session).await? {
+    if !fence_startup_receiver(store.application, steps.fence_owner, receiver, session).await? {
         return Ok(None);
     }
     work_publication::fence_transaction(
@@ -247,9 +247,9 @@ pub async fn claim_in_transaction<S: SegmentLogStore>(
         carry_claim(store, &head, &current, &next, session).await?;
     }
     let mut fields = agent_replacement_fields(&next)?;
-    (steps.owner_fields)(store, &current.id, &mut fields)?;
+    (steps.owner_fields)(store.application, &current.id, &mut fields)?;
     carry_integrity_for_revision(&row, &current, &next, &mut fields)?;
-    let envelope = envelope_filter::<S::Reads>(&current, &row)?;
+    let envelope = envelope_filter::<P>(&current, &row)?;
     let lease = required_value(next.work.lease.as_ref(), SandboxStoreError::Conflict)?;
     let end = renewal_expiry_millis(seconds_from_rfc3339(&lease.expires_at));
     let end = DateTime::from_millis(required_value(end, SandboxStoreError::Conflict)?);

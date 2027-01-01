@@ -46,11 +46,9 @@ use crate::{
     agent_control_lineage::snapshot::LineageReaders,
     agent_control_transaction::publication::SettleStopBudget,
     agent_log_segments::{
-        read_format,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{PublicationStore, Recorded},
+        read_format, read_observation::ReadPort, transaction_scope::TransactionScope,
+        writer_commit::Recorded,
     },
-    agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
     agent_stop_evidence::{rules::required_value, StopParts},
     connection_recovery_activity::completed_update,
     sandbox_storage::event_append::EventAppendError,
@@ -120,8 +118,8 @@ pub struct PublicationSteps<S, R> {
 }
 
 /// The application's store with its steps and its switches.
-pub struct PublishingStore<'a, S, R> {
-    pub adoption: AdoptionStore<'a, S>,
+pub struct PublishingStore<'a, S, P, R> {
+    pub adoption: AdoptionStore<'a, S, P>,
     pub steps: &'a PublicationSteps<S, R>,
     pub single_marker: bool,
     pub bounded_retries: bool,
@@ -151,14 +149,13 @@ type Observed<'a> = (PublishedAgent<'a>, &'a Worktree);
 
 /// Apply one work step on the session of its transaction. The caller commits it, or ends it with the named reason.
 // formal: blocked — Read and hold the parents, publish on the segments, hold the authority, then judge and write the rest in the original order. | MongoDB driver and the steps of the application | Every step decides in its own function, and the first refusal ends the publication. | publication_apply::a_work_step_writes_in_its_order
-pub async fn apply_publication<S, R>(
-    store: &PublishingStore<'_, S, R>,
+pub async fn apply_publication<S: Sync, P: ReadPort, R>(
+    store: &PublishingStore<'_, S, P, R>,
     step: &WorkStep<'_>,
     attempt: &mut AttemptHistory,
     mut scope: TransactionScope<'_>,
 ) -> Result<PublicationReceipt, PublicationError>
 where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
     R: Clone + DeserializeOwned,
 {
     let (row, current, tree) = read_step(&store.adoption, step, &mut scope).await?;
@@ -207,8 +204,8 @@ where
 }
 
 // formal: core — Require the stored Agent and its stored Worktree. | MongoDB driver and the row readers | Read the Agent first, then the Worktree that its row names. | agent_stop_evidence::rules::required_value
-async fn read_step<S>(
-    store: &AdoptionStore<'_, S>,
+async fn read_step<S, P>(
+    store: &AdoptionStore<'_, S, P>,
     step: &WorkStep<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(Document, Agent, Worktree), PublicationError> {
@@ -251,8 +248,8 @@ async fn hold_rebuilt(
 
 /// Publish on the segments of the Agent, or end the transaction to stage its log first.
 // formal: core — Select an adoption only while no log is staged for this publication. | MongoDB driver and Layer 2 types | A selected source and a replayed one end the transaction under their own names. Also decided by agent_worker_transaction::publication_write::rules::published_log. | agent_worker_transaction::publication_apply::rules::adoption_offer
-async fn publish_segmented<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &AdoptionStore<'_, S>,
+async fn publish_segmented<S: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, S, P>,
     source: PublishedAgent<'_>,
     step: &WorkStep<'_>,
     scope: &mut TransactionScope<'_>,
@@ -292,8 +289,8 @@ pub fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
 
 /// Serialize a new cleanup debt with the deletion of its Sandbox.
 // formal: core — Publish a new cleanup debt only while its Sandbox is held. | MongoDB driver and Layer 2 types | Another publication writes nothing here. Also decided by agent_worker_transaction::publication_apply::rules::adds_entry and agent_worker_transaction::publication_apply::rules::obligation_failure. | agent_worker_transaction::publication_apply::rules::obligation_step
-async fn hold_obligation<S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn hold_obligation<S, P, R>(
+    store: &PublishingStore<'_, S, P, R>,
     source: PublishedAgent<'_>,
     session: &mut ClientSession,
 ) -> Result<(), PublicationError> {
@@ -301,7 +298,9 @@ async fn hold_obligation<S, R>(
     let adds = adds_obligation(current, &source.mutation.agent);
     let mut next = obligation_step(adds, None);
     if matches!(next, ObligationStep::Hold) {
-        let held = (steps.hold_obligation)(store.adoption.log, &current.sandbox_id, session).await;
+        let held =
+            (steps.hold_obligation)(store.adoption.log.application, &current.sandbox_id, session)
+                .await;
         let held = held.map_err(hold_failure)?;
         next = obligation_step(adds, Some(held));
     }
@@ -322,13 +321,14 @@ pub fn hold_failure(error: Error) -> PublicationError {
 }
 
 // formal: blocked — Write the owner row, and report a refused owner. | tracing subscriber and the owner row of the application | Every refusal keeps its category and payload. | publication_apply::a_publication_ends_at_its_first_refusal
-async fn fence_authority<S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn fence_authority<S, P, R>(
+    store: &PublishingStore<'_, S, P, R>,
     source: PublishedAgent<'_>,
     session: &mut ClientSession,
 ) -> Result<(), PublicationError> {
     let mutation = source.mutation;
-    let fenced = (store.steps.fence_authority)(store.adoption.log, source, session).await;
+    let fenced =
+        (store.steps.fence_authority)(store.adoption.log.application, source, session).await;
     fenced.map_err(|error| {
         if let FenceFailure::Domain(error) = &error {
             diagnose_authority(mutation, error);
@@ -350,8 +350,8 @@ fn reported(
 }
 
 // formal: core — Publish an observed Open only with its consumed preparation. | MongoDB driver | Another publication reads nothing. | agent_stop_evidence::rules::required_value
-async fn prepared_open<'a, S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn prepared_open<'a, S, P, R>(
+    store: &PublishingStore<'_, S, P, R>,
     current: &Agent,
     prepared: Option<PreparedPublication<'a>>,
     session: &mut ClientSession,
@@ -360,7 +360,7 @@ async fn prepared_open<'a, S, R>(
         return Ok(None);
     };
     let read = store.steps.prepared_revision;
-    let revision = read(store.adoption.log, current, prepared.0, session).await;
+    let revision = read(store.adoption.log.application, current, prepared.0, session).await;
     let revision = revision.map_err(PublicationError::Domain)?;
     let revision = required_value(revision, PublicationError::PreparedIneligible)?;
     Ok(Some((prepared, revision)))
@@ -368,8 +368,8 @@ async fn prepared_open<'a, S, R>(
 
 /// Read the proved history of a log without segments. It may be the history of an aborted attempt.
 // formal: blocked — Read the history of a publication that recorded nothing on segments. | MongoDB driver and borrowed BSON | Decided by agent_worker_transaction::publication_write::rules::published_log: only a log without segments is left to the caller. | publication_apply::a_work_step_writes_in_its_order
-async fn prior_history<S: CompleteLogReader<Caller = ScanCaller>, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn prior_history<S: Sync, P: ReadPort, R>(
+    store: &PublishingStore<'_, S, P, R>,
     source: PublishedAgent<'_>,
     step: &WorkStep<'_>,
     (recorded, attempt): (&Option<Recorded>, &mut AttemptHistory),
@@ -412,8 +412,8 @@ fn position<'a>(
 
 /// Have Layer 2 judge the step, and hold the parents that its judgment read.
 // formal: core — Judge an observed Open with its proof, a step without a runtime receipt with its Sandbox, and every other step by itself. | Layer 2 validation and MongoDB driver | A first binding of the Workspace is held before the judgment. Also decided by agent_worker_transaction::publication_step::rules::binds_base, agent_worker_transaction::retired_sandbox::rules::needs_sandbox. | agent_worker_transaction::publication_apply::rules::publication_check
-async fn check_step<S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn check_step<S, P, R>(
+    store: &PublishingStore<'_, S, P, R>,
     (source, tree): Observed<'_>,
     entries: u64,
     prepared: Option<ProvedOpen<'_>>,
@@ -460,15 +460,14 @@ type Written = (Agent, Vec<AgentLogEntry>, Option<Sandbox>);
 
 /// Write the Agent and everything that follows from its new log.
 // formal: core — Settle the first message only for a publication that interrupts the turn. | MongoDB driver and the rows of the application | Close the budget of the turn, apply a sign-in request, write the Agent with a log outside of segments, settle an observed Open and keep the clock of a reconnection, in this order. | agent_worker_transaction::publication_write::rules::interrupted_turn
-async fn write_step<S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn write_step<S: Sync, P: ReadPort, R>(
+    store: &PublishingStore<'_, S, P, R>,
     source: PublishedAgent<'_>,
     step: &WorkStep<'_>,
     (history, prior): (Option<&History>, &PriorLog<&AgentLogEntry>),
     session: &mut ClientSession,
 ) -> Result<Written, PublicationError>
 where
-    S: CompleteLogReader<Caller = ScanCaller>,
     R: Clone + DeserializeOwned,
 {
     let PublishedAgent {
@@ -477,14 +476,14 @@ where
         mutation,
     } = source;
     let (steps, log, core) = (store.steps, store.adoption.log, store.adoption.core);
-    let (budget, parents) = ((log, steps.settle_budget), step.rebuild_parents);
+    let (budget, parents) = ((log.application, steps.settle_budget), step.rebuild_parents);
     let stored = (row, current);
     settle_interrupted(budget, stored, mutation, parents, steps.stop_parts, session).await?;
     let (read, fields) = (store.adoption.read_sandbox, steps.sandbox_fields);
     let signed_in = sign_in::apply(core, current, mutation, read, fields, session).await?;
     if let Some(write) = &signed_in {
         let saved = (&write.sandbox, write.previous_revision);
-        (steps.record_saved)(log, saved, session).await?;
+        (steps.record_saved)(log.application, saved, session).await?;
     }
     let (next, logs) = final_work(source)?;
     if let Some(history) = history {
@@ -494,7 +493,8 @@ where
         settle_startup_lease(core, current, session).await?;
     }
     if interrupts_turn(mutation) {
-        let settled = (steps.settle_first_message)(log, (current, &logs), session).await;
+        let settled =
+            (steps.settle_first_message)(log.application, (current, &logs), session).await;
         settled.map_err(error::first_message_failure)?;
     }
     let update = completed_update(row, current, &next, prior.head, &logs);
@@ -506,8 +506,8 @@ where
 
 /// End a Restart, write the Worktree and append the event of the step.
 // formal: blocked — End the Restart, write the Worktree and append the event in this order, and bind the event to a staged log. | MongoDB driver and the event writer of the application | A step without a Worktree or without an event writes none. | publication_apply::a_work_step_writes_in_its_order
-async fn finish_step<S, R>(
-    store: &PublishingStore<'_, S, R>,
+async fn finish_step<S, P, R>(
+    store: &PublishingStore<'_, S, P, R>,
     (source, tree): Observed<'_>,
     step: &WorkStep<'_>,
     next: &Agent,
@@ -525,7 +525,8 @@ async fn finish_step<S, R>(
         return Ok(None);
     };
     let place = (&next.sandbox_id, mutation.appended_at.as_str());
-    let event = (steps.append_event)(store.adoption.log, place, kind.clone(), session).await?;
+    let event =
+        (steps.append_event)(store.adoption.log.application, place, kind.clone(), session).await?;
     if let Some(adoption) = step.adoption {
         adoption.bind_sandbox_event(core, &event, session).await?;
     }

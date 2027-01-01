@@ -54,7 +54,7 @@ pub(super) async fn claim(
         now,
         lease_duration,
     };
-    claim_skill(store.core(), (store, &steps), &asked).await
+    claim_skill(store.core(), (store.logs(), &steps), &asked).await
 }
 
 // formal: no decision — Open the admitted session of this member with the store's common refusals.

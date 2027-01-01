@@ -482,7 +482,7 @@ async fn a_replaced_restart_stores_no_acceptance() {
         let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
         let mut session = peer.client.start_session().await.unwrap();
         let settled = settle_admission(
-            (&log, &core),
+            (log.logs(), &core),
             &case.request,
             (&admitted.custody, admitted.write.proof.clone()),
             (&admitted.next, &admitted.acceptance),
@@ -567,7 +567,7 @@ async fn looked_up(
     })
     .await;
     let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
-    let answer = read_back((&log, &core), LINEAGE, &request, proposed, None, TIME).await;
+    let answer = read_back((log.logs(), &core), LINEAGE, &request, proposed, None, TIME).await;
     (answer, peer.sent())
 }
 

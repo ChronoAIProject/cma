@@ -23,7 +23,13 @@ const READY_STEPS: ReadySteps<MongoSandboxStore> = ReadySteps {
         crate::sandbox::validate_skill_selection(selected, resolved)
             .map_err(|error| error.to_string())
     },
-    write: |store, write, scope| Box::pin(write_startup_ready((store, store.core()), write, scope)),
+    write: |store, write, scope| {
+        Box::pin(write_startup_ready(
+            (store.logs(), store.core()),
+            write,
+            scope,
+        ))
+    },
     end_sign_in: |store, ended, scope| {
         Box::pin(startup_failure::record_sign_in_complete(
             store,
