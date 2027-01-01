@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -263,3 +263,3 @@
+ pub open spec fn ledger_truncate_rule(write_failed: bool, truncate: bool) -> bool {
+-    truncate <==> write_failed
++    truncate ==> write_failed
+ }

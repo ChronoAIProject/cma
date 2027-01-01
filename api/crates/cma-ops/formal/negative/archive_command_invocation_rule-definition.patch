@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -19,3 +19,3 @@
+             && archive_command_name_rule(arguments[1]@, invocation.command)
+-            && invocation.configuration_file@ == arguments[2]@ && invocation.max_file_bytes == 1024 * 1024,
++            && invocation.configuration_file@ == arguments[2]@ && invocation.max_file_bytes <= 1024 * 1024,
+         None => arguments.len() != 3 || arguments[0]@ != "--retirement-archive"@

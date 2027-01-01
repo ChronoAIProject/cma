@@ -1,0 +1,9 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -111,4 +111,4 @@
+     [
+-        ("id", fields.id),
+-        ("home", fields.home),
++        ("id", fields.home),
++        ("home", fields.id),
+         ("state", fields.state),

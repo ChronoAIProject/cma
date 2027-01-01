@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn catalog_snapshot_collection_rule<T>(expected: &str, count: usize, observed_name: Option<&str>, observed_type: Option<&str>, uuid: Option<&T>, result: Result<&T, &str>) -> bool {
+-    let qualified = count == 1 && (observed_name matches Some(name) && name@ == expected@)
++    let qualified = count >= 1 && (observed_name matches Some(name) && name@ == expected@)
+         && (observed_type matches Some(kind) && kind@ == "collection"@) && uuid is Some;

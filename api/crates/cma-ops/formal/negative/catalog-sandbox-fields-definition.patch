@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn catalog_sandbox_fields_rule<T>(id: T, owner_digest: T, home: T, result: [(&str, T); 3]) -> bool {
+-    &&& result[0].0@ == "id"@ && result[0].1 == id
++    &&& result[0].0@ == "id"@
+     &&& result[1].0@ == "owner_sha256"@ && result[1].1 == owner_digest

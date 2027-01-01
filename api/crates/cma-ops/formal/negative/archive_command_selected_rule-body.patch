@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -33,3 +33,3 @@
+     match first {
+-        Some(flag) => flag == "--retirement-archive",
++        Some(flag) => flag != "--retirement-archive",
+         None => false,

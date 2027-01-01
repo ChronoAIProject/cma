@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -118,3 +118,3 @@
+     } else {
+-        Some(read + 1)
++        Some(read)
+     }

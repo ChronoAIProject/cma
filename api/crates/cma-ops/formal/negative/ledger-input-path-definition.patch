@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -250,3 +250,3 @@
+ pub open spec fn ledger_input_path_rule(absolute: bool, canonical: bool, allowed: bool) -> bool {
+-    allowed == (absolute && canonical)
++    allowed ==> (absolute && canonical)
+ }

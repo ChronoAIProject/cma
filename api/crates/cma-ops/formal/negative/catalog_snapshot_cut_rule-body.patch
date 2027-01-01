@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -263,3 +263,3 @@
+         Some(time) => Ok(time),
+-        None => Err("catalog_export_snapshot_unavailable"),
++        None => Err("catalog_export_invalid_record"),
+     }

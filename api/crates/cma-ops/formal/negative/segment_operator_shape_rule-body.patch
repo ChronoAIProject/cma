@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -103,5 +103,5 @@
+     }
+     if flag == "--agent-log-legacy-answer-prepare"
+-        && args.len() == 3
++        && args.len() == 4
+         && segment_operator_agent(args[1].as_str())
+     {

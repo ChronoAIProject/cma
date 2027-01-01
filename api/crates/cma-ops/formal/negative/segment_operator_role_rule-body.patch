@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -18,5 +18,5 @@
+         Ok(SegmentAccess::GateRead)
+     } else if name == "gate-write" {
+-        Ok(SegmentAccess::GateWrite)
++        Ok(SegmentAccess::GateRead)
+     } else {
+         Err("unknown operator role")

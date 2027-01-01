@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -265,5 +265,5 @@
+     }
+     SegmentOperatorGrants {
+-        include_inventory: tail.include_inventory,
++        include_inventory: !tail.include_inventory,
+         grants,
+     }

@@ -410,3 +410,41 @@ async fn catalog_timeout_replays_the_same_page_without_advancing_its_cursor() {
         vec![(None, PAGE_SIZE), (None, PAGE_SIZE)]
     );
 }
+
+#[tokio::test]
+async fn listing_outcomes_preserve_the_original_continuation_policy() {
+    for (error, reset) in [
+        (HomeBackupError::Conflict, true),
+        (HomeBackupError::Invalid("fixture listing"), true),
+        (HomeBackupError::Exhausted, false),
+        (HomeBackupError::Unavailable, false),
+        (HomeBackupError::CommitUnknown, false),
+    ] {
+        let row = candidate(1, "2026-11-16T15:30:00Z");
+        let fixture = Fixture::new(vec![vec![row.clone()], vec![]]);
+        let mut scan = scanner(&fixture);
+        assert_eq!(scan.reconcile_page(NOW).await.unwrap(), 1);
+        let retained = fixture.rows.lock().unwrap()[&row.id].clone();
+        let continuation = Some("page-1".into());
+        let next = fixture
+            .pages
+            .lock()
+            .unwrap()
+            .insert(continuation.clone(), Err(error.clone()))
+            .unwrap();
+        assert_eq!(scan.reconcile_page(NOW).await, Err(error));
+        fixture.pages.lock().unwrap().insert(continuation.clone(), next);
+        scan.reconcile_page(NOW).await.unwrap();
+        assert_eq!(
+            *fixture.requests.lock().unwrap(),
+            vec![
+                (None, PAGE_SIZE),
+                (continuation.clone(), PAGE_SIZE),
+                (if reset { None } else { continuation }, PAGE_SIZE),
+            ]
+        );
+        let rows = fixture.rows.lock().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[&row.id], retained);
+    }
+}

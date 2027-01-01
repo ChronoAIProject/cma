@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -164,3 +164,3 @@
+ pub open spec fn measured_no_observations_rule(count: usize, empty: bool) -> bool {
+-    empty == (count == 0)
++    empty == (count == 0) || (empty && count == 1)
+ }

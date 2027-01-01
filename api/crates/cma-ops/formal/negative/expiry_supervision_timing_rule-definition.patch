@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn expiry_supervision_timing_rule(timing: ExpiryTiming) -> bool {
+-    timing.tick_seconds == 5 && timing.drain_seconds == 3 && timing.burst_attempts == 20
++    timing.tick_seconds >= 5 && timing.drain_seconds == 3 && timing.burst_attempts == 20
+ }

@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -81,3 +81,3 @@
+ ) -> Result<(), &'static str> {
+-    if canonical_parent && destination_absent {
++    if canonical_parent || destination_absent {
+         Ok(())

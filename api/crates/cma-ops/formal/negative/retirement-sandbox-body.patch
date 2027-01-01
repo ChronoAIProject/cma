@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -23,3 +23,3 @@
+     let bytes = sandbox.as_bytes().len();
+-    bytes != 0 && bytes <= 256 && !scan_token_has_control(sandbox)
++    bytes <= 256 && !scan_token_has_control(sandbox)
+ }
