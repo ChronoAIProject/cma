@@ -1,5 +1,7 @@
 verus! {
 
+use super::stored_parent_rules::stored_parent_key_match_rule;
+
 #[verifier::prophetic]
 pub open spec fn parent_observations_ready<
     'a, C, P: FnOnce() -> bool, V: FnOnce(&'a C) -> bool, R: FnOnce() -> bool,

@@ -5,8 +5,6 @@ use super::stored_parent_rules::{
 };
 
 #[cfg(verus_keep_ghost)]
-use super::stored_parent_rules::stored_parent_key_match_rule;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("parent_view_rules_spec.rs");
