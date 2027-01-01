@@ -138,14 +138,15 @@ pub fn selector_key_read(rule: KeyRule) -> SelectorKeyRead {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SelectorRead {
-    Subject(&'static [&'static str]),
-    Inventory(InventorySet, &'static [&'static str]),
+    ScalarSubject(&'static [&'static str]),
+    ScalarInventory(InventorySet, &'static [&'static str]),
+    SubjectReferences(&'static [&'static str]),
     LinkedKey(InventorySet, &'static str),
     OwnerKey(KeyRule),
     VisitorDay,
     Absence(&'static [&'static str], [Option<SelectorIdentity>; 4]),
     SerializedAbsence(&'static [&'static str], [Option<SelectorIdentity>; 4]),
-    Activity(&'static str, &'static str, &'static str),
+    Activity(&'static str, &'static str, &'static str, &'static str),
     Documents(&'static [&'static str]),
     Profiles(&'static str, &'static [&'static str], [InventorySet; 3]),
     Diagnostic(&'static str, &'static str, &'static str, InventorySet),
@@ -158,8 +159,8 @@ pub enum SelectorRead {
 #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures erasure_selector_read_rule(rule, read)))]
 pub fn selector_read(rule: Erasure) -> SelectorRead {
     match rule {
-        Erasure::Owner(paths) => SelectorRead::Subject(paths),
-        Erasure::Linked(set, paths) => SelectorRead::Inventory(set, paths),
+        Erasure::Owner(paths) => SelectorRead::ScalarSubject(paths),
+        Erasure::Linked(set, paths) => SelectorRead::ScalarInventory(set, paths),
         Erasure::LinkedKey(set, prefix) => SelectorRead::LinkedKey(set, prefix),
         Erasure::OwnerKey(KeyRule::VisitorDay) => SelectorRead::VisitorDay,
         Erasure::OwnerKey(key) => SelectorRead::OwnerKey(key),
@@ -176,7 +177,7 @@ pub fn selector_read(rule: Erasure) -> SelectorRead {
             Some(SelectorIdentity::ExecutionDigests),
         ]),
         Erasure::Reference(ReferenceRule::ActivityTargets) => {
-            SelectorRead::Activity("record.target.kind", "record.target.id", "subject")
+            SelectorRead::Activity("record.target", "kind", "id", "subject")
         }
         Erasure::Reference(ReferenceRule::Documents) => SelectorRead::Documents(&[
             "recipient_subjects",
@@ -185,12 +186,12 @@ pub fn selector_read(rule: Erasure) -> SelectorRead {
             "audit.shares.subject",
             "audit.comments.author_subject",
         ]),
-        Erasure::Reference(ReferenceRule::Shares) => SelectorRead::Subject(&[
+        Erasure::Reference(ReferenceRule::Shares) => SelectorRead::SubjectReferences(&[
             "accepted_subjects",
             "record.link.accepted_subjects",
             "record.link.audience.subjects",
         ]),
-        Erasure::Reference(ReferenceRule::TriggerRevisions) => SelectorRead::Subject(&["owner"]),
+        Erasure::Reference(ReferenceRule::TriggerRevisions) => SelectorRead::SubjectReferences(&["owner"]),
         Erasure::Reference(ReferenceRule::Profiles) => SelectorRead::Profiles(
             "owner",
             &["_id", "profile_id"],
@@ -211,6 +212,19 @@ pub fn selector_read(rule: Erasure) -> SelectorRead {
             SelectorRead::Forward
         }
         _ => SelectorRead::Skip,
+    }
+}
+
+/// A complete scalar activity target must name this subject with the subject kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_scalar_activity_target_rule(observed, expected_kind, subject, found)))]
+pub fn selector_activity_target(
+    observed: Option<(&str, &str)>,
+    expected_kind: &str,
+    subject: &str,
+) -> bool {
+    match observed {
+        Some((kind, id)) => kind == expected_kind && id == subject,
+        None => false,
     }
 }
 
@@ -303,7 +317,6 @@ pub fn selector_key_prefixes(key: Option<&str>, prefixes: &[&str]) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum JoinedSelector {
-    Activity { subject_target: bool, exact_subject: bool },
     Document { named: bool, comment_receipt: bool },
     Profile { owner: bool, retained_id: bool },
     Diagnostic { typed_key: bool, owner: bool, sandbox: bool },
@@ -314,7 +327,6 @@ pub enum JoinedSelector {
 #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_selector_join_rule(observed, found)))]
 pub fn selector_join(observed: JoinedSelector) -> bool {
     match observed {
-        JoinedSelector::Activity { subject_target, exact_subject } => subject_target && exact_subject,
         JoinedSelector::Document { named, comment_receipt } => named || comment_receipt,
         JoinedSelector::Profile { owner, retained_id } => owner || retained_id,
         JoinedSelector::Diagnostic { typed_key, owner, sandbox } => typed_key && (owner || sandbox),
@@ -323,27 +335,32 @@ pub fn selector_join(observed: JoinedSelector) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum SerializedSelectorField {
+pub enum SerializedSelectorField<'a> {
     Missing,
     Unreadable,
-    Decoded(bool),
+    Decoded(Vec<&'a str>),
 }
 
 /// A malformed present field or any matching decoded field prevents proving absence.
-#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_selector_serialized_rule(fields@, found)))]
-pub fn selector_serialized_residue(fields: &[SerializedSelectorField]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures erasure_selector_serialized_rule(fields@, identities@, found)))]
+pub fn selector_serialized_residue(fields: &[SerializedSelectorField<'_>], identities: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= fields.len(),
-            forall |i: int| 0 <= i < index ==> !selector_field_names_identity(#[trigger] fields@[i]),
+            forall |i: int| 0 <= i < index ==> selector_field_identity_result(#[trigger] fields@[i], identities@, false),
         decreases fields.len() - index,
     ))]
     while index < fields.len() {
-        if matches!(fields[index], SerializedSelectorField::Unreadable | SerializedSelectorField::Decoded(true)) {
+        let found = match &fields[index] {
+            SerializedSelectorField::Missing => false,
+            SerializedSelectorField::Unreadable => true,
+            SerializedSelectorField::Decoded(leaves) => selector_names_overlap(leaves.as_slice(), identities),
+        };
+        if found {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(erasure_selector_serialized_rule(fields@, true)) by {
-                    assert(selector_field_names_identity(fields@[index as int]));
+                assert(erasure_selector_serialized_rule(fields@, identities@, true)) by {
+                    assert(selector_field_identity_result(fields@[index as int], identities@, true));
                 }
             }
             return true;

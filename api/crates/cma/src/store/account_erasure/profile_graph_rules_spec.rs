@@ -74,4 +74,23 @@ pub open spec fn profile_revision_rule(
     }
 }
 
+pub open spec fn profile_reference_prefix_rule(id: &str, result: bool) -> bool {
+    let bytes = id.spec_bytes();
+    result <==> bytes.len() >= 4 && bytes[3] == 95 &&
+        ((bytes[0], bytes[1], bytes[2]) == (97u8, 103u8, 112u8) ||
+         (bytes[0], bytes[1], bytes[2]) == (119u8, 107u8, 112u8) ||
+         (bytes[0], bytes[1], bytes[2]) == (115u8, 98u8, 112u8))
+}
+
+pub open spec fn profile_reference_rule(id: Option<&str>, legacy: Option<&str>, revision: Option<u64>, result: Option<(&str, u64)>) -> bool {
+    let selected = if id.is_some() { id } else { legacy };
+    match (selected, revision) {
+        (Some(id), Some(revision)) => {
+            &&& profile_reference_prefix_rule(id, result.is_some())
+            &&& result.is_some() ==> result->Some_0.0@ == id@ && result->Some_0.1 == revision
+        },
+        _ => result.is_none(),
+    }
+}
+
 }

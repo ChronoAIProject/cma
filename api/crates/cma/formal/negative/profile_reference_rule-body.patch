@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules.rs
++++ b/src/store/account_erasure/profile_graph_rules.rs
+@@ -172,3 +172,3 @@
+     let id = match id {
+-        Some(id) => id,
++        Some(id) => return None,
+         None => match legacy {

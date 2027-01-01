@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules_spec.rs
++++ b/src/store/account_erasure/profile_parent_rules_spec.rs
+@@ -7,3 +7,3 @@
+             &&& ((collection@, aggregate@) == ("sandbox_profile_revisions"@, "sandbox_profiles"@) ||
+-                (collection@, aggregate@) == ("workspace_profile_revisions"@, "workspace_profiles"@) ||
++                (collection@, aggregate@) == ("workspace_profile_revisions"@, "workspace_profiles"@) || (collection@, aggregate@) == ("workspace_profile_revisions"@, "sandbox_profiles"@) ||
+                 (collection@, aggregate@) == ("agent_profile_revisions"@, "agent_profiles"@))

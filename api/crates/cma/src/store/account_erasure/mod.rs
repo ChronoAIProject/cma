@@ -32,7 +32,10 @@ mod optional;
 mod ownership_rules;
 #[cfg(test)]
 mod ownership_rules_tests;
+mod profile_discovery_rules;
 mod profile_graph_rules;
+mod profile_owner_rules;
+mod profile_parent_rules;
 mod profile_refs;
 mod progress;
 pub(crate) mod qualification_record;

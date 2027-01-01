@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules.rs
++++ b/src/store/account_erasure/profile_parent_rules.rs
+@@ -112,3 +112,3 @@
+ pub fn profile_changed(count: u64) -> bool {
+-    count == 1
++    count <= 1
+ }

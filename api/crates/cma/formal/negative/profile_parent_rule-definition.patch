@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules_spec.rs
++++ b/src/store/account_erasure/profile_parent_rules_spec.rs
+@@ -49,3 +49,3 @@
+         ProfileParentAction::DeleteRevision => ready && revision && !retained,
+-        ProfileParentAction::DeleteAggregate => ready && !revision && !retained,
++        ProfileParentAction::DeleteAggregate => deleting && !revision && !retained,
+         ProfileParentAction::InvalidVersion => retire && !valid,

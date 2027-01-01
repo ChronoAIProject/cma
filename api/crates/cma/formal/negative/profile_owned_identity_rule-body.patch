@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_owner_rules.rs
++++ b/src/store/account_erasure/profile_owner_rules.rs
+@@ -17,3 +17,3 @@
+     match (owner, id) {
+-        (Some(owner), Some(id)) if owner == expected => Some(id),
++        (Some(_), Some(id)) => Some(id),
+         _ => None,

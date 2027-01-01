@@ -2,7 +2,7 @@ use cma::store::account_erasure::selector_rules::{
     destructive_selector, receipt_author_matches, receipt_author_read, Erasure, ReferenceRule,
 };
 use cma::store::account_erasure::selector_rules::{
-    selector_field_names_identity, selector_join, selector_key_prefixes, selector_key_read, selector_names_overlap,
+    selector_activity_target, selector_field_identity_result, selector_join, selector_key_prefixes, selector_key_read, selector_names_overlap,
     selector_prefix_of, selector_read, selector_serialized_residue, JoinedSelector,
     SelectorIdentity, SelectorKeyRead, SelectorRead, SerializedSelectorField,
 };
@@ -41,17 +41,28 @@ fn general_selector_preserves_the_activity_fields_and_skips_sealed_rows() {
     let diagnostic = selector_read(Erasure::Reference(ReferenceRule::DiagnosticBindings));
     let sealed = selector_read(Erasure::Sealed);
     let serialized = selector_read(Erasure::ProvenAbsentJson(&["record"]));
+    let owner = selector_read(Erasure::Owner(&["record.actor"]));
+    let references = selector_read(Erasure::Reference(ReferenceRule::Shares));
     let ghost digests = serialized matches SelectorRead::SerializedAbsence(fields, scope)
         && fields@ =~= seq!["record"] && scope@ =~= seq![
             Some(SelectorIdentity::Subject), Some(SelectorIdentity::Inventory),
             Some(SelectorIdentity::Shares), Some(SelectorIdentity::ExecutionDigests),
         ];
-    let ghost subject_path = activity matches SelectorRead::Activity(kind, subject, tag)
-        && kind@ == "record.target.kind"@ && subject@ == "record.target.id"@ && tag@ == "subject"@;
+    let ghost subject_path = activity matches SelectorRead::Activity(path, kind, id, tag)
+        && path@ == "record.target"@ && kind@ == "kind"@ && id@ == "id"@ && tag@ == "subject"@;
     let ghost diagnostic_keys = diagnostic matches SelectorRead::Diagnostic(prefix, owner, sandbox, set)
         && prefix@ == "diagnostic:"@ && owner@ == "record.owner_subject"@
         && sandbox@ == "record.sandbox_id"@ && set is Sandboxes;
-    assert(subject_path && diagnostic_keys && sealed is Skip && digests); // checks erasure_selector_read_rule with general_selector_preserves_the_activity_fields_and_skips_sealed_rows in store::account_erasure::selectors::json_residue_tests::reference_selector_reads_the_catalog_paths_and_requires_the_joined_verdict
+    let ghost scalar_owner_and_reference = owner is ScalarSubject && references is SubjectReferences;
+    assert(subject_path && diagnostic_keys && sealed is Skip && digests && scalar_owner_and_reference); // checks erasure_selector_read_rule with general_selector_preserves_the_activity_fields_and_skips_sealed_rows in store::account_erasure::selectors::json_residue_tests::reference_selector_reads_the_catalog_paths_and_requires_the_joined_verdict
+}
+
+fn activity_target_requires_one_complete_scalar_observation() {
+    let owned = selector_activity_target(Some(("subject", "a")), "subject", "a");
+    let other = selector_activity_target(Some(("subject", "b")), "subject", "a");
+    let resource = selector_activity_target(Some(("resource", "a")), "subject", "a");
+    let malformed = selector_activity_target(None, "subject", "a");
+    assert(owned && !other && !resource && !malformed); // checks erasure_scalar_activity_target_rule with activity_target_requires_one_complete_scalar_observation in store::account_erasure::selectors::json_residue_tests::destructive_selectors_require_scalar_authority
 }
 
 fn general_selector_compares_the_last_observed_and_retained_identity() {
@@ -98,18 +109,47 @@ fn general_selector_diagnostic_requires_its_key_even_with_an_owned_sandbox() {
 }
 
 fn general_selector_preserves_a_late_unreadable_serialized_field() {
+    let identities: &[&str] = &["other", "digest"];
     let fields: &[SerializedSelectorField] = &[
         SerializedSelectorField::Missing,
-        SerializedSelectorField::Decoded(false),
+        SerializedSelectorField::Decoded(vec![]),
         SerializedSelectorField::Unreadable,
     ];
+    let first: &[SerializedSelectorField] = &[
+        SerializedSelectorField::Decoded(vec!["digest", "unrelated"]),
+    ];
+    let last: &[SerializedSelectorField] = &[
+        SerializedSelectorField::Decoded(vec!["unrelated", "digest"]),
+    ];
     assert(fields@.len() == 3);
-    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_names_identity(#[trigger] fields@[i])) by {
-        assert(selector_field_names_identity(fields@[2]));
+    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_identity_result(#[trigger] fields@[i], identities@, true)) by {
+        assert(selector_field_identity_result(fields@[2], identities@, true));
     }
-    let found = selector_serialized_residue(fields);
-    let clear = selector_serialized_residue(&[]);
-    assert(found && !clear); // checks erasure_selector_serialized_rule with general_selector_preserves_a_late_unreadable_serialized_field in store::account_erasure::selectors::json_residue_tests::serialized_selector_keeps_a_late_unreadable_or_matching_field
+    assert(exists |i: int| 0 <= i < first@.len() && selector_field_identity_result(#[trigger] first@[i], identities@, true)) by {
+        let strings = match first@[0] {
+            SerializedSelectorField::Decoded(strings) => strings,
+            _ => arbitrary(),
+        };
+        assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
+            assert(strings@[0]@ == identities@[1]@);
+        }
+        assert(selector_field_identity_result(first@[0], identities@, true));
+    }
+    assert(exists |i: int| 0 <= i < last@.len() && selector_field_identity_result(#[trigger] last@[i], identities@, true)) by {
+        let strings = match last@[0] {
+            SerializedSelectorField::Decoded(strings) => strings,
+            _ => arbitrary(),
+        };
+        assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
+            assert(strings@[1]@ == identities@[1]@);
+        }
+        assert(selector_field_identity_result(last@[0], identities@, true));
+    }
+    let found = selector_serialized_residue(fields, identities);
+    let first_found = selector_serialized_residue(first, identities);
+    let last_found = selector_serialized_residue(last, identities);
+    let clear = selector_serialized_residue(&[], identities);
+    assert(found && first_found && last_found && !clear); // checks erasure_selector_serialized_rule with general_selector_preserves_a_late_unreadable_serialized_field in store::account_erasure::selectors::json_residue_tests::serialized_selector_keeps_a_late_unreadable_or_matching_field
 }
 
 

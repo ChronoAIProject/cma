@@ -1,7 +1,7 @@
 //! Validate owned edges without trusting a single denormalized identity.
 use super::*;
 use crate::store::account_erasure::profile_graph_rules::{
-    first_owned_profile, profile_revision, ProfileRevisionObservation,
+    first_owned_profile, profile_reference, profile_revision, ProfileRevisionObservation,
 };
 use std::collections::BTreeMap;
 /// Any available identity can establish that a damaged row belongs to this
@@ -50,18 +50,16 @@ fn number(value: Option<&Bson>) -> Option<u64> {
         _ => None,
     }
 }
+// formal: core — Walk BSON documents and arrays and keep each reference selected by the checked rule. | BSON and BTreeSet | Pass both decoded identity columns and the revision from the same document. | store::account_erasure::profile_graph_rules::profile_reference
 pub(super) fn collect(value: Option<&Bson>, output: &mut BTreeSet<String>) {
     match value {
         Some(Bson::Document(row)) => {
-            if let (Some(id), Some(revision)) = (
-                row.get_str("id")
-                    .or_else(|_| row.get_str("profile_id"))
-                    .ok(),
+            if let Some((id, revision)) = profile_reference(
+                row.get_str("id").ok(),
+                row.get_str("profile_id").ok(),
                 number(row.get("revision")),
             ) {
-                if id.starts_with("agp_") || id.starts_with("wkp_") || id.starts_with("sbp_") {
-                    output.insert(key(id, revision));
-                }
+                output.insert(key(id, revision));
             }
             for value in row.values() {
                 collect(Some(value), output);
@@ -74,6 +72,31 @@ pub(super) fn collect(value: Option<&Bson>, output: &mut BTreeSet<String>) {
         }
         _ => {}
     }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_profile_reference_uses_the_first_decoded_id() {
+    let nested = Bson::Document(doc! {
+        "first": {"id":"sbp_first","profile_id":"sbp_unused","revision":1_i32},
+        "items": [
+            {"id":"foreign","profile_id":"agp_hidden","revision":2_i64},
+            {"id":false,"profile_id":"agp_fallback","revision":3_i64},
+            {"id":"sbq_wrong_prefix","revision":4_i64},
+            {"id":"wkp_no_revision"},
+            {"id":"wkp_last","revision":5_i64},
+        ],
+    });
+    let mut observed = BTreeSet::new();
+    collect(Some(&nested), &mut observed);
+    assert_eq!(
+        observed,
+        BTreeSet::from([
+            "agp_fallback:0000000003".to_owned(),
+            "sbp_first:0000000001".to_owned(),
+            "wkp_last:0000000005".to_owned(),
+        ]),
+    );
 }
 
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -113,3 +113,3 @@
+ ) -> bool {
+-    keep == (!profile_match_member(owner) || profile_match_member(id) || profile_match_member(sandbox))
++    !keep || keep == (!profile_match_member(owner) || profile_match_member(id) || profile_match_member(sandbox))
+ }

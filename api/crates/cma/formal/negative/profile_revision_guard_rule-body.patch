@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules.rs
++++ b/src/store/account_erasure/profile_parent_rules.rs
+@@ -70,3 +70,3 @@
+ pub fn profile_revision_guard() -> [&'static str; 3] {
+-    ["_id", "profile_id", "record"]
++    ["_id", "owner", "record"]
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -86,3 +86,3 @@
+             &&& profile_field(fields[1]) == Some("profile_id"@)
+-            &&& profile_field(fields[2]) == Some("revision"@)
++            &&& (profile_field(fields[2]) == Some("revision"@) || profile_field(fields[2]) == Some("wrong_revision"@))
+             &&& profile_field(fields[3]) == Some("record.profile_id"@)

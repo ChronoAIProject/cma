@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -157,3 +157,3 @@
+     &&& profile_source_matches(result[7], expected[7])
+-    &&& profile_source_matches(result[8], expected[8])
++    &&& result[8].0 == expected[8].0
+ }

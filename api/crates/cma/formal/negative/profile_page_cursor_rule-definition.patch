@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -31,3 +31,3 @@
+     } else if rows >= 500 {
+-        result == ProfilePageCursor::Continue(last)
++        result == ProfilePageCursor::Continue(last) || result == ProfilePageCursor::Continue(None)
+     } else if source < 3 && owner as int + 1 < subjects as int {

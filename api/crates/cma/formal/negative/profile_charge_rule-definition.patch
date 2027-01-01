@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -50,3 +50,3 @@
+         ProfileCharge::Exhausted { class: observed, limit: observed_limit, recorded } =>
+-            requested > limit && observed@ == class@ && observed_limit as int == limit &&
++            requested >= limit && observed@ == class@ && observed_limit as int == limit &&
+             recorded as int == if requested > usize::MAX { usize::MAX as int } else { requested },

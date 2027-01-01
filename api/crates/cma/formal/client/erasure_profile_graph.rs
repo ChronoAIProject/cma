@@ -43,4 +43,27 @@ pub fn owned_profile_rejects_wrong_collection_or_malformed_record(id: &str, key:
     assert(confirmed == Some(1) && malformed.is_none() && foreign.is_none()); // checks profile_revision_rule with owned_profile_rejects_wrong_collection_or_malformed_record in store::account_erasure::profile_refs::discovery::graph::retained_profile_revision_requires_exact_owned_key
 }
 
+pub fn profile_collect_admits_only_legacy_prefixes(a: &str, w: &str, sb: &str, x: &str)
+    requires a.spec_bytes() =~= seq![97u8,103u8,112u8,95u8],
+             w.spec_bytes() =~= seq![119u8,107u8,112u8,95u8],
+             sb.spec_bytes() =~= seq![115u8,98u8,112u8,95u8],
+             x.spec_bytes() =~= seq![103u8,108u8,100u8,95u8],
+{
+    let agent = profile_reference_prefix(a);
+    let workspace = profile_reference_prefix(w);
+    let sandbox = profile_reference_prefix(sb);
+    let other = profile_reference_prefix(x);
+    assert(agent && workspace && sandbox && !other); // checks profile_reference_prefix_rule with profile_collect_admits_only_legacy_prefixes in store::account_erasure::profile_refs::discovery::graph::retained_profile_reference_uses_the_first_decoded_id
+}
+
+pub fn profile_reference_does_not_fall_back_from_a_decoded_id(foreign_id: &str, fallback_id: &str)
+    requires foreign_id.spec_bytes() =~= seq![102u8],
+             fallback_id.spec_bytes() =~= seq![97u8,103u8,112u8,95u8],
+{
+    let foreign = profile_reference(Some(foreign_id), Some(fallback_id), Some(1));
+    let fallback = profile_reference(None, Some(fallback_id), Some(2));
+    let no_revision = profile_reference(Some(fallback_id), None, None);
+    assert(foreign.is_none() && fallback.is_some() && fallback->Some_0.0@ == fallback_id@ && fallback->Some_0.1 == 2 && no_revision.is_none()); // checks profile_reference_rule with profile_reference_does_not_fall_back_from_a_decoded_id in store::account_erasure::profile_refs::discovery::graph::retained_profile_reference_uses_the_first_decoded_id
+}
+
 }

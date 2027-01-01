@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -18,3 +18,3 @@
+             8 => result matches ProfilePage::Revision(name) && name@ == "agent_profile_revisions"@,
+-            _ => result matches ProfilePage::External(index) && index as int + 9 == source as int,
++            _ => result matches ProfilePage::External(index) && (index as int + 9 == source as int || index as int + 8 == source as int),
+         }
