@@ -378,9 +378,9 @@ fn an_origin_is_searched_by_its_stored_name() {
     ] {
         let record = record_bson(&stored).unwrap();
         let name = record.as_document().unwrap().get_str("type").unwrap();
-        assert_eq!(stored_origin(origin), Some(name));
+        assert_eq!(origin_name(origin), Some(name));
     }
-    assert_eq!(stored_origin(CandidateOrigin::Any), None);
+    assert_eq!(origin_name(CandidateOrigin::Any), None);
 }
 
 #[tokio::test]

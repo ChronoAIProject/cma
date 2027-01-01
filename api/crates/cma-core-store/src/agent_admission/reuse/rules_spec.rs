@@ -51,4 +51,12 @@ pub open spec fn reuse_candidate_rule(mode: ReuseMode, terms: CandidateTerms) ->
     }
 }
 
+pub open spec fn reuse_origin_name_rule(origin: CandidateOrigin, name: Option<&'static str>) -> bool {
+    match origin {
+        CandidateOrigin::Any => name is None,
+        CandidateOrigin::Profile => name is Some && name->Some_0@ == "workspace_profile"@,
+        CandidateOrigin::Trigger => name is Some && name->Some_0@ == "trigger"@,
+    }
+}
+
 } // verus!

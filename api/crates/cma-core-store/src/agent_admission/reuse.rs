@@ -39,8 +39,8 @@ use crate::{
 pub mod rules;
 use rules::{
     advances_parents, binding_version, candidate_terms, message_step, must_be_unused,
-    needs_binding, reuse_mode, reuse_report, turns_used_away, CandidateOrigin, Preparation,
-    ReuseMode, ReuseOrigin, ReuseReport,
+    needs_binding, origin_name, reuse_mode, reuse_report, turns_used_away, CandidateOrigin,
+    Preparation, ReuseMode, ReuseOrigin, ReuseReport,
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
@@ -228,7 +228,7 @@ async fn select<A: Sync, P: ReadPort>(
 }
 
 #[doc(hidden)]
-// formal: core — Select the Agents of this owner, Workspace and profile that a way of reuse may take. | BSON document builder | Every candidate has the exact profile and no cleanup. Each term of the rule adds its own condition. | agent_admission::reuse::rules::candidate_terms
+// formal: core — Select the Agents of this owner, Workspace and profile that a way of reuse may take. | BSON document builder | Every candidate has the exact profile and no cleanup. Each term of the rule adds its own condition. Also decided by agent_admission::reuse::rules::origin_name. | agent_admission::reuse::rules::candidate_terms
 pub fn candidate_query(
     admission: &AgentAdmission,
     workspace: &Workspace,
@@ -246,7 +246,7 @@ pub fn candidate_query(
         query.insert("status", doc! {"$in": LIVE_STATUSES});
         query.insert("record.requested_stop_reason", doc! {"$exists": false});
     }
-    if let Some(origin) = stored_origin(terms.origin) {
+    if let Some(origin) = origin_name(terms.origin) {
         query.insert("record.origin.type", origin);
     }
     let warm = doc! {"$exists": true};
@@ -267,16 +267,6 @@ pub fn candidate_query(
         query.insert("record.conversation.first_message", doc! {"$exists": false});
     }
     query
-}
-
-#[doc(hidden)]
-// formal: blocked — Name an origin as the record of an Agent stores it. | String literals of the stored origin | A Workspace profile and a Trigger keep their stored name. A search for any origin names none. | agent_reuse::an_origin_is_searched_by_its_stored_name
-pub fn stored_origin(origin: CandidateOrigin) -> Option<&'static str> {
-    match origin {
-        CandidateOrigin::Any => None,
-        CandidateOrigin::Profile => Some("workspace_profile"),
-        CandidateOrigin::Trigger => Some("trigger"),
-    }
 }
 
 /// Selection always writes the actual candidate, also for a reuse that only binds a creation key.

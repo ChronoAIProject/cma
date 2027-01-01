@@ -67,4 +67,11 @@ fn each_way_of_reuse_asks_for_its_own_agents() {
     assert(requested == (CandidateTerms { running: true, origin: CandidateOrigin::Any, preparation: Preparation::Unasked, silent: false }) && prepared == (CandidateTerms { running: true, origin: CandidateOrigin::Profile, preparation: Preparation::Warm, silent: true }) && filled == (CandidateTerms { running: false, origin: CandidateOrigin::Trigger, preparation: Preparation::WarmOrPlaced, silent: false })); // checks reuse_candidate_rule with agent_reuse_client::each_way_of_reuse_asks_for_its_own_agents in agent_reuse::every_way_of_reuse_has_its_own_candidates
 }
 
+fn an_origin_is_searched_by_its_stored_name() {
+    let any = origin_name(CandidateOrigin::Any);
+    let profile = origin_name(CandidateOrigin::Profile);
+    let trigger = origin_name(CandidateOrigin::Trigger);
+    assert(any is None && profile is Some && profile->Some_0@ == "workspace_profile"@ && trigger is Some && trigger->Some_0@ == "trigger"@); // checks reuse_origin_name_rule with agent_reuse_client::an_origin_is_searched_by_its_stored_name in agent_reuse::an_origin_is_searched_by_its_stored_name
+}
+
 } // verus!

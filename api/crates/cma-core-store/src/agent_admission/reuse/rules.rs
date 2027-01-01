@@ -170,3 +170,13 @@ pub fn candidate_terms(mode: ReuseMode) -> CandidateTerms {
         },
     }
 }
+
+// Rule — A search for an Agent of any origin names none. A Workspace profile and a Trigger are searched by the name that the record of an Agent stores.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures reuse_origin_name_rule(origin, name)))]
+pub fn origin_name(origin: CandidateOrigin) -> Option<&'static str> {
+    match origin {
+        CandidateOrigin::Any => None,
+        CandidateOrigin::Profile => Some("workspace_profile"),
+        CandidateOrigin::Trigger => Some("trigger"),
+    }
+}
