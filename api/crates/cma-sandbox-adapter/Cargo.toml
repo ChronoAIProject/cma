@@ -5527,3 +5527,23 @@ items = ["hosted_acp_identity", "hosted_acp_identity_policy"]
 check = "exports"
 text = "Count typed ACP schema storage and decode overlap from the original observed shapes."
 items = ["hosted_acp_typed", "hosted_acp_typed_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep retained context instructions, guidance writes, tool bindings and goal checks tied to the original runtime and admission."
+items = [
+    "GuidanceRefusal",
+    "GuidanceRefusal::Capacity",
+    "GuidanceRefusal::History",
+    "ManagedContextBinding",
+    "managed_context_admitted_goal",
+    "managed_context_admitted_transport",
+    "managed_context_binding",
+    "managed_context_goal",
+    "managed_context_guidance",
+    "managed_context_instructions",
+    "managed_context_relocation_policy",
+    "managed_context_status",
+    "managed_context_transport",
+    "replace_managed_prefix",
+]
