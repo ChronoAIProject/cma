@@ -8,6 +8,7 @@
 //! - O(1) 0-LIST `retire_pool_v2` (Foreground DELETE Pool -> Template; 0 GETs for cached Pool
 //!   DELETE and 1 GET for Template DELETE while the Watch cache answers every other pass; never
 //!   deletes any deployment-scoped static `cma-netpol-*` `NetworkPolicy`).
+use super::NativePoolSpecValidation;
 use std::sync::Arc;
 
 use cma_sandbox_adapter::{

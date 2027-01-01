@@ -562,3 +562,35 @@ async fn claim_rejects_replaced_pool_or_claim_and_changed_admission_without_allo
         );
     }
 }
+
+#[tokio::test]
+async fn retained_claim_admission_checks_each_pull_secret() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 1).await.unwrap().binding;
+    let mut retained = request(binding);
+    retained.pool.pod_policy.image_pull_secrets = vec!["secret-a".into(), "secret-b".into()];
+    assert_eq!(retained.validate(), Ok(()));
+    for index in [0, 1] {
+        let mut rejected_request = retained.clone();
+        rejected_request.pool.pod_policy.image_pull_secrets[index] = "Bad".into();
+        assert_eq!(
+            rejected_request.validate(),
+            Err(rejected("invalid native pool claim authority")),
+        );
+    }
+}
+
+#[test]
+fn retained_pool_spec_keeps_historical_generation_encoding() {
+    let original = spec();
+    let encoded = serde_json::to_value(&original).unwrap();
+    assert!(encoded.get("generation").is_none());
+    let updated = original.with_generation(u64::MAX);
+    let mut expected = encoded;
+    expected["generation"] = json!(u64::MAX);
+    assert_eq!(serde_json::to_value(&updated).unwrap(), expected);
+    assert!(original.same_logical_shape(&updated));
+    let mut changed = updated;
+    changed.home.capacity_gib += 1;
+    assert!(!original.same_logical_shape(&changed));
+}

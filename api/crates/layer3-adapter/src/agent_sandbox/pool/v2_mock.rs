@@ -1,4 +1,5 @@
 //! In-memory Warm Pool adapter for fault, retry, and Watch tests.
+use super::NativePoolSpecValidation;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 

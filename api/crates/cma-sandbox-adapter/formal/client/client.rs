@@ -625,3 +625,6 @@ mod custody_key;
 mod custody_readback;
 
 mod provider_http;
+
+mod pool_claim_admission;
+mod pool_model_records;

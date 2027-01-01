@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/model_records_policy.rs
++++ b/src/agent_sandbox/pool/model_records_policy.rs
+@@ -24,3 +24,2 @@
+         && image_matches
+-        && home_matches
+ }

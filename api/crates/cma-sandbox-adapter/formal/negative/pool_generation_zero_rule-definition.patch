@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_records_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_records_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn pool_generation_zero_rule(generation: &u64, result: bool) -> bool {
+-    result <==> *generation == 0
++    result <==> *generation <= 1
+ }

@@ -213,6 +213,10 @@ pub use hosted::provider_identity as hosted_provider_identity;
 pub use hosted::provider_identity_policy as hosted_provider_identity_policy;
 
 pub use agent_sandbox::pool::runtime_upgrade_policy as native_runtime_upgrade_policy;
+pub use agent_sandbox::pool::claim_admission as pool_claim_admission;
+pub use agent_sandbox::pool::{
+    model_records as pool_model_records, model_records_policy as pool_model_records_policy,
+};
 pub use agent_sandbox::pool::{management_status, management_status_policy};
 pub use agent_sandbox::pool::{management_inventory, management_inventory_policy};
 pub use agent_sandbox::pool::management_selection;

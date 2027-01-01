@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/claim_admission.rs
++++ b/src/agent_sandbox/pool/claim_admission.rs
+@@ -61,3 +61,2 @@
+         && dns_label(fields.template_name)
+-        && dns_label(fields.template_uid)
+ }
