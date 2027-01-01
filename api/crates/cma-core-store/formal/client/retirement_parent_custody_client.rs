@@ -95,11 +95,26 @@ pub fn check_home_history_covers() {
     let matches = |entry: &u64, target: &u64| -> (covered: bool)
         ensures covered == (*entry == *target)
     { *entry == *target };
-    let absent = home_history_covers(&[], &9u64, matches);
-    let single = home_history_covers(&[9u64], &9u64, matches);
-    let many = home_history_covers(&[1u64, 2u64, 3u64], &9u64, matches);
-    let early = home_history_covers(&[9u64, 1u64, 2u64], &9u64, matches);
-    let late = home_history_covers(&[1u64, 2u64, 9u64], &9u64, matches);
+    let target = 9u64;
+    let empty: &[u64] = &[];
+    let sole_match: &[u64] = &[9u64];
+    let no_match: &[u64] = &[1u64, 2u64, 3u64];
+    let first_match: &[u64] = &[9u64, 1u64, 2u64];
+    let last_match: &[u64] = &[1u64, 2u64, 9u64];
+    let absent = home_history_covers(empty, &target, matches);
+    let single = home_history_covers(sole_match, &target, matches);
+    let many = home_history_covers(no_match, &target, matches);
+    let early = home_history_covers(first_match, &target, matches);
+    let late = home_history_covers(last_match, &target, matches);
+    proof! {
+        assert(home_payload_matches(sole_match, &target, matches, 0));
+        assert(home_payload_matches(first_match, &target, matches, 0));
+        assert(home_payload_matches(last_match, &target, matches, 2));
+        assert forall |i: int| 0 <= i < no_match@.len()
+            implies !(#[trigger] home_payload_matches(no_match, &target, matches, i)) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
     assert(!absent && single && !many && early && late); // checks home_history_coverage_rule with retirement_parent_custody_client::check_home_history_covers in retirement_parent_custody::home_history_uses_each_payload_until_the_first_match
 }
 
