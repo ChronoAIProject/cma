@@ -6,7 +6,7 @@ use std::{
 
 use cma_sandbox_adapter::{
     management_observation::{
-        create_pool_definition, ensure_pool_definition, PoolObservationError,
+        create_pool_definition, ensure_pool_definition, verify_pool_spec_pair, PoolObservationError,
     },
     management_status::native_pool_target,
     management_target::{apply_pool_target, PoolTargetError},
@@ -385,4 +385,35 @@ async fn pool_create_recovers_once_and_preserves_provider_error_order() {
         *calls.lock().unwrap(),
         [(http::Method::POST, json!(desired))]
     );
+}
+
+#[test]
+fn bound_pool_spec_verification_keeps_template_and_retirement_error_priority() {
+    let template = pool("template", "7", 2);
+    let actual = pool("pool", "8", 2);
+    let mut desired_template = pool("unused-template", "0", 3);
+    desired_template.types.as_mut().unwrap().kind = "SandboxTemplate".into();
+    let mut desired_pool = pool("unused-pool", "0", 3);
+    desired_pool.types.as_mut().unwrap().kind = "SandboxClaim".into();
+    assert!(matches!(
+        verify_pool_spec_pair(&template, &desired_template, &actual, &desired_pool),
+        Err(BoundPoolSpecError::Verification(
+            PoolVerificationError::ConfigurationDrift
+        ))
+    ));
+    assert!(matches!(
+        verify_pool_spec_pair(&template, &template, &actual, &desired_pool),
+        Err(BoundPoolSpecError::Verification(
+            PoolVerificationError::Conflict
+        ))
+    ));
+    for marker in ["cma/native-pool-retiring", "cma/native-cold-pool-retiring"] {
+        let mut retiring = actual.clone();
+        retiring.metadata.annotations = Some([(marker.into(), String::new())].into());
+        assert!(verify_pool_spec_pair(&template, &template, &retiring, &actual).is_ok());
+        assert!(matches!(
+            verify_pool_spec_pair(&template, &desired_template, &retiring, &desired_pool),
+            Err(BoundPoolSpecError::Retiring)
+        ));
+    }
 }

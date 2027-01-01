@@ -20,20 +20,12 @@ pub(super) fn admitting(pool: &DynamicObject) -> Result<()> {
 }
 
 impl AgentSandboxPools {
-    pub(super) async fn bound_resources(
-        &self,
-        binding: &NativePoolBinding,
-    ) -> Result<(DynamicObject, DynamicObject)> {
-        self.bound_resources_with(binding, |_| Ok(())).await
-    }
-
     /// Verify explicit template policy for an already-claimed home. Once a
     /// retiring `SandboxWarmPool` is orphan-deleted to drain unused spares,
     /// retained homes still validate the original `SandboxTemplate` (and still
     /// fail closed if the pool exists with a replaced UID or drifted spec).
     pub(super) async fn bound_template_policy(&self, binding: &NativePoolBinding) -> Result<()> {
-        let (desired, template, pool, desired_pool) =
-            self.load_bound_definitions(binding, |_| Ok(())).await?;
+        let (desired, template, pool, desired_pool) = self.load_bound_definitions(binding).await?;
         match (template, pool, desired_pool) {
             (Some(template), Some(pool), Some(desired_pool)) => {
                 Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
@@ -47,13 +39,12 @@ impl AgentSandboxPools {
         }
     }
 
-    pub(super) async fn bound_resources_with(
+    // formal: blocked — Verify both original definitions and preserve their absence flags. | Kubernetes reads and typed original object verification | Require the original template and pool before returning either object for resize or admission. | agent_sandbox::pool::management_tests::recorded_pool_definition_absence_checks_surviving_identity
+    pub(super) async fn bound_resources(
         &self,
         binding: &NativePoolBinding,
-        authority: impl FnOnce(&DynamicObject) -> Result<()>,
     ) -> Result<(DynamicObject, DynamicObject)> {
-        let (desired, template, pool, desired_pool) =
-            self.load_bound_definitions(binding, authority).await?;
+        let (desired, template, pool, desired_pool) = self.load_bound_definitions(binding).await?;
         match (template, pool, desired_pool) {
             (Some(template), Some(pool), Some(desired_pool)) => {
                 Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
@@ -66,11 +57,10 @@ impl AgentSandboxPools {
         }
     }
 
-    // formal: blocked — Read original definitions only after qualifying the retained binding. | Kubernetes reads, resource reconstruction and caller authority | Preserve both UID checks and the original provider and retirement order. | agent_sandbox::pool::management_tests::resize_never_recreates_missing_or_replaced_pool_or_template
+    // formal: blocked — Read original definitions only after qualifying the retained binding. | Kubernetes named reads and resource reconstruction | Preserve both UID checks and the original provider and retirement order. | agent_sandbox::pool::management_tests::resize_never_recreates_missing_or_replaced_pool_or_template
     async fn load_bound_definitions(
         &self,
         binding: &NativePoolBinding,
-        authority: impl FnOnce(&DynamicObject) -> Result<()>,
     ) -> Result<(
         DynamicObject,
         Option<DynamicObject>,
@@ -115,7 +105,6 @@ impl AgentSandboxPools {
             let desired_pool =
                 model::pool(&config, &binding.spec, &expected_template, target(pool)?)?;
             model::verify_identity(pool, &desired_pool)?;
-            authority(pool)?;
             if template.is_none() {
                 admitting(pool)?;
             }

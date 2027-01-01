@@ -2,6 +2,7 @@
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
     management_inventory::{list_pool_inventory, PoolInventoryError},
+    management_observation::verify_pool_spec_pair,
     management_plan_policy::{
         pool_cold_authority_matches, pool_plan_authority_matches, pool_plan_scope_matches,
     },
@@ -12,7 +13,7 @@ use cma_sandbox_adapter::{
     management_status::{native_pool_ready, native_pool_target},
     management_status_policy::{native_pool_canary_target_allowed, native_pool_target_value},
     management_target::{apply_pool_target, PoolTargetError},
-    management_target_policy::pool_resize_checks_seed,
+    management_target_policy::{pool_resize_checks_seed, BoundPoolSpecError},
 };
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
@@ -328,18 +329,19 @@ impl AgentSandboxPools {
             .and_then(|updated| status(binding.clone(), &updated))
     }
 
+    // formal: blocked — Preserve Layer 3 errors for the verified original pair. | Kubernetes typed spec and retirement error conversion | Map the Adapter result once after its original template-first comparison. | agent_sandbox::pool::policy_read_tests::policy_binding_preserves_template_identity_and_pool_authority_errors
     pub(super) fn verify_pool_specs(
         template: &DynamicObject,
         desired_template: &DynamicObject,
         pool: &DynamicObject,
         desired_pool: &DynamicObject,
     ) -> Result<()> {
-        let specs = model::verify_spec(template, desired_template)
-            .and_then(|()| model::verify_spec(pool, desired_pool));
-        if specs.is_err() {
-            super::binding_resources::admitting(pool)?;
-        }
-        specs
+        verify_pool_spec_pair(template, desired_template, pool, desired_pool).map_err(|error| {
+            match error {
+                BoundPoolSpecError::Verification(error) => model::pool_verification_error(error),
+                BoundPoolSpecError::Retiring => pool_target_error(PoolTargetError::Retiring),
+            }
+        })
     }
 
     // formal: blocked — Submit the original pool and desired target to the Adapter update. | Kubernetes response and existing Layer 3 error mapping | Preserve the replica target, identity preconditions and original provider error. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy

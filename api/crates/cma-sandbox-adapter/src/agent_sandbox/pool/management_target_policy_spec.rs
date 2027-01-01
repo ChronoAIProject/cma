@@ -66,4 +66,22 @@ pub open spec fn pool_create_readback_rule<T, E>(
     }
 }
 
+pub open spec fn bound_pool_spec_result_rule<E>(
+    specs: Result<(), E>,
+    retiring: bool,
+    cold_retiring: bool,
+    result: Result<(), BoundPoolSpecError<E>>,
+) -> bool {
+    match specs {
+        Ok(()) => result == Ok(()),
+        Err(error) => {
+            if retiring || cold_retiring {
+                result == Err(BoundPoolSpecError::Retiring)
+            } else {
+                result == Err(BoundPoolSpecError::Verification(error))
+            }
+        }
+    }
+}
+
 }

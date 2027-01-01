@@ -74,4 +74,12 @@ pub fn pool_failed_create_keeps_the_exact_readback_payload() {
     assert(recovered == Ok(7) && absent == Err(504) && failed == Err(429)); // checks pool_create_readback_rule with pool_management_target::pool_failed_create_keeps_the_exact_readback_payload in pool_management_target::pool_create_recovers_once_and_preserves_provider_error_order
 }
 
+pub fn original_spec_error_yields_only_to_an_actual_retirement_marker() {
+    let matching = bound_pool_spec_result::<u32>(Ok(()), true, true);
+    let mismatch = bound_pool_spec_result(Err(5u32), false, false);
+    let ordinary = bound_pool_spec_result(Err(5u32), true, false);
+    let cold = bound_pool_spec_result(Err(5u32), false, true);
+    assert(matching == Ok(()) && mismatch == Err(BoundPoolSpecError::Verification(5)) && ordinary == Err(BoundPoolSpecError::Retiring) && cold == Err(BoundPoolSpecError::Retiring)); // checks bound_pool_spec_result_rule with pool_management_target::original_spec_error_yields_only_to_an_actual_retirement_marker in pool_management_target::bound_pool_spec_verification_keeps_template_and_retirement_error_priority
+}
+
 }

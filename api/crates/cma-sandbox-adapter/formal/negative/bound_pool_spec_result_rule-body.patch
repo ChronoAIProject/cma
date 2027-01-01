@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -87,3 +87,3 @@
+         Ok(()) => Ok(()),
+-        Err(error) if pool_admission_is_open(retiring, cold_retiring) => {
++        Err(error) if pool_admission_is_open(retiring, false) => {
+             Err(BoundPoolSpecError::Verification(error))

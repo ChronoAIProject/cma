@@ -69,3 +69,25 @@ pub fn pool_create_readback<T, E>(create_error: E, observed: Result<Option<T>, E
         Err(read_error) => Err(read_error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum BoundPoolSpecError<E> {
+    Verification(E),
+    Retiring,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_pool_spec_result_rule(specs, retiring, cold_retiring, result)))]
+pub fn bound_pool_spec_result<E>(
+    specs: Result<(), E>,
+    retiring: bool,
+    cold_retiring: bool,
+) -> Result<(), BoundPoolSpecError<E>> {
+    match specs {
+        Ok(()) => Ok(()),
+        Err(error) if pool_admission_is_open(retiring, cold_retiring) => {
+            Err(BoundPoolSpecError::Verification(error))
+        }
+        Err(_) => Err(BoundPoolSpecError::Retiring),
+    }
+}

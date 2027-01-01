@@ -6,8 +6,9 @@ use kube::{
 };
 
 use super::{
-    management_target_policy::pool_create_readback,
-    model_verify::{verify, PoolVerificationError},
+    management_target::pool_retirement_markers,
+    management_target_policy::{bound_pool_spec_result, pool_create_readback, BoundPoolSpecError},
+    model_verify::{verify, verify_spec, PoolVerificationError},
 };
 
 #[derive(Debug)]
@@ -49,4 +50,21 @@ pub async fn create_pool_definition(
     };
     verify(&actual, desired).map_err(PoolObservationError::Verification)?;
     Ok(actual)
+}
+
+// formal: blocked — Check the original template and pool specifications in order. | Kubernetes spec comparison and annotation reads | Read retirement markers only when a spec failed and preserve the original error priority. | pool_management_target::bound_pool_spec_verification_keeps_template_and_retirement_error_priority
+pub fn verify_pool_spec_pair(
+    template: &DynamicObject,
+    desired_template: &DynamicObject,
+    pool: &DynamicObject,
+    desired_pool: &DynamicObject,
+) -> Result<(), BoundPoolSpecError<PoolVerificationError>> {
+    let specs =
+        verify_spec(template, desired_template).and_then(|()| verify_spec(pool, desired_pool));
+    let (retiring, cold_retiring) = if specs.is_err() {
+        pool_retirement_markers(pool)
+    } else {
+        (false, false)
+    };
+    bound_pool_spec_result(specs, retiring, cold_retiring)
 }
