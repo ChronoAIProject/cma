@@ -16,7 +16,7 @@ pub use rules::ControlKind;
 use rules::{
     control_id_valid, delete_continues, delete_replayed, owner_action, receipt_consistent,
     receipt_field, receipt_replayed, receipt_subject_matches, receipts_ordered, stop_continues,
-    teardown_target, ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
+    ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
 };
 
 pub const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
@@ -120,24 +120,6 @@ impl ControlOperation {
         let mut update = Document::new();
         update.insert(receipt_field(self.request.kind()), receipt);
         Ok(update)
-    }
-
-    // formal: core — Expect the stopped Agent after a restart teardown. | Layer 2 control request | Clone the operation and write the selected status and revision. | agent_control_receipt::rules::teardown_target
-    pub fn delete_after_restart_teardown(&self, revision: u64) -> Self {
-        let expected = self.request.target();
-        let (status, revision) = teardown_target(
-            self.request.kind(),
-            (expected.expected_status, expected.expected_revision),
-            revision,
-        );
-        let mut operation = self.clone();
-        let target = match &mut operation.request {
-            rules::ControlRequest::Stop(stop) => &mut stop.target,
-            rules::ControlRequest::Delete(delete) => &mut delete.target,
-        };
-        target.expected_status = status;
-        target.expected_revision = revision;
-        operation
     }
 
     // formal: core — Report whether the stored receipt of this kind records this operation. | Layer 2 control request | Borrow the receipt of the same kind and compare the derived request equality. | agent_control_receipt::rules::receipt_replayed

@@ -139,13 +139,4 @@ pub open spec fn receipt_replay_rule<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(
     }
 }
 
-pub open spec fn teardown_target_rule(
-    kind: ControlKind, expected: (AgentStatus, u64), revision: u64, result: (AgentStatus, u64),
-) -> bool {
-    match kind {
-        ControlKind::Stop => result == expected,
-        ControlKind::Delete => result.0 is Stopped && result.1 == revision,
-    }
-}
-
 }

@@ -302,22 +302,6 @@ fn an_operation_is_recorded_once() {
 }
 
 #[test]
-fn a_teardown_moves_only_a_delete() {
-    let agent = super::retained_decisions::agent();
-    let stop = operation(stop_of(&agent, AgentStopReason::Owner), "a");
-    let kept = stop.delete_after_restart_teardown(9);
-    assert_eq!(kept.request.target(), stop.request.target());
-
-    let delete = operation(delete_of(&agent), "b");
-    let moved = delete.delete_after_restart_teardown(9);
-    assert_eq!(moved.id(), delete.id());
-    let mut expected = delete.request.target().clone();
-    expected.expected_status = AgentStatus::Stopped;
-    expected.expected_revision = 9;
-    assert_eq!(moved.request.target(), &expected);
-}
-
-#[test]
 fn control_identity_is_reused_for_exact_revision_and_retains_historical_ids() {
     let target = AgentControlTarget {
         agent_id: layer2_core::AgentId("agent-test".into()),

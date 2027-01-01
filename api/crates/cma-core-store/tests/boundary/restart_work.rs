@@ -1,13 +1,12 @@
 //! The stored work of an accepted Restart, with real rows, ledgers and Opens.
 use cma_core_store::{
     agent_control_receipt::StoredControlReceipts,
-    agent_control_receipt::{ControlOperation, ControlRequest},
     agent_restart_predecessor::{
         predecessor_fields, ACTIVE_RESTART_FIELD, FIELD as PREDECESSOR_FIELD,
     },
     agent_restart_work::{
-        decode_recorded_open, encode_acceptance, read_restart_record, read_teardown, read_work,
-        receipt_key, restart_operation_id, valid_open, DISPATCH_FIELD, TEARDOWN_FIELD,
+        decode_recorded_open, encode_acceptance, read_restart_record, read_work, receipt_key,
+        restart_operation_id, valid_open, DISPATCH_FIELD,
     },
     restart_acceptance_receipt, DOCUMENT_SCHEMA_VERSION,
 };
@@ -16,9 +15,8 @@ use layer2_core::{
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind},
         store::{
-            AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentRestartAcceptance,
-            AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest,
-            SandboxStoreError,
+            AgentControlStoreError, AgentRestartAcceptance, AgentRestartSource,
+            AgentRuntimeLineage, AgentStopReceipt, SandboxStoreError,
         },
         Agent, AgentCleanupDebt, AgentEffect, AgentStatus, AgentStopReason, AgentWorkReceipt,
     },
@@ -369,73 +367,26 @@ fn a_recorded_open_is_the_only_unresolved_effect() {
 }
 
 #[test]
-fn a_teardown_belongs_to_its_restart() {
+fn a_requested_stop_ends_the_work() {
     let (mut agent, lease, accepted) = restarting();
-    let mut row = restart_row(&lease, &accepted);
-    let open = next_open(&agent, 4, Some("kept-conversation"));
-    row.insert(DISPATCH_FIELD, record_bson(&open).unwrap());
-    agent.work.cleanup_debt.push(AgentCleanupDebt::open(
-        open.operation_id.clone(),
-        open.request_sha256.clone(),
-    ));
-    assert!(conflict(read_teardown(&row, &agent)));
-    let request = ControlRequest::Stop(AgentStopRequest {
-        target: AgentControlTarget {
-            agent_id: agent.id.clone(),
-            worktree_id: agent.worktree_id.clone(),
-            workspace_id: agent.workspace_id.clone(),
-            sandbox_id: agent.sandbox_id.clone(),
-            owner: agent.owner.clone(),
-            expected_status: AgentStatus::Restarting,
-            expected_revision: 8,
-        },
-        reason: AgentStopReason::Owner,
-        requested_at: "2026-01-01T00:02:00Z".into(),
-    });
-    let operation = ControlOperation::for_owner_request(request.clone()).unwrap();
-    row.insert(
-        TEARDOWN_FIELD,
-        doc! {
-            "operation_id": operation.id(),
-            "request": record_bson(&request).unwrap(),
-            "restart_operation_id": &accepted.operation_id,
-            "predecessor": row.get(PREDECESSOR_FIELD).unwrap().clone(),
-            "revision": 9_i64,
-        },
-    );
-    // Without the reason on the Agent the request was never scheduled.
-    assert!(corrupt(read_teardown(&row, &agent)));
-    agent.requested_stop_reason = Some(AgentStopReason::Owner);
-    assert!(conflict(read_work(&row, &agent)));
-    assert!(read_restart_record(&row, &agent).is_ok());
-    let (teardown, stored) = read_teardown(&row, &agent).unwrap();
-    assert_eq!(teardown.operation_id, operation.id());
-    assert_eq!(teardown.acceptance, accepted);
-    assert_eq!(teardown.open, open);
-    assert!(stored.request == request);
-
-    let changes: [fn(&mut Document); 7] = [
-        |stored| drop(stored.insert("restart_operation_id", "other")),
-        |stored| drop(stored.insert("revision", 10_i64)),
-        |stored| drop(stored.insert("revision", -1_i64)),
-        |stored| drop(stored.insert("predecessor", "other")),
-        |stored| drop(stored.insert("operation_id", "other")),
-        |stored| drop(stored.insert("extra", true)),
-        |stored| drop(stored.remove("request")),
-    ];
-    for (index, change) in changes.into_iter().enumerate() {
-        let mut other = row.clone();
-        change(other.get_document_mut(TEARDOWN_FIELD).unwrap());
-        assert!(corrupt(read_teardown(&other, &agent)), "{index}");
+    let row = restart_row(&lease, &accepted);
+    assert!(read_work(&row, &agent).is_ok());
+    for reason in [
+        AgentStopReason::Owner,
+        AgentStopReason::Operator,
+        AgentStopReason::RuntimeLost,
+        AgentStopReason::SandboxRetired,
+        AgentStopReason::BindingRetired,
+        AgentStopReason::Failed,
+    ] {
+        agent.requested_stop_reason = Some(reason);
+        assert!(conflict(read_work(&row, &agent)));
+        // The record itself stays readable for the Stop.
+        assert!(read_restart_record(&row, &agent).is_ok());
     }
-    let mut other = agent.clone();
-    other.owner.0.push('x');
-    assert!(corrupt(read_teardown(&row, &other)));
-    let mut other = agent.clone();
-    other.status = AgentStatus::Stopped;
-    assert!(conflict(read_teardown(&row, &other)));
-    row.insert(TEARDOWN_FIELD, Bson::Null);
-    assert!(corrupt(read_teardown(&row, &agent)));
+    agent.requested_stop_reason = None;
+    agent.status = AgentStatus::Stopped;
+    assert!(conflict(read_work(&row, &agent)));
 }
 
 #[test]
@@ -468,72 +419,5 @@ fn every_effect_of_the_ledger_keeps_its_meaning() {
             completed_at: STOPPED.into(),
         });
         assert_eq!(read_work(&row, &completed).is_ok(), !process, "{effect:?}");
-    }
-}
-
-#[test]
-fn a_teardown_keeps_the_reason_of_its_request() {
-    let (mut agent, lease, accepted) = restarting();
-    let mut row = restart_row(&lease, &accepted);
-    let open = next_open(&agent, 4, Some("kept-conversation"));
-    row.insert(DISPATCH_FIELD, record_bson(&open).unwrap());
-    agent.work.cleanup_debt.push(AgentCleanupDebt::open(
-        open.operation_id.clone(),
-        open.request_sha256.clone(),
-    ));
-    let target = AgentControlTarget {
-        agent_id: agent.id.clone(),
-        worktree_id: agent.worktree_id.clone(),
-        workspace_id: agent.workspace_id.clone(),
-        sandbox_id: agent.sandbox_id.clone(),
-        owner: agent.owner.clone(),
-        expected_status: AgentStatus::Restarting,
-        expected_revision: 8,
-    };
-    let requested_at = "2026-01-01T00:02:00Z".to_owned();
-    let reasons = [
-        AgentStopReason::Owner,
-        AgentStopReason::Operator,
-        AgentStopReason::RuntimeLost,
-        AgentStopReason::SandboxRetired,
-        AgentStopReason::BindingRetired,
-        AgentStopReason::Failed,
-    ];
-    let deleted = ControlRequest::Delete(AgentDeleteRequest {
-        target: target.clone(),
-        requested_at: requested_at.clone(),
-    });
-    // A Delete stops the Agent for its owner.
-    let mut requests = vec![(deleted, AgentStopReason::Owner)];
-    requests.extend(reasons.iter().map(|reason| {
-        let stop = ControlRequest::Stop(AgentStopRequest {
-            target: target.clone(),
-            reason: reason.clone(),
-            requested_at: requested_at.clone(),
-        });
-        (stop, reason.clone())
-    }));
-    for (request, expected) in requests {
-        row.insert(
-            TEARDOWN_FIELD,
-            doc! {
-                "operation_id": format!("ctl_{}", "0".repeat(32)),
-                "request": record_bson(&request).unwrap(),
-                "restart_operation_id": &accepted.operation_id,
-                "predecessor": row.get(PREDECESSOR_FIELD).unwrap().clone(),
-                "revision": 9_i64,
-            },
-        );
-        for reason in &reasons {
-            agent.requested_stop_reason = Some(reason.clone());
-            let read = read_teardown(&row, &agent);
-            if *reason == expected {
-                let (_, operation) = read.unwrap();
-                assert_eq!(operation.id(), format!("ctl_{}", "0".repeat(32)));
-                assert!(operation.request == request);
-            } else {
-                assert!(corrupt(read), "{reason:?}");
-            }
-        }
     }
 }

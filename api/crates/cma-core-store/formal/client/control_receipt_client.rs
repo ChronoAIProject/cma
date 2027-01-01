@@ -136,12 +136,6 @@ fn a_replay_repeats_the_whole_request<'a>(id: &'a str, other: &'a str, first: &'
     assert(same && !renamed && !moved && !changed && !absent); // checks receipt_replay_rule with control_receipt_client::a_replay_repeats_the_whole_request in control_receipt::an_operation_is_recorded_once
 }
 
-fn only_a_delete_moves_its_target() {
-    let stop = teardown_target(ControlKind::Stop, (AgentStatus::Ready, 7), 9);
-    let delete = teardown_target(ControlKind::Delete, (AgentStatus::Failed, 7), 9);
-    assert(stop.0 is Ready && stop.1 == 7 && delete.0 is Stopped && delete.1 == 9); // checks teardown_target_rule with control_receipt_client::only_a_delete_moves_its_target in control_receipt::a_teardown_moves_only_a_delete
-}
-
 fn a_delete_is_answered_by_its_workflow_and_its_outcome<'a>(reason: &'a str, other: &'a str, at: &'a str, failure: &'a u64)
     requires reason@ != other@,
 {

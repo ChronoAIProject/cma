@@ -1,10 +1,10 @@
-//! The stored work of an accepted Agent Restart: its acceptance, its recorded Open and its teardown request.
+//! The stored work of an accepted Agent Restart: its acceptance and its recorded Open.
 use cma_sandbox_domain::lease::ActiveOpLease;
 use layer2_core::{
     sandbox::{
         store::{
-            AgentControlStoreError, AgentRestartAcceptance, AgentRestartSource,
-            AgentRestartTeardown, AgentRestartWork, AgentRuntimeLineage, SandboxStoreError,
+            AgentControlStoreError, AgentRestartAcceptance, AgentRestartSource, AgentRestartWork,
+            AgentRuntimeLineage, SandboxStoreError,
         },
         Agent, AgentEffect, AgentStopReason,
     },
@@ -15,14 +15,12 @@ use mongodb::bson::{
     deserialize_from_bson, deserialize_from_document, doc, spec::BinarySubtype, Binary, Bson,
     Document,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    agent_control_receipt::{subject, ControlOperation, ControlRequest},
     agent_restart_predecessor::{
-        accepted, qualified_restart_source, restart_agent, rules::LaterRuntime,
-        ACTIVE_RESTART_FIELD, FIELD as PREDECESSOR_FIELD,
+        accepted, qualified_restart_source, rules::LaterRuntime, ACTIVE_RESTART_FIELD,
     },
     DOCUMENT_SCHEMA_VERSION,
 };
@@ -30,23 +28,11 @@ use crate::{
 pub mod rules;
 use rules::{
     open_authority, open_continues, open_recorded, restart_ledger, restart_running,
-    teardown_present, teardown_requested, AuthorityStanding, LedgerEntry, ProcessEffect,
-    RecordedOpen, TeardownRequest,
+    AuthorityStanding, LedgerEntry, ProcessEffect, RecordedOpen,
 };
 
 pub const DISPATCH_FIELD: &str = "control_restart_dispatch_v1";
-pub const TEARDOWN_FIELD: &str = "control_restart_teardown_v1";
 pub const HISTORICAL_RUNTIME: &str = "restart_runtime";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Witness {
-    operation_id: String,
-    request: ControlRequest,
-    restart_operation_id: String,
-    predecessor: Bson,
-    revision: i64,
-}
 
 /// Read the work of a restarting Agent that nobody asked to stop.
 // formal: core — Refuse the work of an Agent that does not restart or that has a stop request. | Layer 2 Agent | Borrow the status and the reason, then read the stored record. | agent_restart_work::rules::restart_running
@@ -153,44 +139,6 @@ pub fn decode_recorded_open(
         return Err(invalid());
     }
     Ok(open)
-}
-
-/// Read the stored request that ends an unfinished Restart, with the operation that it names.
-// formal: core — Return the teardown only when it belongs to this Restart and to its consumed Stop. | BSON and Serde decoder | Decode the request, read the Restart, then compare both; the operation ID is checked last. | agent_restart_work::rules::teardown_requested
-pub fn read_teardown(
-    row: &Document,
-    agent: &Agent,
-) -> Result<(AgentRestartTeardown, ControlOperation), SandboxStoreError> {
-    let corrupt =
-        || SandboxStoreError::Corrupt("stored Agent restart teardown is inconsistent".into());
-    let stored = teardown_present(agent.status, row.get(TEARDOWN_FIELD))
-        .ok_or(SandboxStoreError::Conflict)?;
-    let witness: Witness =
-        deserialize_from_document(stored.as_document().ok_or_else(corrupt)?.clone())
-            .map_err(|_| corrupt())?;
-    let work = read_restart_record(row, agent)?;
-    let open = work.dispatched_open.ok_or_else(corrupt)?;
-    if !teardown_requested(
-        &teardown_request(&witness),
-        &restart_agent(agent).subject,
-        agent.revision,
-        requested(agent),
-        &accepted(&work.acceptance),
-        || row.get(PREDECESSOR_FIELD) == Some(&witness.predecessor),
-    ) {
-        return Err(corrupt());
-    }
-    let operation =
-        ControlOperation::restore(witness.request, witness.operation_id).map_err(|_| corrupt())?;
-    Ok((
-        AgentRestartTeardown {
-            operation_id: operation.id().into(),
-            acceptance: work.acceptance,
-            lease: work.lease,
-            open,
-        },
-        operation,
-    ))
 }
 
 /// The key under which one Restart request is stored.
@@ -307,26 +255,10 @@ fn receipt(receipt: &layer2_core::sandbox::AgentWorkReceipt) -> LedgerEntry<'_> 
     }
 }
 
-// formal: blocked — Borrow the requested stop reason by its fixed name. | Layer 2 stop reason | An absent reason stays absent. | restart_work::a_teardown_belongs_to_its_restart
+// formal: blocked — Borrow the requested stop reason by its fixed name. | Layer 2 stop reason | An absent reason stays absent. | restart_work::a_requested_stop_ends_the_work
 fn requested(agent: &Agent) -> Option<&'static str> {
     agent
         .requested_stop_reason
         .as_ref()
         .map(AgentStopReason::as_str)
-}
-
-// formal: blocked — Borrow a stored teardown request. | Layer 2 control request | Each text is borrowed and each number is copied unchanged; a Delete has no reason. | restart_work::a_teardown_keeps_the_reason_of_its_request
-fn teardown_request(witness: &Witness) -> TeardownRequest<'_> {
-    let target = witness.request.target();
-    let (_, reason) = witness
-        .request
-        .either(|stop| Some(stop.reason.as_str()), |_| None);
-    TeardownRequest {
-        subject: subject(target),
-        status: target.expected_status,
-        expected: target.expected_revision,
-        revision: witness.revision,
-        reason,
-        restart: &witness.restart_operation_id,
-    }
 }

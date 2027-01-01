@@ -1,7 +1,0 @@
---- a/src/agent_control_receipt/rules.rs
-+++ b/src/agent_control_receipt/rules.rs
-@@ -317,3 +317,3 @@
-         ControlKind::Stop => expected,
--        ControlKind::Delete => (AgentStatus::Stopped, revision),
-+        ControlKind::Delete => (AgentStatus::Stopped, expected.1),
-     }

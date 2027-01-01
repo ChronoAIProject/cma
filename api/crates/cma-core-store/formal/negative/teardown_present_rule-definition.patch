@@ -1,7 +1,0 @@
---- a/src/agent_restart_work/rules_spec.rs
-+++ b/src/agent_restart_work/rules_spec.rs
-@@ -77,3 +77,3 @@
- pub open spec fn teardown_present_rule<V>(status: AgentStatus, stored: Option<V>, result: Option<V>) -> bool {
--    result == (if status is Restarting { stored } else { None })
-+    status is Restarting ==> result == stored
- }

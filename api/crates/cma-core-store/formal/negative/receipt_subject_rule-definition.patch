@@ -1,6 +1,6 @@
 --- a/src/agent_control_receipt/rules_spec.rs
 +++ b/src/agent_control_receipt/rules_spec.rs
-@@ -92,3 +92,3 @@
+@@ -103,3 +103,3 @@
          &&& target.owner@ == agent.owner@
 -        &&& 0 <= scheduled <= revision
 +        &&& result

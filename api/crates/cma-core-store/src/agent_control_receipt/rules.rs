@@ -321,16 +321,3 @@ pub fn receipt_replayed<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(
         None => false,
     }
 }
-
-// Rule — After a restart teardown a Delete expects the stopped Agent at the new revision; a Stop keeps its target.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures teardown_target_rule(kind, expected, revision, result)))]
-pub fn teardown_target(
-    kind: ControlKind,
-    expected: (AgentStatus, u64),
-    revision: u64,
-) -> (AgentStatus, u64) {
-    match kind {
-        ControlKind::Stop => expected,
-        ControlKind::Delete => (AgentStatus::Stopped, revision),
-    }
-}

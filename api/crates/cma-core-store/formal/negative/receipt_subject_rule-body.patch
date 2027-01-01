@@ -1,6 +1,6 @@
 --- a/src/agent_control_receipt/rules.rs
 +++ b/src/agent_control_receipt/rules.rs
-@@ -244,3 +244,3 @@
+@@ -260,3 +260,3 @@
          && scheduled >= 0
 -        && scheduled as u64 <= revision
 +        && scheduled as u64 <= u64::MAX
