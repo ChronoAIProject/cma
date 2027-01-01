@@ -26,7 +26,7 @@ pub fn check_released_image_to_apply() {
 
 pub fn check_historical_policy_order() {
     let ordered = historical_policy_order();
-    assert(ordered[0] is None && ordered[1] == Some("false") && ordered[2] == Some("true")); // checks historical_policy_order_rule with check_historical_policy_order in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
+    assert(ordered[0] is None && ordered[1] is Some && (ordered[1]->0)@ == "false"@ && ordered[2] is Some && (ordered[2]->0)@ == "true"@); // checks historical_policy_order_rule with check_historical_policy_order in retained_deployment_policy::retained_route_and_upgrade_keep_exact_observations
 }
 
 pub fn check_retained_journal_home() {

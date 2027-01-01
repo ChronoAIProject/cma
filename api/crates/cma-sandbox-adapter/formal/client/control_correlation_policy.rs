@@ -326,6 +326,9 @@ pub fn check_hosted_resource_receipt_admission(base: &str)
     let branch = hosted_resource_receipt_admission("slot", "slot", Some("operation"), base, base, LookupBranch(Some("operation")));
     let wrong_agent = hosted_resource_receipt_admission("slot", "other", Some("operation"), base, base, InspectShape);
     let wrong_home = hosted_resource_receipt_admission("slot", "slot", Some("operation"), base, base, InspectHomeSuffix(false));
+    assert(hosted_resource_requested_base_rule(base, base, true, true));
+    assert(hosted_resource_base_rule(base, base, true));
+    assert("slot"@ != "other"@) by(compute);
     assert(branch == ReadWorktreeSuffix && wrong_agent == Refuse && wrong_home == Refuse); // checks hosted_resource_receipt_admission_rule with check_hosted_resource_receipt_admission in control_correlation_policy::resource_receipt_keeps_all_scope_observations
 }
 
