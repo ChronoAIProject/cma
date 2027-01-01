@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -83,3 +83,2 @@
+         Some((observed, unreachable)) if observed.uid@ == expected.uid@
+-            && observed.restart_count == expected.restart_count
+             && (match (observed.container_id, expected.container_id) {

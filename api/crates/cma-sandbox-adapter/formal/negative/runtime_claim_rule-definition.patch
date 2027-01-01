@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    result == (recorded.0@ == observed.0@ && recorded.1@ == observed.1@
++    result == (recorded.0@ == observed.0@
+         && match (recorded.2, observed.2) {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -107,3 +107,3 @@
+ pub fn cleanup_namespace_matches(observed: Option<&str>, expected: &str) -> bool {
+-    matches!(observed, Some(observed) if observed == expected)
++    observed.is_some()
+ }

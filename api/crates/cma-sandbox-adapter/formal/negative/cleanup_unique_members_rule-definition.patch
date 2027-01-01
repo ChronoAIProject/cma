@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn cleanup_unique_members_rule(members: usize, unique: usize, result: bool) -> bool {
+-    result <==> members == unique
++    result <==> members >= unique
+ }

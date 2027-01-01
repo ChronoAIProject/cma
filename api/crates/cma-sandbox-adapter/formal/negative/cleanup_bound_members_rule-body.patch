@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -22,3 +22,3 @@
+         if cleanup_bound_member(assigned, name, recorded) {
+-            return true;
++            return false;
+         }

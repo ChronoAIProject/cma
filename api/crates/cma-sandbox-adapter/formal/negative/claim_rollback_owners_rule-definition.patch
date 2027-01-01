@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy_spec.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn claim_rollback_owners_rule(owners: Seq<(&str, &str)>, claim: &str, result: bool) -> bool {
+-    result <==> claim_rollback_owners_prefix(owners, claim, owners.len() as int)
++    result <==> claim_rollback_owners_prefix(owners, claim, owners.len() as int - 1)
+ }

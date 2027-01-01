@@ -3911,10 +3911,35 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Carry typed native provider lifecycle errors."
-items = ["lifecycle", "lifecycle::LifecycleError", "lifecycle::LifecycleError::Provider",
+text = "Read and mutate the exact original provider Sandbox and qualify original Claim, Pod and provider receipt finality."
+items = [
+    "lifecycle", "lifecycle::LifecycleError", "lifecycle::LifecycleError::Provider",
     "lifecycle::LifecycleError::Rejected", "lifecycle::LifecycleError::Unavailable",
-    "lifecycle::LifecycleError::Wire"]
+    "lifecycle::LifecycleError::Wire", "lifecycle::preflight", "lifecycle::resolve_desired",
+    "lifecycle::validate_admitted", "lifecycle::create_or_observe", "lifecycle::create_receipted",
+    "lifecycle::set_suspended", "lifecycle::delete_observed", "lifecycle::delete_receipted",
+    "lifecycle::wait_absent", "lifecycle::delete_parameters", "lifecycle_policy",
+    "lifecycle_policy::CreateAuthority", "lifecycle_policy::CreateAuthority::Journaled", "lifecycle_policy::CreateAuthority::Journaled::0",
+    "lifecycle_policy::CreateAuthority::Ordinary", "lifecycle_policy::CreateAuthority::Ordinary::0", "lifecycle_policy::CreateAuthority::Missing",
+    "lifecycle_policy::lifecycle_create_authority", "lifecycle_policy::lifecycle_api_resource",
+    "lifecycle_policy::lifecycle_required_resources_present",
+    "lifecycle_policy::lifecycle_annotations_match",
+    "lifecycle_policy::lifecycle_member_exists", "lifecycle_policy::lifecycle_mode",
+    "lifecycle_policy::lifecycle_missing_delete", "lifecycle_policy::admitted_metadata_matches",
+    "lifecycle_policy::legacy_volume_scope_matches",
+    "lifecycle_policy::LifecycleIncarnation", "lifecycle_policy::LifecycleIncarnation::scope",
+    "lifecycle_policy::LifecycleIncarnation::namespace", "lifecycle_policy::LifecycleIncarnation::name",
+    "lifecycle_policy::LifecycleIncarnation::uid", "lifecycle_policy::LifecycleIncarnation::generation",
+    "lifecycle_policy::LifecycleIncarnation::identity_digest", "lifecycle_policy::lifecycle_incarnation_matches",
+    "lifecycle_policy::lifecycle_annotation_matches", "lifecycle_policy::lifecycle_named_create",
+    "lifecycle_policy::LifecycleCreatePlan", "lifecycle_policy::LifecycleCreatePlan::Reuse",
+    "lifecycle_policy::LifecycleCreatePlan::Reuse::0", "lifecycle_policy::LifecycleCreatePlan::Post",
+    "lifecycle_policy::LifecycleCreatePlan::ExistingRefusal", "lifecycle_policy::lifecycle_create_response",
+    "lifecycle_policy::LifecyclePostResult", "lifecycle_policy::LifecyclePostResult::Applied",
+    "lifecycle_policy::LifecyclePostResult::Applied::0", "lifecycle_policy::LifecyclePostResult::ReadOriginal",
+    "lifecycle_policy::LifecyclePostResult::ReadOriginal::0", "lifecycle_policy::LifecyclePostResult::Failed",
+    "lifecycle_policy::LifecyclePostResult::Failed::0",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -4034,4 +4059,132 @@ items = [
     "legacy_home_policy::LegacyHomeMember::name", "legacy_home_policy::LegacyHomeMember::namespace",
     "legacy_home_policy::LegacyHomeMember::uid", "legacy_home_policy::LegacyHomeMember::version",
     "legacy_home_policy::LegacyHomeMember::deleting", "legacy_home_policy::LegacyHomeMember::owners",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify original numbered Create rollback observations and native controller disposal."
+items = [
+    "native_allocation_rollback",
+    "allocation_rollback_policy", "allocation_rollback_policy::rollback_runtime_claims_controller",
+    "allocation_rollback_policy::rollback_bound_runtime_matches",
+    "allocation_rollback_policy::rollback_refused_without_identity",
+    "allocation_rollback_policy::rollback_within_original_allocation",
+    "allocation_rollback_policy::RollbackAllocationFields", "allocation_rollback_policy::RollbackAllocationFields::scope",
+    "allocation_rollback_policy::RollbackAllocationFields::namespace", "allocation_rollback_policy::RollbackAllocationFields::sandbox_id",
+    "allocation_rollback_policy::RollbackAllocationFields::allocation_id", "allocation_rollback_policy::RollbackAllocationFields::operation_id",
+    "allocation_rollback_policy::RollbackAllocationFields::originating_fence", "allocation_rollback_policy::RollbackAllocationFields::runtime_generation",
+    "allocation_rollback_policy::rollback_refused_row_current", "allocation_rollback_policy::rollback_live_post_current",
+    "allocation_rollback_policy::RollbackDirectRuntime", "allocation_rollback_policy::RollbackDirectRuntime::None",
+    "allocation_rollback_policy::RollbackDirectRuntime::Direct", "allocation_rollback_policy::RollbackDirectRuntime::Direct::0",
+    "allocation_rollback_policy::RollbackDirectRuntime::CheckName", "allocation_rollback_policy::RollbackDirectRuntime::CheckName::0",
+    "allocation_rollback_policy::RollbackDirectRuntime::CheckName::1", "allocation_rollback_policy::rollback_direct_runtime",
+    "allocation_rollback_policy::RollbackClaimRoute", "allocation_rollback_policy::RollbackClaimRoute::DirectOnly",
+    "allocation_rollback_policy::RollbackClaimRoute::Pending", "allocation_rollback_policy::RollbackClaimRoute::CheckNative",
+    "allocation_rollback_policy::RollbackClaimRoute::CheckNative::0", "allocation_rollback_policy::RollbackClaimRoute::CheckNative::1",
+    "allocation_rollback_policy::RollbackClaimRoute::CheckNative::2",
+    "allocation_rollback_policy::rollback_claim_route", "allocation_rollback_policy::rollback_finish_native",
+    "allocation_rollback_policy::rollback_controller_scope_matches",
+    "allocation_rollback_policy::rollback_pod_closes_absence",
+    "allocation_rollback_policy::rollback_pod_owner_matches",
+    "allocation_rollback_policy::rollback_requires_delete",
+    "allocation_rollback_policy::rollback_tolerates_delete_code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original native retirement member, Home and receiver and preserve exact provider finality order."
+items = [
+    "retirement", "retirement::RetirementError", "retirement::RetirementError::Provider", "retirement::RetirementError::Provider::0",
+    "retirement::RetirementError::Rejected", "retirement::RetirementError::Rejected::0", "retirement::RetirementError::Unavailable", "retirement::RetirementError::Unavailable::0",
+    "retirement::probe_pod", "retirement::read_original_volume",
+    "retirement::probe_owned_member", "retirement::retire_exact", "retirement::verify_retired",
+    "retirement::retirement_identity_matches", "retirement::loopback_unavailable",
+    "retirement_policy", "retirement_policy::RetirementRoute", "retirement_policy::RetirementRoute::Uid",
+    "retirement_policy::RetirementRoute::Typed", "retirement_policy::RetirementRoute::None",
+    "retirement_policy::retirement_route", "retirement_policy::retirement_probe_allowed",
+    "retirement_policy::RetirementReceiverFields", "retirement_policy::RetirementReceiverFields::uid",
+    "retirement_policy::RetirementReceiverFields::container_id", "retirement_policy::RetirementReceiverFields::restart_count",
+    "retirement_policy::retirement_receiver_matches", "retirement_policy::RetirementChecks",
+    "retirement_policy::RetirementChecks::member_uid", "retirement_policy::RetirementChecks::member_spec",
+    "retirement_policy::RetirementChecks::member_version", "retirement_policy::RetirementChecks::absent_pods",
+    "retirement_policy::RetirementChecks::typed_receiver", "retirement_policy::retirement_checks",
+    "retirement_policy::retirement_member_absent", "retirement_policy::retirement_legacy_scope_matches",
+    "retirement_policy::retirement_has_version", "retirement_policy::retirement_volume_absence_allowed",
+    "retirement_policy::retirement_identity_field_matches", "retirement_policy::retirement_identity_fields_match",
+    "retirement_policy::retirement_socket_result",
+    "retirement_policy::hosted_retirement_probe_result",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify and publish the exact assigned provider runtime and preserve the retained retirement origin."
+items = [
+    "native_pool_runtime_admission",
+    "native_pool_runtime_admission_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained native cleanup members, successor Pods and home volume absence from Kubernetes evidence."
+items = [
+    "native_cleanup_inventory",
+    "cleanup_inventory_policy",
+    "cleanup_inventory_policy::SuccessorPod",
+    "cleanup_inventory_policy::SuccessorPod::Original",
+    "cleanup_inventory_policy::SuccessorPod::Unowned",
+    "cleanup_inventory_policy::SuccessorPod::Successor",
+    "cleanup_inventory_policy::RetirementVolume",
+    "cleanup_inventory_policy::RetirementVolume::Replaced",
+    "cleanup_inventory_policy::RetirementVolume::Present",
+    "cleanup_inventory_policy::RetirementVolume::Absent",
+    "cleanup_inventory_policy::cleanup_pod_present",
+    "cleanup_inventory_policy::cleanup_absence_version",
+    "cleanup_inventory_policy::cleanup_successor",
+    "cleanup_inventory_policy::cleanup_retirement_volume",
+    "cleanup_inventory_policy::cleanup_owner_matches",
+    "cleanup_inventory_policy::cleanup_member_identity",
+    "cleanup_inventory_policy::cleanup_namespace_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe the initial native Pod inventory and qualify exact foreign provenance before Home release."
+items = [
+    "native_cleanup_pod_metadata",
+    "cleanup_pod_metadata_policy", "cleanup_pod_metadata_policy::cleanup_bound_member",
+    "cleanup_pod_metadata_policy::cleanup_has_bound_member", "cleanup_pod_metadata_policy::cleanup_has_pod_owner",
+    "cleanup_pod_metadata_policy::cleanup_pod_metadata_matches", "cleanup_pod_metadata_policy::cleanup_initial_bookmark",
+    "cleanup_pod_metadata_policy::cleanup_foreign_orphan", "cleanup_pod_metadata_policy::cleanup_parent_matches",
+    "cleanup_pod_metadata_policy::cleanup_foreign_claim", "cleanup_pod_metadata_policy::cleanup_hex",
+    "cleanup_pod_metadata_policy::cleanup_pod_claim_match", "cleanup_pod_metadata_policy::cleanup_read_pod_parent",
+    "cleanup_pod_metadata_policy::cleanup_prefix", "cleanup_pod_metadata_policy::cleanup_pod_pending",
+    "cleanup_pod_metadata_policy::cleanup_pod_owner_matches", "cleanup_pod_metadata_policy::cleanup_parent_read_admitted",
+    "cleanup_pod_metadata_policy::cleanup_parent_controller", "cleanup_pod_metadata_policy::cleanup_cold_orphan",
+    "cleanup_pod_metadata_policy::cleanup_warm_orphan",
+    "cleanup_pod_metadata_policy::cleanup_requires_pod_parent",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture and reclaim only original native pool Claim, member and PVC authority under the original rollback guard."
+items = [
+    "native_pool_cleanup",
+    "native_pool_cleanup_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify exact cold or prepared Claim rollback authority and provider finality under the original durable guard."
+items = [
+    "native_claim_rollback",
+    "native_claim_rollback_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the native Home inventory checkpoint through Claim and parallel attachment observations."
+items = [
+    "native_home_inventory",
+    "native_home_inventory_policy",
 ]

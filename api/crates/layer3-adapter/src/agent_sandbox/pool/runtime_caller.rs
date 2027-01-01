@@ -20,9 +20,7 @@ use cma_sandbox_adapter::{
     },
 };
 
-pub(super) use cma_sandbox_adapter::native_runtime_rendering::{
-    strip_readiness_probe, strip_resumed_native_vct_spec,
-};
+pub(super) use cma_sandbox_adapter::native_runtime_rendering::strip_readiness_probe;
 pub(crate) use cma_sandbox_adapter::resume_placement::RUNTIME_REQUEST_ANNOTATION;
 
 impl AgentSandboxPools {

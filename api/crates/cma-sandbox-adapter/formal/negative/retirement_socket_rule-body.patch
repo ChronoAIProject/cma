@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -70,3 +70,3 @@
+     match bytes[0] {
+-        b'1' => Some(true),
++        b'1' => Some(false),
+         b'0' => Some(false),

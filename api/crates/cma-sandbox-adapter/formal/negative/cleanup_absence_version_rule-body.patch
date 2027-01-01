@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -16,3 +16,3 @@
+     match observed {
+-        Some(version) if !version.is_empty() && version != "0" => version,
++        Some(version) if !version.is_empty() => version,
+         _ => "absent-get",

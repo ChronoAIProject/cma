@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -28,3 +28,2 @@
+         && observed.generation == retained.generation
+-        && observed.identity_digest@ == retained.identity_digest@
+ }

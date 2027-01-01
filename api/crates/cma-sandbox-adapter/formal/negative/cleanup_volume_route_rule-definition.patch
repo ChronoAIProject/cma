@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn cleanup_volume_route_rule(native: bool, owner_count: usize, result: VolumeRoute) -> bool {
+-    result == if native {
++    result == if native && owner_count == 0 {
+         VolumeRoute::Native

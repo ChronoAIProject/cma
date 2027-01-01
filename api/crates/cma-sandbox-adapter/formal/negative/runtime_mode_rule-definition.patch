@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn runtime_mode_rule(has_spec: bool, mode: Option<&str>, result: bool) -> bool {
+-    result == (!has_spec && match mode { Some(value) => value@ == "Running"@, None => true })
++    result == (match mode { Some(value) => value@ == "Running"@, None => true })
+ }

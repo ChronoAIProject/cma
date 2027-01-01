@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -75,3 +75,3 @@
+ pub fn retirement_member_absent(present: bool) -> bool {
+-    !present
++    present
+ }

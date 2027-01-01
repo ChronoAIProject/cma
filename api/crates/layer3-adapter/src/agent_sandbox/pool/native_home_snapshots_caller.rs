@@ -184,7 +184,7 @@ impl AgentSandboxPools {
     }
 }
 
-#[path = "native_home_snapshot_validation.rs"]
+#[path = "native_home_snapshot_validation_caller.rs"]
 mod validation;
 use validation::*;
 

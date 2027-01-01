@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -53,3 +53,3 @@
+         ClaimCapture::Refuse
+-    } else if member.is_none() && observed.1.is_some() {
++    } else if member.is_none() && observed.1.is_none() {
+         ClaimCapture::Replace

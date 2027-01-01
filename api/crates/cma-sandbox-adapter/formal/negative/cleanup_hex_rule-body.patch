@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -67,3 +67,3 @@
+ pub fn cleanup_hex(bytes: &[u8], len: usize) -> bool {
+-    if bytes.len() != len {
++    if bytes.len() != len || len == 2 {
+         return false;

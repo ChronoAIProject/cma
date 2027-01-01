@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -26,3 +26,3 @@
+ pub fn retirement_probe_allowed(deleting: bool) -> bool {
+-    !deleting
++    deleting
+ }

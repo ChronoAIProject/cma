@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    result <==> lifecycle_catalog_has_prefix(observed, required, required.len() as int)
++    result <==> lifecycle_catalog_has_prefix(observed, required, required.len() as int - 1)
+ }

@@ -4,7 +4,7 @@ use std::{
 };
 
 use http::{Method, Request, Response};
-use kube::client::Body;
+use kube::{client::Body, ResourceExt};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
@@ -273,6 +273,9 @@ async fn provider_response(
         _ => panic!("unexpected provider request {}", head.uri),
     }
 }
+
+#[path = "allocation_rollback_authority_tests.rs"]
+mod authority_tests;
 
 #[tokio::test]
 async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() {

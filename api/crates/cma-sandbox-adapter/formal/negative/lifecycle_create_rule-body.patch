@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -19,3 +19,3 @@
+         (true, Some(key)) => CreateAuthority::Journaled(key),
+-        (true, None) => CreateAuthority::Missing,
++        (true, None) => CreateAuthority::Ordinary(None),
+         (false, key) => CreateAuthority::Ordinary(key),

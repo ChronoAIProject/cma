@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn retirement_legacy_scope_rule(request: Option<&str>, scope: &str, result: bool) -> bool {
+-    result <==> match request { Some(request) => request@ == scope@, None => true }
++    result <==> match request { Some(request) => request@ != scope@, None => true }
+ }

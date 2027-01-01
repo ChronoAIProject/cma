@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn cleanup_volume_replaced(recorded: Option<&str>, observed: &str) -> bool {
+-    matches!(recorded, Some(original) if original != observed)
++    matches!(recorded, Some(original) if original == observed)
+ }

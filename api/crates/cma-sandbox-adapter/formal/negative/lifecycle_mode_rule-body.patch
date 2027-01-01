@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -37,3 +37,3 @@
+     if suspended {
+-        "Suspended"
++        "Running"
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy_spec.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy_spec.rs
+@@ -14,3 +14,3 @@
+     result == !(match namespace { Some(value) => value@ == expected@, None => false }
+-        && name@ != claim@ && !recorded_member && !owned)
++        && name@ != claim@ && !owned)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -52,3 +52,3 @@
+         && name == expected_name
+-        && matches!(uid, Some(uid) if uid == expected_uid)
++
+ }

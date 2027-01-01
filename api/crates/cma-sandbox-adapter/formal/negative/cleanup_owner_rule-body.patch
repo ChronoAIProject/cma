@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -79,3 +79,2 @@
+         && uid == expected_uid
+-        && name == expected_name
+         && controller == Some(true)

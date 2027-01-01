@@ -28,6 +28,9 @@ mod native_claim_inventory;
 #[path = "boundary/native_file_read.rs"]
 mod native_file_read;
 
+#[path = "boundary/native_allocation_rollback.rs"]
+mod native_allocation_rollback;
+
 #[path = "boundary/native_context.rs"]
 mod native_context;
 
@@ -1145,3 +1148,27 @@ mod native_v2_claim_ownership;
 
 #[path = "boundary/native_claims.rs"]
 mod native_claims;
+
+#[path = "boundary/retirement_policy_client.rs"]
+mod retirement_policy_client;
+
+#[path = "boundary/native_lifecycle.rs"]
+mod native_lifecycle;
+
+#[path = "boundary/native_pool_runtime_admission.rs"]
+mod native_pool_runtime_admission;
+
+#[path = "boundary/native_cleanup_inventory.rs"]
+mod native_cleanup_inventory;
+
+#[path = "boundary/native_cleanup_pod_metadata.rs"]
+mod native_cleanup_pod_metadata;
+
+#[path = "boundary/native_pool_cleanup.rs"]
+mod native_pool_cleanup;
+
+#[path = "boundary/native_claim_rollback.rs"]
+mod native_claim_rollback;
+
+#[path = "boundary/native_home_inventory.rs"]
+mod native_home_inventory;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -66,3 +66,3 @@
+     if recorded.0 != observed.0
+-        || matches!((recorded.1, observed.1), (Some(original), Some(actual)) if original != actual)
++        || matches!((recorded.1, observed.1), (Some(original), Some(actual)) if original == actual)
+     {

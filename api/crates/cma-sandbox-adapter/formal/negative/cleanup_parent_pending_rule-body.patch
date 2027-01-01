@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -95,3 +95,3 @@
+         CleanupParentObservation::Claim(true) => Some("native claim deletion remains pending"),
+-        CleanupParentObservation::Members(remaining) if remaining > 0 => {
++        CleanupParentObservation::Members(remaining) if remaining > 1 => {
+             Some("native member deletion remains pending")

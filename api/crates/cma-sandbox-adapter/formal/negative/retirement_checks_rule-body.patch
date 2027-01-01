@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -67,3 +67,3 @@
+         member_spec: member_present && !uid_only,
+-        member_version: member_present && (suspended || uid_only),
++        member_version: member_present && suspended,
+         absent_pods: suspended,

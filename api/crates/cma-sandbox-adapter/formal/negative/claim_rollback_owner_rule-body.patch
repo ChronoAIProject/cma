@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn claim_rollback_member_owner(kind: &str, name: &str, claim: &str) -> bool {
+-    kind == "SandboxClaim" && name == claim
++    name == claim
+ }

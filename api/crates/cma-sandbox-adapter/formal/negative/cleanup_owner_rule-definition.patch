@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -43,3 +43,3 @@
+     result <==> api@ == expected_api@ && kind@ == "SandboxClaim"@
+-        && uid@ == expected_uid@ && name@ == expected_name@ && controller == Some(true)
++        && uid@ == expected_uid@ && controller == Some(true)
+ }

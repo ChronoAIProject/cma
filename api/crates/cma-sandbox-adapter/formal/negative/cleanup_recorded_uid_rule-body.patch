@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn cleanup_recorded_uid(observed: Option<&str>, recorded: Option<&str>) -> bool {
+-    matches!((observed, recorded), (Some(actual), Some(original)) if actual == original)
++    matches!((observed, recorded), (Some(actual), Some(original)) if actual != original)
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy.rs
+@@ -44,4 +44,3 @@
+ pub fn runtime_admission_mode_allowed(has_spec: bool, mode: Option<&str>) -> bool {
+-    !has_spec
+-        && match mode {
++    match mode {
+             Some(value) => value == "Running",

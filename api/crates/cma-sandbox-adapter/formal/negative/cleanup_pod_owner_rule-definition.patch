@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -90,3 +90,3 @@
+ ) -> bool {
+-    result <==> member_hit || cleanup_pod_claim_match_rule(uid, kind, name, claim_uid, claim_name, true)
++    result <==> cleanup_pod_claim_match_rule(uid, kind, name, claim_uid, claim_name, true)
+ }

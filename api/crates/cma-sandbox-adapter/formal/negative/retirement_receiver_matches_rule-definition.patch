@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -18,3 +18,3 @@
+     };
+-    result <==> observed.uid@ == expected.uid@ && observed.restart_count == expected.restart_count && same_container
++    result <==> observed.uid@ == expected.uid@ && same_container
+ }

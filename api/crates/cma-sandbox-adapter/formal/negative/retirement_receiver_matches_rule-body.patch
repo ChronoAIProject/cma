@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -40,3 +40,2 @@
+     observed.uid == expected.uid
+-        && observed.restart_count == expected.restart_count
+         && match (observed.container_id, expected.container_id) {

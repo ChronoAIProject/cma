@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -18,3 +18,2 @@
+     matches!(namespace, Some(namespace) if namespace == expected)
+-        && matches!(uid, Some(uid) if !uid.is_empty())
+         && !name.is_empty()

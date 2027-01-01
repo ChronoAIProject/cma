@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -78,3 +78,2 @@
+         && !deleting
+-        && lifecycle_member_exists(subject, expected_subject)
+ }

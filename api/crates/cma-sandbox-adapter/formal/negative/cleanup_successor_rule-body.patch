@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn cleanup_successor(observed: Option<&str>, predecessor: &str, owned: bool) -> SuccessorPod {
+-    if matches!(observed, Some(observed) if observed == predecessor) {
++    if !owned && matches!(observed, Some(observed) if observed == predecessor) {
+         SuccessorPod::Original

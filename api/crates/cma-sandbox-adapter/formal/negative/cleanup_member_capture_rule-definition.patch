@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -39,3 +39,3 @@
+     result == if recorded.0@ != observed.0@ || (match (recorded.1, observed.1) {
+-        (Some(recorded), Some(observed)) => recorded@ != observed@,
++        (Some(recorded), Some(observed)) => recorded@ == observed@,
+         _ => false,

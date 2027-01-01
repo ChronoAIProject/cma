@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy.rs
+@@ -67,3 +67,2 @@
+         || name == claim
+-        || recorded_member
+         || owned

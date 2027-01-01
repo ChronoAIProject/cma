@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn cleanup_hex_rule(bytes: Seq<u8>, len: usize, result: bool) -> bool {
+-    result <==> bytes.len() == len
++    result <==> bytes.len() == len + 1
+         && (forall |i: int| 0 <= i < bytes.len() ==> cleanup_hex_byte(#[trigger] bytes[i]))

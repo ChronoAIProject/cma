@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn cleanup_name_rule(observed: &str, expected: &str, result: bool) -> bool {
+-    result <==> observed@ == expected@
++    result <==> observed@ != expected@
+ }

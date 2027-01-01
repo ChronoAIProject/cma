@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn rollback_requires_delete_rule(deleting: bool, result: bool) -> bool {
+-    result <==> !deleting
++    result <==> deleting
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -15,3 +15,3 @@
+         (CleanupCause::PermanentRelease, CleanupParentEffects::StopPods) => true,
+-        (CleanupCause::Reclamation, CleanupParentEffects::Delete(None)) => true,
++        (CleanupCause::Reclamation | CleanupCause::PermanentRelease, CleanupParentEffects::Delete(None)) => true,
+         (CleanupCause::CreateRollback(original), CleanupParentEffects::Delete(Some(guard))) => original == guard,

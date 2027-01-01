@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn rollback_tolerates_delete_code_rule(code: u16, result: bool) -> bool {
+-    result <==> code == 404
++    result <==> code == 404 || code == 409
+ }

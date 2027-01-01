@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_inventory_policy.rs
++++ b/src/agent_sandbox/pool/home_inventory_policy.rs
+@@ -48,3 +48,3 @@
+ pub fn home_inventory_claim_request<T>(native: bool, request: &T) -> Option<&T> {
+-    if native {
++    if !native {
+         Some(request)

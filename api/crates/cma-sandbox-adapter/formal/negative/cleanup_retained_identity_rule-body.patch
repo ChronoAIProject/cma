@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -99,3 +99,2 @@
+         && observed.1 == expected.1
+-        && cleanup_recorded_uid(observed.2, Some(expected.2))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -36,3 +36,3 @@
+         } else { result is None },
+-        CleanupParentObservation::Members(remaining) => if remaining == 0 {
++        CleanupParentObservation::Members(remaining) => if remaining <= 1 {
+             result is None

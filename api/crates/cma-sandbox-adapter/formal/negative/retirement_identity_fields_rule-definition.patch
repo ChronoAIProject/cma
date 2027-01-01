@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -35,4 +35,3 @@
+         && (match observed.3 { Some(value) => value@ == expected.3@, None => false })
+-        && (match observed.4 { Some(value) => value@ == expected.4@, None => false })
+-        && (match observed.5 { Some(value) => value@ == expected.4@, None => false }))
++        && (match observed.4 { Some(value) => value@ == expected.4@, None => false }))
+ }

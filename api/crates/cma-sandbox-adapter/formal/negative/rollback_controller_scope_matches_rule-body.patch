@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -45,3 +45,3 @@
+     matches!((sandbox, generation), (Some(sandbox), Some(generation))
+-        if sandbox == original_sandbox && generation == original_generation)
++        if sandbox == original_sandbox)
+ }

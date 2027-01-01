@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy.rs
+@@ -27,3 +27,3 @@
+         {
+-            return true;
++            return false;
+         }

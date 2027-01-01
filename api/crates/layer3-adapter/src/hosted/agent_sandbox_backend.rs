@@ -32,7 +32,7 @@ mod binding;
 mod context;
 #[path = "agent_sandbox_file_read_caller.rs"]
 mod file_read;
-#[path = "agent_sandbox_retirement.rs"]
+#[path = "agent_sandbox_retirement_caller.rs"]
 mod retirement;
 #[path = "agent_sandbox_status_caller.rs"]
 mod status;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -71,3 +71,3 @@
+     result <==> prefix.len() <= text.len()
+-        && forall |i: int| 0 <= i < prefix.len() ==> #[trigger] text[i] == prefix[i]
++        && forall |i: int| 0 <= i < prefix.len() ==> #[trigger] text[text.len() - prefix.len() + i] == prefix[i]
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -74,4 +74,3 @@
+         RollbackClaimRoute::CheckNative(post, retained, native_runtime) =>
+-            claim == Some(post) && target == Some(retained)
+-            && native_runtime == if runtime_is_direct { None } else { runtime },
++            claim == Some(post) && target == Some(retained),
+     }

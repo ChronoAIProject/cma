@@ -2,7 +2,9 @@
 async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled() {
     use std::sync::atomic::Ordering::SeqCst;
 
-    use crate::agent_sandbox::{NativePoolBinding, NativePoolClaimRequest};
+    use crate::agent_sandbox::{
+        NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolMember,
+    };
     use crate::create_allocation::CreateAllocationClaim;
 
     let provider = Arc::new(Provider::default());
@@ -198,6 +200,93 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         proof.claim_compute_inventory(),
         Some(("absent-get", "absent-get"))
     );
+
+    let direct_name = journal
+        .record
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .post
+        .name
+        .clone();
+    let mut direct_runtime = rollback.clone();
+    direct_runtime.original_runtime =
+        Some(crate::RuntimeHandle(format!("agent-sandbox:{direct_name}:direct-uid")));
+    assert!(matches!(
+        client.finalize_create_allocation(&direct_runtime, journal.as_ref()).await,
+        Err(crate::AdapterError::Rejected(message))
+            if message == "refused Create has an allocation identity"
+    ));
+    let mut native_runtime = rollback.clone();
+    assert_ne!(direct_name, "native-member");
+    native_runtime.original_runtime =
+        Some(crate::RuntimeHandle("agent-sandbox:native-member:native-uid".into()));
+    assert!(matches!(
+        client.finalize_create_allocation(&native_runtime, journal.as_ref()).await,
+        Err(crate::AdapterError::Rejected(message))
+            if message == "refused Create has a native Claim identity"
+    ));
+
+    let controller = AllocationObject {
+        uid: "direct-controller-uid".into(),
+        resource_version: "direct-controller-version".into(),
+    };
+    let claim = AllocationObject {
+        uid: "native-claim-uid".into(),
+        resource_version: "native-claim-version".into(),
+    };
+    let request = rollback.native_claim.as_ref().unwrap().request.clone();
+    let cleanup = NativePoolCleanup {
+        claim: Some(NativePoolClaim {
+            request: request.clone(),
+            name: post.name.clone(),
+            uid: claim.uid.clone(),
+            resource_version: claim.resource_version.clone(),
+            sandbox_name: Some("native-member".into()),
+        }),
+        request,
+        members: vec![NativePoolMember {
+            name: "native-member".into(),
+            uid: "native-uid".into(),
+            pvc_uid: Some("native-volume-uid".into()),
+        }],
+    };
+    let direct = CreateAllocationFinality {
+        rollback: rollback.clone(),
+        controller: Some(controller.clone()),
+        claim: None,
+        claim_list_version: None,
+        claim_compute_inventory: None,
+        claim_cleanup: None,
+        controller_list_version: "direct-controllers".into(),
+        pod_list_version: "direct-pods".into(),
+    };
+    let native = CreateAllocationFinality {
+        rollback: rollback.clone(),
+        controller: None,
+        claim: Some(claim.clone()),
+        claim_list_version: Some("native-claims".into()),
+        claim_compute_inventory: None,
+        claim_cleanup: Some(cleanup.clone()),
+        controller_list_version: "native-controllers".into(),
+        pod_list_version: "native-pods".into(),
+    };
+    let mixed = merge_rollback_finality(direct, native);
+    assert!(mixed.matches(&rollback));
+    assert_eq!(mixed.controller(), Some(&controller));
+    assert_eq!(mixed.claim(), Some(&claim));
+    assert_eq!(mixed.claim_list_version(), Some("native-claims"));
+    assert_eq!(
+        mixed.inventory_versions(),
+        ("direct-controllers", "direct-pods"),
+    );
+    assert_eq!(
+        mixed.claim_compute_inventory(),
+        Some(("native-controllers", "native-pods")),
+    );
+    assert_eq!(mixed.claim_cleanup(), Some(&cleanup));
+
     let calls = provider.calls.lock().unwrap();
     assert_eq!(
         calls

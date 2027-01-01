@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn cleanup_plan_bound_rule(recorded: bool, members: usize, result: bool) -> bool {
+-    result == ((members == 0 || recorded) && members <= 16)
++    result == ((members == 0 || recorded) && members < 16)
+ }

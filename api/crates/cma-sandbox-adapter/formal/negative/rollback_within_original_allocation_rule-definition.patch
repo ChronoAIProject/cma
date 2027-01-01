@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -29,3 +29,2 @@
+         && observed.originating_fence == expected.originating_fence
+-        && observed.runtime_generation == expected.runtime_generation
+ }

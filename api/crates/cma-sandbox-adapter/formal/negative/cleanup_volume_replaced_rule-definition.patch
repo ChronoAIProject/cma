@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -52,3 +52,3 @@
+     result == match recorded {
+-        Some(value) => value@ != observed@,
++        Some(value) => value@ == observed@,
+         None => false,

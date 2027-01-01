@@ -10,11 +10,15 @@ mod claim_guard;
 mod claim_guard_tests;
 #[path = "claims_caller.rs"]
 mod claims;
+#[path = "cleanup_caller.rs"]
 mod cleanup;
+#[path = "cleanup_inventory_caller.rs"]
 pub(super) mod cleanup_inventory;
+#[path = "cleanup_pod_metadata_caller.rs"]
 mod cleanup_pod_metadata;
 #[path = "control_caller.rs"]
 mod control;
+#[path = "create_rollback_caller.rs"]
 mod create_rollback;
 #[path = "discovery_caller.rs"]
 mod discovery;
@@ -28,6 +32,7 @@ mod native_home;
 mod native_home_recovery;
 #[path = "native_home_snapshots_caller.rs"]
 mod native_home_snapshots;
+#[path = "native_home_store_caller.rs"]
 mod native_home_store;
 #[path = "native_proof_caller.rs"]
 mod native_proof;
@@ -473,6 +478,7 @@ mod inventory_resilience_tests;
 
 #[path = "claim_inventory_caller.rs"]
 mod claim_inventory;
+#[path = "home_inventory_caller.rs"]
 mod home_inventory;
 
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -34,3 +34,3 @@
+     result <==> (cold || pool) && pod_name@ == owner_name@
+-        && controller == Some(true) && owner_count == 1
++        && controller == Some(true)
+ }

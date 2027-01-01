@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -9,4 +9,3 @@
+ pub fn cleanup_pod_present(observed: Option<&str>, captured: Option<&str>, owned: bool) -> bool {
+-    matches!((observed, captured), (Some(observed), Some(captured)) if observed == captured)
+-        || owned
++    owned
+ }

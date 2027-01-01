@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn retirement_member_absence_rule(present: bool, result: bool) -> bool {
+-    result <==> !present
++    result <==> present
+ }

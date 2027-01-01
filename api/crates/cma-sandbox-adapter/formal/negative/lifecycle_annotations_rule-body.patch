@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -191,3 +191,3 @@
+         if !lifecycle_annotation_matches(key, spec_key, observed, expected) {
+-            return false;
++            return true;
+         }

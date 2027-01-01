@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    let original = observed.is_some() && observed.unwrap()@ == predecessor@;
++    let original = !owned && observed.is_some() && observed.unwrap()@ == predecessor@;
+     &&& (result is Original <==> original)

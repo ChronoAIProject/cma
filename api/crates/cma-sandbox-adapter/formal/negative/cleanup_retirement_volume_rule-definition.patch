@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -32,3 +32,3 @@
+     let reused = name.is_some() && name.unwrap()@ == home@ && !exact_uid;
+-    let present = exact_uid && native || owned;
++    let present = owned;
+     &&& (result is Replaced <==> reused)

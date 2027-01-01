@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -26,3 +26,3 @@
+ pub fn lifecycle_api_resource(name: &str, expected: &str) -> bool {
+-    name == expected
++    name != expected
+ }

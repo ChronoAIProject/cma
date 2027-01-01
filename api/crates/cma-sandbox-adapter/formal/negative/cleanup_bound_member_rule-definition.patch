@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> home_recorded && match assigned {
++    result <==> match assigned {
+         Some(assigned) => assigned@ == name@,

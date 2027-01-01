@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn runtime_generation_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == match observed { Some(value) => value@ == expected@, None => false }
++    result == match observed { Some(value) => value@ != expected@, None => false }
+ }

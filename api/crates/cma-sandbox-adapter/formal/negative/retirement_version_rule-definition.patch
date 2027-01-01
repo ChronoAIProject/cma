@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn retirement_version_rule(version: Option<&str>, result: bool) -> bool {
+-    result == match version { Some(value) => value@.len() > 0, None => false }
++    result == match version { Some(value) => value@.len() == 0, None => false }
+ }

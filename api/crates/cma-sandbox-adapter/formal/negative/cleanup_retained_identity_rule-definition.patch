@@ -1,0 +1,10 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -70,6 +70,3 @@
+ ) -> bool {
+-    result == (observed.0@ == expected.0@ && observed.1@ == expected.1@ && match observed.2 {
+-        Some(value) => value@ == expected.2@,
+-        None => false,
+-    })
++    result == (observed.0@ == expected.0@ && observed.1@ == expected.1@)
+ }

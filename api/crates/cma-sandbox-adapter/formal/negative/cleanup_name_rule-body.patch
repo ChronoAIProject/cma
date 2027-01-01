@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -43,3 +43,3 @@
+ pub fn cleanup_name_matches(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    observed != expected
+ }

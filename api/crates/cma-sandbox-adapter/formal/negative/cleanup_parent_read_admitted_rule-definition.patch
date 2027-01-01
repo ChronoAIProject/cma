@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -96,3 +96,3 @@
+ ) -> bool {
+-    result <==> !named && valid_name && valid_uid
++    result <==> valid_name && valid_uid
+ }

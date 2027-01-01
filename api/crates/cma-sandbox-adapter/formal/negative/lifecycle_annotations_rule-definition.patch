@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -118,3 +118,3 @@
+ ) -> bool {
+-    result <==> lifecycle_annotations_prefix(observations, spec_key, observations.len() as int)
++    result <==> lifecycle_annotations_prefix(observations, spec_key, observations.len() as int - 1)
+ }

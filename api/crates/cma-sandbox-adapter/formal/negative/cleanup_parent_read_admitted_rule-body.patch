@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -132,3 +132,3 @@
+ pub fn cleanup_parent_read_admitted(named: bool, valid_name: bool, valid_uid: bool) -> bool {
+-    !named && valid_name && valid_uid
++    valid_name && valid_uid
+ }

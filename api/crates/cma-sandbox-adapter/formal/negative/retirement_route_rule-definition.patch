@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -5,3 +5,3 @@
+         RetirementRoute::Uid => receiver is Some && receiver->Some_0.container_id is None && receiver->Some_0.restart_count is None,
+-        RetirementRoute::Typed => receiver is Some && (receiver->Some_0.container_id is Some || receiver->Some_0.restart_count is Some),
++        RetirementRoute::Typed => receiver is Some && true,
+         RetirementRoute::None => receiver is None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -41,3 +41,3 @@
+ pub fn retirement_identity_field_matches(observed: Option<&str>, expected: &str) -> bool {
+-    matches!(observed, Some(value) if value == expected)
++    matches!(observed, Some(value) if value != expected)
+ }

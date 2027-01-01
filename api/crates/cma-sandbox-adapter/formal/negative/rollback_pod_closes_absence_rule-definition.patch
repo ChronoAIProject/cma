@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -49,3 +49,3 @@
+     };
+-    result <==> foreign_namespace || pod_name@ == name@ || same_tracking
++    result <==> foreign_namespace || same_tracking
+ }

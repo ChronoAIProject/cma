@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    result <==> key@ == spec_key@ || match observed {
++    result <==> key@ == spec_key@ && match observed {
+         Some(value) => value@ == expected@,

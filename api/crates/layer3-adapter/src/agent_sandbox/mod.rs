@@ -4,6 +4,7 @@
 #[path = "allocation_dispatch_caller.rs"]
 mod allocation_dispatch;
 pub(crate) use allocation_dispatch::single_create_request;
+#[path = "allocation_rollback_caller.rs"]
 mod allocation_rollback;
 #[path = "assignment_caller.rs"]
 mod assignment;
@@ -26,6 +27,7 @@ mod create_outcome {
 pub(crate) mod funding;
 #[path = "idle_bootstrap_caller.rs"]
 mod idle_bootstrap;
+#[path = "lifecycle_caller.rs"]
 mod lifecycle;
 #[path = "metric_candidates_caller.rs"]
 mod metric_candidates;
@@ -49,6 +51,7 @@ pub use capacity::{
     RuntimeWorkloadClass,
 };
 pub use claim_guard::NativeClaimGuardReason;
+#[path = "retirement_caller.rs"]
 mod retirement;
 pub use claim_guard::with_initial_native_home_readiness_recheck;
 
@@ -91,6 +94,7 @@ mod nonexecuting;
 use cma_sandbox_adapter::observation;
 use cma_sandbox_adapter::pods;
 mod pool;
+#[path = "pool_runtime_caller.rs"]
 mod pool_runtime;
 pub(crate) use cma_sandbox_adapter::provision_timing;
 #[path = "resume_placement_caller.rs"]

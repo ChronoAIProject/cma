@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn runtime_pool_image_rule(upgraded: bool, running_original: bool, result: bool) -> bool {
+-    result == (!upgraded && running_original)
++    result == (running_original)
+ }

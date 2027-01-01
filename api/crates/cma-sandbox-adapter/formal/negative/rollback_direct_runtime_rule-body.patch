@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -83,3 +83,3 @@
+     match (controller, runtime) {
+-        (Some(name), Some(runtime)) if claim_present => {
++        (Some(name), Some(runtime)) if !claim_present => {
+             RollbackDirectRuntime::CheckName(name, runtime)

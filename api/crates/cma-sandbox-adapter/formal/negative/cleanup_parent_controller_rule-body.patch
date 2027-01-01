@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -143,3 +143,3 @@
+ ) -> bool {
+-    count == 1 && qualified && valid_name && valid_uid && foreign
++    qualified && valid_name && valid_uid && foreign
+ }

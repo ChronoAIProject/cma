@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -64,3 +64,3 @@
+ pub fn rollback_pod_owner_matches(owner_kind: &str, owner_name: &str, name: &str) -> bool {
+-    owner_kind == "Sandbox" && owner_name == name
++    owner_name == name
+ }
