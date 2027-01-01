@@ -6,7 +6,7 @@ use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::SandboxId;
 use tokio::time::Instant;
 
-use super::receiver_acquisition_rules::receiver_grant_in_scope;
+use super::receiver_acquisition_rules::{receiver_candidate_scoped, receiver_grant_in_scope};
 use super::receiver_placement::{held_deadline, loss_reason};
 
 // formal: blocked — Read the live placement once and return its original deadline for the exact shard and lease holder. | routing snapshot and Tokio Instant | held_deadline, running_placement_holds | receiver_placement::receiver_placement_observes_the_original_scope
@@ -47,6 +47,21 @@ pub fn observe_displaced_claim<View>(
     let view = snapshot(Instant::now());
     let scope = view.as_ref().and_then(scope);
     displaced_claim_action(scope.as_ref(), member, shard, kind)
+}
+
+// formal: core — Project the candidate and its canonical Sandbox shard for the admission rule. | worker::receiver_acquisition_rules::receiver_candidate_scoped
+pub fn receiver_candidate_in_scope(
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<SandboxId>,
+) -> bool {
+    receiver_candidate_scoped(
+        scope,
+        candidate.id.as_str(),
+        candidate.sandbox_id.as_str(),
+        candidate.placement_revision,
+        candidate.shard_id,
+        layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+    )
 }
 
 // formal: core — Read the actual Sandbox shard for a present scope and qualify its pinned receiver grant. | receiver_grant_in_scope

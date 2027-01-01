@@ -1,0 +1,6 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -13,3 +13,2 @@
+ ) -> bool {
+-    &&& (accepted ==> candidate@ == parent@ && (revision, recorded) == (scope.placement_revision, canonical))
+     &&& (candidate@ == parent@ && (revision, recorded) == (scope.placement_revision, canonical)

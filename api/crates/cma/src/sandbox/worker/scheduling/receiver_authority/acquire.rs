@@ -14,12 +14,12 @@ use cma_sandbox_ops::worker::receiver_acquisition::{
     reread_receiver_rollback, settle_displaced_receiver, ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
-    stopped_provider_observation, stopped_provider_window, undispatched_create_witness,
-    ObservedProviderEntry, OperationGrantRenewal, ReceiverRollbackEntry,
+    bound_receiver_witness, receiver_operation_admitted, stopped_provider_observation,
+    stopped_provider_window, undispatched_create_witness, ObservedProviderEntry,
+    OperationGrantRenewal, ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
-    observe_displaced_claim, receiver_grant_placement_matches,
+    observe_displaced_claim, receiver_candidate_in_scope, receiver_grant_placement_matches,
 };
 
 use super::*;
@@ -91,7 +91,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver_candidate_parent, receiver_operation_admitted, receiver::worker_lease_acquisition
+    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver_candidate_in_scope, receiver_operation_admitted, receiver::worker_lease_acquisition
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -99,9 +99,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         candidate: &ScopedCandidate<SandboxId>,
         expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        if !receiver_candidate_parent(candidate.id.as_str(), candidate.sandbox_id.as_str())
-            || !scope.accepts(candidate)
-        {
+        if !receiver_candidate_in_scope(scope, candidate) {
             return Ok(None);
         }
         let sampled_at = Instant::now();

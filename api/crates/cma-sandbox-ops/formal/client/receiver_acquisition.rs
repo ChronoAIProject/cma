@@ -2,7 +2,7 @@ use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure,
 use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
 use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
+    bound_receiver_witness, receiver_candidate_parent, receiver_candidate_scoped, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
     provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
@@ -52,6 +52,23 @@ pub fn check_receiver_candidate_parent_rule(candidate: &str, parent: &str) {
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     assert(exact && !foreign); // checks receiver_candidate_parent_rule with receiver_acquisition::check_receiver_candidate_parent_rule in receiver_placement::receiver_acquisition_checks_the_parent_and_durable_operation
     assert(actual == (candidate@ == parent@));
+}
+
+pub fn check_receiver_candidate_scoped_rule(
+    scope: &WorkScope<'_>, candidate: &str, parent: &str, revision: u64, recorded: u16, canonical: u16,
+) {
+    let actual = receiver_candidate_scoped(scope, candidate, parent, revision, recorded, canonical);
+    let buckets = [7u16];
+    let fixture = WorkScope { member_instance_id: "member", protocol: 1, buckets: &buckets, placement_revision: 3 };
+    let exact = receiver_candidate_scoped(&fixture, "a", "a", 3, 7, 7);
+    let foreign_parent = receiver_candidate_scoped(&fixture, "b", "a", 3, 7, 7);
+    let stale_revision = receiver_candidate_scoped(&fixture, "a", "a", 2, 7, 7);
+    let foreign_shard = receiver_candidate_scoped(&fixture, "a", "a", 3, 7, 8);
+    let absent_bucket = receiver_candidate_scoped(&fixture, "a", "a", 3, 8, 8);
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    assert(exact && !foreign_parent && !stale_revision && !foreign_shard && !absent_bucket); // checks receiver_candidate_scoped_rule with receiver_acquisition::check_receiver_candidate_scoped_rule in receiver_placement::receiver_acquisition_checks_the_parent_and_durable_operation
+    assert(actual ==> candidate@ == parent@ && revision == scope.placement_revision && recorded == canonical);
+    assert(scope.buckets@.len() == 0 ==> !actual);
 }
 
 pub fn check_receiver_operation_admitted_rule(expected: Option<&str>, durable: &str, kind: MajorOpKind) {

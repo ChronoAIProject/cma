@@ -26,6 +26,20 @@ pub fn receiver_candidate_parent(candidate: &str, parent: &str) -> bool {
     candidate == parent
 }
 
+// Rule — Read only the exact Sandbox candidate in its current assigned shard.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_candidate_scoped_rule(scope, candidate, parent, revision, recorded, canonical, accepted)))]
+pub fn receiver_candidate_scoped(
+    scope: &WorkScope<'_>,
+    candidate: &str,
+    parent: &str,
+    revision: u64,
+    recorded: u16,
+    canonical: u16,
+) -> bool {
+    receiver_candidate_parent(candidate, parent)
+        && scope.accepts_placement(revision, recorded, canonical)
+}
+
 // Rule — Retirement never enters receiver acquisition. A pinned operation must match the durable ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_operation_admitted_rule(expected, durable, kind, accepted)))]
 pub fn receiver_operation_admitted(

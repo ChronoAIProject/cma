@@ -764,6 +764,48 @@ fn receiver_acquisition_checks_the_parent_and_durable_operation() {
         receiver_candidate_parent, receiver_operation_admitted,
     };
 
+    use cma_sandbox_domain::placement::{ScopedCandidate, WorkScope};
+    use cma_sandbox_ops::worker::receiver_placement_observation::receiver_candidate_in_scope;
+    use layer2_core::{sandbox_shard_id, SandboxId};
+
+    let parent = SandboxId("sbx_first".into());
+    let shard = sandbox_shard_id(parent.as_str());
+    let buckets = [shard];
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let mut candidate = ScopedCandidate {
+        id: parent.clone(),
+        sandbox_id: parent.clone(),
+        shard_id: shard,
+        placement_revision: 3,
+    };
+    assert!(receiver_candidate_in_scope(&scope, &candidate));
+    candidate.id = SandboxId("sbx_second".into());
+    assert!(!receiver_candidate_in_scope(&scope, &candidate));
+    candidate.id = parent;
+    assert!(!receiver_candidate_in_scope(
+        &WorkScope {
+            buckets: &[],
+            ..scope
+        },
+        &candidate,
+    ));
+    candidate.placement_revision = 2;
+    assert!(!receiver_candidate_in_scope(&scope, &candidate));
+    candidate.placement_revision = 3;
+    candidate.shard_id = shard.wrapping_add(1);
+    assert!(!receiver_candidate_in_scope(
+        &WorkScope {
+            buckets: &[candidate.shard_id],
+            ..scope
+        },
+        &candidate,
+    ));
+
     assert!(receiver_candidate_parent("sbx_first", "sbx_first"));
     assert!(!receiver_candidate_parent("sbx_first", "sbx_second"));
     assert!(receiver_operation_admitted(

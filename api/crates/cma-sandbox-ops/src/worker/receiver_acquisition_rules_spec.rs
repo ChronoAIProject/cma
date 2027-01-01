@@ -7,6 +7,15 @@ pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, a
     accepted <==> candidate@ == parent@
 }
 
+pub open spec fn receiver_candidate_scoped_rule(
+    scope: &WorkScope<'_>, candidate: &str, parent: &str, revision: u64,
+    recorded: u16, canonical: u16, accepted: bool,
+) -> bool {
+    &&& (accepted ==> candidate@ == parent@ && (revision, recorded) == (scope.placement_revision, canonical))
+    &&& (candidate@ == parent@ && (revision, recorded) == (scope.placement_revision, canonical)
+        ==> bucket_assignment_result(scope.buckets@, recorded, accepted))
+}
+
 pub open spec fn receiver_operation_admitted_rule(expected: Option<&str>, durable: &str, kind: MajorOpKind, accepted: bool) -> bool {
     accepted <==> (!(kind is RetireSandbox) && (expected is None || expected.unwrap()@ == durable@))
 }
