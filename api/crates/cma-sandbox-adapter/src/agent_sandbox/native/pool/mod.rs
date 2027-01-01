@@ -18,6 +18,7 @@ mod control;
 mod create_rollback;
 #[path = "definition_reads/discovery.rs"]
 mod discovery;
+#[path = "home_authority/home.rs"]
 mod home;
 #[path = "home_authority/home_origin.rs"]
 mod home_origin;

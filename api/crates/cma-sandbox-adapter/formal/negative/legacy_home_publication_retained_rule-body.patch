@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy.rs
+@@ -62,3 +62,3 @@
+ pub fn legacy_home_publication_retained(same_uid: bool, annotation: Option<bool>) -> bool {
+-    same_uid && matches!(annotation, Some(true))
++    same_uid || matches!(annotation, Some(true))
+ }

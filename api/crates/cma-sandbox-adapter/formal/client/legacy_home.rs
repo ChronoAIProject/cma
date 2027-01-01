@@ -56,4 +56,44 @@ pub fn legacy_template_edits_keep_initializer_and_probe_independent() {
     assert(init == (true, false) && probe == (false, true) && neither == (false, false)); // checks legacy_home_template_edits_rule with legacy_home::legacy_template_edits_keep_initializer_and_probe_independent in legacy_home::legacy_member_template_preserves_the_canonical_probe
 }
 
+pub fn check_legacy_home_publication_retained() {
+    let accepted = legacy_home_publication_retained(true, Some(true));
+    let wrong_first = legacy_home_publication_retained(false, Some(true));
+    let wrong_second = legacy_home_publication_retained(true, Some(false));
+    let wrong_last = legacy_home_publication_retained(true, None);
+    assert(accepted && !wrong_first && !wrong_second && !wrong_last); // checks legacy_home_publication_retained_rule with legacy_home::check_legacy_home_publication_retained in legacy_home::legacy_home_publication_retained_boundaries
+}
+
+pub fn check_legacy_home_reuse_volume() {
+    let accepted = legacy_home_reuse_volume(true, 0);
+    let wrong_first = legacy_home_reuse_volume(false, 0);
+    let wrong_second = legacy_home_reuse_volume(true, 1);
+    let wrong_last = legacy_home_reuse_volume(true, 2);
+    assert(accepted && !wrong_first && !wrong_second && !wrong_last); // checks legacy_home_reuse_volume_rule with legacy_home::check_legacy_home_reuse_volume in legacy_home::legacy_home_reuse_volume_boundaries
+}
+
+pub fn check_legacy_home_member_ready() {
+    let accepted = legacy_home_member_ready(true, Some(true));
+    let wrong_first = legacy_home_member_ready(false, Some(true));
+    let wrong_second = legacy_home_member_ready(true, Some(false));
+    let wrong_last = legacy_home_member_ready(true, None);
+    assert(accepted && !wrong_first && !wrong_second && !wrong_last); // checks legacy_home_member_ready_rule with legacy_home::check_legacy_home_member_ready in legacy_home::legacy_home_member_ready_boundaries
+}
+
+pub fn check_legacy_home_drift_allowed() {
+    let accepted = legacy_home_drift_allowed(true, Some(true), Some(true));
+    let wrong_first = legacy_home_drift_allowed(false, Some(true), Some(true));
+    let wrong_second = legacy_home_drift_allowed(true, Some(false), Some(true));
+    let wrong_last = legacy_home_drift_allowed(true, Some(true), Some(false));
+    assert(accepted && !wrong_first && !wrong_second && !wrong_last); // checks legacy_home_drift_allowed_rule with legacy_home::check_legacy_home_drift_allowed in legacy_home::legacy_home_drift_allowed_boundaries
+}
+
+pub fn check_legacy_home_conversion_matches() {
+    let accepted = legacy_home_conversion_matches(true, Some(true), Some(true));
+    let wrong_first = legacy_home_conversion_matches(false, Some(true), Some(true));
+    let wrong_second = legacy_home_conversion_matches(true, Some(false), Some(true));
+    let wrong_last = legacy_home_conversion_matches(true, Some(true), Some(false));
+    assert(accepted && !wrong_first && !wrong_second && !wrong_last); // checks legacy_home_conversion_matches_rule with legacy_home::check_legacy_home_conversion_matches in legacy_home::legacy_home_conversion_matches_boundaries
+}
+
 }

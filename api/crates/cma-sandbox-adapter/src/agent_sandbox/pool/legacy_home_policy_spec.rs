@@ -39,4 +39,24 @@ pub open spec fn legacy_home_template_edits_rule(
     (result.0 <==> init.0 && init.1) && (result.1 <==> !probe.0 && probe.1)
 }
 
+pub open spec fn legacy_home_publication_retained_rule(same_uid: bool, annotation: Option<bool>, result: bool) -> bool {
+    result <==> same_uid && annotation == Some(true)
+}
+
+pub open spec fn legacy_home_reuse_volume_rule(allow_retained: bool, owners: usize, result: bool) -> bool {
+    result <==> allow_retained && owners == 0
+}
+
+pub open spec fn legacy_home_member_ready_rule(spec_matches: bool, ready: Option<bool>, result: bool) -> bool {
+    result <==> spec_matches && ready == Some(true)
+}
+
+pub open spec fn legacy_home_drift_allowed_rule(annotation: bool, templates: Option<bool>, empty: Option<bool>, result: bool) -> bool {
+    result <==> annotation && templates == Some(true) && empty == Some(true)
+}
+
+pub open spec fn legacy_home_conversion_matches_rule(allowed: bool, spec_matches: Option<bool>, annotation: Option<bool>, result: bool) -> bool {
+    result <==> allowed && spec_matches == Some(true) && annotation == Some(true)
+}
+
 }

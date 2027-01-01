@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn legacy_home_conversion_matches_rule(allowed: bool, spec_matches: Option<bool>, annotation: Option<bool>, result: bool) -> bool {
+-    result <==> allowed && spec_matches == Some(true) && annotation == Some(true)
++    result <==> allowed || spec_matches == Some(true) && annotation == Some(true)
+ }

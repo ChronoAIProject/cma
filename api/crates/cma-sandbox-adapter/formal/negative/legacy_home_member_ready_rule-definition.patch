@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn legacy_home_member_ready_rule(spec_matches: bool, ready: Option<bool>, result: bool) -> bool {
+-    result <==> spec_matches && ready == Some(true)
++    result <==> spec_matches || ready == Some(true)
+ }

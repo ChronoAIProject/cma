@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn legacy_home_drift_allowed_rule(annotation: bool, templates: Option<bool>, empty: Option<bool>, result: bool) -> bool {
+-    result <==> annotation && templates == Some(true) && empty == Some(true)
++    result <==> annotation || templates == Some(true) && empty == Some(true)
+ }

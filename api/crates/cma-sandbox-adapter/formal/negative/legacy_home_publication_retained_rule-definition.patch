@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn legacy_home_publication_retained_rule(same_uid: bool, annotation: Option<bool>, result: bool) -> bool {
+-    result <==> same_uid && annotation == Some(true)
++    result <==> same_uid || annotation == Some(true)
+ }
