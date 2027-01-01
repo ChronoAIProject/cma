@@ -1,0 +1,13 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -33,8 +33,8 @@
+     claimed: Option<AttemptError>,
+ ) -> Option<AttemptError> {
+     match discovered {
+-        Some(error) => Some(error),
+-        None => claimed,
++        Some(error) if claimed.is_none() => Some(error),
++        _ => claimed,
+     }
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -2,7 +2,7 @@
+ 
+ pub open spec fn holder_to_ask_rule(stored: Option<&str>, member: &str, result: Option<&str>) -> bool {
+     match result {
+-        Some(holder) => stored is Some && holder@ == stored->0@ && holder@.len() > 0 && holder@ != member@,
++        Some(holder) => stored is Some && holder@ == stored->0@ && holder@.len() > 0,
+         None => stored is None || stored->0@.len() == 0 || stored->0@ == member@,
+     }
+ }

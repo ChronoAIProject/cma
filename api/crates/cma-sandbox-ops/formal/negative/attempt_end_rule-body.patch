@@ -1,0 +1,5 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -117,1 +117,1 @@
+-        AttemptReport::Settled if unobserved_migration || has_home => AttemptEnd::NeedsEvidence,
++        AttemptReport::Settled if unobserved_migration && has_home => AttemptEnd::NeedsEvidence,

@@ -2321,3 +2321,6 @@ mod outbox_reauthorization_admission;
 
 #[path = "boundary/outbox_quota_release.rs"]
 mod outbox_quota_release;
+
+#[path = "boundary/outbox_refill_recovery.rs"]
+mod outbox_refill_recovery;

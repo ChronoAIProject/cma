@@ -91,3 +91,6 @@ pub mod outbox_prepared_home_rules;
 pub mod outbox_reauthorization_admission;
 pub mod outbox_quota_release;
 pub mod outbox_quota_release_rules;
+pub mod outbox_attempt_rules;
+pub mod outbox_refill_recovery;
+pub mod outbox_refill_rules;

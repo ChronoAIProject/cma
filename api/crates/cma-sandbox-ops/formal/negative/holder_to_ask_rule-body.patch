@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -11,7 +11,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures holder_to_ask_rule(stored, member, result)))]
+ pub fn holder_to_ask<'a>(stored: Option<&'a str>, member: &str) -> Option<&'a str> {
+     match stored {
+-        Some(holder) if !holder.is_empty() && holder != member => Some(holder),
++        Some(holder) if !holder.is_empty() => Some(holder),
+         _ => None,
+     }
+ }

@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -20,7 +20,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures next_debt_revision_rule(last, result)))]
+ pub fn next_debt_revision(last: Option<i64>) -> Option<i64> {
+     match last {
+-        None => Some(1),
++        None => Some(0),
+         Some(last) if last == i64::MAX => None,
+         Some(last) => Some(last + 1),
+     }

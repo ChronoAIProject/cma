@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -85,3 +85,3 @@
+             },
+-        ) => Some((origin, prepared, claim_key)),
++        ) => Some((origin, !prepared, claim_key)),
+         _ => None,
