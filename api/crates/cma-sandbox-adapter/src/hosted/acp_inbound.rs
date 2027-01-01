@@ -34,12 +34,7 @@ pub fn is_prompt_outcome(frame: &Value) -> bool {
     inbound_terminal(error, stopped)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum LocatorRefusal {
-    Request,
-    Encoding,
-    Scope,
-}
+pub use super::acp_inbound_policy::LocatorRefusal;
 
 pub struct RestoredPermission {
     pub call: Value,

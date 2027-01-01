@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -154,3 +154,3 @@
+         (true, Some(update)) => SessionDecodeRoute::Admitted(update),
+-        (true, None) => SessionDecodeRoute::MissingOwner,
++        (true, None) => SessionDecodeRoute::Legacy(None),
+     }

@@ -120,3 +120,60 @@ pub fn legacy_first_matching<'a, T, F: Fn(&'a T) -> bool>(rows: &'a [T], matches
     }
     None
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionObservationRoute<T> {
+    Retained(T),
+    InspectLegacy,
+    Skip,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures session_observation_route_rule(retained, counted, route)))]
+pub fn session_observation_route<T>(retained: Option<T>, counted: bool) -> SessionObservationRoute<T> {
+    match retained {
+        Some(update) => SessionObservationRoute::Retained(update),
+        None if !counted => SessionObservationRoute::InspectLegacy,
+        None => SessionObservationRoute::Skip,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionDecodeRoute<T> {
+    Legacy(Option<T>),
+    Admitted(T),
+    MissingOwner,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures session_decode_route_rule(admitted, typed, route)))]
+pub fn session_decode_route<T>(admitted: bool, typed: Option<T>) -> SessionDecodeRoute<T> {
+    match (admitted, typed) {
+        (false, typed) => SessionDecodeRoute::Legacy(typed),
+        (true, Some(update)) => SessionDecodeRoute::Admitted(update),
+        (true, None) => SessionDecodeRoute::MissingOwner,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(consumed => ensures orphan_marker_consumed_rule(previous, consumed)))]
+pub fn orphan_marker_consumed(previous: Option<bool>) -> bool {
+    previous == Some(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocatorRefusal {
+    Request,
+    Encoding,
+    Scope,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(message => ensures locator_refusal_message_rule(refusal, message)))]
+pub fn locator_refusal_message(refusal: LocatorRefusal) -> &'static str {
+    match refusal {
+        LocatorRefusal::Request => "permission locator does not belong to this request",
+        LocatorRefusal::Encoding => "permission locator is not readable",
+        LocatorRefusal::Scope => "permission locator belongs to another conversation or version",
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -160,3 +160,3 @@
+ pub fn orphan_marker_consumed(previous: Option<bool>) -> bool {
+-    previous == Some(true)
++    previous.is_some()
+ }

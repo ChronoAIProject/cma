@@ -10,10 +10,16 @@ use crate::{
 
 pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_locator;
 use crate::hosted_acp_inbound as inbound;
-use crate::hosted_acp_inbound_policy::{inbound_scope_activity, passive_terminal, InboundMethod};
+use crate::hosted_acp_inbound_policy::{
+    inbound_scope_activity, locator_refusal_message, orphan_marker_consumed, passive_terminal,
+    session_decode_route, session_observation_route, InboundMethod, SessionDecodeRoute,
+    SessionObservationRoute,
+};
+use crate::hosted_subscription_policy::{subscription_delivery, subscription_inputs};
 pub(crate) use inbound::outcome_for;
 
 impl Bridge {
+    // formal: blocked — Decode the original legacy frame before dispatch. | Serde JSON and asynchronous Bridge | Ignore malformed bytes with no delivery and retain the original decoded value for dispatch. | hosted::live::acp::ingress::tests::malformed_legacy_frame_leaves_no_effect_or_reply
     pub(super) async fn receive(&self, payload: &[u8], updates: &UpdateRelay) -> crate::Result<()> {
         let Ok(frame) = serde_json::from_slice::<serde_json::Value>(payload) else {
             tracing::warn!(bytes = payload.len(), "ACP conversation frame was not JSON");
@@ -24,6 +30,7 @@ impl Bridge {
             .await
     }
 
+    // formal: blocked — Hold the original sign-in, observation, typed and terminal owners through dispatch. | Retained JSON and asynchronous Bridge | Admit effects in the original order before handing the frame to the same dispatch. | hosted::live::acp::output::sign_in_retention_tests::pressure_precedes_cursor_effect_and_acceptance_then_exact_retry_succeeds
     pub(super) async fn receive_frame(
         &self,
         frame: super::retained_json::JsonFrame,
@@ -50,6 +57,7 @@ impl Bridge {
             .await
     }
 
+    // formal: blocked — Dispatch the original reply or inbound method while preserving prompt ownership. | Tokio waiter map, atomic orphan marker and Serde JSON | Check actual waiter and prompt state before the passive route; consume the orphan marker only on a numeric reply. | hosted::live::acp::tests::reconnect_turn_tests::orphan_terminal_tests::orphan_permission_numeric_result_cannot_emit_an_unscoped_terminal
     pub(super) async fn receive_admitted_frame(
         &self,
         frame: super::retained_json::JsonFrame,
@@ -94,11 +102,10 @@ impl Bridge {
                     return Ok(());
                 }
             }
-            if id.as_i64().is_some()
-                && self
-                    .orphaned_prompt_response
-                    .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
+            let previous = id.as_i64().map(|_| {
+                self.orphaned_prompt_response.swap(false, std::sync::atomic::Ordering::SeqCst)
+            });
+            if orphan_marker_consumed(previous) {
                 // A restored permission has no native terminal identity
                 // on this legacy numeric path. Consume the compatibility
                 // marker, but never let an unrelated numeric response
@@ -139,6 +146,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Use the original credential authority and reply route. | Borrowed JSON, subscription provider and asynchronous writer | Validate the actual call ID first, use admitted authority when present and preserve the original legacy success or redacted refusal. | hosted::live::acp::output::correlation_flow_tests::subscription_replies_keep_exact_allowed_ids_and_emit_nothing_for_invalid_ids
     async fn subscription_credential(&self, frame: &serde_json::Value) {
         let Some(id) = frame
             .get("id")
@@ -151,21 +159,24 @@ impl Bridge {
                 .await;
             return;
         }
-        let answer = match (&self.subscription, frame.get("params")) {
-            (Some(binding), Some(params)) if params.is_object() => binding.credential(params).await,
+        let binding = self.subscription.as_ref();
+        let params = binding.and_then(|_| frame.get("params").filter(|params| params.is_object()));
+        let answer = match subscription_inputs(binding, params) {
+            Some((binding, params)) => binding.credential(params).await,
             _ => Err(crate::AdapterError::Rejected(text(
                 "subscription authority is not bound",
             ))),
         };
-        let frame = match answer {
+        let frame = match subscription_delivery(answer.ok()) {
             Ok(result) => serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result}),
-            Err(_) => serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
-                "code":-32001, "message":"Re-login with Codex subscription to continue"
+            Err((code, message)) => serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
+                "code":code, "message":message
             }}),
         };
         let _ = self.send(&frame).await;
     }
 
+    // formal: blocked — Deliver an original retained observation or decode only on the checked remaining route. | Serde JSON, retained ownership and asynchronous relay | Read the actual session/update, observe managed context, then keep typed success and diagnostics under their original custody. | hosted::live::acp::ingress::tests::inbound_missing_owner_refuses_before_delivery
     async fn session_update(
         &self,
         frame: &super::retained_json::JsonFrame,
@@ -184,41 +195,36 @@ impl Bridge {
             return Ok(());
         };
         self.observe_context_frame_goal(frame).await;
-        let observation = match observation {
-            Some(update) => Some(ConversationUpdate::RetainedEffect(update)),
-            None if self.json_pools.is_none() => super::acp_observations::observation(value),
-            None => None,
+        let observation = match session_observation_route(observation, self.json_pools.is_some()) {
+            SessionObservationRoute::Retained(update) => Some(ConversationUpdate::RetainedEffect(update)),
+            SessionObservationRoute::InspectLegacy => super::acp_observations::observation(value),
+            SessionObservationRoute::Skip => None,
         };
         if let Some(update) = observation {
             self.route_update(session, update, updates).await?;
             return Ok(());
         }
-        if self.ingress.is_some() {
-            match typed.ok_or_else(|| {
-                crate::AdapterError::Rejected(text("typed update has no admitted owner"))
-            })? {
-                Ok(update) => {
-                    self.route_update(session, ConversationUpdate::RetainedEffect(update), updates)
-                        .await?;
-                }
-                Err(error) => {
-                    tracing::debug!(error = %*error, "ACP update is newer than this client understands")
+        match session_decode_route(self.ingress.is_some(), typed) {
+            SessionDecodeRoute::MissingOwner => {
+                return Err(crate::AdapterError::Rejected(text("typed update has no admitted owner")));
+            }
+            SessionDecodeRoute::Admitted(typed) => {
+                match typed {
+                    Ok(update) => self.route_update(session, ConversationUpdate::RetainedEffect(update), updates).await?,
+                    Err(error) => tracing::debug!(error = %*error, "ACP update is newer than this client understands"),
                 }
             }
-            return Ok(());
-        }
-        match super::runtime_decode::decode::<SessionUpdate>(value, self.json_pools.is_some()) {
-            Ok(update) => {
-                self.route_update(session, ConversationUpdate::Said(update), updates)
-                    .await?;
-            }
-            Err(error) => {
-                tracing::debug!(%error, "ACP update is newer than this client understands");
+            SessionDecodeRoute::Legacy(_typed) => {
+                match super::runtime_decode::decode::<SessionUpdate>(value, self.json_pools.is_some()) {
+                    Ok(update) => self.route_update(session, ConversationUpdate::Said(update), updates).await?,
+                    Err(error) => tracing::debug!(%error, "ACP update is newer than this client understands"),
+                }
             }
         }
         Ok(())
     }
 
+    // formal: blocked — Deliver the original sign-in notice and reply in order. | Serde JSON, retained notice and asynchronous writer | Decline malformed notices and preserve the original accepted notice owner before replying. | hosted::live::acp::output::sign_in_retention_tests::disabled_policy_keeps_legacy_effect_and_malformed_notice_declines
     async fn sign_in(
         &self,
         frame: &serde_json::Value,
@@ -258,6 +264,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Reply only to the original invalid scoped request ID. | Borrowed JSON and asynchronous control writer | Preserve the exact invalid-conversation diagnostic and ignore write failure. | hosted::live::acp::output::correlation_flow_tests::retained_permission_ids_preserve_allowed_effects_and_refuse_invalid_ids_without_ack
     pub(super) async fn refuse_invalid_call(&self, frame: &serde_json::Value) {
         if let Some(id) = frame.get("id") {
             let _ = self
@@ -273,6 +280,7 @@ impl Bridge {
     }
 }
 
+// formal: core — Apply the checked original activity ownership result before dropping prompt evidence. | hosted::acp_inbound_policy::inbound_scope_activity
 pub(super) fn scope_activity(update: ConversationUpdate, owns_prompt: bool) -> ConversationUpdate {
     let is_activity = matches!(
         update.turn_evidence(),
@@ -285,18 +293,14 @@ pub(super) fn scope_activity(update: ConversationUpdate, owns_prompt: bool) -> C
     }
 }
 
+// formal: blocked — Restore a permission only through its original locator identity, then preserve the exact refusal. | Retained Wire locator and Serde JSON | Return the original call/options and fixed refusal for each restore failure. | hosted::live::acp::ingress::tests::restored_locator_refusals_keep_the_original_diagnostics
 pub(super) fn blocked_from_locator(
     id: &str,
     locator: &crate::PermissionLocator,
     session: &str,
 ) -> crate::Result<Blocked> {
     let restored = inbound::restore_locator(id, locator, session).map_err(|refusal| {
-        let reason = match refusal {
-            inbound::LocatorRefusal::Request => "permission locator does not belong to this request",
-            inbound::LocatorRefusal::Encoding => "permission locator is not readable",
-            inbound::LocatorRefusal::Scope => "permission locator belongs to another conversation or version",
-        };
-        crate::AdapterError::Rejected(text(reason))
+        crate::AdapterError::Rejected(text(locator_refusal_message(refusal)))
     })?;
     Ok(Blocked {
         call: restored.call,
@@ -306,6 +310,7 @@ pub(super) fn blocked_from_locator(
 }
 
 #[cfg(test)]
+// formal: blocked — Read the original legacy sign-in fields in the fixture. | Serde JSON | Retain userCode before fallback and reject a missing/non-string URL. | hosted::live::sign_in_retention::tests::selected_fields_preserve_legacy_precedence_and_invalid_input
 pub(crate) fn sign_in_from(
     params: Option<&serde_json::Value>,
 ) -> Option<(String, Option<String>, Option<String>)> {

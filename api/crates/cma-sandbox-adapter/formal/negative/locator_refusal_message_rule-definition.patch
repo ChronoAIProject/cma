@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -112,3 +112,3 @@
+         LocatorRefusal::Scope => "permission locator belongs to another conversation or version"@,
+-    })
++    }) || refusal is Request && message@ == "permission locator is not readable"@
+ }

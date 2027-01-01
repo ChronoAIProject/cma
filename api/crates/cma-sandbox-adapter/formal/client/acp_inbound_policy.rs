@@ -135,4 +135,52 @@ proof fn original_slice_selects_exactly_one_first<'a, T, F: Fn(&'a T) -> bool>(
     }
 }
 
+
+pub fn session_observation<T>(retained: Option<T>, counted: bool) {
+    let ghost expected = match retained {
+        Some(update) => SessionObservationRoute::Retained(update),
+        None if !counted => SessionObservationRoute::InspectLegacy,
+        None => SessionObservationRoute::Skip,
+    };
+    let selected = session_observation_route(retained, counted);
+    let kept = session_observation_route(Some(7u8), true);
+    let legacy = session_observation_route::<u8>(None, false);
+    let skip = session_observation_route::<u8>(None, true);
+    assert(selected == expected && kept == SessionObservationRoute::Retained(7u8) && legacy == SessionObservationRoute::InspectLegacy && skip == SessionObservationRoute::Skip); // checks session_observation_route_rule with acp_inbound_policy::session_observation in hosted::live::acp::output::observation_retention_tests::pressure_precedes_cursor_effect_and_ack_then_exact_retry_succeeds
+}
+
+pub fn session_decode<T>(admitted: bool, typed: Option<T>) {
+    let ghost expected = match (admitted, typed) {
+        (false, input) => SessionDecodeRoute::Legacy(input),
+        (true, Some(input)) => SessionDecodeRoute::Admitted(input),
+        (true, None) => SessionDecodeRoute::MissingOwner,
+    };
+    let selected = session_decode_route(admitted, typed);
+    let legacy = session_decode_route(false, Some(7u8));
+    let owned = session_decode_route(true, Some(9u8));
+    let missing = session_decode_route::<u8>(true, None);
+    assert(selected == expected && legacy == SessionDecodeRoute::Legacy(Some(7u8)) && owned == SessionDecodeRoute::Admitted(9u8) && missing == SessionDecodeRoute::MissingOwner); // checks session_decode_route_rule with acp_inbound_policy::session_decode in hosted::live::acp::ingress::tests::inbound_missing_owner_refuses_before_delivery
+}
+
+pub fn orphan_consumption(previous: Option<bool>) {
+    let actual = orphan_marker_consumed(previous);
+    let absent = orphan_marker_consumed(None);
+    let unused = orphan_marker_consumed(Some(false));
+    let held = orphan_marker_consumed(Some(true));
+    assert(actual == (previous == Some(true)) && !absent && !unused && held); // checks orphan_marker_consumed_rule with acp_inbound_policy::orphan_consumption in hosted::live::acp::tests::reconnect_turn_tests::orphan_terminal_tests::orphan_permission_numeric_result_cannot_emit_an_unscoped_terminal
+}
+
+pub fn locator_message(refusal: LocatorRefusal) {
+    let ghost expected = match refusal {
+        LocatorRefusal::Request => "permission locator does not belong to this request"@,
+        LocatorRefusal::Encoding => "permission locator is not readable"@,
+        LocatorRefusal::Scope => "permission locator belongs to another conversation or version"@,
+    };
+    let actual = locator_refusal_message(refusal);
+    let request = locator_refusal_message(LocatorRefusal::Request);
+    let encoding = locator_refusal_message(LocatorRefusal::Encoding);
+    let scope = locator_refusal_message(LocatorRefusal::Scope);
+    assert(actual@ == expected && request@ == "permission locator does not belong to this request"@ && encoding@ == "permission locator is not readable"@ && scope@ == "permission locator belongs to another conversation or version"@); // checks locator_refusal_message_rule with acp_inbound_policy::locator_message in hosted::live::acp::ingress::tests::restored_locator_refusals_keep_the_original_diagnostics
+}
+
 }

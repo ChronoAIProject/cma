@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -174,3 +174,3 @@
+     match refusal {
+-        LocatorRefusal::Request => "permission locator does not belong to this request",
++        LocatorRefusal::Request => "permission locator is not readable",
+         LocatorRefusal::Encoding => "permission locator is not readable",

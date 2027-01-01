@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -92,3 +92,3 @@
+         None => SessionObservationRoute::Skip,
+-    })
++    }) || retained is None && !counted && route == SessionObservationRoute::Skip
+ }

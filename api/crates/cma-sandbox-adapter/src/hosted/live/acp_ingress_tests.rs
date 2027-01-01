@@ -383,3 +383,57 @@ async fn control_replies_keep_the_original_retired_route_and_error_ownership() {
     assert!(fixture.bridge.control_reply(&json!(1), || frame).await.is_ok());
     assert_eq!(fixture.writes.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn malformed_legacy_frame_leaves_no_effect_or_reply() {
+    let fixture = fixture();
+    let (relay, mut captured) = UpdateRelay::capture();
+    fixture.bridge.receive(b"{", &relay).await.unwrap();
+    assert!(captured.try_recv().is_err());
+    assert!(fixture.writes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn inbound_missing_owner_refuses_before_delivery() {
+    use crate::hosted::live::retained_json::JsonFrame;
+
+    let fixture = fixture();
+    fixture.activate().await;
+    let (relay, captured) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+    let frame = json!({"method":"session/update", "params":{"sessionId":"conversation", "update":{
+        "sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":"owned update"}
+    }}});
+    let missing = fixture.bridge.receive_admitted_frame(
+        JsonFrame::legacy(frame.clone()), &relay, None, None, None,
+    ).await;
+    assert!(matches!(missing, Err(crate::AdapterError::Rejected(message)) if message == "typed update has no admitted owner"));
+    assert!(captured.take().unwrap().is_none());
+
+    let typed = fixture.bridge.prepare_update(&frame, false).unwrap();
+    fixture.bridge.receive_admitted_frame(
+        JsonFrame::legacy(frame), &relay, None, None, typed,
+    ).await.unwrap();
+    assert!(captured.take().unwrap().is_some());
+    assert!(fixture.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn restored_locator_refusals_keep_the_original_diagnostics() {
+    use crate::hosted::live::acp_inbound::{blocked_from_locator, permission_id};
+    use crate::{AdapterError, PermissionLocator};
+
+    let malformed = PermissionLocator::new("{");
+    let valid = PermissionLocator::new(r#"{"version":1,"session":"session","call":"rpc","options":[]}"#);
+    let malformed_id = permission_id(&malformed);
+    let valid_id = permission_id(&valid);
+    for (id, locator, session, message) in [
+        ("different", &malformed, "session", "permission locator does not belong to this request"),
+        (malformed_id.as_str(), &malformed, "session", "permission locator is not readable"),
+        (valid_id.as_str(), &valid, "other", "permission locator belongs to another conversation or version"),
+    ] {
+        assert!(matches!(blocked_from_locator(id, locator, session), Err(AdapterError::Rejected(actual)) if actual == message));
+    }
+    let restored = blocked_from_locator(&valid_id, &valid, "session").unwrap();
+    assert_eq!(restored.call, json!("rpc"));
+    assert!(!restored.owns_prompt_waiter);
+}

@@ -84,4 +84,33 @@ pub open spec fn legacy_first_matching_rule<'a, T, F: Fn(&'a T) -> bool>(
     }
 }
 
+
+pub open spec fn session_observation_route_rule<T>(retained: Option<T>, counted: bool, route: SessionObservationRoute<T>) -> bool {
+    route == (match retained {
+        Some(update) => SessionObservationRoute::Retained(update),
+        None if !counted => SessionObservationRoute::InspectLegacy,
+        None => SessionObservationRoute::Skip,
+    })
+}
+
+pub open spec fn session_decode_route_rule<T>(admitted: bool, typed: Option<T>, route: SessionDecodeRoute<T>) -> bool {
+    route == (match (admitted, typed) {
+        (false, typed) => SessionDecodeRoute::Legacy(typed),
+        (true, Some(update)) => SessionDecodeRoute::Admitted(update),
+        (true, None) => SessionDecodeRoute::MissingOwner,
+    })
+}
+
+pub open spec fn orphan_marker_consumed_rule(previous: Option<bool>, consumed: bool) -> bool {
+    consumed <==> previous == Some(true)
+}
+
+pub open spec fn locator_refusal_message_rule(refusal: LocatorRefusal, message: &str) -> bool {
+    message@ == (match refusal {
+        LocatorRefusal::Request => "permission locator does not belong to this request"@,
+        LocatorRefusal::Encoding => "permission locator is not readable"@,
+        LocatorRefusal::Scope => "permission locator belongs to another conversation or version"@,
+    })
+}
+
 }

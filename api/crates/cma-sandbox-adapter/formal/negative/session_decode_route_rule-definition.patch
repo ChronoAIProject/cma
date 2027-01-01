@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -100,3 +100,3 @@
+         (true, None) => SessionDecodeRoute::MissingOwner,
+-    })
++    }) || admitted && typed is None && route == SessionDecodeRoute::Legacy(None)
+ }

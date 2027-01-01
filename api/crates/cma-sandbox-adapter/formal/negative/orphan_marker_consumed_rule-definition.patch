@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn orphan_marker_consumed_rule(previous: Option<bool>, consumed: bool) -> bool {
+-    consumed <==> previous == Some(true)
++    (previous == Some(true) ==> consumed) && (previous is None ==> !consumed)
+ }
