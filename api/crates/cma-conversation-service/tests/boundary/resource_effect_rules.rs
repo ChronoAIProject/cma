@@ -43,3 +43,24 @@ fn keeps_unresolved_and_failed_observations_distinct() {
     assert_eq!(effect_completion::<u64>(Ok(false)), EffectCompletion::Unresolved);
     assert_eq!(effect_completion(Err(91u64)), EffectCompletion::Failed(91));
 }
+
+#[test]
+fn only_the_exact_registration_can_return_its_execution_ticket() {
+    let other = effect_ledger_capture("wanted", "other", Some(Some(19u64)));
+    let read = effect_ledger_capture::<u64>("wanted", "wanted", None);
+    let denied = effect_ledger_capture::<u64>("wanted", "wanted", Some(None));
+    let present = effect_ledger_capture("wanted", "wanted", Some(Some(23u64)));
+    assert!(other == EffectCapture::EvidenceMismatch && read == EffectCapture::ObservePermit
+        && denied == EffectCapture::EvidenceMismatch && present == EffectCapture::Use(23));
+}
+
+#[test]
+fn a_duplicate_at_any_position_and_a_bad_ordinal_both_refuse() {
+    let seen = ["first".to_owned(), "middle".to_owned(), "last".to_owned()];
+    let fresh = effect_ledger_step(3, 4, &seen, "new");
+    let first = effect_ledger_step(3, 4, &seen, "first");
+    let middle = effect_ledger_step(3, 4, &seen, "middle");
+    let last = effect_ledger_step(3, 4, &seen, "last");
+    let skipped = effect_ledger_step(3, 5, &seen, "new");
+    assert!(fresh && !first && !middle && !last && !skipped);
+}

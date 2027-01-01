@@ -1,0 +1,7 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -48,3 +48,3 @@
+         EffectCapture::ObservePermit => same && permit is None,
+-        EffectCapture::Use(ticket) => same && permit == Some(Some(ticket)),
++        EffectCapture::Use(ticket) => same && permit is Some,
+     }

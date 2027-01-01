@@ -1,0 +1,7 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -47,3 +47,3 @@
+ ) -> EffectCapture<Ticket> {
+-    if wanted != actual {
++    if wanted == actual {
+         return EffectCapture::EvidenceMismatch;

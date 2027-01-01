@@ -1,0 +1,7 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -71,3 +71,3 @@
+     ))]
+-    while index < seen.len() {
++    while index < seen.len() && index == 0 {
+         if seen[index].as_str() == id {

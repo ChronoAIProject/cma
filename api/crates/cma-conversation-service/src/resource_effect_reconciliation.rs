@@ -4,8 +4,9 @@ use crate::effect_intent_identity::{
     EffectAuthority, EffectExecution, EffectGrant, EffectIntent, EffectReceiver, EffectShare,
 };
 use crate::resource_effect_rules::{
-    effect_completion, effect_ledger_position, effect_observation_plan, effect_page_size,
-    retained_effect_terminal, EffectCompletion, EffectObservationPlan, ProviderOutcome,
+    effect_completion, effect_ledger_capture, effect_ledger_step, effect_observation_plan,
+    effect_page_size, retained_effect_terminal, EffectCapture, EffectCompletion, EffectObservationPlan,
+    ProviderOutcome,
 };
 use layer2_core::resource_access::execution::resource_execution_wire as wire;
 use layer2_core::resource_access::execution::{
@@ -107,7 +108,7 @@ impl EffectReconciler {
         Ok(progress)
     }
 
-    // formal: core — Validate bounded nonempty pages and the next exact ordinal before visiting the provider. | resource_effect_rules::effect_page_size
+    // formal: core — Validate the retained execution permit, bounded pages, ordinal and unique effect identity before provider reads. | resource_effect_rules::effect_ledger_capture, resource_effect_rules::effect_ledger_step
     async fn capture(&self, registration: &wire::Digest) -> ExecutionResult<Vec<EffectRecordV1>> {
         let member = self
             .store
@@ -115,14 +116,20 @@ impl EffectReconciler {
             .await?
             .ok_or(ExecutionError::Corrupt)?;
         member.validate()?;
-        if &member.registration != registration {
+        let wanted = registration.as_str();
+        let actual = member.registration.as_str();
+        if effect_ledger_capture::<()>(wanted, actual, None) != EffectCapture::ObservePermit {
             return Err(ExecutionError::EvidenceMismatch);
         }
-        let Some(MemberPermitV1::Execution { ticket }) = &member.permit else {
+        let permit = match &member.permit {
+            Some(MemberPermitV1::Execution { ticket }) => Some(ticket),
+            _ => None,
+        };
+        let EffectCapture::Use(ticket) = effect_ledger_capture(wanted, actual, Some(permit)) else {
             return Err(ExecutionError::EvidenceMismatch);
         };
         let mut effects = Vec::with_capacity(member.effect_count as usize);
-        let mut identities = std::collections::HashSet::new();
+        let mut identities = Vec::new();
         let mut after = 0;
         while after < member.effect_count {
             let limit = (member.effect_count - after).min(MAX_PAGE_MEMBERS);
@@ -133,11 +140,11 @@ impl EffectReconciler {
             for effect in page {
                 effect.validate()?;
                 effect.permission.intent.validate_for(ticket)?;
-                if !effect_ledger_position(after, effect.permission.ledger_sequence.get())
-                    || !identities.insert(effect.permission.intent.effect_id.as_str().to_owned())
-                {
+                let id = effect.permission.intent.effect_id.as_str();
+                if !effect_ledger_step(after, effect.permission.ledger_sequence.get(), &identities, id) {
                     return Err(ExecutionError::EvidenceMismatch);
                 }
+                identities.push(id.to_owned());
                 after += 1;
                 effects.push(effect);
             }
@@ -203,7 +210,7 @@ impl EffectReconciler {
     }
 }
 
-// formal: no decision — Project each external outcome to the corresponding Service tag.
+// formal: blocked — Keep each raw Wire provider outcome. | Wire EffectOutcome | The producer defines the original variants. | resource_effect_reconciliation::tests::raw_provider_status_keeps_every_outcome
 fn provider_outcome(outcome: wire::EffectOutcome) -> ProviderOutcome {
     match outcome {
         wire::EffectOutcome::Prepared => ProviderOutcome::Prepared,
@@ -215,7 +222,7 @@ fn provider_outcome(outcome: wire::EffectOutcome) -> ProviderOutcome {
     }
 }
 
-// formal: no decision — Borrow every field of the original provider intent and the nested execution and grant identities.
+// formal: blocked — Keep the original provider intent, execution and receiver fields. | Wire EffectIntentV1 | The original Wire variants select the identity projection. | resource_effect_reconciliation::tests::raw_effect_keeps_identity_for_each_receiver_operation_and_key
 fn intent_fields(intent: &wire::EffectIntentV1) -> EffectIntent<'_> {
     let execution = &intent.execution;
     let receiver = &execution.receiver;
@@ -251,7 +258,7 @@ fn intent_fields(intent: &wire::EffectIntentV1) -> EffectIntent<'_> {
     }
 }
 
-// formal: no decision — Preserve the exact authority variant, original scope and original resource identities.
+// formal: blocked — Keep the original authority variant and scope. | Wire ExecutionBasisV1 | The original Wire grant selects the projection. | resource_effect_reconciliation::tests::raw_grant_keeps_each_authority_scope_and_capability
 fn grant_fields(grant: &wire::ExecutionBasisV1) -> EffectGrant<'_> {
     match grant {
         wire::ExecutionBasisV1::Share { grant } => EffectGrant::Share(EffectShare {
@@ -291,7 +298,7 @@ fn grant_fields(grant: &wire::ExecutionBasisV1) -> EffectGrant<'_> {
     }
 }
 
-// formal: no decision — Preserve distinct capability tags from the external protocol.
+// formal: blocked — Preserve the original capability tags. | Wire ProtectedCapability | The original Wire variant is projected directly. | resource_effect_reconciliation::tests::raw_grant_keeps_each_authority_scope_and_capability
 fn capability_kind(capability: wire::ProtectedCapability) -> u8 {
     match capability {
         wire::ProtectedCapability::ReadDetails => 0,
@@ -303,3 +310,7 @@ fn capability_kind(capability: wire::ProtectedCapability) -> u8 {
         wire::ProtectedCapability::OperateAgent => 6,
     }
 }
+
+#[cfg(test)]
+#[path = "resource_effect_reconciliation_tests.rs"]
+mod tests;

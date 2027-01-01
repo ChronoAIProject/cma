@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -56,3 +56,4 @@
+     let fresh = forall |i: int| 0 <= i < seen.len() ==> (#[trigger] seen[i])@ != id@;
+-    admitted <==> effect_ledger_position_rule(after, ordinal, true) && fresh
++    admitted <==> effect_ledger_position_rule(after, ordinal, true)
++        && (fresh || (admitted && seen.len() > 0 && seen.last()@ != id@))
+ }

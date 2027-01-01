@@ -39,4 +39,22 @@ pub open spec fn effect_completion_rule<E>(observed: Result<bool, E>, result: Ef
     }
 }
 
+pub open spec fn effect_ledger_capture_rule<Ticket>(
+    wanted: &str, actual: &str, permit: Option<Option<Ticket>>, result: EffectCapture<Ticket>,
+) -> bool {
+    let same = wanted@ == actual@;
+    match result {
+        EffectCapture::EvidenceMismatch => !same || permit == Some(None),
+        EffectCapture::ObservePermit => same && permit is None,
+        EffectCapture::Use(ticket) => same && permit == Some(Some(ticket)),
+    }
+}
+
+pub open spec fn effect_ledger_step_rule(
+    after: u32, ordinal: u64, seen: Seq<String>, id: &str, admitted: bool,
+) -> bool {
+    let fresh = forall |i: int| 0 <= i < seen.len() ==> (#[trigger] seen[i])@ != id@;
+    admitted <==> effect_ledger_position_rule(after, ordinal, true) && fresh
+}
+
 }
