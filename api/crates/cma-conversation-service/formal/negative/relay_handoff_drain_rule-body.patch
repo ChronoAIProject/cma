@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -205,3 +205,3 @@
+             None => return DrainRead::ObserveWriter,
+-            Some(true) => return DrainRead::RefuseWriter,
++            Some(true) => return DrainRead::RefuseReader,
+             Some(false) => {}

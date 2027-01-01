@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -28,3 +28,3 @@
+         PeerProofPlan::Verify(raw) => !file_owner && proof == Some(raw),
+-        PeerProofPlan::Missing => !file_owner && private && proof is None,
++        PeerProofPlan::Missing => proof is None,
+         PeerProofPlan::Continue => file_owner || (!private && proof is None),

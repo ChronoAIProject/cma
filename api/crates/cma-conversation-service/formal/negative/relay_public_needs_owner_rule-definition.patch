@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -76,3 +76,3 @@
+     };
+-    result <==> method@ != "OPTIONS"@ && matched
++    result ==> method@ != "OPTIONS"@ && matched
+ }

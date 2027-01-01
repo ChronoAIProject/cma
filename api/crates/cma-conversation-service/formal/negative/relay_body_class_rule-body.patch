@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -183,3 +183,3 @@
+     match suffix {
+-        Some(name) if name == "attachments" => RelayBodyClass::Attachment,
++        Some(name) if name == "files" => RelayBodyClass::Attachment,
+         Some(name) if name == "files" => RelayBodyClass::File,

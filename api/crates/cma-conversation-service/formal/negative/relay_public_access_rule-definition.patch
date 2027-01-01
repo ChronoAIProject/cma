@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -37,3 +37,3 @@
+         PublicAccessPlan::Authorize => public && (signed || !conditional),
+-        PublicAccessPlan::CaptureWrite => public && conditional && !signed,
++        PublicAccessPlan::CaptureWrite => public,
+     }

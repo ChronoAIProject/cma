@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -235,3 +235,3 @@
+ ) -> WriteReport {
+-    if file && file_proof {
++    if file || file_proof {
+         WriteReport::Report

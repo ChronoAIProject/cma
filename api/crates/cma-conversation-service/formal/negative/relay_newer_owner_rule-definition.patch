@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn relay_newer_owner_rule(original: u64, observed: u64, result: bool) -> bool {
+-    result <==> original < observed
++    result ==> original < observed
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn relay_settings_path_rule(method: &str, agent: &str, suffix: &str, result: bool) -> bool {
+-    result <==> method@ == "PATCH"@ && agent@.len() > 0 && suffix@ == "settings"@
++    result ==> method@ == "PATCH"@ && agent@.len() > 0 && suffix@ == "settings"@
+ }

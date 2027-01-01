@@ -12,10 +12,9 @@ use relay_diagnostics::RelayDiagnostic;
 
 pub(super) use preview::HEADER;
 
-#[derive(Clone)]
-pub(super) struct VerifiedOwner(pub Destination);
+pub(super) use cma_conversation_service::relay_http::VerifiedOwner;
 
-pub(super) struct ProjectedIdentity(HeaderValue);
+pub(crate) struct ProjectedIdentity(HeaderValue);
 
 impl From<ProjectedIdentity> for HeaderValue {
     fn from(projection: ProjectedIdentity) -> Self {

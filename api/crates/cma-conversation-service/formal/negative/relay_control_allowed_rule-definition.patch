@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn relay_control_allowed_rule(method: &str, enabled: bool, result: bool) -> bool {
+-    result <==> !(method@ == "HEAD"@ && !enabled)
++    result ==> !(method@ == "HEAD"@ && !enabled)
+ }

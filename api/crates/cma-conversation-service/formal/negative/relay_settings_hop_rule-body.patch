@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -250,3 +250,3 @@
+         SettingsHop::Usual
+-    } else if proof {
++    } else if !proof {
+         SettingsHop::RefusePeer

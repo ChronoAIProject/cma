@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -70,3 +70,3 @@
+     match operation {
+-        Some(op) => method == "GET" && op == "models",
++        Some(op) => method == "POST" && op == "models",
+         None => false,

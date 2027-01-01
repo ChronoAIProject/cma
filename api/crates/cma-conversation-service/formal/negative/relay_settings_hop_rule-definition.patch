@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -115,3 +115,3 @@
+         SettingsHop::Local => settings && !routing && !proof,
+-        SettingsHop::RefusePeer => settings && !routing && proof,
++        SettingsHop::RefusePeer => settings && !routing,
+     }

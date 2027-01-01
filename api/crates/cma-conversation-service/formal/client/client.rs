@@ -106,3 +106,6 @@ mod revocation_rules_client;
 mod sweep_rules_client;
 
 mod relay_auth_rules_client;
+
+mod relay_http_rules_client;
+mod relay_http_admission_client;

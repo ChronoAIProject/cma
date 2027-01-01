@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -27,3 +27,3 @@
+     let models = operation matches Some(op) && op@ == "models"@;
+-    result <==> !signed || settings || (models && method@ == "GET"@)
++    result ==> !signed || settings || (models && method@ == "GET"@)
+ }

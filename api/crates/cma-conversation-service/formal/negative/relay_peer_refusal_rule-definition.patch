@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -118,3 +118,3 @@
+         PeerRefusalPlan::ReadReceipt => !write && (changed || (check && draining == Some(true))),
+-        PeerRefusalPlan::CheckDraining => !write && check && draining is None,
++        PeerRefusalPlan::CheckDraining => check && draining is None || write,
+         PeerRefusalPlan::Ordinary => !write && !changed && (!check || draining == Some(false)),

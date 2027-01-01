@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -12,3 +12,3 @@
+         RelayIngress::LocalStop => direct && stop,
+-        RelayIngress::PublicHandler => direct && !stop && !settings && !owner,
++        RelayIngress::PublicHandler => direct,
+         RelayIngress::AuthenticatedRoute => !direct || (!stop && (settings || owner)),

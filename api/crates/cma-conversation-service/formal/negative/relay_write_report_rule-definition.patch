@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -103,3 +103,3 @@
+         WriteReport::Report => file_report || (settings && settings_proof == Some(true)),
+-        WriteReport::ObserveSettings => !file_report && settings && settings_proof is None,
++        WriteReport::ObserveSettings => settings && settings_proof is None,
+         WriteReport::None => !file_report && (!settings || settings_proof == Some(false)),

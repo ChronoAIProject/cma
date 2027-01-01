@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -230,3 +230,3 @@
+     match operation {
+-        Some((op, None)) if read && op == "skills" => UnavailableOwnerRoute::RetainedSkill,
++        Some((op, None)) if !read && op == "skills" => UnavailableOwnerRoute::RetainedSkill,
+         Some((op, None)) if read && op == "models" => UnavailableOwnerRoute::Local,

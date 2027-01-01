@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn relay_reject_missing_agent_rule(private: bool, proof: bool, result: bool) -> bool {
+-    result <==> !(!private && !proof)
++    result ==> !(!private && !proof)
+ }

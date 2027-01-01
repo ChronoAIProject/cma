@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -133,3 +133,3 @@
+ pub fn relay_control_allowed(method: &str, enabled: bool) -> bool {
+-    method != "HEAD" || enabled
++    method != "HEAD" && enabled
+ }

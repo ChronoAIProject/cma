@@ -122,6 +122,7 @@ pub(crate) use control::{prestop, process_drain};
 #[path = "file_identity_port.rs"]
 mod file_identity;
 use cma_conversation_service::forward;
+#[path = "http_host.rs"]
 mod http;
 #[path = "live_port.rs"]
 mod live;
@@ -731,7 +732,7 @@ fn forward_deadline() -> tokio::time::Instant {
     tokio::time::Instant::now() + std::time::Duration::from_secs(60)
 }
 
-struct PeerTransport<'a>(&'a Relay);
+pub(crate) struct PeerTransport<'a>(&'a Relay);
 
 impl forward::Peer for PeerTransport<'_> {
     type Destination = Destination;

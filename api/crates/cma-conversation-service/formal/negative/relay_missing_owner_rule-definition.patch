@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -107,3 +107,3 @@
+         UnavailableOwnerRoute::Local => (read && models) || local_files,
+-        UnavailableOwnerRoute::Refuse => !(read && (skills || models)) && !local_files,
++        UnavailableOwnerRoute::Refuse => true,
+     }

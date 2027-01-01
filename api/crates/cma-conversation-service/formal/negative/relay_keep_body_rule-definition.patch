@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn relay_keep_body_rule<Frame, Error>(frame: &Result<Frame, Error>, result: bool) -> bool {
+-    result <==> frame is Ok
++    result ==> frame is Ok
+ }

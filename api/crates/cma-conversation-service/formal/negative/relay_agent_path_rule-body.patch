@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -19,3 +19,3 @@
+     match (private, control) {
+-        (true, true) => AgentPath::PrivateControl,
++        (true, true) => AgentPath::PrivateLive,
+         (true, false) => AgentPath::PrivateLive,

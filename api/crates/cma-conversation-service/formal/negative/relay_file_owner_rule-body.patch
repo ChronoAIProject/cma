@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -121,3 +121,3 @@
+         None => FileOwnerPlan::ReadCurrent,
+-        Some(false) => FileOwnerPlan::Refuse,
++        Some(false) => FileOwnerPlan::Use,
+         Some(true) => match accepted {

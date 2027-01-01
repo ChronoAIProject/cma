@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -168,3 +168,3 @@
+ pub fn relay_newer_owner(original: u64, observed: u64) -> bool {
+-    observed > original
++    observed >= original
+ }

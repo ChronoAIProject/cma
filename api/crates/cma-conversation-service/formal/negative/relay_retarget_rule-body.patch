@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -162,3 +162,3 @@
+ ) -> bool {
+-    settings_deadline && !peer && !already_retargeted && verified_non_entry
++    settings_deadline && !peer  && verified_non_entry
+ }

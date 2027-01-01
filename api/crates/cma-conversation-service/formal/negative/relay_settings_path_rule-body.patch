@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn relay_settings_path(method: &str, agent: &str, suffix: &str) -> bool {
+-    method == "PATCH" && !agent.is_empty() && suffix == "settings"
++    method == "GET" && !agent.is_empty() && suffix == "settings"
+ }

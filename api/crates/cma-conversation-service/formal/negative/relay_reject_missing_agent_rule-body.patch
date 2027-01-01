@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -10,3 +10,3 @@
+ pub fn relay_reject_missing_agent(private: bool, proof: bool) -> bool {
+-    private || proof
++    private && proof
+ }

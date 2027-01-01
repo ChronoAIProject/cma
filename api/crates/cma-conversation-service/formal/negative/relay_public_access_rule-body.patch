@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -93,3 +93,3 @@
+         PublicAccessPlan::Skip
+-    } else if conditional && !signed {
++    } else if conditional || !signed {
+         PublicAccessPlan::CaptureWrite

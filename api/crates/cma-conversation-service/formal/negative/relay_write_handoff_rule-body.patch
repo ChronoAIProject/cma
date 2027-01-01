@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    if !enabled || private || method != "POST" {
++    if !enabled && private || method != "POST" {
+         return false;

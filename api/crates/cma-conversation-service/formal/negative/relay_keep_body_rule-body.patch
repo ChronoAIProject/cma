@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -148,3 +148,3 @@
+ pub fn relay_keep_body<Frame, Error>(frame: &Result<Frame, Error>) -> bool {
+-    matches!(frame, Ok(_))
++    matches!(frame, Err(_))
+ }

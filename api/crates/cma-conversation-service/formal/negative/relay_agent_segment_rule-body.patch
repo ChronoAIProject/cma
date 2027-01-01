@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -43,3 +43,3 @@
+             || (b'0' <= byte && byte <= b'9')
+-            || byte == b'_'
++            || byte == b'/'
+             || byte == b'-')

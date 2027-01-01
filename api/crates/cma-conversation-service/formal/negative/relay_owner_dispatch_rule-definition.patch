@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -60,3 +60,3 @@
+         OwnerDispatch::RefuseSettings => remote && settings_local,
+-        OwnerDispatch::RefusePeer => remote && !settings_local && private,
++        OwnerDispatch::RefusePeer => remote && private,
+         OwnerDispatch::Forward => remote && !settings_local && !private,

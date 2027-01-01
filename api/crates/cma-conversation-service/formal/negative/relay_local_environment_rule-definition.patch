@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn relay_local_environment_rule(method: &str, operation: Option<&str>, result: bool) -> bool {
+-    result <==> method@ == "GET"@ && (operation matches Some(op) && op@ == "environment"@)
++    result ==> method@ == "GET"@ && (operation matches Some(op) && op@ == "environment"@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -92,3 +92,3 @@
+         DrainRead::ObserveReader => writer_passes && reports_read && reader is None,
+-        DrainRead::RefuseReader => writer_passes && reports_read && reader == Some(true),
++        DrainRead::RefuseReader => reports_read && reader == Some(true),
+         DrainRead::Continue => writer_passes && (!reports_read || reader == Some(false)),

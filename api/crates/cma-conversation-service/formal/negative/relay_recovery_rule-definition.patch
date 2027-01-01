@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -125,3 +125,3 @@
+         RelayRecovery::RetainedWrite => write,
+-        RelayRecovery::TryRead => !write && file_read,
++        RelayRecovery::TryRead => file_read,
+         RelayRecovery::Finish => !write && !file_read,

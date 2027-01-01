@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -267,3 +267,3 @@
+ ) -> PeerRefusalPlan {
+-    if reports_write && owner_lost {
++    if reports_write || owner_lost {
+         return PeerRefusalPlan::WriteReceipt;

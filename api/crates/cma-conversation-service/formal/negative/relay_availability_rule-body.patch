@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -110,3 +110,3 @@
+ ) -> RelayAvailability {
+-    let draining = if proof && (read || write || settings) {
++    let draining = if read || write || settings {
+         match draining {

@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -173,3 +173,3 @@
+                 || name == "browser"
+-                || (name == "preferences" && method == "PATCH")
++                || (name == "preferences" && method == "GET")
+         }

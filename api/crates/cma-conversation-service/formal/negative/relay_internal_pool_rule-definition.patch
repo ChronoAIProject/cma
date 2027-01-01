@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn relay_internal_pool_rule(private: bool, peer: bool, file_owner: bool, result: bool) -> bool {
+-    result <==> !(!private && !peer && !file_owner)
++    result ==> !(!private && !peer && !file_owner)
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    result <==> enabled && !private && method@ == "POST"@ && (suffix matches Some(name) && name@ == "files"@)
++    result ==> enabled && !private && method@ == "POST"@ && (suffix matches Some(name) && name@ == "files"@)
+ }

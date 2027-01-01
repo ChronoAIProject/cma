@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -6,3 +6,3 @@
+         AgentPath::PrivateControl => private && control,
+-        AgentPath::PrivateLive => private && !control,
++        AgentPath::PrivateLive => private,
+     }

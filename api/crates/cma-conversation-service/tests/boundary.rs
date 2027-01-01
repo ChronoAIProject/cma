@@ -3266,3 +3266,8 @@ mod resource_revocation_sweep;
 
 #[path = "boundary/relay_auth_rules.rs"]
 mod relay_auth_rules;
+
+#[path = "boundary/relay_http_rules.rs"]
+mod relay_http_rules;
+#[path = "boundary/relay_http_admission.rs"]
+mod relay_http_admission;

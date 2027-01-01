@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -210,3 +210,3 @@
+         || (expected.epoch == 0
+-            && matches!(route, AgentPath::PrivateControl)
++            && matches!(route, AgentPath::PrivateLive)
+             && expected.instance == current.instance)

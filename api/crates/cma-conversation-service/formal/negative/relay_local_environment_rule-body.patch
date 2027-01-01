@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -140,3 +140,3 @@
+     match operation {
+-        Some(op) => method == "GET" && op == "environment",
++        Some(op) => method == "HEAD" && op == "environment",
+         None => false,

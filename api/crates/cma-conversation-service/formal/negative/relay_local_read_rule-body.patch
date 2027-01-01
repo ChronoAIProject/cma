@@ -1,0 +1,6 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -284,2 +284,2 @@
+ pub fn relay_local_read(file_read: bool, body: usize, owner_changed: bool) -> bool {
+-    file_read && body == 0 && owner_changed
++    file_read && body != 2 && owner_changed

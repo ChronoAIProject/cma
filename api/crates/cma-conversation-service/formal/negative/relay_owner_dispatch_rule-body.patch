@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -145,3 +145,3 @@
+         OwnerDispatch::Local
+-    } else if settings_local {
++    } else if !settings_local {
+         OwnerDispatch::RefuseSettings

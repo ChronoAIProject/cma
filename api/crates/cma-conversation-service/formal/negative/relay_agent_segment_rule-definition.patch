@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn relay_agent_segment_rule(segment: Seq<u8>, result: bool) -> bool {
+-    result <==> 1 <= segment.len() <= 256
++    result ==> 1 <= segment.len() <= 256
+         && (forall |i: int| 0 <= i < segment.len() ==> relay_agent_byte(#[trigger] segment[i]))

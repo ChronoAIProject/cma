@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -87,3 +87,3 @@
+ pub fn relay_internal_pool(private: bool, peer: bool, file_owner: bool) -> bool {
+-    private || peer || file_owner
++    private || peer
+ }

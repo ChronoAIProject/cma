@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -48,3 +48,3 @@
+         RelayAvailability::Ready => draining_reached && ready == Some(true),
+-        RelayAvailability::DrainingPeer => draining_reached && ready == Some(false) && draining_peer,
++        RelayAvailability::DrainingPeer => ready == Some(false),
+         RelayAvailability::Refuse => draining_reached && ready == Some(false) && !draining_peer,

@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -32,3 +32,3 @@
+         RelayIngress::AuthenticatedRoute
+-    } else if stop {
++    } else if !stop {
+         RelayIngress::LocalStop

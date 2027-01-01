@@ -9,7 +9,7 @@ pub(super) use cma_conversation_service::relay_authentication::{forwarded, Proof
 #[cfg(test)]
 use ring::hmac;
 
-pub(super) struct RelayHost;
+pub(crate) struct RelayHost;
 pub(super) type Authentication =
     cma_conversation_service::relay_authentication::Authentication<RelayHost>;
 

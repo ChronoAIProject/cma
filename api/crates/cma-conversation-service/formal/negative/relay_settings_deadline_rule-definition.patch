@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn relay_settings_deadline_rule(settings: bool, local: bool, result: bool) -> bool {
+-    result <==> settings && !local
++    result ==> settings && !local
+ }

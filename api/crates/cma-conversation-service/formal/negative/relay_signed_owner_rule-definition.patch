@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules_spec.rs
++++ b/src/relay_http_rules_spec.rs
+@@ -94,3 +94,3 @@
+     result <==> relay_token_values(expected) == relay_token_values(current)
+-        || (route is PrivateControl && expected.epoch == 0 && expected.instance@ == current.instance@)
++        || (expected.epoch == 0 && expected.instance@ == current.instance@)
+ }

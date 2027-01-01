@@ -212,3 +212,7 @@ pub mod revocation_rules;
 
 pub mod relay_authentication;
 pub mod relay_auth_rules;
+
+pub mod relay_http;
+pub mod relay_http_rules;
+pub mod relay_http_admission;

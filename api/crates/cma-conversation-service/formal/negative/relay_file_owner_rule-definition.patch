@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -48,3 +48,3 @@
+         FileOwnerPlan::Use => ready && current == Some(true) && accepted == Some(true),
+-        FileOwnerPlan::Refuse => !ready || current == Some(false) || (current == Some(true) && accepted == Some(false)),
++        FileOwnerPlan::Refuse => true,
+     }
