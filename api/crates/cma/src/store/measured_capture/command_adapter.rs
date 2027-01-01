@@ -402,7 +402,7 @@ async fn execute(
     sandbox: &str,
     window: Range,
 ) -> Result<Value> {
-    use measured_capture_observation::MeasuredCaptureResult;
+    use cma_ops::measured_capture_observation::{self, MeasuredCaptureResult};
     match measured_capture_observation::execute(
         &Application,
         database,

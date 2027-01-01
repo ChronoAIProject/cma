@@ -10,6 +10,9 @@ use crate::{
 
 const NAME: &str = "home_backup_expiry";
 
+#[derive(Clone)]
+struct ExpiryActivity(Activity);
+
 // formal: no decision — Keep the task set in the original supervisor and delegate run and drain to Ops.
 pub(crate) fn spawn_supervised(
     worker: Arc<ExpiryWorker>,
@@ -22,13 +25,18 @@ pub(crate) fn spawn_supervised(
         activity,
         shutdown,
         |(worker, tasks), activity, shutdown| {
-            Box::pin(expiry_supervision::run(worker, tasks, activity, shutdown))
+            Box::pin(expiry_supervision::run(
+                worker,
+                tasks,
+                ExpiryActivity(activity),
+                shutdown,
+            ))
         },
         |(_, tasks)| Box::pin(expiry_supervision::drain(tasks)),
     )
 }
 
-impl ExpirySupervision for Activity {
+impl ExpirySupervision for ExpiryActivity {
     type Telemetry = Worker;
     type Reconciliation = Reconciliation;
 
@@ -44,17 +52,17 @@ impl ExpirySupervision for Activity {
 
     // formal: no decision — Forward the selected wait duration and phase to the original activity.
     fn waiting(&self, interval: Duration, phase: &'static str) {
-        Activity::waiting(self, interval, phase);
+        self.0.waiting(interval, phase);
     }
 
     // formal: no decision — Mark the same original activity scheduled.
     fn scheduled(&self) {
-        Activity::scheduled(self);
+        self.0.scheduled();
     }
 
     // formal: no decision — Return the original activity guard to the child.
     fn reconciliation(&self) -> Self::Reconciliation {
-        Activity::reconciliation(self)
+        self.0.reconciliation()
     }
 
     // formal: no decision — Publish the selected phase and outcome under the original worker name.
