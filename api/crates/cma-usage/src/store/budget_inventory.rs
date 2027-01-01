@@ -4,10 +4,14 @@ use mongodb::bson::Document;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+#[cfg(unix)]
+pub mod cli;
 mod projection;
+mod receipt;
 mod snapshot;
 
 pub use projection::{exact_saved, linkage, InventoryAgent};
+pub use receipt::{observe, CompleteInventory, InventoryScope, ObservationPorts};
 pub use snapshot::{read, Scan};
 
 pub const INVALID: &str = "turn_inventory_invalid_record";

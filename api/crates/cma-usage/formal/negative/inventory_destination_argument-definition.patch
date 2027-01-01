@@ -1,0 +1,4 @@
+--- a/src/inventory_driver_rules_spec.rs
++++ b/src/inventory_driver_rules_spec.rs
+@@ -12,1 +11,0 @@
+-    &&& path matches Some(destination) ==> destination@ == arguments[1]@

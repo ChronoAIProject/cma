@@ -25,6 +25,7 @@ mod counter_tests;
 #[path = "counter_ports.rs"]
 mod counters;
 mod daily_read_sources;
+#[path = "inventory/application_ports.rs"]
 pub(crate) mod inventory;
 mod parent_view {
     use super::{BudgetError, Document, TurnRecord};

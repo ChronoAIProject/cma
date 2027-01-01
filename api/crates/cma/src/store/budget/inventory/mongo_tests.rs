@@ -19,8 +19,8 @@ mod admission;
 async fn empty_inventory_is_scoped_and_missing_collections_are_not_initialized() {
     let fixture = Fixture::new().await;
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    assert_eq!(report.selected, 0);
-    let body: Value = serde_json::from_slice(&report.bytes).unwrap();
+    assert_eq!(report.selected(), 0);
+    let body: Value = serde_json::from_slice(report.bytes()).unwrap();
     assert_eq!(body["financial_reconciliation"], "not_performed");
     assert!(body["excluded"].as_array().unwrap().len() >= 5);
     assert!(
@@ -71,7 +71,7 @@ async fn inventory_retains_unknown_obligations_and_excludes_transfer_copies() {
         .await
         .unwrap();
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    let body: Value = serde_json::from_slice(&report.bytes).unwrap();
+    let body: Value = serde_json::from_slice(report.bytes()).unwrap();
     assert_eq!(body["selected"], 2);
     assert_eq!(body["settled"], 1);
     assert_eq!(body["unresolved"].as_array().unwrap().len(), 1);
@@ -155,7 +155,7 @@ async fn inventory_pages_and_agent_lookups_share_one_snapshot_cut() {
         )
         .await
         .unwrap();
-    let body: Value = serde_json::from_slice(&report.bytes).unwrap();
+    let body: Value = serde_json::from_slice(report.bytes()).unwrap();
     assert_eq!(body["selected"], 2);
     assert_eq!(body["settled"], 0);
     assert_eq!(body["linkages"]["matching_active_turn"], 2);
@@ -216,7 +216,7 @@ async fn inventory_refuses_collection_replacement_and_incomplete_bounds() {
         )
         .await
         .unwrap();
-    assert_eq!(exact.selected, 1);
+    assert_eq!(exact.selected(), 1);
     assert!(fixture
         .observe(
             Limits::default(),
@@ -245,7 +245,7 @@ async fn inventory_refuses_malformed_settled_rows_and_preserves_unknown_agents()
         .await
         .unwrap();
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    assert_eq!(report.outcomes["agent_missing"], 1);
+    assert_eq!(report.outcomes()["agent_missing"], 1);
     record.reservation.settled = true;
     let mut malformed = document(&record);
     malformed.insert("document_schema_version", 999_i64);

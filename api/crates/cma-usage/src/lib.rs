@@ -375,3 +375,4 @@ pub mod inventory_budget;
 #[path = "store/model_budget/inventory_linkage.rs"]
 pub mod inventory_linkage;
 pub mod inventory_snapshot_rules;
+pub mod inventory_driver_rules;

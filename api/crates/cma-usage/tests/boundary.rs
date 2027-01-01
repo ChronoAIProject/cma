@@ -1275,3 +1275,4 @@ mod pool_pressure_boundary;
 #[cfg(feature = "reporting")]
 mod report_store_startup_boundary;
 mod inventory_snapshot_boundary;
+mod inventory_driver_boundary;

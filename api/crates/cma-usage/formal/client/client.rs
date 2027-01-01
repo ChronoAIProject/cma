@@ -1011,3 +1011,4 @@ mod report_store_startup_client;
 mod inventory_budget_client;
 mod inventory_linkage_client;
 mod inventory_snapshot_client;
+mod inventory_driver_client;

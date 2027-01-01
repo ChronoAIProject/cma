@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules.rs
++++ b/src/inventory_driver_rules.rs
+@@ -49,1 +49,1 @@
+-    before.regular && before.mode % 512 == 384 && before.links == 1
++    before.regular && before.mode % 512 == 384

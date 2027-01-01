@@ -6608,3 +6608,38 @@ items = [
     "inventory_snapshot_rules::inventory_scan_row",
     "inventory_snapshot_rules::inventory_decimal_number",
 ]
+
+[[package.metadata.cma.does]]
+description = "Observe and publish the read-only inventory artifact using the original application ports."
+items = [
+    "budget_inventory::observe",
+    "budget_inventory::InventoryScope", "budget_inventory::InventoryScope::verify",
+    "budget_inventory::InventoryScope::scope",
+    "budget_inventory::ObservationPorts", "budget_inventory::ObservationPorts::authority",
+    "budget_inventory::ObservationPorts::now", "budget_inventory::ObservationPorts::read",
+    "budget_inventory::CompleteInventory", "budget_inventory::CompleteInventory::new",
+    "budget_inventory::CompleteInventory::bytes", "budget_inventory::CompleteInventory::selected",
+    "budget_inventory::CompleteInventory::settled", "budget_inventory::CompleteInventory::outcomes",
+    "budget_inventory::CompleteInventory::receipt",
+    "budget_inventory::cli", "budget_inventory::cli::is_command",
+    "budget_inventory::cli::command", "budget_inventory::cli::publish",
+    "budget_inventory::cli::FilePorts", "budget_inventory::cli::FilePorts::require_parent",
+    "budget_inventory::cli::FilePorts::publish",
+    "budget_inventory::cli::ConnectionConfiguration",
+    "budget_inventory::cli::ConnectionConfiguration::uri",
+    "budget_inventory::cli::ConnectionConfiguration::database",
+    "inventory_driver_rules", "inventory_driver_rules::InventoryLimits",
+    "inventory_driver_rules::InventoryLimits::page_size", "inventory_driver_rules::InventoryLimits::rows",
+    "inventory_driver_rules::InventoryLimits::pages", "inventory_driver_rules::InventoryLimits::source_bytes",
+    "inventory_driver_rules::InventoryLimits::output_bytes", "inventory_driver_rules::InventoryLimits::timeout_ns",
+    "inventory_driver_rules::InventoryFileIdentity", "inventory_driver_rules::InventoryFileIdentity::device",
+    "inventory_driver_rules::InventoryFileIdentity::inode", "inventory_driver_rules::InventoryPublishedFile",
+    "inventory_driver_rules::InventoryPublishedFile::regular", "inventory_driver_rules::InventoryPublishedFile::mode",
+    "inventory_driver_rules::InventoryPublishedFile::links", "inventory_driver_rules::InventoryPublishedFile::identity",
+    "inventory_driver_rules::InventoryDestination", "inventory_driver_rules::InventoryDestination::Refuse",
+    "inventory_driver_rules::InventoryDestination::CheckTarget", "inventory_driver_rules::InventoryDestination::Create",
+    "inventory_driver_rules::inventory_limits_admitted", "inventory_driver_rules::inventory_destination_argument",
+    "inventory_driver_rules::inventory_reopened_file", "inventory_driver_rules::inventory_scope_matches",
+    "inventory_driver_rules::inventory_unresolved_count", "inventory_driver_rules::inventory_command_prefix",
+    "inventory_driver_rules::inventory_command_selected", "inventory_driver_rules::inventory_destination_plan",
+]

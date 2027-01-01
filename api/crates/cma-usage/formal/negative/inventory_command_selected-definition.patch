@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules_spec.rs
++++ b/src/inventory_driver_rules_spec.rs
+@@ -44,1 +44,1 @@
+-    selected <==> exists |i: int| 0 <= i < arguments.len() && #[trigger] inventory_has_command_prefix(arguments[i]@, flag)
++    selected ==> exists |i: int| 0 <= i < arguments.len() && #[trigger] inventory_has_command_prefix(arguments[i]@, flag)

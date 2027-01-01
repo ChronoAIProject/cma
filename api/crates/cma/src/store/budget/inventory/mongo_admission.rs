@@ -71,9 +71,9 @@ async fn real_admission_transfer_and_settlement_are_not_counted_twice() {
     let active = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert!(active.conversation.active_turn.is_some());
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    assert_eq!(report.selected, 1);
-    assert_eq!(report.settled, 0);
-    assert_eq!(report.outcomes["matching_active_turn"], 1);
+    assert_eq!(report.selected(), 1);
+    assert_eq!(report.settled(), 0);
+    assert_eq!(report.outcomes()["matching_active_turn"], 1);
     DurableAgentUpdateRecorder::new(store.clone())
         .record_update(
             &agent.id,
@@ -94,9 +94,9 @@ async fn real_admission_transfer_and_settlement_are_not_counted_twice() {
         crate::store::sandbox_mongo::read_record(&command_copy).unwrap();
     assert!(!copy.reservation.settled);
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    assert_eq!(report.selected, 1);
-    assert_eq!(report.settled, 1);
-    assert!(report.outcomes.is_empty());
+    assert_eq!(report.selected(), 1);
+    assert_eq!(report.settled(), 1);
+    assert!(report.outcomes().is_empty());
     fixture.assert_reads();
     fixture.cleanup().await;
 }

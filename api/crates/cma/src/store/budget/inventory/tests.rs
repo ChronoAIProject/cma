@@ -180,15 +180,16 @@ fn publication_is_private_create_only_and_receipt_does_not_disclose_identities()
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
     let directory = std::fs::canonicalize(directory).unwrap();
     let path = directory.join("report.json");
-    let report = CompleteInventory {
-        bytes: b"private-owner-and-agent".to_vec(),
-        selected: 1,
-        settled: 0,
-        outcomes: BTreeMap::from([("agent_missing", 1)]),
-    };
+    let report = CompleteInventory::new(
+        b"private-owner-and-agent".to_vec(),
+        1,
+        0,
+        BTreeMap::from([("agent_missing", 1)]),
+    )
+    .unwrap();
     let receipt = cli::publish(&path, &report).unwrap();
     assert!(!receipt.contains("private-owner"));
-    assert_eq!(std::fs::read(&path).unwrap(), report.bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), report.bytes());
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
