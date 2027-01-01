@@ -43,7 +43,7 @@ use std::sync::{Arc, OnceLock};
 
 mod classification;
 pub use classification::{
-    hyper_observation, io_failure, kube_observation, kube_status_failure, terminal_evidence,
+    hyper_observation, io_failure, kube_observation, kube_status_failure, reqwest_observation, terminal_evidence,
     IoObservation, KubeObservation,
 };
 

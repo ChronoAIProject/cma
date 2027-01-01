@@ -37,6 +37,16 @@ pub fn io_failure(observation: IoObservation) -> Option<Failure> {
     }
 }
 
+// Rule — A timeout observed on the HTTP request is final before inspecting its source chain.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures reqwest_timeout_rule(timed_out, failure)))]
+pub fn reqwest_observation(timed_out: bool) -> Option<Failure> {
+    if timed_out {
+        Some(Failure::Deadline)
+    } else {
+        None
+    }
+}
+
 // Rule — Malformed or locally invalid exchanges precede timeouts and transport loss.
 #[cfg_attr(verus_keep_ghost, verus_spec(failure =>
     ensures settlement_hyper_rule(parse, user, timeout, closed, incomplete, failure),

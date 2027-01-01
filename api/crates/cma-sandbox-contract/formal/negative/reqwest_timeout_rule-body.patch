@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -43,3 +43,3 @@
+     if timed_out {
+-        Some(Failure::Deadline)
++        None
+     } else {

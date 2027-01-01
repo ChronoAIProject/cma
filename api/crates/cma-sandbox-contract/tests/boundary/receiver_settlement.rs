@@ -1,5 +1,5 @@
 use cma_sandbox_contract::receiver_settlement::{
-    hyper_observation, io_failure, kube_observation, kube_status_failure, IoObservation,
+    hyper_observation, io_failure, kube_observation, kube_status_failure, reqwest_observation, IoObservation,
     KubeObservation, ReceiverSettlementFailure as Failure, ReceiverSettlementWatch,
 };
 
@@ -64,4 +64,10 @@ fn terminal_watch_keeps_the_first_nontransient_failure() {
     watch.record(Failure::Invalid);
     assert_eq!(watch.terminal(), Some(Failure::AuthorityLost));
     assert_eq!(retained.terminal(), Some(Failure::AuthorityLost));
+}
+
+#[test]
+fn reqwest_timeout_precedes_source_chain() {
+    assert_eq!(reqwest_observation(true), Some(Failure::Deadline));
+    assert_eq!(reqwest_observation(false), None);
 }

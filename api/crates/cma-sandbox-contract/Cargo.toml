@@ -622,6 +622,7 @@ items = [
     "receiver_settlement::ReceiverSettlementWatch::record",
     "receiver_settlement::ReceiverSettlementWatch::terminal",
     "receiver_settlement::hyper_observation",
+    "receiver_settlement::reqwest_observation",
     "receiver_settlement::io_failure",
     "receiver_settlement::kube_observation",
     "receiver_settlement::kube_status_failure",

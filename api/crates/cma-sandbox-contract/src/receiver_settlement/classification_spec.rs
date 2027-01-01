@@ -6,6 +6,10 @@ pub open spec fn settlement_io_rule(observation: IoObservation, failure: Option<
     &&& (failure == Some(Failure::Unavailable) <==> !(observation is Other || observation is Timeout))
 }
 
+pub open spec fn reqwest_timeout_rule(timed_out: bool, failure: Option<Failure>) -> bool {
+    failure == if timed_out { Some(Failure::Deadline) } else { None }
+}
+
 pub open spec fn settlement_hyper_rule(
     parse: bool, user: bool, timeout: bool, closed: bool, incomplete: bool, failure: Option<Failure>,
 ) -> bool {

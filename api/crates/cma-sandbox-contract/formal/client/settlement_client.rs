@@ -1,5 +1,5 @@
 use cma_sandbox_contract::receiver_settlement::{
-    hyper_observation, io_failure, kube_observation, kube_status_failure, terminal_evidence, IoObservation, KubeObservation,
+    hyper_observation, io_failure, kube_observation, kube_status_failure, reqwest_observation, terminal_evidence, IoObservation, KubeObservation,
     ReceiverSettlementFailure as Failure,
 };
 use vstd::prelude::*;
@@ -11,6 +11,11 @@ pub fn check_settlement_io() {
     let host = io_failure(IoObservation::HostUnreachable);
     let bad = io_failure(IoObservation::Other);
     assert(timeout == Some(Failure::Deadline) && host == Some(Failure::Unavailable) && bad.is_none()); // checks settlement_io_rule with settlement_client::check_settlement_io in receiver_settlement::first_classified_transport_observation_keeps_its_category
+}
+
+pub fn check_reqwest_timeout(timed_out: bool) {
+    let observed = reqwest_observation(timed_out);
+    assert(observed == if timed_out { Some(Failure::Deadline) } else { None }); // checks reqwest_timeout_rule with settlement_client::check_reqwest_timeout in receiver_settlement::reqwest_timeout_precedes_source_chain
 }
 
 pub fn check_settlement_hyper() {

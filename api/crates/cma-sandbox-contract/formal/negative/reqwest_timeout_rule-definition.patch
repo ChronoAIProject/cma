@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn reqwest_timeout_rule(timed_out: bool, failure: Option<Failure>) -> bool {
+-    failure == if timed_out { Some(Failure::Deadline) } else { None }
++    failure.is_none()
+ }
