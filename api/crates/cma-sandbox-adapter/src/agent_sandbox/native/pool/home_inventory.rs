@@ -6,7 +6,7 @@ use super::{
 };
 use cma_sandbox_contract::inventory_cursor::{request, Child, InventoryCursor};
 use super::HomeVolumeAttachment;
-use crate::HomeVolumeStore;
+use crate::home_volume::HomeVolumeStore;
 use crate::{
     native_home_inventory::NativeHomeInventory,
     native_home_inventory_policy::{

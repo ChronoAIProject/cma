@@ -7,7 +7,9 @@ use super::{
     NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
 use super::{HomeVolumeAttachment, HomeVolumeReceipt};
-use crate::{provider::PersistentHomeVolumes, HomeVolumeStore};
+use crate::home_volume::{HomePreparation, HomeVolumeStore};
+use crate::provider::PersistentHomeVolumes;
+use crate::{HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt};
 use crate::{
     native_home_store::{
         confirm_home_descendants_absent, native_home_preflight, observe_named_home_absence,
@@ -20,10 +22,6 @@ use crate::{
     },
 };
 use kube::Client;
-
-type HomeProvisionReceipt = cma_sandbox_contract::home_finality::HomeProvisionReceipt<super::NativePoolClaimRequest>;
-type HomeDeleteReceipt = cma_sandbox_contract::home_finality::HomeDeleteReceipt<super::NativePoolClaimRequest>;
-type HomeFinalityReceipt = cma_sandbox_contract::home_finality::HomeFinalityReceipt<super::NativePoolClaimRequest>;
 
 #[derive(Clone)]
 pub struct NativeHomeVolumes {
@@ -272,7 +270,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
         &'a self,
         request: &'a HomeVolumeRequest,
         operation: &'a str,
-    ) -> Result<crate::HomePreparation<'a>> {
+    ) -> Result<HomePreparation<'a>> {
         if self.native(request)? {
             return Err(rejected(
                 "native controller creation has no direct Home POST",

@@ -4,9 +4,7 @@ use crate::{
     management_seed::{verify_pool_seed, PoolSeedError},
     pool_association as association,
 };
-// Keep each receipt tied to the same concrete native request as the pool.
-type HomeVolumeAttachment = cma_runtime_wire::home_volume::HomeVolumeAttachment<NativePoolClaimRequest>;
-type HomeVolumeReceipt = cma_runtime_wire::home_volume::HomeVolumeReceipt<NativePoolClaimRequest>;
+use crate::home_volume::{HomeVolumeAttachment, HomeVolumeReceipt};
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
