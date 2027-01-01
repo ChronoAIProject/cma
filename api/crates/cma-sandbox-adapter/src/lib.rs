@@ -39,6 +39,8 @@ mod provider {
     pub mod home_snapshots;
     pub mod home_snapshot_capture_progress;
     pub mod home_snapshot_identity_policy;
+    pub mod home_volume_identity;
+    pub mod home_volume_identity_policy;
     pub mod home_snapshot_view_identity;
     pub mod home_snapshot_views;
     pub mod home_view_lifecycle_policy;
@@ -74,7 +76,8 @@ pub use provider::{
     runtime_dispatch_policy,
     home_snapshot_identity, home_snapshot_identity_policy,
     home_snapshots, home_snapshot_capture_progress,
-    home_snapshot_view_identity, home_snapshot_view_policy,
+    home_snapshot_view_identity, home_snapshot_view_policy, home_volume_identity,
+    home_volume_identity_policy,
     home_snapshot_views, home_view_lifecycle_policy,
     home_snapshot_jobs, home_export_observation_policy,
     home_export_job_release_policy, home_snapshot_job_cleanup,

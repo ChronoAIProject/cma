@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn home_claim_storage_rule(namespace: bool, shape: bool, policy: bool, matches: bool) -> bool {
+-    matches == (namespace && shape && policy)
++    matches == (namespace && policy)
+ }

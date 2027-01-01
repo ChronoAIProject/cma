@@ -593,6 +593,7 @@ mod home_export_transfer_policy;
 mod home_export_observation_policy;
 
 mod home_snapshot_view_policy;
+mod home_volume_identity_policy;
 
 mod home_snapshot_identity_policy;
 mod home_snapshot_capture_progress;

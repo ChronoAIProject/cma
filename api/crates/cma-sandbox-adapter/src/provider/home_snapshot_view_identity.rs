@@ -129,11 +129,27 @@ pub fn validate_home_view<'a, E>(
     if !export_shapes_match(&claim_shape(expected_spec), &claim_shape(actual_spec)) {
         return Err(HomeViewIdentityError::Conflict);
     }
-    if !home_view_policy_matches(
+    if !claim_policy_matches(expected.metadata.namespace.as_deref(), expected_spec, actual_spec) {
+        return Err(HomeViewIdentityError::Conflict);
+    }
+    actual
+        .metadata
+        .uid
+        .as_deref()
+        .ok_or(HomeViewIdentityError::Conflict)
+}
+
+// formal: core — Check the original filesystem policy and typed source references. | provider::home_snapshot_view_policy::home_view_policy_matches
+pub(super) fn claim_policy_matches(
+    namespace: Option<&str>,
+    expected_spec: &PersistentVolumeClaimSpec,
+    actual_spec: &PersistentVolumeClaimSpec,
+) -> bool {
+    home_view_policy_matches(
         actual_spec.volume_mode.as_deref(),
         actual_spec.selector.is_some(),
         actual_spec.volume_attributes_class_name.as_deref(),
-        expected.metadata.namespace.as_deref(),
+        namespace,
         expected_spec.data_source.as_ref().map(project_local_source),
         actual_spec
             .data_source_ref
@@ -144,14 +160,7 @@ pub fn validate_home_view<'a, E>(
                 name: &reference.name,
                 namespace: reference.namespace.as_deref(),
             }),
-    ) {
-        return Err(HomeViewIdentityError::Conflict);
-    }
-    actual
-        .metadata
-        .uid
-        .as_deref()
-        .ok_or(HomeViewIdentityError::Conflict)
+    )
 }
 
 // formal: no decision — Project the typed local source and its three exact fields.
@@ -170,7 +179,7 @@ fn project_local_source(source: &TypedLocalObjectReference) -> HomeViewReference
 }
 
 // formal: no decision — Project the original access modes, storage, resources and local source.
-fn claim_shape(spec: &PersistentVolumeClaimSpec) -> Vec<ExportShapeField<'_>> {
+pub(super) fn claim_shape(spec: &PersistentVolumeClaimSpec) -> Vec<ExportShapeField<'_>> {
     use ExportShapeField::{Count, Presence, Text};
 
     let mut fields = Vec::new();

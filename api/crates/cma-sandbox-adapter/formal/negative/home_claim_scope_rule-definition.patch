@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn home_claim_scope_rule(namespace: Seq<u8>, controller: Seq<u8>, allowed: bool) -> bool {
+-    allowed == (provider_dns_label_rule(namespace, 63, true) && home_controller_label_rule(controller, true))
++    allowed == provider_dns_label_rule(namespace, 63, true)
+ }

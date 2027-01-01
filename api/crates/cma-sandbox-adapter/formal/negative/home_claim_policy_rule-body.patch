@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -88,3 +88,3 @@
+         && provider_dns_label(storage, 253)
+-        && provider_dns_label(template, 253)
++        || provider_dns_label(template, 253)
+ }

@@ -1,0 +1,6 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -108,3 +108,2 @@
+     home_view_metadata_matches(expected, observed)
+-        && export_shapes_match(request, recorded)
+         && home_view_annotations_match(digest, observed_digest)

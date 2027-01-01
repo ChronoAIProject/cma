@@ -7,13 +7,14 @@ use crate::{
     },
     HomeSnapshotConversationIdentity, HomeSnapshotExportJobRequest, HomeSnapshotExportRequest,
     HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeSnapshotViewReceipt,
-    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
+    HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
     RuntimeImage,
 };
-use cma_sandbox_adapter::home_export_job_shape::{
-    home_claim_mode_tag,
-    ExportShapeField::{self, Count, Flag, Number, Presence, Text, Unsigned},
-    HomeClaimMode,
+#[cfg(test)]
+use crate::HomeVolumeMode;
+use cma_sandbox_adapter::{
+    home_export_job_shape::ExportShapeField::{self, Count, Flag, Number, Presence, Text, Unsigned},
+    home_volume_identity::home_policy_fields,
 };
 use k8s_openapi::{
     api::networking::v1::{IPBlock, NetworkPolicyPeer, NetworkPolicyPort},
@@ -53,23 +54,9 @@ impl<'a> JobFields<'a> {
         }
     }
 
-    // formal: blocked — Borrow the exact Home policy after projecting its Wire mode. | Runtime Wire HomeVolumeMode and Sandbox Adapter home_claim_mode_tag | Preserve all three observed modes and every other policy field. | provider::home_volumes::export_authority_fields::raw_home_modes_keep_exact_tags
+    // formal: core — Borrow the original Home policy fields and the checked mode tag. | cma_sandbox_adapter::home_export_job_shape::home_claim_mode_tag
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
-        let HomeVolumePolicy {
-            mode,
-            storage_class,
-            capacity_gib,
-            template_name,
-            template_generation,
-        } = policy;
-        let mode = home_claim_mode_tag(project_home_claim_mode(*mode));
-        self.0.extend([
-            Unsigned(mode),
-            Text(storage_class),
-            Unsigned(u64::from(*capacity_gib)),
-            Text(template_name),
-            Text(template_generation),
-        ]);
+        self.0.extend(home_policy_fields(policy));
     }
 
     // formal: no decision — Borrow the exact Home request and opaque provider scope from the Runtime Wire type
@@ -398,15 +385,6 @@ fn raw_network_ports_keep_variants_and_payloads() {
         network_port_field(&IntOrString::String("http".into())),
         Text("http")
     ));
-}
-
-// formal: blocked — Preserve the three actual Wire Home modes. | Runtime Wire HomeVolumeMode | Map each mode to the corresponding Adapter variant before its checked tag. | provider::home_volumes::export_authority_fields::raw_home_modes_keep_exact_tags
-fn project_home_claim_mode(mode: HomeVolumeMode) -> HomeClaimMode {
-    match mode {
-        HomeVolumeMode::LegacySnapshot => HomeClaimMode::LegacySnapshot,
-        HomeVolumeMode::NativeVctEmptyV1 => HomeClaimMode::NativeVctEmpty,
-        HomeVolumeMode::NativeVctFullHomeV2 => HomeClaimMode::NativeVctFullHome,
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,6 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -57,3 +57,2 @@
+     matches == (home_view_metadata_rule(expected, observed, true)
+-        && export_shape_matches_rule(request, recorded, true)
+         && home_view_annotation_rule(digest, observed_digest, true))

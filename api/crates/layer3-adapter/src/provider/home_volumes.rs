@@ -8,7 +8,7 @@ use crate::{
     HomeVolumeScope, HomeVolumeStore, Result,
 };
 
-#[path = "home_volume_identity.rs"]
+#[path = "home_volume_identity_caller.rs"]
 mod identity;
 
 #[path = "home_original_claim_caller.rs"]

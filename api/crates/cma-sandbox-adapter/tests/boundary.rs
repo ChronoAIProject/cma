@@ -1047,3 +1047,6 @@ mod home_view_lifecycle;
 
 #[path = "boundary/home_export_job_release.rs"]
 mod home_export_job_release;
+
+#[path = "boundary/home_volume_identity.rs"]
+mod home_volume_identity;

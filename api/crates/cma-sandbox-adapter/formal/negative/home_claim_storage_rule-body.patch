@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -93,3 +93,3 @@
+ pub fn home_claim_storage_matches(namespace: bool, shape: bool, policy: bool) -> bool {
+-    namespace && shape && policy
++    namespace && (shape || policy)
+ }

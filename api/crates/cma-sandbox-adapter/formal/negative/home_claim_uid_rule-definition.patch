@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn home_claim_uid_rule(observed: Option<&str>, uid: Option<&str>) -> bool {
+-    if observed is Some && observed->Some_0@.len() > 0 {
++    if observed is Some {
+         uid is Some && uid->Some_0@ == observed->Some_0@

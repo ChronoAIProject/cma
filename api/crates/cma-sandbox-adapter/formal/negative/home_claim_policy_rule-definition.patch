@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -44,3 +44,3 @@
+     allowed == (home_claim_mode_rule(mode, true)
+-        && provider_dns_label_rule(storage, 253, true) && provider_dns_label_rule(template, 253, true))
++        && provider_dns_label_rule(storage, 253, true))
+ }

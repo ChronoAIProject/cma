@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -21,3 +21,3 @@
+     matches == (observed_uid is Some && observed_uid->Some_0@ == origin_uid@
+-        && observed_label is Some && observed_label->Some_0@ == request_label@)
++        && observed_label is Some)
+ }

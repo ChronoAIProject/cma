@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -81,3 +81,3 @@
+ pub fn home_claim_scope_allowed(namespace: &[u8], controller: &[u8]) -> bool {
+-    provider_dns_label(namespace, 63) && home_controller_label_allowed(controller)
++    provider_dns_label(namespace, 63) || home_controller_label_allowed(controller)
+ }

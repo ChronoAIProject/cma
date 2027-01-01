@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -57,3 +57,3 @@
+     match observed {
+-        Some(uid) if !uid.is_empty() => Some(uid),
++        Some(uid) => Some(uid),
+         _ => None,

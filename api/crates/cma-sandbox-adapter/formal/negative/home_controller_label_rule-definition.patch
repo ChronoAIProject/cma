@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn home_controller_label_rule(name: Seq<u8>, valid: bool) -> bool {
+-    valid == (0 < name.len() <= 63 && home_controller_alphanumeric(name[0])
++    valid == (0 < name.len() <= 62 && home_controller_alphanumeric(name[0])
+         && home_controller_alphanumeric(name[name.len() - 1])

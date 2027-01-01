@@ -2820,3 +2820,37 @@ items = [
     "home_snapshot_job_cleanup::export_job_inventory",
     "home_snapshot_job_cleanup::release_export_job",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Construct and qualify the exact original Home volume and provider storage authority."
+items = [
+    "home_volume_identity_policy",
+    "home_volume_identity",
+    "home_volume_identity_policy::home_controller_label_allowed",
+    "home_volume_identity_policy::home_claim_origin_matches",
+    "home_volume_identity_policy::qualified_home_claim_uid",
+    "home_volume_identity_policy::home_claim_scope_allowed",
+    "home_volume_identity_policy::home_claim_policy_allowed",
+    "home_volume_identity_policy::home_claim_storage_matches",
+    "home_volume_identity_policy::home_claim_identity_matches",
+    "home_volume_identity_policy::home_claim_mode_allowed",
+    "home_volume_identity::home_claim_name",
+    "home_volume_identity::recorded_home_claim_request",
+    "home_volume_identity::home_policy_fields",
+    "home_volume_identity::project_home_claim_mode",
+    "home_volume_identity::desired_home_claim",
+    "home_volume_identity::validate_home_claim_storage",
+    "home_volume_identity::check_home_claim_origin",
+    "home_volume_identity::validate_home_claim_identity",
+    "home_volume_identity::InvalidHomeClaim",
+    "home_volume_identity::HomeClaimInputs",
+    "home_volume_identity::HomeClaimInputs::namespace",
+    "home_volume_identity::HomeClaimInputs::controller",
+    "home_volume_identity::HomeClaimInputs::name",
+    "home_volume_identity::HomeClaimInputs::storage_class",
+    "home_volume_identity::HomeClaimInputs::capacity_gib",
+    "home_volume_identity::HomeClaimInputs::template_name",
+    "home_volume_identity::HomeClaimInputs::request_json",
+    "home_volume_identity::HomeClaimInputs::request_digest",
+]

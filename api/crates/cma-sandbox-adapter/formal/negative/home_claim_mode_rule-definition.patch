@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy_spec.rs
++++ b/src/provider/home_volume_identity_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn home_claim_mode_rule(mode: HomeClaimMode, allowed: bool) -> bool {
+-    allowed == (mode is LegacySnapshot)
++    allowed == (mode is LegacySnapshot || mode is NativeVctFullHome)
+ }

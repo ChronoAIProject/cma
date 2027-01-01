@@ -1,0 +1,7 @@
+--- a/src/provider/home_volume_identity_policy.rs
++++ b/src/provider/home_volume_identity_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn home_claim_mode_allowed(mode: HomeClaimMode) -> bool {
+-    matches!(mode, HomeClaimMode::LegacySnapshot)
++    matches!(mode, HomeClaimMode::LegacySnapshot | HomeClaimMode::NativeVctEmpty)
+ }
