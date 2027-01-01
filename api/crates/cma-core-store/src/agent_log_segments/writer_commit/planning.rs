@@ -276,7 +276,7 @@ pub(super) async fn assemble<A: Sync, P: ReadPort>(
 
 /// Rollover admission is serialized with the gate and consumed in the publication's
 /// transaction. Existing-segment appends require no new activation admission.
-// formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch only for a publication that may roll over, and use the gate on the caller's transaction. Also decided by agent_log_segments::writer_commit::rules::asks_rollover. | agent_log_segments::writer_commit::rules::admits_rollover
+// formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch only for a publication that may roll over, and use the gate on the caller's transaction. Where the first rule asks for no read, the function forwards that no and the last rule still decides from every part. Also decided by agent_log_segments::writer_commit::rules::asks_rollover. | agent_log_segments::writer_commit::rules::admits_rollover
 pub(super) async fn admit_rollover<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,

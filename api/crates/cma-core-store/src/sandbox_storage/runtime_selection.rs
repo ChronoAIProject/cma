@@ -154,7 +154,7 @@ impl<Host: RouteHost> RetainedRoutes<'_, Host> {
         }
     }
 
-    // formal: core — Visit every retained Sandbox once and reconcile each one that still needs a route. | MongoDB driver | Look for the proof of a route only where one is wanted, and rest only after a full batch. Also decided by sandbox_storage::runtime_selection::rules::route_wanted, sandbox_storage::runtime_selection::rules::batch_pause. | sandbox_storage::runtime_selection::rules::route_missing
+    // formal: core — Visit every retained Sandbox once and reconcile each one that still needs a route. | MongoDB driver | Look for the proof of a route only where one is wanted, and rest only after a full batch. Where the first rule asks for no read, the function forwards that no and the last rule still decides from every part. Also decided by sandbox_storage::runtime_selection::rules::route_wanted, sandbox_storage::runtime_selection::rules::batch_pause. | sandbox_storage::runtime_selection::rules::route_missing
     pub async fn reconcile_rows(
         &self,
         allocate_new: bool,
