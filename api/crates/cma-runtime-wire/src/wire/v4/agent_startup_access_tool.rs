@@ -59,3 +59,8 @@ impl AgentStartupAccessTool {
 #[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 #[cfg_attr(not(verus_keep_ghost), error("invalid Agent startup access tool"))]
 pub struct StartupAccessToolRefusal;
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for StartupAccessToolRefusal { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for StartupAccessToolRefusal {}

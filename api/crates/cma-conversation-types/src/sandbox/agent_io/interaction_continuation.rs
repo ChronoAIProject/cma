@@ -50,3 +50,8 @@ pub fn continuation_key_input<Proof>(
         provenance.artifact_id.as_str(),
     )
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<Proof: serde::Serialize> serde::Serialize for ExternalEventContinuation<Proof> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, Proof: serde::Deserialize<'de>> serde::Deserialize<'de> for ExternalEventContinuation<Proof> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
