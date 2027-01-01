@@ -61,6 +61,8 @@ pub(super) struct Worker {
     automatic_stops: bool,
     owned_position: OwnedPosition,
     work: BackgroundWork,
+    /// Paces the checks of reported Agents, so they never move the interval.
+    asks: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
 }
 
@@ -79,6 +81,7 @@ impl Worker {
             automatic_stops: true,
             owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
+            asks: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, Duration::ZERO),
             reported: HashMap::new(),
         }
     }
@@ -102,6 +105,7 @@ impl Worker {
                     let mut ticker = tokio::time::interval(INTERVAL);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let registry = worker.registry.clone();
+                    let asks = worker.asks.clone();
                     loop {
                         activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
@@ -114,15 +118,15 @@ impl Worker {
                                     outcome("sweep_unavailable");
                                 }
                             }
-                            agents = registry.unclear_sends.take() => {
+                            // After a failure the reports wait for its retry
+                            // delay. The interval checks the same records.
+                            agents = async {
+                                tokio::time::sleep_until(asks.next_run_at()).await;
+                                registry.unclear_sends.take().await
+                            } => {
                                 activity.scheduled();
                                 let _scan = activity.reconciliation();
-                                let work = worker.work.clone();
-                                // A busy or failing worker keeps its own pace.
-                                // The next interval checks the same records.
-                                if work.wake_idle()
-                                    && work.run(|| worker.ask_now(&agents)).await.is_err()
-                                {
+                                if asks.run(|| worker.ask_now(&agents)).await.is_err() {
                                     outcome("sweep_unavailable");
                                 }
                             }
@@ -191,11 +195,8 @@ impl Worker {
 
     /// Check the open turns of these Agents now. The scan position stays, so
     /// the next interval still covers every other turn.
-    // formal: core — Read the rows and let the durable evidence decide. | sandbox::store::open_send_rules::send_end
+    // formal: blocked — Read the open turns of the reported Agents once and keep the scan position. | MongoDB driver | The query returns the rows, and the shared rules decide on each of them. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_unclear_send_is_asked_about_by_the_running_loop
     async fn ask_now(&mut self, agents: &[AgentId]) -> Result<(), SandboxStoreError> {
-        if self.terminal_adapter.is_none() || !self.ownership.is_ready() {
-            return Ok(());
-        }
         let mut position = OwnedPosition::default();
         let lane = position.next_lane();
         let page = self
@@ -204,7 +205,7 @@ impl Worker {
             .await
             .map_err(store_error)?;
         self.observe_owned(&page).await?;
-        outcome("asked");
+        outcome("reported_turns_checked");
         Ok(())
     }
 

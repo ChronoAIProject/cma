@@ -268,6 +268,21 @@ impl RunningCheck {
         self.runtime.calls()
     }
 
+    pub(crate) fn let_the_runtime_answer(&self) {
+        self.runtime.answers.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn until_asked(&self, times: usize) {
+        let asked = async {
+            while self.calls().0 < times {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(90), asked)
+            .await
+            .expect("the runtime was not asked in time");
+    }
+
     pub(crate) fn asked_at(&self) -> Option<String> {
         self.runtime.asked_at.lock().unwrap().clone()
     }
