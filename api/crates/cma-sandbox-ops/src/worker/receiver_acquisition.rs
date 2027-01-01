@@ -28,7 +28,7 @@ use tokio::time::Instant;
 use crate::receiver_incarnation::resolve_receiver_server_clock;
 
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
-use super::receiver_placement_observation::receiver_candidate_in_scope;
+use super::receiver_placement_observation::{observe_displaced_claim, receiver_candidate_in_scope};
 
 use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
@@ -58,6 +58,27 @@ pub async fn settle_displaced_receiver<Release: Future<Output = ()>>(
         DisplacedClaimAction::ReleaseThenWake(status) => release(status).await,
     }
     wake();
+}
+
+// formal: blocked — Observe displacement for the original claim, then complete a selected release before waking discovery. | routing snapshots and Store futures | displaced_claim_action | receiver_incarnation::displaced_receiver_releases_the_original_claim_before_waking
+pub async fn handle_displaced_receiver<'claim, View, Release: Future<Output = ()>>(
+    claim: &'claim OperationContext,
+    shard: u16,
+    still_placed: impl FnOnce() -> bool,
+    snapshot: impl FnOnce(Instant) -> Option<View>,
+    scope: impl for<'a> FnOnce(&'a View) -> Option<WorkScope<'a>>,
+    release: impl FnOnce(SandboxStatus, &'claim OperationContext) -> Release,
+    wake: impl FnOnce(),
+) {
+    let action = observe_displaced_claim(
+        still_placed,
+        snapshot,
+        scope,
+        &claim.lease.owner_member,
+        shard,
+        claim.lease.op_kind,
+    );
+    settle_displaced_receiver(action, |status| release(status, claim), wake).await;
 }
 
 // formal: blocked — Finish displacement only after qualification refuses or fails, retaining its original result. | displacement future | receiver_qualification_displaced | receiver_incarnation::receiver_qualification_finishes_displacement_before_returning

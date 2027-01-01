@@ -3,17 +3,15 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
-    current_provider_window, finish_receiver_qualification, qualify_receiver_claim,
-    read_provider_entry, read_receiver_acquisition, reclaim_receiver, select_receiver_dispatch,
-    settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
+    current_provider_window, finish_receiver_qualification, handle_displaced_receiver,
+    qualify_receiver_claim, read_provider_entry, read_receiver_acquisition, reclaim_receiver,
+    select_receiver_dispatch, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
     ReceiverQualificationPorts, WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     OperationGrantRenewal, ReceiverDispatchSource,
 };
-use cma_sandbox_ops::worker::receiver_placement_observation::{
-    observe_displaced_claim, receiver_grant_placement_matches,
-};
+use cma_sandbox_ops::worker::receiver_placement_observation::receiver_grant_placement_matches;
 
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
@@ -32,24 +30,20 @@ impl From<OwnedLeaseRenewal> for OperationGrantRenewal<OperationContext> {
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
-    // formal: core — Observe displacement, then pass the original lease release and notification to the selected driver. | observe_displaced_claim, settle_displaced_receiver
+    // formal: blocked — Supply the original phase release, logging and discovery wake for the selected displacement route. | DispatchRouting, MongoSandboxStore and tracing | handle_displaced_receiver | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn handle_displaced_claim(
         &self,
         routing: &DispatchRouting,
         claim: &OperationContext,
         candidate: &ScopedCandidate<SandboxId>,
     ) {
-        let action = observe_displaced_claim(
+        handle_displaced_receiver(
+            claim,
+            candidate.shard_id,
             || placement_accepts(routing, candidate),
             |at| routing.snapshot(at),
             |view| view.work_scope(),
-            &claim.lease.owner_member,
-            candidate.shard_id,
-            claim.lease.op_kind,
-        );
-        settle_displaced_receiver(
-            action,
-            |status| async move {
+            |status, claim| async move {
                 let phases = self.store.sandbox_phases(status.as_str());
                 match phases.release_displaced_operation_lease(claim).await {
                     Ok(true) => {

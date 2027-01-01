@@ -66,6 +66,63 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn displaced_receiver_releases_the_original_claim_before_waking() {
+    use cma_sandbox_domain::{placement::WorkScope, status::SandboxStatus};
+    use cma_sandbox_ops::worker::receiver_acquisition::handle_displaced_receiver;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{sleep, Instant};
+
+    let claim = context(lease(Some(6), 700), 2);
+    for (placed, member, order) in [
+        (true, "member-two", &["original"][..]),
+        (false, "member-one", &["original", "snapshot", "wake"][..]),
+        (
+            false,
+            "member-two",
+            &["original", "snapshot", "release", "released", "wake"][..],
+        ),
+    ] {
+        let events = RefCell::new(Vec::new());
+        let before = Instant::now();
+        handle_displaced_receiver(
+            &claim,
+            11,
+            || {
+                events.borrow_mut().push("original");
+                placed
+            },
+            |at| {
+                assert_eq!(at, before);
+                events.borrow_mut().push("snapshot");
+                Some(member)
+            },
+            |member| {
+                Some(WorkScope {
+                    member_instance_id: member,
+                    protocol: 1,
+                    buckets: &[11],
+                    placement_revision: 3,
+                })
+            },
+            |status, observed| {
+                let events = &events;
+                let claim = &claim;
+                async move {
+                    assert_eq!(status, SandboxStatus::Reviving);
+                    assert_eq!(observed, claim);
+                    events.borrow_mut().push("release");
+                    sleep(Duration::from_millis(1)).await;
+                    events.borrow_mut().push("released");
+                }
+            },
+            || events.borrow_mut().push("wake"),
+        )
+        .await;
+        assert_eq!(events.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_qualification_finishes_displacement_before_returning() {
     use cma_sandbox_ops::worker::receiver_acquisition::finish_receiver_qualification;
     use std::{cell::Cell, time::Duration};
