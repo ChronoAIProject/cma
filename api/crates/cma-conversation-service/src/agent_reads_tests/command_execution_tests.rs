@@ -1,10 +1,10 @@
+use super::*;
 use crate::agent_command_worker::{AgentCommandExecution, AgentCommandWorker};
 use cma_conversation_domain::command_attempt::CommandAttempt;
 use cma_conversation_domain::command_preparation_error::CommandPreparationError;
 use cma_conversation_domain::command_readiness::CommandReadiness;
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
-use super::*;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use layer2_core::sandbox::store::SandboxMutationGuard;
 use layer3_adapter::{ConversationInput, ConversationInputSender};
 
@@ -74,10 +74,6 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
 
 #[tokio::test(start_paused = true)]
 async fn busy_lane_does_not_reauthorize_revival_of_an_active_parent() {
-    use crate::agent_command_service::{
-        AgentCommandService, CommandAdmissionError, CommandSubmissionSource,
-    };
-    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::agent_io::*;
     struct Checked(CommandExecutionAuthorization, AtomicUsize);
     #[async_trait]

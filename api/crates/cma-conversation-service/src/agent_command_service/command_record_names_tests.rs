@@ -142,17 +142,19 @@ fn only_a_store_refusal_of_a_control_is_named() {
 #[test]
 fn only_a_conflicting_edit_is_logged() {
     for (error, _) in ledger_errors() {
-        let logged = matches!(
-            error.code(),
-            code if [
-                CommandLedgerError::Conflict.code(),
-                CommandLedgerError::StaleClaim.code(),
-                CommandLedgerError::NotAdmissible.code(),
-            ]
-            .contains(&code)
-        );
+        // A known abort has the public code of a conflict, but it is not logged as one.
+        let logged = [
+            CommandLedgerError::Conflict,
+            CommandLedgerError::StaleClaim,
+            CommandLedgerError::NotAdmissible,
+        ]
+        .contains(&error);
         assert_eq!(edit_conflict(&error), logged, "{error:?}");
     }
+    assert_eq!(
+        CommandLedgerError::KnownAborted.code(),
+        CommandLedgerError::Conflict.code()
+    );
     assert!(!edit_conflict(&CommandLedgerError::Corrupt));
 }
 
@@ -526,9 +528,9 @@ async fn expect_names(refresh: RevisionRefresh, changes: &[Change]) {
         Vec::<&str>::new()
     );
     for (name, change) in changes {
+        // Each prepared Sandbox has a Home of its own, so the unchanged records are copied.
         let (mut next, _) = prepared().await;
-        agent(&mut next).revision = 5;
-        sandbox(&mut next).revision = 5;
+        next.snapshot.lineage = previous.snapshot.lineage.clone();
         change(&mut next);
         assert_eq!(
             refresh.target_mismatches(&previous, &next, &request),

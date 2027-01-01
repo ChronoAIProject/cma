@@ -369,7 +369,6 @@ async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
 
 #[tokio::test]
 async fn managed_context_owner_command_between_preflight_and_admission_wins() {
-    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::agent_io::CommandReservation;
     struct Race {
         store: Arc<InMemorySandboxStore>,
@@ -468,7 +467,6 @@ async fn managed_context_prewrite_refusal_never_marks_applied_and_can_retry() {
 
 #[tokio::test]
 async fn managed_context_waits_for_the_durable_command_queue() {
-    use cma_core_store::agent_command_store::AgentCommandStore;
     let store = Arc::new(InMemorySandboxStore::default());
     let ready = test_agent(AgentStatus::Ready, None);
     let parent = seed_active_parent(&store).await;
