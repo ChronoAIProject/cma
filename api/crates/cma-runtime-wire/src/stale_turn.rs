@@ -290,7 +290,7 @@ impl StaleTurnTarget {
         )
     }
 
-    // formal: core — Check the entire retained target using the UUID library for its stream. | UUID parser | stale_turn_match_rules::target_allowed_with
+    // formal: core — Check the entire retained target using the UUID library for its stream. | UUID parser | The UUID parser supplies the stream observation to the checked target rule. | stale_turn_match_rules::target_allowed_with
     pub fn is_valid(&self) -> bool {
         crate::stale_turn_match_rules::target_allowed_with(self, parse_uuid)
     }
@@ -311,7 +311,7 @@ pub struct StaleTurnSeal {
 }
 
 impl StaleTurnSeal {
-    // formal: core — Require the admitted stop key and sealed producer evidence. | UUID and SHA-256 | stale_turn_match_rules::admitted_stop_matches
+    // formal: core — Require the admitted stop key and sealed producer evidence. | UUID and SHA-256 | The UUID parser and prompt hash supply observations to the checked admitted-stop rule. | stale_turn_match_rules::admitted_stop_matches
     pub fn matches_admitted_stop(&self, expected: &StaleTurnTarget, stop_key: &str) -> bool {
         crate::stale_turn_match_rules::admitted_stop_matches(
             self,
@@ -322,7 +322,7 @@ impl StaleTurnSeal {
         )
     }
 
-    // formal: core — Require the sealed producer evidence. | UUID and SHA-256 | stale_turn_match_rules::sealed_matches
+    // formal: core — Require the sealed producer evidence. | UUID and SHA-256 | The UUID parser and prompt hash supply observations to the checked sealed-output rule. | stale_turn_match_rules::sealed_matches
     pub fn matches(&self, expected: &StaleTurnTarget) -> bool {
         crate::stale_turn_match_rules::sealed_matches(
             self,
@@ -332,7 +332,7 @@ impl StaleTurnSeal {
         )
     }
 
-    // formal: core — Require unwritten producer evidence and an identified stream. | UUID and SHA-256 | stale_turn_match_rules::unwritten_matches
+    // formal: core — Require unwritten producer evidence and an identified stream. | UUID and SHA-256 | The UUID parser and prompt hash supply observations to the checked unwritten-output rule. | stale_turn_match_rules::unwritten_matches
     pub fn matches_unwritten(&self, expected: &StaleTurnTarget) -> bool {
         crate::stale_turn_match_rules::unwritten_matches(
             self,

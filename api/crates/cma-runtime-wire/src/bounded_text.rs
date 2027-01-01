@@ -43,6 +43,7 @@ pub fn valid(value: &str, maximum: usize, trimmed: bool) -> bool {
 }
 
 /// Return whether the value contains a non-whitespace Unicode scalar.
+// Rule — Return whether the value contains a non-whitespace Unicode scalar.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nonblank_text_rule(value@, result)))]
 pub fn has_non_whitespace(value: &str) -> bool {
     let mut scalars = value.chars();
