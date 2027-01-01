@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress_spec.rs
++++ b/src/lifecycle_parent_progress_spec.rs
+@@ -5,3 +5,3 @@
+     &&& result <= 180_000_000_000
+-    &&& result == remaining_ns || result == 180_000_000_000
++    &&& remaining_ns <= 180_000_000_000 ==> result == remaining_ns
+ }

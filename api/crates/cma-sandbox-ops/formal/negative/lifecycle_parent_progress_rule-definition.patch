@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress_spec.rs
++++ b/src/lifecycle_parent_progress_spec.rs
+@@ -16,3 +16,3 @@
+     &&& (result.sandbox <==> !reported.sandbox && (status is Active || runtime_observed))
+-    &&& (result.credential <==> !reported.credential && (status is Active || delivered))
++    &&& (result.credential ==> !reported.credential && (status is Active || delivered))
+ }

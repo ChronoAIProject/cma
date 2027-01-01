@@ -2,6 +2,7 @@
 use super::*;
 use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_parent_progress::{lifecycle_claim_wait, lifecycle_parent_progress, ParentProgress};
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
 use layer2_core::sandbox::store::AgentLogStore;
 #[cfg(test)]
@@ -85,9 +86,9 @@ impl InlineAgentLifecycle {
             .map_err(observation_error)
         };
         if !remaining.is_zero() {
-            let claim_deadline = deadline.min(started + Duration::from_secs(180));
+            let claim_deadline = started + Duration::from_nanos(lifecycle_claim_wait(remaining.as_nanos()) as u64);
             let outcome = tokio::time::timeout_at(claim_deadline, async {
-                let (mut sandbox_reported, mut key_reported) = (false, false);
+                let mut reported = ParentProgress::default();
                 let fallback = tokio::sync::Notify::new();
                 let readiness = self
                     .native_prepared
@@ -100,14 +101,19 @@ impl InlineAgentLifecycle {
                     tokio::pin!(changed);
                     changed.as_mut().enable();
                     let observation = observe().await?;
-                    let active = observation.sandbox.status == SandboxStatus::Active;
-                    if !sandbox_reported && (observation.sandbox.runtime.is_some() || active) {
+                    let progress = lifecycle_parent_progress(
+                        reported,
+                        observation.sandbox.status,
+                        observation.sandbox.runtime.is_some(),
+                        observation.sandbox.credential.delivered,
+                    );
+                    if progress.sandbox {
                         sandbox_ready().await?;
-                        sandbox_reported = true;
+                        reported.sandbox = true;
                     }
-                    if !key_reported && (observation.sandbox.credential.delivered || active) {
+                    if progress.credential {
                         key_ready().await?;
-                        key_reported = true;
+                        reported.credential = true;
                     }
                     if let Some(id) = observation
                         .ready_workspace(workspaces, caller)

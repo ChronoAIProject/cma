@@ -131,3 +131,31 @@ fn workspace_and_sandbox_observation_rules() {
     assert_eq!(first_ready_workspace(&[false, true, true]), Some(1));
     assert_eq!(first_ready_workspace(&[true, true]), Some(0));
 }
+
+#[test]
+fn parent_wait_claim_caps_only_the_longer_budgets() {
+    use cma_sandbox_ops::lifecycle_parent_progress::lifecycle_claim_wait;
+    assert_eq!(lifecycle_claim_wait(0), 0);
+    assert_eq!(lifecycle_claim_wait(179_999_999_999), 179_999_999_999);
+    assert_eq!(lifecycle_claim_wait(180_000_000_000), 180_000_000_000);
+    assert_eq!(lifecycle_claim_wait(180_000_000_001), 180_000_000_000);
+    assert_eq!(lifecycle_claim_wait(u128::MAX), 180_000_000_000);
+}
+
+#[test]
+fn parent_progress_qualifies_each_original_observation() {
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Provisioning};
+    use cma_sandbox_ops::lifecycle_parent_progress::{lifecycle_parent_progress, ParentProgress};
+
+    let neither = ParentProgress { sandbox: false, credential: false };
+    let runtime_only = ParentProgress { sandbox: true, credential: false };
+    let credential_only = ParentProgress { sandbox: false, credential: true };
+    let both = ParentProgress { sandbox: true, credential: true };
+    assert_eq!(lifecycle_parent_progress(neither, Provisioning, false, false), neither);
+    assert_eq!(lifecycle_parent_progress(neither, Provisioning, true, false), runtime_only);
+    assert_eq!(lifecycle_parent_progress(neither, Provisioning, false, true), credential_only);
+    assert_eq!(lifecycle_parent_progress(neither, Active, false, false), both);
+    assert_eq!(lifecycle_parent_progress(credential_only, Active, false, false), runtime_only);
+    assert_eq!(lifecycle_parent_progress(runtime_only, Active, false, false), credential_only);
+    assert_eq!(lifecycle_parent_progress(both, Active, true, true), neither);
+}

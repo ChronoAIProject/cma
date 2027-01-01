@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress.rs
++++ b/src/lifecycle_parent_progress.rs
+@@ -38,3 +38,3 @@
+         sandbox: !reported.sandbox && (runtime_observed || active),
+-        credential: !reported.credential && (delivered || active),
++        credential: !reported.credential && (delivered && active),
+     }

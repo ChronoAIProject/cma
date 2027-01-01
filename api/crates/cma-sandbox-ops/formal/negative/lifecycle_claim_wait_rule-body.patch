@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress.rs
++++ b/src/lifecycle_parent_progress.rs
+@@ -16,3 +16,3 @@
+ pub fn lifecycle_claim_wait(remaining_ns: u128) -> u128 {
+-    remaining_ns.min(CLAIM_READINESS_LIMIT_NS)
++    remaining_ns.max(CLAIM_READINESS_LIMIT_NS)
+ }
