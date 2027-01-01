@@ -7,8 +7,10 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
-        receiver_window_live, ProviderEntry, ReceiverClaim, ReceiverGrantWindow,
-        ReceiverRollbackPlan,
+        receiver_window_live, worker_receiver_authorizes, worker_receiver_token,
+        worker_unbound_create_authorizes, ProviderEntry, ReceiverClaim, ReceiverGrantWindow,
+        ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver, TakeoverTarget,
+        WorkerReceiverAuthority, WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -127,6 +129,75 @@ pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
         Some("undispatched_create_confirmed")
     } else {
         None
+    }
+}
+
+/// The observed receiver or the durable proof that cold provisioning is undispatched.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverAuthorityObservation<'a> {
+    Bound(WorkerReceiverAuthority<'a>),
+    UndispatchedCreate,
+}
+
+/// The original claim and its checked authority, ready for the clock sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverAuthorityWindow<'a> {
+    claim: ReceiverClaim<'a>,
+    checked: Option<WorkerReceiverToken<'a>>,
+}
+
+// Rule — Only a valid bound token or an undispatched Create proof reaches the clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures receiver_authority_window_rule(claim, observed, &window)))]
+pub fn receiver_authority_window<'a>(
+    claim: ReceiverClaim<'a>,
+    observed: ReceiverAuthorityObservation<'a>,
+) -> Option<ReceiverAuthorityWindow<'a>> {
+    let checked = match observed {
+        ReceiverAuthorityObservation::Bound(observed) => {
+            let Some(token) = worker_receiver_token(
+                claim.lease.observe().owner,
+                claim.epoch,
+                claim.sandbox,
+                observed,
+            ) else {
+                return None;
+            };
+            Some(token)
+        }
+        ReceiverAuthorityObservation::UndispatchedCreate => None,
+    };
+    Some(ReceiverAuthorityWindow { claim, checked })
+}
+
+// Rule — Require a live window and the retained Pause or unbound Create target from the same claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_authority_live_rule(&window, remaining, accepted)))]
+pub fn receiver_authority_live(window: ReceiverAuthorityWindow<'_>, remaining: u128) -> bool {
+    let claim = window.claim;
+    let kind = claim.lease.observe().kind;
+    match window.checked {
+        Some(checked) => {
+            let retained = match claim.target {
+                ReceiverQuiescence::RetainedRuntime(identity) => Some(RetainedReceiver {
+                    identity,
+                    generation: claim.generation,
+                }),
+                _ => None,
+            };
+            worker_receiver_authorizes(kind, retained, checked, remaining)
+        }
+        None => {
+            let target = match claim.target {
+                ReceiverQuiescence::Allocation {
+                    claim, controller, ..
+                } => TakeoverTarget::Allocation {
+                    claim_present: claim.is_some(),
+                    controller_present: controller.is_some(),
+                },
+                ReceiverQuiescence::RetainedRuntime(_) => TakeoverTarget::RetainedRuntime,
+                ReceiverQuiescence::AgentSlot { .. } => TakeoverTarget::AgentSlot,
+            };
+            worker_unbound_create_authorizes(kind, target, remaining)
+        }
     }
 }
 

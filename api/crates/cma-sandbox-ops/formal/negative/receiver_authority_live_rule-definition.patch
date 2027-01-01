@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -113,3 +113,4 @@
+     };
+-    accepted <==> remaining > 0 && authorized
++    &&& (accepted ==> authorized && (remaining > 0 || reply is None))
++    &&& (remaining > 0 && authorized ==> accepted)
+ }

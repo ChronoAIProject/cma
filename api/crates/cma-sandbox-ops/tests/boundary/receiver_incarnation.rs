@@ -1110,3 +1110,188 @@ async fn receiver_observation_keeps_the_qualified_claim_after_placement_loss() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[test]
+fn receiver_authority_requires_the_owner_window_and_exact_target() {
+    use cma_operation_runner::receiver::WorkerReceiverAuthority;
+    use cma_runtime_wire::owner_protocol::{SandboxOwnerToken, OWNER_PROTOCOL_VERSION};
+    use cma_sandbox_domain::lease::MajorOpKind::{
+        ClaimPreparedSandbox, PauseSandbox, ProvisionSandbox, ReviveSandbox,
+    };
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::authorize_receiver,
+        receiver_acquisition_rules::ReceiverAuthorityObservation as Observation,
+    };
+    use std::cell::Cell;
+
+    let home = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+    let alternate_home = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPZ";
+    let mut claim = context(lease(None, 200), 2);
+    claim.quiescence_target = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime-old".into(),
+        boot_id: "boot-one".into(),
+        home_identity: home.into(),
+    };
+    let matching = WorkerReceiverAuthority {
+        token: SandboxOwnerToken {
+            protocol: OWNER_PROTOCOL_VERSION,
+            member: "member-one",
+            epoch: 2,
+            sandbox: "sbx_authority",
+            generation: 1,
+            boot: "boot-one",
+            home,
+        },
+        handle: "runtime-old",
+    };
+    claim.lease.op_kind = PauseSandbox;
+    for token in [
+        SandboxOwnerToken {
+            protocol: 0,
+            ..matching.token
+        },
+        SandboxOwnerToken {
+            generation: 0,
+            ..matching.token
+        },
+        SandboxOwnerToken {
+            member: "member-two",
+            ..matching.token
+        },
+        SandboxOwnerToken {
+            epoch: 3,
+            ..matching.token
+        },
+        SandboxOwnerToken {
+            sandbox: "sbx_other",
+            ..matching.token
+        },
+        SandboxOwnerToken {
+            home: "malformed",
+            ..matching.token
+        },
+    ] {
+        assert!(!authorize_receiver(
+            claim.receiver_claim(),
+            Observation::Bound(WorkerReceiverAuthority { token, ..matching }),
+            || panic!("invalid owner sampled the deadline"),
+        ));
+    }
+    assert!(!authorize_receiver(
+        claim.receiver_claim(),
+        Observation::Bound(WorkerReceiverAuthority {
+            handle: "",
+            ..matching
+        }),
+        || panic!("missing receiver handle sampled the deadline"),
+    ));
+    for (observed, expected) in [
+        (matching, true),
+        (
+            WorkerReceiverAuthority {
+                handle: "runtime-other",
+                ..matching
+            },
+            false,
+        ),
+        (
+            WorkerReceiverAuthority {
+                token: SandboxOwnerToken {
+                    generation: 2,
+                    ..matching.token
+                },
+                ..matching
+            },
+            false,
+        ),
+        (
+            WorkerReceiverAuthority {
+                token: SandboxOwnerToken {
+                    boot: "boot-two",
+                    ..matching.token
+                },
+                ..matching
+            },
+            false,
+        ),
+        (
+            WorkerReceiverAuthority {
+                token: SandboxOwnerToken {
+                    home: alternate_home,
+                    ..matching.token
+                },
+                ..matching
+            },
+            false,
+        ),
+    ] {
+        let calls = Cell::new(0);
+        assert_eq!(
+            authorize_receiver(claim.receiver_claim(), Observation::Bound(observed), || {
+                calls.set(calls.get() + 1);
+                1
+            }),
+            expected
+        );
+        assert_eq!(calls.get(), 1);
+    }
+    assert!(!authorize_receiver(
+        claim.receiver_claim(),
+        Observation::Bound(matching),
+        || 0
+    ));
+    claim.lease.op_kind = ReviveSandbox;
+    let unrelated_handle = WorkerReceiverAuthority {
+        handle: "routine-revive",
+        ..matching
+    };
+    assert!(authorize_receiver(
+        claim.receiver_claim(),
+        Observation::Bound(unrelated_handle),
+        || 1
+    ));
+
+    claim.lease.op_kind = ProvisionSandbox;
+    let calls = Cell::new(0);
+    assert!(!authorize_receiver(
+        claim.receiver_claim(),
+        Observation::UndispatchedCreate,
+        || {
+            calls.set(calls.get() + 1);
+            1
+        }
+    ));
+    assert_eq!(calls.get(), 1);
+    for (claim_object, controller, expected) in [
+        (None, None, true),
+        (Some(("claim", "uid")), None, false),
+        (None, Some(("controller", "uid")), false),
+    ] {
+        let mut observed = claim.receiver_claim();
+        observed.target = ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: claim_object,
+            controller,
+        };
+        assert_eq!(
+            authorize_receiver(observed, Observation::UndispatchedCreate, || 1),
+            expected
+        );
+        assert!(!authorize_receiver(
+            observed,
+            Observation::UndispatchedCreate,
+            || 0
+        ));
+    }
+    claim.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(),
+        claim: None,
+        controller: None,
+    };
+    claim.lease.op_kind = ClaimPreparedSandbox;
+    assert!(!authorize_receiver(
+        claim.receiver_claim(),
+        Observation::UndispatchedCreate,
+        || 1
+    ));
+}

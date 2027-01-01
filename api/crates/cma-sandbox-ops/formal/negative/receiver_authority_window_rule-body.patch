@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -158,3 +158,3 @@
+                 claim.lease.observe().owner,
+-                claim.epoch,
++                observed.token.epoch,
+                 claim.sandbox,

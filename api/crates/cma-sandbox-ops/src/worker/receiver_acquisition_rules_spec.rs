@@ -1,4 +1,5 @@
-use cma_operation_runner::receiver::revive_operation_renewal_result;
+use cma_operation_runner::receiver::{checked_worker_receiver, revive_operation_renewal_result};
+use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
@@ -62,6 +63,55 @@ pub open spec fn bound_receiver_witness_rule(kind: MajorOpKind, phase: OpExecPha
 pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: Option<&str>) -> bool {
     &&& (witness is Some <==> phase is Executing)
     &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)
+}
+
+pub closed spec fn receiver_window_evidence<'a>(window: &ReceiverAuthorityWindow<'a>)
+    -> (ReceiverClaim<'a>, Option<WorkerReceiverAuthority<'a>>)
+{
+    (window.claim, match window.checked {
+        Some(checked) => Some(checked_worker_receiver(&checked)),
+        None => None,
+    })
+}
+
+pub open spec fn receiver_authority_window_rule<'a>(
+    claim: ReceiverClaim<'a>, observed: ReceiverAuthorityObservation<'a>,
+    window: &Option<ReceiverAuthorityWindow<'a>>,
+) -> bool {
+    let source = match observed {
+        ReceiverAuthorityObservation::Bound(reply) => {
+            let token = reply.token;
+            if sandbox_owner_token_result(token, true)
+                && (token.member@, token.epoch, token.sandbox@) == (lease_facts(claim.lease).4, claim.epoch, claim.sandbox@)
+                && reply.handle@.len() > 0 {
+                Some(Some(reply))
+            } else {
+                None
+            }
+        },
+        ReceiverAuthorityObservation::UndispatchedCreate => Some(None),
+    };
+    &&& (*window is Some <==> source is Some)
+    &&& (*window matches Some(window) ==> receiver_window_evidence(&window) == (claim, source.unwrap()))
+}
+
+pub open spec fn receiver_authority_live_rule(
+    window: &ReceiverAuthorityWindow<'_>, remaining: u128, accepted: bool,
+) -> bool {
+    let (claim, reply) = receiver_window_evidence(window);
+    let kind = lease_facts(claim.lease).1;
+    let authorized = match reply {
+        Some(reply) => !(kind is PauseSandbox) || match claim.target {
+            ReceiverQuiescence::RetainedRuntime(identity) =>
+                (reply.token.generation, reply.handle@, reply.token.boot@, reply.token.home@)
+                    == (claim.generation, identity.runtime@, identity.boot@, identity.home@),
+            _ => false,
+        },
+        None => kind is ProvisionSandbox && (claim.target matches ReceiverQuiescence::Allocation {
+            claim: None, controller: None, ..
+        }),
+    };
+    accepted <==> remaining > 0 && authorized
 }
 
 pub open spec fn receiver_dispatch_rule<Deadline, Stopped, Receiver>(

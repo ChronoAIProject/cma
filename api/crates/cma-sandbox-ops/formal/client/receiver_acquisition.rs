@@ -1,3 +1,5 @@
+use cma_operation_runner::receiver::{ReceiverQuiescence, WorkerReceiverAuthority};
+use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
 use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, placement::WorkScope};
@@ -10,6 +12,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
+    receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
 };
 use vstd::prelude::*;
 
@@ -161,6 +164,55 @@ pub fn check_undispatched_create_witness_rule(phase: OpExecPhase) {
     assert(executing is Some && executing.unwrap()@ == "undispatched_create_confirmed"@ && rollback is None); // checks undispatched_create_witness_rule with receiver_acquisition::check_undispatched_create_witness_rule in receiver_placement::receiver_provider_qualification_keeps_raw_results_and_witnesses
     assert((actual is Some) == (phase is Executing));
     assert(actual is Some ==> actual.unwrap()@ == "undispatched_create_confirmed"@);
+}
+
+pub fn check_receiver_authority_window_rule(
+    claim: ReceiverClaim<'_>, observed: WorkerReceiverAuthority<'_>,
+) {
+    let absent = receiver_authority_window(claim, ReceiverAuthorityObservation::UndispatchedCreate);
+    let malformed = WorkerReceiverAuthority {
+        token: cma_runtime_wire::owner_protocol::SandboxOwnerToken {
+            protocol: 0,
+            member: observed.token.member,
+            epoch: observed.token.epoch,
+            sandbox: observed.token.sandbox,
+            generation: observed.token.generation,
+            boot: observed.token.boot,
+            home: observed.token.home,
+        },
+        handle: observed.handle,
+    };
+    let refused = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(malformed));
+    let bound = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(observed));
+    assert(absent is Some && receiver_window_evidence(&absent.unwrap()) == (claim, None) && refused is None && (bound is Some ==> receiver_window_evidence(&bound.unwrap()) == (claim, Some(observed))) && (observed.token.protocol != OWNER_PROTOCOL_VERSION ==> bound is None) && (observed.token.epoch != claim.epoch || observed.token.sandbox@ != claim.sandbox@ ==> bound is None)); // checks receiver_authority_window_rule with receiver_acquisition::check_receiver_authority_window_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+}
+
+pub fn check_receiver_authority_live_rule(claim: ReceiverClaim<'_>, observed: WorkerReceiverAuthority<'_>, remaining: u128) {
+    let cold = ReceiverClaim {
+        sandbox: claim.sandbox,
+        resource: claim.resource,
+        target: ReceiverQuiescence::Allocation { id: "allocation", claim: None, controller: None },
+        lease: claim.lease,
+        epoch: claim.epoch,
+        generation: claim.generation,
+        attempt: claim.attempt,
+    };
+    let kind = cold.lease.observe().kind;
+    let window = receiver_authority_window(cold, ReceiverAuthorityObservation::UndispatchedCreate);
+    let expired_window = receiver_authority_window(cold, ReceiverAuthorityObservation::UndispatchedCreate);
+    assert(window is Some && expired_window is Some);
+    let live = receiver_authority_live(window.unwrap(), 1);
+    let expired = receiver_authority_live(expired_window.unwrap(), 0);
+    assert((live <==> kind is ProvisionSandbox) && !expired); // checks receiver_authority_live_rule with receiver_acquisition::check_receiver_authority_live_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+
+    if let Some(window) = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(observed)) {
+        let actual = receiver_authority_live(window, remaining);
+        let kind = claim.lease.observe().kind;
+        assert(actual ==> remaining > 0);
+        assert(kind is PauseSandbox && actual ==> (claim.target matches ReceiverQuiescence::RetainedRuntime(identity)
+            && observed.handle@ == identity.runtime@ && observed.token.boot@ == identity.boot@
+            && observed.token.home@ == identity.home@ && observed.token.generation == claim.generation));
+    }
 }
 
 pub fn check_receiver_dispatch_rule(

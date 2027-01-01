@@ -6,14 +6,14 @@ use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
     receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
     renewed_receiver_deadline, renewed_receiver_matches, worker_claim_matches,
-    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
     ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, TakeoverTarget,
-    WorkerReceiverAuthority,
+    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
+    receiver_acquisition::authorize_receiver,
+    receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
     receiver_reuse::{self, CachedReceiverRequest},
 };
@@ -31,8 +31,10 @@ use tokio::time::Instant;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::worker::execution::persisted_sandbox_status;
+#[cfg(test)]
+use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, PhaseBError, QuiescenceTarget, TimeoutPersistence,
+    Confirmed, OperationContext, PhaseBError, TimeoutPersistence,
 };
 use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
@@ -46,31 +48,13 @@ pub(in crate::sandbox) use replay_ports::{
 };
 use replay_ports::{read_provider_replay, ProviderReplay};
 
-// formal: core — Project the wire token, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
+// formal: blocked — Observe the original acknowledgement and sample its deadline on the selected route. | Agent Manager receiver and Tokio Instant | authorize_receiver | sandbox::worker::scheduling::receiver_authority::tests::worker_authority_requires_the_exact_pause_receiver_or_unbound_create
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
-    match authority {
+    let (observed, valid_until) = match authority {
         SandboxOperationAuthority::Receiver(receiver) => {
             let owner = &receiver.acknowledgement.owner;
-            let retained = match &claim.quiescence_target {
-                QuiescenceTarget::RetainedRuntime {
-                    runtime_id,
-                    boot_id,
-                    home_identity,
-                } => Some(RetainedReceiver {
-                    generation: claim.runtime_generation,
-                    identity: ReceiverIdentity {
-                        runtime: runtime_id,
-                        boot: boot_id,
-                        home: home_identity,
-                    },
-                }),
-                _ => None,
-            };
-            let Some(token) = worker_receiver_token(
-                &claim.lease.owner_member,
-                claim.owner_epoch,
-                claim.sandbox_id.as_str(),
-                WorkerReceiverAuthority {
+            (
+                ReceiverAuthorityObservation::Bound(WorkerReceiverAuthority {
                     token: SandboxOwnerToken {
                         protocol: owner.protocol,
                         member: &owner.instance_id,
@@ -81,40 +65,20 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                         home: &owner.runtime.home_identity,
                     },
                     handle: receiver.handle.as_str(),
-                },
-            ) else {
-                return false;
-            };
-            worker_receiver_authorizes(
-                claim.lease.op_kind,
-                retained,
-                token,
-                receiver
-                    .valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
+                }),
+                receiver.valid_until,
             )
         }
-        SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-            let target = match &claim.quiescence_target {
-                QuiescenceTarget::Allocation {
-                    claim, controller, ..
-                } => TakeoverTarget::Allocation {
-                    claim_present: claim.is_some(),
-                    controller_present: controller.is_some(),
-                },
-                QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
-                QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
-            };
-            worker_unbound_create_authorizes(
-                claim.lease.op_kind,
-                target,
-                valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
-        }
-    }
+        SandboxOperationAuthority::UndispatchedCreate { valid_until } => (
+            ReceiverAuthorityObservation::UndispatchedCreate,
+            *valid_until,
+        ),
+    };
+    authorize_receiver(claim.receiver_claim(), observed, || {
+        valid_until
+            .saturating_duration_since(Instant::now())
+            .as_nanos()
+    })
 }
 
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {

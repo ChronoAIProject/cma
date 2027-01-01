@@ -27,13 +27,14 @@ use crate::receiver_incarnation::resolve_receiver_server_clock;
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
-    operation_grant_readback, provider_entry_outcome, provider_preparation, receiver_claim_gate,
+    operation_grant_readback, provider_entry_outcome, provider_preparation,
+    receiver_authority_live, receiver_authority_window, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
     receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation,
     stopped_provider_window, ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
-    ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback,
+    ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
+    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -427,6 +428,18 @@ pub fn observe_receiver_grant_window(
         .saturating_duration_since(Instant::now())
         .as_millis();
     receiver_grant_clock_window(lease, clock.0, elapsed_ms, placement_ms)
+}
+
+// formal: blocked — Sample time only for the accepted token or undispatched Create proof. | monotonic time callback | receiver_authority_window, receiver_authority_live | receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+pub fn authorize_receiver<'a>(
+    claim: cma_operation_runner::receiver::ReceiverClaim<'a>,
+    observed: ReceiverAuthorityObservation<'a>,
+    remaining: impl FnOnce() -> u128,
+) -> bool {
+    let Some(window) = receiver_authority_window(claim, observed) else {
+        return false;
+    };
+    receiver_authority_live(window, remaining())
 }
 
 // formal: blocked — Poll only the selected challenge then compare the actual returned authority. | receiver future and authority observation | receiver_grant_plan, worker_receiver_authorizes, worker_unbound_create_authorizes | receiver_placement::receiver_challenge_requires_the_committed_plan_and_authority

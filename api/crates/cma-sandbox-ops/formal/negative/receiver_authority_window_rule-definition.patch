@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -93,3 +93,3 @@
+     };
+-    &&& (*window is Some <==> source is Some)
++    &&& (source is Some ==> *window is Some)
+     &&& (*window matches Some(window) ==> receiver_window_evidence(&window) == (claim, source.unwrap()))
