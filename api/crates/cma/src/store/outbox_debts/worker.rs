@@ -8,13 +8,13 @@ use cma_core_store::{
     outbox_effect_match::finish_claim_filter,
 };
 use cma_sandbox_ops::{
+    outbox_candidate::CANDIDATE_EFFECT_FIELDS,
+    outbox_custody::{claimed_custody_write_route, unlinked_supplement},
+    outbox_custody_rules::{custody_write_matched, CustodyWriteRoute},
     outbox_debt_claim::{
         attempt_counters, attempt_fields, attempt_update, claim_debt, claim_token, known_shards,
         page_is_read, read_inventory, DebtClaimWrite,
     },
-    outbox_candidate::CANDIDATE_EFFECT_FIELDS,
-    outbox_custody::{claimed_custody_write_route, unlinked_supplement},
-    outbox_custody_rules::{custody_write_matched, CustodyWriteRoute},
 };
 
 use futures_util::StreamExt as _;
@@ -22,10 +22,8 @@ use futures_util::StreamExt as _;
 use super::fields::{read_claim_metadata, stored_attempts};
 use super::row_state::{decode_payload, linked_guard_matches, source_guard};
 use super::settlement::verify_stored_identity;
-use candidate::candidate;
+use cma_sandbox_ops::outbox_records::candidate;
 
-#[path = "worker/candidate_port.rs"]
-mod candidate;
 #[path = "worker/custody_port.rs"]
 mod custody;
 #[path = "worker/refill_recovery_port.rs"]
@@ -224,6 +222,11 @@ impl OutboxDebtStore {
         }
         Ok(inventory)
     }
+}
+
+// formal: no decision — Forward the row with the application's two checks.
+fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
+    candidate::candidate(row, super::ROW_CHECKS)
 }
 
 /// Validate a migrated credential debt before a store caller counts it as evidence.

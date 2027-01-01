@@ -15,6 +15,8 @@ use crate::outbox_shared_values::{
 };
 
 pub mod admission;
+pub mod candidate;
+pub mod credential_seal;
 pub mod fields;
 pub mod home_state;
 pub mod identity;
@@ -22,6 +24,7 @@ pub mod late_mint_patrol;
 pub mod late_mint_watch;
 pub mod pool_claim;
 pub mod row_state;
+pub mod stored_identity;
 
 use fields::{decode, encode, integer, optional_document, status, string};
 use home_state::{HomeReleaseTarget, HomeTarget};

@@ -1,59 +1,70 @@
 //! Bind the stored envelope verifier to the existing BSON and origin decoders.
 
+use bson::Document;
+use cma_core_store::outbox_debt_storage::WriterError;
+use cma_types::CompensationDebtKind;
+
+use super::fields::{integer, optional_integer, status, string};
+use super::identity::DebtOriginExt as _;
 use super::{fence, kind, native_origin};
-use super::{
-    integer, optional_integer, status, string, CompensationDebtKind, Document, WriterError,
-};
-use crate::store::outbox_debts::DebtOriginExt as _;
-use cma_sandbox_ops::outbox_stored_identity::{self, StoredDebtIdentityPort};
+use crate::outbox_stored_identity::{self, StoredDebtIdentityPort};
 
-#[cfg(test)]
-#[path = "stored_identity_tests.rs"]
-mod tests;
-
-// formal: no decision — Forward the original row to Sandbox Ops with its existing document readers.
-pub(in crate::store) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
-    outbox_stored_identity::verify_stored_identity(&StoredDebtIdentity(row))
+/// Two checks of a stored row that the application still owns.
+#[derive(Clone, Copy)]
+pub struct RowChecks {
+    /// The key of a debt that was added to a retirement later. Other rows have none.
+    pub supplemental_key: fn(&Document) -> Result<Option<String>, WriterError>,
+    /// Whether a text has the form of a mint's name.
+    pub mint_name: fn(&str) -> bool,
 }
 
-struct StoredDebtIdentity<'a>(&'a Document);
+/// Verify the key, the shard and the counters of a stored row before its content is used.
+// formal: blocked — Read the fields in their original order for outbox_stored_identity. | BSON boundary | The stored document is outside the proof. | outbox_debt_row::a_stored_row_keeps_its_own_key
+pub fn verify_stored_identity(row: &Document, checks: RowChecks) -> Result<(), WriterError> {
+    outbox_stored_identity::verify_stored_identity(&StoredDebtIdentity { row, checks })
+}
+
+struct StoredDebtIdentity<'a> {
+    row: &'a Document,
+    checks: RowChecks,
+}
 
 impl StoredDebtIdentityPort for StoredDebtIdentity<'_> {
     type Error = WriterError;
 
     // formal: no decision — Read the requested field with the original BSON text decoder.
     fn text(&self, field: &'static str) -> Result<&str, WriterError> {
-        string(self.0, field)
+        string(self.row, field)
     }
 
     // formal: no decision — Read the requested field with the original BSON integer decoder.
     fn integer(&self, field: &'static str) -> Result<i64, WriterError> {
-        integer(self.0, field)
+        integer(self.row, field)
     }
 
     // formal: no decision — Read the requested field with the original optional integer decoder.
     fn optional_integer(&self, field: &'static str) -> Result<Option<i64>, WriterError> {
-        optional_integer(self.0, field)
+        optional_integer(self.row, field)
     }
 
     // formal: no decision — Read the kind using the existing stored kind decoder.
     fn kind(&self) -> Result<CompensationDebtKind, WriterError> {
-        kind(self.0)
+        kind(self.row)
     }
 
     // formal: no decision — Read the original stored fence.
     fn fence(&self) -> Result<u64, WriterError> {
-        fence(self.0)
+        fence(self.row)
     }
 
-    // formal: no decision — Run the existing supplemental retirement decoder on the original row.
+    // formal: no decision — Ask the application for the key of a later retirement debt.
     fn supplemental_key(&self) -> Result<Option<String>, WriterError> {
-        crate::store::account_erasure::retirement_deferral::supplemental_debt_key(self.0)
+        (self.checks.supplemental_key)(self.row)
     }
 
     // formal: no decision — Forward the observed origin's existing debt key for the same kind.
     fn native_key(&self, kind: CompensationDebtKind) -> Result<Option<String>, WriterError> {
-        Ok(native_origin(self.0)?.map(|origin| origin.debt_key(kind)))
+        Ok(native_origin(self.row)?.map(|origin| origin.debt_key(kind)))
     }
 
     // formal: no decision — Derive the historical key with the original migration function.
@@ -63,7 +74,7 @@ impl StoredDebtIdentityPort for StoredDebtIdentity<'_> {
 
     // formal: no decision — Keep the original status decoder's refusal.
     fn status(&self) -> Result<(), WriterError> {
-        status(self.0).map(|_| ())
+        status(self.row).map(|_| ())
     }
 
     // formal: no decision — Return the original fixed envelope refusal.

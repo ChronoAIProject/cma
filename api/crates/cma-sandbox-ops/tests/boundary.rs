@@ -2998,6 +2998,9 @@ mod outbox_record;
 #[path = "boundary/outbox_record_storage.rs"]
 mod outbox_record_storage;
 
+#[path = "boundary/outbox_debt_row.rs"]
+mod outbox_debt_row;
+
 #[path = "boundary/outbox_debt_evidence.rs"]
 mod outbox_debt_evidence;
 

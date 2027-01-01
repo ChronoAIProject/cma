@@ -29,6 +29,7 @@ use cma_sandbox_ops::outbox_records::{
     kind, mint_projection, native_origin, origin_identity,
     pool_claim::PoolClaimCleanupPayloadExt,
     prepared, row_state, signed,
+    stored_identity::{self, RowChecks},
 };
 pub(crate) use cma_sandbox_ops::outbox_records::{
     identity::DebtOriginExt, DebtPayload, PendingIntent,
@@ -234,8 +235,8 @@ mod prepared_home;
 mod quota;
 use row_state::{GuardResolution, RetireLink};
 mod settlement;
-#[path = "outbox_debts/stored_identity_port.rs"]
-mod stored_identity;
+#[cfg(test)]
+mod stored_identity_tests;
 mod worker;
 mod writer;
 pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
@@ -249,7 +250,17 @@ use identity::{digest, nonempty};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
 pub(crate) use pool_claim_guard::{RollbackClaimGuardState, POOL_CLAIM_ADOPTED_EVIDENCE};
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
-pub(super) use stored_identity::verify_stored_identity;
+
+/// The checks of a stored row that belong to the retirement work and to the credentials.
+const ROW_CHECKS: RowChecks = RowChecks {
+    supplemental_key: super::account_erasure::retirement_deferral::supplemental_debt_key,
+    mint_name: super::sandbox_credentials::retirement_identity::valid_issuance_mint_id,
+};
+
+// formal: no decision — Forward the row with the application's two checks.
+pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
+    stored_identity::verify_stored_identity(row, ROW_CHECKS)
+}
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;
 pub(crate) use credential_authority::*;

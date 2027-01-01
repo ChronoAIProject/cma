@@ -2,7 +2,7 @@ use super::row_state::{
     guard_resolution, linked_guard_matches, retirement_link_from_origin, source_guard,
     validate_state,
 };
-pub(super) use super::stored_identity::verify_stored_identity;
+pub(super) use super::verify_stored_identity;
 use super::writer::reference_matches_retirement;
 use super::*;
 use cma_core_store::outbox_debt_transaction as debt_rows;

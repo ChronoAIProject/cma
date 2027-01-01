@@ -15,6 +15,7 @@ cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain = { path = "../cma-sandbox-domain" }
+cma-service-migrations = { path = "../cma-service-migrations" }
 cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
