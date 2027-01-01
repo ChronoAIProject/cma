@@ -7,6 +7,7 @@ use cma_operation_runner::agent_ownership::record_rules::{
 verus! {
 
 pub fn check_stored_owner_identity() {
+    proof { reveal_strlit("member"); }
     let malformed = stored_owner_identity("", 0, 2);
     assert(malformed == Err(OwnerRecordRefusal::InvalidIdentity)); // checks stored_owner_identity_result with check_stored_owner_identity in record_cases::owner_read_preserves_refusal_priority
     let incompatible = stored_owner_identity("member", 1, 2);
@@ -47,6 +48,7 @@ pub fn check_member_instance() {
 }
 
 pub fn check_member_relay() {
+    proof { reveal_strlit("https"); reveal_strlit(""); reveal_strlit("/"); }
     let relay = MemberRelay {
         address_bytes: 2_048, scheme: "https", has_host: true, username: "",
         has_password: false, has_query: false, has_fragment: false, path: "/",

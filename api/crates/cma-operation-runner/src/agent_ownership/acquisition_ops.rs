@@ -173,6 +173,7 @@ pub enum AcquisitionCasObservation {
 }
 
 /// MongoDB WriteConflict, from mongodb/mongo v8.0 src/mongo/base/error_codes.yml.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const WRITE_CONFLICT: i32 = 112;
 
 /// Rule — Classify a write conflict from the statement error code, and keep uncertain outcomes distinct.

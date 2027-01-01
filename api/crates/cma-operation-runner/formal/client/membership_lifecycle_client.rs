@@ -38,6 +38,7 @@ pub fn check_lifecycle_collection() {
 pub fn check_lifecycle_resource_identity(lease: &ActiveOpLease)
     requires lease_facts(lease).4 == "member"@,
 {
+    proof { reveal_strlit(""); reveal_strlit("agent"); }
     let unnamed = lifecycle_resource_identity("", "member", lease);
     assert(!unnamed); // checks lifecycle_resource_identity_result with check_lifecycle_resource_identity in membership_lifecycle::lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback
     let correct = lifecycle_resource_identity("agent", "member", lease);
