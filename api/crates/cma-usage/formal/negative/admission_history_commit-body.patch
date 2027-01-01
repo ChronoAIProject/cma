@@ -1,0 +1,6 @@
+--- a/src/admission_history_rules.rs
++++ b/src/admission_history_rules.rs
+@@ -97,1 +97,2 @@
+-        HistoryCommitResult::Unknown(error) | HistoryCommitResult::Failed(error) => HistoryCommitPlan::Refuse(error),
++        HistoryCommitResult::Unknown(_) => HistoryCommitPlan::Retry,
++        HistoryCommitResult::Failed(error) => HistoryCommitPlan::Refuse(error),

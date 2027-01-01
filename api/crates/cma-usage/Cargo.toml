@@ -6646,6 +6646,7 @@ items = [
 
 [[package.metadata.cma.does]]
 description = "Read advisory capacity from an existing admission snapshot and retain the original observation shape."
+check = "exports"
 items = [
     "admission_count_rules", "admission_counts",
     "admission_count_rules::CapacityCount", "admission_count_rules::CapacityCount::observed",
@@ -6684,4 +6685,57 @@ items = [
     "admission_capacity_counts::PendingHomeCensus::observe",
     "admission_capacity_counts::CountReadPorts", "admission_capacity_counts::CountReadPorts::pending_homes",
     "admission_capacity_counts::CountReadPorts::registration_count", "admission_capacity_counts::CountReadPorts::census",
+]
+
+[[package.metadata.cma.does]]
+description = "Read bounded admission history and preserve the original record and transaction evidence."
+check = "exports"
+items = [
+    "admission_history", "admission_history::change_document", "admission_history::change_key",
+    "admission_history::ChangeCodec", "admission_history::ChangeCodec::schema_version",
+    "admission_history::ChangeCodec::require_current", "admission_history::ChangeCodec::validate",
+    "admission_history::ChangeCodec::revision", "admission_history::read_history_in",
+    "admission_history::HistoryRecords", "admission_history::HistoryRecords::decode_state",
+    "admission_history::HistoryRecords::ceilings", "admission_history::HistoryRecords::change",
+    "admission_history::HistoryRecords::finish", "admission_history::HistoryRecords::history_limit",
+    "admission_history::HistoryCounts", "admission_history::HistoryCounts::CensusError",
+    "admission_history::HistoryCounts::count_for_history", "admission_history::HistorySnapshot",
+    "admission_history::HistorySnapshot::Read", "admission_history::HistorySnapshot::readiness",
+    "admission_history::HistorySnapshot::read_in", "admission_history::HistorySnapshot::counts",
+    "admission_history::HistorySnapshot::warn_census_error", "admission_history::HistorySnapshot::report_drift",
+    "admission_history::HistoryTransactions", "admission_history::HistoryTransactions::attempts",
+    "admission_history::HistoryTransactions::start", "admission_history::HistoryTransactions::abort",
+    "admission_history::HistoryTransactions::commit", "admission_history::VerifiedDrift",
+    "admission_history::VerifiedDrift::pending", "admission_history::VerifiedDrift::expected",
+    "admission_history::VerifiedDrift::drift", "admission_history::read_history_snapshot",
+    "admission_history_rules", "admission_history_rules::admission_history_start",
+    "admission_history_rules::admission_history_read", "admission_history_rules::admission_history_census",
+    "admission_history_rules::admission_history_commit", "admission_history_rules::admission_history_digits",
+    "admission_history_rules::HistoryStartResult", "admission_history_rules::HistoryStartResult::Started",
+    "admission_history_rules::HistoryStartResult::Transient", "admission_history_rules::HistoryStartResult::Failed",
+    "admission_history_rules::HistoryStartResult::Failed::0", "admission_history_rules::HistoryStartPlan",
+    "admission_history_rules::HistoryStartPlan::Read", "admission_history_rules::HistoryStartPlan::Retry",
+    "admission_history_rules::HistoryStartPlan::Refuse", "admission_history_rules::HistoryStartPlan::Refuse::0",
+    "admission_history_rules::HistoryReadResult", "admission_history_rules::HistoryReadResult::Complete",
+    "admission_history_rules::HistoryReadResult::Complete::0", "admission_history_rules::HistoryReadResult::CensusFailed",
+    "admission_history_rules::HistoryReadResult::CensusFailed::0", "admission_history_rules::HistoryReadResult::TransientDriver",
+    "admission_history_rules::HistoryReadResult::DriverFailed", "admission_history_rules::HistoryReadResult::DriverFailed::0",
+    "admission_history_rules::HistoryReadResult::InvalidRecord", "admission_history_rules::HistoryReadResult::InvalidRecord::0",
+    "admission_history_rules::HistoryReadPlan", "admission_history_rules::HistoryReadPlan::Commit",
+    "admission_history_rules::HistoryReadPlan::Commit::0", "admission_history_rules::HistoryReadPlan::AbortAndRefresh",
+    "admission_history_rules::HistoryReadPlan::AbortAndRefresh::0", "admission_history_rules::HistoryReadPlan::AbortAndRetry",
+    "admission_history_rules::HistoryReadPlan::AbortAndRefuseDriver", "admission_history_rules::HistoryReadPlan::AbortAndRefuseDriver::0",
+    "admission_history_rules::HistoryReadPlan::AbortAndRefuseRecord", "admission_history_rules::HistoryReadPlan::AbortAndRefuseRecord::0",
+    "admission_history_rules::HistoryCommitResult", "admission_history_rules::HistoryCommitResult::Acknowledged",
+    "admission_history_rules::HistoryCommitResult::Retry", "admission_history_rules::HistoryCommitResult::Unknown",
+    "admission_history_rules::HistoryCommitResult::Unknown::0", "admission_history_rules::HistoryCommitResult::Failed",
+    "admission_history_rules::HistoryCommitResult::Failed::0", "admission_history_rules::HistoryCommitPlan",
+    "admission_history_rules::HistoryCommitPlan::Return", "admission_history_rules::HistoryCommitPlan::ReportDriftAndReturn",
+    "admission_history_rules::HistoryCommitPlan::ReportDriftAndReturn::0", "admission_history_rules::HistoryCommitPlan::Retry",
+    "admission_history_rules::HistoryCommitPlan::Refuse", "admission_history_rules::HistoryCommitPlan::Refuse::0",
+    "admission_history_shape", "admission_history_shape::HistoryLink",
+    "admission_history_shape::HistoryLink::revision", "admission_history_shape::HistoryLink::old",
+    "admission_history_shape::HistoryLink::new", "admission_history_shape::admission_history_policy",
+    "admission_history_shape::admission_history_head", "admission_history_shape::admission_history_link",
+    "admission_history_shape::admission_history_chain",
 ]

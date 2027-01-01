@@ -19,6 +19,7 @@ use super::settings::SETTINGS;
 
 #[path = "admission_ceilings/count_ports.rs"]
 mod counts;
+#[path = "admission_ceilings/history_ports.rs"]
 mod history;
 #[cfg(test)]
 mod mongo_tests;

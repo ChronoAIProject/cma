@@ -1,10 +1,10 @@
 //! Application decoders and census for the Usage capacity reader.
 
-use super::{history, ApplyError, MongoAdmissionCeilingsStore};
+use super::{history, MongoAdmissionCeilingsStore};
 use crate::store::{launch_home_capacity, pending_launch_homes, registration_capacity};
 use cma_usage::admission::AdmissionCeilings;
 use cma_usage::admission_capacity_counts::{
-    self, CountReadError, CountReadPorts, PendingHomeCensus, PendingHomeMeasurements,
+    self, CountReadPorts, PendingHomeCensus, PendingHomeMeasurements,
 };
 use cma_usage::admission_counts::{AdmissionCapacityCounts, PendingHomesObservation};
 use mongodb::ClientSession;
@@ -49,10 +49,5 @@ impl MongoAdmissionCeilingsStore {
             },
         )
         .await
-        .map_err(|error| match error {
-            CountReadError::Driver(error) => ApplyError::Driver(error).into(),
-            CountReadError::Domain(error) => ApplyError::Domain(error).into(),
-            CountReadError::Census(error) => history::ReadError::Census(error),
-        })
     }
 }

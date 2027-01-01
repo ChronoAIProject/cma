@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules_spec.rs
++++ b/src/admission_history_rules_spec.rs
+@@ -61,1 +61,1 @@
+-    digits == history_decimal_digits(revision as int, width as nat)
++    digits.len() == width

@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape_spec.rs
++++ b/src/admission_history_shape_spec.rs
+@@ -6,1 +6,1 @@
+-    equal <==> *left == *right
++    equal ==> *left == *right

@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape.rs
++++ b/src/admission_history_shape.rs
+@@ -41,1 +41,1 @@
+-    earlier.revision.checked_add(1) == Some(later.revision)
++    Some(earlier.revision.wrapping_add(1)) == Some(later.revision)

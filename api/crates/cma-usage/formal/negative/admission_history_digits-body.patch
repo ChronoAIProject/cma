@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules.rs
++++ b/src/admission_history_rules.rs
+@@ -110,1 +110,1 @@
+-    digits.push(b'0' + (revision % 10) as u8);
++    digits.push(b'0');

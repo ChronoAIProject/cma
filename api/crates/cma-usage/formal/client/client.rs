@@ -1013,3 +1013,5 @@ mod inventory_linkage_client;
 mod inventory_snapshot_client;
 mod inventory_driver_client;
 mod admission_count_client;
+mod admission_history_client;
+mod admission_history_shape_client;

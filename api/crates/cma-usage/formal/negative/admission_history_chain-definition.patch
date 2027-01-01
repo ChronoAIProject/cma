@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape_spec.rs
++++ b/src/admission_history_shape_spec.rs
+@@ -23,1 +23,1 @@
+-    complete <==> admission_history_head_rule(revision, cap, links.len() as usize, newest_matches, true)
++    complete ==> admission_history_head_rule(revision, cap, links.len() as usize, newest_matches, true)
