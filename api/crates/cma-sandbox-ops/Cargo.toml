@@ -232,6 +232,47 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the stored debt identity, original settlement evidence and retirement roster."
+items = [
+    "outbox_stored_identity",
+    "outbox_stored_identity::verify_stored_identity",
+    "outbox_stored_identity::StoredDebtIdentityPort",
+    "outbox_stored_identity::StoredDebtIdentityPort::Error",
+    "outbox_stored_identity::StoredDebtIdentityPort::text",
+    "outbox_stored_identity::StoredDebtIdentityPort::integer",
+    "outbox_stored_identity::StoredDebtIdentityPort::optional_integer",
+    "outbox_stored_identity::StoredDebtIdentityPort::kind",
+    "outbox_stored_identity::StoredDebtIdentityPort::fence",
+    "outbox_stored_identity::StoredDebtIdentityPort::supplemental_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::native_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::historical_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::status",
+    "outbox_stored_identity::StoredDebtIdentityPort::invalid_envelope",
+    "outbox_stored_identity_rules",
+    "outbox_stored_identity_rules::stored_debt_key_matches",
+    "outbox_stored_identity_rules::stored_debt_shard_matches",
+    "outbox_settlement_rules",
+    "outbox_settlement_rules::debt_envelope",
+    "outbox_settlement_rules::debt_origin_lineage",
+    "outbox_settlement_rules::sealed_credential_roster",
+    "outbox_settlement_rules::sealed_issuance_provider",
+    "outbox_settlement_rules::SealedIssuanceTarget",
+    "outbox_settlement_rules::SealedIssuanceTarget::Key",
+    "outbox_settlement_rules::SealedIssuanceTarget::Key::0",
+    "outbox_settlement_rules::SealedIssuanceTarget::Mint",
+    "outbox_settlement_rules::SealedIssuanceTarget::Mint::operation",
+    "outbox_settlement_rules::SealedIssuanceTarget::Mint::provider",
+    "outbox_settlement_rules::SealedIssuanceTarget::Mint::digest",
+    "outbox_settlement_rules::sealed_credential_entry",
+    "outbox_settlement_rules::prepared_home_released",
+    "outbox_settlement_rules::slot_release_lineage",
+    "outbox_settlement_rules::migrated_mint_payable",
+    "outbox_settlement_rules::retirement_reservation_fence",
+    "outbox_settlement_rules::failed_home_dispatch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

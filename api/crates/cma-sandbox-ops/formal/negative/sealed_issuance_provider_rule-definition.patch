@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -33,3 +33,3 @@
+             let exact = allowed && operation@ == issuance_operation@ && digest@ == issuance_digest@;
+-            (selected == Some(provider) && exact) || (selected is None && !exact)
++            (selected == Some(provider) && exact) || (selected is None && !exact) || (allowed && selected == Some(provider) && digest@ == issuance_digest@)
+         },

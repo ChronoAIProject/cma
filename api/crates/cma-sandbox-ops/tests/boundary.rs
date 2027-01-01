@@ -2237,11 +2237,16 @@ fn public_retained_journal_requires_the_exact_home() {
 mod outbox_claim;
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
+#[path = "boundary/outbox_settlement.rs"]
+mod outbox_settlement;
 #[path = "boundary/outbox_shared_values.rs"]
 mod outbox_shared_values;
 
 #[path = "boundary/outbox_stored_fields.rs"]
 mod outbox_stored_fields;
+
+#[path = "boundary/outbox_stored_identity.rs"]
+mod outbox_stored_identity;
 
 #[path = "boundary/review_contracts.rs"]
 mod review_contracts;

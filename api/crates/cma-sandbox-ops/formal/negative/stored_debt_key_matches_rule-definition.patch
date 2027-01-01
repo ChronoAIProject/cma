@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_identity_rules_spec.rs
++++ b/src/outbox_stored_identity_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn stored_debt_key_matches_rule(observed: &str, expected: &str, matches: bool) -> bool {
+-    matches <==> observed@ == expected@
++    matches ==> observed@ == expected@
+ }
