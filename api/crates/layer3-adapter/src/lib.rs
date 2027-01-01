@@ -89,6 +89,7 @@ pub use inventory_cursor::InventoryCursor;
 pub mod ingress_budget;
 pub mod kube_requests;
 mod prepared_agent_status;
+pub mod prompt_permission;
 use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;

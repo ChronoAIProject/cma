@@ -1,0 +1,11 @@
+--- a/src/store/stale_turns/evidence/rules_spec.rs
++++ b/src/store/stale_turns/evidence/rules_spec.rs
+@@ -41,7 +41,7 @@
+     age: u64, stop_requested: bool, for_terminal: bool, awaiting_input: bool,
+     operation: Option<OpenSend>, checkpoint: Option<CheckpointEvidence>, quiet: TurnQuiet,
+ ) -> bool {
+-    quiet == if age >= 900 || stop_requested {
++    quiet is Quiet ==> quiet == if age >= 900 || stop_requested {
+         TurnQuiet::Quiet { prewrite_only: false }
+     } else if input_is_unacknowledged(age, for_terminal, awaiting_input, operation, checkpoint) {
+         TurnQuiet::Quiet { prewrite_only: true }

@@ -127,6 +127,7 @@ items = [
     "conversation::ConversationInput::Configure::permission",
     "conversation::ConversationInput::Configure::reasoning_effort",
     "conversation::ConversationInput::Configure::system_prompt",
+    "conversation::ConversationInput::ConfirmPermission",
     "conversation::ConversationInput::PermissionAnswer",
     "conversation::ConversationInput::PermissionAnswer::decision",
     "conversation::ConversationInput::PermissionAnswer::id",
