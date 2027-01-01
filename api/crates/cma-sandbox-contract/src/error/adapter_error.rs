@@ -1,10 +1,41 @@
-use cma_sandbox_contract::error::{AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence};
-pub use cma_sandbox_contract::error::{RuntimeContractMismatch, RuntimeTargetStartupExit};
+use std::{fmt, future::Future};
+
+use cma_runtime_wire::{
+    runtime_failure::{capacity::RuntimeCapacityFailure, NativeClaimGuardReason, WireValueError},
+    wire::v4::MutationRefusal,
+};
+
+use super::{
+    AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence, RuntimeContractMismatch,
+    RuntimeStartupFailure, RuntimeTargetStartupExit,
+};
 
 /// Convenient adapter result.
 pub type Result<T> = std::result::Result<T, AdapterError>;
 
-pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;
+// Active only within the original adapter-owned diagnostic operation.
+type DiagnosticFormatter = for<'a> fn(fmt::Arguments<'a>) -> Option<String>;
+
+tokio::task_local! {
+    static DIAGNOSTIC_FORMATTER: DiagnosticFormatter;
+}
+
+#[doc(hidden)]
+// formal: no decision — Poll the supplied future under its existing diagnostic formatter.
+pub fn scope_diagnostic_formatter<F: Future>(
+    formatter: DiagnosticFormatter,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    DIAGNOSTIC_FORMATTER.scope(formatter, future)
+}
+
+// formal: blocked — Use the original scoped formatter when present, including refusal. | Tokio task-local and Rust formatting | Outside a scope use the original unbounded format; inside, return the scope's exact result. | ingress_budget::diagnostic::context_tests::context_pressure_preserves_the_original_runtime_category_and_detail
+fn diagnostic_text(detail: fmt::Arguments<'_>) -> Option<String> {
+    match DIAGNOSTIC_FORMATTER.try_with(|format| format(detail)) {
+        Ok(observed) => observed,
+        Err(_) => Some(fmt::format(detail)),
+    }
+}
 
 /// A provider-neutral adapter failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -22,7 +53,7 @@ pub enum AdapterError {
     DesktopFailed,
     /// A create readiness observation; it does not prove runtime loss or permit replacement.
     #[error("native claim is not ready: {0}")]
-    NativeClaimNotReady(crate::agent_sandbox::NativeClaimGuardReason),
+    NativeClaimNotReady(NativeClaimGuardReason),
     #[error("runtime rejected request: {0}")]
     Rejected(String),
     #[error("runtime discarded Workspace initialization: {}", .0.reason)]
@@ -59,13 +90,13 @@ pub enum AdapterError {
     RuntimeLedgerHold(String),
     /// Repeated acknowledged startup failures; original work remains pending.
     #[error("runtime startup hold: {0}")]
-    RuntimeStartupHold(crate::RuntimeStartupFailure),
+    RuntimeStartupHold(RuntimeStartupFailure),
     #[error("no capacity for the requested runtime: {0}")]
     AtCapacity(String),
     #[error("transaction cleanup capacity is exhausted")]
     TransactionCleanupCapacityExhausted,
     #[error(transparent)]
-    RuntimeCapacity(#[from] crate::agent_sandbox::RuntimeCapacityFailure),
+    RuntimeCapacity(#[from] RuntimeCapacityFailure),
     #[error("runtime capability is not supported: {0}")]
     Unsupported(String),
     #[error(transparent)]
@@ -82,38 +113,47 @@ impl AdapterError {
     pub const CREATE_DISPATCH_REFUSED: &str = "provider refused the original Create POST";
 
     /// Decode the authenticated v4 fence refusal without conflating other conflicts.
+    // formal: blocked — Decode only the authenticated conflict's exact stale-fence evidence. | HTTP status and Serde JSON | Preserve the status, variant and current fence. | fence_conflict_requires_exact_status_and_wire_body
     pub fn from_v4_conflict(status: http::StatusCode, body: &[u8]) -> Option<Self> {
         if status != http::StatusCode::CONFLICT {
             return None;
         }
-        let crate::wire::v4::MutationRefusal::StaleFence { current_fence } =
-            serde_json::from_slice(body).ok()?;
+        let MutationRefusal::StaleFence { current_fence } = serde_json::from_slice(body).ok()?;
         Some(Self::StaleFence { current_fence })
     }
 
-    pub(crate) fn is_native_pool_binding_hold(&self) -> bool {
+    #[doc(hidden)]
+    // formal: open — Admit only the two exact native-pool configuration hold variants.
+    pub fn is_native_pool_binding_hold(&self) -> bool {
         matches!(
             self,
             Self::NativePoolConfigurationDrift | Self::NativePoolDefinitionAbsent { .. }
         )
     }
 
-    pub(crate) const NATIVE_HOME_IDENTITY_REFUSAL: &str =
+    #[doc(hidden)]
+    pub const NATIVE_HOME_IDENTITY_REFUSAL: &str =
         "native home identity changed or disappeared";
 
     #[must_use]
+    // formal: open — Match the exact native Home identity refusal without changing its category.
     pub fn is_native_home_identity_refusal(&self) -> bool {
         matches!(self, Self::Rejected(detail) if detail == Self::NATIVE_HOME_IDENTITY_REFUSAL)
     }
 
     /// Add diagnostic context without changing the failure category.
     #[must_use]
+    // formal: no decision — Pass the original borrowed context to the formatting path.
     pub fn context(self, context: &str) -> Self {
         self.context_formatted(format_args!("{context}"))
     }
 
-    pub(crate) fn context_formatted(self, detail: std::fmt::Arguments<'_>) -> Self {
-        use crate::ingress_budget::diagnostic::context;
+    #[doc(hidden)]
+    // formal: open — Preserve each non-text category and retain the original text on diagnostic refusal.
+    pub fn context_formatted(self, detail: fmt::Arguments<'_>) -> Self {
+        let context = |category: fn(String) -> Self, message: String, detail| {
+            category(diagnostic_text(format_args!("{detail}: {message}")).unwrap_or(message))
+        };
         match self {
             Self::PromptNotWritten(message) => context(Self::PromptNotWritten, message, detail),
             Self::InputAuthorityUnavailable(message) => {
@@ -152,78 +192,39 @@ impl AdapterError {
     /// The runtime is unreachable or held at startup. Physical finality requires
     /// independent evidence of exact provider absence.
     #[must_use]
+    // formal: open — Classify only unavailability and startup hold as runtime loss.
     pub fn is_runtime_loss(&self) -> bool {
         matches!(self, Self::Unavailable(_) | Self::RuntimeStartupHold(_))
     }
 
-    pub(crate) fn unexpected_reply(operation: &str) -> Self {
-        crate::ingress_budget::diagnostic::make_preserving_category(
-            Self::Rejected,
-            format_args!(
+    #[doc(hidden)]
+    // formal: blocked — Keep the rejected category when the diagnostic cannot be admitted. | Rust formatting and scoped diagnostic formatter | Preserve the original operation text or the empty rejection on refusal. | boundary::errors::scoped_adapter_error_preserves_the_existing_failure_on_format_refusal
+    pub fn unexpected_reply(operation: &str) -> Self {
+        Self::Rejected(
+            diagnostic_text(format_args!(
                 "runtime returned a reply for a different operation while handling {operation}"
-            ),
+            ))
+            .unwrap_or_default(),
         )
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::AdapterError;
-
-    #[test]
-    fn access_revoked_keeps_its_type_after_diagnostic_context() {
-        let error = AdapterError::AccessRevoked
-            .context("credential issuance")
-            .context("current authority");
-        assert_eq!(error, AdapterError::AccessRevoked);
-        assert!(!error.is_runtime_loss());
-    }
-
-    #[test]
-    fn workspace_discard_keeps_its_receipt_after_diagnostic_context() {
-        let error = AdapterError::InitializeWorkspaceDiscarded(
-            crate::wire::v4::InitializeWorkspaceFailureEvidence {
-                rt_op_id: "a".repeat(64),
-                workspace_id: "workspace-1".into(),
-                name: "workspace".into(),
-                authority_fence: 7,
-                reason: "staging discarded".into(),
-            },
-        );
-        assert_eq!(error.clone().context("workspace setup"), error);
-        assert_eq!(
-            crate::reopen_diagnostics::error_kind(&error),
-            "workspace_initialize_discarded"
-        );
-        assert!(!error.is_runtime_loss());
-    }
-
-    #[test]
-    fn target_startup_exit_keeps_its_type_after_diagnostic_context() {
-        let error = AdapterError::RuntimeTargetStartupExited(super::RuntimeTargetStartupExit {
-            sandbox_uid: "sbx-uid-1".into(),
-            pod_uid: "pod-uid-1".into(),
-            generation: 6,
-            target_image: format!("registry.example/runtime@sha256:{}", "b".repeat(64)),
-            container_id: format!("containerd://{}", "a".repeat(64)),
-            exit_code: 2,
-            reason: Some("Error".into()),
-        });
-        assert_eq!(error.clone().context("target boot"), error);
-        assert_eq!(
-            crate::reopen_diagnostics::error_kind(&error),
-            "runtime_target_startup_exited"
-        );
-        assert!(!error.is_runtime_loss());
-    }
-}
-
-impl From<cma_runtime_wire::runtime_failure::WireValueError> for AdapterError {
-    fn from(error: cma_runtime_wire::runtime_failure::WireValueError) -> Self {
-        use cma_runtime_wire::runtime_failure::WireValueError;
+impl From<WireValueError> for AdapterError {
+    // formal: open — Preserve the exact rejection or unavailability category and detail.
+    fn from(error: WireValueError) -> Self {
         match error {
             WireValueError::Rejected(detail) => Self::Rejected(detail),
             WireValueError::Unavailable(detail) => Self::Unavailable(detail),
+        }
+    }
+}
+
+impl From<crate::sandbox_metrics::MetricsExportError> for AdapterError {
+    // formal: blocked — Preserve the adapter error variant and message for each contract refusal. | error mapping | The public adapter error holds opaque owned strings and the conversion must preserve both variants. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
+    fn from(error: crate::sandbox_metrics::MetricsExportError) -> Self {
+        match error {
+            crate::sandbox_metrics::MetricsExportError::InvalidSelection => Self::Rejected(error.to_string()),
+            crate::sandbox_metrics::MetricsExportError::InvalidResponse => Self::Unavailable(error.to_string()),
         }
     }
 }

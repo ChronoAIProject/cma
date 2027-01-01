@@ -164,3 +164,38 @@ fn existing_wire_refusals_keep_concrete_types_and_encoding() {
     extra["extra"] = 0.into();
     assert!(serde_json::from_value::<v4::InitializeWorkspaceFailureResponse>(extra).is_err());
 }
+
+#[tokio::test]
+async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal() {
+    use cma_sandbox_contract::error::{scope_diagnostic_formatter, AdapterError};
+
+    let error = AdapterError::Unavailable("original".into());
+    assert_eq!(
+        error.clone().context("detail"),
+        AdapterError::Unavailable("detail: original".into())
+    );
+
+    scope_diagnostic_formatter(|_| None, async {
+        assert_eq!(error.clone().context("detail"), error);
+        assert_eq!(
+            AdapterError::unexpected_reply("inspect"),
+            AdapterError::Rejected(String::new())
+        );
+        scope_diagnostic_formatter(|detail| Some(detail.to_string()), async {
+            assert_eq!(
+                AdapterError::unexpected_reply("inspect"),
+                AdapterError::Rejected(
+                    "runtime returned a reply for a different operation while handling inspect".into()
+                )
+            );
+        })
+        .await;
+        assert_eq!(error.clone().context("detail"), error);
+    })
+    .await;
+
+    assert_eq!(
+        error.context("after"),
+        AdapterError::Unavailable("after: original".into())
+    );
+}

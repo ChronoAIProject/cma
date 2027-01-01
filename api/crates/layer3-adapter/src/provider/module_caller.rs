@@ -2,7 +2,6 @@
 
 #[path = "client_caller.rs"]
 mod client;
-mod error;
 #[path = "home_volumes_caller.rs"]
 mod home_volumes;
 #[path = "reclaimer_caller.rs"]

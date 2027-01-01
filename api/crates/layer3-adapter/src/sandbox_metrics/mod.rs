@@ -37,16 +37,6 @@ impl Selection {
     }
 }
 
-impl From<contract::MetricsExportError> for crate::AdapterError {
-    // formal: blocked — Preserve the adapter error variant and message for each contract refusal. | error mapping | The public adapter error holds opaque owned strings and the conversion must preserve both variants. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
-    fn from(error: contract::MetricsExportError) -> Self {
-        match error {
-            contract::MetricsExportError::InvalidSelection => Self::Rejected(error.to_string()),
-            contract::MetricsExportError::InvalidResponse => Self::Unavailable(error.to_string()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;
 

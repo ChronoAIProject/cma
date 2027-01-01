@@ -1,8 +1,8 @@
 //! Typed Layer 3 binding for the native runtime recovery transport.
-use cma_sandbox_adapter::runtime_recovery::{self, RecoveryCommand, RecoveryError};
+use cma_sandbox_adapter::runtime_recovery::{self, RecoveryCommand};
 use kube::ResourceExt;
 
-use super::{api_error, model, rejected, unavailable, AgentSandboxClient};
+use super::{api_error, model, unavailable, AgentSandboxClient};
 use crate::hosted::RuntimeRecoveryCommand;
 use crate::{Result, RuntimeHandle, RuntimeTermination};
 
@@ -66,17 +66,6 @@ fn recovery_command(command: &RuntimeRecoveryCommand) -> RecoveryCommand<'_> {
         program: &command.program,
         args: &command.args,
         input: &command.input,
-    }
-}
-
-impl From<RecoveryError> for crate::AdapterError {
-    // formal: blocked — Keep the original recovery error category and public diagnostic. | Kube and foreign error mapping | Delegate provider errors to the original mapper and preserve fixed local messages. | agent_sandbox::runtime_recovery::tests::recovery_command_rejects_exit_output_and_identity_failures_without_private_diagnostics
-    fn from(error: RecoveryError) -> Self {
-        match error {
-            RecoveryError::Provider(error) => api_error(error),
-            RecoveryError::Rejected(detail) => rejected(detail),
-            RecoveryError::Unavailable(detail) => unavailable(detail),
-        }
     }
 }
 

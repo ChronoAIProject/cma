@@ -37,6 +37,7 @@ pub use cma_sandbox_adapter::metric_candidates::{MetricCandidate, MetricCandidat
 #[path = "model_caller.rs"]
 mod model;
 pub use cma_sandbox_adapter::metric_observation::{MetricIdentity, MetricRuntime};
+use cma_sandbox_adapter::adapter_error::{api_error, observe_receiver_dependency};
 use cma_sandbox_adapter::capacity;
 #[path = "claim_guard_caller.rs"]
 mod claim_guard;
@@ -465,33 +466,9 @@ impl AgentSandboxClient {
 fn rejected(detail: &str) -> AdapterError {
     AdapterError::Rejected(detail.into())
 }
+
 fn unavailable(detail: &str) -> AdapterError {
     AdapterError::Unavailable(detail.into())
-}
-fn api_error(error: kube::Error) -> AdapterError {
-    observe_receiver_dependency(&error);
-    match error {
-        kube::Error::Api(response) if response.code == 409 && response.reason == "Conflict" => {
-            // Let the durable worker re-read and verify the same UID-bound resources.
-            unavailable("Kubernetes Sandbox resource changed; retry after revalidation")
-        }
-        kube::Error::Api(response) if response.code == 429 => {
-            AdapterError::AtCapacity("Kubernetes API throttled the request".into())
-        }
-        kube::Error::Api(response) if matches!(response.code, 400 | 401 | 403 | 409 | 422) => {
-            rejected(&format!(
-                "Kubernetes rejected Sandbox operation ({})",
-                response.code
-            ))
-        }
-        _ => unavailable("Kubernetes Sandbox operation failed"),
-    }
-}
-
-fn observe_receiver_dependency(error: &kube::Error) {
-    crate::hosted::NativeHttpObservation::record_origin(
-        crate::owner_protocol::settlement::kube_failure(error),
-    );
 }
 
 #[cfg(test)]

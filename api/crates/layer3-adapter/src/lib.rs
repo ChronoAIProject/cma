@@ -52,7 +52,14 @@ pub use conversation_observation::{
     ConversationUsage,
 };
 mod conversation_channel;
-mod error;
+mod error {
+    pub use cma_sandbox_contract::error::{
+        AdapterError, Result, RuntimeCapacityKind, RuntimeContractMismatch, RuntimeTargetStartupExit,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod home_finality;
 mod home_snapshot;
 mod home_snapshot_export;
